@@ -1,6 +1,7 @@
 export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR";
 
 export const SNAPSHOT_FORMAT_VERSION = 1;
+export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
 export const LCMD_PROFILE_BYTES = 20;
@@ -60,6 +61,18 @@ export interface RentSnapshot {
   readonly medianPriceKGbp: Uint16Array;
 }
 
+export interface SnapshotManifest {
+  readonly schemaVersion: 1;
+  readonly snapshotId: string;
+  readonly builtAtUtc: string;
+  readonly modes: readonly string[];
+  readonly coverageNote: string;
+  readonly stations: number;
+  readonly hexes: number;
+  readonly delayProfiles: number;
+  readonly sources?: Readonly<Record<string, string>>;
+}
+
 export interface RemoteSnapshotBundle {
   readonly timetableBytes: Uint8Array;
   readonly delaysBytes: Uint8Array;
@@ -69,6 +82,7 @@ export interface RemoteSnapshotBundle {
   readonly delays: DelaysHeader;
   readonly walks: H3WalkSnapshot;
   readonly rents: RentSnapshot;
+  readonly manifest?: SnapshotManifest;
 }
 
 function toBytes(buffer: ArrayBuffer | Uint8Array): Uint8Array {
@@ -346,6 +360,142 @@ export function parseRentsBinary(
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseNonEmptyString(
+  obj: Record<string, unknown>,
+  field: string,
+): string {
+  const value = obj[field];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(
+      `Invalid snapshot manifest: "${field}" must be a non-empty string.`,
+    );
+  }
+  return value.trim();
+}
+
+function parseNonNegativeInteger(
+  obj: Record<string, unknown>,
+  field: string,
+): number {
+  const value = obj[field];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(
+      `Invalid snapshot manifest: "${field}" must be a non-negative integer.`,
+    );
+  }
+  return value;
+}
+
+/**
+ * Parse and strictly validate a v1 snapshot manifest.json payload.
+ */
+export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
+  if (!isPlainObject(raw)) {
+    throw new Error("Invalid snapshot manifest: expected a JSON object.");
+  }
+
+  if (raw.schemaVersion !== SNAPSHOT_MANIFEST_SCHEMA_VERSION) {
+    throw new Error(
+      `Unsupported snapshot manifest schemaVersion: expected ${SNAPSHOT_MANIFEST_SCHEMA_VERSION}, got ${String(raw.schemaVersion)}.`,
+    );
+  }
+
+  const snapshotId = parseNonEmptyString(raw, "snapshotId");
+  const builtAtUtc = parseNonEmptyString(raw, "builtAtUtc");
+  const coverageNote = parseNonEmptyString(raw, "coverageNote");
+
+  if (!Array.isArray(raw.modes)) {
+    throw new Error(
+      'Invalid snapshot manifest: "modes" must be an array of strings.',
+    );
+  }
+  const modes: string[] = [];
+  for (let i = 0; i < raw.modes.length; i += 1) {
+    const mode = raw.modes[i];
+    if (typeof mode !== "string" || mode.trim().length === 0) {
+      throw new Error(
+        `Invalid snapshot manifest: "modes[${i}]" must be a non-empty string.`,
+      );
+    }
+    modes.push(mode.trim());
+  }
+
+  const stations = parseNonNegativeInteger(raw, "stations");
+  const hexes = parseNonNegativeInteger(raw, "hexes");
+  const delayProfiles = parseNonNegativeInteger(raw, "delayProfiles");
+
+  let sources: Record<string, string> | undefined;
+  if (raw.sources !== undefined) {
+    if (!isPlainObject(raw.sources)) {
+      throw new Error(
+        'Invalid snapshot manifest: "sources" must be an object mapping strings to strings.',
+      );
+    }
+    sources = {};
+    for (const [key, value] of Object.entries(raw.sources)) {
+      const trimmedKey = key.trim();
+      if (
+        trimmedKey.length === 0 ||
+        typeof value !== "string" ||
+        value.trim().length === 0
+      ) {
+        throw new Error(
+          `Invalid snapshot manifest: "sources.${key}" must have a non-empty string key and value.`,
+        );
+      }
+      sources[trimmedKey] = value.trim();
+    }
+  }
+
+  return {
+    schemaVersion: SNAPSHOT_MANIFEST_SCHEMA_VERSION,
+    snapshotId,
+    builtAtUtc,
+    modes,
+    coverageNote,
+    stations,
+    hexes,
+    delayProfiles,
+    ...(sources ? { sources } : {}),
+  };
+}
+
+function formatManifestDate(builtAtUtc: string): string {
+  const trimmed = builtAtUtc.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString().slice(0, 10);
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Format a concise single-line footer notice from a parsed snapshot manifest.
+ */
+export function formatSnapshotManifestNotice(
+  manifest: SnapshotManifest,
+): string {
+  const dateLabel = formatManifestDate(manifest.builtAtUtc);
+  const coverage = manifest.coverageNote
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.]+$/, "");
+  const stations = manifest.stations.toLocaleString("en-GB");
+  const hexes = manifest.hexes.toLocaleString("en-GB");
+  const stationUnit = manifest.stations === 1 ? "station" : "stations";
+  const hexUnit = manifest.hexes === 1 ? "hex" : "hexes";
+  return `Live snapshot (${dateLabel}): ${coverage} \u00b7 ${stations} ${stationUnit}, ${hexes} ${hexUnit}.`;
+}
+
 async function fetchBinaryAsset(
   url: string,
   fetchImpl: typeof fetch,
@@ -359,20 +509,39 @@ async function fetchBinaryAsset(
   return new Uint8Array(await response.arrayBuffer());
 }
 
+async function fetchOptionalManifest(
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<SnapshotManifest | undefined> {
+  // Missing or malformed manifest metadata must not block loading binary snapshots.
+  try {
+    const response = await fetchImpl(url);
+    if (!response.ok) {
+      return undefined;
+    }
+    const raw: unknown = await response.json();
+    return parseSnapshotManifest(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Load and validate the four v1 binary snapshot files from an R2 base URL.
+ * Load and validate the four v1 binary snapshot files and optional manifest.json
+ * from an R2 base URL.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<RemoteSnapshotBundle> {
   const trimmed = baseUrl.replace(/\/+$/, "");
-  const [timetableBytes, delaysBytes, walksBytes, rentsBytes] =
+  const [timetableBytes, delaysBytes, walksBytes, rentsBytes, manifest] =
     await Promise.all([
       fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
       fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
       fetchBinaryAsset(`${trimmed}/h3_walks.bin`, fetchImpl),
       fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
+      fetchOptionalManifest(`${trimmed}/manifest.json`, fetchImpl),
     ]);
 
   const timetable = parseTimetableHeader(timetableBytes);
@@ -389,5 +558,6 @@ export async function loadRemoteSnapshots(
     delays,
     walks,
     rents,
+    ...(manifest ? { manifest } : {}),
   };
 }
