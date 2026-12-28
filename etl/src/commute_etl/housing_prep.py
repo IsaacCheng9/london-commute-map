@@ -31,6 +31,7 @@ from commute_etl.rents import (
     _ISO_DATE_RE,
     _LSOA_COLUMN_CANDIDATES,
     _MSOA_COLUMN_CANDIDATES,
+    BEDROOM_RENT_COLUMNS,
     ONS_SUPPRESSED_MARKERS,
     PPD_HEADERLESS_COLUMNS,
     _is_parquet_path,
@@ -203,6 +204,80 @@ _ONS_ALL_CATEGORY_VALUES: frozenset[str] = frozenset(
     }
 )
 
+_ONS_1BED_CATEGORY_VALUES: frozenset[str] = frozenset(
+    {
+        "one bedroom",
+        "1 bedroom",
+        "one bed",
+        "1 bed",
+        "1bed",
+    }
+)
+
+_ONS_2BED_CATEGORY_VALUES: frozenset[str] = frozenset(
+    {
+        "two bedrooms",
+        "two bedroom",
+        "2 bedrooms",
+        "2 bedroom",
+        "two bed",
+        "2 bed",
+        "2bed",
+    }
+)
+
+_ONS_3BED_CATEGORY_VALUES: frozenset[str] = frozenset(
+    {
+        "three bedrooms",
+        "three bedroom",
+        "3 bedrooms",
+        "3 bedroom",
+        "three bed",
+        "3 bed",
+        "3bed",
+        "three or more bedrooms",
+        "3 or more bedrooms",
+        "three or more bed",
+        "3 or more bed",
+        "3+ bedrooms",
+        "3+ bedroom",
+        "3+ bed",
+        "3+bed",
+    }
+)
+
+_BED_1_RE = re.compile(r"\b(?:one\s+bed(?:room)?s?|1\s*bed(?:room)?s?)\b")
+_BED_2_RE = re.compile(r"\b(?:two\s+bed(?:room)?s?|2\s*bed(?:room)?s?)\b")
+_BED_3_EXACT_RE = re.compile(r"\b(?:three\s+bed(?:room)?s?|3\s*bed(?:room)?s?)\b")
+_BED_3_PLUS_RE = re.compile(
+    r"(?:\b(?:three|3)\s+or\s+more\s+bed(?:room)?s?\b|\b3\+\s*bed(?:room)?s?\b)"
+)
+_BED_4_RE = re.compile(
+    r"(?:\b(?:four|4)\s+or\s+more\s+bed(?:room)?s?\b|"
+    r"\b(?:four|4)\+?\s*bed(?:room)?s?\b)"
+)
+_BREAKDOWN_HEADER_RE = re.compile(
+    r"(?:"
+    r"\b(?:one|two|three|four)\s+(?:or\s+more\s+)?bed(?:room)?s?\b|"
+    r"\b[1-4]\+?\s*(?:or\s+more\s+)?bed(?:room)?s?\b|"
+    r"\b(?:room|studio|detached|semi\s+detached|terraced|flat|maisonette)\b"
+    r")"
+)
+_ALLOWED_BED_HEADER_TOKENS: frozenset[str] = frozenset(
+    {
+        "median",
+        "rental",
+        "price",
+        "average",
+        "monthly",
+        "private",
+        "rent",
+        "rents",
+        "gbp",
+        "pcm",
+    }
+)
+
 _RENT_DISQUALIFIERS: tuple[str, ...] = (
     "index",
     "change",
@@ -275,6 +350,7 @@ class OnsPrepResult:
     period_column: str | None
     latest_period: str | None
     rows_written: int
+    bedroom_columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,6 +391,7 @@ class _OnsHeaderMatch:
     rent_priority: int
     period_idx: int | None
     category_idx: int | None
+    bed_indices: tuple[tuple[str, int], ...] = ()
 
 
 def parse_bbox(value: str) -> BBox:
@@ -900,37 +977,45 @@ def _match_ons_category_column(headers: Sequence[str]) -> int | None:
     return None
 
 
+def _clean_header_words(base: str) -> str:
+    """Replace underscores and hyphens with spaces for token matching."""
+    return _WHITESPACE_RE.sub(" ", base.replace("_", " ").replace("-", " ")).strip()
+
+
 def _score_rent_header(header: str) -> int | None:
     """Rank how strongly a header names an overall/median ONS rent column.
 
-    Higher scores are preferred. Returns None for non-rent or disqualified
-    columns (indices, counts, percentage changes, quartiles).
+    Higher scores are preferred. Returns None for non-rent, bedroom-specific,
+    or disqualified columns (indices, counts, percentage changes, quartiles).
     """
     norm = _normalise_header_label(header)
     base = _strip_header_units(norm)
     if not base:
         return None
-    if _RENT_DISQUALIFIER_RE.search(base.replace("_", " ")) is not None:
+    clean = _clean_header_words(base)
+    if _RENT_DISQUALIFIER_RE.search(clean) is not None:
         return None
 
     if base == "median_rent_gbp":
         return 100
-    if "all categories" in base and "median" in base:
+    if "all categories" in clean and "median" in clean:
         return 95
-    if base in {"all categories", "all categories rent", "all property types"}:
+    if clean in {"all categories", "all categories rent", "all property types"}:
         return 90
-    if base in {
+    if _BREAKDOWN_HEADER_RE.search(clean) is not None:
+        return None
+    if clean in {
         "median monthly rent",
         "median rent",
         "median rental price",
         "median",
     }:
         return 85
-    if ("all categories" in base or "all property types" in base) and (
-        "rent" in base or "price" in base
+    if ("all categories" in clean or "all property types" in clean) and (
+        "rent" in clean or "price" in clean
     ):
         return 82
-    if base in {
+    if clean in {
         "rental price",
         "average rental price",
         "monthly rent",
@@ -938,10 +1023,98 @@ def _score_rent_header(header: str) -> int | None:
         "rent",
     }:
         return 75
-    if "median" in base and ("rent" in base or "price" in base):
+    if "median" in clean and ("rent" in clean or "price" in clean):
         return 70
-    if "rental price" in base or "monthly rent" in base:
+    if "rental price" in clean or "monthly rent" in clean:
         return 60
+    return None
+
+
+def _score_bedroom_header(header: str) -> tuple[str, int] | None:
+    """Classify a wide ONS header as a 1-bed, 2-bed, or 3-bed rent column.
+
+    Never maps 4-bedroom or 'four or more bedrooms' columns into 3-bed.
+
+    Returns:
+        Tuple `(canonical_column_name, priority_score)` or None.
+    """
+    norm = _normalise_header_label(header)
+    base = _strip_header_units(norm)
+    if not base:
+        return None
+    if base in BEDROOM_RENT_COLUMNS:
+        return (base, 100)
+
+    clean = _clean_header_words(base)
+    if _RENT_DISQUALIFIER_RE.search(clean) is not None:
+        return None
+    if _BED_4_RE.search(clean) is not None:
+        return None
+
+    matches: list[tuple[str, re.Pattern[str], int]] = []
+    if _BED_1_RE.search(clean) is not None:
+        matches.append(("median_rent_1bed_gbp", _BED_1_RE, 0))
+    if _BED_2_RE.search(clean) is not None:
+        matches.append(("median_rent_2bed_gbp", _BED_2_RE, 0))
+    if _BED_3_PLUS_RE.search(clean) is not None:
+        matches.append(("median_rent_3bed_gbp", _BED_3_PLUS_RE, -2))
+    elif _BED_3_EXACT_RE.search(clean) is not None:
+        matches.append(("median_rent_3bed_gbp", _BED_3_EXACT_RE, 0))
+
+    if len(matches) != 1:
+        return None
+
+    band_col, pattern, plus_penalty = matches[0]
+    remainder = _WHITESPACE_RE.sub(" ", pattern.sub(" ", clean)).strip()
+    rem_tokens = [tok for tok in remainder.split() if tok]
+    if any(tok not in _ALLOWED_BED_HEADER_TOKENS for tok in rem_tokens):
+        return None
+
+    if "median" in rem_tokens:
+        score = 95
+    elif any(tok in rem_tokens for tok in ("rent", "rents", "rental", "price")):
+        score = 85
+    else:
+        score = 80
+    return (band_col, score + plus_penalty)
+
+
+def _match_ons_bedroom_columns(
+    headers: Sequence[str],
+    *,
+    excluded: set[int],
+) -> tuple[tuple[str, int], ...]:
+    """Locate optional wide 1-bed, 2-bed, and 3-bed rent column indices."""
+    best_by_band: dict[str, tuple[int, int]] = {}
+    for idx, header in enumerate(headers):
+        if idx in excluded:
+            continue
+        scored = _score_bedroom_header(header)
+        if scored is None:
+            continue
+        band_col, score = scored
+        prev = best_by_band.get(band_col)
+        if prev is None or score > prev[1]:
+            best_by_band[band_col] = (idx, score)
+
+    return tuple(
+        (band_col, best_by_band[band_col][0])
+        for band_col in BEDROOM_RENT_COLUMNS
+        if band_col in best_by_band
+    )
+
+
+def _match_ons_category_band(category_norm: str) -> str | None:
+    """Map a normalised long-format ONS category value to a rent band column."""
+    clean = _clean_header_words(category_norm)
+    if category_norm in _ONS_ALL_CATEGORY_VALUES or clean in _ONS_ALL_CATEGORY_VALUES:
+        return "median_rent_gbp"
+    if clean in _ONS_1BED_CATEGORY_VALUES:
+        return "median_rent_1bed_gbp"
+    if clean in _ONS_2BED_CATEGORY_VALUES:
+        return "median_rent_2bed_gbp"
+    if clean in _ONS_3BED_CATEGORY_VALUES:
+        return "median_rent_3bed_gbp"
     return None
 
 
@@ -1041,6 +1214,16 @@ def _find_ons_header(
         category_idx = _match_ons_category_column(headers)
         if category_idx in {area_idx, rent_idx, period_idx}:
             category_idx = None
+        excluded = {area_idx, rent_idx}
+        if period_idx is not None:
+            excluded.add(period_idx)
+        if category_idx is not None:
+            excluded.add(category_idx)
+        bed_indices = (
+            ()
+            if rent_column is not None
+            else _match_ons_bedroom_columns(headers, excluded=excluded)
+        )
         return _OnsHeaderMatch(
             header_row_idx=row_idx,
             headers=headers,
@@ -1049,6 +1232,7 @@ def _find_ons_header(
             rent_priority=rent_priority,
             period_idx=period_idx,
             category_idx=category_idx,
+            bed_indices=bed_indices,
         )
     return None
 
@@ -1193,49 +1377,132 @@ def _tidy_ons_rows(
     header: _OnsHeaderMatch,
     *,
     source_label: str,
-) -> tuple[pl.DataFrame, str | None]:
+    explicit_rent_column: bool = False,
+) -> tuple[pl.DataFrame, str | None, tuple[str, ...]]:
     """Convert raw ONS rows below header into a tidy DataFrame.
 
-    Filters suppressed rents, optionally keeps 'All categories' when a long
-    category column is present, selects the latest period per area code for
-    multi-period time series, and aggregates ties with the median.
+    Filters suppressed rents, extracts optional 1-bed/2-bed/3-bed bands from
+    either wide columns or long-format bedroom category rows, selects the
+    latest valid period per (area_code, band) for multi-period time series,
+    and aggregates ties with the median.
     """
     data_rows = rows[header.header_row_idx + 1 :]
-    records: list[tuple[str, float, str | None, str | None]] = []
+    observations: list[tuple[str, str, float, str | None]] = []
+    detected_beds: list[str] = []
 
-    for row in data_rows:
-        if header.area_idx >= len(row) or header.rent_idx >= len(row):
-            continue
-        area_code = row[header.area_idx].strip().upper()
-        if not area_code:
-            continue
-        rent_val = _parse_ons_rent_value(row[header.rent_idx])
-        if rent_val is None:
-            continue
-        period_raw = (
-            row[header.period_idx].strip()
-            if header.period_idx is not None and header.period_idx < len(row)
-            else None
-        )
-        category_raw = (
-            _normalise_header_label(row[header.category_idx])
-            if header.category_idx is not None and header.category_idx < len(row)
-            else None
-        )
-        records.append((area_code, rent_val, period_raw, category_raw))
+    if header.bed_indices:
+        # Wide format with overall rent plus detected bedroom columns.
+        wide_cols: list[tuple[str, int]] = [
+            ("median_rent_gbp", header.rent_idx),
+            *header.bed_indices,
+        ]
+        detected_beds = [col for col, _idx in header.bed_indices]
+        raw_wide: list[tuple[str, str, float, str | None, str | None]] = []
+        for row in data_rows:
+            if header.area_idx >= len(row):
+                continue
+            area_code = row[header.area_idx].strip().upper()
+            if not area_code:
+                continue
+            period_raw = (
+                row[header.period_idx].strip()
+                if header.period_idx is not None and header.period_idx < len(row)
+                else None
+            )
+            category_raw = (
+                _normalise_header_label(row[header.category_idx])
+                if header.category_idx is not None and header.category_idx < len(row)
+                else None
+            )
+            for col_name, col_idx in wide_cols:
+                if col_idx >= len(row):
+                    continue
+                rent_val = _parse_ons_rent_value(row[col_idx])
+                if rent_val is None:
+                    continue
+                raw_wide.append(
+                    (area_code, col_name, rent_val, period_raw, category_raw)
+                )
 
-    if not records:
-        return (pl.DataFrame(schema=ONS_OUTPUT_SCHEMA), None)
+        if header.category_idx is not None:
+            all_cat_wide = [
+                rec for rec in raw_wide if rec[4] in _ONS_ALL_CATEGORY_VALUES
+            ]
+            if all_cat_wide:
+                raw_wide = all_cat_wide
+        observations = [
+            (area_code, col_name, rent_val, period_raw)
+            for area_code, col_name, rent_val, period_raw, _cat in raw_wide
+        ]
+    else:
+        raw_single: list[tuple[str, float, str | None, str | None]] = []
+        for row in data_rows:
+            if header.area_idx >= len(row) or header.rent_idx >= len(row):
+                continue
+            area_code = row[header.area_idx].strip().upper()
+            if not area_code:
+                continue
+            rent_val = _parse_ons_rent_value(row[header.rent_idx])
+            if rent_val is None:
+                continue
+            period_raw = (
+                row[header.period_idx].strip()
+                if header.period_idx is not None and header.period_idx < len(row)
+                else None
+            )
+            category_raw = (
+                _normalise_header_label(row[header.category_idx])
+                if header.category_idx is not None and header.category_idx < len(row)
+                else None
+            )
+            raw_single.append((area_code, rent_val, period_raw, category_raw))
 
-    if header.category_idx is not None:
-        all_cat_records = [rec for rec in records if rec[3] in _ONS_ALL_CATEGORY_VALUES]
-        if all_cat_records:
-            records = all_cat_records
+        if header.category_idx is not None and not explicit_rent_column:
+            mapped: list[tuple[str, str, float, str | None]] = []
+            seen_beds: set[str] = set()
+            for area_code, rent_val, period_raw, cat_raw in raw_single:
+                band = (
+                    _match_ons_category_band(cat_raw) if cat_raw is not None else None
+                )
+                if band is not None:
+                    mapped.append((area_code, band, rent_val, period_raw))
+                    if band in BEDROOM_RENT_COLUMNS:
+                        seen_beds.add(band)
+            if mapped:
+                observations = mapped
+                detected_beds = [
+                    col for col in BEDROOM_RENT_COLUMNS if col in seen_beds
+                ]
+            else:
+                observations = [
+                    (area_code, "median_rent_gbp", rent_val, period_raw)
+                    for area_code, rent_val, period_raw, _cat in raw_single
+                ]
+        else:
+            if header.category_idx is not None:
+                all_cat = [
+                    rec for rec in raw_single if rec[3] in _ONS_ALL_CATEGORY_VALUES
+                ]
+                if all_cat:
+                    raw_single = all_cat
+            observations = [
+                (area_code, "median_rent_gbp", rent_val, period_raw)
+                for area_code, rent_val, period_raw, _cat in raw_single
+            ]
+
+    output_rent_cols = ("median_rent_gbp", *detected_beds)
+    output_schema: dict[str, pl.DataType] = {
+        "area_code": pl.Utf8(),
+        **{col: pl.Float64() for col in output_rent_cols},
+    }
+
+    if not observations:
+        return (pl.DataFrame(schema=output_schema), None, tuple(detected_beds))
 
     latest_period_label: str | None = None
     if header.period_idx is not None:
-        parsed_records: list[tuple[str, float, date, str]] = []
-        for area_code, rent_val, period_raw, _cat in records:
+        parsed_obs: list[tuple[str, str, float, date]] = []
+        for area_code, col_name, rent_val, period_raw in observations:
             if not period_raw:
                 continue
             try:
@@ -1245,49 +1512,66 @@ def _tidy_ons_rows(
                     f"ONS input {source_label} has unparsable period "
                     f"in '{header.headers[header.period_idx]}': {period_raw!r}"
                 ) from exc
-            parsed_records.append((area_code, rent_val, period_date, period_raw))
+            parsed_obs.append((area_code, col_name, rent_val, period_date))
 
-        if not parsed_records:
-            return (pl.DataFrame(schema=ONS_OUTPUT_SCHEMA), None)
+        if not parsed_obs:
+            return (pl.DataFrame(schema=output_schema), None, tuple(detected_beds))
 
-        max_date_by_area: dict[str, date] = {}
-        global_max_date = parsed_records[0][2]
-        for area_code, _rent, period_date, _label in parsed_records:
-            prev = max_date_by_area.get(area_code)
+        max_date_by_key: dict[tuple[str, str], date] = {}
+        global_max_date = parsed_obs[0][3]
+        for area_code, col_name, _rent, period_date in parsed_obs:
+            key = (area_code, col_name)
+            prev = max_date_by_key.get(key)
             if prev is None or period_date > prev:
-                max_date_by_area[area_code] = period_date
+                max_date_by_key[key] = period_date
             if period_date > global_max_date:
                 global_max_date = period_date
 
         latest_period_label = global_max_date.isoformat()
-        area_codes = [
-            area_code
-            for area_code, _rent, period_date, _label in parsed_records
-            if period_date == max_date_by_area[area_code]
-        ]
-        rents = [
-            rent_val
-            for area_code, rent_val, period_date, _label in parsed_records
-            if period_date == max_date_by_area[area_code]
+        filtered_obs = [
+            (area_code, col_name, rent_val)
+            for area_code, col_name, rent_val, period_date in parsed_obs
+            if period_date == max_date_by_key[(area_code, col_name)]
         ]
     else:
-        area_codes = [rec[0] for rec in records]
-        rents = [rec[1] for rec in records]
+        filtered_obs = [
+            (area_code, col_name, rent_val)
+            for area_code, col_name, rent_val, _period in observations
+        ]
 
-    df = (
+    # Aggregate ties per (area_code, band) using the median, then pivot cleanly.
+    long_df = (
         pl.DataFrame(
             {
-                "area_code": pl.Series("area_code", area_codes, dtype=pl.Utf8),
-                "median_rent_gbp": pl.Series(
-                    "median_rent_gbp", rents, dtype=pl.Float64
+                "area_code": pl.Series(
+                    "area_code", [obs[0] for obs in filtered_obs], dtype=pl.Utf8
+                ),
+                "_band": pl.Series(
+                    "_band", [obs[1] for obs in filtered_obs], dtype=pl.Utf8
+                ),
+                "_rent": pl.Series(
+                    "_rent", [obs[2] for obs in filtered_obs], dtype=pl.Float64
                 ),
             }
         )
-        .group_by("area_code")
-        .agg(pl.col("median_rent_gbp").median().alias("median_rent_gbp"))
-        .sort("area_code")
+        .group_by(["area_code", "_band"])
+        .agg(pl.col("_rent").median().alias("_rent"))
     )
-    return (df, latest_period_label)
+
+    result_df = long_df.select("area_code").unique().sort("area_code")
+    for col_name in output_rent_cols:
+        band_df = long_df.filter(pl.col("_band") == col_name).select(
+            "area_code", pl.col("_rent").alias(col_name)
+        )
+        result_df = result_df.join(band_df, on="area_code", how="left")
+
+    # Ensure canonical output ordering and Float64 dtypes.
+    result_df = result_df.select(
+        pl.col("area_code").cast(pl.Utf8),
+        *(pl.col(col).cast(pl.Float64) for col in output_rent_cols),
+    ).sort("area_code")
+
+    return (result_df, latest_period_label, tuple(detected_beds))
 
 
 def _sheet_name_bonus(sheet_name: str, preamble_text: str = "") -> int:
@@ -1364,7 +1648,11 @@ def _load_ons_rows_from_xlsx(
                     for cell in row
                     if cell.strip()
                 )
-                score = header.rent_priority + _sheet_name_bonus(name, preamble)
+                score = (
+                    header.rent_priority
+                    + len(header.bed_indices)
+                    + _sheet_name_bonus(name, preamble)
+                )
                 if best_choice is None or score > best_choice[0]:
                     best_choice = (score, name, member, header)
 
@@ -1467,10 +1755,11 @@ def prepare_ons_rents(
     else:
         rows, header = _load_ons_rows_from_csv(raw_path, rent_column=rent_column)
 
-    tidy_df, latest_period = _tidy_ons_rows(
+    tidy_df, latest_period, bedroom_columns = _tidy_ons_rows(
         rows,
         header,
         source_label=str(raw_path),
+        explicit_rent_column=rent_column is not None,
     )
     _write_table_atomic(tidy_df, out_path)
 
@@ -1486,6 +1775,7 @@ def prepare_ons_rents(
         period_column=period_col_name,
         latest_period=latest_period,
         rows_written=tidy_df.height,
+        bedroom_columns=bedroom_columns,
     )
 
 

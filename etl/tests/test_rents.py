@@ -511,13 +511,16 @@ def test_hex_filter_preserves_lsoa_fallback_from_unfiltered_postcodes(
     assert table["median_price_k_gbp"].to_list() == [500]
 
 
-def test_lcmr_v1_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
-    """Verify exact LCMR v1 layout via struct.unpack and round-trip read."""
+def test_lcmr_v2_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
+    """Verify exact LCMR v2 layout via struct.unpack and round-trip read."""
     hexes = [item[0] for item in _distinct_london_hexes(3)]
     df = pl.DataFrame(
         {
             "hex_h3": pl.Series(hexes, dtype=pl.UInt64),
             "median_rent_gbp": pl.Series([0, 2150, 65535], dtype=pl.UInt16),
+            "median_rent_1bed_gbp": pl.Series([0, 1650, 42000], dtype=pl.UInt16),
+            "median_rent_2bed_gbp": pl.Series([0, 2250, 54000], dtype=pl.UInt16),
+            "median_rent_3bed_gbp": pl.Series([0, 2900, 65535], dtype=pl.UInt16),
             "median_price_k_gbp": pl.Series([450, 0, 1250], dtype=pl.UInt16),
         }
     )
@@ -525,24 +528,97 @@ def test_lcmr_v1_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
     written = rents.write_rents_bin(df, out_path)
 
     raw = out_path.read_bytes()
-    assert written == len(raw) == 12 + 3 * (8 + 2 + 2)
+    assert written == len(raw) == 12 + 3 * 18
 
     magic, version, flags, num_hexes = struct.unpack_from("<4sHHI", raw, 0)
     assert magic == b"LCMR"
-    assert version == 1
+    assert version == 2
     assert flags == 0
     assert num_hexes == 3
 
     unpacked_hexes = struct.unpack_from("<3Q", raw, 12)
     unpacked_rents = struct.unpack_from("<3H", raw, 12 + 24)
-    unpacked_prices = struct.unpack_from("<3H", raw, 12 + 24 + 6)
+    unpacked_1bed = struct.unpack_from("<3H", raw, 12 + 24 + 6)
+    unpacked_2bed = struct.unpack_from("<3H", raw, 12 + 24 + 12)
+    unpacked_3bed = struct.unpack_from("<3H", raw, 12 + 24 + 18)
+    unpacked_prices = struct.unpack_from("<3H", raw, 12 + 24 + 24)
     assert list(unpacked_hexes) == hexes
     assert list(unpacked_rents) == [0, 2150, 65535]
+    assert list(unpacked_1bed) == [0, 1650, 42000]
+    assert list(unpacked_2bed) == [0, 2250, 54000]
+    assert list(unpacked_3bed) == [0, 2900, 65535]
     assert list(unpacked_prices) == [450, 0, 1250]
 
     loaded = rents.read_rents_bin(out_path)
     assert loaded.schema == rents.RENTS_SCHEMA
     assert loaded.equals(df)
+
+
+def test_read_rents_bin_decodes_legacy_lcmr_v1_and_write_accepts_3_col_df(
+    tmp_path: Path,
+) -> None:
+    """Decode legacy LCMR v1 as zeros for bedroom bands and accept 3-col DF."""
+    hexes = [item[0] for item in _distinct_london_hexes(2)]
+    v1_path = tmp_path / "legacy_v1.bin"
+    v1_bytes = (
+        struct.pack("<4sHHI", b"LCMR", 1, 0, 2)
+        + struct.pack("<2Q", *hexes)
+        + struct.pack("<2H", 2400, 0)
+        + struct.pack("<2H", 650, 500)
+    )
+    v1_path.write_bytes(v1_bytes)
+
+    loaded_v1 = rents.read_rents_bin(v1_path)
+    assert loaded_v1.schema == rents.RENTS_SCHEMA
+    assert loaded_v1.to_dicts() == [
+        {
+            "hex_h3": hexes[0],
+            "median_rent_gbp": 2400,
+            "median_rent_1bed_gbp": 0,
+            "median_rent_2bed_gbp": 0,
+            "median_rent_3bed_gbp": 0,
+            "median_price_k_gbp": 650,
+        },
+        {
+            "hex_h3": hexes[1],
+            "median_rent_gbp": 0,
+            "median_rent_1bed_gbp": 0,
+            "median_rent_2bed_gbp": 0,
+            "median_rent_3bed_gbp": 0,
+            "median_price_k_gbp": 500,
+        },
+    ]
+
+    # Legacy 3-column DataFrame writes canonical LCMR v2 with 0 bedroom bands.
+    legacy_df = pl.DataFrame(
+        {
+            "hex_h3": pl.Series(hexes, dtype=pl.UInt64),
+            "median_rent_gbp": pl.Series([2400, 0], dtype=pl.UInt16),
+            "median_price_k_gbp": pl.Series([650, 500], dtype=pl.UInt16),
+        }
+    )
+    v2_path = tmp_path / "from_3col.bin"
+    written = rents.write_rents_bin(legacy_df, v2_path)
+    assert written == 12 + 2 * 18
+    assert rents.read_rents_bin(v2_path).equals(loaded_v1)
+
+    # Empty 3-column DataFrame also writes a valid 12-byte LCMR v2 header.
+    empty_3col = pl.DataFrame(
+        schema={
+            "hex_h3": pl.UInt64(),
+            "median_rent_gbp": pl.UInt16(),
+            "median_price_k_gbp": pl.UInt16(),
+        }
+    )
+    empty_path = tmp_path / "empty_3col.bin"
+    assert rents.write_rents_bin(empty_3col, empty_path) == 12
+    assert struct.unpack_from("<4sHHI", empty_path.read_bytes(), 0) == (
+        b"LCMR",
+        2,
+        0,
+        0,
+    )
+    assert rents.read_rents_bin(empty_path).schema == rents.RENTS_SCHEMA
 
 
 def test_write_rents_bin_clamps_u16_bounds_and_handles_empty(
@@ -589,19 +665,31 @@ def test_read_rents_bin_rejects_corrupt_files(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="magic"):
         rents.read_rents_bin(p)
 
-    # Bad version
-    p = tmp_path / "bad_version.bin"
-    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 2, 0, 0))
-    with pytest.raises(ValueError, match="version"):
-        rents.read_rents_bin(p)
+    # Bad version (neither 1 nor 2)
+    for bad_ver in (0, 3):
+        p = tmp_path / f"bad_version_{bad_ver}.bin"
+        p.write_bytes(struct.pack("<4sHHI", b"LCMR", bad_ver, 0, 0))
+        with pytest.raises(ValueError, match="version"):
+            rents.read_rents_bin(p)
 
     # Bad flags
     p = tmp_path / "bad_flags.bin"
-    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 1, 1, 0))
+    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 2, 1, 0))
     with pytest.raises(ValueError, match="flags"):
         rents.read_rents_bin(p)
 
-    # Truncated body
+    # Truncated v2 body (v1-sized payload declared as version 2)
+    p = tmp_path / "v1_len_with_v2_header.bin"
+    p.write_bytes(
+        struct.pack("<4sHHI", b"LCMR", 2, 0, 2)
+        + struct.pack("<2Q", *hexes)
+        + struct.pack("<2H", 1000, 2000)
+        + struct.pack("<2H", 400, 500)
+    )
+    with pytest.raises(ValueError, match="length"):
+        rents.read_rents_bin(p)
+
+    # Truncated v1 body
     p = tmp_path / "truncated_body.bin"
     p.write_bytes(struct.pack("<4sHHI", b"LCMR", 1, 0, 2) + struct.pack("<2Q", *hexes))
     with pytest.raises(ValueError, match="length"):
@@ -926,7 +1014,7 @@ def test_build_rents_snapshot_writes_bin_and_parquet(tmp_path: Path) -> None:
         total_hexes=2,
         hexes_with_rent=1,
         hexes_with_price=1,
-        bytes_written=12 + 2 * 12,
+        bytes_written=12 + 2 * 18,
     )
     bin_df = rents.read_rents_bin(out_bin)
     pq_df = pl.read_parquet(out_pq)
@@ -1457,7 +1545,14 @@ def test_empty_and_disjoint_inputs_return_empty_or_zero_metrics(
         ppd_path=blank_ppd,
     )
     assert empty_metrics_table.to_dicts() == [
-        {"hex_h3": h0, "median_rent_gbp": 0, "median_price_k_gbp": 0}
+        {
+            "hex_h3": h0,
+            "median_rent_gbp": 0,
+            "median_rent_1bed_gbp": 0,
+            "median_rent_2bed_gbp": 0,
+            "median_rent_3bed_gbp": 0,
+            "median_price_k_gbp": 0,
+        }
     ]
 
     unmatched_table = rents.build_rents_table(
@@ -1466,7 +1561,14 @@ def test_empty_and_disjoint_inputs_return_empty_or_zero_metrics(
         min_ppd_sales=1,
     )
     assert unmatched_table.to_dicts() == [
-        {"hex_h3": h0, "median_rent_gbp": 0, "median_price_k_gbp": 0}
+        {
+            "hex_h3": h0,
+            "median_rent_gbp": 0,
+            "median_rent_1bed_gbp": 0,
+            "median_rent_2bed_gbp": 0,
+            "median_rent_3bed_gbp": 0,
+            "median_price_k_gbp": 0,
+        }
     ]
 
     empty_filter = tmp_path / "empty_filter.bin"
@@ -1589,3 +1691,105 @@ def test_rents_subcommand_registers_prep(
     help_text = capsys.readouterr().out
     assert "build" in help_text
     assert "prep" in help_text
+
+
+def test_bedroom_rent_bands_aliases_dedup_and_independent_fallbacks(
+    tmp_path: Path,
+) -> None:
+    """Propagate 1/2/3-bed rents independently through LSOA -> MSOA -> LAD."""
+    (h0, lat0, lon0), (h1, lat1, lon1), (h2, lat2, lon2) = _distinct_london_hexes(3)
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd,msoa21cd,ladcd",
+                # h0: LSOA1 has all + 1bed, MSOA1 has 2bed, LAD1 has 3bed.
+                f"SW1A 1AA,{lat0},{lon0},LSOA1,MSOA1,LAD1",
+                # h1: LSOA2 has suppressed 1bed and missing 3bed -> falls back.
+                f"SW1A 2AA,{lat1},{lon1},LSOA2,MSOA2,LAD1",
+                # h2: unknown geography -> all zeros.
+                f"SW1A 3AA,{lat2},{lon2},LSOA9,MSOA9,LAD9",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ons_csv = tmp_path / "ons_aliases.csv"
+    ons_csv.write_text(
+        "\n".join(
+            [
+                "area_code,median_rent_gbp,rent_1bed,two_bed_rent,3bed_rent",
+                # Duplicate rows for LSOA1 deduplicate per band via median.
+                "LSOA1,2400,1800,..,:",
+                "LSOA1,2600,2000,[c],-",
+                "MSOA1,2300,1750,2550,[c]",
+                "LSOA2,..,..,2450,..",
+                "LAD1,2100,1600,2200,3100",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_csv,
+    )
+    assert table.schema == rents.RENTS_SCHEMA
+    by_hex = {row["hex_h3"]: row for row in table.to_dicts()}
+
+    assert by_hex[h0] == {
+        "hex_h3": h0,
+        "median_rent_gbp": 2500,
+        "median_rent_1bed_gbp": 1900,
+        "median_rent_2bed_gbp": 2550,
+        "median_rent_3bed_gbp": 3100,
+        "median_price_k_gbp": 0,
+    }
+    assert by_hex[h1] == {
+        "hex_h3": h1,
+        "median_rent_gbp": 2100,
+        "median_rent_1bed_gbp": 1600,
+        "median_rent_2bed_gbp": 2450,
+        "median_rent_3bed_gbp": 3100,
+        "median_price_k_gbp": 0,
+    }
+    assert by_hex[h2] == {
+        "hex_h3": h2,
+        "median_rent_gbp": 0,
+        "median_rent_1bed_gbp": 0,
+        "median_rent_2bed_gbp": 0,
+        "median_rent_3bed_gbp": 0,
+        "median_price_k_gbp": 0,
+    }
+
+    bin_path = tmp_path / "bands.bin"
+    written = rents.write_rents_bin(table, bin_path)
+    assert written == 12 + 3 * 18
+    assert rents.read_rents_bin(bin_path).equals(table)
+
+
+def test_lcmr_v2_matches_rust_shared_golden_file(tmp_path: Path) -> None:
+    """Verify Python LCMR v2 encode/decode matches the Rust golden file."""
+    golden = Path(__file__).parents[2] / "engine/router-core/tests/golden/rents_v2.bin"
+    expected = pl.DataFrame(
+        {
+            "hex_h3": pl.Series(
+                [0x0891_94AD_1683_FFFF, 0x0891_94AD_229B_FFFF], dtype=pl.UInt64
+            ),
+            "median_rent_gbp": pl.Series([2000, 0], dtype=pl.UInt16),
+            "median_rent_1bed_gbp": pl.Series([1550, 0], dtype=pl.UInt16),
+            "median_rent_2bed_gbp": pl.Series([2100, 0], dtype=pl.UInt16),
+            "median_rent_3bed_gbp": pl.Series([2700, 0], dtype=pl.UInt16),
+            "median_price_k_gbp": pl.Series([500, 0], dtype=pl.UInt16),
+        }
+    )
+
+    decoded = rents.read_rents_bin(golden)
+    assert decoded.equals(expected)
+
+    written_path = tmp_path / "rents_v2.bin"
+    rents.write_rents_bin(expected, written_path)
+    assert written_path.read_bytes() == golden.read_bytes()
