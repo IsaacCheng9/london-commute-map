@@ -2,6 +2,7 @@ import { latLngToCell } from "h3-js";
 import type { RemoteSnapshotBundle, RentSnapshot } from "./snapshotClient";
 import {
   OFFICE_HUBS,
+  RELIABILITY_DATA_NOTICE,
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
@@ -311,7 +312,7 @@ export class WasmEngine {
         ? `Couple overlap is governed by ${useB ? b.label : a.label}. ${driver}`
         : driver,
       reliabilityNotice:
-        "Station and legs follow the scheduled route. Percentiles use 50 draws and may favour other stations. Saturday shows scheduled travel home.",
+        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. Percentiles use 50 draws and may favour other stations. Saturday shows scheduled travel home.`,
     };
   }
 }

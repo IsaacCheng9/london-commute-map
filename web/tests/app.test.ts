@@ -244,9 +244,17 @@ describe("application routing and map interactions", () => {
     expect(el(".inspector-housing").textContent).toContain(
       "Illustrative Monthly Rent",
     );
-    expect(el(".inspector-disclosure").textContent).toContain("illustrative");
-    expect(el("#inspector-card").textContent).not.toMatch(
-      /empirical|historical|HSP|EJT/i,
+    const card = el("#inspector-card").textContent!;
+    const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
+    expect(el(".inspector-disclosure").textContent).toContain(
+      "figures are illustrative",
+    );
+    expect(demoCopy).not.toMatch(
+      /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,
+    );
+    expect(snapshotCopy).toMatch(/National Rail legs use service-level .*HSP/);
+    expect(snapshotCopy).toMatch(
+      /Tube, Elizabeth line, Overground and DLR.* coarser line-level data/,
     );
   });
 

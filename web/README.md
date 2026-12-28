@@ -35,6 +35,8 @@ When `VITE_SNAPSHOT_BASE_URL` is configured, the Web Worker validates the v1 bin
 
 Serve the wasm-bindgen web target glue alongside `router_wasm_bg.wasm`. The worker constructs `WasmRouter.from_snapshots` and caches the last pair of weekday and Saturday results. Weekdays arrive by 09:00, and Saturday shows scheduled travel home departing at 23:30. Both windows use 50 draws and seed 42. Station names and legs come from the scheduled route returned by `explain_hex` on selection.
 
+National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data. The inspector states this difference with both engines, and labels demo figures as illustrative.
+
 Preset hubs use matching timetable stop names. Dropped pins use the shortest walk edge in their resolution-9 cell. The worker adjusts the station time for that walk. When partners have different walks it runs separate queries and takes the maximum. Unsupported locations return a routing error.
 
 ## Binary Snapshot Contract

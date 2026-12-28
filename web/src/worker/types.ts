@@ -2,8 +2,6 @@ export type ReliabilityMode = "scheduled" | "p50" | "p90" | "sat_late";
 
 export type EngineSource = "wasm" | "demo";
 
-export type ReliabilitySource = "hsp" | "tfl_ejt" | "mixed";
-
 export type TransitMode =
   | "national_rail"
   | "tube"
@@ -24,6 +22,10 @@ export const RELIABILITY_LABELS: Readonly<Record<ReliabilityMode, string>> = {
   p90: "P90",
   sat_late: "Sat 23:30",
 };
+
+/** Describe how the source of real snapshot data differs between modes. */
+export const RELIABILITY_DATA_NOTICE =
+  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, so they cannot show how individual services perform.";
 
 export interface OfficeHub {
   readonly id: string;
@@ -135,7 +137,6 @@ export interface HexCommuteCell {
   readonly walkMins?: number;
   readonly pinAMins?: number | null;
   readonly pinBMins?: number | null;
-  readonly reliabilitySource?: ReliabilitySource;
 }
 
 export interface IsochroneRequest {
@@ -166,7 +167,6 @@ export interface RouteLeg {
   readonly durationMins: number;
   readonly cancelRatePct: number;
   readonly p90DelayMins: number;
-  readonly reliabilitySource?: "hsp" | "tfl_ejt";
 }
 
 export interface HexExplanation {
@@ -187,7 +187,6 @@ export interface HexExplanation {
   readonly pinBLegs?: readonly RouteLeg[];
   readonly degradationDriver: string;
   readonly reliabilityNotice: string;
-  readonly reliabilitySource?: ReliabilitySource;
 }
 
 export interface WorkerInitConfig {

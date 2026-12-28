@@ -8,25 +8,7 @@ import {
   RELIABILITY_MODES,
   getModeMinutes,
   hubToPinInput,
-  type ReliabilitySource,
-  type RouteLeg,
 } from "../src/worker/types";
-
-function expectedSourceFromLegs(legs: readonly RouteLeg[]): ReliabilitySource {
-  let hasHsp = false;
-  let hasTfl = false;
-  for (const leg of legs) {
-    if (leg.reliabilitySource === "hsp") {
-      hasHsp = true;
-    } else {
-      hasTfl = true;
-    }
-  }
-  if (hasHsp && hasTfl) {
-    return "mixed";
-  }
-  return hasHsp ? "hsp" : "tfl_ejt";
-}
 
 describe("LondonDemoEngine", () => {
   const engine = new LondonDemoEngine();
@@ -83,7 +65,6 @@ describe("LondonDemoEngine", () => {
     expect(satDelta).toBeGreaterThanOrEqual(25);
     expect(explanation.degradationDriver).toContain("Great Northern");
     expect(explanation.degradationDriver).toContain("8.2%");
-    expect(explanation.reliabilitySource).toBe("hsp");
     expect(explanation.legs.some((leg) => leg.routeName === "Great Northern")).toBe(
       true,
     );
@@ -113,7 +94,6 @@ describe("LondonDemoEngine", () => {
     expect(walthamstowSatDelta).toBeLessThan(12);
     expect(hatfieldSatDelta).toBeGreaterThan(walthamstowSatDelta * 2);
     expect(walthamstow.degradationDriver).toContain("Night Tube");
-    expect(walthamstow.reliabilitySource).toBe("tfl_ejt");
   });
 
   it("computes dual-pin couple overlap as max(Pin A, Pin B) and propagates unreachable cells", () => {
@@ -239,7 +219,7 @@ describe("LondonDemoEngine", () => {
     expect(resolved.snapWalkMins).toBeLessThanOrEqual(5);
   });
 
-  it("matches explainHex reliabilitySource with legs and computeIsochrone bestStationName across all 7 hubs x 4 modes", () => {
+  it("matches explainHex and computeIsochrone stations and walks across all 7 hubs x 4 modes", () => {
     for (const hub of OFFICE_HUBS) {
       const pinA = hubToPinInput(hub);
       for (const mode of RELIABILITY_MODES) {
@@ -253,10 +233,6 @@ describe("LondonDemoEngine", () => {
 
         for (const cell of isochrone.cells) {
           const explanation = engine.explainHex(cell.h3Index, mode, pinA, null);
-          expect(explanation.reliabilitySource).toBe(
-            expectedSourceFromLegs(explanation.legs),
-          );
-          expect(cell.reliabilitySource).toBe(explanation.reliabilitySource);
           expect(cell.bestStationName).toBe(explanation.bestStationName);
           expect(cell.walkMins).toBe(explanation.walkMins);
         }

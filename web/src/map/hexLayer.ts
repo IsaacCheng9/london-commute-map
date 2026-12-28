@@ -4,7 +4,6 @@ import {
   getModeMinutes,
   type HexCommuteCell,
   type ReliabilityMode,
-  type ReliabilitySource,
 } from "../worker/types";
 
 export type MapOverlayMode = "commute" | "rent";
@@ -42,7 +41,6 @@ export interface HexFeatureProperties {
   readonly walkMins?: number;
   readonly pinAMins?: number;
   readonly pinBMins?: number;
-  readonly reliabilitySource?: ReliabilitySource;
 }
 
 export interface HexPolygonFeature {
@@ -137,7 +135,6 @@ export function buildHexGeoJson(
         walkMins: cell.walkMins,
         pinAMins: cell.pinAMins ?? -1,
         pinBMins: cell.pinBMins ?? -1,
-        reliabilitySource: cell.reliabilitySource,
       },
       geometry: {
         type: "Polygon",

@@ -1,6 +1,7 @@
 import { cellToLatLng, gridDisk, latLngToCell } from "h3-js";
 import {
   OFFICE_HUBS,
+  RELIABILITY_DATA_NOTICE,
   RELIABILITY_LABELS,
   type HexCommuteCell,
   type HexExplanation,
@@ -8,7 +9,6 @@ import {
   type IsochroneResponse,
   type PinInput,
   type ReliabilityMode,
-  type ReliabilitySource,
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
@@ -29,7 +29,6 @@ interface LineProfile {
   readonly name: string;
   readonly operator: string;
   readonly mode: TransitMode;
-  readonly reliabilitySource: "hsp" | "tfl_ejt";
   readonly scheduledWaitMins: number;
   readonly p50DelayMins: number;
   readonly p90DelayMins: number;
@@ -66,11 +65,10 @@ interface HexGeometryMeta {
 interface TransitPathResult {
   readonly totalMins: number;
   readonly legs: readonly RouteLeg[];
-  readonly reliabilitySource: ReliabilitySource;
 }
 
 const DEMO_NOTICE =
-  "Reliability and housing figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices.";
+  `Reliability and housing figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
@@ -83,7 +81,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Great Northern",
     operator: "Govia Thameslink Railway",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 6,
     p50DelayMins: 4,
     p90DelayMins: 18,
@@ -100,7 +97,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Thameslink",
     operator: "Govia Thameslink Railway",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 5,
     p50DelayMins: 3,
     p90DelayMins: 13,
@@ -117,7 +113,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "South Western Railway",
     operator: "South Western Railway",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 5,
     p50DelayMins: 3,
     p90DelayMins: 12,
@@ -134,7 +129,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Southern",
     operator: "Govia Thameslink Railway",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 6,
     p50DelayMins: 4,
     p90DelayMins: 15,
@@ -151,7 +145,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Southeastern",
     operator: "Southeastern",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 6,
     p50DelayMins: 2,
     p90DelayMins: 11,
@@ -168,7 +161,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Great Western Railway",
     operator: "Great Western Railway",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 6,
     p50DelayMins: 3,
     p90DelayMins: 12,
@@ -185,7 +177,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Greater Anglia",
     operator: "Greater Anglia",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 5,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -202,7 +193,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "London Northwestern",
     operator: "West Midlands Trains",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 6,
     p50DelayMins: 3,
     p90DelayMins: 14,
@@ -219,7 +209,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "c2c",
     operator: "Trenitalia c2c",
     mode: "national_rail",
-    reliabilitySource: "hsp",
     scheduledWaitMins: 5,
     p50DelayMins: 1,
     p90DelayMins: 7,
@@ -236,7 +225,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Elizabeth line",
     operator: "TfL",
     mode: "elizabeth",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 3,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -253,7 +241,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Victoria line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 2,
     p50DelayMins: 1,
     p90DelayMins: 4,
@@ -270,7 +257,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Jubilee line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 2,
     p50DelayMins: 1,
     p90DelayMins: 5,
@@ -287,7 +273,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Northern line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 3,
     p50DelayMins: 2,
     p90DelayMins: 6,
@@ -304,7 +289,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Central line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 3,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -321,7 +305,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Piccadilly line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 3,
     p50DelayMins: 2,
     p90DelayMins: 7,
@@ -338,7 +321,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "District line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 4,
     p50DelayMins: 2,
     p90DelayMins: 9,
@@ -355,7 +337,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Metropolitan line",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 4,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -372,7 +353,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Circle & H&C lines",
     operator: "London Underground",
     mode: "tube",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 4,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -389,7 +369,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "DLR",
     operator: "TfL",
     mode: "dlr",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 3,
     p50DelayMins: 1,
     p90DelayMins: 5,
@@ -406,7 +385,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Windrush line",
     operator: "London Overground",
     mode: "overground",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 4,
     p50DelayMins: 2,
     p90DelayMins: 7,
@@ -423,7 +401,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Mildmay line",
     operator: "London Overground",
     mode: "overground",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 4,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -440,7 +417,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     name: "Weaver line",
     operator: "London Overground",
     mode: "overground",
-    reliabilitySource: "tfl_ejt",
     scheduledWaitMins: 5,
     p50DelayMins: 2,
     p90DelayMins: 8,
@@ -1776,35 +1752,6 @@ export function combineMaxMinutes(
   return Math.max(a, b);
 }
 
-function combineReliabilitySourcesFromLegs(
-  legsA: readonly RouteLeg[],
-  legsB: readonly RouteLeg[],
-): ReliabilitySource {
-  let hasHsp = false;
-  let hasTfl = false;
-  for (const leg of legsA) {
-    if (leg.reliabilitySource === "hsp") {
-      hasHsp = true;
-    } else {
-      hasTfl = true;
-    }
-  }
-  for (const leg of legsB) {
-    if (leg.reliabilitySource === "hsp") {
-      hasHsp = true;
-    } else {
-      hasTfl = true;
-    }
-  }
-  if (hasHsp && hasTfl) {
-    return "mixed";
-  }
-  if (hasHsp) {
-    return "hsp";
-  }
-  return "tfl_ejt";
-}
-
 interface AdjacencyItem {
   readonly neighborId: string;
   readonly lineId: string;
@@ -2016,7 +1963,6 @@ export class LondonDemoEngine {
           walkMins: evalA.walkMins,
           pinAMins: activePinA,
           pinBMins: null,
-          reliabilitySource: evalA.reliabilitySource,
         });
       } else {
         const evalB = this.evaluateHexForPin(
@@ -2047,10 +1993,6 @@ export class LondonDemoEngine {
           walkMins: primaryEval.walkMins,
           pinAMins,
           pinBMins,
-          reliabilitySource: combineReliabilitySourcesFromLegs(
-            evalA.legs,
-            evalB.legs,
-          ),
         });
       }
     }
@@ -2106,17 +2048,12 @@ export class LondonDemoEngine {
         legs: evalA.legs,
         degradationDriver: driver,
         reliabilityNotice: DEMO_NOTICE,
-        reliabilitySource: evalA.reliabilitySource,
       };
     }
 
     const resolvedB = this.resolvePin(pinB);
     const tablesB = this.getTablesForTarget(resolvedB.snappedStationId);
     const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB, mode);
-    const combinedSource = combineReliabilitySourcesFromLegs(
-      evalA.legs,
-      evalB.legs,
-    );
 
     const bMode = this.pickMode(evalB, mode);
     const bindingIsA = aMode === null || (bMode !== null && aMode >= bMode);
@@ -2157,7 +2094,6 @@ export class LondonDemoEngine {
       pinBLegs: evalB.legs,
       degradationDriver: coupleDriver,
       reliabilityNotice: DEMO_NOTICE,
-      reliabilitySource: combinedSource,
     };
   }
 
@@ -2342,8 +2278,6 @@ export class LondonDemoEngine {
       if (homebound) segments.reverse();
 
       const legs: RouteLeg[] = [];
-      let hasHsp = false;
-      let hasTfl = false;
 
       for (const seg of segments) {
         const line = LINES[seg.lineId];
@@ -2351,12 +2285,6 @@ export class LondonDemoEngine {
         const toStation = this.stationMap.get(seg.toId);
         if (!line || !fromStation || !toStation) {
           continue;
-        }
-
-        if (line.reliabilitySource === "hsp") {
-          hasHsp = true;
-        } else {
-          hasTfl = true;
         }
 
         const prevLeg = legs[legs.length - 1];
@@ -2377,18 +2305,13 @@ export class LondonDemoEngine {
             durationMins: Math.round(seg.mins + boarding),
             cancelRatePct: line.cancelRatePct,
             p90DelayMins: line.p90DelayMins,
-            reliabilitySource: line.reliabilitySource,
           });
         }
       }
 
-      const reliabilitySource: ReliabilitySource =
-        hasHsp && hasTfl ? "mixed" : hasHsp ? "hsp" : "tfl_ejt";
-
       pathByStation.set(stationId, {
         totalMins: roundedTotal,
         legs,
-        reliabilitySource,
       });
     }
 
@@ -2439,7 +2362,6 @@ export class LondonDemoEngine {
     bestStationName?: string;
     walkMins?: number;
     legs: readonly RouteLeg[];
-    reliabilitySource: ReliabilitySource;
   } {
     const sched = this.extractLegs(hex, pin, tables, "scheduled");
     const p50 = this.extractLegs(hex, pin, tables, "p50");
@@ -2479,7 +2401,6 @@ export class LondonDemoEngine {
       bestStationName: active.stationName,
       walkMins: active.walkMins,
       legs: active.legs,
-      reliabilitySource: active.reliabilitySource,
     };
   }
 
@@ -2494,7 +2415,6 @@ export class LondonDemoEngine {
     stationName?: string;
     walkMins?: number;
     legs: readonly RouteLeg[];
-    reliabilitySource: ReliabilitySource;
   } {
     const table = tables[mode];
     let bestTotal = Number.POSITIVE_INFINITY;
@@ -2515,7 +2435,7 @@ export class LondonDemoEngine {
     }
 
     if (!bestPath || !bestWalk) {
-      return { total: null, legs: [], reliabilitySource: "tfl_ejt" };
+      return { total: null, legs: [] };
     }
 
     return {
@@ -2524,7 +2444,6 @@ export class LondonDemoEngine {
       stationName: this.stationMap.get(bestWalk.stationId)?.name,
       walkMins: bestWalk.walkMins,
       legs: bestPath.legs,
-      reliabilitySource: bestPath.reliabilitySource,
     };
   }
 

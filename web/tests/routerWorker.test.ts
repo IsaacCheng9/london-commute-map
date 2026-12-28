@@ -244,6 +244,9 @@ describe("routerWorker message handler", () => {
         p90Mins: 25,
         satLateMins: 40,
         degradationDriver: "Risk",
+        reliabilityNotice: expect.stringMatching(
+          /^National Rail legs use service-level .*HSP.*Tube, Elizabeth line, Overground and DLR.*coarser line-level data.*50 draws/,
+        ),
         legs: [
           {
             mode: "tube",
