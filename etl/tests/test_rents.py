@@ -9,7 +9,7 @@ import h3
 import polars as pl
 import pytest
 
-from commute_etl import rents
+from commute_etl import rents, walks
 
 
 def _distinct_london_hexes(count: int) -> list[tuple[int, float, float]]:
@@ -362,7 +362,7 @@ def test_ppd_titled_parquet_without_optional_columns_and_datetime_dates(
 
 @pytest.mark.parametrize(
     "filter_kind",
-    ["csv_int", "csv_str", "parquet", "lcmw_16", "lcmw_12", "lcmr"],
+    ["csv_int", "csv_str", "parquet", "lcmw_20", "lcmw_16", "lcmw_12", "lcmr"],
 )
 def test_hex_filter_scoping_across_formats(
     tmp_path: Path,
@@ -409,6 +409,18 @@ def test_hex_filter_scoping_across_formats(
         pl.DataFrame({"hex_h3": pl.Series(keep, dtype=pl.UInt64)}).write_parquet(
             filter_path
         )
+    elif filter_kind == "lcmw_20":
+        filter_path = tmp_path / "h3_walks.bin"
+        walks.write_walks_bin(
+            walks.WalksTable(
+                hex_h3_indices=tuple(keep),
+                station_edge_offsets=(0, 2),
+                edge_hex_ids=(0, 1),
+                edge_walk_mins=(5, 10),
+            ),
+            filter_path,
+        )
+        assert rents.read_hex_filter(filter_path) == {h0, h2}
     elif filter_kind == "lcmw_16":
         filter_path = tmp_path / "h3_walks.bin"
         _write_lcmw_bin(filter_path, keep, header_bytes=16)
