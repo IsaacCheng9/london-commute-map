@@ -75,7 +75,6 @@ interface Router {
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
   query_isochrone(stop: number, ...args: QueryArgs): Times;
-  query_dual_isochrone(a: number, b: number, ...args: QueryArgs): Times;
   explain_hex(hex: number, stop: number, ...args: QueryArgs): Explanation;
 }
 

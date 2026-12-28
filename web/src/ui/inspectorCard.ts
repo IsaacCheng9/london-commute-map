@@ -422,7 +422,7 @@ export class HexInspectorCard {
       return null;
     }
     const note = document.createElement("p");
-    note.className = "walk-alternative";
+    note.className = "inspector-disclosure__text walk-alternative";
     note.textContent = `Walk-only alternative: about ${directWalkMins} min directly ${homebound ? "from" : "to"} ${pin.label} (no rail delay risk).`;
     return note;
   }
