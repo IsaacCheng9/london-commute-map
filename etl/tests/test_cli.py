@@ -8,7 +8,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 
-from commute_etl import __version__, cli, hsp
+from commute_etl import __version__, cli, hsp, walks
 from commute_etl.r2 import R2Config, R2Store, S3Client
 from commute_etl.tfl import DatasetCompactionResult, PollResult
 
@@ -422,3 +422,224 @@ def test_main_tfl_compact_rejects_invalid_date(
         cli.main(["tfl", "compact", "--date", bad_date])
 
     assert exc_info.value.code == 2
+
+
+def test_main_walks_without_subcommand_prints_help(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Print walks subcommand help when invoked as `commute-etl walks`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(["walks"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "commute-etl walks" in captured.out
+    assert "build" in captured.out
+
+
+def test_main_walks_build_forwards_optional_routing_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forward non-default routing and parquet flags to walks.build_walks."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    osm_path = tmp_path / "london.osm.pbf"
+    stations_path = tmp_path / "stations.csv"
+    out_bin = tmp_path / "h3_walks.bin"
+    out_pq = tmp_path / "h3_walks.parquet"
+    captured_kwargs: dict[str, Any] = {}
+
+    def fake_build_walks(**kwargs: Any) -> walks.WalksBuildResult:
+        captured_kwargs.update(kwargs)
+        table = walks.WalksTable(
+            hex_h3_indices=(100,),
+            station_edge_offsets=(0, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        )
+        return walks.WalksBuildResult(
+            table=table,
+            out_path=kwargs["out_path"],
+            bytes_written=39,
+            parquet_path=kwargs["parquet_out"],
+            graph_nodes=2,
+            graph_ways=1,
+            snapped_stations=1,
+            unsnapped_stations=0,
+        )
+
+    monkeypatch.setattr(walks, "build_walks", fake_build_walks)
+
+    exit_code = cli.main(
+        [
+            "walks",
+            "build",
+            "--osm",
+            str(osm_path),
+            "--stations",
+            str(stations_path),
+            "--out",
+            str(out_bin),
+            "--parquet-out",
+            str(out_pq),
+            "--max-walk-mins",
+            "12",
+            "--walk-speed-kmh",
+            "5.4",
+            "--max-snap-m",
+            "175.5",
+        ]
+    )
+
+    assert exit_code == 0
+    assert captured_kwargs == {
+        "osm_path": osm_path,
+        "stations_path": stations_path,
+        "out_path": out_bin,
+        "parquet_out": out_pq,
+        "max_walk_mins": 12,
+        "walk_speed_kmh": 5.4,
+        "max_snap_m": 175.5,
+    }
+    output = capsys.readouterr().out
+    assert "39 bytes" in output
+    assert "1 stations (1 snapped, 0 unsnapped)" in output
+    assert str(out_pq) in output
+
+
+def test_main_walks_build_dispatches_csv_and_parquet_out(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Build h3_walks.bin and Parquet via `commute-etl walks build`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    osm_path = tmp_path / "mini.osm"
+    osm_path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <way id="10">\n'
+        '    <nd ref="1"/>\n'
+        '    <nd ref="2"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    stations_csv = tmp_path / "stations.csv"
+    stations_csv.write_text(
+        "station_id,lat,lon,name\n0,51.5308,-0.1238,Kings Cross\n",
+        encoding="utf-8",
+    )
+    out_bin = tmp_path / "h3_walks.bin"
+    out_pq = tmp_path / "h3_walks.parquet"
+
+    exit_code = cli.main(
+        [
+            "walks",
+            "build",
+            "--osm",
+            str(osm_path),
+            "--stations",
+            str(stations_csv),
+            "--out",
+            str(out_bin),
+            "--parquet-out",
+            str(out_pq),
+            "--max-walk-mins",
+            "15",
+            "--walk-speed-kmh",
+            "4.8",
+            "--max-snap-m",
+            "250",
+        ]
+    )
+
+    assert exit_code == 0
+    assert out_bin.is_file()
+    assert out_pq.is_file()
+    output = capsys.readouterr().out
+    assert "1 stations" in output
+    assert "unique H3 hexes" in output
+    assert "edges" in output
+    assert f"{out_bin.stat().st_size} bytes" in output
+    assert str(out_pq) in output
+
+
+def test_main_walks_build_accepts_parquet_stations(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accept Parquet stations input in `commute-etl walks build`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    osm_path = tmp_path / "mini.osm"
+    osm_path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <way id="10">\n'
+        '    <nd ref="1"/>\n'
+        '    <nd ref="2"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    stations_pq = tmp_path / "stations.parquet"
+    pl.DataFrame({"station_id": [0], "lat": [51.5308], "lon": [-0.1238]}).write_parquet(
+        stations_pq
+    )
+    out_bin = tmp_path / "h3_walks.bin"
+
+    exit_code = cli.main(
+        [
+            "walks",
+            "build",
+            "--osm",
+            str(osm_path),
+            "--stations",
+            str(stations_pq),
+            "--out",
+            str(out_bin),
+        ]
+    )
+
+    assert exit_code == 0
+    assert out_bin.is_file()
+    output = capsys.readouterr().out
+    assert "1 stations" in output
+
+
+def test_main_walks_build_validation_error_returns_exit_code_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return exit code 2 with stderr message on invalid walks build args."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(
+        [
+            "walks",
+            "build",
+            "--osm",
+            str(tmp_path / "missing.osm"),
+            "--stations",
+            str(tmp_path / "missing.csv"),
+            "--out",
+            str(tmp_path / "h3_walks.bin"),
+            "--max-walk-mins",
+            "25",
+        ]
+    )
+
+    assert exit_code == 2
+    captured = capsys.readouterr()
+    assert "max_walk_mins" in captured.err

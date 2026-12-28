@@ -12,6 +12,7 @@ from commute_etl.env import load_dotenv
 from commute_etl.hsp import register_hsp_commands
 from commute_etl.r2 import R2Store
 from commute_etl.tfl import HUB_STOP_POINTS, compact_day, poll_tfl
+from commute_etl.walks import register_walks_commands
 
 _DEFAULT_TFL_OUT_DIR = Path("data/tfl")
 
@@ -193,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
     register_hsp_commands(subparsers)
     _register_tfl_commands(subparsers)
+    register_walks_commands(subparsers)
     return parser
 
 
