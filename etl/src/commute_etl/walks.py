@@ -430,7 +430,10 @@ def load_stations(path: Path) -> list[Station]:
 
     suffix = path.suffix.lower()
     if suffix == ".csv":
-        df = pl.read_csv(path)
+        try:
+            df = pl.read_csv(path)
+        except pl.exceptions.NoDataError as exc:
+            raise ValueError("Stations file is empty") from exc
     elif suffix in {".parquet", ".pq"}:
         df = pl.read_parquet(path)
     else:

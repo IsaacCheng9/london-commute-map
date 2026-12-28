@@ -349,6 +349,108 @@ class TestDijkstraAndH3Projection:
         assert result.snapped_stations == 0
         assert result.unsnapped_stations == 0
 
+    @pytest.mark.parametrize(
+        (
+            "max_walk_mins",
+            "walk_speed_kmh",
+            "max_snap_m",
+            "steps_penalty",
+            "match",
+        ),
+        [
+            (-1, 4.8, 300.0, 1.25, "max_walk_mins"),
+            (21, 4.8, 300.0, 1.25, "max_walk_mins"),
+            (True, 4.8, 300.0, 1.25, "max_walk_mins"),
+            (20, 0.0, 300.0, 1.25, "walk_speed_kmh"),
+            (20, -4.8, 300.0, 1.25, "walk_speed_kmh"),
+            (20, math.nan, 300.0, 1.25, "walk_speed_kmh"),
+            (20, math.inf, 300.0, 1.25, "walk_speed_kmh"),
+            (20, 4.8, -1.0, 1.25, "max_snap_m"),
+            (20, 4.8, math.nan, 1.25, "max_snap_m"),
+            (20, 4.8, math.inf, 1.25, "max_snap_m"),
+            (20, 4.8, 300.0, 0.99, "steps_penalty"),
+            (20, 4.8, 300.0, 0.0, "steps_penalty"),
+            (20, 4.8, 300.0, math.nan, "steps_penalty"),
+            (20, 4.8, 300.0, math.inf, "steps_penalty"),
+        ],
+    )
+    def test_validate_parameters_rejects_invalid_values(
+        self,
+        max_walk_mins: int,
+        walk_speed_kmh: float,
+        max_snap_m: float,
+        steps_penalty: float,
+        match: str,
+    ) -> None:
+        """Reject invalid walk cutoff, speed, snap radius, and steps penalty."""
+        with pytest.raises(ValueError, match=match):
+            walks._validate_parameters(
+                max_walk_mins=max_walk_mins,
+                walk_speed_kmh=walk_speed_kmh,
+                max_snap_m=max_snap_m,
+                steps_penalty=steps_penalty,
+            )
+
+    def test_dijkstra_bounded_returns_empty_when_initial_exceeds_cutoff(
+        self,
+    ) -> None:
+        """Return no reached nodes when snap_secs exceeds max_walk_secs."""
+        adj = {1: [(2, 30.0)], 2: [(1, 30.0)]}
+        assert walks._dijkstra_bounded(adj, 1, 61.0, 60.0) == {}
+
+    def test_build_walks_emits_only_origin_hex_when_snap_exceeds_cutoff(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Keep only the station cell when snap walk time exceeds cutoff."""
+        cell_a = h3.latlng_to_cell(51.5308, -0.1238, 9)
+        cell_b = next(c for c in h3.grid_ring(cell_a, 1))
+        a_lat, a_lon = h3.cell_to_latlng(cell_a)
+        b_lat, b_lon = h3.cell_to_latlng(cell_b)
+        st_lat = a_lat + 0.15 * (b_lat - a_lat)
+        st_lon = a_lon + 0.15 * (b_lon - a_lon)
+        n1_lat = b_lat + 0.15 * (a_lat - b_lat)
+        n1_lon = b_lon + 0.15 * (a_lon - b_lon)
+        n2_lat = _offset_lat_m(n1_lat, 100.0)
+        snap_dist_m = walks.haversine_m(st_lat, st_lon, n1_lat, n1_lon)
+        # About 240 m snap takes about 180 s at 4.8 km/h, exceeding 1 min.
+        assert 150.0 < snap_dist_m < 290.0
+
+        osm_path = _write_osm_xml(
+            tmp_path / "snap_exceeds.osm",
+            f"""
+            <node id="1" lat="{n1_lat:.7f}" lon="{n1_lon:.7f}"/>
+            <node id="2" lat="{n2_lat:.7f}" lon="{n1_lon:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+        stations_path = tmp_path / "stations.csv"
+        stations_path.write_text(
+            f"station_id,lat,lon\n0,{st_lat:.7f},{st_lon:.7f}\n",
+            encoding="utf-8",
+        )
+        out_bin = tmp_path / "h3_walks.bin"
+
+        result = walks.build_walks(
+            osm_path=osm_path,
+            stations_path=stations_path,
+            out_path=out_bin,
+            max_walk_mins=1,
+            walk_speed_kmh=4.8,
+            max_snap_m=300.0,
+        )
+
+        st_h3 = h3.str_to_int(h3.latlng_to_cell(st_lat, st_lon, 9))
+        n1_h3 = h3.str_to_int(h3.latlng_to_cell(n1_lat, n1_lon, 9))
+        assert st_h3 != n1_h3
+        assert result.snapped_stations == 1
+        assert result.unsnapped_stations == 0
+        assert dict(result.table.station_edges(0)) == {st_h3: 0}
+
 
 class TestBinaryFormat:
     """Tests for LCMW v1 binary encoding, exact byte layout, and validation."""
@@ -635,30 +737,86 @@ class TestLoadStationsAndEndToEnd:
             walks.Station(1, 51.5155, -0.0722, None),
         ]
 
-    def test_load_stations_validation_errors(self, tmp_path: Path) -> None:
-        """Reject bad formats, missing columns, gaps, and invalid coords."""
-        bad_ext = tmp_path / "stations.json"
-        bad_ext.write_text("[]", encoding="utf-8")
-        with pytest.raises(ValueError, match="Unsupported stations file format"):
-            walks.load_stations(bad_ext)
+    def test_load_stations_missing_file_raises(self, tmp_path: Path) -> None:
+        """Raise FileNotFoundError when the stations file does not exist."""
+        with pytest.raises(FileNotFoundError, match="Stations file not found"):
+            walks.load_stations(tmp_path / "missing_stations.csv")
 
-        missing_col = tmp_path / "missing.csv"
-        missing_col.write_text("station_id,lat\n0,51.5\n", encoding="utf-8")
-        with pytest.raises(ValueError, match="missing required columns"):
-            walks.load_stations(missing_col)
+    def test_load_stations_zero_row_tables_return_empty(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Return an empty list for valid 0-row CSV and Parquet tables."""
+        empty_csv = tmp_path / "empty_rows.csv"
+        empty_csv.write_text("station_id,lat,lon\n", encoding="utf-8")
+        assert walks.load_stations(empty_csv) == []
 
-        non_contiguous = tmp_path / "gap.csv"
-        non_contiguous.write_text(
-            "station_id,lat,lon\n0,51.5,-0.1\n2,51.6,-0.1\n",
-            encoding="utf-8",
-        )
-        with pytest.raises(ValueError, match="contiguous"):
-            walks.load_stations(non_contiguous)
+        empty_pq = tmp_path / "empty_rows.parquet"
+        pl.DataFrame(
+            schema={"station_id": pl.Int64(), "lat": pl.Float64(), "lon": pl.Float64()}
+        ).write_parquet(empty_pq)
+        assert walks.load_stations(empty_pq) == []
 
-        bad_lat = tmp_path / "bad_lat.csv"
-        bad_lat.write_text("station_id,lat,lon\n0,95.0,-0.1\n", encoding="utf-8")
-        with pytest.raises(ValueError, match="Invalid latitude"):
-            walks.load_stations(bad_lat)
+    @pytest.mark.parametrize(
+        ("filename", "content", "match"),
+        [
+            ("stations.json", "[]", "Unsupported stations file format"),
+            ("empty.csv", "", "Stations file is empty"),
+            ("missing.csv", "station_id,lat\n0,51.5\n", "missing required columns"),
+            (
+                "null_id.csv",
+                "station_id,lat,lon\n0,51.5,-0.1\n,51.6,-0.1\n",
+                "null",
+            ),
+            (
+                "null_lat.csv",
+                "station_id,lat,lon\n0,51.5,-0.1\n1,,-0.1\n",
+                "null",
+            ),
+            (
+                "null_lon.csv",
+                "station_id,lat,lon\n0,51.5,-0.1\n1,51.6,\n",
+                "null",
+            ),
+            (
+                "duplicate.csv",
+                "station_id,lat,lon\n0,51.5,-0.1\n0,51.6,-0.1\n",
+                "Duplicate station_id",
+            ),
+            (
+                "gap.csv",
+                "station_id,lat,lon\n0,51.5,-0.1\n2,51.6,-0.1\n",
+                "contiguous",
+            ),
+            (
+                "bad_lat.csv",
+                "station_id,lat,lon\n0,95.0,-0.1\n",
+                "Invalid latitude",
+            ),
+            (
+                "bad_lon_high.csv",
+                "station_id,lat,lon\n0,51.5,185.0\n",
+                "Invalid longitude",
+            ),
+            (
+                "bad_lon_low.csv",
+                "station_id,lat,lon\n0,51.5,-181.0\n",
+                "Invalid longitude",
+            ),
+        ],
+    )
+    def test_load_stations_validation_errors(
+        self,
+        tmp_path: Path,
+        filename: str,
+        content: str,
+        match: str,
+    ) -> None:
+        """Reject empty files, bad formats, nulls, duplicates, and bad coords."""
+        path = tmp_path / filename
+        path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError, match=match):
+            walks.load_stations(path)
 
     def test_build_walks_end_to_end_with_parquet_export(self, tmp_path: Path) -> None:
         """Run full build_walks pipeline producing LCMW v1 and Parquet."""
