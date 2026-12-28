@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LocationSearch,
@@ -7,6 +8,7 @@ import {
   searchPlaces,
   type SearchPlace,
 } from "../src/ui/search";
+import type { HexCommuteCell } from "../src/worker/types";
 
 function jsonResponse(body: unknown, ok = true, status = 200): Response {
   return {
@@ -112,6 +114,86 @@ describe("searchPlaces", () => {
         source: "outcode",
       },
     ]);
+  });
+
+  it("falls back from postcodes.io 404 to Photon for outcode-shaped landmarks like O2", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://api.postcodes.io/outcodes/O2") {
+        return jsonResponse({ status: 404, error: "Outcode not found" }, false, 404);
+      }
+      expect(url).toBe(
+        "https://photon.komoot.io/api/?q=O2&lat=51.509&lon=-0.118&bbox=-1.0,51.0,0.7,52.0&limit=5",
+      );
+      return jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [0.0032, 51.503] },
+            properties: {
+              osm_id: 909,
+              name: "The O2",
+              district: "Greenwich",
+              city: "London",
+            },
+          },
+        ],
+      });
+    });
+
+    const results = await searchPlaces(
+      "O2",
+      localPlaces,
+      fetchMock as typeof fetch,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(results).toEqual([
+      {
+        id: "area:909",
+        label: "The O2",
+        subtitle: "Greenwich, London",
+        lng: 0.0032,
+        lat: 51.503,
+        source: "area",
+      },
+    ]);
+  });
+
+  it("deduplicates stations in buildLocalPlaces using the minimum walkMins cell", () => {
+    const farHex = latLngToCell(51.455, -0.118, 9);
+    const closestHex = latLngToCell(51.4627, -0.1145, 9);
+    const midHex = latLngToCell(51.459, -0.112, 9);
+
+    const makeCell = (h3Index: string, walkMins: number): HexCommuteCell => ({
+      h3Index,
+      scheduledMins: 22,
+      p50Mins: 24,
+      p90Mins: 29,
+      satLateMins: 31,
+      medianRentGbp: 2000,
+      medianPriceKGbp: 500,
+      bestStationId: "stn-brixton",
+      bestStationName: "Brixton",
+      walkMins,
+    });
+
+    const places = buildLocalPlaces([
+      makeCell(farHex, 14),
+      makeCell(closestHex, 3),
+      makeCell(midHex, 9),
+    ]);
+
+    const brixtonMatches = places.filter((place) => place.label === "Brixton");
+    expect(brixtonMatches).toHaveLength(1);
+    const [expectedLat, expectedLng] = cellToLatLng(closestHex);
+    expect(brixtonMatches[0]).toMatchObject({
+      id: "station:stn-brixton",
+      label: "Brixton",
+      source: "station",
+      lat: expectedLat,
+      lng: expectedLng,
+    });
   });
 
   it("resolves London neighbourhoods via Photon and filters out-of-London results", async () => {
@@ -498,24 +580,24 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     const resultsList = host.querySelector<HTMLElement>(".search-results")!;
 
-    // Outside click during debounce cancels the scheduled fetch.
+    // Outside pointerdown during debounce cancels the scheduled fetch.
     input.value = "Hackney";
     input.dispatchEvent(new Event("input"));
     expect(resultsList.hidden).toBe(false);
-    outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(resultsList.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(220);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(resultsList.hidden).toBe(true);
 
-    // Outside click while fetch is in-flight aborts the request and ignores late resolution.
+    // Outside pointerdown while fetch is in-flight aborts the request and ignores late resolution.
     input.value = "Clapham";
     input.dispatchEvent(new Event("input"));
     vi.advanceTimersByTime(220);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
 
-    outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(signals[0]?.aborted).toBe(true);
     expect(resultsList.hidden).toBe(true);
 
@@ -533,6 +615,167 @@ describe("LocationSearch UI", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(resultsList.hidden).toBe(true);
+
+    search.dispose();
+  });
+
+  it("clears input, pending requests, feedback, and dropdown via .search-clear and clear()", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const clearBtn = host.querySelector<HTMLButtonElement>(".search-clear")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+    const feedback = host.querySelector<HTMLElement>(".search-feedback")!;
+
+    expect(clearBtn.hidden).toBe(true);
+
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    search.setFeedback("No mapped station nearby.");
+    expect(clearBtn.hidden).toBe(false);
+    expect(resultsList.hidden).toBe(false);
+    expect(feedback.hidden).toBe(false);
+
+    clearBtn.click();
+    expect(input.value).toBe("");
+    expect(clearBtn.hidden).toBe(true);
+    expect(resultsList.hidden).toBe(true);
+    expect(feedback.hidden).toBe(true);
+    expect(document.activeElement).toBe(input);
+
+    await vi.advanceTimersByTimeAsync(220);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Direct clear() also resets state cleanly.
+    input.value = "Bank";
+    input.dispatchEvent(new Event("input"));
+    search.setFeedback("Temporary notice");
+    search.clear();
+    expect(input.value).toBe("");
+    expect(clearBtn.hidden).toBe(true);
+    expect(resultsList.hidden).toBe(true);
+    expect(feedback.hidden).toBe(true);
+
+    search.dispose();
+  });
+
+  it("wraps ArrowUp navigation from the first result to the last", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 1, name: "Peckham", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.07, 51.47] },
+            properties: { osm_id: 2, name: "Peckham Rye", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.065, 51.475] },
+            properties: { osm_id: 3, name: "Peckham Park", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(
+      host.querySelectorAll(".search-result")[0]?.classList.contains(
+        "is-active",
+      ),
+    ).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    expect(
+      host.querySelectorAll(".search-result")[2]?.classList.contains(
+        "is-active",
+      ),
+    ).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    expect(
+      host.querySelectorAll(".search-result")[1]?.classList.contains(
+        "is-active",
+      ),
+    ).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "Peckham Rye" }),
+    );
+
+    search.dispose();
+  });
+
+  it("flushes a pending debounce on Enter when there are no local matches", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 1, name: "Peckham", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Pressing Enter before the debounce expires triggers remote lookup immediately.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onInspectPlace).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    });
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Peckham",
+    );
+
+    // Advancing past the original debounce window does not fire a duplicate fetch.
+    await vi.advanceTimersByTimeAsync(220);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     search.dispose();
   });

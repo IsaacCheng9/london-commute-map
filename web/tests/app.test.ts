@@ -908,6 +908,66 @@ describe("application routing and map interactions", () => {
     });
     expect(el(".snap-caption").textContent).toBe("Bank (via Bank / Monument)");
   });
+
+  it("sets Workplace B from search in two-workplace mode and guards inspect while loading", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ type: "FeatureCollection", features: [] }),
+    })) as unknown as typeof fetch;
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Enable two-workplace mode so search shows Office A / Office B actions.
+    el(".couple-toggle input").click();
+    await route();
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+    searchInput.value = "Soho";
+    searchInput.dispatchEvent(new Event("input"));
+
+    const officeBBtn = el(".search-result__action--b");
+    expect(officeBBtn.textContent).toBe("Office B");
+    officeBBtn.click();
+
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    expect(payload.pinB).toMatchObject({
+      label: "Soho / Mayfair",
+      hubId: "soho_mayfair",
+    });
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ zoom: 12 }),
+    );
+
+    // While the isochrone request is still in flight, inspecting a place shows loading feedback.
+    searchInput.value = "Bank";
+    searchInput.dispatchEvent(new Event("input"));
+    el(".search-result__main").click();
+
+    expect(el(".search-feedback").hidden).toBe(false);
+    expect(el(".search-feedback").textContent).toBe(
+      "Still updating commute times. Try again in a moment.",
+    );
+    expect(requests).toHaveLength(0);
+
+    // Complete the in-flight recompute and verify Workplace B caption updates.
+    const result = engine.computeIsochrone(payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(el(".pin-b-section .snap-caption").textContent).toContain(
+      "Workplace B: Soho / Mayfair",
+    );
+
+    vi.useRealTimers();
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {

@@ -454,7 +454,12 @@ export async function searchPlaces(
 
     if (OUTCODE_RE.test(trimmed)) {
       const outcode = await fetchOutcodePlace(trimmed, fetchImpl, signal);
-      return outcode ? mergePlaces(localMatches, [outcode]) : localMatches;
+      if (outcode) {
+        return mergePlaces(localMatches, [outcode]);
+      }
+      if (signal?.aborted) {
+        return localMatches;
+      }
     }
 
     const areas = await fetchPhotonPlaces(trimmed, fetchImpl, signal);
@@ -489,7 +494,7 @@ export class LocationSearch {
   private abortController: AbortController | null = null;
   private requestSeq = 0;
 
-  private readonly onDocumentPointerDown: (event: MouseEvent) => void;
+  private readonly onDocumentPointerDown: (event: PointerEvent) => void;
 
   constructor(
     container: HTMLElement,
@@ -562,9 +567,9 @@ export class LocationSearch {
       this.handleKeyDown(event),
     );
 
-    this.onDocumentPointerDown = (event: MouseEvent) => {
+    this.onDocumentPointerDown = (event: PointerEvent) => {
       if (!this.root.isConnected) {
-        document.removeEventListener("mousedown", this.onDocumentPointerDown);
+        document.removeEventListener("pointerdown", this.onDocumentPointerDown);
         return;
       }
       if (
@@ -575,7 +580,7 @@ export class LocationSearch {
         this.closeDropdown();
       }
     };
-    document.addEventListener("mousedown", this.onDocumentPointerDown);
+    document.addEventListener("pointerdown", this.onDocumentPointerDown);
   }
 
   public updateContext(context: {
@@ -610,7 +615,7 @@ export class LocationSearch {
 
   public dispose(): void {
     this.cancelPending();
-    document.removeEventListener("mousedown", this.onDocumentPointerDown);
+    document.removeEventListener("pointerdown", this.onDocumentPointerDown);
   }
 
   private cancelPending(): void {
