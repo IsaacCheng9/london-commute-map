@@ -261,7 +261,10 @@ mod tests {
 
         assert_eq!(router.num_stops(), fx.timetable.num_stops());
         assert_eq!(router.num_hexes(), fx.walks.num_hexes());
-        assert_eq!(router.stop_name(0).as_deref(), Some("King's Cross"));
+        assert_eq!(
+            router.stop_name(0).as_deref(),
+            Some("King's Cross St. Pancras")
+        );
 
         let kgx = fx.journeys[0].destination_stop;
         let pad = fx.journeys[8].destination_stop;
