@@ -727,6 +727,90 @@ def test_build_rents_snapshot_rejects_shared_output(tmp_path: Path) -> None:
     assert not (tmp_path / "nested").exists()
 
 
+def _write_minimal_inputs(directory: Path) -> tuple[Path, Path]:
+    """Write a valid single-postcode lookup and ONS rents CSV."""
+    postcodes = directory / "Postcodes.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n")
+    ons = directory / "ons.csv"
+    ons.write_text("area_code,median_rent_gbp\nL1,2000\n")
+    return postcodes, ons
+
+
+@pytest.mark.parametrize("alias_kind", ["case", "hard_link"])
+def test_build_rents_snapshot_preserves_input_with_aliased_name(
+    tmp_path: Path, alias_kind: str
+) -> None:
+    """Preserve an input that the output path names through an alias."""
+    postcodes, ons = _write_minimal_inputs(tmp_path)
+    original = postcodes.read_bytes()
+    alias = tmp_path / "POSTCODES.csv"
+    if alias_kind == "hard_link":
+        alias = tmp_path / "linked.csv"
+        alias.hardlink_to(postcodes)
+
+    # A case-sensitive filesystem treats the upper-case name as a new file.
+    if alias.exists():
+        with pytest.raises(ValueError, match="overwrite an input"):
+            rents.build_rents_snapshot(
+                postcodes_path=postcodes, ons_rents_path=ons, out_path=alias
+            )
+    else:
+        rents.build_rents_snapshot(
+            postcodes_path=postcodes, ons_rents_path=ons, out_path=alias
+        )
+    assert postcodes.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("out_name", "parquet_name"),
+    [
+        ("rents.bin", "Rents.bin"),
+        ("caf\u00e9.bin", "cafe\u0301.bin"),
+        ("new/rents.bin", "NEW/rents.bin"),
+    ],
+)
+def test_build_rents_snapshot_rejects_missing_output_aliases(
+    tmp_path: Path, out_name: str, parquet_name: str
+) -> None:
+    """Reject missing outputs that differ only by case or normalisation."""
+    postcodes, ons = _write_minimal_inputs(tmp_path)
+
+    with pytest.raises(ValueError, match="must be different"):
+        rents.build_rents_snapshot(
+            postcodes_path=postcodes,
+            ons_rents_path=ons,
+            out_path=tmp_path / out_name,
+            parquet_out_path=tmp_path / parquet_name,
+        )
+    assert sorted(tmp_path.iterdir()) == [postcodes, ons]
+
+
+def test_build_rents_snapshot_reads_only_literal_input_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuse globs, '~' and directories that hide the source from the check."""
+    postcodes, ons = _write_minimal_inputs(tmp_path)
+    original = postcodes.read_bytes()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for source in (tmp_path / "Post*.csv", Path("~/Postcodes.csv")):
+        with pytest.raises(FileNotFoundError):
+            rents.build_rents_snapshot(
+                postcodes_path=source, ons_rents_path=ons, out_path=postcodes
+            )
+        assert postcodes.read_bytes() == original
+
+    dataset = tmp_path / "postcodes.parquet"
+    dataset.mkdir()
+    part = dataset / "part.parquet"
+    pl.read_csv(postcodes).write_parquet(part)
+    original = part.read_bytes()
+    with pytest.raises(ValueError, match="directory"):
+        rents.build_rents_snapshot(
+            postcodes_path=dataset, ons_rents_path=ons, out_path=part
+        )
+    assert part.read_bytes() == original
+
+
 def test_build_rents_snapshot_writes_bin_and_parquet(tmp_path: Path) -> None:
     """Build rents.bin and ZSTD Parquet export and report coverage counts."""
     (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)

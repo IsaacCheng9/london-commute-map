@@ -10,6 +10,7 @@ import re
 import struct
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -166,19 +167,40 @@ def _is_parquet_path(path: Path) -> bool:
     return path.suffix.lower() in {".parquet", ".pq"}
 
 
-def _read_tabular(path: Path, *, infer_schema: bool = True) -> pl.DataFrame:
-    """Read a CSV or Parquet file into a Polars DataFrame.
+def _read_tabular(
+    path: Path,
+    *,
+    skip_lines: int = 0,
+    headerless_columns: Sequence[str] | None = None,
+) -> pl.DataFrame:
+    """Read a CSV (as strings) or Parquet file into a Polars DataFrame.
 
     Args:
         path: Path to a .parquet/.pq or CSV file.
-        infer_schema: Whether Polars CSV reader should infer column types.
+        skip_lines: Number of leading CSV lines to skip.
+        headerless_columns: Column names for a CSV without a header row.
 
     Returns:
         Loaded DataFrame.
+
+    Raises:
+        ValueError: If path is a directory.
     """
+    # Read exactly this path. Polars otherwise expands globs, directories and
+    # '~' to files that the output collision check has not seen.
+    if path.is_dir():
+        raise ValueError(f"Expected an input file, got a directory: {path}")
+    source = path.absolute()
     if _is_parquet_path(path):
-        return pl.read_parquet(path)
-    return pl.read_csv(path, infer_schema=infer_schema)
+        return pl.read_parquet(source, glob=False)
+    return pl.read_csv(
+        source,
+        has_header=headerless_columns is None,
+        new_columns=headerless_columns,
+        skip_lines=skip_lines,
+        infer_schema=False,
+        glob=False,
+    )
 
 
 def _is_valid_h3_int(value: int) -> bool:
@@ -287,7 +309,7 @@ def read_hex_filter(path: Path) -> set[int]:
             "expected b'LCMW' or b'LCMR'"
         )
 
-    df = _read_tabular(path, infer_schema=False)
+    df = _read_tabular(path)
     col = _resolve_column(
         df.columns,
         ("hex_h3", "hex_h3_index", "h3_index", "h3"),
@@ -329,7 +351,7 @@ def _load_postcodes(path: Path) -> pl.DataFrame:
     Raises:
         ValueError: If required columns are missing.
     """
-    raw = _read_tabular(path, infer_schema=False)
+    raw = _read_tabular(path)
     pc_col = _resolve_column(raw.columns, ("postcode", "pcds", "pcd"))
     lat_col = _resolve_column(raw.columns, ("lat", "latitude"))
     lon_col = _resolve_column(raw.columns, ("lon", "long", "longitude", "lng"))
@@ -436,7 +458,7 @@ def _load_ons_rents(path: Path) -> pl.DataFrame:
     Raises:
         ValueError: If required geography or rent columns are missing.
     """
-    raw = _read_tabular(path, infer_schema=False)
+    raw = _read_tabular(path)
     rent_col = _resolve_column(raw.columns, ("median_rent_gbp",))
     if rent_col is None:
         raise ValueError(
@@ -514,7 +536,7 @@ def _read_ppd_raw(path: Path) -> pl.DataFrame:
         ValueError: If CSV format is neither titled nor 16-column headerless.
     """
     if _is_parquet_path(path):
-        return pl.read_parquet(path)
+        return _read_tabular(path)
 
     first_row: list[str] | None = None
     skip_lines = 0
@@ -531,20 +553,13 @@ def _read_ppd_raw(path: Path) -> pl.DataFrame:
 
     lowered = {cell.strip().lower() for cell in first_row}
     if "price" in lowered and "postcode" in lowered:
-        return pl.read_csv(
-            path,
-            has_header=True,
-            skip_lines=skip_lines,
-            infer_schema=False,
-        )
+        return _read_tabular(path, skip_lines=skip_lines)
 
     if len(first_row) == len(PPD_HEADERLESS_COLUMNS):
-        return pl.read_csv(
+        return _read_tabular(
             path,
-            has_header=False,
             skip_lines=skip_lines,
-            new_columns=list(PPD_HEADERLESS_COLUMNS),
-            infer_schema=False,
+            headerless_columns=PPD_HEADERLESS_COLUMNS,
         )
 
     raise ValueError(
@@ -1121,6 +1136,31 @@ def _write_parquet_atomic(df: pl.DataFrame, path: Path) -> None:
         raise
 
 
+def _is_same_file(left: Path, right: Path) -> bool:
+    """Return True if two paths name the same file, even before it exists.
+
+    Compare file identity when both paths exist. When neither exists, compare
+    their names ignoring case and Unicode normalisation, then their parents,
+    because the filesystem may treat such names as aliases.
+
+    Args:
+        left: First path to compare.
+        right: Second path to compare.
+
+    Returns:
+        True if writing to one path would replace the other.
+    """
+    left, right = left.resolve(), right.resolve()
+    if left.exists() and right.exists():
+        return left.samefile(right)
+    if left.exists() or right.exists():
+        return False
+    left_name, right_name = (
+        unicodedata.normalize("NFC", path.name.casefold()) for path in (left, right)
+    )
+    return left_name == right_name and _is_same_file(left.parent, right.parent)
+
+
 def build_rents_snapshot(
     *,
     postcodes_path: Path,
@@ -1149,18 +1189,20 @@ def build_rents_snapshot(
         RentsBuildResult with coverage counts and written byte size.
 
     Raises:
-        ValueError: If an output resolves to another output or an input,
+        ValueError: If an output is the same file as another output or an input,
             or if the input data fails validation.
     """
-    inputs = (postcodes_path, ons_rents_path, ppd_path, hex_filter_path)
-    input_paths = {path.resolve() for path in inputs if path is not None}
-    outputs = (out_path, parquet_out_path)
-    output_paths = [path.resolve() for path in outputs if path is not None]
-    if len(set(output_paths)) != len(output_paths):
+    if parquet_out_path is not None and _is_same_file(out_path, parquet_out_path):
         raise ValueError("Binary and Parquet output paths must be different")
-    for path in output_paths:
-        if path in input_paths:
-            raise ValueError(f"Rents output path would overwrite an input: {path}")
+    inputs = (postcodes_path, ons_rents_path, ppd_path, hex_filter_path)
+    for output in (out_path, parquet_out_path):
+        for source in inputs:
+            if output is None or source is None:
+                continue
+            if _is_same_file(output, source):
+                raise ValueError(
+                    f"Rents output path would overwrite an input: {output}"
+                )
 
     table = build_rents_table(
         postcodes_path=postcodes_path,
