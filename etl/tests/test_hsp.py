@@ -943,6 +943,266 @@ def test_format_summary_empty_results() -> None:
     assert "No matching services found." in summary
 
 
+def test_compute_weighted_punctuality_fallback_paths() -> None:
+    """Cover matched-weighted, unweighted, and None punctuality fallbacks."""
+    # Fallback 1a: counts are None -> weight percent_tolerance by matched.
+    none_count_rows = [
+        {
+            "num_tolerance": None,
+            "num_not_tolerance": None,
+            "percent_tolerance": 80.0,
+            "matched_services": 5,
+        },
+        {
+            "num_tolerance": None,
+            "num_not_tolerance": None,
+            "percent_tolerance": 50.0,
+            "matched_services": 10,
+        },
+    ]
+    assert hsp._compute_weighted_punctuality(none_count_rows) == pytest.approx(60.0)
+
+    # Fallback 1b: counts are zero -> weight percent_tolerance by matched.
+    zero_count_rows = [
+        {
+            "num_tolerance": 0,
+            "num_not_tolerance": 0,
+            "percent_tolerance": 90.0,
+            "matched_services": 1,
+        },
+        {
+            "num_tolerance": 0,
+            "num_not_tolerance": 0,
+            "percent_tolerance": 50.0,
+            "matched_services": 3,
+        },
+    ]
+    assert hsp._compute_weighted_punctuality(zero_count_rows) == pytest.approx(60.0)
+
+    # Fallback 2: matched_services is None or zero -> unweighted mean.
+    unweighted_rows = [
+        {
+            "num_tolerance": None,
+            "num_not_tolerance": None,
+            "percent_tolerance": 80.0,
+            "matched_services": None,
+        },
+        {
+            "num_tolerance": 0,
+            "num_not_tolerance": 0,
+            "percent_tolerance": 60.0,
+            "matched_services": 0,
+        },
+    ]
+    assert hsp._compute_weighted_punctuality(unweighted_rows) == pytest.approx(70.0)
+
+    # Fallback 3: empty rows or rows without percentages return None.
+    assert hsp._compute_weighted_punctuality([]) is None
+    assert (
+        hsp._compute_weighted_punctuality(
+            [
+                {
+                    "num_tolerance": None,
+                    "num_not_tolerance": None,
+                    "percent_tolerance": None,
+                    "matched_services": 5,
+                },
+                {
+                    "num_tolerance": 0,
+                    "num_not_tolerance": 0,
+                    "percent_tolerance": None,
+                    "matched_services": 0,
+                },
+            ]
+        )
+        is None
+    )
+
+
+def test_format_summary_fallback_aggregation_and_missing_metrics() -> None:
+    """Render fallback punctuality percentages and '-' for missing metrics."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-18",
+    )
+    chunk1 = hsp.parse_service_metrics_response(
+        {
+            "Services": [
+                # Missing counts -> matched_services-weighted fallback.
+                {
+                    "serviceAttributesMetrics": {
+                        "origin_location": "CBG",
+                        "destination_location": "KGX",
+                        "gbtt_ptd": "0742",
+                        "gbtt_pta": "0808",
+                        "toc_code": "GN",
+                        "matched_services": "5",
+                        "rids": [],
+                    },
+                    "Metrics": [
+                        {
+                            "tolerance_value": "3",
+                            "num_tolerance": "",
+                            "num_not_tolerance": "",
+                            "percent_tolerance": "80.0",
+                            "global_tolerance": False,
+                        }
+                    ],
+                },
+                # Missing matched_services -> unweighted percent fallback.
+                {
+                    "serviceAttributesMetrics": {
+                        "origin_location": "CBG",
+                        "destination_location": "KGX",
+                        "gbtt_ptd": "0752",
+                        "gbtt_pta": "0818",
+                        "toc_code": "GN",
+                        "matched_services": "",
+                        "rids": [],
+                    },
+                    "Metrics": [
+                        {
+                            "tolerance_value": "3",
+                            "num_tolerance": "",
+                            "num_not_tolerance": "",
+                            "percent_tolerance": "80.0",
+                            "global_tolerance": False,
+                        }
+                    ],
+                },
+                # Tolerance row with no numeric values -> renders "-".
+                {
+                    "serviceAttributesMetrics": {
+                        "origin_location": "CBG",
+                        "destination_location": "KGX",
+                        "gbtt_ptd": "0802",
+                        "gbtt_pta": "0828",
+                        "toc_code": "GN",
+                        "matched_services": "3",
+                        "rids": [],
+                    },
+                    "Metrics": [
+                        {
+                            "tolerance_value": "3",
+                            "num_tolerance": "",
+                            "num_not_tolerance": "",
+                            "percent_tolerance": "",
+                            "global_tolerance": "",
+                        }
+                    ],
+                },
+                # Service with empty Metrics -> renders "-" in <=3m column.
+                {
+                    "serviceAttributesMetrics": {
+                        "origin_location": "CBG",
+                        "destination_location": "KGX",
+                        "gbtt_ptd": "0812",
+                        "gbtt_pta": "0838",
+                        "toc_code": "GN",
+                        "matched_services": "4",
+                        "rids": [],
+                    },
+                    "Metrics": [],
+                },
+            ]
+        },
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+    chunk2 = hsp.parse_service_metrics_response(
+        {
+            "Services": [
+                {
+                    "serviceAttributesMetrics": {
+                        "origin_location": "CBG",
+                        "destination_location": "KGX",
+                        "gbtt_ptd": "0742",
+                        "gbtt_pta": "0808",
+                        "toc_code": "GN",
+                        "matched_services": "10",
+                        "rids": [],
+                    },
+                    "Metrics": [
+                        {
+                            "tolerance_value": "3",
+                            "num_tolerance": "0",
+                            "num_not_tolerance": "0",
+                            "percent_tolerance": "50.0",
+                            "global_tolerance": False,
+                        }
+                    ],
+                },
+                {
+                    "serviceAttributesMetrics": {
+                        "origin_location": "CBG",
+                        "destination_location": "KGX",
+                        "gbtt_ptd": "0752",
+                        "gbtt_pta": "0818",
+                        "toc_code": "GN",
+                        "matched_services": "0",
+                        "rids": [],
+                    },
+                    "Metrics": [
+                        {
+                            "tolerance_value": "3",
+                            "num_tolerance": "0",
+                            "num_not_tolerance": "0",
+                            "percent_tolerance": "60.0",
+                            "global_tolerance": False,
+                        }
+                    ],
+                },
+            ]
+        },
+        query,
+        date(2026, 1, 12),
+        date(2026, 1, 18),
+    )
+    result = hsp.HspProbeResult(
+        query=query,
+        dataframe=pl.concat([chunk1, chunk2], how="vertical"),
+        fetched_chunks=2,
+        resumed_chunks=0,
+        checkpoint_paths=(),
+    )
+
+    summary = hsp.format_summary(result)
+    rows_by_ptd = {
+        line.split()[3]: line.split()
+        for line in summary.splitlines()
+        if line.startswith("GN")
+    }
+
+    assert rows_by_ptd["0742"][-2:] == ["15", "60.0%"]
+    assert rows_by_ptd["0752"][-2:] == ["0", "70.0%"]
+    assert rows_by_ptd["0802"][-2:] == ["3", "-"]
+    assert rows_by_ptd["0812"][-2:] == ["4", "-"]
+
+    # Also verify a result where the only service has empty Metrics.
+    empty_metrics_only = hsp.parse_service_metrics_response(
+        _sample_hsp_payload(matched="2", ptd="0822", pta="0848", metrics=[]),
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+    only_summary = hsp.format_summary(
+        hsp.HspProbeResult(
+            query=query,
+            dataframe=empty_metrics_only,
+            fetched_chunks=1,
+            resumed_chunks=0,
+            checkpoint_paths=(),
+        )
+    )
+    only_lines = [
+        line.split() for line in only_summary.splitlines() if line.startswith("GN")
+    ]
+    assert only_lines == [["GN", "CBG", "KGX", "0822", "0848", "2"]]
+
+
 def test_resolve_base_url_precedence_and_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
