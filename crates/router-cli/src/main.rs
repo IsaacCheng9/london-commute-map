@@ -14,7 +14,8 @@ use router_core::monte_carlo::{
 };
 use router_core::raptor::{LegKind, QueryMode, RaptorQuery, UNREACHABLE, run_raptor};
 use router_core::snapshot::{
-    DelayTable, RentTable, Timetable, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WalkTable,
+    DelayTable, MAX_HEXES, MAX_STOPS, RentTable, Timetable, WINDOW_SATURDAY_LATE,
+    WINDOW_WEEKDAY_AM, WalkTable,
 };
 
 fn main() -> ExitCode {
@@ -81,6 +82,25 @@ fn parse_string_flag(args: &[String], name: &str) -> Result<Option<String>, Stri
     Ok(None)
 }
 
+fn parse_draws_flag(args: &[String]) -> Result<u16, String> {
+    let raw = parse_u64_flag(args, "--draws", u64::from(DEFAULT_NUM_DRAWS))?;
+    u16::try_from(raw).map_err(|_| format!("--draws {raw} out of range (0..={})", u16::MAX))
+}
+
+fn parse_bounded_usize_flag(
+    args: &[String],
+    name: &str,
+    default: u64,
+    min: usize,
+    max: usize,
+) -> Result<usize, String> {
+    let raw = parse_u64_flag(args, name, default)?;
+    usize::try_from(raw)
+        .ok()
+        .filter(|&val| (min..=max).contains(&val))
+        .ok_or_else(|| format!("{name} {raw} out of range ({min}..={max})"))
+}
+
 fn format_clock(mins: u16) -> String {
     let h = mins / 60;
     let m = mins % 60;
@@ -96,9 +116,9 @@ fn format_duration(mins: u16) -> String {
 }
 
 fn cmd_bench(args: &[String]) -> Result<(), String> {
-    let num_stations = parse_u64_flag(args, "--stations", 800)? as usize;
-    let num_hexes = parse_u64_flag(args, "--hexes", 15_000)? as usize;
-    let num_draws = parse_u64_flag(args, "--draws", u64::from(DEFAULT_NUM_DRAWS))? as u16;
+    let num_stations = parse_bounded_usize_flag(args, "--stations", 800, 16, MAX_STOPS)?;
+    let num_hexes = parse_bounded_usize_flag(args, "--hexes", 15_000, 16, MAX_HEXES)?;
+    let num_draws = parse_draws_flag(args)?;
     let seed = parse_u64_flag(args, "--seed", 42)?;
 
     let t_gen = Instant::now();
@@ -208,7 +228,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_validate(args: &[String]) -> Result<(), String> {
-    let num_draws = parse_u64_flag(args, "--draws", u64::from(DEFAULT_NUM_DRAWS))? as u16;
+    let num_draws = parse_draws_flag(args)?;
     let seed = parse_u64_flag(args, "--seed", 42)?;
     let fx = build_london_validation_fixture();
 
@@ -288,7 +308,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_explain(args: &[String]) -> Result<(), String> {
-    let num_draws = parse_u64_flag(args, "--draws", u64::from(DEFAULT_NUM_DRAWS))? as u16;
+    let num_draws = parse_draws_flag(args)?;
     let seed = parse_u64_flag(args, "--seed", 42)?;
     let selector = parse_string_flag(args, "--journey")?;
     let fx = build_london_validation_fixture();
@@ -297,9 +317,15 @@ fn cmd_explain(args: &[String]) -> Result<(), String> {
         None => &fx.journeys[0],
         Some(sel) => {
             if let Ok(one_based) = sel.parse::<usize>() {
-                fx.journeys
-                    .get(one_based.saturating_sub(1))
-                    .ok_or_else(|| format!("journey index {one_based} out of range (1..=10)"))?
+                one_based
+                    .checked_sub(1)
+                    .and_then(|idx| fx.journeys.get(idx))
+                    .ok_or_else(|| {
+                        format!(
+                            "journey index {one_based} out of range (1..={})",
+                            fx.journeys.len()
+                        )
+                    })?
             } else {
                 let needle = sel.to_lowercase();
                 fx.journeys
@@ -398,4 +424,40 @@ fn cmd_explain(args: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to_args(raw: &[&str]) -> Vec<String> {
+        raw.iter().map(|&s| s.to_owned()).collect()
+    }
+
+    #[test]
+    fn explain_rejects_zero_and_out_of_range_journey_index() {
+        let zero_err = cmd_explain(&to_args(&["--journey", "0"])).unwrap_err();
+        assert!(zero_err.contains("out of range"), "got: {zero_err}");
+
+        let high_err = cmd_explain(&to_args(&["--journey", "11"])).unwrap_err();
+        assert!(high_err.contains("out of range"), "got: {high_err}");
+    }
+
+    #[test]
+    fn bench_rejects_out_of_range_stations_hexes_and_draws() {
+        let low_stations = cmd_bench(&to_args(&["--stations", "15"])).unwrap_err();
+        assert!(low_stations.contains("--stations"), "got: {low_stations}");
+
+        let high_stations = cmd_bench(&to_args(&["--stations", "65536"])).unwrap_err();
+        assert!(high_stations.contains("--stations"), "got: {high_stations}");
+
+        let low_hexes = cmd_bench(&to_args(&["--hexes", "15"])).unwrap_err();
+        assert!(low_hexes.contains("--hexes"), "got: {low_hexes}");
+
+        let high_hexes = cmd_bench(&to_args(&["--hexes", "65536"])).unwrap_err();
+        assert!(high_hexes.contains("--hexes"), "got: {high_hexes}");
+
+        let high_draws = cmd_bench(&to_args(&["--draws", "65536"])).unwrap_err();
+        assert!(high_draws.contains("--draws"), "got: {high_draws}");
+    }
 }

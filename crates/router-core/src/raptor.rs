@@ -793,7 +793,6 @@ fn run_raptor_core(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn relax_footpaths(
     timetable: &Timetable,
     mode: QueryMode,
