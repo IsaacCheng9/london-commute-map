@@ -15,6 +15,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Explicit MIME type if WebAssembly binaries are ever colocated on Pages.
-/*.wasm
+# Short cache for unhashed router-wasm assets so redeploys propagate quickly.
+/wasm/*
+  Cache-Control: public, max-age=300
+
+# Explicit MIME type for colocated WebAssembly binaries.
+/wasm/*.wasm
   Content-Type: application/wasm

@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "engine/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
       - ".github/workflows/pages-deploy.yml"
   workflow_dispatch:
     inputs:
@@ -68,6 +72,14 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+
+      - name: Install wasm-bindgen CLI matching Cargo.lock
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.131
+
       - name: Install dependencies
         working-directory: web
         run: npm ci
@@ -76,9 +88,30 @@ jobs:
         working-directory: web
         env:
           VITE_SNAPSHOT_BASE_URL: ${{ vars.VITE_SNAPSHOT_BASE_URL }}
-          VITE_WASM_URL: ${{ vars.VITE_WASM_URL }}
+          VITE_WASM_URL: ${{ vars.VITE_WASM_URL || '/wasm/router_wasm.js' }}
           VITE_PMTILES_URL: ${{ vars.VITE_PMTILES_URL }}
         run: npm run build
+
+      - name: Build and bundle release WASM bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p router-wasm --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir web/dist/wasm target/wasm32-unknown-unknown/release/router_wasm.wasm
+          # Keep only runtime assets (router_wasm.js and router_wasm_bg.wasm) in the Pages bundle.
+          rm -f web/dist/wasm/.gitignore web/dist/wasm/package.json web/dist/wasm/*.d.ts
+
+      - name: Verify bundled WASM assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for asset in web/dist/wasm/router_wasm.js web/dist/wasm/router_wasm_bg.wasm; do
+            if [ ! -f "${asset}" ] || [ ! -s "${asset}" ]; then
+              echo "::error::Expected non-empty bundled WASM asset at ${asset}."
+              exit 1
+            fi
+          done
+          ls -lh web/dist/wasm
 
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v4
