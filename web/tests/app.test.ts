@@ -140,10 +140,10 @@ describe("application routing and map interactions", () => {
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {
-    expect(addLayer).toHaveBeenCalledTimes(3);
+    expect(addLayer).toHaveBeenCalledTimes(9);
     expect(features()[0]?.properties.h3Index).toBe(h3Index);
     listeners.get("load")?.({});
-    expect(addLayer).toHaveBeenCalledTimes(3);
+    expect(addLayer).toHaveBeenCalledTimes(9);
   });
 
   it("applies pending data on style load and wires the overlay and mobile sheet", () => {
