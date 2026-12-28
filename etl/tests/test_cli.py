@@ -407,7 +407,10 @@ def test_main_tfl_compact_defaults_date_to_yesterday_utc(
     assert before_yesterday <= captured_dates[0] <= after_yesterday
 
 
-@pytest.mark.parametrize("bad_date", ["not-a-date", "20260401", "2026-13-01"])
+@pytest.mark.parametrize(
+    "bad_date",
+    ["not-a-date", "20260401", "2026-13-01", "2026-W01-1"],
+)
 def test_main_tfl_compact_rejects_invalid_date(
     bad_date: str,
     monkeypatch: pytest.MonkeyPatch,

@@ -6,6 +6,7 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.config import Config
 
 from commute_etl.r2 import R2Config, R2Store
 
@@ -150,6 +151,11 @@ def test_r2_store_from_env_configures_boto3_client(
     assert captured["kwargs"]["aws_access_key_id"] == "key-id"
     assert captured["kwargs"]["aws_secret_access_key"] == "secret-key"
     assert captured["kwargs"]["region_name"] == "auto"
+    assert isinstance(captured["kwargs"]["config"], Config)
+    client_config: Any = captured["kwargs"]["config"]
+    assert client_config.signature_version == "s3v4"
+    assert client_config.request_checksum_calculation == "when_required"
+    assert client_config.response_checksum_validation == "when_required"
 
 
 def test_r2_store_upload_download_and_head(tmp_path: Path) -> None:

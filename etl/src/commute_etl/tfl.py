@@ -294,6 +294,8 @@ def parse_line_statuses(
     rows: list[dict[str, Any]] = []
 
     for line in payload:
+        if not isinstance(line, Mapping):
+            continue
         statuses = line.get("lineStatuses")
         if not isinstance(statuses, list):
             continue

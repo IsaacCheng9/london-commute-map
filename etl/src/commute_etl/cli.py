@@ -49,7 +49,7 @@ def _parse_iso_date(value: str) -> date:
     if len(value) != 10:
         raise argparse.ArgumentTypeError(f"Invalid date {value!r}: expected YYYY-MM-DD")
     try:
-        return date.fromisoformat(value)
+        return datetime.strptime(value, "%Y-%m-%d").date()
     except ValueError as exc:
         raise argparse.ArgumentTypeError(
             f"Invalid date {value!r}: expected YYYY-MM-DD"

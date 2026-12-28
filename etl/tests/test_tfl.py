@@ -1,5 +1,6 @@
 """Unit tests for commute_etl.tfl."""
 
+import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -17,9 +18,11 @@ from commute_etl.tfl import (
     STATUS_SCHEMA,
     TFL_BASE_URL,
     TFL_MODES,
+    _write_parquet_atomic,
     compact_day,
     fetch_hub_arrivals,
     fetch_line_statuses,
+    fetch_stop_arrivals,
     parse_line_statuses,
     parse_stop_arrivals,
     poll_tfl,
@@ -183,6 +186,33 @@ def test_parse_line_statuses_empty_payload_preserves_schema() -> None:
     assert df.schema == STATUS_SCHEMA
 
 
+def test_parse_line_statuses_skips_non_mapping_entries() -> None:
+    """Ignore non-mapping top-level items alongside valid line status rows."""
+    polled_at = datetime(2026, 4, 1, 8, 15, 0, tzinfo=UTC)
+    payload: Any = [
+        None,
+        "unexpected-string",
+        42,
+        {
+            "id": "victoria",
+            "name": "Victoria",
+            "modeName": "tube",
+            "lineStatuses": [
+                {
+                    "statusSeverity": 10,
+                    "statusSeverityDescription": "Good Service",
+                }
+            ],
+        },
+    ]
+
+    df = parse_line_statuses(payload, polled_at)
+
+    assert df.schema == STATUS_SCHEMA
+    assert df.height == 1
+    assert df.to_dicts()[0]["line_id"] == "victoria"
+
+
 def test_parse_stop_arrivals_handles_normal_and_missing_fields() -> None:
     """Parse normal arrivals, missing optionals, and invalid timestamps."""
     polled_at = datetime(2026, 4, 1, 8, 30, 0, tzinfo=UTC)
@@ -310,12 +340,40 @@ def test_fetch_rejects_non_list_json_and_unknown_hub() -> None:
         with pytest.raises(ValueError, match="Expected list response"):
             fetch_line_statuses(client, polled_at_utc=polled_at)
 
+        with pytest.raises(ValueError, match="Expected list response"):
+            fetch_stop_arrivals(
+                client,
+                hub_key="victoria",
+                stop_point_id="940GZZLUVIC",
+                polled_at_utc=polled_at,
+            )
+
         with pytest.raises(ValueError, match="Unknown hub"):
             fetch_hub_arrivals(
                 client,
                 polled_at_utc=polled_at,
                 hubs=["waterloo"],
             )
+
+
+def test_write_parquet_atomic_removes_tmp_file_on_replace_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Delete the temporary Parquet file when os.replace fails."""
+    target = tmp_path / "raw" / "statuses" / "090000.parquet"
+    df = pl.DataFrame(schema=STATUS_SCHEMA)
+
+    def fail_replace(src: Any, dst: Any) -> None:
+        raise OSError("Simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+
+    with pytest.raises(OSError, match="Simulated replace failure"):
+        _write_parquet_atomic(df, target)
+
+    assert not target.exists()
+    assert list(target.parent.glob("*.tmp")) == []
 
 
 def test_poll_tfl_writes_local_zstd_parquet_and_uploads_to_r2(
