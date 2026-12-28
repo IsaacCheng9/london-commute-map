@@ -58,7 +58,7 @@ Useful overrides:
   --cache-control "public, max-age=31536000, immutable"
 ```
 
-- Switch upload backend with `--uploader etl|aws|wrangler` (defaults to `auto`, which reuses `etl/`'s `uv` + `boto3` environment before falling back to `aws` or `wrangler`).
+- Switch upload backend with `--uploader etl|aws|wrangler` (defaults to `auto`, which reuses `etl/`'s `uv` + `boto3` environment before falling back to `aws` or `wrangler`). Note that `--uploader wrangler` uses single-request REST uploads capped at 300 MB per object; use `etl` or `aws` for larger extracts.
 
 ## 3. Create the Cloudflare Pages project and GitHub Actions config
 

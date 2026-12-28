@@ -67,30 +67,31 @@ die() {
 require_arg_value() {
   local flag="$1"
   local remaining="$2"
-  if [ "${remaining}" -lt 2 ]; then
-    die "Missing value for ${flag}. Run with --help for usage."
+  local value="${3:-}"
+  if [ "${remaining}" -lt 2 ] || [ -z "${value}" ]; then
+    die "Missing or empty value for ${flag}. Run with --help for usage."
   fi
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --source)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       SOURCE="$2"
       shift 2
       ;;
     --bbox)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       BBOX="$2"
       shift 2
       ;;
     --out)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       OUT_PATH="$2"
       shift 2
       ;;
     --maxzoom)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       MAXZOOM="$2"
       shift 2
       ;;
@@ -99,17 +100,17 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --r2-key)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       R2_KEY="$2"
       shift 2
       ;;
     --cache-control)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       CACHE_CONTROL="$2"
       shift 2
       ;;
     --uploader)
-      require_arg_value "$1" "$#"
+      require_arg_value "$1" "$#" "${2:-}"
       UPLOADER="$2"
       shift 2
       ;;
@@ -122,6 +123,10 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+
+if [ -d "${OUT_PATH}" ] || [[ "${OUT_PATH}" == */ ]]; then
+  die "--out must be a file path, not a directory: ${OUT_PATH}"
+fi
 
 resolve_uploader() {
   case "${UPLOADER}" in
@@ -181,9 +186,13 @@ resolve_latest_protomaps_url() {
   command -v curl >/dev/null 2>&1 || die "curl is required to look up the latest Protomaps build (or pass --source)."
   command -v python3 >/dev/null 2>&1 || die "python3 is required to parse ${PROTOMAPS_BUILDS_URL} (or pass --source)."
 
+  local builds_json
+  builds_json="$(curl -fsSL "${PROTOMAPS_BUILDS_URL}")" \
+    || die "Failed to fetch ${PROTOMAPS_BUILDS_URL}. Pass --source explicitly."
+
   local latest_key
   latest_key="$(
-    curl -fsSL "${PROTOMAPS_BUILDS_URL}" | python3 -c '
+    python3 -c '
 import json
 import sys
 
@@ -199,7 +208,7 @@ if not v4_builds:
     raise SystemExit("No Protomaps v4 daily builds found in builds.json")
 latest = max(v4_builds, key=lambda item: item["key"])
 print(latest["key"])
-'
+' <<<"${builds_json}"
   )"
 
   if [ -z "${latest_key}" ]; then
