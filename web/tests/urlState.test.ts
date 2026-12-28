@@ -197,4 +197,24 @@ describe("urlState", () => {
     expect(window.location.search).toBe("");
     expect(window.location.hash).toBe("#details");
   });
+
+  it("percent-encodes apostrophes in custom pin labels so writeUrlState stays idempotent", () => {
+    const state = withPatch({
+      pinA: {
+        lat: 51.5138,
+        lng: -0.0984,
+        label: "St. Paul's",
+      },
+    });
+    const spy = vi.spyOn(window.history, "replaceState");
+
+    writeUrlState(state);
+    writeUrlState(state);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("?a=51.5138,-0.0984&al=St.%20Paul%27s");
+    expect(parseUrlState(window.location.search, createInitialAppState()).pinA).toEqual(
+      state.pinA,
+    );
+  });
 });

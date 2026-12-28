@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getHexFillColorExpression,
+  getHexFillOpacityExpression,
   UNREACHABLE_FILL,
   type HexFeatureCollection,
 } from "../src/map/hexLayer";
@@ -667,6 +669,7 @@ describe("CommuteMapController route overlay queuing", () => {
   it("hydrates search state from URL query parameters on startup", async () => {
     vi.resetModules();
     requests.length = 0;
+    addLayer.mockClear();
     port = new TestWorker();
     window.history.replaceState(
       null,
@@ -699,6 +702,16 @@ describe("CommuteMapController route overlay queuing", () => {
       },
     });
     listeners.get("style.load")?.({});
+
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "commute-hexes-fill",
+        paint: expect.objectContaining({
+          "fill-color": getHexFillColorExpression("rent"),
+          "fill-opacity": getHexFillOpacityExpression("rent"),
+        }),
+      }),
+    );
 
     expect(el(".horizon-pill:first-child").getAttribute("aria-pressed")).toBe(
       "true",

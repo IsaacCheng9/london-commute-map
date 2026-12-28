@@ -226,9 +226,10 @@ function appendPinParams(
   }
   parts.push(`${key}=${formatCoord(pin.lat)},${formatCoord(pin.lng)}`);
   if (shouldEncodeCustomLabel(pin.label)) {
+    // Percent-encode apostrophes to match WHATWG URL serialization in location.search.
     const encoded = encodeURIComponent(
       pin.label.trim().slice(0, MAX_CUSTOM_LABEL_LENGTH),
-    );
+    ).replace(/'/g, "%27");
     parts.push(`${labelKey}=${encoded}`);
   }
 }
