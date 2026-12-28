@@ -40,6 +40,8 @@ pub const NO_DELAY_PROFILE: u16 = u16::MAX;
 pub const WINDOW_WEEKDAY_AM: u8 = 1 << 0;
 /// Bitmask flag for Saturday Late night service window.
 pub const WINDOW_SATURDAY_LATE: u8 = 1 << 1;
+/// Bitmask flag for Weekday PM peak service window.
+pub const WINDOW_WEEKDAY_PM: u8 = 1 << 2;
 
 /// Transit mode encoded in `timetable.bin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

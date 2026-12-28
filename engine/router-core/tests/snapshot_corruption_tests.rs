@@ -13,7 +13,7 @@ use router_core::fixtures::TimetableBuilder;
 use router_core::snapshot::{
     DelayTable, MAGIC_DELAYS, MAGIC_RENTS, MAGIC_TIMETABLE, MAGIC_WALKS, MAX_HEXES, MAX_ROUTES,
     MAX_STOP_TIME_MINS, MAX_STOPS, NO_DELAY_PROFILE, NOT_SERVED, RentTable, SnapshotError,
-    Timetable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable,
+    Timetable, TransitMode, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
 };
 
 const H3_LOW: u64 = 0x0891_94ad_1683_ffff;
@@ -167,6 +167,29 @@ fn small_timetable() -> Timetable {
     }
     b.add_transfer(from, to, 5);
     b.build().unwrap()
+}
+
+/// The Python writer in `etl/` is tested against the same file, so this keeps
+/// both sides on one byte layout.
+#[test]
+fn timetable_bytes_match_shared_golden_file() {
+    let golden = include_bytes!("golden/timetable.bin");
+    let mut b = TimetableBuilder::new();
+    let stops = ["A", "B", "C"].map(|name| b.add_stop(name));
+    let route = b.add_route("R", TransitMode::Dlr, 1, stops.to_vec());
+    for (window, start) in [(WINDOW_WEEKDAY_AM, 480), (WINDOW_WEEKDAY_PM, 1000)] {
+        b.add_trip(
+            route,
+            window,
+            NO_DELAY_PROFILE,
+            vec![start, start + 8, start + 20],
+            vec![start + 1, start + 10, start + 20],
+        );
+    }
+    b.add_transfer(stops[0], stops[1], 5);
+    b.add_transfer(stops[0], stops[2], 9);
+    b.add_transfer(stops[2], stops[0], 7);
+    assert_eq!(b.build().unwrap().to_bytes().unwrap(), golden);
 }
 
 #[test]

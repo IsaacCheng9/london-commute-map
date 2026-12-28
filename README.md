@@ -102,6 +102,30 @@ uv run commute-etl tfl timetable \
 - Times are minutes from midnight at the start of the service day, so 01:00 the next morning is `1500`.
 - The archive does not cover the Overground, Elizabeth line or National Rail.
 
+Then build the routing snapshot, `timetable.bin` (`LCMT` v1), and the stations table for the walking sheds below:
+
+```bash
+cd etl
+uv run commute-etl timetable build \
+  --stop-times ../data/tfl/stop_times.parquet \
+  --out ../data/timetable.bin \
+  --stations-out ../data/stations.parquet
+```
+
+Build both files together, because the walking sheds refer to stations by their position in this table. The snapshot keeps trips that run in one of three time windows:
+
+| Window | Trips running between | Window mask |
+| --- | --- | --- |
+| Weekday morning peak | 06:00 and 10:00 | `1` |
+| Late Saturday | 22:30 and 03:00 | `2` |
+| Weekday evening peak | 16:00 and 21:00 | `4` |
+
+Changes between trains are estimates, as TfL's timetables do not include walking times:
+
+- Changing lines at a station takes 4 minutes.
+- The Circle, District, Hammersmith & City and Metropolitan lines share platforms, so changing between them takes no extra time.
+- Stations up to 500 m apart are linked on foot at 4.8 km/h over 1.3 times the straight-line distance, plus the 4 minutes when changing trains.
+
 ## OSM Walking Sheds
 
 Build a compact `h3_walks.bin` (`LCMW` v1) binary walking-shed snapshot from an OpenStreetMap `.osm.pbf` or `.osm` XML extract and a stations table (CSV or Parquet with `station_id`, `lat`, `lon`, and optional `name`):

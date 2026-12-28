@@ -1,0 +1,310 @@
+"""Tests for the timetable.bin snapshot builder."""
+
+import struct
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+from commute_etl import cli, timetable
+from commute_etl.timetable import (
+    NOT_SERVED,
+    Route,
+    Trip,
+    build_timetable,
+    serialize_timetable,
+)
+from commute_etl.transxchange import STOP_TIMES_SCHEMA
+
+_GOLDEN = Path(__file__).parents[2] / "engine/router-core/tests/golden/timetable.bin"
+
+# Station ID -> (name, latitude). A and B are about 222 m apart, and C and D
+# are each more than 1 km from any other station.
+_STATIONS = {
+    "S1": ("A", 51.500),
+    "S2": ("B", 51.502),
+    "S3": ("C", 51.520),
+    "S4": ("D", 51.540),
+}
+
+
+def _trip(
+    trip_id: str,
+    line: str,
+    calls: list[tuple[str, int]],
+    *,
+    day: str = "weekday",
+    mode: str = "tube",
+) -> pl.DataFrame:
+    """Build stop times for one trip from (station ID, minute) calls."""
+    return pl.DataFrame(
+        [
+            {
+                "service_day": day,
+                "trip_id": trip_id,
+                "line": line,
+                "mode": mode,
+                "stop_sequence": sequence,
+                "station_id": station,
+                "station_name": _STATIONS[station][0],
+                "lat": _STATIONS[station][1],
+                "lon": -0.1,
+                "arrival_mins": minute,
+                "departure_mins": minute,
+            }
+            for sequence, (station, minute) in enumerate(calls)
+        ],
+        schema=STOP_TIMES_SCHEMA,
+    )
+
+
+def _capture(
+    monkeypatch: pytest.MonkeyPatch, *trips: pl.DataFrame
+) -> tuple[list[str], list[Route], dict[tuple[str, str], int], pl.DataFrame]:
+    """Build a timetable, returning the network passed to the serialiser."""
+    captured: list[Any] = []
+
+    def fake_serialize(names: Any, routes: Any, transfers: Any) -> bytes:
+        captured.extend((names, routes, transfers))
+        return b""
+
+    monkeypatch.setattr(timetable, "serialize_timetable", fake_serialize)
+    _, stations = build_timetable(pl.concat(trips))
+    names, routes, transfers = captured
+    walks = {(names[a], names[b]): mins for a, b, mins in transfers}
+    assert len(walks) == len(transfers)
+    return names, routes, walks, stations
+
+
+def test_serialize_matches_rust_golden_file() -> None:
+    """Write the same bytes as the encoder in router-core."""
+    trips = [
+        Trip(mask, [t, t + 8, t + 20], [t + 1, t + 10, t + 20])
+        for mask, t in ((1, 480), (4, 1000))
+    ]
+    route = Route(name="R", mode=3, line_id=1, stops=[0, 1, 2], trips=trips)
+    unordered_walks = [(2, 0, 7), (0, 2, 9), (0, 1, 5)]
+
+    assert serialize_timetable(["A", "B", "C"], [route], unordered_walks) == (
+        _GOLDEN.read_bytes()
+    )
+
+
+def test_serialize_lists_a_loop_route_once_per_stop() -> None:
+    """Avoid repeating a route at a stop it calls at twice."""
+    route = Route("Loop", 0, 0, [0, 1, 0], [Trip(1, [1, 2, 3], [1, 2, 3])])
+    payload = serialize_timetable(["A", "B"], [route], [])
+
+    num_stop_routes = struct.unpack_from("<I", payload, 32)[0]
+    assert num_stop_routes == 2
+    assert struct.unpack_from("<3I2H", payload, 36) == (0, 1, 2, 0, 0)
+
+
+def test_build_groups_trips_with_the_same_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Create one route per line and ordered list of stops."""
+    _, routes, _, _ = _capture(
+        monkeypatch,
+        _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]),
+        _trip("T2", "Victoria", [("S1", 500), ("S3", 510)]),
+        _trip("T3", "Victoria", [("S3", 480), ("S1", 490)]),
+        _trip("T4", "DLR", [("S1", 480), ("S3", 490)], mode="dlr"),
+    )
+
+    assert [(r.name, r.mode, r.line_id, len(r.trips)) for r in routes] == [
+        ("DLR to C", 3, 0, 1),
+        ("Victoria line to C", 0, 1, 2),
+        ("Victoria line to A", 0, 1, 1),
+    ]
+    assert [trip.arrivals for trip in routes[1].trips] == [[480, 490], [500, 510]]
+
+
+def test_build_orders_calls_and_keeps_dwell_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sort calls along the trip, with arrivals apart from departures."""
+    trip = _trip("T1", "Victoria", [("S1", 480), ("S3", 490), ("S4", 500)])
+    shuffled = trip.with_columns(pl.col("departure_mins") + 1)[[2, 0, 1]]
+    names, routes, _, _ = _capture(monkeypatch, shuffled)
+
+    assert [names[stop] for stop in routes[0].stops] == [
+        "A (Victoria)",
+        "C (Victoria)",
+        "D (Victoria)",
+    ]
+    assert routes[0].trips[0].arrivals == [480, 490, 500]
+    assert routes[0].trips[0].departures == [481, 491, 501]
+
+
+def test_build_links_entrances_and_platforms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Charge for changing trains but not for entering or leaving."""
+    names, _, walks, stations = _capture(
+        monkeypatch,
+        _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]),
+        _trip("T2", "Circle", [("S1", 480), ("S3", 490)]),
+        _trip("T3", "District", [("S1", 480), ("S3", 490)]),
+        _trip("T4", "Central", [("S2", 480), ("S4", 490)]),
+    )
+
+    # Entrances come first, so walking-shed station IDs match stop IDs.
+    assert names[:4] == ["A", "B", "C", "D"]
+    assert stations.columns == ["station_id", "name", "lat", "lon"]
+    assert stations["station_id"].to_list() == [0, 1, 2, 3]
+    assert stations["name"].to_list() == names[:4]
+    assert set(names[4:]) == {
+        "A (Circle, District)",
+        "A (Victoria)",
+        "B (Central)",
+        "C (Circle, District)",
+        "C (Victoria)",
+        "D (Central)",
+    }
+
+    assert walks["A", "A (Victoria)"] == walks["A (Victoria)", "A"] == 0
+    assert walks["A (Victoria)", "A (Circle, District)"] == 4
+    # Walk 222 m x 1.3 at 80 m a minute, rounded up.
+    assert walks["A (Victoria)", "B"] == walks["B", "A (Victoria)"] == 4
+    assert walks["A (Victoria)", "B (Central)"] == 8
+    assert ("A", "B") not in walks
+    assert ("A (Victoria)", "C (Victoria)") not in walks
+
+
+def test_build_shares_platforms_between_sub_surface_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Give the four lines that share platforms one stop per station."""
+    lines = ["Circle", "District", "Hammersmith & City", "Metropolitan"]
+    names, _, _, _ = _capture(
+        monkeypatch,
+        *(_trip(line, line, [("S3", 480), ("S4", 490)]) for line in lines),
+    )
+
+    shared = "Circle, District, Hammersmith & City, Metropolitan"
+    assert names == ["C", "D", f"C ({shared})", f"D ({shared})"]
+
+
+@pytest.mark.parametrize(("latitude", "linked"), [(51.5244, True), (51.5246, False)])
+def test_build_links_stations_within_500_metres(
+    monkeypatch: pytest.MonkeyPatch, latitude: float, linked: bool
+) -> None:
+    """Link stations 489 m apart but not 511 m apart."""
+    monkeypatch.setitem(_STATIONS, "S4", ("D", latitude))
+    _, _, walks, _ = _capture(
+        monkeypatch, _trip("T1", "Victoria", [("S3", 480), ("S4", 490)])
+    )
+
+    assert (("C (Victoria)", "D") in walks) is linked
+
+
+@pytest.mark.parametrize(
+    ("day", "start", "end", "mask"),
+    [
+        ("weekday", 330, 359, None),
+        ("weekday", 330, 360, 1),
+        ("weekday", 600, 630, 1),
+        ("weekday", 601, 630, None),
+        ("weekday", 930, 959, None),
+        ("weekday", 930, 960, 4),
+        ("weekday", 1260, 1290, 4),
+        ("weekday", 1261, 1290, None),
+        ("saturday", 480, 500, None),
+        ("saturday", 1320, 1349, None),
+        ("saturday", 1320, 1350, 2),
+        ("saturday", 1620, 1650, 2),
+        ("saturday", 1621, 1650, None),
+    ],
+)
+def test_build_assigns_time_windows(
+    monkeypatch: pytest.MonkeyPatch, day: str, start: int, end: int, mask: int | None
+) -> None:
+    """Keep trips that overlap a window on the right day."""
+    trip = _trip("T1", "Victoria", [("S1", start), ("S3", end)], day=day)
+    if mask is None:
+        with pytest.raises(ValueError, match="No trips run"):
+            build_timetable(trip)
+        return
+
+    _, routes, _, _ = _capture(monkeypatch, trip)
+    assert [t.window_mask for r in routes for t in r.trips] == [mask]
+
+
+def test_build_drops_times_past_the_engine_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mark calls after 04:00 as not served and keep the rest of the trip."""
+    trip = _trip(
+        "T1", "Central", [("S1", 1600), ("S3", 1680), ("S4", 1681)], day="saturday"
+    )
+    _, routes, _, _ = _capture(monkeypatch, trip)
+
+    assert routes[0].trips[0].arrivals == [1600, 1680, NOT_SERVED]
+
+
+def test_main_timetable_build(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Write both outputs, and neither when the input is unusable."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    source = tmp_path / "stop_times.parquet"
+    out = tmp_path / "out" / "timetable.bin"
+    stations_out = tmp_path / "out" / "stations.parquet"
+    argv = ["timetable", "build", "--stop-times", str(source), "--out", str(out)]
+    argv += ["--stations-out", str(stations_out)]
+
+    _trip("T1", "Victoria", [("S1", 700), ("S3", 710)]).write_parquet(source)
+    assert cli.main(argv) == 2
+    assert "No trips run" in capsys.readouterr().err
+    assert not out.exists() and not stations_out.exists()
+
+    _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]).write_parquet(source)
+    assert cli.main(argv) == 0
+    assert "2 stations, 4 stops, 1 routes, 1 trips" in capsys.readouterr().out
+    assert out.read_bytes()[:4] == b"LCMT"
+    assert pl.read_parquet(stations_out)["name"].to_list() == ["A", "C"]
+
+
+@pytest.mark.parametrize(
+    ("out", "stations_out", "message"),
+    [
+        ("directory", "stations.parquet", "is a directory"),
+        ("timetable.bin", "directory", "is a directory"),
+        ("timetable.bin", "stop_times.parquet", "would overwrite the input"),
+        ("stop_times.parquet", "stations.parquet", "would overwrite the input"),
+        ("timetable.bin", "./timetable.bin", "must be different files"),
+        ("timetable.bin", "stations.parquet", "disk full"),
+    ],
+)
+def test_main_timetable_build_failure_keeps_existing_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    out: str,
+    stations_out: str,
+    message: str,
+) -> None:
+    """Leave the input and both old outputs unchanged when a build fails."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    source = tmp_path / "stop_times.parquet"
+    _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]).write_parquet(source)
+    (tmp_path / "timetable.bin").write_text("old timetable")
+    (tmp_path / "stations.parquet").write_text("old stations")
+    (tmp_path / "directory").mkdir()
+    before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+
+    def fail_to_write(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", fail_to_write)
+    argv = ["timetable", "build", "--stop-times", str(source)]
+    argv += ["--out", str(tmp_path / out)]
+    argv += ["--stations-out", str(tmp_path / stations_out)]
+
+    assert cli.main(argv) == 2
+    assert message in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
