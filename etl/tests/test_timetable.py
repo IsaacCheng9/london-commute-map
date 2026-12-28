@@ -173,6 +173,33 @@ def test_build_links_entrances_and_platforms(
     assert ("A (Victoria)", "C (Victoria)") not in walks
 
 
+def test_build_shares_platforms_between_sub_surface_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Give the four lines that share platforms one stop per station."""
+    lines = ["Circle", "District", "Hammersmith & City", "Metropolitan"]
+    names, _, _, _ = _capture(
+        monkeypatch,
+        *(_trip(line, line, [("S3", 480), ("S4", 490)]) for line in lines),
+    )
+
+    shared = "Circle, District, Hammersmith & City, Metropolitan"
+    assert names == ["C", "D", f"C ({shared})", f"D ({shared})"]
+
+
+@pytest.mark.parametrize(("latitude", "linked"), [(51.5244, True), (51.5246, False)])
+def test_build_links_stations_within_500_metres(
+    monkeypatch: pytest.MonkeyPatch, latitude: float, linked: bool
+) -> None:
+    """Link stations 489 m apart but not 511 m apart."""
+    monkeypatch.setitem(_STATIONS, "S4", ("D", latitude))
+    _, _, walks, _ = _capture(
+        monkeypatch, _trip("T1", "Victoria", [("S3", 480), ("S4", 490)])
+    )
+
+    assert (("C (Victoria)", "D") in walks) is linked
+
+
 @pytest.mark.parametrize(
     ("day", "start", "end", "mask"),
     [
@@ -180,11 +207,15 @@ def test_build_links_entrances_and_platforms(
         ("weekday", 330, 360, 1),
         ("weekday", 600, 630, 1),
         ("weekday", 601, 630, None),
-        ("weekday", 960, 990, 4),
-        ("weekday", 1380, 1410, None),
+        ("weekday", 930, 959, None),
+        ("weekday", 930, 960, 4),
+        ("weekday", 1260, 1290, 4),
+        ("weekday", 1261, 1290, None),
         ("saturday", 480, 500, None),
-        ("saturday", 1330, 1350, 2),
+        ("saturday", 1320, 1349, None),
+        ("saturday", 1320, 1350, 2),
         ("saturday", 1620, 1650, 2),
+        ("saturday", 1621, 1650, None),
     ],
 )
 def test_build_assigns_time_windows(
