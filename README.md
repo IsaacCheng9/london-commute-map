@@ -80,6 +80,28 @@ Scheduled workflows in [`.github/workflows/tfl-poll.yml`](.github/workflows/tfl-
 - `R2_ACCESS_KEY_ID` – Cloudflare R2 API token access key ID.
 - `R2_SECRET_ACCESS_KEY` – Cloudflare R2 API token secret access key.
 
+## TfL Timetables
+
+Convert TfL's published Tube and DLR timetables into one ZSTD Parquet file of stop times for an ordinary weekday and Saturday:
+
+```bash
+mkdir -p data/tfl
+curl -Lo data/tfl/journey-planner-timetables.zip \
+  https://tfl.gov.uk/tfl/syndication/feeds/journey-planner-timetables.zip
+cd etl
+uv run commute-etl tfl timetable \
+  --archive ../data/tfl/journey-planner-timetables.zip \
+  --weekday 2027-01-19 \
+  --saturday 2027-01-23 \
+  --out ../data/tfl/stop_times.parquet
+```
+
+- Choose dates with normal service, as bank holiday rules in the timetables are ignored.
+- The command stops if a line has two timetables on a chosen date, which usually means engineering works.
+- Trip counts are printed for each line, so a line that is missing on a day is easy to spot. The Waterloo & City line does not run on Saturdays.
+- Times are minutes from midnight at the start of the service day, so 01:00 the next morning is `1500`.
+- The archive does not cover the Overground, Elizabeth line or National Rail.
+
 ## OSM Walking Sheds
 
 Build a compact `h3_walks.bin` (`LCMW` v1) binary walking-shed snapshot from an OpenStreetMap `.osm.pbf` or `.osm` XML extract and a stations table (CSV or Parquet with `station_id`, `lat`, `lon`, and optional `name`):

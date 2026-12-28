@@ -3,16 +3,26 @@
 import argparse
 import os
 import re
+import sys
+import zipfile
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+
+import polars as pl
 
 from commute_etl import __version__
 from commute_etl.env import load_dotenv
 from commute_etl.hsp import register_hsp_commands
 from commute_etl.r2 import R2Store
 from commute_etl.rents import register_rents_commands
-from commute_etl.tfl import HUB_STOP_POINTS, compact_day, poll_tfl
+from commute_etl.tfl import (
+    HUB_STOP_POINTS,
+    _write_parquet_atomic,
+    compact_day,
+    poll_tfl,
+)
+from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import register_walks_commands
 
 _DEFAULT_TFL_OUT_DIR = Path("data/tfl")
@@ -119,6 +129,36 @@ def _handle_tfl_compact(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_tfl_timetable(args: argparse.Namespace) -> int:
+    """Execute the `tfl timetable` CLI subcommand.
+
+    Args:
+        args: Parsed argparse namespace for `tfl timetable`.
+
+    Returns:
+        Exit status code (0 on success, 2 on invalid inputs).
+    """
+    try:
+        stop_times = build_tfl_stop_times(
+            args.archive,
+            weekday=args.weekday,
+            saturday=args.saturday,
+        )
+        _write_parquet_atomic(stop_times, args.out)
+    except (ValueError, OSError, zipfile.BadZipFile) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    trips = stop_times.group_by("service_day", "line").agg(pl.col("trip_id").n_unique())
+    for (day,), lines in trips.sort("line").group_by(
+        "service_day", maintain_order=True
+    ):
+        counts = ", ".join(f"{line} {count}" for _, line, count in lines.rows())
+        print(f"TfL {day} trips: {counts}")
+    print(f"Wrote {stop_times.height} stop times -> {args.out}")
+    return 0
+
+
 def _register_tfl_commands(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
@@ -129,8 +169,8 @@ def _register_tfl_commands(
     """
     tfl_parser = subparsers.add_parser(
         "tfl",
-        help="Poll TfL Unified API snapshots and compact R2 archives.",
-        description="Poll TfL Unified API snapshots and compact daily R2 archives.",
+        help="Collect live TfL data and convert published timetables.",
+        description="Collect live TfL data and convert published timetables.",
     )
     tfl_parser.set_defaults(handler=_make_help_handler(tfl_parser))
     tfl_subparsers = tfl_parser.add_subparsers(dest="tfl_command")
@@ -175,6 +215,36 @@ def _register_tfl_commands(
         help="Delete raw R2 files after verifying the compacted daily file.",
     )
     compact_parser.set_defaults(handler=_handle_tfl_compact)
+
+    timetable_parser = tfl_subparsers.add_parser(
+        "timetable",
+        help="Convert TfL's Tube and DLR timetable archive to stop times.",
+    )
+    timetable_parser.add_argument(
+        "--archive",
+        type=Path,
+        required=True,
+        help="Path to TfL's journey-planner-timetables.zip.",
+    )
+    timetable_parser.add_argument(
+        "--weekday",
+        type=_parse_iso_date,
+        required=True,
+        help="Ordinary Monday to Friday date to read (YYYY-MM-DD).",
+    )
+    timetable_parser.add_argument(
+        "--saturday",
+        type=_parse_iso_date,
+        required=True,
+        help="Ordinary Saturday date to read (YYYY-MM-DD).",
+    )
+    timetable_parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output Parquet file of stop times.",
+    )
+    timetable_parser.set_defaults(handler=_handle_tfl_timetable)
 
 
 def build_parser() -> argparse.ArgumentParser:
