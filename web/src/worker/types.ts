@@ -248,6 +248,7 @@ export interface HexExplanation {
   readonly h3Index: string;
   readonly bestStationName?: string;
   readonly walkMins?: number;
+  readonly directWalkMins?: number;
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
   readonly p90Mins: number | null;
@@ -262,6 +263,7 @@ export interface HexExplanation {
   readonly pinAWalkMins?: number;
   readonly pinBStationName?: string;
   readonly pinBWalkMins?: number;
+  readonly pinBDirectWalkMins?: number;
   readonly pinBLegs?: readonly RouteLeg[];
   readonly degradationDriver: string;
   readonly reliabilityNotice: string;

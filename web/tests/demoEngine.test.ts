@@ -1,10 +1,17 @@
+// @vitest-environment jsdom
 import { cellToLatLng } from "h3-js";
 import { describe, expect, it } from "vitest";
 import { createInitialAppState } from "../src/state/appState";
+import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
   LondonDemoEngine,
   combineMaxMinutes,
 } from "../src/worker/demoEngine";
+import {
+  DIRECT_WALK_ALTERNATIVE_MINS,
+  DIRECT_WALK_CAP_MINS,
+  estimateDirectWalkMins,
+} from "../src/worker/directWalk";
 import {
   OFFICE_HUBS,
   getOfficeHub,
@@ -268,8 +275,20 @@ describe("LondonDemoEngine", () => {
         for (const cell of cells) {
           if (cell.pinAMins == null || cell.pinBMins == null) continue;
           const pair = engine.explainHex(cell.h3Index, mode, "morning", pinA, pinB);
-          const a = sum(pair.legs, pair.pinAWalkMins!, walkA!);
-          const b = sum(pair.pinBLegs!, pair.pinBWalkMins!, walkB!);
+          const a =
+            pair.legs.length === 0 &&
+            pair.directWalkMins !== undefined &&
+            pair.directWalkMins <= DIRECT_WALK_CAP_MINS &&
+            pair.pinAWalkMins === pair.directWalkMins
+              ? pair.pinAWalkMins!
+              : sum(pair.legs, pair.pinAWalkMins!, walkA!);
+          const b =
+            pair.pinBLegs!.length === 0 &&
+            pair.pinBDirectWalkMins !== undefined &&
+            pair.pinBDirectWalkMins <= DIRECT_WALK_CAP_MINS &&
+            pair.pinBWalkMins === pair.pinBDirectWalkMins
+              ? pair.pinBWalkMins!
+              : sum(pair.pinBLegs!, pair.pinBWalkMins!, walkB!);
           const total = getModeMinutes(cell, mode);
           checked++;
           if (
@@ -498,5 +517,122 @@ describe("LondonDemoEngine", () => {
     expect(evening.pinBOfficeCoords).toBeUndefined();
     expect(evening.legs[0]?.fromCoords).toEqual(morning.legs.at(-1)?.toCoords);
     expect(evening.legs.at(-1)?.toCoords).toEqual(morning.legs[0]?.fromCoords);
+  });
+
+  it("caps nearby commutes with direct walk and renders walk-only and alternative inspector views", () => {
+    const farringdonHex = engine.getStationHex("farringdon")!;
+    const kingsCrossPin = hubToPinInput(kingsCross);
+    const resolvedKingsCross = engine.resolvePin(kingsCrossPin);
+    const [farLat, farLng] = cellToLatLng(farringdonHex);
+    const expectedFarWalk = estimateDirectWalkMins(
+      farLat,
+      farLng,
+      kingsCrossPin.lat,
+      kingsCrossPin.lng,
+    );
+    expect(expectedFarWalk).toBeLessThanOrEqual(DIRECT_WALK_CAP_MINS);
+
+    // Transit is faster than direct walk on Weekday Scheduled from Farringdon to King's Cross.
+    const transitExp = engine.explainHex(
+      farringdonHex,
+      "scheduled",
+      "morning",
+      kingsCrossPin,
+      null,
+    );
+    expect(transitExp.directWalkMins).toBe(expectedFarWalk);
+    expect(transitExp.legs.length).toBeGreaterThan(0);
+    expect(transitExp.scheduledMins!).toBeLessThan(expectedFarWalk);
+    expect(transitExp.p90Mins!).toBeLessThanOrEqual(expectedFarWalk);
+    expect(transitExp.satLateMins!).toBeLessThanOrEqual(expectedFarWalk);
+
+    // Inspector renders the walk-only alternative note when transit is faster.
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    card.render(transitExp, "scheduled", "morning", resolvedKingsCross, null, "demo");
+    const altNote = container.querySelector(".walk-alternative");
+    expect(altNote?.textContent).toBe(
+      `Walk-only alternative: about ${expectedFarWalk} min directly to King's Cross (no rail delay risk).`,
+    );
+
+    // Evening homebound flips "to" -> "from" in the walk-only alternative note.
+    const eveningTransitExp = engine.explainHex(
+      farringdonHex,
+      "scheduled",
+      "evening",
+      kingsCrossPin,
+      null,
+    );
+    card.render(eveningTransitExp, "scheduled", "evening", resolvedKingsCross, null, "demo");
+    expect(container.querySelector(".walk-alternative")?.textContent).toBe(
+      `Walk-only alternative: about ${expectedFarWalk} min directly from King's Cross (no rail delay risk).`,
+    );
+
+    // Find a nearby hex where P90 and Sat 23:30 transit exceed direct walk (Old Street -> Liverpool Street, ~16 min walk).
+    const oldStreetHex = engine.getStationHex("old_street")!;
+    const liverpoolStreetPin = hubToPinInput(getOfficeHub("liverpool_street"));
+    const resolvedLiverpoolStreet = engine.resolvePin(liverpoolStreetPin);
+    const [oldLat, oldLng] = cellToLatLng(oldStreetHex);
+    const expectedOldStreetWalk = estimateDirectWalkMins(
+      oldLat,
+      oldLng,
+      liverpoolStreetPin.lat,
+      liverpoolStreetPin.lng,
+    );
+    expect(expectedOldStreetWalk).toBeLessThanOrEqual(DIRECT_WALK_CAP_MINS);
+
+    const walkOnlyP90 = engine.explainHex(
+      oldStreetHex,
+      "p90",
+      "morning",
+      liverpoolStreetPin,
+      null,
+    );
+    expect(walkOnlyP90.p90Mins).toBe(expectedOldStreetWalk);
+    expect(walkOnlyP90.satLateMins).toBe(expectedOldStreetWalk);
+    expect(walkOnlyP90.directWalkMins).toBe(expectedOldStreetWalk);
+    expect(walkOnlyP90.legs).toEqual([]);
+    expect(walkOnlyP90.walkMins).toBe(expectedOldStreetWalk);
+    expect(walkOnlyP90.bestStationName).toBe("Liverpool Street");
+    expect(walkOnlyP90.degradationDriver).toBe(
+      `Walking distance directly to Liverpool Street (about ${expectedOldStreetWalk} min). No rail reliability penalty applies.`,
+    );
+
+    // Inspector renders a single clean walk row (no duplicate home/office walks) and no alternative note.
+    card.render(walkOnlyP90, "p90", "morning", resolvedLiverpoolStreet, null, "demo");
+    const morningWalkRows = container.querySelectorAll(".leg-item");
+    expect(morningWalkRows).toHaveLength(1);
+    expect(morningWalkRows[0]?.textContent).toContain("Walk directly to Liverpool Street");
+    expect(morningWalkRows[0]?.textContent).toContain(`${expectedOldStreetWalk} min`);
+    expect(container.querySelector(".walk-alternative")).toBeNull();
+
+    // Homebound walk-only renders "Walk directly home from <office>".
+    const walkOnlySat = engine.explainHex(
+      oldStreetHex,
+      "sat_late",
+      "morning",
+      liverpoolStreetPin,
+      null,
+    );
+    expect(walkOnlySat.legs).toEqual([]);
+    expect(walkOnlySat.degradationDriver).toBe(
+      `Walking distance directly from Liverpool Street (about ${expectedOldStreetWalk} min). No rail reliability penalty applies.`,
+    );
+    card.render(walkOnlySat, "sat_late", "morning", resolvedLiverpoolStreet, null, "demo");
+    const satWalkRows = container.querySelectorAll(".leg-item");
+    expect(satWalkRows).toHaveLength(1);
+    expect(satWalkRows[0]?.textContent).toContain("Walk directly home from Liverpool Street");
+    expect(satWalkRows[0]?.textContent).toContain(`${expectedOldStreetWalk} min`);
+    expect(container.querySelector(".walk-alternative")).toBeNull();
+
+    // Distant hexes (> 35 min walk) omit directWalkMins and the alternative note.
+    const hatfieldHex = engine.getStationHex("hatfield")!;
+    const farExp = engine.explainHex(hatfieldHex, "p90", "morning", kingsCrossPin, null);
+    expect(farExp.directWalkMins).toBeUndefined();
+    expect(
+      estimateDirectWalkMins(...cellToLatLng(hatfieldHex), kingsCrossPin.lat, kingsCrossPin.lng),
+    ).toBeGreaterThan(DIRECT_WALK_ALTERNATIVE_MINS);
+    card.render(farExp, "p90", "morning", resolvedKingsCross, null, "demo");
+    expect(container.querySelector(".walk-alternative")).toBeNull();
   });
 });

@@ -1,4 +1,8 @@
 import {
+  DIRECT_WALK_ALTERNATIVE_MINS,
+  DIRECT_WALK_CAP_MINS,
+} from "../worker/directWalk";
+import {
   RELIABILITY_LABELS,
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
@@ -87,8 +91,36 @@ export class HexInspectorCard {
     const meta = document.createElement("div");
     meta.className = "inspector-card__meta";
 
+    const pinAStation = pinB
+      ? explanation.pinAStationName
+      : explanation.bestStationName;
+    const pinAWalkMins = pinB ? explanation.pinAWalkMins : explanation.walkMins;
+    const pinADirectWalkOnly = this.isDirectWalkOnly(
+      explanation.legs,
+      pinAWalkMins,
+      explanation.directWalkMins,
+    );
+    const pinBDirectWalkOnly =
+      pinB !== null &&
+      explanation.pinBLegs !== undefined &&
+      this.isDirectWalkOnly(
+        explanation.pinBLegs,
+        explanation.pinBWalkMins,
+        explanation.pinBDirectWalkMins,
+      );
+    const headerDirectWalkOnly = pinB
+      ? (pinADirectWalkOnly &&
+          explanation.bestStationName === pinAStation &&
+          explanation.walkMins === pinAWalkMins) ||
+        (pinBDirectWalkOnly &&
+          explanation.bestStationName === explanation.pinBStationName &&
+          explanation.walkMins === explanation.pinBWalkMins)
+      : pinADirectWalkOnly;
+
     const walkTag = document.createElement("span");
-    walkTag.textContent = `${explanation.walkMins} min walk ${homebound ? "home" : "to station"}`;
+    walkTag.textContent = headerDirectWalkOnly
+      ? `${explanation.walkMins} min direct walk${homebound ? " home" : ""}`
+      : `${explanation.walkMins} min walk ${homebound ? "home" : "to station"}`;
 
     const h3Tag = document.createElement("code");
     h3Tag.className = "h3-chip";
@@ -210,10 +242,18 @@ export class HexInspectorCard {
         pinA,
         homebound,
         explanation.legs,
-        pinB ? explanation.pinAStationName : explanation.bestStationName,
-        pinB ? explanation.pinAWalkMins : explanation.walkMins,
+        pinAStation,
+        pinAWalkMins,
+        explanation.directWalkMins,
       ),
     );
+    const pinAAlternative = this.renderWalkAlternative(
+      pinA,
+      homebound,
+      explanation.legs,
+      explanation.directWalkMins,
+    );
+    if (pinAAlternative) legsSection.append(pinAAlternative);
 
     const sections: HTMLElement[] = [
       header,
@@ -238,8 +278,16 @@ export class HexInspectorCard {
           explanation.pinBLegs,
           explanation.pinBStationName,
           explanation.pinBWalkMins,
+          explanation.pinBDirectWalkMins,
         ),
       );
+      const pinBAlternative = this.renderWalkAlternative(
+        pinB,
+        homebound,
+        explanation.pinBLegs,
+        explanation.pinBDirectWalkMins,
+      );
+      if (pinBAlternative) legsBSection.append(pinBAlternative);
       sections.push(legsBSection);
     }
 
@@ -261,6 +309,7 @@ export class HexInspectorCard {
     legs: readonly RouteLeg[],
     stationName: string | undefined,
     walkMins: number | undefined,
+    directWalkMins: number | undefined,
   ): HTMLOListElement {
     const list = document.createElement("ol");
     list.className = "leg-list";
@@ -269,6 +318,18 @@ export class HexInspectorCard {
       const empty = document.createElement("li");
       empty.textContent = "No route available";
       list.append(empty);
+      return list;
+    }
+
+    if (this.isDirectWalkOnly(legs, walkMins, directWalkMins)) {
+      list.append(
+        this.walkItem(
+          homebound
+            ? `Walk directly home from ${pin.label}`
+            : `Walk directly to ${pin.label}`,
+          walkMins,
+        ),
+      );
       return list;
     }
 
@@ -329,6 +390,38 @@ export class HexInspectorCard {
       list.append(officeWalk);
     }
     return list;
+  }
+
+  private isDirectWalkOnly(
+    legs: readonly RouteLeg[],
+    walkMins: number | undefined,
+    directWalkMins: number | undefined,
+  ): boolean {
+    return (
+      legs.length === 0 &&
+      directWalkMins !== undefined &&
+      directWalkMins <= DIRECT_WALK_CAP_MINS &&
+      walkMins === directWalkMins
+    );
+  }
+
+  private renderWalkAlternative(
+    pin: ResolvedPin,
+    homebound: boolean,
+    legs: readonly RouteLeg[],
+    directWalkMins: number | undefined,
+  ): HTMLParagraphElement | null {
+    if (
+      legs.length === 0 ||
+      directWalkMins === undefined ||
+      directWalkMins > DIRECT_WALK_ALTERNATIVE_MINS
+    ) {
+      return null;
+    }
+    const note = document.createElement("p");
+    note.className = "walk-alternative";
+    note.textContent = `Walk-only alternative: about ${directWalkMins} min directly ${homebound ? "from" : "to"} ${pin.label} (no rail delay risk).`;
+    return note;
   }
 
   private walkItem(label: string, minutes: number): HTMLLIElement {
