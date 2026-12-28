@@ -206,17 +206,19 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
             .map_err(query_err)
     };
 
-    let hexes = isochrone(&query_a)?;
-    if hexes != isochrone_parallel()? {
+    // Compare stations, not hexes, as projection can hide a differing station.
+    let stations =
+        run_monte_carlo_sequential(&tt, &delays, &query_a, num_draws, seed).map_err(query_err)?;
+    let par_stations =
+        run_monte_carlo_parallel(&tt, &delays, &query_a, num_draws, seed).map_err(query_err)?;
+    if stations != par_stations {
         return Err("sequential and parallel Monte Carlo outputs diverged".to_owned());
     }
-    let reachable_hexes = hexes
+    let reachable_hexes = project_monte_carlo_to_hexes(&stations, &walks)
         .scheduled_mins
         .iter()
         .filter(|&&m| m < UNREACHABLE)
         .count();
-    let stations =
-        run_monte_carlo_sequential(&tt, &delays, &query_a, num_draws, seed).map_err(query_err)?;
 
     let rows = [
         measure("snapshot_decode", samples, decode)?,
