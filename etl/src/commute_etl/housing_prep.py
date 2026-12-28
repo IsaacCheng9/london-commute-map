@@ -435,9 +435,12 @@ def download_file(
             retries.
         httpx.TransportError: After exhausting retries on transport failures.
     """
-    parsed = urllib.parse.urlparse(url.strip())
+    cleaned_url = url.strip()
+    parsed = urllib.parse.urlparse(cleaned_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError(f"Unsupported download URL {url!r}: expected http(s)://")
+        raise ValueError(
+            f"Unsupported download URL {cleaned_url!r}: expected http(s)://"
+        )
     if dest.is_dir():
         raise ValueError(f"Download destination is a directory: {dest}")
     if timeout_s <= 0:
@@ -453,7 +456,7 @@ def download_file(
 
     if dest.exists() and not force:
         return DownloadResult(
-            url=url,
+            url=cleaned_url,
             path=dest,
             bytes_written=dest.stat().st_size,
             skipped=True,
@@ -476,7 +479,7 @@ def download_file(
         for attempt in range(max_retries + 1):
             try:
                 with active_client.stream(
-                    "GET", url, headers=request_headers
+                    "GET", cleaned_url, headers=request_headers
                 ) as response:
                     if response.status_code in RETRYABLE_STATUS_CODES:
                         if attempt == max_retries:
@@ -506,7 +509,7 @@ def download_file(
                                 handle.write(chunk)
                                 bytes_written += len(chunk)
                     return DownloadResult(
-                        url=url,
+                        url=cleaned_url,
                         path=dest,
                         bytes_written=bytes_written,
                         skipped=False,
@@ -709,6 +712,15 @@ def _read_xlsx_sheet_targets(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
     return sheets
 
 
+def _row_ref_to_number(cell_ref: str) -> int | None:
+    """Extract the 1-based row number from an Excel A1 cell reference."""
+    digits = "".join(ch for ch in cell_ref if ch.isdigit())
+    if not digits:
+        return None
+    row_num = int(digits)
+    return row_num if row_num > 0 else None
+
+
 def _read_xlsx_sheet_rows(
     archive: zipfile.ZipFile,
     member: str,
@@ -720,7 +732,8 @@ def _read_xlsx_sheet_rows(
 
     Supports shared strings (`t="s"`), inline strings (`t="inlineStr"`),
     formula string caches (`t="str"`), booleans (`t="b"`), error cells
-    (`t="e"`), and numeric cells (`t="n"` or omitted).
+    (`t="e"`), and numeric cells (`t="n"` or omitted). Preserves gaps across
+    omitted XML `<row r="...">` numbers as empty separator rows.
 
     Args:
         archive: Open ZipFile for the .xlsx workbook.
@@ -735,10 +748,21 @@ def _read_xlsx_sheet_rows(
         ValueError: If a shared string index is malformed or out of bounds.
     """
     rows: list[list[str]] = []
+    prev_row_num = 0
     with archive.open(member, "r") as stream:
         for _event, elem in ET.iterparse(stream, events=("end",)):
             if _local_name(elem.tag) != "row":
                 continue
+
+            raw_r = elem.attrib.get("r")
+            row_num: int | None = None
+            if raw_r:
+                try:
+                    parsed_r = int(raw_r)
+                except ValueError:
+                    parsed_r = 0
+                if parsed_r > 0:
+                    row_num = parsed_r
 
             row_cells: dict[int, str] = {}
             next_col = 0
@@ -746,6 +770,8 @@ def _read_xlsx_sheet_rows(
                 if _local_name(cell.tag) != "c":
                     continue
                 ref = cell.attrib.get("r", "")
+                if row_num is None and ref:
+                    row_num = _row_ref_to_number(ref)
                 if ref and ref[0].isalpha():
                     col_idx = _col_ref_to_index(ref)
                 else:
@@ -786,7 +812,22 @@ def _read_xlsx_sheet_rows(
                 dense = [row_cells.get(idx, "") for idx in range(width)]
             else:
                 dense = []
+
+            if row_num is not None and prev_row_num > 0 and row_num > prev_row_num + 1:
+                # Insert one empty separator row so omitted blank XML rows do
+                # not make a title row appear adjacent to a header row, without
+                # materialising millions of empty rows on sparse sheets.
+                rows.append([])
+                if max_rows is not None and len(rows) >= max_rows:
+                    elem.clear()
+                    break
+
             rows.append(dense)
+            prev_row_num = (
+                row_num
+                if row_num is not None and row_num > prev_row_num
+                else prev_row_num + 1
+            )
             elem.clear()
 
             if max_rows is not None and len(rows) >= max_rows:
@@ -931,7 +972,11 @@ def _combine_grouped_super_header(
     """
     raw_headers = [cell.strip() for cell in rows[header_row_idx]]
     non_empty = [_normalise_header_label(h) for h in raw_headers if h]
-    if header_row_idx == 0 or len(non_empty) == len(set(non_empty)):
+    label_counts: dict[str, int] = {}
+    for label in non_empty:
+        label_counts[label] = label_counts.get(label, 0) + 1
+    repeated_labels = {label for label, count in label_counts.items() if count > 1}
+    if header_row_idx == 0 or not repeated_labels:
         return tuple(raw_headers)
 
     above = [cell.strip() for cell in rows[header_row_idx - 1]]
@@ -948,7 +993,8 @@ def _combine_grouped_super_header(
         if padded_above[idx]:
             current_group = padded_above[idx]
         sub = padded_headers[idx]
-        if current_group and sub and idx > 0:
+        sub_norm = _normalise_header_label(sub) if sub else ""
+        if current_group and sub and sub_norm in repeated_labels:
             combined.append(f"{current_group} - {sub}")
         else:
             combined.append(sub or current_group)
@@ -1927,7 +1973,8 @@ def _parse_ppd_price(raw: str) -> int | None:
             return None
         if not math.isfinite(fval) or fval <= 0.0:
             return None
-        return round(fval)
+        rounded = round(fval)
+        return rounded if rounded > 0 else None
     return value if value > 0 else None
 
 
@@ -2429,6 +2476,37 @@ def _run_rents_prep(args: argparse.Namespace) -> int:
                 )
                 return 2
 
+    onspd_raw_target = args.onspd_raw
+    if (
+        onspd_raw_target is None
+        and args.onspd_url is not None
+        and args.raw_dir is not None
+    ):
+        onspd_raw_target = args.raw_dir / _filename_from_url(
+            args.onspd_url, "onspd.zip"
+        )
+    ons_raw_target = args.ons_raw
+    if ons_raw_target is None and args.ons_url is not None and args.raw_dir is not None:
+        ons_raw_target = args.raw_dir / _filename_from_url(
+            args.ons_url, "ons_rents.xlsx"
+        )
+    ppd_raw_target = args.ppd_raw
+    if ppd_raw_target is None and args.ppd_url is not None and args.raw_dir is not None:
+        ppd_raw_target = args.raw_dir / _filename_from_url(args.ppd_url, "ppd.csv")
+
+    known_inputs: tuple[Path | None, ...] = (
+        onspd_raw_target,
+        ons_raw_target,
+        ppd_raw_target,
+        args.postcodes,
+    )
+    try:
+        for out_path in active_outputs:
+            _validate_output_path(out_path, *known_inputs)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     try:
         with tempfile.TemporaryDirectory(prefix="housing-prep-") as tmp_str:
             tmp_dir = Path(tmp_str)
@@ -2493,11 +2571,6 @@ def _run_rents_prep(args: argparse.Namespace) -> int:
 
             if want_ppd:
                 assert ppd_out is not None
-                ppd_raw_target = args.ppd_raw
-                if ppd_raw_target is None and args.ppd_url is not None and args.raw_dir:
-                    ppd_raw_target = args.raw_dir / _filename_from_url(
-                        args.ppd_url, "ppd.csv"
-                    )
                 ppd_res = prepare_ppd(
                     ppd_out,
                     raw_path=ppd_raw_target,

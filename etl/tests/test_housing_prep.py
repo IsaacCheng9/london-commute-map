@@ -1339,3 +1339,231 @@ def test_rents_prep_cli_url_downloads_and_raw_dir_cache(
     # Second run reuses cached raw files without issuing HTTP requests.
     assert cli.main(argv) == 0
     assert len(requested_urls) == 3
+
+
+def test_rents_prep_cli_rejects_bad_outputs_before_downloading(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fail fast on directory or colliding outputs without downloading."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    download_calls: list[tuple[str, Path]] = []
+
+    def fail_if_called(url: str, dest: Path, **_kwargs: Any) -> Any:
+        download_calls.append((url, dest))
+        raise AssertionError("download_file should not be called")
+
+    monkeypatch.setattr(housing_prep, "download_file", fail_if_called)
+
+    # Output path is an existing directory.
+    dir_out = tmp_path / "existing_dir"
+    dir_out.mkdir()
+    assert (
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--ons-url",
+                "https://example.test/pipr.xlsx",
+                "--ons-out",
+                str(dir_out),
+            ]
+        )
+        == 2
+    )
+    assert "directory" in capsys.readouterr().err
+    assert download_calls == []
+
+    # Output path collides with --raw-dir download cache target.
+    raw_dir = tmp_path / "raw"
+    assert (
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--onspd-url",
+                "https://example.test/onspd.zip",
+                "--raw-dir",
+                str(raw_dir),
+                "--onspd-out",
+                str(raw_dir / "onspd.zip"),
+            ]
+        )
+        == 2
+    )
+    assert "overwrite an input" in capsys.readouterr().err
+    assert download_calls == []
+
+    # Later source (--ppd-out) colliding with --postcodes aborts before earlier
+    # sources (--onspd-url) download.
+    postcodes_file = tmp_path / "postcodes.parquet"
+    postcodes_file.write_bytes(b"placeholder")
+    assert (
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--onspd-url",
+                "https://example.test/onspd.zip",
+                "--onspd-out",
+                str(tmp_path / "good_onspd.parquet"),
+                "--ppd-url",
+                "https://example.test/ppd.csv",
+                "--postcodes",
+                str(postcodes_file),
+                "--ppd-out",
+                str(postcodes_file),
+            ]
+        )
+        == 2
+    )
+    assert "overwrite an input" in capsys.readouterr().err
+    assert download_calls == []
+
+
+def test_parse_ppd_price_float_fallback_rejects_rounding_to_zero() -> None:
+    """Reject small positive decimals that round down to 0 GBP."""
+    assert housing_prep._parse_ppd_price("0.4") is None
+    assert housing_prep._parse_ppd_price("0.5") is None
+    assert housing_prep._parse_ppd_price("0.6") == 1
+    assert housing_prep._parse_ppd_price("450000.6") == 450_001
+    assert housing_prep._parse_ppd_price("0") is None
+    assert housing_prep._parse_ppd_price("-100.5") is None
+
+
+def test_grouped_super_header_preserves_unique_columns_and_respects_omitted_rows(
+    tmp_path: Path,
+) -> None:
+    """Prefix only repeated sub-headers and respect omitted XML rows."""
+    # 'Geography' over unique 'Region'/'Area code' must not rename 'Area code'.
+    rows = [
+        ["Geography", "", "One bedroom", "", "All categories", ""],
+        ["Region", "Area code", "Count", "Median", "Count", "Median"],
+    ]
+    combined = housing_prep._combine_grouped_super_header(rows, 1)
+    assert combined == (
+        "Region",
+        "Area code",
+        "One bedroom - Count",
+        "One bedroom - Median",
+        "All categories - Count",
+        "All categories - Median",
+    )
+
+    xlsx_grouped = tmp_path / "geography_grouped.xlsx"
+    _write_minimal_xlsx(
+        xlsx_grouped,
+        [
+            (
+                "Summary",
+                [
+                    ["Geography", "", "One bedroom", "", "All categories", ""],
+                    ["Region", "Area code", "Count", "Median", "Count", "Median"],
+                    ["London", "E09000033", 50, 2100, 200, 2850],
+                ],
+            )
+        ],
+    )
+    out_grouped = tmp_path / "geography_grouped.parquet"
+    res = housing_prep.prepare_ons_rents(xlsx_grouped, out_grouped)
+    assert res.area_column == "Area code"
+    assert res.rent_column == "All categories - Median"
+    assert pl.read_parquet(out_grouped).to_dicts() == [
+        {"area_code": "E09000033", "median_rent_gbp": 2850.0}
+    ]
+
+    # Omitted blank XML row (row 2 absent between r="1" and r="3") must prevent
+    # row 1 from being merged as a super-header onto row 3.
+    xlsx_gap = tmp_path / "omitted_row_gap.xlsx"
+    ws_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        "<sheetData>"
+        '<row r="1">'
+        '<c r="A1" t="inlineStr"><is><t>ONS Table</t></is></c>'
+        '<c r="C1" t="inlineStr"><is><t>All categories title</t></is></c>'
+        "</row>"
+        '<row r="3">'
+        '<c r="A3" t="inlineStr"><is><t>Area code</t></is></c>'
+        '<c r="B3" t="inlineStr"><is><t>Area name</t></is></c>'
+        '<c r="C3" t="inlineStr"><is><t>Count</t></is></c>'
+        '<c r="D3" t="inlineStr"><is><t>Median</t></is></c>'
+        '<c r="E3" t="inlineStr"><is><t>Count</t></is></c>'
+        '<c r="F3" t="inlineStr"><is><t>Median</t></is></c>'
+        "</row>"
+        '<row r="4">'
+        '<c r="A4" t="inlineStr"><is><t>E09000033</t></is></c>'
+        '<c r="B4" t="inlineStr"><is><t>Westminster</t></is></c>'
+        '<c r="C4"><v>10</v></c>'
+        '<c r="D4"><v>2500</v></c>'
+        '<c r="E4"><v>20</v></c>'
+        '<c r="F4"><v>2600</v></c>'
+        "</row>"
+        "</sheetData>"
+        "</worksheet>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    )
+    ws_rel_type = (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        f'Type="{ws_rel_type}" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(xlsx_gap, "w") as zf:
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", ws_xml)
+
+    with zipfile.ZipFile(xlsx_gap, "r") as zf:
+        parsed_rows = housing_prep._read_xlsx_sheet_rows(
+            zf, "xl/worksheets/sheet1.xml", []
+        )
+    assert parsed_rows[1] == []
+    assert housing_prep._combine_grouped_super_header(parsed_rows, 2) == (
+        "Area code",
+        "Area name",
+        "Count",
+        "Median",
+        "Count",
+        "Median",
+    )
+
+
+def test_download_file_strips_surrounding_url_whitespace(tmp_path: Path) -> None:
+    """Strip URL whitespace once for validation, HTTP request, and result."""
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(200, content=b"ok")
+
+    dest = tmp_path / "trimmed.csv"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        first = housing_prep.download_file(
+            "  https://example.test/data.csv  \n",
+            dest,
+            client=client,
+        )
+        assert first.url == "https://example.test/data.csv"
+        assert seen_urls == ["https://example.test/data.csv"]
+
+        skipped = housing_prep.download_file(
+            "  https://example.test/data.csv  ",
+            dest,
+            client=client,
+        )
+        assert skipped.skipped is True
+        assert skipped.url == "https://example.test/data.csv"
