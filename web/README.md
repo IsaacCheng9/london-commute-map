@@ -1,69 +1,41 @@
-# London Commute Map Web Frontend
+# Map
 
-Static TypeScript, MapLibre GL JS, Protomaps PMTiles, H3 Resolution-9, and Web Worker frontend for exploring London door-to-door `Scheduled`, `P50`, `P90`, and `Saturday 23:30` commute reliability isochrones.
+The map itself: a static TypeScript site using [MapLibre](https://maplibre.org) for the map and the [H3 grid](https://h3geo.org) for the hexagons. Routing runs in a Web Worker, so the page stays responsive.
 
-## Local Development
+To run it, follow [Run It Locally](../README.md#run-it-locally) in the main README.
 
-Requires Node.js 22.22.2+, 24.15+ or 26+ and `npm`.
+## Demo and Real Data
 
-```bash
-cd web
-npm ci
-npm run dev
-```
+By default the map uses a small built-in network with made-up delays, rents and prices. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station.
 
-The demo requires no API keys. Its basemap needs an internet connection.
-
-- **Routing Engine** – A built-in deterministic TypeScript London rail, Tube, Elizabeth line, Overground, and DLR engine runs inside the Web Worker (`Demo Engine`). Reliability and housing values are illustrative. Custom pins must be within an estimated 25-minute walk of a demo station.
-- **Basemap** – Uses OpenStreetMap Standard raster tiles when `VITE_PMTILES_URL` is unset. Follow the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) for light interactive use and configure self-hosted PMTiles for production.
-
-## Connecting `router-wasm` and Cloudflare R2 Snapshots
-
-Copy `.env.example` to `.env.local` in `web/` and configure the optional environment variables:
-
-```bash
-cp .env.example .env.local
-```
+To use real data files or another base map, copy `.env.example` to `.env.local` and set:
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_PMTILES_URL` | Public URL of a self-hosted Protomaps `.pmtiles` archive on Cloudflare R2 (served via MapLibre `pmtiles://` protocol). It must use the Protomaps basemap tile schema v4 (checked with v4.15.2). Older v3 archives use `pmap:kind` and will not show roads, railways or parks. |
-| `VITE_SNAPSHOT_BASE_URL` | Base URL hosting the v1 binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`). |
-| `VITE_WASM_URL` | Optional explicit URL to the compiled `router-wasm` ES module JS glue (defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js`). |
+| `VITE_SNAPSHOT_BASE_URL` | Folder URL with all four [data files](../engine/README.md#data-file-formats) and the compiled engine |
+| `VITE_WASM_URL` | The compiled engine's JavaScript file, if it isn't `router_wasm.js` in that folder |
+| `VITE_PMTILES_URL` | A self-hosted [Protomaps](https://protomaps.com) base map, using tile schema v4 |
 
-When `VITE_SNAPSHOT_BASE_URL` is configured, the Web Worker validates the v1 binary headers and columnar payloads (`LCMT`, `LCMD`, `LCMW`, `LCMR`), parses `h3_walks.bin` and `rents.bin`, and delegates routing to `router-wasm`. If remote snapshots or WASM fail to load, it gracefully falls back to the built-in London engine and reports status in the control panel.
+If the data files or engine can't be loaded, the map goes back to the demo and says so in the panel.
 
-Serve the wasm-bindgen web target glue alongside `router_wasm_bg.wasm`. The worker constructs `WasmRouter.from_snapshots` and caches the last pair of weekday and Saturday results. Weekdays arrive by 09:00, and Saturday shows scheduled travel home departing at 23:30. Both windows use 50 draws and seed 42. Station names and legs come from the scheduled route returned by `explain_hex` on selection.
+Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles. Their [usage policy](https://operations.osmfoundation.org/policies/tiles/) allows light use, so host your own before publishing the site.
 
-National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data. The inspector states this difference with both engines, and labels demo figures as illustrative.
+## How Results Are Calculated
 
-Preset hubs use matching timetable stop names. Dropped pins use the shortest walk edge in their resolution-9 cell. The worker adjusts the station time for that walk. When partners have different walks it runs separate queries and takes the maximum. Unsupported locations return a routing error.
+- Weekday views either arrive by 09:00 or leave the office at 17:30. The Saturday view leaves the office at 23:30 and shows scheduled times. The demo has no timetable, so it estimates commutes from fixed waits and journey times and uses the same times for weekday mornings and evenings.
+- P50 and P90 depend on the engine. The demo adds fixed delays for each line, while the Rust engine uses 50 random draws with a fixed seed. Both give the same result every time.
+- With real data, each preset office maps to a station name in `timetable.bin` (for example, Soho / Mayfair maps to Oxford Circus and King's Cross maps to King's Cross St. Pancras).
+- A dropped pin uses the station with the shortest walk, and that walk is added to the journey.
+- With two offices, each area shows the longer of the two commutes.
+- With real data, National Rail reliability will be per service, but TfL reliability will only be per line. The journey card explains this.
 
-## Binary Snapshot Contract
+## Deployment
 
-All four v1 snapshot binaries are little-endian and begin with an 8-byte common prefix (`magic[4]`, `version: u16 = 1`, `flags: u16 = 0`), validated in [`src/worker/snapshotClient.ts`](src/worker/snapshotClient.ts):
+The site can be hosted for free on Cloudflare Pages:
 
-- **`LCMT` (`timetable.bin`)** – 36-byte header containing `num_stops`, `num_routes`, `num_trips`, `num_route_stops`, `num_stop_times`, `num_transfers`, and `num_stop_routes` (`u32` each).
-- **`LCMD` (`delays.bin`)** – 12-byte header containing `num_profiles: u32`, followed by `num_profiles` 20-byte delay profiles (exact byte length `12 + 20 * num_profiles`).
-- **`LCMW` (`h3_walks.bin`)** – 20-byte header containing `num_hexes: u32` (`<= 65535`), `num_stations: u32`, and `num_edges: u32`, followed by columnar CSR arrays: strictly ascending `hex_h3_indices: [u64; num_hexes]`, `station_edge_offsets: [u32; num_stations + 1]`, `edge_hex_ids: [u16; num_edges]`, and `edge_walk_mins: [u8; num_edges]` (`0..=20`) (exact byte length `20 + 8 * num_hexes + 4 * (num_stations + 1) + 3 * num_edges`).
-- **`LCMR` (`rents.bin`)** – 12-byte header containing `num_hexes: u32`, followed by columnar arrays: strictly ascending `hex_h3_indices: [u64; num_hexes]`, `median_rent_gbp: [u16; num_hexes]` (`0` = missing), and `median_price_k_gbp: [u16; num_hexes]` (`0` = missing) (exact byte length `12 + 12 * num_hexes`).
-
-## Verification Commands
-
-Run type checking, unit tests, and production bundle verification from `web/`:
-
-```bash
-cd web
-npm run typecheck
-npm test
-npm run build
-```
-
-## Cloudflare Pages Deployment
-
-Configure a Cloudflare Pages project connected to this repository with:
-
-- **Root directory**: `web`
-- **Build command**: `npm run build`
-- **Build output directory**: `dist`
-- **Environment variables**: set `VITE_PMTILES_URL` and `VITE_SNAPSHOT_BASE_URL` (and optionally `VITE_WASM_URL`) in Pages project settings when pointing at R2 production assets.
+| Setting | Value |
+| --- | --- |
+| Root directory | `web` |
+| Build command | `npm run build` |
+| Output directory | `dist` |
+| Environment variables | The `VITE_` variables above |

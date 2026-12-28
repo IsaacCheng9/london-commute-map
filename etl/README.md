@@ -1,0 +1,200 @@
+# Data Pipeline
+
+Python commands that turn public transport, street and housing data into the files used by the [routing engine](../engine/README.md).
+
+| Command | What it does | Needs a key |
+| --- | --- | --- |
+| [`tfl timetable`](#tube-and-dlr-timetables) | Reads TfL's published Tube and DLR timetables | No |
+| [`timetable build`](#tube-and-dlr-timetables) | Builds `timetable.bin` and the station list | No |
+| [`walks build`](#walking-times) | Builds `h3_walks.bin`, the walking times around each station | No |
+| [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
+| [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
+| [`tfl compact`](#live-tfl-data) | Merges a day of recordings into one file | Cloudflare R2 |
+| [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance | Rail Data Marketplace |
+
+## Setup
+
+Install [`uv`](https://docs.astral.sh/uv/), which also installs Python 3.15, then run:
+
+```bash
+cd etl
+uv sync
+uv run commute-etl --help
+```
+
+Run every command below from `etl/`. Add `--help` to any of them to see all its options.
+
+For commands that need a key, copy the example settings and fill in the ones you need. Variables already set in your shell take precedence.
+
+```bash
+cp ../.env.example ../.env
+```
+
+## Tube and DLR Timetables
+
+Download TfL's timetable archive (about 190 MB):
+
+```bash
+mkdir -p ../data/tfl
+curl -Lo ../data/tfl/journey-planner-timetables.zip \
+  https://tfl.gov.uk/tfl/syndication/feeds/journey-planner-timetables.zip
+```
+
+Read the stop times for one ordinary weekday and one ordinary Saturday:
+
+```bash
+uv run commute-etl tfl timetable \
+  --archive ../data/tfl/journey-planner-timetables.zip \
+  --weekday 2027-01-19 \
+  --saturday 2027-01-23 \
+  --out ../data/tfl/stop_times.parquet
+```
+
+- Avoid bank holidays, as their special rules are ignored.
+- If a line has two timetables on a date, usually because of engineering works, the command stops and asks for another date.
+- The number of trips on each line is printed, so a missing line is easy to spot. The Waterloo & City line doesn't run on Saturdays.
+- Times count minutes from midnight at the start of the service day, so 01:00 the next morning is `1500`.
+
+Then build the timetable file and the station list:
+
+```bash
+uv run commute-etl timetable build \
+  --stop-times ../data/tfl/stop_times.parquet \
+  --out ../data/timetable.bin \
+  --stations-out ../data/stations.parquet
+```
+
+Always build both together, because walking times refer to stations by their position in the list. Only trips running in one of these time windows are kept:
+
+| Window | Trips running between | Mask |
+| --- | --- | --- |
+| Weekday morning | 06:00 and 10:00 | `1` |
+| Late Saturday | 22:30 and 03:00 | `2` |
+| Weekday evening | 16:00 and 21:00 | `4` |
+
+TfL's timetables don't say how long it takes to change trains, so these are estimates:
+
+- Changing lines at a station takes 4 minutes.
+- The Circle, District, Hammersmith & City and Metropolitan lines share platforms, so changing between them takes no extra time.
+- Stations up to 500 m apart are linked on foot. The walk assumes 4.8 km/h over 1.3 times the straight-line distance, plus the 4 minutes when changing trains.
+
+## Walking Times
+
+Download the streets of Greater London (about 130 MB), then work out how far you can walk from each station:
+
+```bash
+mkdir -p ../data/osm
+curl -Lo ../data/osm/greater-london-latest.osm.pbf \
+  https://download.geofabrik.de/europe/united-kingdom/england/greater-london-latest.osm.pbf
+uv run commute-etl walks build \
+  --osm ../data/osm/greater-london-latest.osm.pbf \
+  --stations ../data/stations.parquet \
+  --out ../data/h3_walks.bin
+```
+
+- Stations outside Greater London, such as Amersham and Epping, only cover the hexagon they are in, as this extract has no streets around them. The summary counts them as 'unsnapped'.
+- `--max-walk-mins` (up to `20`, the default), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.
+- `--parquet-out` also writes a readable copy.
+- `--stations` accepts any CSV or Parquet file with `station_id`, `lat`, `lon` and, optionally, `name`. IDs must count up from 0 without gaps.
+
+## Rents and Sale Prices
+
+This combines rents from the Office for National Statistics (ONS) with sale prices from HM Land Registry. Unlike the timetables, the source files need preparing first, as described below.
+
+```bash
+uv run commute-etl rents build \
+  --postcodes ../data/onspd_london.parquet \
+  --ons-rents ../data/ons_private_rents.csv \
+  --ppd ../data/ppd_london.csv \
+  --since-date 2024-01-01 \
+  --min-ppd-sales 3 \
+  --hex-filter ../data/h3_walks.bin \
+  --out ../data/rents.bin \
+  --parquet-out ../data/rents.parquet
+```
+
+Where a small area has no rent, or fewer sales than `--min-ppd-sales`, the figure for a larger area is used instead. Census areas go from LSOA (about 1,500 people) to MSOA (about 8,000) to local authority (LAD).
+
+<details>
+<summary>Input file requirements</summary>
+
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
+
+All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be a directory or the same file as an input or the other output. If either output cannot be written, neither existing file is replaced.
+
+`--postcodes` needs one row per postcode, such as an ONS Postcode Directory (ONSPD) extract. Rows with a blank postcode or invalid coordinates are ignored, and the first row is kept for repeated postcodes.
+
+| Column | Accepted aliases, in order | Use |
+| --- | --- | --- |
+| Postcode | `postcode`, `pcds`, `pcd` | Required; case and spaces are ignored |
+| Latitude | `lat`, `latitude` | Required, in WGS84 degrees |
+| Longitude | `lon`, `long`, `longitude`, `lng` | Required, in WGS84 degrees |
+| LSOA code | `lsoa21cd`, `lsoa21`, `lsoa`, `lsoa11cd`, `lsoa11` | Required |
+| MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
+| LAD code | `ladcd`, `lad`, `oslaua`, then the latest year of `ladYYcd` (such as `lad25cd`) | Optional; enables the LAD fallback |
+
+`--ons-rents` needs a tidy table with one rent per row, not the original ONS workbook.
+
+| Column | Accepted aliases, in order | Use |
+| --- | --- | --- |
+| `median_rent_gbp` | | Required, in pounds per month; thousands separators are allowed |
+| `area_code` | | LSOA, MSOA or LAD code; takes precedence over the columns below |
+| LSOA, MSOA or LAD code | As for `--postcodes` | At least one is required without `area_code`; each row uses its first non-blank code in LSOA, MSOA, LAD order |
+
+Area codes must match those in the postcode lookup, including the LSOA and MSOA census year. Each hex uses the median LSOA rent across its postcodes, then the median MSOA rent, then the median LAD rent. Suppressed rents (blank, `..`, `:`, `-`, `NA`, `N/A`, `NULL`, `[c]`, `[x]` or `[z]`), other non-numeric values, and zero or negative rents count as missing, so they trigger the fallback. Repeated area codes use the median of their rents.
+
+`--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns.
+
+| Column | Accepted aliases | Use |
+| --- | --- | --- |
+| `Price` | | Required, in pounds |
+| `Postcode` | | Required for the postcode lookup |
+| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date, excludes blank dates and rejects others that are not `YYYY-MM-DD`, with or without a time |
+| `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
+| `Record Status` | `record_status` | Exclude deletions (D) when present |
+
+</details>
+
+## Live TfL Data
+
+Record the current line statuses and arrivals at the main stations:
+
+```bash
+uv run commute-etl tfl poll --out-dir ../data/tfl
+uv run commute-etl tfl poll --hubs kings_cross victoria --upload-r2
+```
+
+Merge a day of uploaded recordings into one file. The date defaults to yesterday in UTC, and `--prune-raw` deletes the originals from R2 once the merged file is verified:
+
+```bash
+uv run commute-etl tfl compact --date 2026-12-29 --prune-raw
+```
+
+GitHub Actions runs both on a schedule: [`tfl-poll.yml`](../.github/workflows/tfl-poll.yml) every 15 minutes during weekday peaks and late on Saturdays, and [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) every night. They need these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `TFL_APP_KEY` | TfL API key |
+| `R2_ENDPOINT` | Cloudflare R2 endpoint URL |
+| `R2_BUCKET` | Bucket name |
+| `R2_ACCESS_KEY_ID` | R2 access key ID |
+| `R2_SECRET_ACCESS_KEY` | R2 secret access key |
+
+## National Rail Performance
+
+Download how punctual trains were between two stations, using the Rail Data Marketplace's Historical Service Performance (HSP) data. Set `RDM_HSP_API_KEY` in `.env` first.
+
+```bash
+uv run commute-etl hsp probe \
+  --from-loc HAT \
+  --to-loc KGX \
+  --from-date 2026-01-05 \
+  --to-date 2026-01-18 \
+  --from-time 0730 \
+  --to-time 0930 \
+  --days WEEKDAY \
+  --tolerance 3 5 10 \
+  --out-dir ../data/hsp/service_metrics
+```
+
+Results are saved in date chunks in the `--out-dir` folder. Running the same command again continues where it stopped, unless you pass `--force`. `--base-url` or `RDM_HSP_BASE_URL` changes the API address.
