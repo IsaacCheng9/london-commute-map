@@ -275,6 +275,23 @@ mod tests {
             .compute_dual_isochrone(kgx, pad, 0, 540, WINDOW_WEEKDAY_AM, 50, 42)
             .unwrap();
         assert_eq!(dual.num_hexes, fx.walks.num_hexes());
+        let pad_iso = router
+            .compute_isochrone(pad, 0, 540, WINDOW_WEEKDAY_AM, 50, 42)
+            .unwrap();
+        for (combined, a, b) in [
+            (
+                &dual.scheduled_mins,
+                &iso.scheduled_mins,
+                &pad_iso.scheduled_mins,
+            ),
+            (&dual.p50_mins, &iso.p50_mins, &pad_iso.p50_mins),
+            (&dual.p90_mins, &iso.p90_mins, &pad_iso.p90_mins),
+        ] {
+            let expected: Vec<u16> = a.iter().zip(b).map(|(&a, &b)| a.max(b)).collect();
+            assert_ne!(a, &expected, "pin A alone must not give the overlap");
+            assert_ne!(b, &expected, "pin B alone must not give the overlap");
+            assert_eq!(combined, &expected);
+        }
 
         let exp = router
             .compute_hex_explanation(

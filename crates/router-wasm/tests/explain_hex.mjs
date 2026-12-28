@@ -23,6 +23,24 @@ try {
     assert.equal(explanation.hex_index, BigInt(index));
     assert.equal(explanation.best_station_name, 'Hatfield');
     assert.equal(explanation.scheduled_mins, iso.scheduled_mins[index]);
+
+    // Arrive-By leaves hexes unreachable only for the second pin, and
+    // Depart-After only for the first, so both sides must propagate.
+    const unreachable = 0xffff;
+    const pins = [5, 16];
+    assert.deepEqual(pins.map(pin => router.stop_name(pin)), ['Paddington', 'Leicester Square']);
+    for (const args of [[0, 540, 1, 10, 42n], [1, 1410, 2, 10, 42n]]) {
+        const [a, b] = pins.map(pin => router.query_isochrone(pin, ...args));
+        const dual = router.query_dual_isochrone(...pins, ...args);
+        assert.equal(dual.num_hexes, router.num_hexes());
+        for (const key of ['scheduled_mins', 'p50_mins', 'p90_mins']) {
+            const expected = a[key].map((mins, i) => Math.max(mins, b[key][i]));
+            assert.notDeepEqual(a[key], expected);
+            assert.notDeepEqual(b[key], expected);
+            assert.ok(expected.some((mins, i) => mins === unreachable && a[key][i] !== b[key][i]));
+            assert.deepEqual(dual[key], expected);
+        }
+    }
 } finally {
     router.free();
 }
