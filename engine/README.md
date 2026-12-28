@@ -43,6 +43,8 @@ cargo run -p router-cli -- explain --journey "Hatfield"
 
 ## Verification and WASM Checks
 
+[`rust-toolchain.toml`](../rust-toolchain.toml) pins the Rust version for local builds and CI, so new Clippy lints only appear when the pin is raised. `rustup` installs that version on first use.
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
