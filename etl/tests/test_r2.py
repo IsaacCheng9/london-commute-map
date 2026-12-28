@@ -21,15 +21,25 @@ class FakeS3Client:
         delete_errors: list[dict[str, str]] | None = None,
     ) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
+        self.extra_args_by_key: dict[tuple[str, str], dict[str, Any] | None] = {}
         self.page_size = page_size
         self.delete_errors = delete_errors or []
         self.list_calls: list[dict[str, Any]] = []
         self.delete_batches: list[list[str]] = []
         self.head_overrides: dict[str, dict[str, Any]] = {}
 
-    def upload_file(self, Filename: str, Bucket: str, Key: str) -> None:
-        """Store file bytes in memory."""
+    def upload_file(
+        self,
+        Filename: str,
+        Bucket: str,
+        Key: str,
+        ExtraArgs: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Store file bytes and optional ExtraArgs metadata in memory."""
         self.objects[(Bucket, Key)] = Path(Filename).read_bytes()
+        self.extra_args_by_key[(Bucket, Key)] = (
+            dict(ExtraArgs) if ExtraArgs is not None else None
+        )
 
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
         """Write stored bytes to Filename."""
@@ -175,12 +185,96 @@ def test_r2_store_upload_download_and_head(tmp_path: Path) -> None:
     store.upload_file(src, "tfl/raw/statuses/dt=2026-04-01/120000.parquet")
 
     assert (
+        client.extra_args_by_key[
+            ("commute-test", "tfl/raw/statuses/dt=2026-04-01/120000.parquet")
+        ]
+        is None
+    )
+    assert (
         store.head_content_length("tfl/raw/statuses/dt=2026-04-01/120000.parquet") == 16
     )
 
     dest = tmp_path / "nested" / "out" / "sample.bin"
     store.download_file("tfl/raw/statuses/dt=2026-04-01/120000.parquet", dest)
     assert dest.read_bytes() == b"hello-r2-parquet"
+
+
+def test_r2_store_upload_file_passes_extra_args_when_set(tmp_path: Path) -> None:
+    """Pass ContentType and CacheControl via ExtraArgs only when provided."""
+    client = FakeS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-test", "id", "secret"),
+        client=client,
+    )
+
+    src = tmp_path / "manifest.json"
+    src.write_text('{"schemaVersion": 1}\n', encoding="utf-8")
+
+    store.upload_file(
+        src,
+        "snapshots/2026-12-28/manifest.json",
+        content_type="application/json; charset=utf-8",
+        cache_control="public, max-age=31536000, immutable",
+    )
+    store.upload_file(
+        src,
+        "snapshots/2026-12-28/only-ct.json",
+        content_type="application/octet-stream",
+    )
+    store.upload_file(
+        src,
+        "snapshots/2026-12-28/only-cc.json",
+        cache_control="public, max-age=300",
+    )
+
+    assert client.extra_args_by_key[
+        ("commute-test", "snapshots/2026-12-28/manifest.json")
+    ] == {
+        "ContentType": "application/json; charset=utf-8",
+        "CacheControl": "public, max-age=31536000, immutable",
+    }
+    assert client.extra_args_by_key[
+        ("commute-test", "snapshots/2026-12-28/only-ct.json")
+    ] == {"ContentType": "application/octet-stream"}
+    assert client.extra_args_by_key[
+        ("commute-test", "snapshots/2026-12-28/only-cc.json")
+    ] == {"CacheControl": "public, max-age=300"}
+
+
+def test_r2_store_upload_file_stays_compatible_with_3_arg_client(
+    tmp_path: Path,
+) -> None:
+    """Keep 3-argument S3Client mocks working when no headers are passed."""
+    calls: list[tuple[str, str, str]] = []
+
+    class LegacyS3Client:
+        def upload_file(self, Filename: str, Bucket: str, Key: str) -> None:
+            calls.append((Filename, Bucket, Key))
+
+        def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
+            pass
+
+        def list_objects_v2(self, **kwargs: Any) -> Mapping[str, Any]:
+            return {}
+
+        def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
+            return {"ContentLength": 0}
+
+        def delete_objects(
+            self, *, Bucket: str, Delete: Mapping[str, Any]
+        ) -> Mapping[str, Any]:
+            return {}
+
+    store = R2Store(
+        R2Config("https://example.r2.test", "bucket", "id", "secret"),
+        client=LegacyS3Client(),
+    )
+    src = tmp_path / "plain.bin"
+    src.write_bytes(b"data")
+
+    store.upload_file(src, "plain/key.bin")
+
+    assert calls == [(str(src), "bucket", "plain/key.bin")]
 
 
 def test_r2_store_head_content_length_validates_response() -> None:

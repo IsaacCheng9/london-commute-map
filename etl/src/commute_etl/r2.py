@@ -172,13 +172,37 @@ class R2Store:
         """Return the configured R2 bucket name."""
         return self._config.bucket
 
-    def upload_file(self, local_path: Path, key: str) -> None:
+    def upload_file(
+        self,
+        local_path: Path,
+        key: str,
+        *,
+        content_type: str | None = None,
+        cache_control: str | None = None,
+    ) -> None:
         """Upload a local file to the configured R2 bucket.
 
         Args:
             local_path: Path to the local file to upload.
             key: Destination object key within the bucket.
+            content_type: Optional HTTP Content-Type header sent via ExtraArgs.
+            cache_control: Optional HTTP Cache-Control header sent via
+                ExtraArgs.
         """
+        extra_args: dict[str, str] = {}
+        if content_type is not None:
+            extra_args["ContentType"] = content_type
+        if cache_control is not None:
+            extra_args["CacheControl"] = cache_control
+        if extra_args:
+            # Cast keeps S3Client compatible with 3-arg test doubles.
+            cast(Any, self._client).upload_file(
+                str(local_path),
+                self._config.bucket,
+                key,
+                ExtraArgs=extra_args,
+            )
+            return
         self._client.upload_file(str(local_path), self._config.bucket, key)
 
     def download_file(self, key: str, local_path: Path) -> None:
