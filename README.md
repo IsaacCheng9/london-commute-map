@@ -72,7 +72,7 @@ uv run commute-etl tfl compact --date 2026-04-01 --prune-raw
 
 ### GitHub Actions Secrets
 
-Scheduled workflows in [`.github/workflows/tfl-poll.yml`](.github/workflows/tfl-poll.yml) (every 15 minutes) and [`.github/workflows/tfl-compact.yml`](.github/workflows/tfl-compact.yml) (nightly at 00:25 UTC) require the following repository secrets:
+Scheduled workflows in [`.github/workflows/tfl-poll.yml`](.github/workflows/tfl-poll.yml) (every 15 minutes during the weekday morning and evening peaks and late Saturday night) and [`.github/workflows/tfl-compact.yml`](.github/workflows/tfl-compact.yml) (nightly at 00:25 UTC) require the following repository secrets:
 
 - `TFL_APP_KEY` – TfL Unified API key (optional for local dry runs; recommended in CI).
 - `R2_ENDPOINT` – Cloudflare R2 S3-compatible endpoint URL.
