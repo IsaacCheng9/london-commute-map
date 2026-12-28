@@ -3,6 +3,7 @@
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 from xml.sax.saxutils import escape
 
 import h3
@@ -991,3 +992,350 @@ def test_prepare_edge_cases_and_error_handling(tmp_path: Path) -> None:
             raw_path=bad_date_ppd,
             since_date=date(2024, 1, 1),
         )
+
+
+def test_filename_from_url_query_params_and_extensionless_fallback() -> None:
+    """Resolve ONS query filenames and fall back on extensionless URLs."""
+    ons_url = (
+        "https://www.ons.gov.uk/file?uri=/economy/inflationandpriceindices/"
+        "datasets/priceindexofprivaterentsuk/current/pipr.xlsx"
+    )
+    assert housing_prep._filename_from_url(ons_url, "ons_rents.xlsx") == "pipr.xlsx"
+
+    arcgis_url = "https://www.arcgis.com/sharing/rest/content/items/abc123/data"
+    assert housing_prep._filename_from_url(arcgis_url, "onspd.zip") == "onspd.zip"
+
+    query_filename_url = "https://example.test/download?filename=ONSPD_NOV_2025.zip"
+    assert (
+        housing_prep._filename_from_url(query_filename_url, "onspd.zip")
+        == "ONSPD_NOV_2025.zip"
+    )
+
+    query_file_url = "https://example.test/get?file=rents_2025.csv"
+    assert (
+        housing_prep._filename_from_url(query_file_url, "ons_rents.xlsx")
+        == "rents_2025.csv"
+    )
+
+    direct_url = "https://example.test/datasets/pp-2025.csv"
+    assert housing_prep._filename_from_url(direct_url, "ppd.csv") == "pp-2025.csv"
+
+
+def test_prepare_ons_and_onspd_sniff_extensionless_files_and_keep_suffix_errors(
+    tmp_path: Path,
+) -> None:
+    """Sniff magic bytes for extensionless files while rejecting bad suffixes."""
+    # Extensionless ONS .xlsx file.
+    ons_xlsx_no_ext = tmp_path / "file"
+    _write_minimal_xlsx(
+        ons_xlsx_no_ext,
+        [
+            (
+                "Summary",
+                [
+                    ["Area code", "Rental price"],
+                    ["E09000033", 2950],
+                ],
+            )
+        ],
+    )
+    ons_from_xlsx = tmp_path / "ons_from_no_ext_xlsx.parquet"
+    res_xlsx = housing_prep.prepare_ons_rents(ons_xlsx_no_ext, ons_from_xlsx)
+    assert res_xlsx.sheet_name == "Summary"
+    assert pl.read_parquet(ons_from_xlsx).to_dicts() == [
+        {"area_code": "E09000033", "median_rent_gbp": 2950.0}
+    ]
+
+    # Extensionless ONS .parquet file.
+    ons_pq_no_ext = tmp_path / "ons_blob"
+    pl.DataFrame(
+        {
+            "Area code": ["E09000007"],
+            "Rental price": [2400.0],
+        }
+    ).write_parquet(ons_pq_no_ext)
+    ons_from_pq = tmp_path / "ons_from_no_ext_pq.parquet"
+    res_ons_pq = housing_prep.prepare_ons_rents(ons_pq_no_ext, ons_from_pq)
+    assert res_ons_pq.sheet_name is None
+    assert pl.read_parquet(ons_from_pq).to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2400.0}
+    ]
+
+    # Extensionless ONSPD .zip file.
+    onspd_zip_no_ext = tmp_path / "data"
+    with zipfile.ZipFile(onspd_zip_no_ext, "w") as zf:
+        zf.writestr(
+            "Data/ONSPD_NOV_2025_UK.csv",
+            "pcds,doterm,lat,long,lsoa21cd\nSW1A 1AA,,51.5014,-0.1419,E01004736\n",
+        )
+    onspd_from_zip = tmp_path / "onspd_from_no_ext_zip.parquet"
+    res_zip = housing_prep.prepare_onspd(onspd_zip_no_ext, onspd_from_zip)
+    assert res_zip.rows_written == 1
+    assert pl.read_parquet(onspd_from_zip)["postcode"].to_list() == ["SW1A 1AA"]
+
+    # Extensionless ONSPD .parquet file.
+    onspd_pq_no_ext = tmp_path / "onspd_blob"
+    pl.DataFrame(
+        {
+            "pcds": ["E1 6AN"],
+            "doterm": [""],
+            "lat": [51.5194],
+            "long": [-0.0754],
+            "lsoa21cd": ["E01004200"],
+        }
+    ).write_parquet(onspd_pq_no_ext)
+    onspd_from_pq = tmp_path / "onspd_from_no_ext_pq.parquet"
+    res_onspd_pq = housing_prep.prepare_onspd(onspd_pq_no_ext, onspd_from_pq)
+    assert res_onspd_pq.rows_written == 1
+    assert pl.read_parquet(onspd_from_pq)["postcode"].to_list() == ["E1 6AN"]
+
+    # Explicitly suffixed corrupt files still fail format checks.
+    bad_zip = tmp_path / "corrupt.zip"
+    bad_zip.write_bytes(b"not-a-zip")
+    with pytest.raises(ValueError, match="Could not read ONSPD archive"):
+        housing_prep.prepare_onspd(bad_zip, tmp_path / "bad_zip_out.parquet")
+
+    bad_pq = tmp_path / "corrupt.parquet"
+    bad_pq.write_bytes(ons_xlsx_no_ext.read_bytes())
+    with pytest.raises(ValueError, match="Could not read"):
+        housing_prep.prepare_ons_rents(bad_pq, tmp_path / "bad_pq_out.parquet")
+
+
+def test_prepare_ppd_excludes_null_parquet_cat_and_truncated_csv_rows(
+    tmp_path: Path,
+) -> None:
+    """Exclude missing/null PPD category values when the column exists."""
+    # Parquet with explicit ppd_cat column containing None and 'A' and 'B'.
+    ppd_pq = tmp_path / "ppd_null_cat.parquet"
+    pl.DataFrame(
+        {
+            "price": [500_000, 600_000, 700_000],
+            "postcode": ["SW1A 1AA", "SW1A 1AA", "SW1A 1AA"],
+            "date_of_transfer": ["2025-01-10", "2025-01-11", "2025-01-12"],
+            "ppd_cat": ["A", None, "B"],
+            "record_status": ["A", "A", "A"],
+        }
+    ).write_parquet(ppd_pq)
+
+    out_pq = tmp_path / "ppd_null_cat_out.parquet"
+    res_pq = housing_prep.prepare_ppd(out_pq, raw_path=ppd_pq)
+    assert res_pq.rows_written == 1
+    assert pl.read_parquet(out_pq)["Price"].to_list() == [500_000]
+
+    # Headerless 16-col CSV with a truncated row missing the ppd_cat column.
+    truncated_row = ",".join(
+        f'"{val}"' for val in ["{2}", "650000", "2025-01-15 00:00", "SW1A 1AA", "F"]
+    )
+    ppd_csv = tmp_path / "ppd_truncated.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                _ppd_row("1", 480_000, "2025-01-10 00:00", "SW1A 1AA"),
+                truncated_row,
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_csv = tmp_path / "ppd_truncated_out.parquet"
+    res_csv = housing_prep.prepare_ppd(out_csv, raw_path=ppd_csv)
+    assert res_csv.rows_written == 1
+    assert pl.read_parquet(out_csv)["Price"].to_list() == [480_000]
+
+    # Titled CSV with ppd_cat column and a truncated row missing ppd_cat.
+    titled_csv = tmp_path / "ppd_titled_truncated.csv"
+    titled_csv.write_text(
+        "\n".join(
+            [
+                "Price,Postcode,Date of Transfer,PPD Category Type",
+                "510000,SW1A 1AA,2025-01-10,A",
+                "520000,SW1A 1AA,2025-01-11",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_titled = tmp_path / "ppd_titled_truncated_out.parquet"
+    res_titled = housing_prep.prepare_ppd(out_titled, raw_path=titled_csv)
+    assert res_titled.rows_written == 1
+    assert pl.read_parquet(out_titled)["Price"].to_list() == [510_000]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Monthly rent",
+        "Median monthly rent",
+        "Monthly rent (\u00a3)",
+        "Average monthly rental price",
+        "Monthly rent (\u00a3 per month)",
+        "Median rent (\u00a3/month)",
+        "Rental price (\u00a3 pcm)",
+    ],
+)
+def test_score_rent_header_accepts_monthly_and_combined_units(
+    header: str,
+) -> None:
+    """Accept monthly rent headers and combined currency-period units."""
+    score = housing_prep._score_rent_header(header)
+    assert score is not None
+    assert score > 0
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Month",
+        "Count",
+        "Annual change (%)",
+        "Rent index",
+        "Area code",
+    ],
+)
+def test_score_rent_header_rejects_disqualified_headers(header: str) -> None:
+    """Reject standalone disqualifier words and percentage columns."""
+    assert housing_prep._score_rent_header(header) is None
+
+
+def test_prepare_ons_rents_parquet_valid_and_missing_columns(
+    tmp_path: Path,
+) -> None:
+    """Prepare ONS time-series Parquet and reject Parquet missing columns."""
+    valid_pq = tmp_path / "ons_ts.parquet"
+    pl.DataFrame(
+        {
+            "Time period": ["2024-12", "2025-01", "2024-12", "2025-01"],
+            "Area code": ["E09000033", "E09000033", "E09000007", "E09000007"],
+            "Monthly rent (\u00a3/month)": ["2900", "3150", "2400", "[c]"],
+        }
+    ).write_parquet(valid_pq)
+
+    out_pq = tmp_path / "ons_ts_out.parquet"
+    res = housing_prep.prepare_ons_rents(valid_pq, out_pq)
+    assert res.sheet_name is None
+    assert res.latest_period == "2025-01-01"
+    assert res.rows_written == 2
+    df = pl.read_parquet(out_pq)
+    assert df.to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2400.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3150.0},
+    ]
+
+    bad_pq = tmp_path / "ons_missing.parquet"
+    pl.DataFrame({"foo": ["a"], "bar": [1]}).write_parquet(bad_pq)
+    with pytest.raises(
+        ValueError,
+        match="Could not detect ONS area code and rent columns",
+    ):
+        housing_prep.prepare_ons_rents(bad_pq, tmp_path / "ons_bad_out.parquet")
+
+
+def test_rents_prep_cli_url_downloads_and_raw_dir_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Download ONS, ONSPD, and PPD via CLI URLs into --raw-dir and prep."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    # Build real payloads in memory for MockTransport.
+    ons_tmp = tmp_path / "src_ons.xlsx"
+    _write_minimal_xlsx(
+        ons_tmp,
+        [
+            (
+                "Rental prices",
+                [
+                    ["Time period", "Area code", "Monthly rent (\u00a3 pcm)"],
+                    ["2025-01", "E01004736", 2650],
+                ],
+            )
+        ],
+    )
+    ons_bytes = ons_tmp.read_bytes()
+
+    onspd_tmp = tmp_path / "src_onspd.zip"
+    with zipfile.ZipFile(onspd_tmp, "w") as zf:
+        zf.writestr(
+            "Data/ONSPD_NOV_2025_UK.csv",
+            "pcds,doterm,lat,long,lsoa21cd\nSW1A 1AA,,51.5014,-0.1419,E01004736\n",
+        )
+    onspd_bytes = onspd_tmp.read_bytes()
+
+    ppd_bytes = (
+        "\n".join(
+            [
+                _ppd_row("1", 550_000, "2025-01-10 00:00", "SW1A 1AA"),
+                _ppd_row("2", 250_000, "2025-01-11 00:00", "M1 1AE"),
+            ]
+        )
+        + "\n"
+    ).encode("utf-8")
+
+    ons_url = (
+        "https://www.ons.gov.uk/file?uri=/economy/inflationandpriceindices/"
+        "datasets/priceindexofprivaterentsuk/current/pipr.xlsx"
+    )
+    onspd_url = "https://www.arcgis.com/sharing/rest/content/items/abc123/data"
+    ppd_url = "https://example.test/downloads/pp-2025.csv"
+
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        if request.url.host == "www.ons.gov.uk":
+            return httpx.Response(200, content=ons_bytes)
+        if request.url.host == "www.arcgis.com":
+            return httpx.Response(200, content=onspd_bytes)
+        if request.url.path == "/downloads/pp-2025.csv":
+            return httpx.Response(200, content=ppd_bytes)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.Client
+
+    def mock_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(housing_prep.httpx, "Client", mock_client)
+
+    raw_dir = tmp_path / "raw_cache"
+    out_dir = tmp_path / "prepared"
+    argv = [
+        "rents",
+        "prep",
+        "--ons-url",
+        ons_url,
+        "--onspd-url",
+        onspd_url,
+        "--ppd-url",
+        ppd_url,
+        "--raw-dir",
+        str(raw_dir),
+        "--out-dir",
+        str(out_dir),
+    ]
+
+    assert cli.main(argv) == 0
+    stdout = capsys.readouterr().out
+    assert "Prepared ONSPD" in stdout
+    assert "Prepared ONS rents" in stdout
+    assert "Prepared PPD" in stdout
+    assert len(requested_urls) == 3
+
+    # Verify raw cache filenames avoided 'file'/'data' collisions.
+    assert sorted(p.name for p in raw_dir.iterdir()) == [
+        "onspd.zip",
+        "pipr.xlsx",
+        "pp-2025.csv",
+    ]
+    assert pl.read_parquet(out_dir / "postcodes.parquet").height == 1
+    assert pl.read_parquet(out_dir / "ons_rents.parquet").to_dicts() == [
+        {"area_code": "E01004736", "median_rent_gbp": 2650.0}
+    ]
+    assert pl.read_parquet(out_dir / "ppd.parquet")["Price"].to_list() == [550_000]
+
+    # Second run reuses cached raw files without issuing HTTP requests.
+    assert cli.main(argv) == 0
+    assert len(requested_urls) == 3

@@ -72,7 +72,17 @@ ONS_OUTPUT_SCHEMA: dict[str, pl.DataType] = {
 }
 
 _FOOTNOTE_RE = re.compile(r"\[[^\]]*\]")
-_UNIT_RE = re.compile(r"\((?:\u00a3|gbp|pounds?|per month)\)", re.IGNORECASE)
+_UNIT_RE = re.compile(
+    r"\(\s*"
+    r"(?:"
+    r"(?:\u00a3|gbp|pounds?)"
+    r"(?:\s*(?:/|\s)\s*(?:per\s+(?:calendar\s+)?month|month|pcm|monthly))?"
+    r"|"
+    r"(?:per\s+(?:calendar\s+)?month|pcm)"
+    r")"
+    r"\s*\)",
+    re.IGNORECASE,
+)
 _WHITESPACE_RE = re.compile(r"\s+")
 _POSTCODE_AREA_RE = re.compile(r"^([A-Z]+)")
 _EXCEL_EPOCH = date(1899, 12, 30)
@@ -201,6 +211,19 @@ _RENT_DISQUALIFIERS: tuple[str, ...] = (
     "month",
     "year",
     "region",
+)
+
+_RENT_DISQUALIFIER_RE = re.compile(
+    "|".join(
+        rf"\b{re.escape(token)}\b" if token.isalpha() else re.escape(token)
+        for token in _RENT_DISQUALIFIERS
+    )
+)
+
+_PARQUET_MAGIC = b"PAR1"
+_URL_FILENAME_QUERY_PARAMS: tuple[str, ...] = ("uri", "filename", "file")
+_KNOWN_DOWNLOAD_EXTENSIONS: frozenset[str] = frozenset(
+    {".xlsx", ".xls", ".csv", ".zip", ".parquet", ".pq", ".tsv", ".txt", ".gz"}
 )
 
 
@@ -507,13 +530,66 @@ def download_file(
     raise RuntimeError("Download loop exited unexpectedly")
 
 
-def _filename_from_url(url: str, fallback: str) -> str:
-    """Derive a safe local filename from an HTTP(S) URL path."""
-    parsed = urllib.parse.urlparse(url)
-    candidate = posixpath.basename(urllib.parse.unquote(parsed.path)).strip()
-    if not candidate or candidate in {".", ".."}:
-        return fallback
+def _extract_safe_filename(raw_path: str) -> str:
+    """Return a sanitised basename from a URL path or query parameter value."""
+    unquoted = urllib.parse.unquote(raw_path).replace("\\", "/")
+    candidate = posixpath.basename(unquoted).strip()
+    if not candidate or candidate in {".", ".."} or "\x00" in candidate:
+        return ""
     return candidate
+
+
+def _filename_from_url(url: str, fallback: str) -> str:
+    """Derive a safe local filename with an extension from an HTTP(S) URL.
+
+    Checks `uri`, `filename`, and `file` query parameters first for a filename
+    with a known extension (handling ONS `/file?uri=.../pipr.xlsx` links),
+    then inspects the URL path basename. Falls back to `fallback` when no
+    usable extension is found (e.g. ArcGIS `/items/<id>/data` endpoints).
+    """
+    parsed = urllib.parse.urlparse(url.strip())
+    query_params = urllib.parse.parse_qs(parsed.query)
+    lowered_params = {key.lower(): values for key, values in query_params.items()}
+    for param_name in _URL_FILENAME_QUERY_PARAMS:
+        for value in lowered_params.get(param_name, ()):
+            inner_path = urllib.parse.urlparse(value).path
+            candidate = _extract_safe_filename(inner_path)
+            if not candidate:
+                continue
+            stem, ext = posixpath.splitext(candidate)
+            if stem and ext.lower() in _KNOWN_DOWNLOAD_EXTENSIONS:
+                return candidate
+
+    candidate = _extract_safe_filename(parsed.path)
+    if candidate:
+        stem, ext = posixpath.splitext(candidate)
+        if stem and len(ext) > 1 and any(ch.isalpha() for ch in ext[1:]):
+            return candidate
+    return fallback
+
+
+def _has_parquet_magic(path: Path) -> bool:
+    """Return True when path has the Parquet 'PAR1' header and footer magic."""
+    try:
+        with path.open("rb") as handle:
+            if handle.read(len(_PARQUET_MAGIC)) != _PARQUET_MAGIC:
+                return False
+            handle.seek(0, io.SEEK_END)
+            if handle.tell() < len(_PARQUET_MAGIC) * 3:
+                return False
+            handle.seek(-len(_PARQUET_MAGIC), io.SEEK_END)
+            return handle.read(len(_PARQUET_MAGIC)) == _PARQUET_MAGIC
+    except OSError:
+        return False
+
+
+def _read_parquet_file(path: Path) -> pl.DataFrame:
+    """Read a Parquet file directly regardless of its filename suffix."""
+    try:
+        return pl.read_parquet(path.absolute(), glob=False)
+    except (pl.exceptions.NoDataError, pl.exceptions.ComputeError) as exc:
+        reason = str(exc).partition("\n")[0]
+        raise ValueError(f"Could not read {path}: {reason}") from exc
 
 
 def _local_name(tag: str) -> str:
@@ -781,7 +857,7 @@ def _score_rent_header(header: str) -> int | None:
     base = _strip_header_units(norm)
     if not base:
         return None
-    if any(token in base for token in _RENT_DISQUALIFIERS):
+    if _RENT_DISQUALIFIER_RE.search(base.replace("_", " ")) is not None:
         return None
 
     if base == "median_rent_gbp":
@@ -1302,14 +1378,20 @@ def prepare_ons_rents(
 
     suffix = raw_path.suffix.lower()
     selected_sheet: str | None = None
-    if suffix == ".xlsx":
+    is_xlsx = suffix == ".xlsx" or (
+        not _is_parquet_path(raw_path) and zipfile.is_zipfile(raw_path)
+    )
+    is_parquet = _is_parquet_path(raw_path) or (
+        not is_xlsx and _has_parquet_magic(raw_path)
+    )
+    if is_xlsx:
         selected_sheet, rows, header = _load_ons_rows_from_xlsx(
             raw_path,
             sheet_name=sheet_name,
             rent_column=rent_column,
         )
-    elif _is_parquet_path(raw_path):
-        df_raw = _read_tabular(raw_path)
+    elif is_parquet:
+        df_raw = _read_parquet_file(raw_path)
         rows = [
             list(df_raw.columns),
             *(
@@ -1586,8 +1668,16 @@ def prepare_onspd(
         raise ValueError(f"Expected an ONSPD input file, got a directory: {raw_path}")
     _validate_output_path(out_path, raw_path)
 
-    if _is_parquet_path(raw_path):
-        df_raw = _read_tabular(raw_path)
+    suffix = raw_path.suffix.lower()
+    is_zip = suffix == ".zip" or (
+        not _is_parquet_path(raw_path) and zipfile.is_zipfile(raw_path)
+    )
+    is_parquet = _is_parquet_path(raw_path) or (
+        not is_zip and _has_parquet_magic(raw_path)
+    )
+
+    if is_parquet:
+        df_raw = _read_parquet_file(raw_path)
         (
             pc_col,
             lat_col,
@@ -1697,7 +1787,7 @@ def prepare_onspd(
     msoa_out_name: str | None = None
     lad_out_name: str | None = None
 
-    if raw_path.suffix.lower() == ".zip":
+    if is_zip:
         try:
             with zipfile.ZipFile(raw_path, "r") as archive:
                 members = _select_onspd_zip_members(archive)
@@ -1962,11 +2052,12 @@ def _filter_ppd_csv_stream(
                         col_name=date_col or "date_of_transfer",
                     )
 
-                cat_val = (
-                    row[cat_idx].strip().upper()
-                    if cat_idx is not None and cat_idx < len(row)
-                    else "A"
-                )
+                if cat_idx is None:
+                    cat_val = "A"
+                elif cat_idx < len(row):
+                    cat_val = row[cat_idx].strip().upper()
+                else:
+                    cat_val = ""
                 if cat_val != "A":
                     continue
 
@@ -2030,7 +2121,7 @@ def _filter_ppd_parquet(
     prefix_matcher: Callable[[str], bool] | None,
 ) -> tuple[pl.DataFrame, int]:
     """Filter an existing PPD Parquet file into the canonical schema."""
-    raw = _read_tabular(path)
+    raw = _read_parquet_file(path)
     price_col = _resolve_column(raw.columns, ("price",))
     pc_col = _resolve_column(raw.columns, ("postcode",))
     date_col = _resolve_column(raw.columns, ("date_of_transfer", "date of transfer"))
@@ -2088,7 +2179,10 @@ def _filter_ppd_parquet(
                 col_name=date_col or "date_of_transfer",
             )
 
-        cat_val = "A" if cat_item is None else str(cat_item).strip().upper()
+        if cat_col is None:
+            cat_val = "A"
+        else:
+            cat_val = "" if cat_item is None else str(cat_item).strip().upper()
         if cat_val != "A":
             continue
         status_val = "A" if status_item is None else str(status_item).strip().upper()
@@ -2208,7 +2302,7 @@ def prepare_ppd(
                 )
             source_path = raw_path
 
-        if _is_parquet_path(source_path):
+        if _is_parquet_path(source_path) or _has_parquet_magic(source_path):
             df, scanned = _filter_ppd_parquet(
                 source_path,
                 since_date=since_date,
