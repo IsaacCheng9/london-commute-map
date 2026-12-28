@@ -221,6 +221,25 @@ describe("application routing and map interactions", () => {
     );
   });
 
+  it("places Saturday office and home walks on the correct ends of the timeline", async () => {
+    el(".horizon-pill:last-child").click();
+    await route();
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+    });
+    expect(el(".leg-item:first-child").textContent).toContain(
+      "Walk to King's Cross",
+    );
+    expect(el(".leg-item:last-child").textContent).toContain(
+      "Walk home from Hatfield",
+    );
+    expect(el(".inspector-card__meta").textContent).toContain("walk home");
+  });
+
   it("shows partner controls and marker only in couple mode", async () => {
     const toggle = el(".couple-toggle input");
     for (const enabled of [true, false]) {

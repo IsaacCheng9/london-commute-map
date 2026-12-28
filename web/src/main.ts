@@ -235,7 +235,8 @@ function bootstrap(): void {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
     const current = revision;
-    const { mode, pinA, pinB, coupleMode } = state;
+    const { mode, pinA, pinB, coupleMode, resolvedPinA, resolvedPinB } = state;
+    if (!resolvedPinA) return;
     setState({
       selectedHexId: h3Index,
       explanation: null,
@@ -254,12 +255,7 @@ function bootstrap(): void {
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
-      inspectorCard.render(
-        explanation,
-        mode,
-        pinA.label,
-        coupleMode ? pinB.label : null,
-      );
+      inspectorCard.render(explanation, mode, resolvedPinA, resolvedPinB);
     } catch (error) {
       if (
         current !== revision ||

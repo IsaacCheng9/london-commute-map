@@ -2136,8 +2136,8 @@ export class LondonDemoEngine {
 
     return {
       h3Index: hex.h3Index,
-      bestStationName: evalA.bestStationName,
-      walkMins: evalA.walkMins,
+      bestStationName: bindingEval.bestStationName,
+      walkMins: bindingEval.walkMins,
       scheduledMins: combineMaxMinutes(
         evalA.scheduledMins,
         evalB.scheduledMins,
@@ -2313,7 +2313,8 @@ export class LondonDemoEngine {
       const roundedTotal = Math.round(endNode.cost);
       distByStation.set(stationId, roundedTotal);
 
-      // Reconstruct forward legs from origin station to target hub.
+      // Parent pointers lead towards the office. Follow them backwards on the trip home.
+      const homebound = mode === "sat_late";
       const segments: {
         fromId: string;
         toId: string;
@@ -2328,13 +2329,15 @@ export class LondonDemoEngine {
           break;
         }
         segments.push({
-          fromId: cursor.stationId,
-          toId: parent.stationId,
+          fromId: homebound ? parent.stationId : cursor.stationId,
+          toId: homebound ? cursor.stationId : parent.stationId,
           lineId: cursor.lineId,
           mins: cursor.edgeMins,
         });
         cursor = parent;
       }
+
+      if (homebound) segments.reverse();
 
       const legs: RouteLeg[] = [];
       let hasHsp = false;
@@ -2430,9 +2433,9 @@ export class LondonDemoEngine {
     p50Mins: number | null;
     p90Mins: number | null;
     satLateMins: number | null;
-    bestStationId: string;
-    bestStationName: string;
-    walkMins: number;
+    bestStationId?: string;
+    bestStationName?: string;
+    walkMins?: number;
     legs: readonly RouteLeg[];
     reliabilitySource: ReliabilitySource;
   } {
@@ -2485,9 +2488,9 @@ export class LondonDemoEngine {
     mode: ReliabilityMode,
   ): {
     total: number | null;
-    stationId: string;
-    stationName: string;
-    walkMins: number;
+    stationId?: string;
+    stationName?: string;
+    walkMins?: number;
     legs: readonly RouteLeg[];
     reliabilitySource: ReliabilitySource;
   } {
@@ -2509,28 +2512,15 @@ export class LondonDemoEngine {
       }
     }
 
-    const chosenWalk = bestWalk ?? hex.walks[0];
-    const stationId = chosenWalk?.stationId ?? "kings_cross";
-    const stationName =
-      this.stationMap.get(stationId)?.name ?? "Nearest Station";
-    const walkMins = chosenWalk?.walkMins ?? 5;
-
-    if (!bestPath || !Number.isFinite(bestTotal)) {
-      return {
-        total: null,
-        stationId,
-        stationName,
-        walkMins,
-        legs: [],
-        reliabilitySource: "tfl_ejt",
-      };
+    if (!bestPath || !bestWalk) {
+      return { total: null, legs: [], reliabilitySource: "tfl_ejt" };
     }
 
     return {
       total: Math.round(bestTotal),
-      stationId,
-      stationName,
-      walkMins,
+      stationId: bestWalk.stationId,
+      stationName: this.stationMap.get(bestWalk.stationId)?.name,
+      walkMins: bestWalk.walkMins,
       legs: bestPath.legs,
       reliabilitySource: bestPath.reliabilitySource,
     };
@@ -2545,12 +2535,13 @@ export class LondonDemoEngine {
     satLateMins: number | null,
     mode: ReliabilityMode,
   ): string {
+    const direction = mode === "sat_late" ? "from" : "to";
     if (activeMins === null) {
-      return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${RELIABILITY_LABELS[mode]} into ${targetName}.`;
+      return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${RELIABILITY_LABELS[mode]} ${direction} ${targetName}.`;
     }
 
     if (legs.length === 0) {
-      return `Walking distance directly to ${targetName}; no rail reliability penalty applies.`;
+      return `Walking distance directly ${direction} ${targetName}. No rail reliability penalty applies.`;
     }
 
     let worstLeg = legs[0];
@@ -2560,7 +2551,7 @@ export class LondonDemoEngine {
       }
     }
     if (!worstLeg) {
-      return `Direct corridor into ${targetName}.`;
+      return `Direct corridor ${direction} ${targetName}.`;
     }
 
     const p90Delta =
@@ -2577,7 +2568,7 @@ export class LondonDemoEngine {
       if (matchingLine?.hasNightTube) {
         return `Night Tube / Night Overground on the ${worstLeg.routeName} keeps Saturday 23:30 overhead modest (+${satDelta} min vs Scheduled).`;
       }
-      return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday 23:30 departures into ${targetName}.`;
+      return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday 23:30 departures from ${targetName}.`;
     }
 
     if (worstLeg.reliabilitySource === "hsp") {

@@ -172,6 +172,46 @@ describe("LondonDemoEngine", () => {
     expect(explanation.degradationDriver).toContain("Couple overlap");
   });
 
+  it("reconstructs Saturday journeys from the office to the home station", () => {
+    const pin = hubToPinInput(canaryWharf);
+    const home = engine.getStationHex("hatfield")!;
+    const am = engine.explainHex(home, "scheduled", pin, null);
+    const sat = engine.explainHex(home, "sat_late", pin, null);
+    expect(am.legs[0]?.fromStop).toBe("Hatfield");
+    expect(am.legs.at(-1)?.toStop).toBe("Canary Wharf");
+    expect(sat.legs.length).toBeGreaterThan(1);
+    expect(sat.legs[0]?.fromStop).toBe("Canary Wharf");
+    expect(sat.legs.at(-1)?.toStop).toBe("Hatfield");
+    for (let i = 1; i < sat.legs.length; i++) {
+      expect(sat.legs[i]?.fromStop).toBe(sat.legs[i - 1]?.toStop);
+    }
+    expect(sat.degradationDriver).not.toContain("into Canary Wharf");
+  });
+
+  it("matches the binding station and walk while retaining each partner's details", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const pinB = hubToPinInput(canaryWharf);
+    const { cells } = engine.computeIsochrone({
+      requestId: 1, mode: "p90", pinA, pinB, maxCutoffMins: 90,
+    });
+    const cell = cells.find(c => {
+      if (c.pinAMins == null || c.pinBMins == null || c.pinAMins >= c.pinBMins) return false;
+      const a = engine.explainHex(c.h3Index, "p90", pinA, null);
+      return c.bestStationName !== a.bestStationName && c.walkMins !== a.walkMins;
+    })!;
+    expect(cell).toBeDefined();
+    for (const [a,b] of [[pinA,pinB],[pinB,pinA]] as const) {
+      const pair = engine.explainHex(cell.h3Index, "p90", a, b);
+      const left = engine.explainHex(cell.h3Index, "p90", a, null);
+      const right = engine.explainHex(cell.h3Index, "p90", b, null);
+      expect(pair).toMatchObject({
+        bestStationName: cell.bestStationName, walkMins: cell.walkMins,
+        pinAStationName: left.bestStationName, pinAWalkMins: left.walkMins, legs: left.legs,
+        pinBStationName: right.bestStationName, pinBWalkMins: right.walkMins, pinBLegs: right.legs,
+      });
+    }
+  });
+
   it("propagates unreachable (null) in couple overlap combination", () => {
     expect(combineMaxMinutes(32, 48)).toBe(48);
     expect(combineMaxMinutes(55, 29)).toBe(55);

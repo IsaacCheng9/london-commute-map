@@ -3,6 +3,7 @@ import {
   RELIABILITY_MODES,
   type HexExplanation,
   type ReliabilityMode,
+  type ResolvedPin,
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
@@ -59,9 +60,10 @@ export class HexInspectorCard {
   public render(
     explanation: HexExplanation,
     activeMode: ReliabilityMode,
-    pinALabel: string,
-    pinBLabel: string | null,
+    pinA: ResolvedPin,
+    pinB: ResolvedPin | null,
   ): void {
+    const homebound = activeMode === "sat_late";
     this.root.hidden = false;
     this.root.replaceChildren();
 
@@ -72,13 +74,13 @@ export class HexInspectorCard {
     const titleBlock = document.createElement("div");
     const title = document.createElement("h2");
     title.className = "inspector-card__title";
-    title.textContent = explanation.bestStationName ?? "No scheduled route";
+    title.textContent = explanation.bestStationName ?? "No route available";
 
     const meta = document.createElement("div");
     meta.className = "inspector-card__meta";
 
     const walkTag = document.createElement("span");
-    walkTag.textContent = `${explanation.walkMins} min walk to station`;
+    walkTag.textContent = `${explanation.walkMins} min walk ${homebound ? "home" : "to station"}`;
 
     const h3Tag = document.createElement("code");
     h3Tag.className = "h3-chip";
@@ -184,15 +186,17 @@ export class HexInspectorCard {
     legsSection.className = "inspector-section";
     const legsTitle = document.createElement("h3");
     legsTitle.className = "inspector-section__title";
-    legsTitle.textContent = pinBLabel
-      ? `Route Breakdown \u2013 Pin A (${pinALabel})`
-      : `Route Breakdown (${pinALabel})`;
+    legsTitle.textContent = pinB
+      ? `Route Breakdown \u2013 Pin A (${pinA.label})`
+      : `Route Breakdown (${pinA.label})`;
     legsSection.append(
       legsTitle,
       this.renderLegList(
+        pinA,
+        homebound,
         explanation.legs,
-        pinBLabel ? explanation.pinAStationName : explanation.bestStationName,
-        pinBLabel ? explanation.pinAWalkMins : explanation.walkMins,
+        pinB ? explanation.pinAStationName : explanation.bestStationName,
+        pinB ? explanation.pinAWalkMins : explanation.walkMins,
       ),
     );
 
@@ -205,15 +209,17 @@ export class HexInspectorCard {
     ];
 
     // Optional Pin B Route Breakdown in Couple Overlap Mode
-    if (pinBLabel && explanation.pinBLegs) {
+    if (pinB && explanation.pinBLegs) {
       const legsBSection = document.createElement("section");
       legsBSection.className = "inspector-section";
       const legsBTitle = document.createElement("h3");
       legsBTitle.className = "inspector-section__title";
-      legsBTitle.textContent = `Route Breakdown \u2013 Pin B (${pinBLabel})`;
+      legsBTitle.textContent = `Route Breakdown \u2013 Pin B (${pinB.label})`;
       legsBSection.append(
         legsBTitle,
         this.renderLegList(
+          pinB,
+          homebound,
           explanation.pinBLegs,
           explanation.pinBStationName,
           explanation.pinBWalkMins,
@@ -245,6 +251,8 @@ export class HexInspectorCard {
   }
 
   private renderLegList(
+    pin: ResolvedPin,
+    homebound: boolean,
     legs: readonly RouteLeg[],
     stationName: string | undefined,
     walkMins: number | undefined,
@@ -254,24 +262,24 @@ export class HexInspectorCard {
 
     if (stationName === undefined || walkMins === undefined) {
       const empty = document.createElement("li");
-      empty.textContent = "No scheduled route";
+      empty.textContent = "No route available";
       list.append(empty);
       return list;
     }
 
-    const walkItem = document.createElement("li");
-    walkItem.className = "leg-item leg-item--walk";
-    const walkHead = document.createElement("div");
-    walkHead.className = "leg-item__head";
-    const walkLabel = document.createElement("span");
-    walkLabel.className = "leg-item__route";
-    walkLabel.textContent = `Walk to ${stationName}`;
-    const walkDur = document.createElement("span");
-    walkDur.className = "leg-item__mins";
-    walkDur.textContent = `${walkMins} min`;
-    walkHead.append(walkLabel, walkDur);
-    walkItem.appendChild(walkHead);
-    list.appendChild(walkItem);
+    const homeWalk = this.walkItem(
+      homebound ? `Walk home from ${stationName}` : `Walk to ${stationName}`,
+      walkMins,
+    );
+    const officeWalk = this.walkItem(
+      homebound ? `Walk to ${pin.snappedStationName}` : `Walk to ${pin.label}`,
+      pin.snapWalkMins,
+    );
+    if (homebound) {
+      if (pin.snapWalkMins) list.append(officeWalk);
+    } else {
+      list.append(homeWalk);
+    }
 
     for (const leg of legs) {
       const item = document.createElement("li");
@@ -310,6 +318,27 @@ export class HexInspectorCard {
       list.appendChild(item);
     }
 
+    if (homebound) {
+      list.append(homeWalk);
+    } else if (pin.snapWalkMins) {
+      list.append(officeWalk);
+    }
     return list;
+  }
+
+  private walkItem(label: string, minutes: number): HTMLLIElement {
+    const walkItem = document.createElement("li");
+    walkItem.className = "leg-item leg-item--walk";
+    const walkHead = document.createElement("div");
+    walkHead.className = "leg-item__head";
+    const walkLabel = document.createElement("span");
+    walkLabel.className = "leg-item__route";
+    walkLabel.textContent = label;
+    const walkDur = document.createElement("span");
+    walkDur.className = "leg-item__mins";
+    walkDur.textContent = `${minutes} min`;
+    walkHead.append(walkLabel, walkDur);
+    walkItem.appendChild(walkHead);
+    return walkItem;
   }
 }
