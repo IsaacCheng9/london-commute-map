@@ -21,7 +21,6 @@ import polars as pl
 from commute_etl.delays import (
     build_tfl_delays,
     parse_delays_binary,
-    profiles_to_dataframe,
     serialize_delays,
 )
 from commute_etl.r2 import R2Store
@@ -40,7 +39,7 @@ from commute_etl.timetable import (
     build_timetable,
 )
 from commute_etl.transxchange import build_tfl_stop_times
-from commute_etl.walks import build_walks, read_walks_bin
+from commute_etl.walks import build_walks, deserialize_walks_bin, read_walks_bin
 
 TIMETABLE_MAGIC = b"LCMT"
 TIMETABLE_VERSION = 1
@@ -71,13 +70,13 @@ _MAX_STOPS = 65535
 _MAX_ROUTES = 65535
 _VALID_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4})
 
-_MODE_DISPLAY_NAMES: dict[str, str] = {
-    "tube": "Tube",
-    "elizabeth": "Elizabeth",
-    "overground": "Overground",
-    "dlr": "DLR",
-    "national_rail": "National Rail",
-    "national rail": "National Rail",
+# Matches TransitMode in engine/router-core/src/snapshot.rs.
+_ROUTE_MODE_DISPLAY_NAMES: dict[int, str] = {
+    0: "Tube",
+    1: "Elizabeth",
+    2: "Overground",
+    3: "DLR",
+    4: "National Rail",
 }
 _MODE_DISPLAY_ORDER: tuple[str, ...] = (
     "Tube",
@@ -770,7 +769,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         raw_bytes["timetable.bin"],
         num_delay_profiles=delays_table.num_profiles,
     )
-    walks_table = read_walks_bin(snapshot_dir / "h3_walks.bin")
+    walks_table = deserialize_walks_bin(raw_bytes["h3_walks.bin"])
     rents_df = read_rents_bin(snapshot_dir / "rents.bin")
 
     try:
@@ -814,10 +813,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
 
 
 def _derive_modes(
-    stop_times: pl.DataFrame,
+    route_modes: Sequence[int],
     explicit_modes: Sequence[str] | None,
 ) -> tuple[str, ...]:
-    """Resolve manifest transit mode labels from args or stop_times."""
+    """Resolve manifest transit mode labels from args or built route modes."""
     if explicit_modes is not None:
         cleaned: list[str] = []
         seen: set[str] = set()
@@ -832,22 +831,11 @@ def _derive_modes(
             raise ValueError("--modes must contain at least one mode")
         return tuple(cleaned)
 
-    if "mode" not in stop_times.columns or stop_times.is_empty():
+    if not route_modes:
         return DEFAULT_MODES
 
-    discovered: set[str] = set()
-    for raw in stop_times["mode"].drop_nulls().unique().to_list():
-        key = str(raw).strip().lower()
-        if not key:
-            continue
-        discovered.add(_MODE_DISPLAY_NAMES.get(key, str(raw).strip()))
-
-    if not discovered:
-        return DEFAULT_MODES
-
-    ordered = [mode for mode in _MODE_DISPLAY_ORDER if mode in discovered]
-    extras = sorted(discovered - set(ordered))
-    return tuple(ordered + extras)
+    discovered = {_ROUTE_MODE_DISPLAY_NAMES[code] for code in route_modes}
+    return tuple(mode for mode in _MODE_DISPLAY_ORDER if mode in discovered)
 
 
 def _format_modes_label(modes: Sequence[str]) -> str:
@@ -982,7 +970,7 @@ def build_snapshot(
         rents_bin_path: Pre-built `rents.bin` to copy and validate (mutually
             exclusive with `postcodes_path`/`ons_rents_path`/`ppd_path`).
         snapshot_id: Optional safe version slug; defaults to UTC `YYYY-MM-DD`.
-        modes: Optional transit mode labels; derived from stop times if None.
+        modes: Optional transit mode labels; derived from built routes if None.
         coverage_note: Optional human-readable manifest coverage summary.
         sources: Optional provenance key/value mapping for `manifest.json`.
         built_at_utc: Optional build timestamp (defaults to current UTC time).
@@ -1038,7 +1026,7 @@ def build_snapshot(
     if coverage_note is not None and not coverage_note.strip():
         raise ValueError("--coverage-note must be a non-empty string")
     if modes is not None:
-        _derive_modes(pl.DataFrame(), modes)
+        _derive_modes((), modes)
     cleaned_sources = _normalize_sources(sources)
 
     if out_dir.exists() and not out_dir.is_dir():
@@ -1096,10 +1084,9 @@ def build_snapshot(
                 tfl_statuses_path=tfl_statuses_path,
                 tfl_arrivals_path=tfl_arrivals_path,
             )
-            profiles_df = profiles_to_dataframe(delays_result.profiles)
             delay_profile_map = {
-                (str(row["line"]), int(row["window_mask"])): int(row["profile_id"])
-                for row in profiles_df.iter_rows(named=True)
+                (profile.line, profile.window_mask): idx
+                for idx, profile in enumerate(delays_result.profiles)
             }
         else:
             staged_delays.write_bytes(serialize_delays(()))
@@ -1164,7 +1151,7 @@ def build_snapshot(
             rent_hexes = 0
 
         # 5. Build manifest.json from counts parsed from written binaries.
-        resolved_modes = _derive_modes(stop_times, modes)
+        resolved_modes = _derive_modes(timetable_header.route_modes, modes)
         resolved_coverage = (
             coverage_note.strip()
             if coverage_note is not None
@@ -1554,7 +1541,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--modes",
         nargs="+",
         default=None,
-        help="Optional transit mode labels (derived from stop times by default).",
+        help="Optional transit mode labels (derived from built routes by default).",
     )
     build_parser.add_argument(
         "--coverage-note",

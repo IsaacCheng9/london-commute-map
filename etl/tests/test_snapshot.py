@@ -4,7 +4,7 @@ import hashlib
 import json
 import struct
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,17 +12,20 @@ import h3
 import polars as pl
 import pytest
 
-from commute_etl import snapshot
+from commute_etl import r2, snapshot
 from commute_etl.delays import parse_delays_binary
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
 from commute_etl.snapshot import (
     BINARY_CONTENT_TYPE,
+    DEFAULT_MODES,
     IMMUTABLE_CACHE_CONTROL,
     LATEST_CACHE_CONTROL,
     MANIFEST_CONTENT_TYPE,
     SNAPSHOT_BINARY_FILES,
     SNAPSHOT_FILES,
+    _derive_modes,
+    _normalize_prefix,
     build_snapshot,
     parse_snapshot_manifest,
     parse_timetable_binary,
@@ -30,6 +33,7 @@ from commute_etl.snapshot import (
     validate_snapshot_dir,
     validate_snapshot_id,
 )
+from commute_etl.tfl import ARRIVAL_SCHEMA, STATUS_SCHEMA
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import WalksTable, read_walks_bin, write_walks_bin
 
@@ -1107,3 +1111,266 @@ def test_validate_snapshot_dir_rejects_corrupt_files_and_station_overflow(
     (snap_dir / "manifest.json").write_text("{not valid json", encoding="utf-8")
     with pytest.raises(ValueError, match="Invalid JSON in manifest.json"):
         validate_snapshot_dir(snap_dir)
+
+
+def test_derive_modes_maps_timetable_route_modes_and_handles_empty() -> None:
+    """Map route_mode codes 0..=4 in canonical order and fall back when empty."""
+    assert _derive_modes((), None) == DEFAULT_MODES
+    assert _derive_modes((4, 3, 2, 1, 0), None) == (
+        "Tube",
+        "Elizabeth",
+        "Overground",
+        "DLR",
+        "National Rail",
+    )
+    assert _derive_modes((3, 0, 3), None) == ("Tube", "DLR")
+
+
+def test_build_snapshot_derives_modes_from_built_timetable_not_filtered_trips(
+    tmp_path: Path,
+) -> None:
+    """Exclude modes whose stop_times trips fall outside all commute windows."""
+    stop_times_path = tmp_path / "filtered_modes.parquet"
+    rows = [
+        # Weekday AM Tube trip (inside 06:00-10:00 window).
+        {
+            "service_day": "weekday",
+            "line": "Victoria",
+            "mode": "tube",
+            "trip_id": "vic-am-1",
+            "stop_sequence": 0,
+            "station_id": "940GZZLUKSX",
+            "station_name": "King's Cross St. Pancras",
+            "lat": 51.5308,
+            "lon": -0.1238,
+            "arrival_mins": 480,
+            "departure_mins": 480,
+        },
+        {
+            "service_day": "weekday",
+            "line": "Victoria",
+            "mode": "tube",
+            "trip_id": "vic-am-1",
+            "stop_sequence": 1,
+            "station_id": "940GZZLUEUS",
+            "station_name": "Euston",
+            "lat": 51.5282,
+            "lon": -0.1337,
+            "arrival_mins": 483,
+            "departure_mins": 483,
+        },
+        # Weekday midday DLR trip (13:00-13:04, outside AM/PM/Sat windows).
+        {
+            "service_day": "weekday",
+            "line": "DLR",
+            "mode": "dlr",
+            "trip_id": "dlr-midday-1",
+            "stop_sequence": 0,
+            "station_id": "940GZZDLBNK",
+            "station_name": "Bank DLR",
+            "lat": 51.5133,
+            "lon": -0.0886,
+            "arrival_mins": 780,
+            "departure_mins": 780,
+        },
+        {
+            "service_day": "weekday",
+            "line": "DLR",
+            "mode": "dlr",
+            "trip_id": "dlr-midday-1",
+            "stop_sequence": 1,
+            "station_id": "940GZZDLSHA",
+            "station_name": "Shadwell DLR",
+            "lat": 51.5117,
+            "lon": -0.0560,
+            "arrival_mins": 784,
+            "departure_mins": 784,
+        },
+    ]
+    pl.DataFrame(rows, schema=STOP_TIMES_SCHEMA).write_parquet(stop_times_path)
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    out_dir = tmp_path / "snap_tube_only"
+
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times_path,
+        osm_path=osm,
+        snapshot_id="tube-only",
+    )
+
+    raw_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert result.manifest.modes == ("Tube",)
+    assert raw_manifest["modes"] == ["Tube"]
+    assert raw_manifest["coverageNote"] == (
+        "Tube timetables (weekday morning, evening & late Saturday)"
+    )
+
+
+@pytest.mark.parametrize("bad_prefix", ["", "/", "../x", "a//b"])
+def test_normalize_prefix_rejects_empty_and_unsafe_prefixes(bad_prefix: str) -> None:
+    """Reject empty, root-only, traversal, and double-slash R2 prefixes."""
+    with pytest.raises(ValueError):
+        _normalize_prefix(bad_prefix)
+
+
+def test_build_snapshot_wires_live_tfl_statuses_and_arrivals(tmp_path: Path) -> None:
+    """Build delays.bin from live TfL statuses and arrivals Parquet files."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    start_utc = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
+
+    statuses_path = tmp_path / "statuses.parquet"
+    status_rows = [
+        {
+            "polled_at_utc": start_utc + timedelta(minutes=i),
+            "line_id": "victoria",
+            "line_name": "Victoria",
+            "mode_name": "tube",
+            "severity_code": 9 if i % 10 == 0 else 10,
+            "severity_desc": "Minor Delays" if i % 10 == 0 else "Good Service",
+            "reason": "Signal failure" if i % 10 == 0 else None,
+        }
+        for i in range(60)
+    ]
+    pl.DataFrame(status_rows, schema=STATUS_SCHEMA).write_parquet(statuses_path)
+
+    arrivals_path = tmp_path / "arrivals.parquet"
+    arrival_rows: list[dict[str, Any]] = []
+    for poll_idx in range(25):
+        polled_at = start_utc + timedelta(minutes=poll_idx)
+        for train_idx, tts in enumerate((120, 240, 360, 480)):
+            arrival_rows.append(
+                {
+                    "polled_at_utc": polled_at,
+                    "hub_key": "victoria",
+                    "stop_point_id": "940GZZLUKSX",
+                    "line_id": "victoria",
+                    "mode_name": "tube",
+                    "direction": "inbound",
+                    "destination_naptan_id": "940GZZLUVIC",
+                    "destination_name": "Brixton",
+                    "platform_name": "Southbound - Platform 4",
+                    "vehicle_id": f"v-{poll_idx}-{train_idx}",
+                    "expected_arrival_utc": polled_at + timedelta(seconds=tts),
+                    "time_to_station_s": tts,
+                }
+            )
+    pl.DataFrame(arrival_rows, schema=ARRIVAL_SCHEMA).write_parquet(arrivals_path)
+
+    out_dir = tmp_path / "snap_live_delays"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        tfl_statuses_path=statuses_path,
+        tfl_arrivals_path=arrivals_path,
+        osm_path=osm,
+        snapshot_id="live-delays-v1",
+    )
+
+    assert result.delays_num_profiles == 1
+    assert result.manifest.delay_profiles == 1
+    assert "delay profiles" in result.manifest.coverage_note
+
+
+def test_build_snapshot_rejects_input_overwrite_in_out_dir(tmp_path: Path) -> None:
+    """Reject building when an output file path collides with an input file."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    out_dir = tmp_path / "collide_out"
+    out_dir.mkdir()
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    walks_in_out_dir = out_dir / "h3_walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_in_out_dir,
+    )
+
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=out_dir,
+            stop_times_path=stop_times,
+            walks_bin_path=walks_in_out_dir,
+        )
+
+
+def test_publish_snapshot_detects_local_file_size_drift(tmp_path: Path) -> None:
+    """Abort publish if a local file changes size after validation."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_drift"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="drift-v1",
+    )
+
+    class MutatingS3Client(RecordingS3Client):
+        def upload_file(
+            self,
+            Filename: str,
+            Bucket: str,
+            Key: str,
+            ExtraArgs: Mapping[str, Any] | None = None,
+        ) -> None:
+            super().upload_file(Filename, Bucket, Key, ExtraArgs=ExtraArgs)
+            if Key.endswith("/timetable.bin"):
+                # Append a byte to the next file before it is uploaded.
+                delays_path = snap_dir / "delays.bin"
+                delays_path.write_bytes(delays_path.read_bytes() + b"\x00")
+
+    client = MutatingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+
+    with pytest.raises(RuntimeError, match="Local file changed during publish"):
+        publish_snapshot(snapshot_dir=snap_dir, store=store)
+
+    uploaded_keys = [key for key, _ in client.upload_log]
+    assert uploaded_keys == ["snapshots/drift-v1/timetable.bin"]
+
+
+def test_publish_snapshot_uses_r2_store_from_env_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Construct R2Store via R2Store.from_env() when store is omitted."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_env"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="env-v1",
+    )
+
+    client = RecordingS3Client()
+    seen_configs: list[R2Config] = []
+
+    def fake_create_s3_client(config: R2Config) -> RecordingS3Client:
+        seen_configs.append(config)
+        return client
+
+    monkeypatch.setenv("R2_ENDPOINT", "https://env.r2.test")
+    monkeypatch.setenv("R2_BUCKET", "env-bucket")
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "env-id")
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "env-secret")
+    monkeypatch.setattr(r2, "_create_s3_client", fake_create_s3_client)
+
+    result = publish_snapshot(snapshot_dir=snap_dir, prefix="snapshots")
+
+    assert not result.dry_run
+    assert seen_configs == [
+        R2Config("https://env.r2.test", "env-bucket", "env-id", "env-secret")
+    ]
+    assert [key for key, _ in client.upload_log] == [
+        *(f"snapshots/env-v1/{name}" for name in SNAPSHOT_BINARY_FILES),
+        "snapshots/env-v1/manifest.json",
+    ]
