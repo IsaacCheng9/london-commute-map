@@ -1,0 +1,426 @@
+//! Table-driven corrupt-snapshot tests asserting the exact decoder error.
+//!
+//! Each valid base table is tiny, so byte offsets below come straight from the
+//! documented v1 layout. Base values sit on their limits where one exists (walk
+//! 20 min, cancel 10000 bps, equal quantiles), so the valid decode also proves
+//! that the limits are inclusive.
+
+#![forbid(unsafe_code)]
+
+use std::fmt::Debug;
+
+use router_core::fixtures::TimetableBuilder;
+use router_core::snapshot::{
+    DelayTable, MAGIC_DELAYS, MAGIC_RENTS, MAGIC_TIMETABLE, MAGIC_WALKS, MAX_HEXES, MAX_ROUTES,
+    MAX_STOPS, NO_DELAY_PROFILE, RentTable, SnapshotError, Timetable, TransitMode,
+    WINDOW_WEEKDAY_AM, WalkTable,
+};
+
+const H3_LOW: u64 = 0x0891_94ad_1683_ffff;
+const H3_HIGH: u64 = 0x0891_94ad_229b_ffff;
+
+const NONZERO_START: &str = "first offset must be 0";
+const DECREASING: &str = "offsets must be monotonically non-decreasing";
+const WRONG_TOTAL: &str = "final offset does not match item count";
+
+/// Byte offset, replacement bytes, and the error decoding must then return.
+type ByteCase<'a> = (usize, &'a [u8], SnapshotError);
+
+/// In-memory mutation and the error validation must then return.
+type FieldCase<T> = (fn(&mut T), SnapshotError);
+
+fn assert_patches_rejected<T: Debug + PartialEq>(
+    decode: fn(&[u8]) -> Result<T, SnapshotError>,
+    valid: &[u8],
+    cases: &[ByteCase],
+) {
+    decode(valid).expect("base snapshot must decode");
+    for (at, patch, expected) in cases {
+        let mut bytes = valid.to_vec();
+        bytes[*at..at + patch.len()].copy_from_slice(patch);
+        assert_eq!(
+            decode(&bytes).as_ref(),
+            Err(expected),
+            "patch {patch:?} at byte {at}"
+        );
+    }
+}
+
+/// Check one trailing byte and a body truncated by one byte.
+fn assert_wrong_lengths_rejected<T: Debug + PartialEq>(
+    decode: fn(&[u8]) -> Result<T, SnapshotError>,
+    valid: &[u8],
+) {
+    let expected = valid.len();
+    let trailing = [valid, &[0]].concat();
+    for bytes in [&trailing[..], &valid[..expected - 1]] {
+        let actual = bytes.len();
+        assert_eq!(
+            decode(bytes),
+            Err(SnapshotError::LengthMismatch { expected, actual })
+        );
+    }
+}
+
+fn assert_fields_rejected<T: Clone>(
+    valid: &T,
+    validate: fn(&T) -> Result<(), SnapshotError>,
+    cases: &[FieldCase<T>],
+) {
+    for (mutate, expected) in cases {
+        let mut table = valid.clone();
+        mutate(&mut table);
+        assert_eq!(validate(&table).as_ref(), Err(expected));
+    }
+}
+
+fn bad_magic(expected: [u8; 4]) -> SnapshotError {
+    SnapshotError::InvalidMagic {
+        expected,
+        actual: *b"XXXX",
+    }
+}
+
+const fn bad_version() -> SnapshotError {
+    SnapshotError::UnsupportedVersion {
+        expected: 1,
+        actual: 2,
+    }
+}
+
+const fn bad_csr(field: &'static str, detail: &'static str) -> SnapshotError {
+    SnapshotError::InvalidCsrOffsets { field, detail }
+}
+
+const fn out_of_bounds(
+    field: &'static str,
+    index: usize,
+    value: usize,
+    limit: usize,
+) -> SnapshotError {
+    SnapshotError::IndexOutOfBounds {
+        field,
+        index,
+        value,
+        limit,
+    }
+}
+
+const fn bad_length(field: &'static str, expected: usize, actual: usize) -> SnapshotError {
+    SnapshotError::InvalidArrayLength {
+        field,
+        expected,
+        actual,
+    }
+}
+
+const fn bad_count(field: &'static str, max: usize) -> SnapshotError {
+    SnapshotError::CountOutOfRange {
+        field,
+        value: max + 1,
+        max,
+    }
+}
+
+fn small_walks() -> WalkTable {
+    WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![H3_LOW, H3_HIGH],
+        station_edge_offsets: vec![0, 2, 4],
+        edge_hex_ids: vec![0, 1, 0, 1],
+        edge_walk_mins: vec![2, 3, 4, 20],
+    }
+}
+
+fn small_rents() -> RentTable {
+    RentTable {
+        flags: 0,
+        hex_h3_indices: vec![H3_LOW, H3_HIGH],
+        median_rent_gbp: vec![2_000, 0],
+        median_price_k_gbp: vec![500, 0],
+    }
+}
+
+fn small_delays() -> DelayTable {
+    DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![0, 10_000],
+        delay_quantiles_s: [[0; 9], [-60, 0, 0, 30, 60, 90, 120, 300, 600]].concat(),
+    }
+}
+
+/// Build two stops, one route with two trips, and one transfer.
+fn small_timetable() -> Timetable {
+    let mut b = TimetableBuilder::new();
+    let from = b.add_stop("A");
+    let to = b.add_stop("B");
+    let route = b.add_route("R", TransitMode::Tube, 1, vec![from, to]);
+    for start in [480, 500] {
+        let times = vec![start, start + 10];
+        b.add_trip(
+            route,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            times.clone(),
+            times,
+        );
+    }
+    b.add_transfer(from, to, 5);
+    b.build().unwrap()
+}
+
+#[test]
+fn walk_bytes_report_exact_corruption() {
+    let valid = small_walks().to_bytes().unwrap();
+    assert_eq!(valid.len(), 60);
+    assert_wrong_lengths_rejected(WalkTable::from_bytes, &valid);
+
+    // Header 0, H3 cells 20, station offsets 36, hex IDs 48, walk mins 56.
+    assert_patches_rejected(
+        WalkTable::from_bytes,
+        &valid,
+        &[
+            (0, b"XXXX", bad_magic(MAGIC_WALKS)),
+            (4, &[2, 0], bad_version()),
+            (6, &[1, 0], SnapshotError::UnsupportedWalkFlags { flags: 1 }),
+            (8, &[0, 0, 1, 0], bad_count("num_hexes", MAX_HEXES)),
+            (
+                28,
+                &H3_LOW.to_le_bytes(),
+                SnapshotError::HexIndicesNotStrictlyAscending { index: 1 },
+            ),
+            (36, &[1], bad_csr("station_edge_offsets", NONZERO_START)),
+            (40, &[5], bad_csr("station_edge_offsets", DECREASING)),
+            (44, &[3], bad_csr("station_edge_offsets", WRONG_TOTAL)),
+            (50, &[2, 0], out_of_bounds("edge_hex_ids", 1, 2, 2)),
+            // Repeat hex 1 within the second station.
+            (
+                52,
+                &[1, 0],
+                SnapshotError::WalkEdgesNotStrictlyAscending { station_id: 1 },
+            ),
+            (
+                58,
+                &[21],
+                SnapshotError::WalkMinsOutOfRange {
+                    edge_index: 2,
+                    value: 21,
+                },
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rent_bytes_report_exact_corruption() {
+    let valid = small_rents().to_bytes().unwrap();
+    assert_eq!(valid.len(), 36);
+    assert_wrong_lengths_rejected(RentTable::from_bytes, &valid);
+
+    // Header 0, H3 cells 12.
+    assert_patches_rejected(
+        RentTable::from_bytes,
+        &valid,
+        &[
+            (0, b"XXXX", bad_magic(MAGIC_RENTS)),
+            (4, &[2, 0], bad_version()),
+            (
+                20,
+                &H3_LOW.to_le_bytes(),
+                SnapshotError::HexIndicesNotStrictlyAscending { index: 1 },
+            ),
+        ],
+    );
+}
+
+#[test]
+fn delay_bytes_report_exact_corruption() {
+    let valid = small_delays().to_bytes().unwrap();
+    assert_eq!(valid.len(), 52);
+    assert_wrong_lengths_rejected(DelayTable::from_bytes, &valid);
+
+    // Header 0, cancel bps 12, quantiles 16 (18 bytes per profile).
+    assert_patches_rejected(
+        DelayTable::from_bytes,
+        &valid,
+        &[
+            (0, b"XXXX", bad_magic(MAGIC_DELAYS)),
+            (4, &[2, 0], bad_version()),
+            (
+                14,
+                &10_001u16.to_le_bytes(),
+                SnapshotError::CancelBpsOutOfRange {
+                    profile_id: 1,
+                    value: 10_001,
+                },
+            ),
+            // Drop the last quantile of profile 1 from 600 s to 299 s.
+            (
+                50,
+                &299i16.to_le_bytes(),
+                SnapshotError::DelayQuantilesNotMonotonic {
+                    profile_id: 1,
+                    quantile_index: 8,
+                },
+            ),
+        ],
+    );
+}
+
+#[test]
+fn timetable_bytes_report_exact_corruption() {
+    let valid = small_timetable().to_bytes().unwrap();
+    assert_eq!(valid.len(), 147);
+
+    // Header 0, stop route offsets 36, stop routes 48, route stop offsets 52,
+    // route trip offsets 60, modes 68, line IDs 69, route stops 71, trip
+    // offsets 75, windows 87, profiles 89, arrivals 93, departures 101,
+    // transfer offsets 109, transfer stops 121, transfer mins 123, stop name
+    // offsets 124, stop names 136, route name offsets 138, route names 146.
+    assert_patches_rejected(
+        Timetable::from_bytes,
+        &valid,
+        &[
+            (0, b"XXXX", bad_magic(MAGIC_TIMETABLE)),
+            (4, &[2, 0], bad_version()),
+            (8, &[0, 0, 1, 0], bad_count("num_stops", MAX_STOPS)),
+            (12, &[0, 0, 1, 0], bad_count("num_routes", MAX_ROUTES)),
+            (36, &[1], bad_csr("stop_route_offsets", NONZERO_START)),
+            (50, &[1, 0], out_of_bounds("stop_routes", 1, 1, 1)),
+            (52, &[1], bad_csr("route_stop_offsets", NONZERO_START)),
+            (60, &[1], bad_csr("route_trip_offsets", NONZERO_START)),
+            (68, &[5], SnapshotError::InvalidRouteMode { mode: 5 }),
+            (73, &[2, 0], out_of_bounds("route_stops", 1, 2, 2)),
+            (75, &[1], bad_csr("trip_stop_time_offsets", NONZERO_START)),
+            (
+                79,
+                &[1],
+                SnapshotError::TripStopCountMismatch {
+                    route_id: 0,
+                    trip_id: 0,
+                    expected: 2,
+                    actual: 1,
+                },
+            ),
+            (109, &[1], bad_csr("transfer_offsets", NONZERO_START)),
+            (121, &[2, 0], out_of_bounds("transfer_to_stop", 0, 2, 2)),
+            (124, &[1], bad_csr("stop_names_utf8", NONZERO_START)),
+            (
+                137,
+                &[0xFF],
+                SnapshotError::InvalidUtf8 {
+                    field: "stop_names_utf8",
+                    index: 1,
+                },
+            ),
+            (138, &[1], bad_csr("route_names_utf8", NONZERO_START)),
+            (
+                146,
+                &[0xFF],
+                SnapshotError::InvalidUtf8 {
+                    field: "route_names_utf8",
+                    index: 0,
+                },
+            ),
+        ],
+    );
+
+    // The timetable has no total length in its header, so truncation surfaces
+    // as an EOF in the last section rather than a length mismatch.
+    assert_eq!(
+        Timetable::from_bytes(&[&valid[..], &[0]].concat()),
+        Err(SnapshotError::LengthMismatch {
+            expected: 147,
+            actual: 148,
+        })
+    );
+    assert_eq!(
+        Timetable::from_bytes(&valid[..146]),
+        Err(SnapshotError::UnexpectedEof {
+            context: "route_names_utf8",
+            needed: 1,
+            remaining: 0,
+        })
+    );
+}
+
+/// Cover checks that bytes cannot trigger because decoding sizes every array
+/// from the header, but that guard tables built or edited in memory.
+#[test]
+fn in_memory_tables_report_exact_length_and_count_errors() {
+    assert_fields_rejected(
+        &small_walks(),
+        WalkTable::validate,
+        &[
+            (
+                |t| t.hex_h3_indices = (0..=MAX_HEXES as u64).collect(),
+                bad_count("num_hexes", MAX_HEXES),
+            ),
+            (
+                |t| t.edge_walk_mins.truncate(3),
+                bad_length("edge_walk_mins", 4, 3),
+            ),
+        ],
+    );
+    assert_fields_rejected(
+        &small_rents(),
+        RentTable::validate,
+        &[
+            (
+                |t| t.median_rent_gbp.truncate(1),
+                bad_length("median_rent_gbp", 2, 1),
+            ),
+            (
+                |t| t.median_price_k_gbp.truncate(1),
+                bad_length("median_price_k_gbp", 2, 1),
+            ),
+        ],
+    );
+    assert_fields_rejected(
+        &small_delays(),
+        DelayTable::validate,
+        &[(
+            |t| t.delay_quantiles_s.truncate(17),
+            bad_length("delay_quantiles_s", 18, 17),
+        )],
+    );
+    assert_fields_rejected(
+        &small_timetable(),
+        Timetable::validate,
+        &[
+            (
+                |t| t.stop_route_offsets = vec![0; MAX_STOPS + 2],
+                bad_count("num_stops", MAX_STOPS),
+            ),
+            (
+                |t| t.route_stop_offsets = vec![0; MAX_ROUTES + 2],
+                bad_count("num_routes", MAX_ROUTES),
+            ),
+            (
+                |t| t.route_trip_offsets.truncate(1),
+                bad_length("route_trip_offsets", 2, 1),
+            ),
+            (|t| t.route_mode.clear(), bad_length("route_mode", 1, 0)),
+            (
+                |t| t.route_line_id.clear(),
+                bad_length("route_line_id", 1, 0),
+            ),
+            (
+                |t| t.trip_window_mask.truncate(1),
+                bad_length("trip_window_mask", 2, 1),
+            ),
+            (
+                |t| t.trip_delay_profile_id.truncate(1),
+                bad_length("trip_delay_profile_id", 2, 1),
+            ),
+            (
+                |t| t.departure_mins.truncate(3),
+                bad_length("departure_mins", 4, 3),
+            ),
+            (
+                |t| t.transfer_walk_mins.clear(),
+                bad_length("transfer_walk_mins", 1, 0),
+            ),
+        ],
+    );
+}
