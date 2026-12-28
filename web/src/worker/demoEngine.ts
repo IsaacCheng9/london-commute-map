@@ -1,5 +1,12 @@
 import { cellToLatLng, gridDisk, latLngToCell } from "h3-js";
 import {
+  capWithDirectWalk,
+  estimateDirectWalkMins,
+  formatDirectWalkDriver,
+  getDirectWalkAlternative,
+  isDirectWalkBetterOrEqual,
+} from "./directWalk";
+import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   RELIABILITY_LABELS,
@@ -2055,6 +2062,9 @@ export class LondonDemoEngine {
         h3Index: hex.h3Index,
         bestStationName: evalA.bestStationName,
         walkMins: evalA.walkMins,
+        ...(evalA.directWalkMins !== undefined
+          ? { directWalkMins: evalA.directWalkMins }
+          : {}),
         scheduledMins: evalA.scheduledMins,
         p50Mins: evalA.p50Mins,
         p90Mins: evalA.p90Mins,
@@ -2099,6 +2109,9 @@ export class LondonDemoEngine {
       h3Index: hex.h3Index,
       bestStationName: bindingEval.bestStationName,
       walkMins: bindingEval.walkMins,
+      ...(evalA.directWalkMins !== undefined
+        ? { directWalkMins: evalA.directWalkMins }
+        : {}),
       scheduledMins: combineMaxMinutes(
         evalA.scheduledMins,
         evalB.scheduledMins,
@@ -2116,6 +2129,9 @@ export class LondonDemoEngine {
       pinAWalkMins: evalA.walkMins,
       pinBStationName: evalB.bestStationName,
       pinBWalkMins: evalB.walkMins,
+      ...(evalB.directWalkMins !== undefined
+        ? { pinBDirectWalkMins: evalB.directWalkMins }
+        : {}),
       pinBLegs: evalB.legs,
       degradationDriver: coupleDriver,
       reliabilityNotice: DEMO_NOTICE,
@@ -2421,6 +2437,7 @@ export class LondonDemoEngine {
     bestStationId?: string;
     bestStationName?: string;
     walkMins?: number;
+    directWalkMins?: number;
     legs: readonly RouteLeg[];
   } {
     const sched = this.extractLegs(hex, pin, tables, "scheduled");
@@ -2428,21 +2445,36 @@ export class LondonDemoEngine {
     const p90 = this.extractLegs(hex, pin, tables, "p90");
     const sat = this.extractLegs(hex, pin, tables, "sat_late");
 
-    // Preserve strict monotonicity across integer rounding boundaries.
-    const scheduledMins = sched.total;
-    const p50Mins =
+    // Preserve strict monotonicity across integer rounding boundaries before capping.
+    const rawScheduled = sched.total;
+    const rawP50 =
       p50.total === null
         ? null
-        : scheduledMins === null
+        : rawScheduled === null
           ? p50.total
-          : Math.max(scheduledMins, p50.total);
-    const p90Mins =
+          : Math.max(rawScheduled, p50.total);
+    const rawP90 =
       p90.total === null
         ? null
-        : p50Mins === null
+        : rawP50 === null
           ? p90.total
-          : Math.max(p50Mins, p90.total);
+          : Math.max(rawP50, p90.total);
+    const rawSatLate = sat.total;
 
+    const directWalk = estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng);
+    const scheduledMins = capWithDirectWalk(rawScheduled, directWalk);
+    const p50Mins = capWithDirectWalk(rawP50, directWalk);
+    const p90Mins = capWithDirectWalk(rawP90, directWalk);
+    const satLateMins = capWithDirectWalk(rawSatLate, directWalk);
+
+    const rawActive =
+      mode === "scheduled"
+        ? rawScheduled
+        : mode === "p50"
+          ? rawP50
+          : mode === "p90"
+            ? rawP90
+            : rawSatLate;
     const active =
       mode === "scheduled"
         ? sched
@@ -2451,15 +2483,30 @@ export class LondonDemoEngine {
           : mode === "p90"
             ? p90
             : sat;
+    const directWalkAlternative = getDirectWalkAlternative(directWalk);
+
+    if (isDirectWalkBetterOrEqual(rawActive, directWalk)) {
+      return {
+        scheduledMins,
+        p50Mins,
+        p90Mins,
+        satLateMins,
+        bestStationName: pin.label,
+        walkMins: directWalk,
+        directWalkMins: directWalkAlternative,
+        legs: [],
+      };
+    }
 
     return {
       scheduledMins,
       p50Mins,
       p90Mins,
-      satLateMins: sat.total,
+      satLateMins,
       bestStationId: active.stationId,
       bestStationName: active.stationName,
       walkMins: active.walkMins,
+      directWalkMins: directWalkAlternative,
       legs: active.legs,
     };
   }
@@ -2523,7 +2570,11 @@ export class LondonDemoEngine {
     }
 
     if (legs.length === 0) {
-      return `Walking distance directly ${direction} ${targetName}. No rail reliability penalty applies.`;
+      return formatDirectWalkDriver(
+        targetName,
+        activeMins,
+        isHomebound(mode, trip),
+      );
     }
 
     let worstLeg = legs[0];

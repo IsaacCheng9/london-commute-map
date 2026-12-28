@@ -1,6 +1,7 @@
 import { cellToLatLng } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
@@ -10,7 +11,9 @@ import {
 } from "../src/worker/types";
 
 const first = "89194ad1683ffff";
-const second = "89195da4d8fffff";
+const second = "89195da6807ffff";
+const farringdonHex = "89194ad329bffff";
+const walkAlternativeHex = "89194ad3283ffff";
 
 async function setupWasm() {
   const bundle = makeMockBundle();
@@ -106,12 +109,12 @@ function makeMockBundle(): RemoteSnapshotBundle {
         flags: 0,
         numHexes: 2,
         numStations: 2,
-        numEdges: 2,
+        numEdges: 3,
       },
       hexH3Indices: [first, second],
-      stationEdgeOffsets: new Uint32Array([0, 1, 2]),
-      edgeHexIds: new Uint16Array([1, 1]),
-      edgeWalkMins: new Uint8Array([4, 7]),
+      stationEdgeOffsets: new Uint32Array([0, 2, 3]),
+      edgeHexIds: new Uint16Array([0, 1, 1]),
+      edgeWalkMins: new Uint8Array([4, 4, 7]),
     },
     rents: {
       header: {
@@ -268,7 +271,7 @@ describe("routerWorker message handler", () => {
     });
   });
 
-  it("uses the dual ABI once per window and reuses the last pair across modes", async () => {
+  it("queries each partner pin once per window and reuses the last pair across modes", async () => {
     const { handler, messages, router } = await setupWasm();
     const pins = {
       pinA: kingsCrossPin,
@@ -281,11 +284,12 @@ describe("routerWorker message handler", () => {
         payload: { ...pins, mode, requestId: 2, maxCutoffMins: 60 },
       });
     }
-    expect(router.query_dual_isochrone.mock.calls).toEqual([
-      [1, 0, 0, 540, 1, 50, 42n],
-      [1, 0, 1, 1410, 2, 50, 42n],
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n],
+      [0, 0, 540, 1, 50, 42n],
+      [1, 1, 1410, 2, 50, 42n],
+      [0, 1, 1410, 2, 50, 42n],
     ]);
-    expect(router.query_isochrone).not.toHaveBeenCalled();
     await handler({
       type: "EXPLAIN_HEX",
       ...pins,
@@ -308,7 +312,7 @@ describe("routerWorker message handler", () => {
   });
   it("leaves the office at 17:30 for evening trips, after the walk to the station", async () => {
     const { handler, messages, router } = await setupWasm();
-    const [lat, lng] = cellToLatLng(second);
+    const [lat, lng] = cellToLatLng(first);
     const query = {
       pinA: { label: "Custom", lat, lng },
       pinB: null,
@@ -329,7 +333,8 @@ describe("routerWorker message handler", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         cells: [
-          { scheduledMins: 34, satLateMins: null },
+          // First cell coincides with the custom pin (0-min direct walk).
+          { scheduledMins: 0, satLateMins: 0 },
           { scheduledMins: 19, satLateMins: 44 },
         ],
       },
@@ -338,7 +343,7 @@ describe("routerWorker message handler", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         cells: [
-          { scheduledMins: null, satLateMins: null },
+          { scheduledMins: 0, satLateMins: 0 },
           { scheduledMins: 44, satLateMins: 44 },
         ],
       },
@@ -460,7 +465,7 @@ describe("routerWorker message handler", () => {
 
   it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {
     const { handler, messages, router } = await setupWasm();
-    const [lat, lng] = cellToLatLng(second);
+    const [lat, lng] = cellToLatLng(first);
     const payload = {
       pinA: kingsCrossPin,
       pinB: { label: "Custom", lat, lng },
@@ -728,5 +733,412 @@ describe("routerWorker message handler", () => {
         ],
       },
     });
+  });
+
+  it("applies direct-walk capping, rescues unreachable nearby cells, and returns walk alternatives in WasmEngine", async () => {
+    const base = makeMockBundle();
+    // Three hexes:
+    // 0: farringdonHex (30 min walk to King's Cross, 101 min to Canary Wharf)
+    // 1: walkAlternativeHex (35 min walk to King's Cross -> shown as alternative, not capped)
+    // 2: first (68 min walk to King's Cross -> neither capped nor alternative)
+    const walkBundle: RemoteSnapshotBundle = {
+      ...base,
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 3,
+          numStations: 2,
+          numEdges: 3,
+        },
+        hexH3Indices: [farringdonHex, walkAlternativeHex, first],
+        stationEdgeOffsets: new Uint32Array([0, 1, 3]),
+        edgeHexIds: new Uint16Array([0, 1, 2]),
+        edgeWalkMins: new Uint8Array([4, 5, 6]),
+      },
+      rents: {
+        header: { ...base.rents.header, numHexes: 0 },
+        hexH3Indices: [],
+        medianRentGbp: new Uint16Array([]),
+        medianPriceKGbp: new Uint16Array([]),
+      },
+    };
+
+    const farWalk = estimateDirectWalkMins(
+      ...cellToLatLng(farringdonHex),
+      kingsCrossPin.lat,
+      kingsCrossPin.lng,
+    );
+    const altWalk = estimateDirectWalkMins(
+      ...cellToLatLng(walkAlternativeHex),
+      kingsCrossPin.lat,
+      kingsCrossPin.lng,
+    );
+    expect(farWalk).toBe(30);
+    expect(altWalk).toBe(35);
+
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 3,
+      stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
+      query_isochrone: vi.fn((stop: number, direction: number) => {
+        if (stop === 1) {
+          // King's Cross:
+          // hex 0 (30-min walk): sched 14 (transit faster), p50 22, p90 42 (capped -> 30), sat 65535 (rescued -> 30)
+          // hex 1 (35-min walk): sched 18, p50 24, p90 45 (uncapped -> 45), sat 65535 (stays null)
+          // hex 2 (68-min walk): sched 25, p50 30, p90 50, sat 65535
+          return direction
+            ? {
+                num_hexes: 3,
+                scheduled_mins: [65535, 65535, 65535],
+                p50_mins: [65535, 65535, 65535],
+                p90_mins: [65535, 65535, 65535],
+              }
+            : {
+                num_hexes: 3,
+                scheduled_mins: [14, 18, 25],
+                p50_mins: [22, 24, 30],
+                p90_mins: [42, 45, 50],
+              };
+        }
+        // Canary Wharf (far from all 3 hexes): p90 = 36 for hex 0.
+        return {
+          num_hexes: 3,
+          scheduled_mins: [20, 22, 30],
+          p50_mins: [26, 28, 35],
+          p90_mins: [36, 38, 44],
+        };
+      }),
+      explain_hex: vi.fn((id: number, stop: number, direction: number) => {
+        const h3 = walkBundle.walks.hexH3Indices[id]!;
+        if (stop === 1 && id === 0) {
+          return {
+            hex_index: BigInt(id),
+            h3_index: BigInt("0x" + h3),
+            best_station_name: direction ? undefined : "Farringdon",
+            walk_mins: direction ? undefined : 4,
+            scheduled_mins: direction ? 65535 : 14,
+            p50_mins: direction ? 65535 : 22,
+            p90_mins: direction ? 65535 : 42,
+            dominant_risk: { summary: "Thameslink delays" },
+            legs: direction
+              ? []
+              : [
+                  {
+                    kind: "Transit" as const,
+                    route_name: "Thameslink",
+                    mode: "NationalRail" as const,
+                    from_stop_name: "Farringdon",
+                    to_stop_name: "King's Cross St. Pancras",
+                    duration_mins: 10,
+                    p_cancel_bps: 500,
+                    p90_delay_s: 900,
+                  },
+                ],
+          };
+        }
+        if (stop === 1 && id === 1) {
+          return {
+            hex_index: BigInt(id),
+            h3_index: BigInt("0x" + h3),
+            best_station_name: "Barbican",
+            walk_mins: 5,
+            scheduled_mins: 18,
+            p50_mins: 24,
+            p90_mins: 45,
+            dominant_risk: { summary: "Circle line delays" },
+            legs: [
+              {
+                kind: "Transit" as const,
+                route_name: "Circle line",
+                mode: "Tube" as const,
+                from_stop_name: "Barbican",
+                to_stop_name: "King's Cross St. Pancras",
+                duration_mins: 13,
+                p_cancel_bps: 200,
+                p90_delay_s: 480,
+              },
+            ],
+          };
+        }
+        return {
+          hex_index: BigInt(id),
+          h3_index: BigInt("0x" + h3),
+          best_station_name: "Farringdon",
+          walk_mins: 4,
+          scheduled_mins: 20,
+          p50_mins: 26,
+          p90_mins: 36,
+          dominant_risk: { summary: "Elizabeth line delays" },
+          legs: [
+            {
+              kind: "Transit" as const,
+              route_name: "Elizabeth line",
+              mode: "Elizabeth" as const,
+              from_stop_name: "Farringdon",
+              to_stop_name: "Canary Wharf",
+              duration_mins: 16,
+              p_cancel_bps: 290,
+              p90_delay_s: 480,
+            },
+          ],
+        };
+      }),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => walkBundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    // Single-pin isochrone caps hex 0 p90 (42 -> 30) and rescues sat_late (null -> 30),
+    // while leaving hex 1 (35-min walk) uncapped (p90 = 45, sat = null).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          {
+            h3Index: farringdonHex,
+            scheduledMins: 14,
+            p50Mins: 22,
+            p90Mins: 30,
+            satLateMins: 30,
+          },
+          {
+            h3Index: walkAlternativeHex,
+            scheduledMins: 18,
+            p50Mins: 24,
+            p90Mins: 45,
+            satLateMins: null,
+          },
+          {
+            h3Index: first,
+            scheduledMins: 25,
+            p50Mins: 30,
+            p90Mins: 50,
+            satLateMins: null,
+          },
+        ],
+      },
+    });
+
+    // EXPLAIN_HEX on hex 0 in scheduled mode keeps transit legs and exposes directWalkMins = 30.
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 3,
+      h3Index: farringdonHex,
+      mode: "scheduled",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+    expect(messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Farringdon",
+        walkMins: 4,
+        directWalkMins: 30,
+        degradationDriver: "Thameslink delays",
+        legs: [{ routeName: "Thameslink" }],
+      },
+    });
+
+    // EXPLAIN_HEX on hex 0 in p90 mode switches to a clean walk-only route (42 > 30).
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 4,
+      h3Index: farringdonHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+    expect(messages[3]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "King's Cross",
+        walkMins: 30,
+        directWalkMins: 30,
+        legs: [],
+        degradationDriver:
+          "Walking distance directly to King's Cross (about 30 min). No rail reliability penalty applies.",
+      },
+    });
+
+    // EXPLAIN_HEX on hex 0 in sat_late mode rescues unreachable cell as a homebound direct walk.
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 5,
+      h3Index: farringdonHex,
+      mode: "sat_late",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+    expect(messages[4]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "King's Cross",
+        walkMins: 30,
+        directWalkMins: 30,
+        legs: [],
+        degradationDriver:
+          "Walking distance directly from King's Cross (about 30 min). No rail reliability penalty applies.",
+      },
+    });
+
+    // EXPLAIN_HEX on hex 1 (35-min walk) keeps transit even when p90 is 45, and still exposes directWalkMins = 35.
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 6,
+      h3Index: walkAlternativeHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+    expect(messages[5]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Barbican",
+        walkMins: 5,
+        directWalkMins: 35,
+        p90Mins: 45,
+        legs: [{ routeName: "Circle line" }],
+      },
+    });
+
+    // Couple mode caps Pin A (42 -> 30) BEFORE combining with Pin B (36), yielding max(30, 36) = 36 (not 42).
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 7,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: canaryWharfPin,
+        maxCutoffMins: 60,
+      },
+    });
+    expect(messages[6]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: farringdonHex, p90Mins: 36, satLateMins: 30 },
+          { h3Index: walkAlternativeHex, p90Mins: 45, satLateMins: null },
+          { h3Index: first, p90Mins: 50, satLateMins: null },
+        ],
+      },
+    });
+
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 8,
+      h3Index: farringdonHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+    });
+    expect(messages[7]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Farringdon",
+        walkMins: 4,
+        directWalkMins: 30,
+        pinAStationName: "King's Cross",
+        pinAWalkMins: 30,
+        legs: [],
+        pinBStationName: "Farringdon",
+        pinBWalkMins: 4,
+        pinBLegs: [{ routeName: "Elizabeth line" }],
+        degradationDriver:
+          "Couple overlap is governed by Canary Wharf. Elizabeth line delays",
+      },
+    });
+    expect(
+      (messages[7] as Extract<WorkerResponse, { type: "EXPLAIN_RESULT" }>)
+        .explanation.pinBDirectWalkMins,
+    ).toBeUndefined();
+
+    // Couple mode with Pin B within 35 min direct walk populates pinBDirectWalkMins cleanly
+    // (both as a walk-only alternative in scheduled mode and as a direct-walk route in p90 mode).
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 9,
+      h3Index: walkAlternativeHex,
+      mode: "scheduled",
+      trip: "morning",
+      pinA: canaryWharfPin,
+      pinB: kingsCrossPin,
+    });
+    expect(messages[8]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Farringdon",
+        walkMins: 4,
+        pinAStationName: "Farringdon",
+        pinAWalkMins: 4,
+        legs: [{ routeName: "Elizabeth line" }],
+        pinBStationName: "Barbican",
+        pinBWalkMins: 5,
+        pinBDirectWalkMins: 35,
+        pinBLegs: [{ routeName: "Circle line" }],
+      },
+    });
+    expect(
+      (messages[8] as Extract<WorkerResponse, { type: "EXPLAIN_RESULT" }>)
+        .explanation.directWalkMins,
+    ).toBeUndefined();
+
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 10,
+      h3Index: farringdonHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: canaryWharfPin,
+      pinB: kingsCrossPin,
+    });
+    expect(messages[9]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Farringdon",
+        walkMins: 4,
+        pinAStationName: "Farringdon",
+        pinAWalkMins: 4,
+        legs: [{ routeName: "Elizabeth line" }],
+        pinBStationName: "King's Cross",
+        pinBWalkMins: 30,
+        pinBDirectWalkMins: 30,
+        pinBLegs: [],
+      },
+    });
+    expect(
+      (messages[9] as Extract<WorkerResponse, { type: "EXPLAIN_RESULT" }>)
+        .explanation.directWalkMins,
+    ).toBeUndefined();
   });
 });
