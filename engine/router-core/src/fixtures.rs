@@ -4,7 +4,7 @@ use crate::monte_carlo::{Xoshiro256StarStar, splitmix64};
 use crate::raptor::QueryMode;
 use crate::snapshot::{
     DelayTable, NO_DELAY_PROFILE, RentTable, SnapshotError, Timetable, TimetableParts, TransitMode,
-    WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WalkTable,
+    WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
 };
 
 /// Ergonomic builder for constructing validated [`Timetable`] instances in
@@ -284,7 +284,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     };
 
     let mut b = TimetableBuilder::new();
-    let kgx = b.add_stop("King's Cross");
+    let kgx = b.add_stop("King's Cross St. Pancras");
     let hat = b.add_stop("Hatfield");
     let sra = b.add_stop("Stratford");
     let whp = b.add_stop("West Hampstead");
@@ -302,6 +302,9 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     let oxc = b.add_stop("Oxford Circus");
     let lsq = b.add_stop("Leicester Square");
     let fpk = b.add_stop("Finsbury Park");
+    // Append London Bridge after the original 18 stops so existing stop IDs
+    // (such as Paddington = 5 and Leicester Square = 16) do not shift.
+    let lbg = b.add_stop("London Bridge");
 
     // Hub transfers.
     b.add_bidirectional_transfer(mog, lst, 3);
@@ -316,13 +319,14 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     );
     b.add_regular_trips(gn_in, WINDOW_WEEKDAY_AM, 6, 420, 525, 15, &[0, 18, 24]);
 
-    // Great Northern outbound late night (King's Cross -> Hatfield, crosses midnight).
+    // Great Northern outbound (King's Cross -> Hatfield, PM peak & late night).
     let gn_out = b.add_route(
         "Great Northern",
         TransitMode::NationalRail,
         101,
         vec![kgx, fpk, hat],
     );
+    b.add_regular_trips(gn_out, WINDOW_WEEKDAY_PM, 6, 1023, 1143, 15, &[0, 7, 26]);
     b.add_trip(
         gn_out,
         WINDOW_SATURDAY_LATE,
@@ -345,7 +349,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![1495, 1502, 1525],
     );
 
-    // 2. Southeastern HS1: Stratford -> King's Cross (AM) & reverse (Sat Late).
+    // 2. Southeastern HS1: Stratford -> King's Cross (AM/PM) & reverse (PM/Sat Late).
     let hs1_in = b.add_route(
         "Southeastern High Speed",
         TransitMode::NationalRail,
@@ -353,37 +357,65 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![sra, kgx],
     );
     b.add_regular_trips(hs1_in, WINDOW_WEEKDAY_AM, 3, 425, 533, 12, &[0, 7]);
+    b.add_regular_trips(hs1_in, WINDOW_WEEKDAY_PM, 3, 1024, 1144, 15, &[0, 8]);
     let hs1_out = b.add_route(
         "Southeastern High Speed",
         TransitMode::NationalRail,
         102,
         vec![kgx, sra],
     );
+    b.add_regular_trips(hs1_out, WINDOW_WEEKDAY_PM, 3, 1022, 1142, 15, &[0, 8]);
     b.add_regular_trips(hs1_out, WINDOW_SATURDAY_LATE, 3, 1418, 1490, 18, &[0, 7]);
 
-    // 3. Thameslink Southbound: St Albans -> West Hampstead -> King's Cross -> Farringdon.
+    // 3. Thameslink Southbound: St Albans -> West Hampstead -> King's Cross -> Farringdon -> London Bridge.
     let tl_sb = b.add_route(
         "Thameslink",
         TransitMode::NationalRail,
         103,
-        vec![sac, whp, kgx, zfd],
+        vec![sac, whp, kgx, zfd, lbg],
     );
-    b.add_regular_trips(tl_sb, WINDOW_WEEKDAY_AM, 5, 420, 520, 10, &[0, 12, 21, 25]);
-    // Thameslink Northbound (Sat Late).
+    b.add_regular_trips(
+        tl_sb,
+        WINDOW_WEEKDAY_AM,
+        5,
+        420,
+        520,
+        10,
+        &[0, 12, 21, 25, 30],
+    );
+    b.add_regular_trips(
+        tl_sb,
+        WINDOW_WEEKDAY_PM,
+        5,
+        1022,
+        1142,
+        12,
+        &[0, 13, 22, 26, 31],
+    );
+    // Thameslink Northbound (PM & Sat Late).
     let tl_nb = b.add_route(
         "Thameslink",
         TransitMode::NationalRail,
         103,
-        vec![zfd, kgx, whp, sac],
+        vec![lbg, zfd, kgx, whp, sac],
+    );
+    b.add_regular_trips(
+        tl_nb,
+        WINDOW_WEEKDAY_PM,
+        5,
+        1020,
+        1140,
+        12,
+        &[0, 5, 10, 19, 32],
     );
     b.add_regular_trips(
         tl_nb,
         WINDOW_SATURDAY_LATE,
         5,
-        1414,
-        1504,
+        1409,
+        1499,
         15,
-        &[0, 4, 13, 25],
+        &[0, 5, 9, 18, 30],
     );
 
     // 4. Elizabeth Line Eastbound & Westbound.
@@ -401,6 +433,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         528,
         8,
         &[0, 50, 58, 61, 68],
+    );
+    b.add_regular_trips(
+        eliz_eb,
+        WINDOW_WEEKDAY_PM,
+        2,
+        982,
+        1122,
+        10,
+        &[0, 51, 59, 62, 70],
     );
     b.add_regular_trips(
         eliz_eb,
@@ -429,6 +470,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     );
     b.add_regular_trips(
         eliz_wb,
+        WINDOW_WEEKDAY_PM,
+        2,
+        1021,
+        1141,
+        10,
+        &[0, 8, 11, 19, 70],
+    );
+    b.add_regular_trips(
+        eliz_wb,
         WINDOW_SATURDAY_LATE,
         2,
         1415,
@@ -437,13 +487,14 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         &[0, 7, 10, 18, 68],
     );
 
-    // 5. GWR Fast: Reading -> Paddington (AM) & reverse (Sat Late).
+    // 5. GWR Fast: Reading -> Paddington (AM) & reverse (PM + Sat Late).
     let gwr_eb = b.add_route("GWR Fast", TransitMode::NationalRail, 105, vec![rdg, pad]);
     b.add_regular_trips(gwr_eb, WINDOW_WEEKDAY_AM, 4, 420, 515, 15, &[0, 24]);
     let gwr_wb = b.add_route("GWR Fast", TransitMode::NationalRail, 105, vec![pad, rdg]);
+    b.add_regular_trips(gwr_wb, WINDOW_WEEKDAY_PM, 4, 1025, 1145, 15, &[0, 26]);
     b.add_regular_trips(gwr_wb, WINDOW_SATURDAY_LATE, 4, 1420, 1510, 30, &[0, 25]);
 
-    // 6. Victoria Line Northbound & Southbound (AM + Night Tube).
+    // 6. Victoria Line Northbound & Southbound (AM + PM + Night Tube).
     let vic_nb = b.add_route(
         "Victoria Line",
         TransitMode::Tube,
@@ -458,6 +509,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         537,
         3,
         &[0, 2, 5, 10, 15],
+    );
+    b.add_regular_trips(
+        vic_nb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1020,
+        1140,
+        4,
+        &[0, 2, 6, 11, 16],
     );
     b.add_regular_trips(
         vic_nb,
@@ -486,6 +546,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     );
     b.add_regular_trips(
         vic_sb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1021,
+        1141,
+        4,
+        &[0, 5, 11, 14, 16],
+    );
+    b.add_regular_trips(
+        vic_sb,
         WINDOW_SATURDAY_LATE,
         0,
         1412,
@@ -494,7 +563,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         &[0, 5, 10, 13, 15],
     );
 
-    // 7. Jubilee Line Eastbound & Westbound (AM + Night Tube).
+    // 7. Jubilee Line Eastbound & Westbound (AM + PM + Night Tube).
     let jub_eb = b.add_route(
         "Jubilee Line",
         TransitMode::Tube,
@@ -502,6 +571,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![whp, gpk, cwf, sra],
     );
     b.add_regular_trips(jub_eb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 11, 24, 33]);
+    b.add_regular_trips(
+        jub_eb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1012,
+        1140,
+        4,
+        &[0, 12, 25, 35],
+    );
     b.add_regular_trips(
         jub_eb,
         WINDOW_SATURDAY_LATE,
@@ -521,6 +599,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     b.add_regular_trips(jub_wb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 9, 22, 33]);
     b.add_regular_trips(
         jub_wb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1020,
+        1140,
+        4,
+        &[0, 10, 23, 35],
+    );
+    b.add_regular_trips(
+        jub_wb,
         WINDOW_SATURDAY_LATE,
         0,
         1410,
@@ -529,7 +616,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         &[0, 9, 22, 33],
     );
 
-    // 8. Central Line Eastbound & Westbound (AM + Night Tube).
+    // 8. Central Line Eastbound & Westbound (AM + PM + Night Tube).
     let cen_eb = b.add_route(
         "Central Line",
         TransitMode::Tube,
@@ -537,6 +624,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![oxc, bnk, lst, sra],
     );
     b.add_regular_trips(cen_eb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 9, 11, 20]);
+    b.add_regular_trips(
+        cen_eb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1020,
+        1140,
+        4,
+        &[0, 10, 12, 21],
+    );
     b.add_regular_trips(
         cen_eb,
         WINDOW_SATURDAY_LATE,
@@ -554,6 +650,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![sra, lst, bnk, oxc],
     );
     b.add_regular_trips(cen_wb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 9, 11, 20]);
+    b.add_regular_trips(cen_wb, WINDOW_WEEKDAY_PM, 0, 1021, 1141, 4, &[0, 9, 12, 21]);
     b.add_regular_trips(
         cen_wb,
         WINDOW_SATURDAY_LATE,
@@ -564,14 +661,23 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         &[0, 9, 11, 20],
     );
 
-    // 9. Northern Line (Bank branch) Southbound & Northbound (AM + Night Tube).
+    // 9. Northern Line (Bank branch) Southbound & Northbound (AM + PM + Night Tube).
     let nor_sb = b.add_route(
         "Northern Line",
         TransitMode::Tube,
         109,
-        vec![kgx, old, mog, bnk],
+        vec![kgx, old, mog, bnk, lbg],
     );
-    b.add_regular_trips(nor_sb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 4, 6, 8]);
+    b.add_regular_trips(nor_sb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 4, 6, 8, 10]);
+    b.add_regular_trips(
+        nor_sb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1020,
+        1140,
+        4,
+        &[0, 4, 7, 9, 11],
+    );
     b.add_regular_trips(
         nor_sb,
         WINDOW_SATURDAY_LATE,
@@ -579,24 +685,33 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         1410,
         1500,
         10,
-        &[0, 4, 6, 8],
+        &[0, 4, 6, 8, 10],
     );
 
     let nor_nb = b.add_route(
         "Northern Line",
         TransitMode::Tube,
         109,
-        vec![bnk, mog, old, kgx],
+        vec![lbg, bnk, mog, old, kgx],
     );
-    b.add_regular_trips(nor_nb, WINDOW_WEEKDAY_AM, 0, 420, 537, 3, &[0, 2, 4, 8]);
+    b.add_regular_trips(nor_nb, WINDOW_WEEKDAY_AM, 0, 418, 535, 3, &[0, 2, 4, 6, 10]);
+    b.add_regular_trips(
+        nor_nb,
+        WINDOW_WEEKDAY_PM,
+        0,
+        1020,
+        1140,
+        4,
+        &[0, 2, 5, 7, 11],
+    );
     b.add_regular_trips(
         nor_nb,
         WINDOW_SATURDAY_LATE,
         0,
-        1410,
-        1500,
+        1408,
+        1498,
         10,
-        &[0, 2, 4, 8],
+        &[0, 2, 4, 6, 10],
     );
 
     // 10. Circle & H&C Line Eastbound & Westbound.
@@ -615,6 +730,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         5,
         &[0, 10, 14, 17, 19],
     );
+    b.add_regular_trips(
+        cir_eb,
+        WINDOW_WEEKDAY_PM,
+        1,
+        1020,
+        1140,
+        6,
+        &[0, 11, 15, 18, 20],
+    );
     let cir_wb = b.add_route(
         "Circle & H&C Line",
         TransitMode::Tube,
@@ -622,8 +746,17 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![lst, mog, zfd, kgx, pad],
     );
     b.add_regular_trips(cir_wb, WINDOW_WEEKDAY_AM, 1, 420, 535, 5, &[0, 2, 5, 9, 19]);
+    b.add_regular_trips(
+        cir_wb,
+        WINDOW_WEEKDAY_PM,
+        1,
+        1022,
+        1142,
+        6,
+        &[0, 2, 6, 10, 20],
+    );
 
-    // 11. Piccadilly Line (Leicester Square -> King's Cross -> Finsbury Park, AM + Night Tube).
+    // 11. Piccadilly Line (Leicester Square <-> Finsbury Park).
     let pic_nb = b.add_route(
         "Piccadilly Line",
         TransitMode::Tube,
@@ -631,7 +764,15 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         vec![lsq, kgx, fpk],
     );
     b.add_regular_trips(pic_nb, WINDOW_WEEKDAY_AM, 1, 420, 536, 4, &[0, 8, 14]);
+    b.add_regular_trips(pic_nb, WINDOW_WEEKDAY_PM, 1, 1020, 1140, 5, &[0, 9, 15]);
     b.add_regular_trips(pic_nb, WINDOW_SATURDAY_LATE, 1, 1416, 1506, 10, &[0, 8, 14]);
+    let pic_sb = b.add_route(
+        "Piccadilly Line",
+        TransitMode::Tube,
+        111,
+        vec![fpk, kgx, lsq],
+    );
+    b.add_regular_trips(pic_sb, WINDOW_WEEKDAY_PM, 1, 1021, 1141, 5, &[0, 6, 15]);
 
     let timetable = b.build().expect("validation timetable must be valid");
     timetable
@@ -645,6 +786,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         (0x0891_94ad_229b_ffff, cwf, 2500, 610),
         (0x0891_94ad_3047_ffff, bnk, 2750, 790),
         (0x0891_94ad_3053_ffff, mog, 2550, 750),
+        (0x0891_94ad_306f_ffff, lbg, 2650, 770),
         (0x0891_94ad_30c7_ffff, lst, 2600, 760),
         (0x0891_94ad_329b_ffff, zfd, 2650, 780),
         (0x0891_94ad_36af_ffff, old, 2400, 670),

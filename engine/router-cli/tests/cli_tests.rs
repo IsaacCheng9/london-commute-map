@@ -121,7 +121,7 @@ fn explain_defaults_to_the_first_arrive_by_journey() {
             "Journey Explanation: Hatfield -> King's Cross\n",
             "Best station: Hatfield (walk: 5m)",
             "Door-to-door: Scheduled 35m, ",
-            "1. [National Rail] Great Northern (Hatfield -> King's Cross) 08:30 -> 08:54 (24m ",
+            "1. [National Rail] Great Northern (Hatfield -> King's Cross St. Pancras) 08:30 -> 08:54 (24m ",
         ],
     );
 }
@@ -135,8 +135,8 @@ fn explain_selects_the_saturday_late_depart_after_journey_by_index() {
             "Journey Explanation: Leicester Square -> Hatfield (Sat 23:30)\n",
             "Best station: Hatfield (walk: 5m)",
             "Door-to-door: Scheduled 60m, P50 63m, P90 86m\n",
-            "1. [Tube] Piccadilly Line (Leicester Square -> King's Cross) 23:36 -> 23:44 (8m ",
-            "2. [National Rail] Great Northern (King's Cross -> Hatfield) 23:55 -> 24:25 (30m ",
+            "1. [Tube] Piccadilly Line (Leicester Square -> King's Cross St. Pancras) 23:36 -> 23:44 (8m ",
+            "2. [National Rail] Great Northern (King's Cross St. Pancras -> Hatfield) 23:55 -> 24:25 (30m ",
         ],
     );
 }
@@ -149,8 +149,8 @@ fn explain_selects_a_journey_by_case_insensitive_name() {
         &[
             "Journey Explanation: Old Street -> Paddington\n",
             "Best station: Old Street (walk: 5m)",
-            "1. [Tube] Northern Line (Old Street -> King's Cross) 08:43 -> 08:47 (4m ",
-            "2. [Tube] Circle & H&C Line (King's Cross -> Paddington) 08:49 -> 08:59 (10m ",
+            "1. [Tube] Northern Line (Old Street -> King's Cross St. Pancras) 08:43 -> 08:47 (4m ",
+            "2. [Tube] Circle & H&C Line (King's Cross St. Pancras -> Paddington) 08:49 -> 08:59 (10m ",
         ],
     );
 }

@@ -13,7 +13,7 @@ use router_core::raptor::{
 };
 use router_core::snapshot::{
     DelayTable, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE, RentTable, SnapshotError,
-    Timetable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WalkTable,
+    Timetable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
 };
 
 #[test]
@@ -364,8 +364,8 @@ fn forward_raptor_supports_midnight_rollover() {
     let legs = res.reconstruct_legs(sat_journey.destination_stop, &fx.timetable, &fx.delays);
     assert_eq!(legs.len(), 2);
     assert_eq!(legs[0].from_stop_name, "Leicester Square");
-    assert_eq!(legs[0].to_stop_name, "King's Cross");
-    assert_eq!(legs[1].from_stop_name, "King's Cross");
+    assert_eq!(legs[0].to_stop_name, "King's Cross St. Pancras");
+    assert_eq!(legs[1].from_stop_name, "King's Cross St. Pancras");
     assert_eq!(legs[1].to_stop_name, "Hatfield");
     assert_eq!(legs[1].arrival_mins, Some(1465));
 }
@@ -1565,4 +1565,64 @@ fn raptor_durations_reject_wrong_output_length() {
         );
         assert!(out.iter().all(|&mins| mins == 7));
     }
+}
+
+#[test]
+fn london_validation_fixture_covers_all_office_hubs_across_all_windows() {
+    let fx = build_london_validation_fixture();
+    let office_hubs = [
+        "Bank",
+        "Liverpool Street",
+        "Oxford Circus",
+        "Farringdon",
+        "Canary Wharf",
+        "London Bridge",
+        "Victoria",
+        "Old Street",
+        "King's Cross St. Pancras",
+        "Paddington",
+        "Stratford",
+    ];
+
+    let mut any_pm_differs_from_am = false;
+    for hub_name in office_hubs {
+        let stop_id = (0..fx.timetable.num_stops())
+            .find(|&idx| fx.timetable.stop_name(idx) == hub_name)
+            .unwrap_or_else(|| panic!("missing preset office hub '{hub_name}' in fixture"))
+            as u16;
+        let target = [stop_id];
+
+        let am_q = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+        let pm_q = RaptorQuery::depart_after(&target, 1050, WINDOW_WEEKDAY_PM);
+        let sat_q = RaptorQuery::depart_after(&target, 1410, WINDOW_SATURDAY_LATE);
+
+        let am_res = run_raptor(&fx.timetable, &am_q, None).unwrap();
+        let pm_res = run_raptor(&fx.timetable, &pm_q, None).unwrap();
+        let sat_res = run_raptor(&fx.timetable, &sat_q, None).unwrap();
+
+        let am_hexes = project_to_hexes(&am_res.durations, &fx.walks);
+        let pm_hexes = project_to_hexes(&pm_res.durations, &fx.walks);
+        let sat_hexes = project_to_hexes(&sat_res.durations, &fx.walks);
+
+        for (label, hexes) in [
+            ("AM", &am_hexes),
+            ("PM", &pm_hexes),
+            ("Sat Late", &sat_hexes),
+        ] {
+            let reachable = hexes.iter().filter(|&&mins| mins < UNREACHABLE).count();
+            assert!(
+                reachable > 1,
+                "hub '{hub_name}' reached only {reachable} hexes in {label}"
+            );
+        }
+
+        if am_hexes != pm_hexes {
+            any_pm_differs_from_am = true;
+        }
+    }
+
+    assert!(
+        any_pm_differs_from_am,
+        "weekday PM hex durations should differ from weekday AM on at least one hub"
+    );
 }
