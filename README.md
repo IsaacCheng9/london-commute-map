@@ -6,7 +6,7 @@ Interactive London door-to-door P50/P90 commute reliability and late-night isoch
 
 - `etl/` – Active Python 3.15 data pipeline package (`commute-etl`), managed with `uv`.
 - `engine/` – Rust/WASM routing engine.
-- `web/` – Planned TypeScript web frontend.
+- `web/` – TypeScript web frontend.
 
 ## Local Setup
 
