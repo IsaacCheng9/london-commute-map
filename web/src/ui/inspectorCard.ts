@@ -3,10 +3,14 @@ import {
   DIRECT_WALK_CAP_MINS,
 } from "../worker/directWalk";
 import {
-  RELIABILITY_LABELS,
+  DEFAULT_COMMUTE_TIMES,
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
+  formatClockMins,
+  formatReliabilityLabel,
   isHomebound,
+  resolveCommuteTimes,
+  type CommuteTimes,
   type EngineSource,
   type HexExplanation,
   type ReliabilityMode,
@@ -73,7 +77,9 @@ export class HexInspectorCard {
     pinA: ResolvedPin,
     pinB: ResolvedPin | null,
     engine: EngineSource,
+    times: Partial<CommuteTimes> = DEFAULT_COMMUTE_TIMES,
   ): void {
+    const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
     const demo = engine === "demo";
     this.root.hidden = false;
@@ -148,7 +154,17 @@ export class HexInspectorCard {
     const horizonTitle = document.createElement("h3");
     horizonTitle.className = "inspector-section__title";
     const weekdayTrip = effectiveWeekdayTrip(activeMode, trip);
-    horizonTitle.textContent = `Door-to-Door Horizons (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"})`;
+    const weekdaySuffix =
+      weekdayTrip === "evening"
+        ? resolvedTimes.eveningDepartMins !==
+          DEFAULT_COMMUTE_TIMES.eveningDepartMins
+          ? ` \u00b7 from ${formatClockMins(resolvedTimes.eveningDepartMins)}`
+          : ""
+        : resolvedTimes.morningArriveMins !==
+            DEFAULT_COMMUTE_TIMES.morningArriveMins
+          ? ` \u00b7 by ${formatClockMins(resolvedTimes.morningArriveMins)}`
+          : "";
+    horizonTitle.textContent = `Door-to-Door Horizons (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
 
     const grid = document.createElement("div");
     grid.className = "horizon-grid";
@@ -163,7 +179,7 @@ export class HexInspectorCard {
 
       const label = document.createElement("span");
       label.className = "horizon-stat__label";
-      label.textContent = RELIABILITY_LABELS[mode];
+      label.textContent = formatReliabilityLabel(mode, resolvedTimes);
 
       const mins = document.createElement("strong");
       mins.className = "horizon-stat__value";

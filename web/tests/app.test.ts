@@ -996,6 +996,249 @@ describe("application routing and map interactions", () => {
 
     vi.useRealTimers();
   });
+
+  it("switches the inline time selector across morning, evening, and Saturday modes, syncs URL, and refreshes open inspector", async () => {
+    const timeLabel = () => el(".time-row__label").textContent;
+    const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
+    const optionLabels = () =>
+      [...timeSelect().options].map((opt) => opt.textContent);
+    const [toWork, home] = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Weekday Trip"] button',
+      ),
+    ];
+    const satPill = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ][3]!;
+
+    // Default morning state: Arrive by 09:00, 11 options from 07:30 to 10:00.
+    expect(timeLabel()).toBe("Arrive by");
+    expect(timeSelect().value).toBe("540");
+    expect(optionLabels()[0]).toBe("07:30");
+    expect(optionLabels().at(-1)).toBe("10:00");
+    expect(optionLabels()).toHaveLength(11);
+    expect(toWork!.textContent).toBe("To Work by 09:00");
+    expect(home!.textContent).toBe("Home from 17:30");
+    expect(satPill.textContent).toBe("Sat 23:30");
+    expect(el(".trip-note").hidden).toBe(true);
+
+    // Open inspector card on Hatfield first so we verify time changes refresh it.
+    clickMap();
+    const initialExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: initialExplain.requestId,
+      explanation: engine.explainHex(
+        initialExplain.h3Index,
+        initialExplain.mode,
+        initialExplain.trip,
+        initialExplain.pinA,
+        initialExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+
+    // Change morning arrival to 08:30 (510).
+    timeSelect().value = "510";
+    timeSelect().dispatchEvent(new Event("change"));
+    expect(window.location.search).toBe(`?am=0830&hex=${h3Index}`);
+    expect(requests[0]).toMatchObject({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        morningArriveMins: 510,
+        eveningDepartMins: 1050,
+        satLateDepartMins: 1410,
+      },
+    });
+    await route("demo");
+    expect(toWork!.textContent).toBe("To Work by 08:30");
+    expect(el(".trip-note").hidden).toBe(false);
+    expect(el(".trip-note").textContent).toContain("fixed synthetic times");
+
+    // Open inspector refreshes automatically with the new morning time.
+    const refreshedAmExplain = next("EXPLAIN_HEX");
+    expect(refreshedAmExplain.morningArriveMins).toBe(510);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedAmExplain.requestId,
+      explanation: engine.explainHex(
+        refreshedAmExplain.h3Index,
+        refreshedAmExplain.mode,
+        refreshedAmExplain.trip,
+        refreshedAmExplain.pinA,
+        refreshedAmExplain.pinB,
+        {
+          morningArriveMins: refreshedAmExplain.morningArriveMins,
+          eveningDepartMins: refreshedAmExplain.eveningDepartMins,
+          satLateDepartMins: refreshedAmExplain.satLateDepartMins,
+        },
+      ),
+    });
+    expect(el(".inspector-section__title").textContent).toBe(
+      "Door-to-Door Horizons (Weekday Morning \u00b7 by 08:30)",
+    );
+
+    // Switch to evening: Leave at 17:30, 13 options from 16:30 to 19:30.
+    home!.click();
+    await route("wasm");
+    const eveningExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: eveningExplain.requestId,
+      explanation: engine.explainHex(
+        eveningExplain.h3Index,
+        eveningExplain.mode,
+        eveningExplain.trip,
+        eveningExplain.pinA,
+        eveningExplain.pinB,
+      ),
+    });
+    expect(timeLabel()).toBe("Leave at");
+    expect(timeSelect().value).toBe("1050");
+    expect(optionLabels()[0]).toBe("16:30");
+    expect(optionLabels().at(-1)).toBe("19:30");
+    expect(optionLabels()).toHaveLength(13);
+
+    // Change evening departure to 18:00 (1080) on WASM: demo caveat stays hidden.
+    timeSelect().value = "1080";
+    timeSelect().dispatchEvent(new Event("change"));
+    expect(window.location.search).toBe(
+      `?trip=evening&am=0830&pm=1800&hex=${h3Index}`,
+    );
+    expect(requests[0]).toMatchObject({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        trip: "evening",
+        morningArriveMins: 510,
+        eveningDepartMins: 1080,
+        satLateDepartMins: 1410,
+      },
+    });
+    await route("wasm");
+    expect(home!.textContent).toBe("Home from 18:00");
+    expect(el(".trip-note").hidden).toBe(true);
+    const refreshedPmExplain = next("EXPLAIN_HEX");
+    expect(refreshedPmExplain.eveningDepartMins).toBe(1080);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedPmExplain.requestId,
+      explanation: engine.explainHex(
+        refreshedPmExplain.h3Index,
+        refreshedPmExplain.mode,
+        refreshedPmExplain.trip,
+        refreshedPmExplain.pinA,
+        refreshedPmExplain.pinB,
+      ),
+    });
+    expect(el(".inspector-section__title").textContent).toBe(
+      "Door-to-Door Horizons (Weekday Evening \u00b7 from 18:00)",
+    );
+
+    // Switch to Saturday late: Leave at 23:30, 5 options from 22:30 to 00:30.
+    satPill.click();
+    await route("wasm");
+    const satExplain1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: satExplain1.requestId,
+      explanation: engine.explainHex(
+        satExplain1.h3Index,
+        satExplain1.mode,
+        satExplain1.trip,
+        satExplain1.pinA,
+        satExplain1.pinB,
+      ),
+    });
+    expect(timeLabel()).toBe("Leave at");
+    expect(optionLabels()).toEqual(["22:30", "23:00", "23:30", "00:00", "00:30"]);
+    expect(el(".trip-note").textContent).toBe(
+      "Saturday shows the trip home, leaving the office at 23:30.",
+    );
+
+    // Change Saturday late departure to 00:00 (1440).
+    timeSelect().value = "1440";
+    timeSelect().dispatchEvent(new Event("change"));
+    expect(window.location.search).toBe(
+      `?mode=sat_late&trip=evening&am=0830&pm=1800&sat=0000&hex=${h3Index}`,
+    );
+    await route("wasm");
+    expect(satPill.textContent).toBe("Sat 00:00");
+    expect(el(".trip-note").textContent).toBe(
+      "Saturday shows the trip home, leaving the office at 00:00.",
+    );
+    expect(el(".trip-note").textContent).not.toContain("23:30");
+
+    const satExplain2 = next("EXPLAIN_HEX");
+    expect(satExplain2.satLateDepartMins).toBe(1440);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: satExplain2.requestId,
+      explanation: engine.explainHex(
+        satExplain2.h3Index,
+        satExplain2.mode,
+        satExplain2.trip,
+        satExplain2.pinA,
+        satExplain2.pinB,
+        {
+          morningArriveMins: satExplain2.morningArriveMins,
+          eveningDepartMins: satExplain2.eveningDepartMins,
+          satLateDepartMins: satExplain2.satLateDepartMins,
+        },
+      ),
+    });
+    const inspectorText = el("#inspector-card").textContent ?? "";
+    expect(inspectorText).toContain("Sat 00:00");
+    expect(inspectorText).not.toContain("23:30");
+  });
+
+  it("hydrates configured commute times from URL parameters on startup", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      "/?mode=sat_late&am=08:30&pm=1800&sat=00:00",
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+
+    const computeReq = next("COMPUTE_ISOCHRONE");
+    expect(computeReq.payload).toMatchObject({
+      mode: "sat_late",
+      morningArriveMins: 510,
+      eveningDepartMins: 1080,
+      satLateDepartMins: 1440,
+    });
+    const result = engine.computeIsochrone(computeReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+
+    const [toWork, home] = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Weekday Trip"] button',
+      ),
+    ];
+    const satPill = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ][3]!;
+    expect(toWork!.textContent).toBe("To Work by 08:30");
+    expect(home!.textContent).toBe("Home from 18:00");
+    expect(satPill.textContent).toBe("Sat 00:00");
+    expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("1440");
+    expect(el(".trip-note").textContent).toContain("leaving the office at 00:00.");
+    expect(el(".trip-note").textContent).toContain("fixed synthetic times");
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {
