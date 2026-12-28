@@ -434,7 +434,7 @@ body {
   right: 54px;
   z-index: 12;
   width: 376px;
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 80px);
   overflow-y: auto;
   padding: 16px 18px;
   display: flex;
@@ -792,6 +792,19 @@ input:focus-visible {
 
 /* Responsive Collapsible Bottom Sheet on Mobile */
 @media (max-width: 768px) {
+  /* Keep attribution and scale clear of the variable-height bottom sheet. */
+  .map-canvas .maplibregl-ctrl-bottom-right {
+    inset: 8px auto auto 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .map-canvas .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    margin: 0;
+  }
+
   .control-panel {
     top: auto;
     left: 8px;
@@ -833,7 +846,7 @@ input:focus-visible {
   }
 
   .inspector-card {
-    top: 10px;
+    top: 72px;
     left: 8px;
     right: 8px;
     width: auto;
