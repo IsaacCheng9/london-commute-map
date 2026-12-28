@@ -2034,6 +2034,12 @@ export class LondonDemoEngine {
     const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA, mode);
     const aMode = this.pickMode(evalA, mode);
 
+    const homeCoords: readonly [number, number] = [hex.lng, hex.lat];
+    const officeCoords: readonly [number, number] = [
+      resolvedA.lng,
+      resolvedA.lat,
+    ];
+
     if (!pinB) {
       const driver = this.buildDegradationDriver(
         evalA.legs,
@@ -2055,6 +2061,8 @@ export class LondonDemoEngine {
         satLateMins: evalA.satLateMins,
         medianRentGbp: hex.medianRentGbp,
         medianPriceKGbp: hex.medianPriceKGbp,
+        homeCoords,
+        officeCoords,
         legs: evalA.legs,
         degradationDriver: driver,
         reliabilityNotice: DEMO_NOTICE,
@@ -2100,6 +2108,9 @@ export class LondonDemoEngine {
       satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
       medianRentGbp: hex.medianRentGbp,
       medianPriceKGbp: hex.medianPriceKGbp,
+      homeCoords,
+      officeCoords,
+      pinBOfficeCoords: [resolvedB.lng, resolvedB.lat],
       legs: evalA.legs,
       pinAStationName: evalA.bestStationName,
       pinAWalkMins: evalA.walkMins,
@@ -2313,11 +2324,21 @@ export class LondonDemoEngine {
           continue;
         }
 
+        const fromCoords: readonly [number, number] = [
+          fromStation.lng,
+          fromStation.lat,
+        ];
+        const toCoords: readonly [number, number] = [
+          toStation.lng,
+          toStation.lat,
+        ];
+
         const prevLeg = legs[legs.length - 1];
         if (prevLeg && prevLeg.routeName === line.name) {
           legs[legs.length - 1] = {
             ...prevLeg,
             toStop: toStation.name,
+            toCoords,
             durationMins: prevLeg.durationMins + seg.mins,
           };
         } else {
@@ -2326,6 +2347,8 @@ export class LondonDemoEngine {
               routeName: "Transfer",
               fromStop: fromStation.name,
               toStop: fromStation.name,
+              fromCoords,
+              toCoords: fromCoords,
               durationMins: transferMins,
               cancelRatePct: 0,
               p90DelayMins: 0,
@@ -2337,6 +2360,8 @@ export class LondonDemoEngine {
             mode: line.mode,
             fromStop: fromStation.name,
             toStop: toStation.name,
+            fromCoords,
+            toCoords,
             durationMins: seg.mins,
             cancelRatePct: line.cancelRatePct,
             p90DelayMins: line.p90DelayMins,

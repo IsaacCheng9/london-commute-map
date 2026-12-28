@@ -602,4 +602,131 @@ describe("routerWorker message handler", () => {
       message: "Unknown H3 cell: nonexistent-hex",
     });
   });
+
+  it("derives station and platform stop coordinates from h3_walks.bin in WasmEngine", async () => {
+    const bundle = makeMockBundle();
+    // Station 0 ("Canary Wharf"): edges to hex 0 (walk 9) and hex 1 (walk 2) -> picks hex 1.
+    // Station 1 ("King's Cross St. Pancras"): edge to hex 0 (walk 3) -> picks hex 0.
+    // Stop 2 ("King's Cross St. Pancras (Victoria)"): platform stop -> falls back to stop 1.
+    // Stop 3 ("Custom Platform"): falls back via 0-min transfer from stop 0.
+    const customBundle: RemoteSnapshotBundle = {
+      ...bundle,
+      timetable: { ...bundle.timetable, numStops: 4 },
+      walks: {
+        header: {
+          ...bundle.walks.header,
+          numStations: 2,
+          numEdges: 3,
+        },
+        hexH3Indices: [first, second],
+        stationEdgeOffsets: new Uint32Array([0, 2, 3]),
+        edgeHexIds: new Uint16Array([0, 1, 0]),
+        edgeWalkMins: new Uint8Array([9, 2, 3]),
+      },
+    };
+
+    const stopNames = [
+      "Canary Wharf",
+      "King's Cross St. Pancras",
+      "King's Cross St. Pancras (Victoria)",
+      "Custom Platform",
+    ];
+    const times = {
+      num_hexes: 2,
+      scheduled_mins: [20, 15],
+      p50_mins: [22, 18],
+      p90_mins: [28, 25],
+    };
+    const router = {
+      num_stops: () => 4,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      query_isochrone: vi.fn(() => times),
+      query_dual_isochrone: vi.fn(() => times),
+      explain_hex: vi.fn((id: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt("0x" + second),
+        best_station_name: "Canary Wharf",
+        walk_mins: 2,
+        scheduled_mins: 15,
+        p50_mins: 18,
+        p90_mins: 25,
+        dominant_risk: { summary: "Risk" },
+        legs: [
+          {
+            kind: "Transfer" as const,
+            from_stop_id: 0,
+            from_stop_name: "Canary Wharf",
+            to_stop_id: 3,
+            to_stop_name: "Custom Platform",
+            duration_mins: 0,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+          {
+            kind: "Transit" as const,
+            route_name: "Victoria Line",
+            mode: "Tube" as const,
+            from_stop_id: 3,
+            from_stop_name: "Custom Platform",
+            to_stop_id: 2,
+            to_stop_name: "King's Cross St. Pancras (Victoria)",
+            duration_mins: 13,
+            p_cancel_bps: 30,
+            p90_delay_s: 120,
+          },
+        ],
+      })),
+    };
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => customBundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 2,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+    });
+
+    const [firstLat, firstLng] = cellToLatLng(first);
+    const [secondLat, secondLng] = cellToLatLng(second);
+    expect(messages[1]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        homeCoords: [secondLng, secondLat],
+        officeCoords: [kingsCrossPin.lng, kingsCrossPin.lat],
+        pinBOfficeCoords: [canaryWharfPin.lng, canaryWharfPin.lat],
+        legs: [
+          {
+            routeName: "Transfer",
+            fromCoords: [secondLng, secondLat],
+            toCoords: [secondLng, secondLat],
+          },
+          {
+            routeName: "Victoria Line",
+            mode: "tube",
+            fromCoords: [secondLng, secondLat],
+            toCoords: [firstLng, firstLat],
+          },
+        ],
+      },
+    });
+  });
 });
