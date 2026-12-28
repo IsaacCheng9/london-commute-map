@@ -1,4 +1,4 @@
-import { latLngToCell } from "h3-js";
+import { cellToLatLng, latLngToCell } from "h3-js";
 import type { RemoteSnapshotBundle, RentSnapshot } from "./snapshotClient";
 import {
   OFFICE_HUBS,
@@ -41,7 +41,9 @@ interface JourneyLeg {
   kind: "Transit" | "Transfer";
   route_name?: string;
   mode?: keyof typeof modes;
+  from_stop_id?: number;
   from_stop_name: string;
+  to_stop_id?: number;
   to_stop_name: string;
   duration_mins: number;
   p_cancel_bps: number;
@@ -102,17 +104,28 @@ function minutes(value: number, walk: number): number | null {
   return value === 65535 ? null : value + walk;
 }
 
-function routeLeg(leg: JourneyLeg): RouteLeg {
+function routeLeg(
+  leg: JourneyLeg,
+  fromCoords?: readonly [number, number],
+  toCoords?: readonly [number, number],
+): RouteLeg {
   return {
     routeName:
       leg.route_name ?? (leg.kind === "Transfer" ? "Transfer" : "Transit"),
     mode: leg.mode && modes[leg.mode],
     fromStop: leg.from_stop_name,
     toStop: leg.to_stop_name,
+    ...(fromCoords ? { fromCoords } : {}),
+    ...(toCoords ? { toCoords } : {}),
     durationMins: leg.duration_mins,
     cancelRatePct: leg.p_cancel_bps / 100,
     p90DelayMins: leg.p90_delay_s / 60,
   };
+}
+
+function stripPlatformSuffix(name: string): string | null {
+  const match = /^(.+?)\s+\([^()]+\)$/.exec(name);
+  return match?.[1]?.trim() ?? null;
 }
 
 type Horizons = Pick<
@@ -125,6 +138,11 @@ type TripLookup = (id: number) => Omit<Horizons, "satLateMins">;
 export class WasmEngine {
   private readonly router: Router;
   private readonly stops = new Map<string, number>();
+  private readonly stopCoords = new Map<number, readonly [number, number]>();
+  private readonly stopCoordsByName = new Map<
+    string,
+    readonly [number, number]
+  >();
   private readonly hexIds = new Map<string, number>();
   private readonly rentIds = new Map<string, number>();
   private readonly nearest = new Map<number, { stop: number; walk: number }>();
@@ -157,7 +175,11 @@ export class WasmEngine {
       if (name) this.stops.set(name, stop);
     }
     // Invert the station CSR once so a dropped pin needs one H3 lookup.
+    // Derive each entrance station's approximate coordinate from its closest
+    // mapped hex so route overlays work without changing snapshot formats.
     for (let stop = 0; stop < walks.header.numStations; stop++) {
+      let bestHexId: number | undefined;
+      let bestWalk = Infinity;
       for (
         let i = walks.stationEdgeOffsets[stop]!;
         i < walks.stationEdgeOffsets[stop + 1]!;
@@ -167,8 +189,89 @@ export class WasmEngine {
         const walk = walks.edgeWalkMins[i]!;
         if (walk < (this.nearest.get(id)?.walk ?? Infinity))
           this.nearest.set(id, { stop, walk });
+        if (walk < bestWalk) {
+          bestWalk = walk;
+          bestHexId = id;
+        }
+      }
+      if (bestHexId !== undefined) {
+        const h3 = walks.hexH3Indices[bestHexId];
+        if (h3) {
+          const [lat, lng] = cellToLatLng(h3);
+          const coords: readonly [number, number] = [lng, lat];
+          this.stopCoords.set(stop, coords);
+          const name = this.router.stop_name(stop);
+          if (name) this.stopCoordsByName.set(name, coords);
+        }
       }
     }
+    // Map platform stops (e.g. "Bank (Northern)") back to their entrance coords.
+    for (let stop = walks.header.numStations; stop < count; stop++) {
+      const name = this.router.stop_name(stop);
+      if (!name) continue;
+      const coords = this.lookupBaseStopCoords(name);
+      if (coords) {
+        this.stopCoords.set(stop, coords);
+        this.stopCoordsByName.set(name, coords);
+      }
+    }
+  }
+
+  private lookupBaseStopCoords(
+    name: string,
+  ): readonly [number, number] | undefined {
+    const baseName = stripPlatformSuffix(name);
+    if (!baseName) return undefined;
+    const baseStop = this.stops.get(baseName);
+    if (baseStop !== undefined) {
+      const coords = this.stopCoords.get(baseStop);
+      if (coords) return coords;
+    }
+    return this.stopCoordsByName.get(baseName);
+  }
+
+  private resolveStopCoords(
+    stopId: number | undefined,
+    stopName: string,
+  ): readonly [number, number] | undefined {
+    if (stopId !== undefined) {
+      const byId = this.stopCoords.get(stopId);
+      if (byId) return byId;
+    }
+    return (
+      this.stopCoordsByName.get(stopName) ?? this.lookupBaseStopCoords(stopName)
+    );
+  }
+
+  private mapLegs(legs: readonly JourneyLeg[]): RouteLeg[] {
+    // Allow zero-minute entrance-to-platform transfers to share coordinates
+    // when a platform stop does not follow the "Station (Line)" naming pattern.
+    const inferredById = new Map<number, readonly [number, number]>();
+    const inferredByName = new Map<string, readonly [number, number]>();
+    for (const leg of legs) {
+      if (leg.kind !== "Transfer" || leg.duration_mins !== 0) continue;
+      const from = this.resolveStopCoords(leg.from_stop_id, leg.from_stop_name);
+      const to = this.resolveStopCoords(leg.to_stop_id, leg.to_stop_name);
+      if (from && !to) {
+        if (leg.to_stop_id !== undefined) inferredById.set(leg.to_stop_id, from);
+        inferredByName.set(leg.to_stop_name, from);
+      } else if (to && !from) {
+        if (leg.from_stop_id !== undefined)
+          inferredById.set(leg.from_stop_id, to);
+        inferredByName.set(leg.from_stop_name, to);
+      }
+    }
+    const resolve = (stopId: number | undefined, stopName: string) =>
+      this.resolveStopCoords(stopId, stopName) ??
+      (stopId !== undefined ? inferredById.get(stopId) : undefined) ??
+      inferredByName.get(stopName);
+    return legs.map((leg) =>
+      routeLeg(
+        leg,
+        resolve(leg.from_stop_id, leg.from_stop_name),
+        resolve(leg.to_stop_id, leg.to_stop_name),
+      ),
+    );
   }
 
   private resolve(pin: PinInput): Target {
@@ -324,18 +427,22 @@ export class WasmEngine {
     const primary = useB ? right.exp : left.exp;
     const driver =
       primary.dominant_risk?.summary ?? "No dominant risk reported.";
+    const [homeLat, homeLng] = cellToLatLng(h3Index);
     return {
       h3Index,
       ...this.horizons(a, b, effectiveWeekdayTrip(mode, trip))(id),
       ...this.housing(h3Index),
+      homeCoords: [homeLng, homeLat],
+      officeCoords: [a.lng, a.lat],
+      ...(b ? { pinBOfficeCoords: [b.lng, b.lat] as const } : {}),
       bestStationName: primary.best_station_name,
       walkMins: primary.walk_mins,
       pinAStationName: left.exp.best_station_name,
       pinAWalkMins: left.exp.walk_mins,
-      legs: left.exp.legs.map(routeLeg),
+      legs: this.mapLegs(left.exp.legs),
       pinBStationName: right?.exp.best_station_name,
       pinBWalkMins: right?.exp.walk_mins,
-      pinBLegs: right?.exp.legs.map(routeLeg),
+      pinBLegs: right ? this.mapLegs(right.exp.legs) : undefined,
       degradationDriver: b
         ? `Couple overlap is governed by ${useB ? b.label : a.label}. ${driver}`
         : driver,

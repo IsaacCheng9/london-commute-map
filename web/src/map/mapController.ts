@@ -1,9 +1,15 @@
 import maplibregl, {
+  type ExpressionSpecification,
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
 import { formatHousing } from "../ui/housing";
-import type { PinInput } from "../worker/types";
+import type {
+  HexExplanation,
+  PinInput,
+  RouteLeg,
+  TransitMode,
+} from "../worker/types";
 import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
@@ -24,9 +30,415 @@ const HEX_SOURCE_ID = "commute-hexes";
 const HEX_FILL_LAYER_ID = "commute-hexes-fill";
 const HEX_HOVER_LAYER_ID = "commute-hexes-hover";
 const HEX_SELECTED_LAYER_ID = "commute-hexes-selected";
+const ROUTE_LINES_SOURCE_ID = "route-overlay-lines";
+const ROUTE_STOPS_SOURCE_ID = "route-overlay-stops";
+const ROUTE_WALKS_CASING_LAYER_ID = "route-overlay-walks-casing";
+const ROUTE_WALKS_LAYER_ID = "route-overlay-walks";
+const ROUTE_LINES_CASING_LAYER_ID = "route-overlay-lines-casing";
+const ROUTE_LINES_LAYER_ID = "route-overlay-lines";
+const ROUTE_LINES_PIN_B_LAYER_ID = "route-overlay-lines-pin-b";
+const ROUTE_STOPS_LAYER_ID = "route-overlay-stops";
 
 const LONDON_CENTER: [number, number] = [-0.118, 51.515];
 const LONDON_ZOOM = 10.1;
+
+export type RoutePinSlot = "A" | "B";
+export type RouteLineKind = "transit" | "walk" | "transfer";
+export type RouteStopRole = "terminal" | "interchange";
+
+export interface RouteLineFeatureProperties {
+  readonly kind: RouteLineKind;
+  readonly mode: TransitMode | "walk" | "transfer";
+  readonly pin: RoutePinSlot;
+  readonly routeName: string;
+}
+
+export interface RouteLineFeature {
+  readonly type: "Feature";
+  readonly properties: RouteLineFeatureProperties;
+  readonly geometry: {
+    readonly type: "LineString";
+    readonly coordinates: readonly [
+      readonly [number, number],
+      readonly [number, number],
+    ];
+  };
+}
+
+export interface RouteLineFeatureCollection {
+  readonly type: "FeatureCollection";
+  readonly features: readonly RouteLineFeature[];
+}
+
+export interface RouteStopFeatureProperties {
+  readonly name: string;
+  readonly pin: RoutePinSlot;
+  readonly role: RouteStopRole;
+}
+
+export interface RouteStopFeature {
+  readonly type: "Feature";
+  readonly properties: RouteStopFeatureProperties;
+  readonly geometry: {
+    readonly type: "Point";
+    readonly coordinates: readonly [number, number];
+  };
+}
+
+export interface RouteStopFeatureCollection {
+  readonly type: "FeatureCollection";
+  readonly features: readonly RouteStopFeature[];
+}
+
+export interface RouteOverlayGeoJson {
+  readonly lines: RouteLineFeatureCollection;
+  readonly stops: RouteStopFeatureCollection;
+}
+
+const TRANSIT_MODE_COLOR_EXPRESSION: ExpressionSpecification = [
+  "match",
+  ["get", "mode"],
+  "tube",
+  "#113880",
+  "national_rail",
+  "#b91c1c",
+  "elizabeth",
+  "#6950a1",
+  "overground",
+  "#d97706",
+  "dlr",
+  "#008a8e",
+  "#1a222b",
+];
+
+function isValidCoord(
+  coord: readonly [number, number] | undefined,
+): coord is readonly [number, number] {
+  return (
+    Array.isArray(coord) &&
+    coord.length === 2 &&
+    Number.isFinite(coord[0]) &&
+    Number.isFinite(coord[1]) &&
+    coord[0] >= -180 &&
+    coord[0] <= 180 &&
+    coord[1] >= -90 &&
+    coord[1] <= 90
+  );
+}
+
+function coordsEqual(
+  a: readonly [number, number],
+  b: readonly [number, number],
+): boolean {
+  return Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
+}
+
+function coordKey(coord: readonly [number, number]): string {
+  return `${coord[0].toFixed(5)},${coord[1].toFixed(5)}`;
+}
+
+function scaledDistSq(
+  a: readonly [number, number],
+  b: readonly [number, number],
+): number {
+  const meanLatRad = (((a[1] + b[1]) * 0.5) * Math.PI) / 180;
+  const dx = (a[0] - b[0]) * Math.cos(meanLatRad);
+  const dy = a[1] - b[1];
+  return dx * dx + dy * dy;
+}
+
+function baseStationName(name: string): string {
+  return name.replace(/\s+\([^()]+\)$/, "").trim();
+}
+
+function inferHomeboundDirection(
+  firstCoords: readonly [number, number],
+  lastCoords: readonly [number, number],
+  firstStop: string,
+  lastStop: string,
+  homeCoords: readonly [number, number] | undefined,
+  officeCoords: readonly [number, number] | undefined,
+  homeStationName: string | undefined,
+): boolean {
+  if (homeStationName) {
+    const baseHome = baseStationName(homeStationName);
+    const firstMatches = baseStationName(firstStop) === baseHome;
+    const lastMatches = baseStationName(lastStop) === baseHome;
+    if (lastMatches && !firstMatches) return true;
+    if (firstMatches && !lastMatches) return false;
+  }
+
+  if (!coordsEqual(firstCoords, lastCoords)) {
+    if (homeCoords && officeCoords) {
+      const forward =
+        scaledDistSq(homeCoords, firstCoords) +
+        scaledDistSq(lastCoords, officeCoords);
+      const reverse =
+        scaledDistSq(officeCoords, firstCoords) +
+        scaledDistSq(lastCoords, homeCoords);
+      if (Math.abs(reverse - forward) > 1e-12) {
+        return reverse < forward;
+      }
+    } else if (homeCoords) {
+      const toFirst = scaledDistSq(homeCoords, firstCoords);
+      const toLast = scaledDistSq(homeCoords, lastCoords);
+      if (Math.abs(toLast - toFirst) > 1e-12) {
+        return toLast < toFirst;
+      }
+    } else if (officeCoords) {
+      const toFirst = scaledDistSq(officeCoords, firstCoords);
+      const toLast = scaledDistSq(officeCoords, lastCoords);
+      if (Math.abs(toFirst - toLast) > 1e-12) {
+        return toFirst < toLast;
+      }
+    }
+  }
+
+  return false;
+}
+
+interface StopAccum {
+  name: string;
+  pin: RoutePinSlot;
+  role: RouteStopRole;
+  coords: readonly [number, number];
+}
+
+function appendRouteFeatures(
+  lines: RouteLineFeature[],
+  stopsByKey: Map<string, StopAccum>,
+  pin: RoutePinSlot,
+  legs: readonly RouteLeg[],
+  homeCoords: readonly [number, number] | undefined,
+  officeCoords: readonly [number, number] | undefined,
+  homeStationName: string | undefined,
+  walkMins: number | undefined,
+): void {
+  const validHome = isValidCoord(homeCoords) ? homeCoords : undefined;
+  const validOffice = isValidCoord(officeCoords) ? officeCoords : undefined;
+
+  const validLegs = legs.filter(
+    (leg): leg is RouteLeg & {
+      readonly fromCoords: readonly [number, number];
+      readonly toCoords: readonly [number, number];
+    } => isValidCoord(leg.fromCoords) && isValidCoord(leg.toCoords),
+  );
+
+  if (validLegs.length === 0) {
+    // Direct walking route when home and office share a station with no rail
+    // legs, while unreachable cells (no walkMins or station) emit nothing.
+    if (
+      legs.length === 0 &&
+      (walkMins !== undefined || homeStationName !== undefined) &&
+      validHome &&
+      validOffice &&
+      !coordsEqual(validHome, validOffice)
+    ) {
+      lines.push({
+        type: "Feature",
+        properties: {
+          kind: "walk",
+          mode: "walk",
+          pin,
+          routeName: "Walk",
+        },
+        geometry: {
+          type: "LineString",
+          coordinates: [validHome, validOffice],
+        },
+      });
+    }
+    return;
+  }
+
+  const firstLeg = validLegs[0]!;
+  const lastLeg = validLegs[validLegs.length - 1]!;
+  const homebound = inferHomeboundDirection(
+    firstLeg.fromCoords,
+    lastLeg.toCoords,
+    firstLeg.fromStop,
+    lastLeg.toStop,
+    validHome,
+    validOffice,
+    homeStationName,
+  );
+
+  const startAnchor = homebound ? validOffice : validHome;
+  const endAnchor = homebound ? validHome : validOffice;
+
+  if (startAnchor && !coordsEqual(startAnchor, firstLeg.fromCoords)) {
+    lines.push({
+      type: "Feature",
+      properties: {
+        kind: "walk",
+        mode: "walk",
+        pin,
+        routeName: "Walk",
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: [startAnchor, firstLeg.fromCoords],
+      },
+    });
+  }
+
+  const routeStops = new Map<
+    string,
+    { name: string; coords: readonly [number, number]; role: RouteStopRole }
+  >();
+  const registerStop = (
+    name: string,
+    coords: readonly [number, number],
+    role: RouteStopRole,
+  ) => {
+    const key = coordKey(coords);
+    const existing = routeStops.get(key);
+    if (!existing) {
+      routeStops.set(key, { name, coords, role });
+      return;
+    }
+    // Prefer the shorter entrance station name when a platform stop shares its
+    // coordinates, and keep terminal > interchange priority.
+    const nextName =
+      name.length < existing.name.length ? name : existing.name;
+    const nextRole: RouteStopRole =
+      existing.role === "terminal" || role === "terminal"
+        ? "terminal"
+        : "interchange";
+    routeStops.set(key, { name: nextName, coords: existing.coords, role: nextRole });
+  };
+
+  for (let i = 0; i < validLegs.length; i += 1) {
+    const leg = validLegs[i]!;
+    const isTransit = leg.mode !== undefined;
+    const isFirst = i === 0;
+    const isLast = i === validLegs.length - 1;
+
+    registerStop(
+      leg.fromStop,
+      leg.fromCoords,
+      isFirst ? "terminal" : "interchange",
+    );
+    registerStop(
+      leg.toStop,
+      leg.toCoords,
+      isLast ? "terminal" : "interchange",
+    );
+
+    if (coordsEqual(leg.fromCoords, leg.toCoords)) {
+      continue;
+    }
+
+    lines.push({
+      type: "Feature",
+      properties: {
+        kind: isTransit ? "transit" : "transfer",
+        mode: leg.mode ?? "transfer",
+        pin,
+        routeName: leg.routeName,
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: [leg.fromCoords, leg.toCoords],
+      },
+    });
+  }
+
+  if (endAnchor && !coordsEqual(lastLeg.toCoords, endAnchor)) {
+    lines.push({
+      type: "Feature",
+      properties: {
+        kind: "walk",
+        mode: "walk",
+        pin,
+        routeName: "Walk",
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: [lastLeg.toCoords, endAnchor],
+      },
+    });
+  }
+
+  for (const [key, stop] of routeStops.entries()) {
+    const existing = stopsByKey.get(key);
+    if (!existing) {
+      stopsByKey.set(key, {
+        name: stop.name,
+        pin,
+        role: stop.role,
+        coords: stop.coords,
+      });
+    } else if (existing.role !== "terminal" && stop.role === "terminal") {
+      stopsByKey.set(key, {
+        ...existing,
+        role: "terminal",
+      });
+    }
+  }
+}
+
+/**
+ * Build GeoJSON line and station stop overlays for an inspected hex journey.
+ */
+export function buildRouteOverlayGeoJson(
+  explanation: HexExplanation | null,
+): RouteOverlayGeoJson {
+  if (!explanation) {
+    return {
+      lines: { type: "FeatureCollection", features: [] },
+      stops: { type: "FeatureCollection", features: [] },
+    };
+  }
+
+  const lines: RouteLineFeature[] = [];
+  const stopsByKey = new Map<string, StopAccum>();
+
+  appendRouteFeatures(
+    lines,
+    stopsByKey,
+    "A",
+    explanation.legs,
+    explanation.homeCoords,
+    explanation.officeCoords,
+    explanation.pinAStationName ?? explanation.bestStationName,
+    explanation.pinAWalkMins ?? explanation.walkMins,
+  );
+
+  if (explanation.pinBLegs) {
+    appendRouteFeatures(
+      lines,
+      stopsByKey,
+      "B",
+      explanation.pinBLegs,
+      explanation.homeCoords,
+      explanation.pinBOfficeCoords,
+      explanation.pinBStationName,
+      explanation.pinBWalkMins,
+    );
+  }
+
+  const stops: RouteStopFeature[] = [];
+  for (const stop of stopsByKey.values()) {
+    stops.push({
+      type: "Feature",
+      properties: {
+        name: stop.name,
+        pin: stop.pin,
+        role: stop.role,
+      },
+      geometry: {
+        type: "Point",
+        coordinates: stop.coords,
+      },
+    });
+  }
+
+  return {
+    lines: { type: "FeatureCollection", features: lines },
+    stops: { type: "FeatureCollection", features: stops },
+  };
+}
 
 function createPinMarkerElement(
   slot: "A" | "B",
@@ -61,6 +473,7 @@ export class CommuteMapController {
   private interactionMode: MapInteractionMode = "inspect";
   private overlayMode: MapOverlayMode = "commute";
   private pendingGeoJson: HexFeatureCollection | null = null;
+  private pendingRouteOverlay: HexExplanation | null = null;
   private selectedHexId: string | null = null;
   private hoveredHexId: string | null = null;
   private pinAMarker: maplibregl.Marker | null = null;
@@ -115,6 +528,10 @@ export class CommuteMapController {
       if (this.pendingGeoJson) {
         this.setHexData(this.pendingGeoJson);
         this.pendingGeoJson = null;
+      }
+      if (this.pendingRouteOverlay) {
+        this.setRouteOverlay(this.pendingRouteOverlay);
+        this.pendingRouteOverlay = null;
       }
       this.applySelectedFilter();
     });
@@ -194,6 +611,30 @@ export class CommuteMapController {
   public setSelectedHex(h3Index: string | null): void {
     this.selectedHexId = h3Index;
     this.applySelectedFilter();
+  }
+
+  public setRouteOverlay(explanation: HexExplanation | null): void {
+    if (!this.mapReady) {
+      this.pendingRouteOverlay = explanation;
+      return;
+    }
+    const overlay = buildRouteOverlayGeoJson(explanation);
+    const linesSource = this.map.getSource(ROUTE_LINES_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    if (linesSource) {
+      linesSource.setData(
+        overlay.lines as unknown as Parameters<GeoJSONSource["setData"]>[0],
+      );
+    }
+    const stopsSource = this.map.getSource(ROUTE_STOPS_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    if (stopsSource) {
+      stopsSource.setData(
+        overlay.stops as unknown as Parameters<GeoJSONSource["setData"]>[0],
+      );
+    }
   }
 
   public setPins(pinA: PinInput, pinB: PinInput | null): void {
@@ -295,6 +736,134 @@ export class CommuteMapController {
       paint: {
         "line-color": "#111827",
         "line-width": 2.8,
+      },
+    });
+
+    this.map.addSource(ROUTE_LINES_SOURCE_ID, {
+      type: "geojson",
+      data: {
+        type: "FeatureCollection",
+        features: [],
+      },
+    });
+
+    this.map.addSource(ROUTE_STOPS_SOURCE_ID, {
+      type: "geojson",
+      data: {
+        type: "FeatureCollection",
+        features: [],
+      },
+    });
+
+    this.map.addLayer({
+      id: ROUTE_WALKS_CASING_LAYER_ID,
+      type: "line",
+      source: ROUTE_LINES_SOURCE_ID,
+      filter: ["!=", ["get", "kind"], "transit"],
+      layout: {
+        "line-cap": "round",
+        "line-join": "round",
+      },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": 4.4,
+        "line-opacity": 0.8,
+      },
+    });
+
+    this.map.addLayer({
+      id: ROUTE_WALKS_LAYER_ID,
+      type: "line",
+      source: ROUTE_LINES_SOURCE_ID,
+      filter: ["!=", ["get", "kind"], "transit"],
+      layout: {
+        "line-cap": "round",
+        "line-join": "round",
+      },
+      paint: {
+        "line-color": "#475569",
+        "line-width": 2.6,
+        "line-dasharray": [2, 2],
+        "line-opacity": 0.92,
+      },
+    });
+
+    this.map.addLayer({
+      id: ROUTE_LINES_CASING_LAYER_ID,
+      type: "line",
+      source: ROUTE_LINES_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "transit"],
+      layout: {
+        "line-cap": "round",
+        "line-join": "round",
+      },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": 6.4,
+        "line-opacity": 0.9,
+      },
+    });
+
+    this.map.addLayer({
+      id: ROUTE_LINES_LAYER_ID,
+      type: "line",
+      source: ROUTE_LINES_SOURCE_ID,
+      filter: [
+        "all",
+        ["==", ["get", "kind"], "transit"],
+        ["==", ["get", "pin"], "A"],
+      ],
+      layout: {
+        "line-cap": "round",
+        "line-join": "round",
+      },
+      paint: {
+        "line-color": TRANSIT_MODE_COLOR_EXPRESSION,
+        "line-width": 3.8,
+        "line-opacity": 0.96,
+      },
+    });
+
+    this.map.addLayer({
+      id: ROUTE_LINES_PIN_B_LAYER_ID,
+      type: "line",
+      source: ROUTE_LINES_SOURCE_ID,
+      filter: [
+        "all",
+        ["==", ["get", "kind"], "transit"],
+        ["==", ["get", "pin"], "B"],
+      ],
+      layout: {
+        "line-cap": "butt",
+        "line-join": "round",
+      },
+      paint: {
+        "line-color": "#8c2f4b",
+        "line-width": 3.2,
+        "line-dasharray": [4, 2],
+        "line-opacity": 0.95,
+      },
+    });
+
+    this.map.addLayer({
+      id: ROUTE_STOPS_LAYER_ID,
+      type: "circle",
+      source: ROUTE_STOPS_SOURCE_ID,
+      paint: {
+        "circle-radius": [
+          "case",
+          ["==", ["get", "role"], "terminal"],
+          5.5,
+          4.5,
+        ],
+        "circle-color": [
+          "case",
+          ["==", ["get", "pin"], "B"],
+          "#8c2f4b",
+          "#1a222b",
+        ],
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2,
       },
     });
 

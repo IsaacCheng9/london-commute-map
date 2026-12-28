@@ -237,6 +237,8 @@ export interface RouteLeg {
   readonly mode?: TransitMode;
   readonly fromStop: string;
   readonly toStop: string;
+  readonly fromCoords?: readonly [number, number];
+  readonly toCoords?: readonly [number, number];
   readonly durationMins: number;
   readonly cancelRatePct: number;
   readonly p90DelayMins: number;
@@ -252,6 +254,9 @@ export interface HexExplanation {
   readonly satLateMins: number | null;
   readonly medianRentGbp: number;
   readonly medianPriceKGbp: number;
+  readonly homeCoords?: readonly [number, number];
+  readonly officeCoords?: readonly [number, number];
+  readonly pinBOfficeCoords?: readonly [number, number];
   readonly legs: readonly RouteLeg[];
   readonly pinAStationName?: string;
   readonly pinAWalkMins?: number;

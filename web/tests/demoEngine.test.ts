@@ -1,3 +1,4 @@
+import { cellToLatLng } from "h3-js";
 import { describe, expect, it } from "vitest";
 import { createInitialAppState } from "../src/state/appState";
 import {
@@ -465,5 +466,37 @@ describe("LondonDemoEngine", () => {
     expect(explanation.degradationDriver).not.toContain(
       "Walking distance directly",
     );
+  });
+
+  it("populates valid [lng, lat] coordinates for home, office, and every route leg", () => {
+    const hatfieldHex = engine.getStationHex("hatfield")!;
+    const [expectedLat, expectedLng] = cellToLatLng(hatfieldHex);
+    const pinA = hubToPinInput(kingsCross);
+    const pinB = hubToPinInput(canaryWharf);
+
+    const morning = engine.explainHex(hatfieldHex, "p90", "morning", pinA, pinB);
+    expect(morning.homeCoords).toEqual([expectedLng, expectedLat]);
+    expect(morning.officeCoords).toEqual([pinA.lng, pinA.lat]);
+    expect(morning.pinBOfficeCoords).toEqual([pinB.lng, pinB.lat]);
+    expect(morning.legs.length).toBeGreaterThan(0);
+    expect(morning.pinBLegs?.length).toBeGreaterThan(0);
+
+    for (const leg of [...morning.legs, ...(morning.pinBLegs ?? [])]) {
+      expect(leg.fromCoords).toBeDefined();
+      expect(leg.toCoords).toBeDefined();
+      expect(leg.fromCoords![0]).toBeGreaterThan(-1);
+      expect(leg.fromCoords![0]).toBeLessThan(1);
+      expect(leg.fromCoords![1]).toBeGreaterThan(51);
+      expect(leg.fromCoords![1]).toBeLessThan(52.5);
+      expect(leg.toCoords![0]).toBeGreaterThan(-1);
+      expect(leg.toCoords![0]).toBeLessThan(1);
+      expect(leg.toCoords![1]).toBeGreaterThan(51);
+      expect(leg.toCoords![1]).toBeLessThan(52.5);
+    }
+
+    const evening = engine.explainHex(hatfieldHex, "p90", "evening", pinA, null);
+    expect(evening.pinBOfficeCoords).toBeUndefined();
+    expect(evening.legs[0]?.fromCoords).toEqual(morning.legs.at(-1)?.toCoords);
+    expect(evening.legs.at(-1)?.toCoords).toEqual(morning.legs[0]?.fromCoords);
   });
 });

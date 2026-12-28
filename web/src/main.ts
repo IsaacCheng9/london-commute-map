@@ -139,6 +139,7 @@ function bootstrap(): void {
   const inspectorCard = new HexInspectorCard(inspectorEl, () => {
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
     inspectorCard.hide();
   });
 
@@ -153,6 +154,7 @@ function bootstrap(): void {
       if (state.selectedHexId !== null) {
         setState({ selectedHexId: null, explanation: null });
         mapController.setSelectedHex(null);
+        mapController.setRouteOverlay(null);
         inspectorCard.hide();
       }
     }
@@ -198,6 +200,7 @@ function bootstrap(): void {
       explanation: null,
     });
     mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
     inspectorCard.hide();
     refreshVisualLayers();
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
@@ -254,6 +257,7 @@ function bootstrap(): void {
     });
     inspectorCard.hide();
     mapController.setSelectedHex(h3Index);
+    mapController.setRouteOverlay(null);
     refreshControlPanel();
 
     try {
@@ -266,6 +270,7 @@ function bootstrap(): void {
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
+      mapController.setRouteOverlay(explanation);
       inspectorCard.render(
         explanation,
         mode,
@@ -287,6 +292,7 @@ function bootstrap(): void {
           error instanceof Error ? error.message : "Route details unavailable.",
       });
       mapController.setSelectedHex(null);
+      mapController.setRouteOverlay(null);
       refreshControlPanel();
     }
   }
