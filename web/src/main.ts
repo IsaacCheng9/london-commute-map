@@ -35,6 +35,9 @@ import {
 const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "mode",
   "trip",
+  "morningArriveMins",
+  "eveningDepartMins",
+  "satLateDepartMins",
   "maxCutoffMins",
   "maxRentGbp",
   "overlayMode",
@@ -101,6 +104,27 @@ function bootstrap(): void {
         return;
       }
       setState({ trip });
+      void recomputeIsochrone();
+    },
+    onMorningArriveChange: (morningArriveMins: number) => {
+      if (morningArriveMins === state.morningArriveMins) {
+        return;
+      }
+      setState({ morningArriveMins });
+      void recomputeIsochrone();
+    },
+    onEveningDepartChange: (eveningDepartMins: number) => {
+      if (eveningDepartMins === state.eveningDepartMins) {
+        return;
+      }
+      setState({ eveningDepartMins });
+      void recomputeIsochrone();
+    },
+    onSatLateDepartChange: (satLateDepartMins: number) => {
+      if (satLateDepartMins === state.satLateDepartMins) {
+        return;
+      }
+      setState({ satLateDepartMins });
       void recomputeIsochrone();
     },
     onCutoffChange: (maxCutoffMins: number) => {
@@ -329,6 +353,9 @@ function bootstrap(): void {
         pinA: state.pinA,
         pinB: state.coupleMode ? state.pinB : null,
         maxCutoffMins: state.maxCutoffMins,
+        morningArriveMins: state.morningArriveMins,
+        eveningDepartMins: state.eveningDepartMins,
+        satLateDepartMins: state.satLateDepartMins,
       });
 
       if (current !== revision) return;
@@ -372,8 +399,18 @@ function bootstrap(): void {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
     const current = revision;
-    const { mode, trip, pinA, pinB, coupleMode, resolvedPinA, resolvedPinB } =
-      state;
+    const {
+      mode,
+      trip,
+      morningArriveMins,
+      eveningDepartMins,
+      satLateDepartMins,
+      pinA,
+      pinB,
+      coupleMode,
+      resolvedPinA,
+      resolvedPinB,
+    } = state;
     if (!resolvedPinA) return;
     setState({
       selectedHexId: h3Index,
@@ -392,6 +429,9 @@ function bootstrap(): void {
         trip,
         pinA,
         pinB: coupleMode ? pinB : null,
+        morningArriveMins,
+        eveningDepartMins,
+        satLateDepartMins,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
@@ -403,6 +443,11 @@ function bootstrap(): void {
         resolvedPinA,
         resolvedPinB,
         state.engineSource,
+        {
+          morningArriveMins,
+          eveningDepartMins,
+          satLateDepartMins,
+        },
       );
     } catch (error) {
       if (

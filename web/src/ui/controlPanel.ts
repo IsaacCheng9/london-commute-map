@@ -12,11 +12,16 @@ import {
 import type { MapInteractionMode } from "../map/mapController";
 import type { AppState } from "../state/appState";
 import {
+  DEFAULT_COMMUTE_TIMES,
+  EVENING_DEPART_OPTIONS,
+  MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
-  RELIABILITY_LABELS,
   RELIABILITY_MODES,
+  SAT_LATE_DEPART_OPTIONS,
   WEEKDAY_TRIPS,
-  WEEKDAY_TRIP_LABELS,
+  formatClockMins,
+  formatReliabilityLabel,
+  formatWeekdayTripLabel,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -41,6 +46,9 @@ function formatWorkplaceCaption(
 export interface ControlPanelHandlers {
   readonly onModeChange: (mode: ReliabilityMode) => void;
   readonly onTripChange: (trip: WeekdayTrip) => void;
+  readonly onMorningArriveChange: (mins: number) => void;
+  readonly onEveningDepartChange: (mins: number) => void;
+  readonly onSatLateDepartChange: (mins: number) => void;
   readonly onCutoffChange: (mins: number) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
@@ -69,6 +77,9 @@ export class ControlPanel {
   private readonly modeSlider: HTMLInputElement;
   private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
   private readonly tripButtons = new Map<WeekdayTrip, HTMLButtonElement>();
+  private readonly timeLabelEl: HTMLLabelElement;
+  private readonly timeSelectEl: HTMLSelectElement;
+  private activeTimeWindow: "morning" | "evening" | "sat_late" | null = null;
   private readonly tripNoteEl: HTMLElement;
   private readonly reachableCountEl: HTMLElement;
   private readonly reachableAreaEl: HTMLElement;
@@ -175,7 +186,7 @@ export class ControlPanel {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "horizon-pill";
-      btn.textContent = RELIABILITY_LABELS[mode];
+      btn.textContent = formatReliabilityLabel(mode);
       btn.addEventListener("click", () => this.handlers.onModeChange(mode));
       this.modeButtons.set(mode, btn);
       modePills.appendChild(btn);
@@ -189,11 +200,35 @@ export class ControlPanel {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "segmented-control__btn";
-      btn.textContent = WEEKDAY_TRIP_LABELS[trip];
+      btn.textContent = formatWeekdayTripLabel(trip);
       btn.addEventListener("click", () => this.handlers.onTripChange(trip));
       this.tripButtons.set(trip, btn);
       tripToggle.appendChild(btn);
     }
+
+    const timeRow = document.createElement("div");
+    timeRow.className = "time-row";
+    this.timeLabelEl = document.createElement("label");
+    this.timeLabelEl.className = "time-row__label";
+    this.timeLabelEl.htmlFor = "commute-time-select";
+    this.timeSelectEl = document.createElement("select");
+    this.timeSelectEl.id = "commute-time-select";
+    this.timeSelectEl.className = "time-row__select";
+    this.timeSelectEl.addEventListener("change", () => {
+      const mins = Number(this.timeSelectEl.value);
+      if (!Number.isFinite(mins)) {
+        return;
+      }
+      if (this.activeTimeWindow === "sat_late") {
+        this.handlers.onSatLateDepartChange(mins);
+      } else if (this.activeTimeWindow === "evening") {
+        this.handlers.onEveningDepartChange(mins);
+      } else {
+        this.handlers.onMorningArriveChange(mins);
+      }
+    });
+    timeRow.append(this.timeLabelEl, this.timeSelectEl);
+
     this.tripNoteEl = document.createElement("p");
     this.tripNoteEl.className = "trip-note";
 
@@ -227,6 +262,7 @@ export class ControlPanel {
       this.modeSlider,
       modePills,
       tripToggle,
+      timeRow,
       this.tripNoteEl,
       statsStrip,
     );
@@ -472,6 +508,7 @@ export class ControlPanel {
     const modeIdx = RELIABILITY_MODES.indexOf(state.mode);
     this.modeSlider.value = String(modeIdx >= 0 ? modeIdx : 0);
     for (const [mode, btn] of this.modeButtons.entries()) {
+      btn.textContent = formatReliabilityLabel(mode, state);
       btn.classList.toggle("is-active", mode === state.mode);
       btn.setAttribute("aria-pressed", String(mode === state.mode));
     }
@@ -479,16 +516,64 @@ export class ControlPanel {
     const saturday = state.mode === "sat_late";
     for (const [trip, btn] of this.tripButtons.entries()) {
       const active = !saturday && trip === state.trip;
+      btn.textContent = formatWeekdayTripLabel(trip, state);
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", String(active));
       btn.disabled = saturday;
     }
-    // Say why the switch does nothing here, so that it doesn't look broken.
-    this.tripNoteEl.textContent = saturday
-      ? "Saturday shows the trip home, leaving the office at 23:30."
-      : state.engineSource === "demo" && state.trip === "evening"
-        ? "The demo assumes trips home take as long as trips to work."
-        : "";
+
+    const timeWindow = saturday ? "sat_late" : state.trip;
+    if (timeWindow !== this.activeTimeWindow) {
+      this.activeTimeWindow = timeWindow;
+      this.timeLabelEl.textContent =
+        timeWindow === "morning" ? "Arrive by" : "Leave at";
+      const options =
+        timeWindow === "sat_late"
+          ? SAT_LATE_DEPART_OPTIONS
+          : timeWindow === "evening"
+            ? EVENING_DEPART_OPTIONS
+            : MORNING_ARRIVE_OPTIONS;
+      this.timeSelectEl.replaceChildren(
+        ...options.map((mins) => {
+          const opt = document.createElement("option");
+          opt.value = String(mins);
+          opt.textContent = formatClockMins(mins);
+          return opt;
+        }),
+      );
+    }
+    const activeTimeMins =
+      timeWindow === "sat_late"
+        ? state.satLateDepartMins
+        : timeWindow === "evening"
+          ? state.eveningDepartMins
+          : state.morningArriveMins;
+    const defaultTimeMins =
+      timeWindow === "sat_late"
+        ? DEFAULT_COMMUTE_TIMES.satLateDepartMins
+        : timeWindow === "evening"
+          ? DEFAULT_COMMUTE_TIMES.eveningDepartMins
+          : DEFAULT_COMMUTE_TIMES.morningArriveMins;
+    this.timeSelectEl.value = String(activeTimeMins);
+
+    const demoNonDefaultTime =
+      state.engineSource === "demo" && activeTimeMins !== defaultTimeMins;
+    const demoTimeCaveat =
+      "Demo network uses fixed synthetic times; live snapshots route by the selected clock time.";
+    // Say why the switch does nothing on Saturday, and clarify demo assumptions.
+    if (saturday) {
+      const satNote = `Saturday shows the trip home, leaving the office at ${formatClockMins(state.satLateDepartMins)}.`;
+      this.tripNoteEl.textContent = demoNonDefaultTime
+        ? `${satNote} ${demoTimeCaveat}`
+        : satNote;
+    } else if (demoNonDefaultTime) {
+      this.tripNoteEl.textContent = demoTimeCaveat;
+    } else if (state.engineSource === "demo" && state.trip === "evening") {
+      this.tripNoteEl.textContent =
+        "The demo assumes trips home take as long as trips to work.";
+    } else {
+      this.tripNoteEl.textContent = "";
+    }
     this.tripNoteEl.hidden = !this.tripNoteEl.textContent;
 
     this.deltaBadgeEl.hidden = failed || state.loading;

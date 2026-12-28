@@ -12,6 +12,8 @@ import {
   RELIABILITY_DATA_NOTICE,
   effectiveWeekdayTrip,
   isHomebound,
+  resolveCommuteTimes,
+  type CommuteTimes,
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
@@ -94,16 +96,34 @@ interface Target extends ResolvedPin {
   stop: number;
 }
 
-function queryArgs(trip: WeekdayTrip | "saturday", walk: number): QueryArgs {
+function timeForWindow(
+  trip: WeekdayTrip | "saturday",
+  times: CommuteTimes,
+): number {
+  switch (trip) {
+    case "morning":
+      return times.morningArriveMins;
+    case "evening":
+      return times.eveningDepartMins;
+    case "saturday":
+      return times.satLateDepartMins;
+  }
+}
+
+function queryArgs(
+  trip: WeekdayTrip | "saturday",
+  walk: number,
+  targetTimeMins: number,
+): QueryArgs {
   // Allow the office walk after arriving at work and before boarding for home.
   // The masks match the WINDOW_* constants in router-core.
   switch (trip) {
     case "morning":
-      return [0, 540 - walk, 1, 50, 42n];
+      return [0, targetTimeMins - walk, 1, 50, 42n];
     case "evening":
-      return [1, 1050 + walk, 4, 50, 42n];
+      return [1, targetTimeMins + walk, 4, 50, 42n];
     case "saturday":
-      return [1, 1410 + walk, 2, 50, 42n];
+      return [1, targetTimeMins + walk, 2, 50, 42n];
   }
 }
 
@@ -155,8 +175,8 @@ export class WasmEngine {
   private readonly nearest = new Map<number, { stop: number; walk: number }>();
   private cached?: {
     key: string;
-    sat: TripLookup;
-    trips: Partial<Record<WeekdayTrip, Lookup>>;
+    sat?: { time: number; lookup: TripLookup };
+    trips: Partial<Record<WeekdayTrip, { time: number; lookup: TripLookup }>>;
   };
 
   private readonly rents: RentSnapshot;
@@ -320,8 +340,9 @@ export class WasmEngine {
   private queryPin(
     target: Target,
     trip: WeekdayTrip | "saturday",
+    targetTimeMins: number,
   ): TripLookup {
-    const args = queryArgs(trip, target.snapWalkMins);
+    const args = queryArgs(trip, target.snapWalkMins, targetTimeMins);
     const result = this.router.query_isochrone(target.stop, ...args);
     const n = this.hexIds.size;
     if (
@@ -351,7 +372,12 @@ export class WasmEngine {
     };
   }
 
-  private horizons(a: Target, b: Target | null, trip: WeekdayTrip): Lookup {
+  private horizons(
+    a: Target,
+    b: Target | null,
+    trip: WeekdayTrip,
+    times: CommuteTimes,
+  ): Lookup {
     const key = [
       a.stop,
       a.snapWalkMins,
@@ -362,14 +388,17 @@ export class WasmEngine {
       b?.lat,
       b?.lng,
     ].join("/");
-    const entry = this.cached?.key === key ? this.cached : undefined;
-    const hit = entry?.trips[trip];
-    if (hit) return hit;
-    const run = (runTrip: WeekdayTrip | "saturday"): TripLookup => {
+    const entry = this.cached?.key === key ? this.cached : { key, trips: {} };
+    this.cached = entry;
+
+    const run = (
+      runTrip: WeekdayTrip | "saturday",
+      targetTimeMins: number,
+    ): TripLookup => {
       if (b) {
         // Query each pin separately so per-pin direct-walk caps apply before taking max.
-        const left = this.queryPin(a, runTrip);
-        const right = this.queryPin(b, runTrip);
+        const left = this.queryPin(a, runTrip, targetTimeMins);
+        const right = this.queryPin(b, runTrip, targetTimeMins);
         const max = (x: number | null, y: number | null) =>
           x === null || y === null ? null : Math.max(x, y);
         return (id) => {
@@ -382,27 +411,40 @@ export class WasmEngine {
           };
         };
       }
-      return this.queryPin(a, runTrip);
+      return this.queryPin(a, runTrip, targetTimeMins);
     };
-    const weekday = run(trip);
-    const sat = entry?.sat ?? run("saturday");
-    const lookup: Lookup = (id) => ({
+
+    const weekdayTime = timeForWindow(trip, times);
+    const cachedWeekday = entry.trips[trip];
+    const weekday =
+      cachedWeekday?.time === weekdayTime
+        ? cachedWeekday.lookup
+        : run(trip, weekdayTime);
+    entry.trips[trip] = { time: weekdayTime, lookup: weekday };
+
+    const satTime = times.satLateDepartMins;
+    const sat =
+      entry.sat?.time === satTime
+        ? entry.sat.lookup
+        : run("saturday", satTime);
+    entry.sat = { time: satTime, lookup: sat };
+
+    return (id) => ({
       ...weekday(id),
       satLateMins: sat(id).scheduledMins,
     });
-    this.cached = entry ?? { key, sat, trips: {} };
-    this.cached.trips[trip] = lookup;
-    return lookup;
   }
 
   public computeIsochrone(request: IsochroneRequest): IsochroneResponse {
     const start = performance.now();
     const pinA = this.resolve(request.pinA);
     const pinB = request.pinB && this.resolve(request.pinB);
+    const times = resolveCommuteTimes(request);
     const lookup = this.horizons(
       pinA,
       pinB,
       effectiveWeekdayTrip(request.mode, request.trip),
+      times,
     );
     const cells = this.indices.map((h3Index, id) => ({
       h3Index,
@@ -426,20 +468,24 @@ export class WasmEngine {
     trip: WeekdayTrip,
     pinA: PinInput,
     pinB: PinInput | null,
+    times?: Partial<CommuteTimes>,
   ): HexExplanation {
     const id = this.hexIds.get(h3Index);
     if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
+    const resolvedTimes = resolveCommuteTimes(times);
     const a = this.resolve(pinA);
     const b = pinB && this.resolve(pinB);
     const [homeLat, homeLng] = this.hexLatLngs[id]!;
     const homebound = isHomebound(mode, trip);
+    const activeWindow = mode === "sat_late" ? "saturday" : trip;
     const explain = (target: Target) => {
       const exp = this.router.explain_hex(
         id,
         target.stop,
         ...queryArgs(
-          mode === "sat_late" ? "saturday" : trip,
+          activeWindow,
           target.snapWalkMins,
+          timeForWindow(activeWindow, resolvedTimes),
         ),
       );
       if (
@@ -479,7 +525,12 @@ export class WasmEngine {
     const primary = useB ? right : left;
     return {
       h3Index,
-      ...this.horizons(a, b, effectiveWeekdayTrip(mode, trip))(id),
+      ...this.horizons(
+        a,
+        b,
+        effectiveWeekdayTrip(mode, trip),
+        resolvedTimes,
+      )(id),
       ...this.housing(h3Index),
       homeCoords: [homeLng, homeLat],
       officeCoords: [a.lng, a.lat],

@@ -1,9 +1,13 @@
 import { getResolution, isValidCell } from "h3-js";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import {
+  EVENING_DEPART_OPTIONS,
+  MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
+  SAT_LATE_DEPART_OPTIONS,
   WEEKDAY_TRIPS,
+  formatClockMins,
   hubToPinInput,
   type OfficeHub,
   type PinInput,
@@ -28,6 +32,7 @@ const AUTO_DROPPED_LABEL_RE = /^(?:Custom Pin [AB]|Pinned location) \([^)]+\)$/;
 const STRICT_INT_RE = /^-?\d+$/;
 const STRICT_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const H3_INDEX_RE = /^[0-9a-f]{15}$/;
+const CLOCK_TIME_RE = /^(\d{2}):?(\d{2})$/;
 
 const OVERLAY_MODES: readonly MapOverlayMode[] = ["commute", "rent"];
 const DEFAULT_STATE = createInitialAppState();
@@ -73,6 +78,34 @@ function parseWeekdayTrip(raw: string | null): WeekdayTrip | null {
   return WEEKDAY_TRIPS.includes(trimmed as WeekdayTrip)
     ? (trimmed as WeekdayTrip)
     : null;
+}
+
+function parseClockOption(
+  raw: string | null,
+  allowed: readonly number[],
+  wrapEarlyMorning = false,
+): number | null {
+  if (raw === null) {
+    return null;
+  }
+  const match = CLOCK_TIME_RE.exec(raw.trim());
+  if (!match) {
+    return null;
+  }
+  const hours = Number.parseInt(match[1]!, 10);
+  const minutes = Number.parseInt(match[2]!, 10);
+  if (hours > 23 || minutes > 59) {
+    return null;
+  }
+  let totalMins = hours * 60 + minutes;
+  if (wrapEarlyMorning && totalMins < 12 * 60) {
+    totalMins += 24 * 60;
+  }
+  return allowed.includes(totalMins) ? totalMins : null;
+}
+
+function formatCompactClock(mins: number): string {
+  return formatClockMins(mins).replace(":", "");
 }
 
 function parseOverlayMode(raw: string | null): MapOverlayMode | null {
@@ -244,6 +277,19 @@ export function parseUrlState(search: string, base: AppState): AppState {
 
   const mode = parseReliabilityMode(params.get("mode"));
   const trip = parseWeekdayTrip(params.get("trip"));
+  const morningArriveMins = parseClockOption(
+    params.get("am"),
+    MORNING_ARRIVE_OPTIONS,
+  );
+  const eveningDepartMins = parseClockOption(
+    params.get("pm"),
+    EVENING_DEPART_OPTIONS,
+  );
+  const satLateDepartMins = parseClockOption(
+    params.get("sat"),
+    SAT_LATE_DEPART_OPTIONS,
+    true,
+  );
   const maxCutoffMins = parseClampedInt(
     params.get("cutoff"),
     MIN_CUTOFF_MINS,
@@ -264,6 +310,9 @@ export function parseUrlState(search: string, base: AppState): AppState {
     ...base,
     mode: mode ?? base.mode,
     trip: trip ?? base.trip,
+    morningArriveMins: morningArriveMins ?? base.morningArriveMins,
+    eveningDepartMins: eveningDepartMins ?? base.eveningDepartMins,
+    satLateDepartMins: satLateDepartMins ?? base.satLateDepartMins,
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     overlayMode: overlayMode ?? base.overlayMode,
@@ -286,6 +335,24 @@ export function serializeUrlState(state: AppState): string {
   }
   if (state.trip !== DEFAULT_STATE.trip) {
     parts.push(`trip=${state.trip}`);
+  }
+  if (
+    state.morningArriveMins !== DEFAULT_STATE.morningArriveMins &&
+    MORNING_ARRIVE_OPTIONS.includes(state.morningArriveMins)
+  ) {
+    parts.push(`am=${formatCompactClock(state.morningArriveMins)}`);
+  }
+  if (
+    state.eveningDepartMins !== DEFAULT_STATE.eveningDepartMins &&
+    EVENING_DEPART_OPTIONS.includes(state.eveningDepartMins)
+  ) {
+    parts.push(`pm=${formatCompactClock(state.eveningDepartMins)}`);
+  }
+  if (
+    state.satLateDepartMins !== DEFAULT_STATE.satLateDepartMins &&
+    SAT_LATE_DEPART_OPTIONS.includes(state.satLateDepartMins)
+  ) {
+    parts.push(`sat=${formatCompactClock(state.satLateDepartMins)}`);
   }
 
   const cutoff = clamp(

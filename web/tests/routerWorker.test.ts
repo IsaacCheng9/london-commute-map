@@ -1141,4 +1141,236 @@ describe("routerWorker message handler", () => {
         .explanation.directWalkMins,
     ).toBeUndefined();
   });
+
+  it("passes configured morning, evening, and Saturday times to WasmEngine and selectively invalidates only changed windows", async () => {
+    const { handler, router } = await setupWasm();
+    const [lat, lng] = cellToLatLng(second);
+    // Custom pin snaps to Canary Wharf (stop 0) with a 4-minute office walk.
+    const customPin = { label: "Custom", lat, lng };
+
+    // 1. Initial morning at 08:30 (510 - 4 = 506) and Saturday at 23:30 (1410 + 4 = 1414).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: customPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        morningArriveMins: 510,
+        eveningDepartMins: 1050,
+        satLateDepartMins: 1410,
+      },
+    });
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [0, 0, 506, 1, 50, 42n],
+      [0, 1, 1414, 2, 50, 42n],
+    ]);
+
+    // 2. Changing morning arrival to 08:00 (480 - 4 = 476) re-runs ONLY morning, not Saturday.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "p90",
+        trip: "morning",
+        pinA: customPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        morningArriveMins: 480,
+        eveningDepartMins: 1050,
+        satLateDepartMins: 1410,
+      },
+    });
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [0, 0, 506, 1, 50, 42n],
+      [0, 1, 1414, 2, 50, 42n],
+      [0, 0, 476, 1, 50, 42n],
+    ]);
+
+    // 3. Switching to evening at 18:00 (1080 + 4 = 1084) runs ONLY evening, reusing Saturday.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 4,
+        mode: "p90",
+        trip: "evening",
+        pinA: customPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        morningArriveMins: 480,
+        eveningDepartMins: 1080,
+        satLateDepartMins: 1410,
+      },
+    });
+    expect(router.query_isochrone.mock.calls).toHaveLength(4);
+    expect(router.query_isochrone.mock.calls[3]).toEqual([
+      0,
+      1,
+      1084,
+      4,
+      50,
+      42n,
+    ]);
+
+    // 4. Switching to Saturday late at 00:00 (1440 + 4 = 1444) reuses morning@08:00
+    //    (effectiveWeekdayTrip is morning even though trip is evening) and runs ONLY Saturday.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 5,
+        mode: "sat_late",
+        trip: "evening",
+        pinA: customPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        morningArriveMins: 480,
+        eveningDepartMins: 1080,
+        satLateDepartMins: 1440,
+      },
+    });
+    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone.mock.calls[4]).toEqual([
+      0,
+      1,
+      1444,
+      2,
+      50,
+      42n,
+    ]);
+
+    // 5. Switching back to evening@18:00 hits both evening and Saturday caches with zero queries.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 6,
+        mode: "p90",
+        trip: "evening",
+        pinA: customPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        morningArriveMins: 480,
+        eveningDepartMins: 1080,
+        satLateDepartMins: 1440,
+      },
+    });
+    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+
+    // 6. EXPLAIN_HEX forwards configured times for morning, evening, and Saturday late.
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 7,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: customPin,
+      pinB: null,
+      morningArriveMins: 480,
+      eveningDepartMins: 1080,
+      satLateDepartMins: 1440,
+    });
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 8,
+      h3Index: second,
+      mode: "p90",
+      trip: "evening",
+      pinA: customPin,
+      pinB: null,
+      morningArriveMins: 480,
+      eveningDepartMins: 1080,
+      satLateDepartMins: 1440,
+    });
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 9,
+      h3Index: second,
+      mode: "sat_late",
+      trip: "evening",
+      pinA: customPin,
+      pinB: null,
+      morningArriveMins: 480,
+      eveningDepartMins: 1080,
+      satLateDepartMins: 1440,
+    });
+
+    expect(router.explain_hex.mock.calls).toEqual([
+      [1, 0, 0, 476, 1, 50, 42n],
+      [1, 0, 1, 1084, 4, 50, 42n],
+      [1, 0, 1, 1444, 2, 50, 42n],
+    ]);
+    // All three explains hit the existing horizon caches.
+    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+  });
+
+  it("keeps DemoEngine travel times deterministic for non-default times and formats Saturday driver copy", async () => {
+    const messages: WorkerResponse[] = [];
+    const demoEngine = new LondonDemoEngine();
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      demoEngine,
+    });
+
+    await handler({ type: "INIT", requestId: 1, config: {} });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "sat_late",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "sat_late",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        morningArriveMins: 510,
+        eveningDepartMins: 1080,
+        satLateDepartMins: 1440,
+      },
+    });
+    const hatfieldHex = demoEngine.getStationHex("hatfield")!;
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 4,
+      h3Index: hatfieldHex,
+      mode: "sat_late",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      morningArriveMins: 510,
+      eveningDepartMins: 1080,
+      satLateDepartMins: 1440,
+    });
+
+    const defaultIso = messages[1];
+    const nonDefaultIso = messages[2];
+    expect(defaultIso?.type).toBe("ISOCHRONE_RESULT");
+    expect(nonDefaultIso?.type).toBe("ISOCHRONE_RESULT");
+    if (
+      defaultIso?.type === "ISOCHRONE_RESULT" &&
+      nonDefaultIso?.type === "ISOCHRONE_RESULT"
+    ) {
+      const defaultCells = defaultIso.payload.cells;
+      const nonDefaultCells = nonDefaultIso.payload.cells;
+      expect(defaultCells.length).toBeGreaterThan(0);
+      expect(nonDefaultCells).toEqual(defaultCells);
+    }
+
+    const expMsg = messages[3];
+    expect(expMsg?.type).toBe("EXPLAIN_RESULT");
+    if (expMsg?.type === "EXPLAIN_RESULT") {
+      expect(expMsg.explanation.degradationDriver).toContain("Saturday 00:00");
+      expect(expMsg.explanation.degradationDriver).not.toContain("23:30");
+    }
+  });
 });

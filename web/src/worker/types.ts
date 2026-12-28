@@ -16,13 +16,6 @@ export const RELIABILITY_MODES: readonly ReliabilityMode[] = [
   "sat_late",
 ] as const;
 
-export const RELIABILITY_LABELS: Readonly<Record<ReliabilityMode, string>> = {
-  scheduled: "Scheduled",
-  p50: "P50",
-  p90: "P90",
-  sat_late: "Sat 23:30",
-};
-
 /** Weekday trip to show. Saturday night always shows the trip home. */
 export type WeekdayTrip = "morning" | "evening";
 
@@ -31,10 +24,102 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
-export const WEEKDAY_TRIP_LABELS: Readonly<Record<WeekdayTrip, string>> = {
-  morning: "To Work by 09:00",
-  evening: "Home from 17:30",
+export interface CommuteTimes {
+  readonly morningArriveMins: number;
+  readonly eveningDepartMins: number;
+  readonly satLateDepartMins: number;
+}
+
+export const DEFAULT_COMMUTE_TIMES: CommuteTimes = {
+  morningArriveMins: 540,
+  eveningDepartMins: 1050,
+  satLateDepartMins: 1410,
 };
+
+function buildTimeOptions(
+  startMins: number,
+  endMins: number,
+  stepMins: number,
+): readonly number[] {
+  const options: number[] = [];
+  for (let mins = startMins; mins <= endMins; mins += stepMins) {
+    options.push(mins);
+  }
+  return options;
+}
+
+/** Morning arrival options: 07:30 to 10:00 in 15-minute steps. */
+export const MORNING_ARRIVE_OPTIONS: readonly number[] = buildTimeOptions(
+  450,
+  600,
+  15,
+);
+
+/** Evening departure options: 16:30 to 19:30 in 15-minute steps. */
+export const EVENING_DEPART_OPTIONS: readonly number[] = buildTimeOptions(
+  990,
+  1170,
+  15,
+);
+
+/** Saturday late departure options: 22:30 to 00:30 in 30-minute steps. */
+export const SAT_LATE_DEPART_OPTIONS: readonly number[] = buildTimeOptions(
+  1350,
+  1470,
+  30,
+);
+
+/** Fill any omitted commute times with their defaults. */
+export function resolveCommuteTimes(
+  times?: Partial<CommuteTimes>,
+): CommuteTimes {
+  return {
+    morningArriveMins:
+      times?.morningArriveMins ?? DEFAULT_COMMUTE_TIMES.morningArriveMins,
+    eveningDepartMins:
+      times?.eveningDepartMins ?? DEFAULT_COMMUTE_TIMES.eveningDepartMins,
+    satLateDepartMins:
+      times?.satLateDepartMins ?? DEFAULT_COMMUTE_TIMES.satLateDepartMins,
+  };
+}
+
+/** Format minutes past midnight as HH:MM, wrapping past-midnight values cleanly. */
+export function formatClockMins(mins: number): string {
+  const wrapped = ((Math.round(mins) % 1440) + 1440) % 1440;
+  const hours = Math.floor(wrapped / 60);
+  const minutes = wrapped % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+/** Format the weekday trip toggle label using the configured clock time. */
+export function formatWeekdayTripLabel(
+  trip: WeekdayTrip,
+  times?: Partial<CommuteTimes>,
+): string {
+  const resolved = resolveCommuteTimes(times);
+  return trip === "morning"
+    ? `To Work by ${formatClockMins(resolved.morningArriveMins)}`
+    : `Home from ${formatClockMins(resolved.eveningDepartMins)}`;
+}
+
+/** Format the reliability horizon label using the configured Saturday clock time. */
+export function formatReliabilityLabel(
+  mode: ReliabilityMode,
+  times?: Partial<CommuteTimes>,
+): string {
+  switch (mode) {
+    case "scheduled":
+      return "Scheduled";
+    case "p50":
+      return "P50";
+    case "p90":
+      return "P90";
+    case "sat_late": {
+      const resolved = resolveCommuteTimes(times);
+      return `Sat ${formatClockMins(resolved.satLateDepartMins)}`;
+    }
+  }
+}
 
 /** Return whether the trip starts at the office and ends at home. */
 export function isHomebound(mode: ReliabilityMode, trip: WeekdayTrip): boolean {
@@ -218,6 +303,9 @@ export interface IsochroneRequest {
   readonly pinA: PinInput;
   readonly pinB: PinInput | null;
   readonly maxCutoffMins: number;
+  readonly morningArriveMins?: number;
+  readonly eveningDepartMins?: number;
+  readonly satLateDepartMins?: number;
 }
 
 export interface IsochroneResponse {
@@ -292,6 +380,9 @@ export type WorkerRequest =
       readonly trip: WeekdayTrip;
       readonly pinA: PinInput;
       readonly pinB: PinInput | null;
+      readonly morningArriveMins?: number;
+      readonly eveningDepartMins?: number;
+      readonly satLateDepartMins?: number;
     };
 
 export type WorkerResponse =

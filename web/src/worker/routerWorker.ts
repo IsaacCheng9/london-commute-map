@@ -122,6 +122,11 @@ export function createRouterWorkerHandler(
             message.trip,
             message.pinA,
             message.pinB,
+            {
+              morningArriveMins: message.morningArriveMins,
+              eveningDepartMins: message.eveningDepartMins,
+              satLateDepartMins: message.satLateDepartMins,
+            },
           );
           deps.postMessage({
             type: "EXPLAIN_RESULT",
