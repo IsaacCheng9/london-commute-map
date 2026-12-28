@@ -33,6 +33,8 @@ function bootstrap(): void {
   }
 
   let state: AppState = createInitialAppState();
+  let routingReady = false;
+  let revision = 0;
   const workerClient = new RouterWorkerClient();
 
   const mapController = new CommuteMapController(
@@ -68,7 +70,6 @@ function bootstrap(): void {
         return;
       }
       setState({ mode });
-      refreshVisualLayers();
       void recomputeIsochrone();
     },
     onCutoffChange: (maxCutoffMins: number) => {
@@ -174,8 +175,23 @@ function bootstrap(): void {
   }
 
   async function recomputeIsochrone(): Promise<void> {
-    setState({ loading: true });
-    refreshControlPanel();
+    if (!routingReady) {
+      refreshControlPanel();
+      return;
+    }
+    const current = ++revision;
+    setState({
+      loading: true,
+      routingError: undefined,
+      cells: [],
+      computeMs: 0,
+      resolvedPinA: null,
+      resolvedPinB: null,
+      explanation: null,
+    });
+    mapController.setSelectedHex(null);
+    inspectorCard.hide();
+    refreshVisualLayers();
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
 
     try {
@@ -186,6 +202,7 @@ function bootstrap(): void {
         maxCutoffMins: state.maxCutoffMins,
       });
 
+      if (current !== revision) return;
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
@@ -202,55 +219,61 @@ function bootstrap(): void {
         void selectHex(state.selectedHexId);
       }
     } catch (error) {
-      if (error instanceof SupersededRequestError) {
+      if (current !== revision || error instanceof SupersededRequestError)
         return;
-      }
-      setState({ loading: false });
+      setState({
+        loading: false,
+        selectedHexId: null,
+        routingError:
+          error instanceof Error ? error.message : "Routing failed.",
+      });
       refreshControlPanel();
     }
   }
 
   async function selectHex(h3Index: string): Promise<void> {
-    setState({ selectedHexId: h3Index });
+    if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
+      return;
+    const current = revision;
+    const { mode, pinA, pinB, coupleMode } = state;
+    setState({
+      selectedHexId: h3Index,
+      explanation: null,
+      routingError: undefined,
+    });
+    inspectorCard.hide();
     mapController.setSelectedHex(h3Index);
-
-    const requestSnapshot = {
-      mode: state.mode,
-      pinA: state.pinA,
-      pinB: state.pinB,
-      coupleMode: state.coupleMode,
-    };
+    refreshControlPanel();
 
     try {
       const explanation = await workerClient.explainHex({
         h3Index,
-        mode: requestSnapshot.mode,
-        pinA: requestSnapshot.pinA,
-        pinB: requestSnapshot.coupleMode ? requestSnapshot.pinB : null,
+        mode,
+        pinA,
+        pinB: coupleMode ? pinB : null,
       });
-      if (
-        state.selectedHexId !== h3Index ||
-        state.mode !== requestSnapshot.mode ||
-        state.pinA !== requestSnapshot.pinA ||
-        state.pinB !== requestSnapshot.pinB ||
-        state.coupleMode !== requestSnapshot.coupleMode
-      ) {
-        return;
-      }
+      if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
       inspectorCard.render(
         explanation,
-        requestSnapshot.mode,
-        requestSnapshot.pinA.label,
-        requestSnapshot.coupleMode ? requestSnapshot.pinB.label : null,
+        mode,
+        pinA.label,
+        coupleMode ? pinB.label : null,
       );
     } catch (error) {
-      if (error instanceof SupersededRequestError) {
+      if (
+        current !== revision ||
+        state.selectedHexId !== h3Index ||
+        error instanceof SupersededRequestError
+      )
         return;
-      }
-      if (state.selectedHexId === h3Index) {
-        inspectorCard.hide();
-      }
+      setState({
+        selectedHexId: null,
+        routingError:
+          error instanceof Error ? error.message : "Route details unavailable.",
+      });
+      mapController.setSelectedHex(null);
+      refreshControlPanel();
     }
   }
 
@@ -261,6 +284,7 @@ function bootstrap(): void {
         snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
         wasmUrl: import.meta.env.VITE_WASM_URL,
       });
+      routingReady = true;
       setState({
         engineSource: ack.engineSource,
         snapshotNotice: ack.notice,
@@ -273,7 +297,7 @@ function bootstrap(): void {
           : "Failed to initialise routing worker.";
       setState({
         loading: false,
-        snapshotNotice: `Routing engine unavailable: ${detail}`,
+        routingError: `Routing engine unavailable: ${detail}`,
       });
       refreshControlPanel();
     }

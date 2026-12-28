@@ -137,6 +137,11 @@ body {
   border: 1px solid var(--border-hairline);
 }
 
+.routing-error {
+  color: var(--accent-secondary);
+  font-size: 0.82rem;
+}
+
 .control-panel__body {
   overflow-y: auto;
   padding: 12px 18px 16px;
@@ -347,7 +352,7 @@ body {
   height: 15px;
 }
 
-.pin-b-section {
+.pin-b-section:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 7px;

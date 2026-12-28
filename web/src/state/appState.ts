@@ -23,6 +23,7 @@ export interface AppState {
   readonly selectedHexId: string | null;
   readonly engineSource: EngineSource;
   readonly computeMs: number;
+  readonly routingError?: string;
   readonly snapshotNotice?: string;
   readonly resolvedPinA: ResolvedPin | null;
   readonly resolvedPinB: ResolvedPin | null;

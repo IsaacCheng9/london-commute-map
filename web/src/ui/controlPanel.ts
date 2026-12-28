@@ -66,6 +66,7 @@ export class ControlPanel {
   private readonly legendTitleEl: HTMLElement;
   private readonly legendBarEl: HTMLDivElement;
   private readonly legendLabelsEl: HTMLDivElement;
+  private readonly errorEl: HTMLElement;
   private readonly noticeEl: HTMLElement;
 
   constructor(container: HTMLElement, handlers: ControlPanelHandlers) {
@@ -94,8 +95,7 @@ export class ControlPanel {
     title.textContent = "London Commute Map";
     const subtitle = document.createElement("p");
     subtitle.className = "control-panel__subtitle";
-    subtitle.textContent =
-      "Door-to-Door Reliability & Late-Night Isochrones";
+    subtitle.textContent = "Door-to-Door Reliability & Late-Night Isochrones";
     titleWrap.append(title, subtitle);
 
     const statusRow = document.createElement("div");
@@ -106,7 +106,10 @@ export class ControlPanel {
     this.computeBadge.className = "pill pill--metric";
     statusRow.append(this.engineBadge, this.computeBadge);
 
-    header.append(titleWrap, statusRow);
+    this.errorEl = document.createElement("div");
+    this.errorEl.setAttribute("role", "alert");
+    this.errorEl.className = "routing-error";
+    header.append(titleWrap, statusRow, this.errorEl);
 
     this.sheetBody = document.createElement("div");
     this.sheetBody.className = "control-panel__body";
@@ -385,9 +388,14 @@ export class ControlPanel {
       "pill--wasm",
       state.engineSource === "wasm",
     );
+    this.errorEl.hidden = !state.routingError;
+    this.errorEl.textContent = state.routingError ?? "";
+    const failed = Boolean(state.routingError && !state.cells.length);
     this.computeBadge.textContent = state.loading
       ? "Routing..."
-      : `${state.computeMs.toFixed(1)} ms`;
+      : failed
+        ? "Routing failed"
+        : `${state.computeMs.toFixed(1)} ms`;
 
     const modeIdx = RELIABILITY_MODES.indexOf(state.mode);
     this.modeSlider.value = String(modeIdx >= 0 ? modeIdx : 0);
@@ -396,9 +404,15 @@ export class ControlPanel {
       btn.setAttribute("aria-pressed", String(mode === state.mode));
     }
 
+    this.deltaBadgeEl.hidden = failed || state.loading;
     this.reachableCountEl.textContent =
-      summary.reachableHexes.toLocaleString("en-GB");
-    this.reachableAreaEl.textContent = `${summary.reachableAreaKm2.toFixed(1)} km\u00b2`;
+      failed || state.loading
+        ? "\u2014"
+        : summary.reachableHexes.toLocaleString("en-GB");
+    this.reachableAreaEl.textContent =
+      failed || state.loading
+        ? "\u2014"
+        : `${summary.reachableAreaKm2.toFixed(1)} km\u00b2`;
 
     if (state.mode === "scheduled") {
       this.deltaBadgeEl.textContent = "Baseline (Scheduled)";
@@ -438,6 +452,7 @@ export class ControlPanel {
     this.dropPinBBtn.textContent =
       state.interactionMode === "drop_b" ? "Click Map for Pin B" : "Drop Pin B";
 
+    this.pinBSnapEl.textContent = "";
     if (state.coupleMode) {
       this.pinBSnapEl.textContent = state.resolvedPinB
         ? `Pin B: ${state.resolvedPinB.label} (snapped to ${state.resolvedPinB.snappedStationName}, ${state.resolvedPinB.snapWalkMins} min walk)`

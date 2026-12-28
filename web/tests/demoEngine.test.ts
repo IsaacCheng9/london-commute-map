@@ -180,6 +180,12 @@ describe("LondonDemoEngine", () => {
     expect(combineMaxMinutes(null, null)).toBeNull();
   });
 
+  it("rejects distant pins instead of capping their walk at 25 minutes", () => {
+    expect(() => engine.resolvePin({
+      lng: -0.454, lat: 51.47, label: "Heathrow",
+    })).toThrow(/No demo station within a 25 min walk/);
+  });
+
   it("snaps arbitrary dropped map pins to the nearest transit station", () => {
     const resolved = engine.resolvePin({
       lng: -0.0155,
@@ -222,8 +228,8 @@ describe("LondonDemoEngine", () => {
     // Far custom pin near Reading / West outer edge to force sat_late unreachability (>150 min)
     // for outer eastern hexes while Stratford remains easily reachable.
     const farWestPin = {
-      lng: -0.95,
-      lat: 51.45,
+      lng: -0.951,
+      lat: 51.459,
       label: "Far West Office",
     };
     const stratford = OFFICE_HUBS.find((h) => h.id === "stratford")!;
@@ -289,8 +295,8 @@ describe("LondonDemoEngine", () => {
 
   it("never outputs walking-distance copy for an unreachable single-pin hex", () => {
     const farWestPin = {
-      lng: -0.95,
-      lat: 51.45,
+      lng: -0.951,
+      lat: 51.459,
       label: "Far West Office",
     };
 

@@ -167,9 +167,15 @@ export class CommuteMapController {
   }
 
   public setHexData(geojson: HexFeatureCollection): void {
+    this.tooltipEl.hidden = true;
     if (!this.mapReady) {
       this.pendingGeoJson = geojson;
       return;
+    }
+    if (this.hoveredHexId !== null) {
+      this.hoveredHexId = null;
+      this.map.setFilter(HEX_HOVER_LAYER_ID, ["==", ["get", "h3Index"], ""]);
+      this.setInteractionMode(this.interactionMode);
     }
     const source = this.map.getSource(HEX_SOURCE_ID) as
       | GeoJSONSource

@@ -1959,13 +1959,15 @@ export class LondonDemoEngine {
       throw new Error("Station network is empty.");
     }
 
-    const snapWalkMins = Math.min(
-      25,
-      Math.max(
-        1,
-        Math.round((minDist * STREET_DETOUR_FACTOR) / WALK_SPEED_M_PER_MIN),
-      ),
+    const snapWalkMins = Math.max(
+      1,
+      Math.round((minDist * STREET_DETOUR_FACTOR) / WALK_SPEED_M_PER_MIN),
     );
+    if (!Number.isFinite(snapWalkMins) || snapWalkMins > 25) {
+      throw new Error(
+        `No demo station within a 25 min walk of ${pin.label}. Move the pin closer to a station.`,
+      );
+    }
 
     return {
       lng: pin.lng,
