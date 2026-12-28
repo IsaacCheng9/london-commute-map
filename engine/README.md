@@ -1,71 +1,109 @@
-# Rust Routing Engine
+# Routing Engine
 
-Zero-`unsafe` Rust/WASM RAPTOR routing and Monte Carlo reliability engine for London Commute Map.
+A Rust engine that works out door-to-door commute times across London. It runs in the browser as WebAssembly, or natively from the command line, and contains no `unsafe` code.
 
-## Workspace Crates
+- **Finding routes** – uses RAPTOR, an algorithm that searches a timetable one change at a time. It can search backwards from a time you must arrive by, or forwards from a time you leave
+- **Allowing for delays** – repeats the search 50 times with random delays and cancellations, then reports the scheduled, typical (P50) and bad-day (P90) times. A fixed seed makes results repeatable
+- **Covering the map** – combines train and walking times for each hexagon of the [H3 grid](https://h3geo.org) (resolution 9, about 350 m across)
 
-- `engine/router-core` – Pure Rust routing library (`#![forbid(unsafe_code)]`) implementing binary snapshot codecs, Forward-RAPTOR and Reverse-RAPTOR, deterministic 50-draw Monte Carlo P50/P90 simulation (with optional `parallel` Rayon feature), single-pass H3 hex projection, dual-pin couple overlap, and leg-by-leg explainability.
-- `engine/router-cli` – Native CLI for running the 800-station / 15,000-hex latency benchmark (`bench`), the 10-journey synthetic London validation suite (`validate`), and leg-by-leg route explainability (`explain`).
-- `engine/router-wasm` – `wasm-bindgen` `cdylib` + `rlib` wrapper exposing `WasmRouter` (`from_snapshots`, `query_isochrone`, `query_dual_isochrone`, `explain_hex`) for browser execution.
+| Folder | Contents |
+| --- | --- |
+| `router-core` | The routing library and data file formats. Its optional `parallel` feature uses several threads |
+| `router-cli` | Command-line tools |
+| `router-wasm` | The browser version, `WasmRouter` |
 
-## Binary Snapshot Contract
+## Command-Line Tools
 
-All four snapshot files use packed little-endian encoding, format version `1`, strict bounds and CSR validation, and exact byte-length verification:
-
-| File | Magic | Header | Payload |
-| --- | --- | --- | --- |
-| `h3_walks.bin` | `LCMW` | 20 B (`num_hexes`, `num_stations`, `num_edges`) | Strictly ascending H3 Res-9 `u64` indices (`<= 65535`), station edge CSR, `u16` hex IDs, `u8` walk minutes (`0..=20`) |
-| `rents.bin` | `LCMR` | 12 B (`num_hexes`) | Strictly ascending H3 Res-9 `u64` indices, `u16` median rent GBP (`0` = missing), `u16` median price k GBP (`0` = missing) |
-| `timetable.bin` | `LCMT` | 36 B (`num_stops`, `num_routes`, `num_trips`, `num_route_stops`, `num_stop_times`, `num_transfers`, `num_stop_routes`) | Structure-of-Arrays RAPTOR tables, ascending `stop_routes` matching `route_stops`, midnight-rollover `u16` minutes that never decrease along a trip (`0..=1680`, `u16::MAX` = not served), transfers CSR, UTF-8 stop/route name CSRs |
-| `delays.bin` | `LCMD` | 12 B (`num_profiles`) | `u16` cancellation probabilities in basis points (`0..=10000`), 9 monotonic `i16` delay quantiles in seconds per profile (`p10..p99`) |
-
-Each trip in `timetable.bin` has a time window mask: `1` for the weekday morning peak, `2` for late Saturday, and `4` for the weekday evening peak. `commute-etl timetable build` writes the file from TfL's timetables, and `router-core/tests/golden/timetable.bin` keeps its byte layout in step with this decoder.
-
-## CLI Usage
-
-Benchmark snapshot decoding, routing, and one- and two-office queries on an 800-station, 15,000-hex synthetic network, printing ops/sec, p50, and p99 as a Markdown table:
+These use built-in sample networks, so they need no data files:
 
 ```bash
+# Measure speed on 800 stations and 15,000 hexagons.
 cargo run --release -p router-cli -- bench
-```
 
-The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs this on every pull request and `main` commit that touches the engine. Results appear in the job summary and are kept for 90 days as a `benchmark-results-<commit>` artifact. Shared runners vary between runs, so compare builds on one machine before trusting a small difference.
-
-Run the 10-journey synthetic London validation suite (Scheduled vs P50 vs P90 vs Saturday 23:30):
-
-```bash
+# Compare the four commute views for 10 sample journeys.
 cargo run -p router-cli -- validate
-```
 
-Explain a specific journey's door-to-door legs and dominant reliability risk:
-
-```bash
+# Break one of those journeys down step by step.
 cargo run -p router-cli -- explain --journey "Hatfield"
 ```
 
-## Verification and WASM Checks
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` on pull requests and `main` commits that change the engine. Results appear in the job summary and are kept for 90 days. GitHub's machines vary in speed, so compare two versions on one computer before trusting a small difference.
 
-[`rust-toolchain.toml`](../rust-toolchain.toml) pins the Rust version for local builds and CI, so new Clippy lints only appear when the pin is raised. `rustup` installs that version on first use.
+## Data File Formats
+
+The engine reads four files. This section is the reference for all of them. Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
+
+| File | Name | Header | Contents | Built by |
+| --- | --- | --- | --- | --- |
+| [`timetable.bin`](#timetablebin) | `LCMT` | 36 bytes | Stops, routes, trips and changes | [`timetable build`](../etl/README.md#tube-and-dlr-timetables) |
+| [`delays.bin`](#delaysbin) | `LCMD` | 12 bytes | Cancellation rates and delays | Nothing yet |
+| [`h3_walks.bin`](#h3_walksbin) | `LCMW` | 20 bytes | Walking times from stations | [`walks build`](../etl/README.md#walking-times) |
+| [`rents.bin`](#rentsbin) | `LCMR` | 12 bytes | Median rents and sale prices | [`rents build`](../etl/README.md#rents-and-sale-prices) |
+
+Fields are listed below in file order. An `offsets` array has one more entry than the items it describes: item `i` owns the values from `offsets[i]` up to `offsets[i + 1]`.
+
+### `timetable.bin`
+
+The header continues with seven `u32` counts: stops, routes, trips, route stops, stop times, transfers and stop routes.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `stop_route_offsets`, `stop_routes` | `u32`, `u16` | Routes calling at each stop, once each in ascending order |
+| `route_stop_offsets`, `route_trip_offsets` | `u32`, `u32` | Where each route's stops and trips start |
+| `route_mode` | `u8` | Tube `0`, Elizabeth line `1`, Overground `2`, DLR `3`, National Rail `4` |
+| `route_line_id`, `route_stops` | `u16`, `u16` | Line of each route, then the stops of every route |
+| `trip_stop_time_offsets` | `u32` | Where each trip's times start |
+| `trip_window_mask` | `u8` | Weekday morning `1`, late Saturday `2`, weekday evening `4` |
+| `trip_delay_profile_id` | `u16` | Entry in `delays.bin`, or `65535` for none |
+| `arrival_mins`, `departure_mins` | `u16`, `u16` | Minutes since midnight, up to `1680` (04:00 the next day), or `65535` if not served. Times never decrease along a trip |
+| `transfer_offsets`, `transfer_to_stop`, `transfer_walk_mins` | `u32`, `u16`, `u8` | Walks from each stop |
+| `stop_name_offsets`, `stop_names_utf8` | `u32`, `u8` | Stop names |
+| `route_name_offsets`, `route_names_utf8` | `u32`, `u8` | Route names |
+
+The Python writer and this decoder are both tested against [`timetable.bin`](router-core/tests/golden/timetable.bin), which keeps them on the same layout.
+
+### `delays.bin`
+
+The header continues with a `u32` count of delay profiles. Each field below covers all the profiles.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `p_cancel_bps` | `u16` | Chance of cancellation in hundredths of a percent, `0` to `10000` |
+| `quantiles_s` | 9 x `i16` | Delay in seconds at nine points from the 10th to the 99th percentile, never decreasing |
+
+### `h3_walks.bin`
+
+The header continues with three `u32` counts: hexagons (up to 65,535), stations and edges.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `hex_h3_indices` | `u64` | H3 cells in ascending order |
+| `station_edge_offsets` | `u32` | Where each station's walks start |
+| `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
+| `edge_walk_mins` | `u8` | Walking minutes, `0` to `20` |
+
+### `rents.bin`
+
+The header continues with a `u32` count of hexagons.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `hex_h3_indices` | `u64` | H3 cells in ascending order |
+| `median_rent_gbp` | `u16` | Monthly rent in pounds, or `0` if unknown |
+| `median_price_k_gbp` | `u16` | Sale price in thousands of pounds, or `0` if unknown |
+
+## Development
+
+[`rust-toolchain.toml`](../rust-toolchain.toml) sets the Rust version, which `rustup` installs on first use. The main checks are in the [main README](../README.md#4-tests-and-checks). CI also checks the browser version:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings
-cargo test --workspace
-cargo check -p router-wasm --target wasm32-unknown-unknown
 ```
 
-The compiled `explain_hex` export returns JavaScript `BigInt` values for both
-`h3_index` and `hex_index`. Keep the H3 ID as a `BigInt` or use
-`h3_index.toString(16)` to preserve every bit. Pass the compact input index
-as a JavaScript number. Isochrone array counts and times remain numbers.
-
-Run the export regression with Node 22.12+ and the `wasm-bindgen` CLI version
-matching `Cargo.lock`.
+To test the compiled JavaScript exports, build them as in [step 2 of the main README](../README.md#2-the-map-with-the-real-routing-engine), then run:
 
 ```bash
-cargo build --locked -p router-wasm --target wasm32-unknown-unknown
-wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/debug/router_wasm.wasm
-cargo run --locked -p router-wasm --example write_snapshots -- target/pkg
 node engine/router-wasm/tests/explain_hex.mjs target/pkg
 ```
+
+In JavaScript, `explain_hex` returns `h3_index` and `hex_index` as `BigInt`. Keep the H3 index as a `BigInt`, or use `h3_index.toString(16)`, because a plain number loses digits. Pass the hexagon's position in as an ordinary number.
