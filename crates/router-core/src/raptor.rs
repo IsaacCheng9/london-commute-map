@@ -12,7 +12,9 @@
 
 use std::fmt;
 
-use crate::snapshot::{DelayTable, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode};
+use crate::snapshot::{
+    DelayTable, NO_DELAY_PROFILE, NOT_SERVED, SnapshotError, Timetable, TransitMode,
+};
 
 /// Sentinel duration or timestamp indicating a stop or hex is unreachable.
 pub const UNREACHABLE: u16 = u16::MAX;
@@ -44,7 +46,7 @@ impl QueryMode {
     }
 }
 
-/// Errors returned when validating query inputs.
+/// Errors returned when validating query inputs and buffers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueryError {
     EmptyTargetStops,
@@ -53,6 +55,14 @@ pub enum QueryError {
     InvalidQueryMode { mode: u8 },
     PinLengthMismatch { left_len: usize, right_len: usize },
     InvalidPerturbationLength { expected: usize, actual: usize },
+    InvalidOutputLength { expected: usize, actual: usize },
+    IncompatibleSnapshots(SnapshotError),
+}
+
+impl From<SnapshotError> for QueryError {
+    fn from(err: SnapshotError) -> Self {
+        Self::IncompatibleSnapshots(err)
+    }
 }
 
 impl fmt::Display for QueryError {
@@ -89,6 +99,11 @@ impl fmt::Display for QueryError {
                 f,
                 "trip perturbation length mismatch: expected {expected}, got {actual}"
             ),
+            Self::InvalidOutputLength { expected, actual } => write!(
+                f,
+                "output duration length mismatch: expected {expected}, got {actual}"
+            ),
+            Self::IncompatibleSnapshots(err) => write!(f, "incompatible snapshots: {err}"),
         }
     }
 }
@@ -653,7 +668,12 @@ pub fn run_raptor_durations_into(
             actual: delays.len(),
         });
     }
-    debug_assert_eq!(out_durations.len(), timetable.num_stops());
+    if out_durations.len() != timetable.num_stops() {
+        return Err(QueryError::InvalidOutputLength {
+            expected: timetable.num_stops(),
+            actual: out_durations.len(),
+        });
+    }
     run_raptor_core(timetable, query, perturbation, scratch, out_durations);
     Ok(())
 }

@@ -5,7 +5,7 @@ use router_core::fixtures::{
 };
 use router_core::monte_carlo::{
     DEFAULT_NUM_DRAWS, combine_dual_pins, explain_hex, project_monte_carlo_to_hexes,
-    project_to_hexes, run_monte_carlo_sequential,
+    project_to_hexes, run_monte_carlo, run_monte_carlo_sequential,
 };
 use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult, RaptorScratch,
@@ -1457,4 +1457,64 @@ fn reverse_parents_follow_the_selected_scheduled_or_effective_trip() {
     assert_eq!(from_a[1].route_name.as_deref(), Some("Delayed"));
     assert_eq!(from_a[1].departure_mins, Some(507));
     assert_reconstructed_invariants(&res, &target, &tt, &delays);
+}
+
+#[test]
+fn monte_carlo_rejects_missing_delay_profiles() {
+    let fx = build_london_validation_fixture();
+    let target = [fx.journeys[0].destination_stop];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+
+    // Drop the last profile, which the Hatfield trips reference.
+    let mut delays = fx.delays.clone();
+    let missing = delays.num_profiles() - 1;
+    delays.p_cancel_bps.pop();
+    delays.delay_quantiles_s.truncate(9 * missing);
+    delays.validate().unwrap();
+    let expected = QueryError::IncompatibleSnapshots(
+        fx.timetable.validate_against_delays(&delays).unwrap_err(),
+    );
+
+    // Zero draws must fail too, so the check cannot depend on sampling.
+    for draws in [0, DEFAULT_NUM_DRAWS] {
+        let sequential =
+            run_monte_carlo_sequential(&fx.timetable, &delays, &query, draws, 42).unwrap_err();
+        assert_eq!(sequential, expected);
+        let dispatched = run_monte_carlo(&fx.timetable, &delays, &query, draws, 42).unwrap_err();
+        assert_eq!(dispatched, expected);
+        #[cfg(feature = "parallel")]
+        assert_eq!(
+            router_core::monte_carlo::run_monte_carlo_parallel(
+                &fx.timetable,
+                &delays,
+                &query,
+                draws,
+                42,
+            )
+            .unwrap_err(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn raptor_durations_reject_wrong_output_length() {
+    let fx = build_london_validation_fixture();
+    let num_stops = fx.timetable.num_stops();
+    let target = [fx.journeys[0].destination_stop];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let mut scratch = RaptorScratch::new(&fx.timetable);
+
+    for actual in [0, num_stops - 1, num_stops + 1] {
+        let mut out = vec![7; actual];
+        assert_eq!(
+            run_raptor_durations_into(&fx.timetable, &query, None, &mut scratch, &mut out)
+                .unwrap_err(),
+            QueryError::InvalidOutputLength {
+                expected: num_stops,
+                actual,
+            }
+        );
+        assert!(out.iter().all(|&mins| mins == 7));
+    }
 }

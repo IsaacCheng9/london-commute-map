@@ -260,6 +260,7 @@ pub fn run_monte_carlo_sequential(
     seed: u64,
 ) -> Result<MonteCarloStationResult, QueryError> {
     query.validate(timetable)?;
+    timetable.validate_against_delays(delays)?;
 
     let num_stops = timetable.num_stops();
     let num_trips = timetable.num_trips();
@@ -310,6 +311,7 @@ pub fn run_monte_carlo_parallel(
     seed: u64,
 ) -> Result<MonteCarloStationResult, QueryError> {
     query.validate(timetable)?;
+    timetable.validate_against_delays(delays)?;
 
     let num_stops = timetable.num_stops();
     let num_trips = timetable.num_trips();
@@ -334,7 +336,7 @@ pub fn run_monte_carlo_parallel(
     draw_matrix
         .par_chunks_mut(num_stops)
         .enumerate()
-        .for_each_init(
+        .try_for_each_init(
             || (RaptorScratch::new(timetable), vec![0u16; num_trips]),
             |(scratch, trip_delays), (draw_idx, row)| {
                 let draw_seed = splitmix64(seed.wrapping_add(draw_idx as u64));
@@ -346,10 +348,9 @@ pub fn run_monte_carlo_parallel(
                     &mut rng,
                     trip_delays,
                 );
-                let _ =
-                    run_raptor_durations_into(timetable, query, Some(trip_delays), scratch, row);
+                run_raptor_durations_into(timetable, query, Some(trip_delays), scratch, row)
             },
-        );
+        )?;
 
     Ok(aggregate_draws(
         num_stops,
