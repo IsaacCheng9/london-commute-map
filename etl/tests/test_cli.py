@@ -1,14 +1,16 @@
 """Unit tests for commute_etl.cli."""
 
 import os
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 import pytest
 
 from commute_etl import __version__, cli, hsp
+from commute_etl.r2 import R2Config, R2Store, S3Client
+from commute_etl.tfl import DatasetCompactionResult, PollResult
 
 
 def test_build_parser_prog_name() -> None:
@@ -245,3 +247,175 @@ def test_main_hsp_probe_uses_expected_defaults(
         "base_url": None,
         "force": False,
     }
+
+
+def test_main_tfl_without_subcommand_prints_help(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Print tfl subcommand help when invoked as `commute-etl tfl`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(["tfl"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "commute-etl tfl" in captured.out
+    assert "poll" in captured.out
+    assert "compact" in captured.out
+
+
+def test_main_tfl_poll_dispatches_arguments(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `tfl poll` options and TFL_APP_KEY to poll_tfl."""
+    captured_kwargs: dict[str, Any] = {}
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setenv("TFL_APP_KEY", "test-tfl-key")
+
+    def fake_poll_tfl(**kwargs: Any) -> PollResult:
+        captured_kwargs.update(kwargs)
+        return PollResult(
+            polled_at_utc=datetime(2026, 4, 1, 9, 7, 0, tzinfo=UTC),
+            statuses_path=tmp_path / "statuses.parquet",
+            arrivals_path=tmp_path / "arrivals.parquet",
+            status_rows=14,
+            arrival_rows=42,
+            uploaded_keys=(
+                "tfl/raw/statuses/dt=2026-04-01/090700.parquet",
+                "tfl/raw/arrivals/dt=2026-04-01/090700.parquet",
+            ),
+        )
+
+    monkeypatch.setattr(cli, "poll_tfl", fake_poll_tfl)
+
+    exit_code = cli.main(
+        [
+            "tfl",
+            "poll",
+            "--out-dir",
+            str(tmp_path),
+            "--upload-r2",
+            "--hubs",
+            "kings_cross",
+            "victoria",
+        ]
+    )
+
+    assert exit_code == 0
+    assert captured_kwargs == {
+        "out_dir": tmp_path,
+        "upload_r2": True,
+        "hubs": ["kings_cross", "victoria"],
+        "app_key": "test-tfl-key",
+    }
+    output = capsys.readouterr().out
+    assert "14 status rows" in output
+    assert "42 arrival rows" in output
+    assert "uploaded 2 files to R2" in output
+
+
+def test_main_tfl_poll_rejects_invalid_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exit with code 2 when --hubs receives an unknown hub name."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["tfl", "poll", "--hubs", "unknown_hub"])
+
+    assert exc_info.value.code == 2
+
+
+def test_main_tfl_compact_dispatches_explicit_date_and_prune(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `tfl compact --date ... --prune-raw` to compact_day."""
+    captured_kwargs: dict[str, Any] = {}
+    fake_store = R2Store(
+        R2Config("https://example.r2.test", "bucket", "id", "secret"),
+        client=cast(S3Client, object()),
+    )
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(R2Store, "from_env", classmethod(lambda cls: fake_store))
+
+    def fake_compact_day(**kwargs: Any) -> dict[str, DatasetCompactionResult]:
+        captured_kwargs.update(kwargs)
+        return {
+            "statuses": DatasetCompactionResult(
+                dataset="statuses",
+                date=kwargs["target_date"],
+                raw_files=4,
+                existing_daily_merged=False,
+                rows_written=56,
+                daily_key="tfl/daily/statuses/dt=2026-04-01/data.parquet",
+                pruned_keys=4,
+            ),
+            "arrivals": DatasetCompactionResult(
+                dataset="arrivals",
+                date=kwargs["target_date"],
+                raw_files=0,
+                existing_daily_merged=False,
+                rows_written=0,
+                daily_key=None,
+                pruned_keys=0,
+            ),
+        }
+
+    monkeypatch.setattr(cli, "compact_day", fake_compact_day)
+
+    exit_code = cli.main(["tfl", "compact", "--date", "2026-04-01", "--prune-raw"])
+
+    assert exit_code == 0
+    assert captured_kwargs == {
+        "target_date": date(2026, 4, 1),
+        "store": fake_store,
+        "prune_raw": True,
+    }
+    output = capsys.readouterr().out
+    assert "compacted 4 raw files" in output
+    assert "no raw files found; skipped." in output
+
+
+def test_main_tfl_compact_defaults_date_to_yesterday_utc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default `tfl compact` date to yesterday UTC when --date is omitted."""
+    captured_dates: list[date] = []
+    fake_store = R2Store(
+        R2Config("https://example.r2.test", "bucket", "id", "secret"),
+        client=cast(S3Client, object()),
+    )
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(R2Store, "from_env", classmethod(lambda cls: fake_store))
+
+    def fake_compact_day(**kwargs: Any) -> dict[str, DatasetCompactionResult]:
+        captured_dates.append(kwargs["target_date"])
+        return {}
+
+    monkeypatch.setattr(cli, "compact_day", fake_compact_day)
+
+    before_yesterday = datetime.now(UTC).date() - timedelta(days=1)
+    exit_code = cli.main(["tfl", "compact"])
+    after_yesterday = datetime.now(UTC).date() - timedelta(days=1)
+
+    assert exit_code == 0
+    assert len(captured_dates) == 1
+    assert before_yesterday <= captured_dates[0] <= after_yesterday
+
+
+@pytest.mark.parametrize("bad_date", ["not-a-date", "20260401", "2026-13-01"])
+def test_main_tfl_compact_rejects_invalid_date(
+    bad_date: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exit with code 2 when --date is not a strict YYYY-MM-DD date."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["tfl", "compact", "--date", bad_date])
+
+    assert exc_info.value.code == 2
