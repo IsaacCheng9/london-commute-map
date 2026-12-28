@@ -80,6 +80,25 @@ Scheduled workflows in [`.github/workflows/tfl-poll.yml`](.github/workflows/tfl-
 - `R2_ACCESS_KEY_ID` – Cloudflare R2 API token access key ID.
 - `R2_SECRET_ACCESS_KEY` – Cloudflare R2 API token secret access key.
 
+## OSM Walking Sheds
+
+Build a compact `h3_walks.bin` (`LCMW` v1) binary walking-shed snapshot from an OpenStreetMap `.osm.pbf` or `.osm` XML extract and a stations table (CSV or Parquet with `station_id`, `lat`, `lon`, and optional `name`):
+
+```bash
+cd etl
+uv run commute-etl walks build \
+  --osm ../data/osm/greater-london-latest.osm.pbf \
+  --stations ../data/stations.parquet \
+  --out ../data/h3_walks.bin \
+  --parquet-out ../data/h3_walks.parquet
+```
+
+Optional flags tune the pedestrian routing parameters: `--max-walk-mins` (default `20`, max `20`), `--walk-speed-kmh` (default `4.8`), and `--max-snap-m` (default `300.0`).
+
+### Walking Snapshot Binary Format
+
+`h3_walks.bin` uses the little-endian `LCMW` v1 layout consumed directly by the Rust routing engine: a 20-byte header (`magic="LCMW"`, `version=1`, `flags=0`, `num_hexes`, `num_stations`, `num_edges`), followed by tightly packed `hex_h3_indices` (`num_hexes` x `u64`, strictly ascending H3 Resolution-9 integer IDs), CSR `station_edge_offsets` (`num_stations + 1` x `u32`), `edge_hex_ids` (`num_edges` x `u16`, ascending within each station), and `edge_walk_mins` (`num_edges` x `u8`, `0..=20`). Passing `--parquet-out` also writes a flat `(station_id, hex_h3, walk_mins)` ZSTD Parquet file for inspection.
+
 ## Verification
 
 Run formatting, linting, type checking, and tests from `etl/`:
