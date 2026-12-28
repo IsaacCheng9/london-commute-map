@@ -1,0 +1,961 @@
+"""Unit tests for commute_etl.hsp."""
+
+import json
+import os
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import polars as pl
+import pytest
+
+from commute_etl import hsp
+
+
+def _make_client(
+    outcomes: list[httpx.Response | Exception],
+    seen_requests: list[httpx.Request] | None = None,
+) -> httpx.Client:
+    """Create an httpx.Client backed by a scripted MockTransport."""
+    remaining = list(outcomes)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen_requests is not None:
+            seen_requests.append(request)
+        outcome = remaining.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _sample_hsp_payload(
+    *,
+    matched: str = "5",
+    ptd: str = "0742",
+    pta: str = "0808",
+    toc: str = "GN",
+    origin: str = "CBG",
+    dest: str = "KGX",
+    rids: list[str] | None = None,
+    metrics: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build a realistic HSP serviceMetrics response dictionary."""
+    return {
+        "header": {"from_location": "HAT", "to_location": "KGX"},
+        "Services": [
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": origin,
+                    "destination_location": dest,
+                    "gbtt_ptd": ptd,
+                    "gbtt_pta": pta,
+                    "toc_code": toc,
+                    "matched_services": matched,
+                    "rids": rids if rids is not None else ["202601057123456"],
+                },
+                "Metrics": metrics
+                if metrics is not None
+                else [
+                    {
+                        "tolerance_value": "3",
+                        "num_tolerance": "4",
+                        "num_not_tolerance": "1",
+                        "percent_tolerance": "80.0",
+                        "global_tolerance": False,
+                    },
+                    {
+                        "tolerance_value": "5",
+                        "num_tolerance": "5",
+                        "num_not_tolerance": "0",
+                        "percent_tolerance": "100.0",
+                        "global_tolerance": True,
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def test_build_query_normalises_valid_inputs() -> None:
+    """Normalise CRS, days, TOC codes, and preserve defaults."""
+    query = hsp.build_query(
+        from_loc=" hat ",
+        to_loc="kgx",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+        from_time="0000",
+        to_time="2359",
+        days="weekday",
+        toc_filter=["tl", "GN", "TL"],
+        tolerance=[3, 5, 10],
+    )
+
+    assert query.from_loc == "HAT"
+    assert query.to_loc == "KGX"
+    assert query.from_date == date(2026, 1, 5)
+    assert query.to_date == date(2026, 1, 11)
+    assert query.from_time == "0000"
+    assert query.to_time == "2359"
+    assert query.days == "WEEKDAY"
+    assert query.toc_filter == ("TL", "GN")
+    assert query.tolerance == (3, 5, 10)
+
+
+@pytest.mark.parametrize("bad_crs", ["", "HA", "HATF", "12A", "H-T", "e\u00e9a"])
+def test_build_query_rejects_invalid_crs(bad_crs: str) -> None:
+    """Reject non-3-letter ASCII CRS codes for origin and destination."""
+    with pytest.raises(ValueError, match="from_loc"):
+        hsp.build_query(
+            from_loc=bad_crs,
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+        )
+    with pytest.raises(ValueError, match="to_loc"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc=bad_crs,
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+        )
+
+
+@pytest.mark.parametrize("bad_time", ["", "730", "07300", "2400", "1260", "ab12"])
+def test_build_query_rejects_invalid_hhmm(bad_time: str) -> None:
+    """Reject invalid 24-hour HHMM time strings."""
+    with pytest.raises(ValueError, match="from_time"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            from_time=bad_time,
+        )
+    with pytest.raises(ValueError, match="to_time"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            to_time=bad_time,
+        )
+
+
+def test_build_query_rejects_invalid_dates_and_inverted_range() -> None:
+    """Reject non-ISO date strings, datetimes, and from_date > to_date."""
+    with pytest.raises(ValueError, match="from_date"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="20260105",
+            to_date="2026-01-06",
+        )
+    with pytest.raises(ValueError, match="to_date"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-02-30",
+        )
+    with pytest.raises(ValueError, match="from_date"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date=datetime(2026, 1, 5, 8, 0),
+            to_date="2026-01-06",
+        )
+    with pytest.raises(ValueError, match="on or before"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-12",
+            to_date="2026-01-05",
+        )
+
+
+def test_build_query_rejects_invalid_days_toc_and_tolerances() -> None:
+    """Reject invalid days, malformed TOCs, >3 tolerances, and negatives."""
+    with pytest.raises(ValueError, match="days"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            days="FRIDAY",
+        )
+    with pytest.raises(ValueError, match="toc_filter"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            toc_filter=["GNR"],
+        )
+    with pytest.raises(ValueError, match="at most 3"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            tolerance=[1, 3, 5, 10],
+        )
+    with pytest.raises(ValueError, match="non-negative"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            tolerance=[-1, 5],
+        )
+    with pytest.raises(ValueError, match="integers"):
+        hsp.build_query(
+            from_loc="HAT",
+            to_loc="KGX",
+            from_date="2026-01-05",
+            to_date="2026-01-05",
+            tolerance=[True],  # type: ignore[list-item]
+        )
+
+
+def test_iter_date_chunks_boundaries() -> None:
+    """Split exact multiples, partial final chunks, and single-day ranges."""
+    assert hsp.iter_date_chunks(
+        date(2026, 1, 1),
+        date(2026, 1, 14),
+        chunk_days=7,
+    ) == [
+        (date(2026, 1, 1), date(2026, 1, 7)),
+        (date(2026, 1, 8), date(2026, 1, 14)),
+    ]
+
+    assert hsp.iter_date_chunks(
+        date(2026, 1, 1),
+        date(2026, 1, 10),
+        chunk_days=7,
+    ) == [
+        (date(2026, 1, 1), date(2026, 1, 7)),
+        (date(2026, 1, 8), date(2026, 1, 10)),
+    ]
+
+    assert hsp.iter_date_chunks(
+        date(2026, 1, 5),
+        date(2026, 1, 5),
+        chunk_days=7,
+    ) == [(date(2026, 1, 5), date(2026, 1, 5))]
+
+    assert hsp.iter_date_chunks(
+        date(2026, 1, 5),
+        date(2026, 1, 7),
+        chunk_days=1,
+    ) == [
+        (date(2026, 1, 5), date(2026, 1, 5)),
+        (date(2026, 1, 6), date(2026, 1, 6)),
+        (date(2026, 1, 7), date(2026, 1, 7)),
+    ]
+
+
+@pytest.mark.parametrize("bad_chunk_days", [0, -5])
+def test_iter_date_chunks_rejects_non_positive_chunk_days(
+    bad_chunk_days: int,
+) -> None:
+    """Reject chunk_days values below 1."""
+    with pytest.raises(ValueError, match="chunk_days"):
+        hsp.iter_date_chunks(
+            date(2026, 1, 1),
+            date(2026, 1, 7),
+            chunk_days=bad_chunk_days,
+        )
+
+
+def test_probe_rejects_missing_api_key_before_any_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fail fast with ValueError when RDM_HSP_API_KEY is missing or blank."""
+    monkeypatch.delenv("RDM_HSP_API_KEY", raising=False)
+    seen: list[httpx.Request] = []
+    client = _make_client([], seen)
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-05",
+    )
+
+    with client:
+        with pytest.raises(ValueError, match="RDM_HSP_API_KEY"):
+            hsp.probe_service_metrics(query, out_dir=tmp_path, client=client)
+
+        monkeypatch.setenv("RDM_HSP_API_KEY", "   ")
+        with pytest.raises(ValueError, match="RDM_HSP_API_KEY"):
+            hsp.probe_service_metrics(query, out_dir=tmp_path, client=client)
+
+    assert seen == []
+
+
+def test_probe_rejects_negative_delay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject negative inter-request delay before making requests."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "secret-key")
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-05",
+    )
+
+    with pytest.raises(ValueError, match="delay_s"):
+        hsp.probe_service_metrics(query, out_dir=tmp_path, delay_s=-0.5)
+
+
+def test_request_payload_headers_and_base_url_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Send x-apikey, string tolerances, optional TOCs, and custom URL."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "my-rdm-key")
+    monkeypatch.setenv("RDM_HSP_BASE_URL", "https://custom.rdm.test/serviceMetrics")
+
+    seen: list[httpx.Request] = []
+    client = _make_client(
+        [
+            httpx.Response(200, json={"Services": []}),
+            httpx.Response(200, json={"Services": []}),
+        ],
+        seen,
+    )
+
+    query_no_toc = hsp.build_query(
+        from_loc="hat",
+        to_loc="kgx",
+        from_date="2026-01-05",
+        to_date="2026-01-05",
+        tolerance=[3, 5, 10],
+    )
+    query_with_toc = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-05",
+        toc_filter=["gn", "tl"],
+        tolerance=[5],
+    )
+
+    with client:
+        hsp.probe_service_metrics(
+            query_no_toc,
+            out_dir=tmp_path,
+            client=client,
+            sleep=lambda _d: None,
+        )
+        hsp.probe_service_metrics(
+            query_with_toc,
+            out_dir=tmp_path,
+            base_url="https://override.rdm.test/v1/serviceMetrics",
+            client=client,
+            sleep=lambda _d: None,
+        )
+
+    assert len(seen) == 2
+
+    req1 = seen[0]
+    assert req1.method == "POST"
+    assert str(req1.url) == "https://custom.rdm.test/serviceMetrics"
+    assert req1.headers["x-apikey"] == "my-rdm-key"
+    body1 = json.loads(req1.content)
+    assert body1 == {
+        "from_loc": "HAT",
+        "to_loc": "KGX",
+        "from_time": "0730",
+        "to_time": "0930",
+        "from_date": "2026-01-05",
+        "to_date": "2026-01-05",
+        "days": "WEEKDAY",
+        "tolerance": ["3", "5", "10"],
+    }
+    assert "toc_filter" not in body1
+
+    req2 = seen[1]
+    assert str(req2.url) == "https://override.rdm.test/v1/serviceMetrics"
+    assert req2.headers["x-apikey"] == "my-rdm-key"
+    body2 = json.loads(req2.content)
+    assert body2["toc_filter"] == ["GN", "TL"]
+    assert body2["tolerance"] == ["5"]
+
+
+def test_parse_service_metrics_handles_strings_empty_values_and_casing() -> None:
+    """Parse string-encoded numbers, empty strings, and mixed key casing."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+    )
+    payload = {
+        "services": [
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": "CBG",
+                    "destination_location": "",
+                    "gbtt_ptd": "0742",
+                    "gbtt_pta": None,
+                    "toc_code": "GN",
+                    "matched_services": "5.0",
+                    "rids": ["202601057123456", "", "202601067123456"],
+                },
+                "metrics": [
+                    {
+                        "tolerance_value": "3.0",
+                        "num_tolerance": "4.0",
+                        "num_not_tolerance": "1",
+                        "percent_tolerance": "88.9",
+                        "global_tolerance": "false",
+                    },
+                    {
+                        "tolerance_value": "",
+                        "num_tolerance": "",
+                        "num_not_tolerance": None,
+                        "percent_tolerance": "",
+                        "global_tolerance": "",
+                    },
+                ],
+            }
+        ]
+    }
+
+    df = hsp.parse_service_metrics_response(
+        payload,
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+
+    assert df.schema == hsp.HSP_METRICS_SCHEMA
+    assert df.height == 2
+
+    first = df.row(0, named=True)
+    assert first["from_loc"] == "HAT"
+    assert first["to_loc"] == "KGX"
+    assert first["chunk_from_date"] == date(2026, 1, 5)
+    assert first["chunk_to_date"] == date(2026, 1, 11)
+    assert first["origin_location"] == "CBG"
+    assert first["destination_location"] is None
+    assert first["gbtt_ptd"] == "0742"
+    assert first["gbtt_pta"] is None
+    assert first["toc_code"] == "GN"
+    assert first["matched_services"] == 5
+    assert first["rids"] == ["202601057123456", "202601067123456"]
+    assert first["tolerance_value"] == 3
+    assert first["num_tolerance"] == 4
+    assert first["num_not_tolerance"] == 1
+    assert first["percent_tolerance"] == pytest.approx(88.9)
+    assert first["global_tolerance"] is False
+
+    second = df.row(1, named=True)
+    assert second["tolerance_value"] is None
+    assert second["num_tolerance"] is None
+    assert second["num_not_tolerance"] is None
+    assert second["percent_tolerance"] is None
+    assert second["global_tolerance"] is None
+
+
+def test_parse_service_metrics_empty_services_preserves_schema() -> None:
+    """Return an empty DataFrame with exact HSP_METRICS_SCHEMA on zero rows."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+    )
+
+    df = hsp.parse_service_metrics_response(
+        {"Services": []},
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+
+    assert df.height == 0
+    assert df.schema == hsp.HSP_METRICS_SCHEMA
+
+
+def test_parse_service_metrics_service_without_metrics() -> None:
+    """Emit one row with null metric fields when a service has no metrics."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+    )
+    payload = {
+        "Services": [
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": "CBG",
+                    "destination_location": "KGX",
+                    "gbtt_ptd": "0742",
+                    "gbtt_pta": "0808",
+                    "toc_code": "GN",
+                    "matched_services": "2",
+                    "rids": ["202601057123456"],
+                },
+                "Metrics": [],
+            }
+        ]
+    }
+
+    df = hsp.parse_service_metrics_response(
+        payload,
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+
+    assert df.schema == hsp.HSP_METRICS_SCHEMA
+    assert df.height == 1
+    row = df.row(0, named=True)
+    assert row["matched_services"] == 2
+    assert row["tolerance_value"] is None
+    assert row["percent_tolerance"] is None
+
+
+def test_probe_retries_429_and_503_and_applies_polite_delay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Honour 429 Retry-After, 503 backoff, and inter-request polite delay."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    sleeps: list[float] = []
+    seen: list[httpx.Request] = []
+    client = _make_client(
+        [
+            httpx.Response(429, headers={"Retry-After": "4"}),
+            httpx.Response(200, json=_sample_hsp_payload(matched="5")),
+            httpx.Response(503),
+            httpx.Response(200, json=_sample_hsp_payload(matched="4")),
+        ],
+        seen,
+    )
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-01",
+        to_date="2026-01-14",
+    )
+
+    with client:
+        result = hsp.probe_service_metrics(
+            query,
+            out_dir=tmp_path,
+            chunk_days=7,
+            delay_s=1.5,
+            base_backoff_s=2.0,
+            client=client,
+            sleep=sleeps.append,
+            jitter=lambda d: d,
+        )
+
+    assert result.fetched_chunks == 2
+    assert result.resumed_chunks == 0
+    assert len(seen) == 4
+    # 4.0s from chunk 1 429 Retry-After, 1.5s polite delay before chunk 2,
+    # 2.0s from chunk 2 503 backoff; no trailing sleep after final chunk.
+    assert sleeps == [4.0, 1.5, 2.0]
+
+
+def test_probe_checkpoints_resume_force_and_zero_delay_on_cache_hit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Skip existing Parquet checkpoints with zero delay unless force=True."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-01",
+        to_date="2026-01-14",
+    )
+
+    # First run fetches both chunks and writes ZSTD Parquet checkpoints.
+    first_sleeps: list[float] = []
+    first_seen: list[httpx.Request] = []
+    first_client = _make_client(
+        [
+            httpx.Response(200, json=_sample_hsp_payload(matched="5")),
+            httpx.Response(200, json=_sample_hsp_payload(matched="10")),
+        ],
+        first_seen,
+    )
+    with first_client:
+        first = hsp.probe_service_metrics(
+            query,
+            out_dir=tmp_path,
+            chunk_days=7,
+            delay_s=1.5,
+            client=first_client,
+            sleep=first_sleeps.append,
+        )
+
+    assert first.fetched_chunks == 2
+    assert first.resumed_chunks == 0
+    assert len(first_seen) == 2
+    assert first_sleeps == [1.5]
+    assert len(first.checkpoint_paths) == 2
+    assert all(p.is_file() for p in first.checkpoint_paths)
+    # Atomic write must leave no temporary files behind.
+    assert sorted(tmp_path.iterdir()) == sorted(first.checkpoint_paths)
+    for path in first.checkpoint_paths:
+        reloaded = pl.read_parquet(path)
+        assert reloaded.schema == hsp.HSP_METRICS_SCHEMA
+
+    # Second run resumes both chunks with zero HTTP requests and zero sleeps.
+    resume_sleeps: list[float] = []
+    resume_seen: list[httpx.Request] = []
+    resume_client = _make_client([], resume_seen)
+    with resume_client:
+        resumed = hsp.probe_service_metrics(
+            query,
+            out_dir=tmp_path,
+            chunk_days=7,
+            delay_s=1.5,
+            client=resume_client,
+            sleep=resume_sleeps.append,
+        )
+
+    assert resumed.fetched_chunks == 0
+    assert resumed.resumed_chunks == 2
+    assert resume_seen == []
+    assert resume_sleeps == []
+    assert resumed.dataframe.height == first.dataframe.height
+    assert resumed.dataframe.schema == hsp.HSP_METRICS_SCHEMA
+
+    # Third run with force=True re-fetches all chunks and updates checkpoints.
+    force_sleeps: list[float] = []
+    force_seen: list[httpx.Request] = []
+    force_client = _make_client(
+        [
+            httpx.Response(200, json=_sample_hsp_payload(matched="7")),
+            httpx.Response(200, json=_sample_hsp_payload(matched="8")),
+        ],
+        force_seen,
+    )
+    with force_client:
+        forced = hsp.probe_service_metrics(
+            query,
+            out_dir=tmp_path,
+            chunk_days=7,
+            delay_s=1.5,
+            force=True,
+            client=force_client,
+            sleep=force_sleeps.append,
+        )
+
+    assert forced.fetched_chunks == 2
+    assert forced.resumed_chunks == 0
+    assert len(force_seen) == 2
+    assert force_sleeps == [1.5]
+    assert sorted(tmp_path.iterdir()) == sorted(forced.checkpoint_paths)
+
+
+def test_probe_partial_resume_only_sleeps_between_http_calls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Apply polite delay only between consecutive live HTTP requests."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-01",
+        to_date="2026-01-21",
+    )
+
+    # Pre-seed only the middle chunk checkpoint.
+    mid_path = hsp.checkpoint_path_for_chunk(
+        tmp_path, query, date(2026, 1, 8), date(2026, 1, 14)
+    )
+    mid_df = hsp.parse_service_metrics_response(
+        _sample_hsp_payload(matched="3"),
+        query,
+        date(2026, 1, 8),
+        date(2026, 1, 14),
+    )
+    hsp._write_parquet_atomic(mid_df, mid_path)
+
+    sleeps: list[float] = []
+    seen: list[httpx.Request] = []
+    client = _make_client(
+        [
+            httpx.Response(200, json=_sample_hsp_payload(matched="2")),
+            httpx.Response(200, json=_sample_hsp_payload(matched="4")),
+        ],
+        seen,
+    )
+    with client:
+        result = hsp.probe_service_metrics(
+            query,
+            out_dir=tmp_path,
+            chunk_days=7,
+            delay_s=1.5,
+            client=client,
+            sleep=sleeps.append,
+        )
+
+    assert result.fetched_chunks == 2
+    assert result.resumed_chunks == 1
+    assert len(seen) == 2
+    assert sleeps == [1.5]
+
+
+def test_atomic_write_cleans_up_temp_file_on_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Remove temporary file and avoid corrupt target on os.replace error."""
+    target = tmp_path / "checkpoint.parquet"
+    df = pl.DataFrame(schema=hsp.HSP_METRICS_SCHEMA)
+
+    def boom(_src: Path | str, _dst: Path | str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", boom)
+
+    with pytest.raises(OSError, match="disk full"):
+        hsp._write_parquet_atomic(df, target)
+
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_checkpoint_paths_are_distinct_across_query_dimensions(
+    tmp_path: Path,
+) -> None:
+    """Encode every query dimension so distinct queries never collide."""
+    base = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+        from_time="0730",
+        to_time="0930",
+        days="WEEKDAY",
+        toc_filter=["GN"],
+        tolerance=[3, 5, 10],
+    )
+    chunk_from = date(2026, 1, 5)
+    chunk_to = date(2026, 1, 11)
+
+    variants = [
+        hsp.checkpoint_path_for_chunk(tmp_path, base, chunk_from, chunk_to),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            hsp.build_query(
+                from_loc="PBW",
+                to_loc="KGX",
+                from_date="2026-01-05",
+                to_date="2026-01-11",
+                toc_filter=["GN"],
+            ),
+            chunk_from,
+            chunk_to,
+        ),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            hsp.build_query(
+                from_loc="HAT",
+                to_loc="FPK",
+                from_date="2026-01-05",
+                to_date="2026-01-11",
+                toc_filter=["GN"],
+            ),
+            chunk_from,
+            chunk_to,
+        ),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            base,
+            date(2026, 1, 5),
+            date(2026, 1, 10),
+        ),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            hsp.build_query(
+                from_loc="HAT",
+                to_loc="KGX",
+                from_date="2026-01-05",
+                to_date="2026-01-11",
+                from_time="0800",
+                to_time="0930",
+                toc_filter=["GN"],
+            ),
+            chunk_from,
+            chunk_to,
+        ),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            hsp.build_query(
+                from_loc="HAT",
+                to_loc="KGX",
+                from_date="2026-01-05",
+                to_date="2026-01-11",
+                days="SATURDAY",
+                toc_filter=["GN"],
+            ),
+            chunk_from,
+            chunk_to,
+        ),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            hsp.build_query(
+                from_loc="HAT",
+                to_loc="KGX",
+                from_date="2026-01-05",
+                to_date="2026-01-11",
+                toc_filter=None,
+            ),
+            chunk_from,
+            chunk_to,
+        ),
+        hsp.checkpoint_path_for_chunk(
+            tmp_path,
+            hsp.build_query(
+                from_loc="HAT",
+                to_loc="KGX",
+                from_date="2026-01-05",
+                to_date="2026-01-11",
+                toc_filter=["GN"],
+                tolerance=[3, 5, 15],
+            ),
+            chunk_from,
+            chunk_to,
+        ),
+    ]
+    assert len(set(variants)) == len(variants)
+
+
+def test_format_summary_weighted_aggregation_across_chunks() -> None:
+    """Weight punctuality and deduplicate matched counts across chunks."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-18",
+        toc_filter=["GN"],
+    )
+    chunk1 = hsp.parse_service_metrics_response(
+        _sample_hsp_payload(
+            matched="5",
+            metrics=[
+                {
+                    "tolerance_value": "3",
+                    "num_tolerance": "4",
+                    "num_not_tolerance": "1",
+                    "percent_tolerance": "80.0",
+                    "global_tolerance": False,
+                },
+                {
+                    "tolerance_value": "5",
+                    "num_tolerance": "5",
+                    "num_not_tolerance": "0",
+                    "percent_tolerance": "100.0",
+                    "global_tolerance": True,
+                },
+            ],
+        ),
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+    chunk2 = hsp.parse_service_metrics_response(
+        _sample_hsp_payload(
+            matched="10",
+            metrics=[
+                {
+                    "tolerance_value": "3",
+                    "num_tolerance": "5",
+                    "num_not_tolerance": "5",
+                    "percent_tolerance": "50.0",
+                    "global_tolerance": False,
+                },
+                {
+                    "tolerance_value": "5",
+                    "num_tolerance": "8",
+                    "num_not_tolerance": "2",
+                    "percent_tolerance": "80.0",
+                    "global_tolerance": True,
+                },
+            ],
+        ),
+        query,
+        date(2026, 1, 12),
+        date(2026, 1, 18),
+    )
+    result = hsp.HspProbeResult(
+        query=query,
+        dataframe=pl.concat([chunk1, chunk2], how="vertical"),
+        fetched_chunks=1,
+        resumed_chunks=1,
+        checkpoint_paths=(),
+    )
+
+    summary = hsp.format_summary(result)
+
+    assert "HAT -> KGX" in summary
+    assert "2026-01-05 to 2026-01-18" in summary
+    assert "TOC: GN" in summary
+    assert "Chunks: 2 total (1 fetched, 1 resumed)" in summary
+    assert "<=3m" in summary
+    assert "<=5m" in summary
+    # Total matched across 2 chunks is 5 + 10 = 15 (not 30 from 2 tolerances).
+    # Weighted <=3m is (4 + 5) / (5 + 10) = 60.0% (not unweighted 65.0%).
+    # Weighted <=5m is (5 + 8) / (5 + 10) = 86.7% (not unweighted 90.0%).
+    data_lines = [line for line in summary.splitlines() if line.startswith("GN")]
+    assert len(data_lines) == 1
+    assert "15" in data_lines[0]
+    assert "60.0%" in data_lines[0]
+    assert "86.7%" in data_lines[0]
+
+
+def test_format_summary_empty_results() -> None:
+    """Render a clear empty-results message with chunk counts."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+    )
+    result = hsp.HspProbeResult(
+        query=query,
+        dataframe=pl.DataFrame(schema=hsp.HSP_METRICS_SCHEMA),
+        fetched_chunks=1,
+        resumed_chunks=0,
+        checkpoint_paths=(),
+    )
+
+    summary = hsp.format_summary(result)
+
+    assert "Chunks: 1 total (1 fetched, 0 resumed)" in summary
+    assert "No matching services found." in summary
+
+
+def test_resolve_base_url_precedence_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve base URL from explicit arg, env var, or default."""
+    monkeypatch.delenv("RDM_HSP_BASE_URL", raising=False)
+    assert hsp.resolve_base_url() == hsp.DEFAULT_HSP_URL
+
+    monkeypatch.setenv("RDM_HSP_BASE_URL", "https://env.rdm.test/serviceMetrics")
+    assert hsp.resolve_base_url() == "https://env.rdm.test/serviceMetrics"
+    assert (
+        hsp.resolve_base_url("https://flag.rdm.test/serviceMetrics")
+        == "https://flag.rdm.test/serviceMetrics"
+    )
+
+    with pytest.raises(ValueError, match="base_url"):
+        hsp.resolve_base_url("   ")
