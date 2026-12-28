@@ -145,8 +145,13 @@ _LINE_SUFFIX_RE = re.compile(r"(?:^|\s+)line$", re.IGNORECASE)
 _SPACE_RE = re.compile(r"\s+")
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
 
-# Map TfL Unified API statusSeverity codes (< 10 indicate delays or closures)
-# to (cancellation weight, implied delay in seconds).
+# Non-operating TfL statusSeverity codes (normal overnight closures) excluded
+# from live reliability samples so closed hours do not dilute active service.
+_NON_OPERATING_SEVERITIES = frozenset({20})  # Service Closed
+
+# Map TfL Unified API statusSeverity codes to (cancel weight, implied delay s).
+# Good Service (10) and non-delay informational codes (e.g. 17-19) resolve to
+# (0.0, 0); active disruption codes above 10 (11, 16) are mapped explicitly.
 _SEVERITY_IMPACTS: dict[int, tuple[float, int]] = {
     0: (0.10, 480),  # Special Service
     1: (1.00, 1800),  # Closed
@@ -158,6 +163,8 @@ _SEVERITY_IMPACTS: dict[int, tuple[float, int]] = {
     7: (0.25, 720),  # Reduced Service
     8: (0.25, 720),  # Bus Service
     9: (0.03, 300),  # Minor Delays
+    11: (0.50, 1200),  # Part Closed
+    16: (1.00, 1800),  # Not Running
 }
 
 
@@ -797,9 +804,11 @@ def _timestamp_to_window_mask(value: Any) -> int:
 
 def _severity_impact(severity_code: int) -> tuple[float, int]:
     """Return `(cancel_weight, implied_delay_s)` for a TfL status severity."""
+    if severity_code in _SEVERITY_IMPACTS:
+        return _SEVERITY_IMPACTS[severity_code]
     if severity_code >= 10:
         return (0.0, 0)
-    return _SEVERITY_IMPACTS.get(severity_code, (0.15, 600))
+    return (0.15, 600)
 
 
 def _load_live_status_stats(
@@ -807,8 +816,10 @@ def _load_live_status_stats(
 ) -> dict[tuple[str, int], _LiveStatusStats]:
     """Aggregate empirical disruption rates per (line, window) from statuses.
 
-    Multiple status rows for the same `(polled_at_utc, line)` are collapsed to
-    the most severe (minimum) severity code so each poll counts once.
+    Non-operating status codes (e.g. 20 'Service Closed') are skipped so
+    normal overnight closures do not inflate sample counts or dilute disruption
+    rates. Multiple status rows for the same `(polled_at_utc, line)` are
+    collapsed to the highest-impact severity so each poll counts once.
 
     Args:
         files: Parquet files written by `tfl poll` or `tfl compact`.
@@ -819,7 +830,7 @@ def _load_live_status_stats(
     Raises:
         ValueError: If a Parquet file cannot be read or lacks required columns.
     """
-    # (line, window_mask, polled_at_utc) -> minimum severity code in that poll.
+    # (line, window_mask, polled_at_utc) -> highest-impact severity in poll.
     per_poll: dict[tuple[str, int, Any], int] = {}
 
     for path in files:
@@ -851,6 +862,8 @@ def _load_live_status_stats(
                 sev = int(raw_sev)
             except TypeError, ValueError:
                 continue
+            if sev in _NON_OPERATING_SEVERITIES:
+                continue
 
             raw_line = row[name_col] if name_col is not None else None
             if (raw_line is None or not str(raw_line).strip()) and id_col is not None:
@@ -865,7 +878,7 @@ def _load_live_status_stats(
             line = normalize_line_name(str(raw_line))
             key = (line, window_mask, ts)
             prev = per_poll.get(key)
-            if prev is None or sev < prev:
+            if prev is None or _severity_impact(sev) > _severity_impact(prev):
                 per_poll[key] = sev
 
     grouped: defaultdict[tuple[str, int], list[int]] = defaultdict(list)

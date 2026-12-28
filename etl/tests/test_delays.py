@@ -741,3 +741,132 @@ def test_load_delay_profiles_rejects_invalid_and_conflicting_entries(
     )
     with pytest.raises(ValueError, match="Conflicting profile_id"):
         load_delay_profiles(conflict_json)
+
+
+def test_service_closed_polls_are_skipped_in_saturday_late_window(
+    tmp_path: Path,
+) -> None:
+    """Skip severity 20 ('Service Closed') so overnight closures keep EJT."""
+    ejt_csv = tmp_path / "ejt.csv"
+    ejt_csv.write_text(
+        "line,ejt_mins,operated_pct\nBakerloo,4.0,96.0\nCentral,5.0,95.0\n",
+        encoding="utf-8",
+    )
+
+    # Sunday 00:30 UTC = 01:30 BST (WINDOW_SATURDAY_LATE).
+    sat_late = datetime(2026, 4, 12, 0, 30, tzinfo=UTC)
+    # Bakerloo is closed overnight (non-Night Tube): 60 polls of code 20 must
+    # be skipped completely so EJT is not overridden by a zero-delay profile.
+    bakerloo_closed = _make_status_frame(
+        line_id="bakerloo",
+        line_name="Bakerloo",
+        start_utc=sat_late,
+        severities=[20] * 60,
+    )
+    # Central has 50 operating polls (40 Good Service, 10 Severe Delays) plus
+    # 30 closed polls at distinct timestamps: closed polls must not dilute the
+    # disruption rate (10 * 0.15 / 50 = 300 bps, not / 80).
+    central_mixed = _make_status_frame(
+        line_id="central",
+        line_name="Central",
+        start_utc=sat_late,
+        severities=[10] * 40 + [6] * 10 + [20] * 30,
+    )
+    statuses_pq = tmp_path / "sat_late_statuses.parquet"
+    pl.concat([bakerloo_closed, central_mixed]).write_parquet(statuses_pq)
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        ejt_path=ejt_csv,
+        tfl_statuses_path=statuses_pq,
+        min_live_samples=50,
+    )
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+
+    assert ("Bakerloo", WINDOW_SATURDAY_LATE) not in by_key
+    assert by_key["Bakerloo", WINDOW_ALL].source == "ejt"
+    assert ("Central", WINDOW_SATURDAY_LATE) in by_key
+    central_live = by_key["Central", WINDOW_SATURDAY_LATE]
+    assert central_live.source == "live"
+    assert central_live.p_cancel_bps == round((10 * 0.15 / 50) * MAX_CANCEL_BPS)
+
+
+def test_disruption_severity_codes_above_ten_are_mapped_explicitly(
+    tmp_path: Path,
+) -> None:
+    """Map TfL codes 11 ('Part Closed') and 16 ('Not Running') as disruptions."""
+    assert delays._severity_impact(11) == (0.50, 1200)
+    assert delays._severity_impact(16) == (1.00, 1800)
+    assert delays._severity_impact(10) == (0.0, 0)
+    assert delays._severity_impact(18) == (0.0, 0)
+    assert delays._severity_impact(19) == (0.0, 0)
+
+    am_start = datetime(2026, 1, 12, 8, 0, tzinfo=UTC)
+    # 40 polls: 30 Good Service (10), 5 Part Closed (11), 5 Not Running (16).
+    statuses_pq = tmp_path / "high_codes.parquet"
+    _make_status_frame(
+        line_id="district",
+        line_name="District",
+        start_utc=am_start,
+        severities=[10] * 30 + [11] * 5 + [16] * 5,
+    ).write_parquet(statuses_pq)
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        tfl_statuses_path=statuses_pq,
+        min_live_samples=40,
+    )
+    assert len(result.profiles) == 1
+    district = result.profiles[0]
+    assert district.line == "District"
+    assert district.window_mask == WINDOW_WEEKDAY_AM
+    # Cancel rate: (5 * 0.50 + 5 * 1.00) / 40 = 0.1875 -> 1875 bps.
+    assert district.p_cancel_bps == 1875
+    # Top 25% of polls are disrupted (P80 -> 1200 s, P90 -> 1800 s).
+    assert district.delay_quantiles_s[5] == 1200
+    assert district.delay_quantiles_s[6] == 1800
+
+
+@pytest.mark.parametrize(
+    ("first_sev", "second_sev", "expected_cancel_bps", "expected_delay_s"),
+    [
+        (0, 2, 10_000, 1800),
+        (2, 0, 10_000, 1800),
+        (0, 5, 5_000, 1200),
+        (5, 0, 5_000, 1200),
+        (10, 6, 1_500, 900),
+        (6, 10, 1_500, 900),
+        (10, 16, 10_000, 1800),
+        (16, 10, 10_000, 1800),
+    ],
+)
+def test_live_status_dedup_selects_highest_impact_regardless_of_order(
+    tmp_path: Path,
+    first_sev: int,
+    second_sev: int,
+    expected_cancel_bps: int,
+    expected_delay_s: int,
+) -> None:
+    """Deduplicate same-poll statuses by highest impact, not numeric min."""
+    am_start = datetime(2026, 1, 12, 8, 0, tzinfo=UTC)
+    poll_count = 20
+    first_df = _make_status_frame(
+        line_id="northern",
+        line_name="Northern",
+        start_utc=am_start,
+        severities=[first_sev] * poll_count,
+    )
+    second_df = _make_status_frame(
+        line_id="northern",
+        line_name="Northern",
+        start_utc=am_start,
+        severities=[second_sev] * poll_count,
+    )
+    statuses_pq = tmp_path / f"dedup_{first_sev}_{second_sev}.parquet"
+    pl.concat([first_df, second_df]).write_parquet(statuses_pq)
+
+    stats = delays._load_live_status_stats([statuses_pq])
+    northern = stats["Northern", WINDOW_WEEKDAY_AM]
+    assert northern.sample_count == poll_count
+    assert northern.p_cancel_bps == expected_cancel_bps
+    assert northern.quantiles_s == (expected_delay_s,) * 9
