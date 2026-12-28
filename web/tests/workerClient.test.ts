@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OFFICE_HUBS, hubToPinInput, type IsochroneResponse, type WorkerRequest, type WorkerResponse } from "../src/worker/types";
+import { getOfficeHub, hubToPinInput, type IsochroneResponse, type WorkerRequest, type WorkerResponse } from "../src/worker/types";
 import {
   LatestWinsSequencer,
   RouterWorkerClient,
@@ -101,7 +101,7 @@ describe("RouterWorkerClient", () => {
   it("resolves INIT and enforces latest-wins on overlapping COMPUTE_ISOCHRONE requests", async () => {
     const port = new FakeWorkerPort();
     const client = new RouterWorkerClient(port);
-    const kingsCross = OFFICE_HUBS[0]!;
+    const kingsCross = getOfficeHub("kings_cross");
 
     const initPromise = client.init({ snapshotBaseUrl: "" });
     const initMsg = port.sent[0]!;
@@ -170,7 +170,7 @@ describe("RouterWorkerClient", () => {
   it("rejects all pending promises when worker emits error or messageerror events", async () => {
     const port = new FakeWorkerPort();
     const client = new RouterWorkerClient(port);
-    const kingsCross = OFFICE_HUBS[0]!;
+    const kingsCross = getOfficeHub("kings_cross");
 
     const initPromise = client.init({ snapshotBaseUrl: "" });
     const isoPromise = client.computeIsochrone({

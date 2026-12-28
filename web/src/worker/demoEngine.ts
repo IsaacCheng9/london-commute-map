@@ -431,7 +431,7 @@ const LINES: Readonly<Record<string, LineProfile>> = {
 };
 
 const STATIONS: readonly StationDef[] = [
-  // Seven preset office hubs
+  // Major office areas
   {
     id: "kings_cross",
     name: "King's Cross St Pancras",

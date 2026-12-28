@@ -37,7 +37,7 @@ Serve the wasm-bindgen web target glue alongside `router_wasm_bg.wasm`. The work
 
 National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data. The inspector states this difference with both engines, and labels demo figures as illustrative.
 
-Preset hubs use matching timetable stop names. Dropped pins use the shortest walk edge in their resolution-9 cell. The worker adjusts the station time for that walk. When partners have different walks it runs separate queries and takes the maximum. Unsupported locations return a routing error.
+Preset offices look up their station by its exact name in the timetable, such as Oxford Circus for Soho / Mayfair. Dropped pins use the shortest walk edge in their resolution-9 cell. The worker adjusts the station time for that walk. When partners have different walks it runs separate queries and takes the maximum. Unsupported locations return a routing error.
 
 ## Binary Snapshot Contract
 

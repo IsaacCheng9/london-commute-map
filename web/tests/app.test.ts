@@ -241,9 +241,9 @@ describe("application routing and map interactions", () => {
     expect(el(".pill--metric").textContent).not.toContain("ms");
     clickMap();
     expect(requests).toHaveLength(0);
-    el(".hub-chip:nth-child(2)").click();
-    const stale = next("COMPUTE_ISOCHRONE");
     el(".hub-chip:first-child").click();
+    const stale = next("COMPUTE_ISOCHRONE");
+    el(".hub-chip:nth-child(2)").click();
     await route();
     await reply({
       type: "ERROR",
@@ -253,7 +253,7 @@ describe("application routing and map interactions", () => {
     expect(features()).toHaveLength(1);
     expect(el('[role="alert"]').hidden).toBe(true);
     expect(el(".snap-caption").textContent).toContain(
-      "snapped to King's Cross",
+      "snapped to Liverpool Street",
     );
   });
 
