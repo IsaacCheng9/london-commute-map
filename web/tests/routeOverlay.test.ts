@@ -351,4 +351,42 @@ describe("buildRouteOverlayGeoJson", () => {
     expect(emptyOverlay.lines.features).toHaveLength(0);
     expect(emptyOverlay.stops.features).toHaveLength(0);
   });
+
+  it("prefers exact homeStationName match over inverted geometry so walk legs stay uncrossed", () => {
+    // Footpath barriers or approximate hex centroids can place homeCoords
+    // closer to lastCoords and officeCoords closer to firstCoords as the crow
+    // flies, inverting the squared-distance heuristic.
+    const homeCoords: readonly [number, number] = [-0.015, 51.502];
+    const officeCoords: readonly [number, number] = [-0.006, 51.501];
+    const firstCoords: readonly [number, number] = [-0.003, 51.5];
+    const lastCoords: readonly [number, number] = [-0.0195, 51.5035];
+
+    const inverted = makeBaseExplanation({
+      bestStationName: "North Greenwich",
+      pinAStationName: "North Greenwich",
+      homeCoords,
+      officeCoords,
+      legs: [
+        {
+          routeName: "Jubilee line",
+          mode: "tube",
+          fromStop: "North Greenwich",
+          toStop: "Canary Wharf",
+          fromCoords: firstCoords,
+          toCoords: lastCoords,
+          durationMins: 3,
+          cancelRatePct: 1.6,
+          p90DelayMins: 4,
+        },
+      ],
+    });
+
+    const overlay = buildRouteOverlayGeoJson(inverted);
+    const walks = overlay.lines.features.filter(
+      (f) => f.properties.kind === "walk",
+    );
+    expect(walks).toHaveLength(2);
+    expect(walks[0]?.geometry.coordinates).toEqual([homeCoords, firstCoords]);
+    expect(walks[1]?.geometry.coordinates).toEqual([lastCoords, officeCoords]);
+  });
 });

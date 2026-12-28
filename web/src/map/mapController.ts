@@ -44,7 +44,7 @@ const LONDON_ZOOM = 10.1;
 
 export type RoutePinSlot = "A" | "B";
 export type RouteLineKind = "transit" | "walk" | "transfer";
-export type RouteStopRole = "terminal" | "interchange" | "stop";
+export type RouteStopRole = "terminal" | "interchange";
 
 export interface RouteLineFeatureProperties {
   readonly kind: RouteLineKind;
@@ -160,6 +160,14 @@ function inferHomeboundDirection(
   officeCoords: readonly [number, number] | undefined,
   homeStationName: string | undefined,
 ): boolean {
+  if (homeStationName) {
+    const baseHome = baseStationName(homeStationName);
+    const firstMatches = baseStationName(firstStop) === baseHome;
+    const lastMatches = baseStationName(lastStop) === baseHome;
+    if (lastMatches && !firstMatches) return true;
+    if (firstMatches && !lastMatches) return false;
+  }
+
   if (!coordsEqual(firstCoords, lastCoords)) {
     if (homeCoords && officeCoords) {
       const forward =
@@ -184,14 +192,6 @@ function inferHomeboundDirection(
         return toFirst < toLast;
       }
     }
-  }
-
-  if (homeStationName) {
-    const baseHome = baseStationName(homeStationName);
-    const firstMatches = baseStationName(firstStop) === baseHome;
-    const lastMatches = baseStationName(lastStop) === baseHome;
-    if (lastMatches && !firstMatches) return true;
-    if (firstMatches && !lastMatches) return false;
   }
 
   return false;
@@ -298,15 +298,13 @@ function appendRouteFeatures(
       return;
     }
     // Prefer the shorter entrance station name when a platform stop shares its
-    // coordinates, and keep terminal > interchange > stop priority.
+    // coordinates, and keep terminal > interchange priority.
     const nextName =
       name.length < existing.name.length ? name : existing.name;
     const nextRole: RouteStopRole =
       existing.role === "terminal" || role === "terminal"
         ? "terminal"
-        : existing.role === "interchange" || role === "interchange"
-          ? "interchange"
-          : "stop";
+        : "interchange";
     routeStops.set(key, { name: nextName, coords: existing.coords, role: nextRole });
   };
 
