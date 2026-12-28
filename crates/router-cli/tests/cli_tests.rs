@@ -58,7 +58,8 @@ fn bench_queries_arrive_by_the_hub() {
 
 #[test]
 fn validate_reports_scheduled_and_saturday_late_times_for_every_journey() {
-    // Scheduled times and the Saturday column do not depend on the seed.
+    // Scheduled times and the Saturday column do not depend on the seed. The
+    // last row also pins the seed-42 P50, P90, and delta, which all differ.
     let expected = [
         ("1 Hatfield -> King's Cross ArriveBy 30m ", " 55m (24:25)"),
         ("2 Stratford -> King's Cross ArriveBy 7m ", " 15m (23:45)"),
@@ -76,7 +77,7 @@ fn validate_reports_scheduled_and_saturday_late_times_for_every_journey() {
         ("8 St Albans -> King's Cross ArriveBy 30m ", " 29m (23:59)"),
         ("9 Reading -> Paddington ArriveBy 30m ", " 35m (24:05)"),
         (
-            "10 Leicester Square -> Hatfield (Sat 23:30) DepartAfter 55m ",
+            "10 Leicester Square -> Hatfield (Sat 23:30) DepartAfter 55m 58m 81m +26m ",
             " 55m (24:25)",
         ),
     ];
@@ -114,7 +115,7 @@ fn explain_selects_the_saturday_late_depart_after_journey_by_index() {
         &[
             "Journey Explanation: Leicester Square -> Hatfield (Sat 23:30)\n",
             "Best station: Hatfield (walk: 5m)",
-            "Door-to-door: Scheduled 60m, ",
+            "Door-to-door: Scheduled 60m, P50 63m, P90 86m\n",
             "1. [Tube] Piccadilly Line (Leicester Square -> King's Cross) 23:36 -> 23:44 (8m ",
             "2. [National Rail] Great Northern (King's Cross -> Hatfield) 23:55 -> 24:25 (30m ",
         ],
@@ -132,5 +133,29 @@ fn explain_selects_a_journey_by_case_insensitive_name() {
             "1. [Tube] Northern Line (Old Street -> King's Cross) 08:43 -> 08:47 (4m ",
             "2. [Tube] Circle & H&C Line (King's Cross -> Paddington) 08:49 -> 08:59 (10m ",
         ],
+    );
+}
+
+#[test]
+fn explain_prints_transfer_endpoints_in_travel_order() {
+    let output = run_cli(&["explain", "--journey", "5"]);
+    assert_contains_all(
+        &output,
+        &["2. [Transfer] Liverpool Street -> Bank (6m walk)\n"],
+    );
+}
+
+#[test]
+fn unknown_subcommand_fails_with_error_on_stderr() {
+    let output = Command::new(env!("CARGO_BIN_EXE_router-cli"))
+        .arg("nope")
+        .output()
+        .expect("run router-cli");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        stderr.starts_with("error: unknown subcommand 'nope'"),
+        "got: {stderr}"
     );
 }
