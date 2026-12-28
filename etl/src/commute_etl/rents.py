@@ -1371,3 +1371,8 @@ def register_rents_commands(subparsers: Any) -> None:
         ),
     )
     build_parser.set_defaults(handler=_run_rents_build)
+
+    # Lazy import avoids a circular dependency with housing_prep helpers.
+    from commute_etl.housing_prep import register_rents_prep_command
+
+    register_rents_prep_command(rents_subparsers)
