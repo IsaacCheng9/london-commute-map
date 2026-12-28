@@ -11,6 +11,7 @@ import {
   type MapInteractionMode,
 } from "./map/mapController";
 import { createInitialAppState, type AppState } from "./state/appState";
+import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ControlPanel } from "./ui/controlPanel";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import {
@@ -24,6 +25,18 @@ import {
   SupersededRequestError,
 } from "./worker/workerClient";
 
+const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
+  "mode",
+  "trip",
+  "maxCutoffMins",
+  "maxRentGbp",
+  "overlayMode",
+  "coupleMode",
+  "pinA",
+  "pinB",
+  "selectedHexId",
+];
+
 function bootstrap(): void {
   const mapEl = document.getElementById("map");
   const panelEl = document.getElementById("control-panel");
@@ -33,7 +46,10 @@ function bootstrap(): void {
     throw new Error("Required application mount nodes are missing.");
   }
 
-  let state: AppState = createInitialAppState();
+  let state: AppState = parseUrlState(
+    window.location.search,
+    createInitialAppState(),
+  );
   let routingReady = false;
   let revision = 0;
   const workerClient = new RouterWorkerClient();
@@ -162,6 +178,9 @@ function bootstrap(): void {
 
   function setState(patch: Partial<AppState>): void {
     state = { ...state, ...patch };
+    if (URL_SYNCED_KEYS.some((key) => key in patch)) {
+      writeUrlState(state);
+    }
   }
 
   function refreshControlPanel(): void {
@@ -228,7 +247,11 @@ function bootstrap(): void {
       refreshVisualLayers();
 
       if (state.selectedHexId) {
-        void selectHex(state.selectedHexId);
+        if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
+          void selectHex(state.selectedHexId);
+        } else {
+          setState({ selectedHexId: null });
+        }
       }
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
@@ -298,6 +321,7 @@ function bootstrap(): void {
   }
 
   async function start(): Promise<void> {
+    mapController.setOverlayMode(state.overlayMode);
     refreshControlPanel();
     try {
       const ack = await workerClient.init({

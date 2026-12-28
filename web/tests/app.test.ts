@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
+import { latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getHexFillColorExpression,
+  getHexFillOpacityExpression,
   UNREACHABLE_FILL,
   type HexFeatureCollection,
 } from "../src/map/hexLayer";
@@ -183,6 +186,7 @@ describe("application routing and map interactions", () => {
       .calls) {
       if (type === "keydown") target.removeEventListener(type, listener);
     }
+    window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -619,6 +623,129 @@ describe("application routing and map interactions", () => {
       ["get", "h3Index"],
       "",
     ]);
+  });
+
+  it("hydrates search state from URL query parameters on startup", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    addLayer.mockClear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?mode=scheduled&trip=evening&a=bank&couple=1&b=farringdon&cutoff=45&overlay=rent&hex=${h3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+
+    const computeReq = next("COMPUTE_ISOCHRONE");
+    expect(computeReq.payload).toMatchObject({
+      mode: "scheduled",
+      trip: "evening",
+      maxCutoffMins: 45,
+      pinA: { hubId: "bank_monument", label: "Bank" },
+      pinB: { hubId: "farringdon", label: "Farringdon" },
+    });
+
+    const result = engine.computeIsochrone(computeReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    listeners.get("style.load")?.({});
+
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "commute-hexes-fill",
+        paint: expect.objectContaining({
+          "fill-color": getHexFillColorExpression("rent"),
+          "fill-opacity": getHexFillOpacityExpression("rent"),
+        }),
+      }),
+    );
+
+    expect(el(".horizon-pill:first-child").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(
+      el('[aria-label="Weekday Trip"] button:last-child').getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
+    expect(el(".pin-b-section").hidden).toBe(false);
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
+    expect(
+      el(".segmented-control:last-child button:last-child").classList.contains(
+        "is-active",
+      ),
+    ).toBe(true);
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+  });
+
+  it("syncs control changes to window.location.search via replaceState", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    expect(window.location.search).toBe("");
+
+    el(".horizon-pill:first-child").click();
+    await route();
+    expect(window.location.search).toBe("?mode=scheduled");
+
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
+
+    el(".couple-toggle input").click();
+    await route();
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45&couple=1");
+    expect(replaceSpy).toHaveBeenCalled();
+  });
+
+  it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    const unmappedHex = latLngToCell(51.5007, -0.1246, 9);
+    expect(unmappedHex).not.toBe(h3Index);
+    window.history.replaceState(null, "", `/?mode=scheduled&hex=${unmappedHex}`);
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    listeners.get("style.load")?.({});
+
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("?mode=scheduled");
+
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
   });
 });
 
