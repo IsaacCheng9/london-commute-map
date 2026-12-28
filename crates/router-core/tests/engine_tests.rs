@@ -559,10 +559,13 @@ fn explaining_an_unreachable_hex_returns_no_station_or_legs() {
     )
     .unwrap();
     assert_eq!(explanation.scheduled_mins, UNREACHABLE);
+    assert_eq!(explanation.p50_mins, UNREACHABLE);
+    assert_eq!(explanation.p90_mins, UNREACHABLE);
     assert_eq!(explanation.best_station_id, None);
     assert_eq!(explanation.best_station_name, None);
     assert_eq!(explanation.walk_mins, None);
     assert_eq!(explanation.legs, [] as [JourneyLeg; 0]);
+    assert!(explanation.dominant_risk.is_none());
 }
 
 #[test]
