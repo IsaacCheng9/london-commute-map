@@ -37,11 +37,11 @@ export interface HexFeatureProperties {
   readonly satLateMins: number;
   readonly medianRentGbp: number;
   readonly medianPriceKGbp: number;
-  readonly bestStationName: string;
-  readonly walkMins: number;
-  readonly pinAMins: number;
-  readonly pinBMins: number;
-  readonly reliabilitySource: ReliabilitySource;
+  readonly bestStationName?: string;
+  readonly walkMins?: number;
+  readonly pinAMins?: number;
+  readonly pinBMins?: number;
+  readonly reliabilitySource?: ReliabilitySource;
 }
 
 export interface HexPolygonFeature {

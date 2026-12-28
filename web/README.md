@@ -33,6 +33,10 @@ cp .env.example .env.local
 
 When `VITE_SNAPSHOT_BASE_URL` is configured, the Web Worker validates the v1 binary headers and columnar payloads (`LCMT`, `LCMD`, `LCMW`, `LCMR`), parses `h3_walks.bin` and `rents.bin`, and delegates routing to `router-wasm`. If remote snapshots or WASM fail to load, it gracefully falls back to the built-in London engine and reports status in the control panel.
 
+Serve the wasm-bindgen web target glue alongside `router_wasm_bg.wasm`. The worker constructs `WasmRouter.from_snapshots` and caches the last pair of weekday and Saturday results. Weekdays arrive by 09:00, and Saturday shows scheduled travel home departing at 23:30. Both windows use 50 draws and seed 42. Station names and legs come from the scheduled route returned by `explain_hex` on selection.
+
+Preset hubs use matching timetable stop names. Dropped pins use the shortest walk edge in their resolution-9 cell. The worker adjusts the station time for that walk. When partners have different walks it runs separate queries and takes the maximum. Unsupported locations return a routing error.
+
 ## Binary Snapshot Contract
 
 All four v1 snapshot binaries are little-endian and begin with an 8-byte common prefix (`magic[4]`, `version: u16 = 1`, `flags: u16 = 0`), validated in [`src/worker/snapshotClient.ts`](src/worker/snapshotClient.ts):

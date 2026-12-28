@@ -2146,6 +2146,8 @@ export class LondonDemoEngine {
       medianRentGbp: hex.medianRentGbp,
       medianPriceKGbp: hex.medianPriceKGbp,
       legs: evalA.legs,
+      pinAStationName: evalA.bestStationName,
+      pinAWalkMins: evalA.walkMins,
       pinBStationName: evalB.bestStationName,
       pinBWalkMins: evalB.walkMins,
       pinBLegs: evalB.legs,

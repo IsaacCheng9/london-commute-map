@@ -130,12 +130,12 @@ export interface HexCommuteCell {
   readonly satLateMins: number | null;
   readonly medianRentGbp: number;
   readonly medianPriceKGbp: number;
-  readonly bestStationId: string;
-  readonly bestStationName: string;
-  readonly walkMins: number;
-  readonly pinAMins: number | null;
-  readonly pinBMins: number | null;
-  readonly reliabilitySource: ReliabilitySource;
+  readonly bestStationId?: string;
+  readonly bestStationName?: string;
+  readonly walkMins?: number;
+  readonly pinAMins?: number | null;
+  readonly pinBMins?: number | null;
+  readonly reliabilitySource?: ReliabilitySource;
 }
 
 export interface IsochroneRequest {
@@ -159,20 +159,20 @@ export interface IsochroneResponse {
 
 export interface RouteLeg {
   readonly routeName: string;
-  readonly operator: string;
-  readonly mode: TransitMode;
+  readonly operator?: string;
+  readonly mode?: TransitMode;
   readonly fromStop: string;
   readonly toStop: string;
   readonly durationMins: number;
   readonly cancelRatePct: number;
   readonly p90DelayMins: number;
-  readonly reliabilitySource: "hsp" | "tfl_ejt";
+  readonly reliabilitySource?: "hsp" | "tfl_ejt";
 }
 
 export interface HexExplanation {
   readonly h3Index: string;
-  readonly bestStationName: string;
-  readonly walkMins: number;
+  readonly bestStationName?: string;
+  readonly walkMins?: number;
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
   readonly p90Mins: number | null;
@@ -180,12 +180,14 @@ export interface HexExplanation {
   readonly medianRentGbp: number;
   readonly medianPriceKGbp: number;
   readonly legs: readonly RouteLeg[];
+  readonly pinAStationName?: string;
+  readonly pinAWalkMins?: number;
   readonly pinBStationName?: string;
   readonly pinBWalkMins?: number;
   readonly pinBLegs?: readonly RouteLeg[];
   readonly degradationDriver: string;
   readonly reliabilityNotice: string;
-  readonly reliabilitySource: ReliabilitySource;
+  readonly reliabilitySource?: ReliabilitySource;
 }
 
 export interface WorkerInitConfig {

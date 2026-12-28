@@ -72,7 +72,7 @@ export class HexInspectorCard {
     const titleBlock = document.createElement("div");
     const title = document.createElement("h2");
     title.className = "inspector-card__title";
-    title.textContent = explanation.bestStationName;
+    title.textContent = explanation.bestStationName ?? "No scheduled route";
 
     const meta = document.createElement("div");
     meta.className = "inspector-card__meta";
@@ -84,7 +84,8 @@ export class HexInspectorCard {
     h3Tag.className = "h3-chip";
     h3Tag.textContent = explanation.h3Index;
 
-    meta.append(walkTag, h3Tag);
+    if (explanation.walkMins !== undefined) meta.append(walkTag);
+    meta.append(h3Tag);
     titleBlock.append(title, meta);
 
     const closeBtn = document.createElement("button");
@@ -190,8 +191,8 @@ export class HexInspectorCard {
       legsTitle,
       this.renderLegList(
         explanation.legs,
-        explanation.bestStationName,
-        explanation.walkMins,
+        pinBLabel ? explanation.pinAStationName : explanation.bestStationName,
+        pinBLabel ? explanation.pinAWalkMins : explanation.walkMins,
       ),
     );
 
@@ -214,8 +215,8 @@ export class HexInspectorCard {
         legsBTitle,
         this.renderLegList(
           explanation.pinBLegs,
-          explanation.pinBStationName ?? explanation.bestStationName,
-          explanation.pinBWalkMins ?? explanation.walkMins,
+          explanation.pinBStationName,
+          explanation.pinBWalkMins,
         ),
       );
       sections.push(legsBSection);
@@ -236,7 +237,8 @@ export class HexInspectorCard {
     const notice = document.createElement("p");
     notice.className = "inspector-disclosure__text";
     notice.textContent = explanation.reliabilityNotice;
-    disclosure.append(badge, notice);
+    if (explanation.reliabilitySource) disclosure.append(badge);
+    disclosure.append(notice);
     sections.push(disclosure);
 
     this.root.append(...sections);
@@ -244,11 +246,18 @@ export class HexInspectorCard {
 
   private renderLegList(
     legs: readonly RouteLeg[],
-    stationName: string,
-    walkMins: number,
+    stationName: string | undefined,
+    walkMins: number | undefined,
   ): HTMLOListElement {
     const list = document.createElement("ol");
     list.className = "leg-list";
+
+    if (stationName === undefined || walkMins === undefined) {
+      const empty = document.createElement("li");
+      empty.textContent = "No scheduled route";
+      list.append(empty);
+      return list;
+    }
 
     const walkItem = document.createElement("li");
     walkItem.className = "leg-item leg-item--walk";
@@ -275,12 +284,13 @@ export class HexInspectorCard {
       left.className = "leg-item__left";
       const modePill = document.createElement("span");
       modePill.className = `mode-tag mode-tag--${leg.mode}`;
-      modePill.textContent = MODE_LABELS[leg.mode];
+      if (leg.mode) modePill.textContent = MODE_LABELS[leg.mode];
 
       const routeName = document.createElement("strong");
       routeName.className = "leg-item__route";
       routeName.textContent = leg.routeName;
-      left.append(modePill, routeName);
+      if (leg.mode) left.append(modePill);
+      left.append(routeName);
 
       const dur = document.createElement("span");
       dur.className = "leg-item__mins";
@@ -295,7 +305,8 @@ export class HexInspectorCard {
       metrics.className = "leg-item__metrics";
       metrics.textContent = `Cancel rate ${leg.cancelRatePct.toFixed(1)}% \u00b7 P90 tail +${leg.p90DelayMins} min`;
 
-      item.append(head, stops, metrics);
+      item.append(head, stops);
+      if (leg.mode) item.append(metrics);
       list.appendChild(item);
     }
 

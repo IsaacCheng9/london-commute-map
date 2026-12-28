@@ -5,25 +5,12 @@ import {
 } from "./snapshotClient";
 import type {
   EngineSource,
-  HexExplanation,
-  IsochroneResponse,
   WorkerInitConfig,
   WorkerRequest,
   WorkerResponse,
 } from "./types";
 
-export interface WasmRouterBindings {
-  default?: (moduleOrPath?: string) => Promise<unknown>;
-  RouterEngine?: new (
-    timetableBytes: Uint8Array,
-    delaysBytes: Uint8Array,
-    walksBytes: Uint8Array,
-    rentsBytes: Uint8Array,
-  ) => {
-    compute_isochrone_json(requestJson: string): string;
-    explain_hex_json(requestJson: string): string;
-  };
-}
+import { WasmEngine, type WasmRouterBindings } from "./wasmEngine";
 
 export interface RouterWorkerDeps {
   readonly postMessage: (message: WorkerResponse) => void;
@@ -33,11 +20,6 @@ export interface RouterWorkerDeps {
   >;
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
-}
-
-interface ActiveWasmEngine {
-  readonly computeIsochrone: (requestJson: string) => IsochroneResponse;
-  readonly explainHex: (requestJson: string) => HexExplanation;
 }
 
 /**
@@ -55,7 +37,7 @@ export function createRouterWorkerHandler(
     ((url: string) =>
       import(/* @vite-ignore */ url) as Promise<WasmRouterBindings>);
 
-  let wasmEngine: ActiveWasmEngine | null = null;
+  let wasmEngine: WasmEngine | null = null;
   let activeSource: EngineSource = "demo";
   let snapshotNotice: string | undefined;
 
@@ -79,32 +61,11 @@ export function createRouterWorkerHandler(
         `${baseUrl.replace(/\/+$/, "")}/router_wasm.js`;
       const bindings = await importWasm(wasmJsUrl);
 
-      if (typeof bindings.default === "function") {
-        await bindings.default();
+      if (!bindings.WasmRouter?.from_snapshots) {
+        throw new Error("Loaded module lacks WasmRouter.from_snapshots.");
       }
-      if (typeof bindings.RouterEngine !== "function") {
-        throw new Error(
-          "Loaded router-wasm module does not export RouterEngine.",
-        );
-      }
-
-      const instance = new bindings.RouterEngine(
-        snapshots.timetableBytes,
-        snapshots.delaysBytes,
-        snapshots.walksBytes,
-        snapshots.rentsBytes,
-      );
-
-      wasmEngine = {
-        computeIsochrone: (requestJson: string) => {
-          const parsed = JSON.parse(
-            instance.compute_isochrone_json(requestJson),
-          ) as IsochroneResponse;
-          return { ...parsed, engineSource: "wasm" };
-        },
-        explainHex: (requestJson: string) =>
-          JSON.parse(instance.explain_hex_json(requestJson)) as HexExplanation,
-      };
+      await bindings.default();
+      wasmEngine = new WasmEngine(bindings, snapshots);
 
       return {
         source: "wasm",
@@ -112,8 +73,7 @@ export function createRouterWorkerHandler(
       };
     } catch (error) {
       wasmEngine = null;
-      const detail =
-        error instanceof Error ? error.message : "Unknown snapshot load error.";
+      const detail = error instanceof Error ? error.message : String(error);
       return {
         source: "demo",
         notice: `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
@@ -138,9 +98,9 @@ export function createRouterWorkerHandler(
         }
 
         case "COMPUTE_ISOCHRONE": {
-          const result = wasmEngine
-            ? wasmEngine.computeIsochrone(JSON.stringify(message.payload))
-            : demoEngine.computeIsochrone(message.payload);
+          const result = (wasmEngine ?? demoEngine).computeIsochrone(
+            message.payload,
+          );
           deps.postMessage({
             type: "ISOCHRONE_RESULT",
             payload: {
@@ -153,21 +113,12 @@ export function createRouterWorkerHandler(
         }
 
         case "EXPLAIN_HEX": {
-          const explanation = wasmEngine
-            ? wasmEngine.explainHex(
-                JSON.stringify({
-                  h3Index: message.h3Index,
-                  mode: message.mode,
-                  pinA: message.pinA,
-                  pinB: message.pinB,
-                }),
-              )
-            : demoEngine.explainHex(
-                message.h3Index,
-                message.mode,
-                message.pinA,
-                message.pinB,
-              );
+          const explanation = (wasmEngine ?? demoEngine).explainHex(
+            message.h3Index,
+            message.mode,
+            message.pinA,
+            message.pinB,
+          );
           deps.postMessage({
             type: "EXPLAIN_RESULT",
             requestId: message.requestId,
@@ -184,7 +135,7 @@ export function createRouterWorkerHandler(
       deps.postMessage({
         type: "ERROR",
         requestId,
-        message: error instanceof Error ? error.message : "Worker error.",
+        message: error instanceof Error ? error.message : String(error),
       });
     }
   };

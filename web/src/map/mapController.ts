@@ -336,15 +336,16 @@ export class CommuteMapController {
     y: number,
     props: Record<string, unknown>,
   ): void {
-    const station = String(props.bestStationName ?? "Station");
+    const station = String(props.bestStationName ?? "");
     const activeMins = Number(props.activeMins ?? -1);
     const rent = Number(props.medianRentGbp ?? 0);
-    const walkMins = Number(props.walkMins ?? 0);
+    const walkMins = Number(props.walkMins ?? -1);
 
     const minsText = activeMins >= 0 ? `${activeMins} min` : "Unreachable";
     const rentText = `\u00a3${rent.toLocaleString("en-GB")}/mo`;
 
-    this.tooltipEl.textContent = `${station} (${walkMins}m walk) \u00b7 ${minsText} \u00b7 ${rentText}`;
+    const prefix = station && walkMins >= 0 ? `${station} (${walkMins}m walk) \u00b7 ` : "";
+    this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 ${rentText}`;
     this.tooltipEl.hidden = false;
 
     const pad = 14;

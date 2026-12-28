@@ -1,17 +1,79 @@
+import { cellToLatLng } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
-import {
-  createRouterWorkerHandler,
-  type WasmRouterBindings,
-} from "../src/worker/routerWorker";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
   OFFICE_HUBS,
   hubToPinInput,
-  type HexExplanation,
-  type IsochroneResponse,
   type WorkerResponse,
 } from "../src/worker/types";
+
+const first = "89194ad1683ffff";
+const second = "89195da4d8fffff";
+
+async function setupWasm() {
+  const bundle = makeMockBundle();
+  const messages: WorkerResponse[] = [];
+  const times = (direction: number) => ({
+    num_hexes: 2,
+    scheduled_mins: [direction ? 65535 : 30, direction ? 40 : 15],
+    p50_mins: [32, 18],
+    p90_mins: [65535, 25],
+  });
+  const router = {
+    num_stops: () => 2,
+    num_hexes: () => 2,
+    stop_name: (id: number) => ["Canary Wharf", "King's Cross"][id],
+    query_isochrone: vi.fn((_stop: number, direction: number) =>
+      times(direction),
+    ),
+    query_dual_isochrone: vi.fn((_a: number, _b: number, direction: number) =>
+      times(direction),
+    ),
+    explain_hex: vi.fn((id: number, stop: number, direction: number) => ({
+      hex_index: BigInt(id),
+      h3_index: BigInt("0x" + second),
+      best_station_name: stop ? "Victoria" : "Bank",
+      walk_mins: 5,
+      scheduled_mins: direction ? (stop ? 32 : 40) : 15,
+      p50_mins: 18,
+      p90_mins: 25,
+      dominant_risk: { summary: "Risk" },
+      legs: [
+        {
+          kind: "Transit" as const,
+          route_name: "Victoria Line",
+          mode: "Tube" as const,
+          from_stop_name: "Victoria",
+          to_stop_name: "King's Cross",
+          duration_mins: 10,
+          p_cancel_bps: 30,
+          p90_delay_s: 120,
+        },
+      ],
+    })),
+  };
+  const bindings = {
+    default: vi.fn(async () => undefined),
+    WasmRouter: { from_snapshots: vi.fn(() => router) },
+  };
+  const handler = createRouterWorkerHandler({
+    postMessage: (msg) => messages.push(msg),
+    loadSnapshots: async () => bundle,
+    importWasm: async () => bindings,
+  });
+  await handler({
+    type: "INIT",
+    requestId: 1,
+    config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+  });
+  expect(messages[0]).toMatchObject({
+    type: "INIT_READY",
+    engineSource: "wasm",
+  });
+  return { handler, messages, bindings, router, bundle };
+}
 
 function makeMockBundle(): RemoteSnapshotBundle {
   return {
@@ -23,7 +85,7 @@ function makeMockBundle(): RemoteSnapshotBundle {
       magic: "LCMT",
       version: 1,
       flags: 0,
-      numStops: 120,
+      numStops: 2,
       numRoutes: 25,
       numTrips: 800,
       numRouteStops: 400,
@@ -42,25 +104,25 @@ function makeMockBundle(): RemoteSnapshotBundle {
         magic: "LCMW",
         version: 1,
         flags: 0,
-        numHexes: 1840,
-        numStations: 95,
-        numEdges: 4120,
+        numHexes: 2,
+        numStations: 2,
+        numEdges: 2,
       },
-      hexH3Indices: [],
-      stationEdgeOffsets: new Uint32Array([0]),
-      edgeHexIds: new Uint16Array(0),
-      edgeWalkMins: new Uint8Array(0),
+      hexH3Indices: [first, second],
+      stationEdgeOffsets: new Uint32Array([0, 1, 2]),
+      edgeHexIds: new Uint16Array([1, 1]),
+      edgeWalkMins: new Uint8Array([4, 7]),
     },
     rents: {
       header: {
         magic: "LCMR",
         version: 1,
         flags: 0,
-        numHexes: 1840,
+        numHexes: 1,
       },
-      hexH3Indices: [],
-      medianRentGbp: new Uint16Array(0),
-      medianPriceKGbp: new Uint16Array(0),
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2100]),
+      medianPriceKGbp: new Uint16Array([512]),
     },
   };
 }
@@ -122,122 +184,153 @@ describe("routerWorker message handler", () => {
     }
   });
 
-  it("initialises router-wasm with snapshots and dispatches COMPUTE_ISOCHRONE and EXPLAIN_HEX", async () => {
-    const messages: WorkerResponse[] = [];
-    const mockBundle = makeMockBundle();
-    const initDefault = vi.fn(async () => undefined);
-    const computeMock = vi.fn((requestJson: string) => {
-      const parsed = JSON.parse(requestJson) as { requestId: number };
-      const response: IsochroneResponse = {
-        requestId: parsed.requestId,
-        mode: "p50",
-        cells: [],
-        computeMs: 1.4,
-        engineSource: "wasm",
-        pinA: {
-          lng: kingsCross.lng,
-          lat: kingsCross.lat,
-          label: kingsCross.name,
-          hubId: kingsCross.id,
-          snappedStationId: kingsCross.primaryStationId,
-          snappedStationName: "King's Cross St Pancras",
-          snapWalkMins: 2,
-        },
-        pinB: null,
-      };
-      return JSON.stringify(response);
-    });
-    const explainMock = vi.fn((requestJson: string) => {
-      const parsed = JSON.parse(requestJson) as { h3Index: string };
-      const explanation: HexExplanation = {
-        h3Index: parsed.h3Index,
-        bestStationName: "King's Cross St Pancras",
-        walkMins: 3,
-        scheduledMins: 10,
-        p50Mins: 12,
-        p90Mins: 16,
-        satLateMins: 18,
-        medianRentGbp: 2780,
-        medianPriceKGbp: 760,
-        legs: [],
-        degradationDriver: "WASM test driver.",
-        reliabilityNotice: "WASM test notice.",
-        reliabilitySource: "tfl_ejt",
-      };
-      return JSON.stringify(explanation);
-    });
-
-    const loadSnapshots = vi.fn(async () => mockBundle);
-    const importWasm = vi.fn(async (): Promise<WasmRouterBindings> => ({
-      default: initDefault,
-      RouterEngine: class {
-        public compute_isochrone_json = computeMock;
-        public explain_hex_json = explainMock;
-      },
-    }));
-
-    const handler = createRouterWorkerHandler({
-      postMessage: (msg) => messages.push(msg),
-      loadSnapshots,
-      importWasm,
-    });
-
-    await handler({
-      type: "INIT",
-      requestId: 10,
-      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
-    });
-
-    expect(loadSnapshots).toHaveBeenCalledWith("https://r2.example.test/v1/");
-    expect(importWasm).toHaveBeenCalledWith(
-      "https://r2.example.test/v1/router_wasm.js",
+  it("routes with numeric stops, joins sparse rents by H3 and explains only the selected cell", async () => {
+    const { handler, messages, router, bindings, bundle } = await setupWasm();
+    expect(bindings.default).toHaveBeenCalledOnce();
+    expect(bindings.WasmRouter.from_snapshots).toHaveBeenCalledWith(
+      bundle.timetableBytes,
+      bundle.delaysBytes,
+      bundle.walksBytes,
+      bundle.rentsBytes,
     );
-    expect(initDefault).toHaveBeenCalledTimes(1);
-    expect(messages[0]).toEqual({
-      type: "INIT_READY",
-      requestId: 10,
-      engineSource: "wasm",
-      notice:
-        "Connected to router-wasm (1840 H3 hexes, 95 stations, 4120 walk edges, 1840 rent cells).",
-    });
-
+    const query = { pinA: kingsCrossPin, pinB: null, mode: "p90" } as const;
     await handler({
       type: "COMPUTE_ISOCHRONE",
-      payload: {
-        requestId: 11,
-        mode: "p50",
-        pinA: kingsCrossPin,
-        pinB: null,
-        maxCutoffMins: 45,
-      },
+      payload: { ...query, requestId: 2, maxCutoffMins: 90 },
     });
-    expect(computeMock).toHaveBeenCalledTimes(1);
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n],
+      [1, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(router.explain_hex).not.toHaveBeenCalled();
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
       payload: {
-        requestId: 11,
+        requestId: 2,
         engineSource: "wasm",
-        computeMs: 1.4,
+        cells: [
+          {
+            h3Index: first,
+            medianRentGbp: 0,
+            p90Mins: null,
+            satLateMins: null,
+          },
+          {
+            h3Index: second,
+            medianRentGbp: 2100,
+            medianPriceKGbp: 512,
+            scheduledMins: 15,
+            p50Mins: 18,
+            p90Mins: 25,
+            satLateMins: 40,
+          },
+        ],
       },
     });
-
     await handler({
       type: "EXPLAIN_HEX",
-      requestId: 12,
-      h3Index: "89194ad2903ffff",
-      mode: "p50",
-      pinA: kingsCrossPin,
-      pinB: null,
+      ...query,
+      requestId: 3,
+      h3Index: second,
     });
-    expect(explainMock).toHaveBeenCalledTimes(1);
+    expect(router.explain_hex.mock.calls).toEqual([[1, 1, 0, 540, 1, 50, 42n]]);
     expect(messages[2]).toMatchObject({
       type: "EXPLAIN_RESULT",
-      requestId: 12,
       explanation: {
-        h3Index: "89194ad2903ffff",
-        degradationDriver: "WASM test driver.",
+        h3Index: second,
+        bestStationName: "Victoria",
+        walkMins: 5,
+        medianRentGbp: 2100,
+        p90Mins: 25,
+        satLateMins: 40,
+        degradationDriver: "Risk",
+        legs: [
+          {
+            mode: "tube",
+            fromStop: "Victoria",
+            toStop: "King's Cross",
+            durationMins: 10,
+            cancelRatePct: 0.3,
+            p90DelayMins: 2,
+          },
+        ],
       },
     });
+  });
+
+  it("uses the dual ABI once per window and reuses the last pair across modes", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const pins = { pinA: kingsCrossPin, pinB: hubToPinInput(OFFICE_HUBS[2]!) };
+    for (const mode of ["scheduled", "sat_late"] as const) {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: { ...pins, mode, requestId: 2, maxCutoffMins: 60 },
+      });
+    }
+    expect(router.query_dual_isochrone.mock.calls).toEqual([
+      [1, 0, 0, 540, 1, 50, 42n],
+      [1, 0, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(router.query_isochrone).not.toHaveBeenCalled();
+    await handler({
+      type: "EXPLAIN_HEX",
+      ...pins,
+      mode: "sat_late",
+      requestId: 4,
+      h3Index: second,
+    });
+    expect(router.explain_hex.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n],
+      [1, 0, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(messages[3]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Bank",
+        pinAStationName: "Victoria",
+        pinBStationName: "Bank",
+      },
+    });
+  });
+
+  it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const [lat, lng] = cellToLatLng(second);
+    const payload = {
+      pinA: kingsCrossPin,
+      pinB: { label: "Custom", lat, lng },
+      mode: "p90",
+      requestId: 2,
+      maxCutoffMins: 60,
+    } as const;
+    await handler({ type: "COMPUTE_ISOCHRONE", payload });
+    expect(router.query_isochrone.mock.calls.slice(2)).toEqual([
+      [0, 0, 536, 1, 50, 42n],
+      [0, 1, 1414, 2, 50, 42n],
+    ]);
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        pinB: { snappedStationName: "Canary Wharf", snapWalkMins: 4 },
+        cells: [{ p90Mins: null }, { p90Mins: 29, satLateMins: 44 }],
+      },
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...payload, pinB: { label: "Unsupported", lat: 0, lng: 0 } },
+    });
+    expect(messages[2]).toMatchObject({
+      type: "ERROR",
+      message: expect.stringContaining("Unsupported"),
+    });
+    router.query_isochrone.mockImplementationOnce(() => {
+      throw "bad stop";
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...payload, pinB: null },
+    });
+    expect(messages[3]).toMatchObject({ type: "ERROR", message: "bad stop" });
   });
 
   it("falls back gracefully to LondonDemoEngine when R2 snapshot fetch fails", async () => {
@@ -282,12 +375,14 @@ describe("routerWorker message handler", () => {
     });
   });
 
-  it("falls back gracefully to LondonDemoEngine when WASM import fails or lacks RouterEngine", async () => {
+  it("falls back gracefully to LondonDemoEngine when WASM import fails", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({
       postMessage: (msg) => messages.push(msg),
       loadSnapshots: async () => makeMockBundle(),
-      importWasm: async () => ({}),
+      importWasm: async () => {
+        throw new Error("Missing glue");
+      },
     });
 
     await handler({
@@ -304,11 +399,11 @@ describe("routerWorker message handler", () => {
       requestId: 30,
       engineSource: "demo",
       notice:
-        "Remote WASM snapshots unavailable (Loaded router-wasm module does not export RouterEngine.); running built-in London demo engine.",
+        "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
   });
 
-  it("emits ERROR responses when EXPLAIN_HEX or COMPUTE_ISOCHRONE throws", async () => {
+  it("emits ERROR responses when EXPLAIN_HEX throws", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({
       postMessage: (msg) => messages.push(msg),
@@ -327,43 +422,6 @@ describe("routerWorker message handler", () => {
       type: "ERROR",
       requestId: 40,
       message: "Unknown H3 cell: nonexistent-hex",
-    });
-
-    const failingWasmHandler = createRouterWorkerHandler({
-      postMessage: (msg) => messages.push(msg),
-      loadSnapshots: async () => makeMockBundle(),
-      importWasm: async () => ({
-        RouterEngine: class {
-          public compute_isochrone_json(): string {
-            throw new Error("WASM panic during routing");
-          }
-          public explain_hex_json(): string {
-            return "{}";
-          }
-        },
-      }),
-    });
-
-    await failingWasmHandler({
-      type: "INIT",
-      requestId: 41,
-      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
-    });
-    await failingWasmHandler({
-      type: "COMPUTE_ISOCHRONE",
-      payload: {
-        requestId: 42,
-        mode: "p90",
-        pinA: kingsCrossPin,
-        pinB: null,
-        maxCutoffMins: 60,
-      },
-    });
-
-    expect(messages[2]).toEqual({
-      type: "ERROR",
-      requestId: 42,
-      message: "WASM panic during routing",
     });
   });
 });
