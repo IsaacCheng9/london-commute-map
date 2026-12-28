@@ -8,7 +8,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 
-from commute_etl import __version__, cli, hsp, walks
+from commute_etl import __version__, cli, hsp, rents, walks
 from commute_etl.r2 import R2Config, R2Store, S3Client
 from commute_etl.tfl import DatasetCompactionResult, PollResult
 
@@ -422,6 +422,245 @@ def test_main_tfl_compact_rejects_invalid_date(
         cli.main(["tfl", "compact", "--date", bad_date])
 
     assert exc_info.value.code == 2
+
+
+def test_main_rents_without_subcommand_prints_help(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Print rents subcommand help and return 0 when invoked without action."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(["rents"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "build" in captured.out
+
+
+def test_main_rents_build_dispatches_and_prints_summary(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `rents build` to build_rents_snapshot and print summary."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded: dict[str, Any] = {}
+
+    def fake_build(**kwargs: Any) -> rents.RentsBuildResult:
+        recorded.update(kwargs)
+        return rents.RentsBuildResult(
+            out_path=kwargs["out_path"],
+            parquet_path=kwargs["parquet_out_path"],
+            total_hexes=10,
+            hexes_with_rent=9,
+            hexes_with_price=7,
+            bytes_written=132,
+        )
+
+    monkeypatch.setattr(rents, "build_rents_snapshot", fake_build)
+
+    postcodes = tmp_path / "postcodes.parquet"
+    ons = tmp_path / "ons.csv"
+    ppd = tmp_path / "ppd.csv"
+    out_bin = tmp_path / "rents.bin"
+    out_pq = tmp_path / "rents.parquet"
+    hex_filter = tmp_path / "h3_walks.bin"
+
+    exit_code = cli.main(
+        [
+            "rents",
+            "build",
+            "--postcodes",
+            str(postcodes),
+            "--ons-rents",
+            str(ons),
+            "--ppd",
+            str(ppd),
+            "--out",
+            str(out_bin),
+            "--parquet-out",
+            str(out_pq),
+            "--hex-filter",
+            str(hex_filter),
+            "--since-date",
+            "2024-01-15",
+            "--min-ppd-sales",
+            "5",
+        ]
+    )
+
+    assert exit_code == 0
+    assert recorded == {
+        "postcodes_path": postcodes,
+        "out_path": out_bin,
+        "ons_rents_path": ons,
+        "ppd_path": ppd,
+        "parquet_out_path": out_pq,
+        "hex_filter_path": hex_filter,
+        "since_date": date(2024, 1, 15),
+        "min_ppd_sales": 5,
+    }
+    output = capsys.readouterr().out
+    assert "10 hexes" in output
+    assert "9 with rent" in output
+    assert "7 with sale price" in output
+    assert "132 bytes" in output
+    assert str(out_pq) in output
+
+
+def test_main_rents_build_requires_ons_or_ppd(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return exit code 2 when neither --ons-rents nor --ppd is provided."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa21cd\n", encoding="utf-8")
+
+    exit_code = cli.main(
+        [
+            "rents",
+            "build",
+            "--postcodes",
+            str(postcodes),
+            "--out",
+            str(tmp_path / "rents.bin"),
+        ]
+    )
+
+    assert exit_code == 2
+    assert "--ons-rents or --ppd" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "bad_date",
+    ["not-a-date", "20240101", "2024-13-01", "2024-01- 1"],
+)
+def test_main_rents_build_rejects_invalid_since_date(
+    bad_date: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exit with code 2 when --since-date is not a strict YYYY-MM-DD date."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(
+            [
+                "rents",
+                "build",
+                "--postcodes",
+                str(tmp_path / "postcodes.csv"),
+                "--ons-rents",
+                str(tmp_path / "ons.csv"),
+                "--out",
+                str(tmp_path / "rents.bin"),
+                "--since-date",
+                bad_date,
+            ]
+        )
+
+    assert exc_info.value.code == 2
+
+
+def test_main_rents_build_rejects_non_positive_min_ppd_sales(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return exit code 2 when --min-ppd-sales is less than 1."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(
+        [
+            "rents",
+            "build",
+            "--postcodes",
+            str(tmp_path / "postcodes.csv"),
+            "--ppd",
+            str(tmp_path / "ppd.csv"),
+            "--out",
+            str(tmp_path / "rents.bin"),
+            "--min-ppd-sales",
+            "0",
+        ]
+    )
+
+    assert exit_code == 2
+    assert "min_ppd_sales" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("option", ["--postcodes", "--ons-rents", "--ppd"])
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        (None, "No such file"),
+        (b"price,postcode\n1,2,3\n", "Could not read"),
+        (b"price,postcode\n\xff,2\n", "Could not read"),
+    ],
+)
+def test_main_rents_build_reports_unreadable_inputs(
+    option: str,
+    contents: bytes | None,
+    message: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return 2 with one stderr line for missing, ragged or binary inputs."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    paths = {
+        "--postcodes": tmp_path / "postcodes.csv",
+        "--ons-rents": tmp_path / "ons.csv",
+        "--ppd": tmp_path / "ppd.csv",
+    }
+    paths["--postcodes"].write_text("postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n")
+    paths["--ons-rents"].write_text("area_code,median_rent_gbp\nL1,2000\n")
+    paths["--ppd"].write_text("price,postcode\n500000,SW1A 1AA\n")
+    bad = paths[option]
+    if contents is None:
+        bad.unlink()
+    else:
+        bad.write_bytes(contents)
+    out = tmp_path / "rents.bin"
+
+    argv = ["rents", "build", "--out", str(out)]
+    for name, path in paths.items():
+        argv += [name, str(path)]
+    assert cli.main(argv) == 2
+
+    error = capsys.readouterr().err
+    assert error.startswith("error: ")
+    assert error.count("\n") == 1
+    assert message in error
+    assert str(bad) in error
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("option", ["--postcodes", "--ons-rents", "--hex-filter"])
+def test_main_rents_build_reports_empty_csv(
+    option: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return 2 with one stderr line for an empty CSV input."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n")
+    ons = tmp_path / "ons.csv"
+    ons.write_text("area_code,median_rent_gbp\nL1,2000\n")
+    empty = tmp_path / "empty.csv"
+    empty.touch()
+    options = {"--postcodes": postcodes, "--ons-rents": ons, option: empty}
+
+    argv = ["rents", "build", "--out", str(tmp_path / "rents.bin")]
+    for name, path in options.items():
+        argv += [name, str(path)]
+    assert cli.main(argv) == 2
+    assert capsys.readouterr().err == f"error: Could not read {empty}: empty CSV\n"
 
 
 def test_main_walks_without_subcommand_prints_help(

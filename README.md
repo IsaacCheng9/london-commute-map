@@ -99,6 +99,67 @@ Optional flags tune the pedestrian routing parameters: `--max-walk-mins` (defaul
 
 `h3_walks.bin` uses the little-endian `LCMW` v1 layout consumed directly by the Rust routing engine: a 20-byte header (`magic="LCMW"`, `version=1`, `flags=0`, `num_hexes`, `num_stations`, `num_edges`), followed by tightly packed `hex_h3_indices` (`num_hexes` x `u64`, strictly ascending H3 Resolution-9 integer IDs), CSR `station_edge_offsets` (`num_stations + 1` x `u32`), `edge_hex_ids` (`num_edges` x `u16`, ascending within each station), and `edge_walk_mins` (`num_edges` x `u8`, `0..=20`). Passing `--parquet-out` also writes a flat `(station_id, hex_h3, walk_mins)` ZSTD Parquet file for inspection.
 
+## Private Rents and Property Prices
+
+Build an H3 Resolution-9 snapshot (`rents.bin`, `LCMR` v1) combining ONS Private Rental Market Statistics (with LSOA -> MSOA -> LAD geographic fallback) and HM Land Registry Price Paid Data (standard residential sales, with configurable minimum-sale fallback to LSOA -> MSOA -> LAD):
+
+```bash
+cd etl
+uv run commute-etl rents build \
+  --postcodes ../data/onspd_london.parquet \
+  --ons-rents ../data/ons_private_rents.csv \
+  --ppd ../data/ppd_london.csv \
+  --since-date 2024-01-01 \
+  --min-ppd-sales 3 \
+  --hex-filter ../data/h3_walks.bin \
+  --out ../data/rents.bin \
+  --parquet-out ../data/rents.parquet
+```
+
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
+
+All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be a directory or the same file as an input or the other output. If either output cannot be written, neither existing file is replaced.
+
+`--postcodes` needs one row per postcode, such as an ONS Postcode Directory (ONSPD) extract. Rows with a blank postcode or invalid coordinates are ignored, and the first row is kept for repeated postcodes.
+
+| Column | Accepted aliases, in order | Use |
+| --- | --- | --- |
+| Postcode | `postcode`, `pcds`, `pcd` | Required; case and spaces are ignored |
+| Latitude | `lat`, `latitude` | Required, in WGS84 degrees |
+| Longitude | `lon`, `long`, `longitude`, `lng` | Required, in WGS84 degrees |
+| LSOA code | `lsoa21cd`, `lsoa21`, `lsoa`, `lsoa11cd`, `lsoa11` | Required |
+| MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
+| LAD code | `ladcd`, `lad`, `oslaua`, then the latest year of `ladYYcd` (such as `lad25cd`) | Optional; enables the LAD fallback |
+
+`--ons-rents` needs a tidy table with one rent per row, not the original ONS workbook.
+
+| Column | Accepted aliases, in order | Use |
+| --- | --- | --- |
+| `median_rent_gbp` | | Required, in pounds per month; thousands separators are allowed |
+| `area_code` | | LSOA, MSOA or LAD code; takes precedence over the columns below |
+| LSOA, MSOA or LAD code | As for `--postcodes` | At least one is required without `area_code`; each row uses its first non-blank code in LSOA, MSOA, LAD order |
+
+Area codes must match those in the postcode lookup, including the LSOA and MSOA census year. Each hex uses the median LSOA rent across its postcodes, then the median MSOA rent, then the median LAD rent. Suppressed rents (blank, `..`, `:`, `-`, `NA`, `N/A`, `NULL`, `[c]`, `[x]` or `[z]`), other non-numeric values, and zero or negative rents count as missing, so they trigger the fallback. Repeated area codes use the median of their rents.
+
+`--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns.
+
+| Column | Accepted aliases | Use |
+| --- | --- | --- |
+| `Price` | | Required, in pounds |
+| `Postcode` | | Required for the postcode lookup |
+| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date, excludes blank dates and rejects others that are not `YYYY-MM-DD`, with or without a time |
+| `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
+| `Record Status` | `record_status` | Exclude deletions (D) when present |
+
+### Binary Snapshot Format (`LCMR` v1)
+
+`rents.bin` is a tightly packed little-endian binary matching `router-core`:
+
+- Header (12 bytes, `<4sHHI`): magic `LCMR`, version `1` (`u16`), flags `0` (`u16`), `num_hexes` (`u32`).
+- `hex_h3_indices`: `num_hexes` × `u64` strictly ascending unique H3 Resolution-9 indices.
+- `median_rent_gbp`: `num_hexes` × `u16` rounded monthly rent in GBP (`0` = unavailable; positive values clamped to `1..=65535`).
+- `median_price_k_gbp`: `num_hexes` × `u16` rounded median sale price in £k GBP (`0` = unavailable; positive values clamped to `1..=65535`).
+
 ## Verification
 
 Run formatting, linting, type checking, and tests from `etl/`:
