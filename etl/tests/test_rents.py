@@ -828,6 +828,61 @@ def test_build_rents_snapshot_reads_only_literal_input_paths(
     assert part.read_bytes() == original
 
 
+@pytest.mark.parametrize("failure", ["directory", "parent_is_file", "write_error"])
+def test_cli_failed_parquet_preserves_existing_binary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    """Exit 2 without changing rents.bin when Parquet cannot be written."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    postcodes, ons = _write_minimal_inputs(tmp_path)
+    out = tmp_path / "rents.bin"
+    out.write_bytes(b"existing snapshot")
+    parquet = tmp_path / "rents.parquet"
+    if failure == "directory":
+        parquet.mkdir()
+    elif failure == "parent_is_file":
+        parquet = ons / "rents.parquet"
+    else:
+        parquet.write_bytes(b"existing parquet")
+
+        def fail_write(*_args: object, **_kwargs: object) -> None:
+            raise OSError("simulated full disk")
+
+        monkeypatch.setattr(pl.DataFrame, "write_parquet", fail_write)
+    before = sorted(tmp_path.iterdir())
+
+    argv = ["rents", "build", "--postcodes", str(postcodes), "--ons-rents", str(ons)]
+    argv += ["--out", str(out), "--parquet-out", str(parquet)]
+    assert cli.main(argv) == 2
+    assert capsys.readouterr().err.startswith("error: ")
+    assert out.read_bytes() == b"existing snapshot"
+    if failure == "write_error":
+        assert parquet.read_bytes() == b"existing parquet"
+    assert sorted(tmp_path.iterdir()) == before
+
+
+def test_build_rents_snapshot_directory_binary_preserves_parquet(
+    tmp_path: Path,
+) -> None:
+    """Reject a directory as the binary output before replacing Parquet."""
+    postcodes, ons = _write_minimal_inputs(tmp_path)
+    parquet = tmp_path / "rents.parquet"
+    parquet.write_bytes(b"existing parquet")
+
+    with pytest.raises(ValueError, match="is a directory"):
+        rents.build_rents_snapshot(
+            postcodes_path=postcodes,
+            ons_rents_path=ons,
+            out_path=tmp_path,
+            parquet_out_path=parquet,
+        )
+    assert parquet.read_bytes() == b"existing parquet"
+    assert sorted(tmp_path.iterdir()) == [postcodes, ons, parquet]
+
+
 def test_build_rents_snapshot_writes_bin_and_parquet(tmp_path: Path) -> None:
     """Build rents.bin and ZSTD Parquet export and report coverage counts."""
     (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)

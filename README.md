@@ -118,7 +118,7 @@ uv run commute-etl rents build \
 
 At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
 
-All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be the same file as an input or the other output.
+All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be a directory or the same file as an input or the other output. If either output cannot be written, neither existing file is replaced.
 
 `--postcodes` needs one row per postcode, such as an ONS Postcode Directory (ONSPD) extract. Rows with a blank postcode or invalid coordinates are ignored, and the first row is kept for repeated postcodes.
 

@@ -10,7 +10,7 @@ import struct
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -942,6 +942,29 @@ def _encode_u16_scalar(value: Any, *, field_name: str) -> int:
     raise ValueError(f"Unsupported value type in {field_name}: {value!r}")
 
 
+@contextlib.contextmanager
+def _staged_output(path: Path) -> Generator[Path]:
+    """Yield a temporary sibling that replaces path if the block succeeds.
+
+    Args:
+        path: Destination path, left untouched if the block raises.
+
+    Yields:
+        Path to an empty temporary file, which never outlives the block.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+    ) as handle:
+        tmp_path = Path(handle.name)
+    try:
+        yield tmp_path
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
     """Write an LCMR v1 binary snapshot atomically to disk.
 
@@ -1010,25 +1033,8 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
         payload.extend(struct.pack(f"<{num_hexes}H", *rents))
         payload.extend(struct.pack(f"<{num_hexes}H", *prices))
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            tmp_path = Path(handle.name)
-            handle.write(payload)
-            handle.flush()
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(FileNotFoundError):
-                tmp_path.unlink()
-        raise
+    with _staged_output(path) as tmp_path:
+        tmp_path.write_bytes(payload)
 
     return len(payload)
 
@@ -1116,24 +1122,8 @@ def _write_parquet_atomic(df: pl.DataFrame, path: Path) -> None:
         df: DataFrame to persist.
         path: Destination Parquet file path.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            tmp_path = Path(handle.name)
+    with _staged_output(path) as tmp_path:
         df.write_parquet(tmp_path, compression="zstd")
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(FileNotFoundError):
-                tmp_path.unlink()
-        raise
 
 
 def _is_same_file(left: Path, right: Path) -> bool:
@@ -1174,6 +1164,8 @@ def build_rents_snapshot(
 ) -> RentsBuildResult:
     """Run the full rents/PPD ETL pipeline and write rents.bin (and Parquet).
 
+    Replace rents.bin last, so that a failed Parquet output leaves it as is.
+
     Args:
         postcodes_path: Path to postcode-to-geography CSV or Parquet file.
         out_path: Destination path for the LCMR v1 binary snapshot.
@@ -1189,13 +1181,15 @@ def build_rents_snapshot(
         RentsBuildResult with coverage counts and written byte size.
 
     Raises:
-        ValueError: If an output is the same file as another output or an input,
-            or if the input data fails validation.
+        ValueError: If an output is a directory or the same file as another
+            output or an input, or if the input data fails validation.
     """
     if parquet_out_path is not None and _is_same_file(out_path, parquet_out_path):
         raise ValueError("Binary and Parquet output paths must be different")
     inputs = (postcodes_path, ons_rents_path, ppd_path, hex_filter_path)
     for output in (out_path, parquet_out_path):
+        if output is not None and output.is_dir():
+            raise ValueError(f"Rents output path is a directory: {output}")
         for source in inputs:
             if output is None or source is None:
                 continue
@@ -1212,9 +1206,12 @@ def build_rents_snapshot(
         since_date=since_date,
         min_ppd_sales=min_ppd_sales,
     )
-    bytes_written = write_rents_bin(table, out_path)
-    if parquet_out_path is not None:
-        _write_parquet_atomic(table, parquet_out_path)
+    # Write both files before replacing either. Leaving the block replaces the
+    # binary, after the Parquet file has been replaced.
+    with _staged_output(out_path) as staged_bin:
+        bytes_written = write_rents_bin(table, staged_bin)
+        if parquet_out_path is not None:
+            _write_parquet_atomic(table, parquet_out_path)
 
     hexes_with_rent = table.filter(pl.col("median_rent_gbp") > 0).height
     hexes_with_price = table.filter(pl.col("median_price_k_gbp") > 0).height
