@@ -19,18 +19,21 @@ describe("LondonDemoEngine", () => {
   const canaryWharf = OFFICE_HUBS.find((h) => h.id === "canary_wharf")!;
 
   it("lists the preset offices in order and opens on King's Cross and Canary Wharf", () => {
-    expect(OFFICE_HUBS.map((hub) => hub.name)).toEqual([
-      "Bank",
-      "Liverpool Street",
-      "Soho / Mayfair",
-      "Farringdon",
-      "Canary Wharf",
-      "London Bridge",
-      "Victoria",
-      "Old Street",
-      "King's Cross",
-      "Paddington",
-      "Stratford",
+    // Real routing fails if a station name differs from TfL's timetable.
+    expect(
+      OFFICE_HUBS.map((hub) => [hub.name, hub.timetableStation]),
+    ).toEqual([
+      ["Bank", "Bank"],
+      ["Liverpool Street", "Liverpool Street"],
+      ["Soho / Mayfair", "Oxford Circus"],
+      ["Farringdon", "Farringdon"],
+      ["Canary Wharf", "Canary Wharf"],
+      ["London Bridge", "London Bridge"],
+      ["Victoria", "Victoria"],
+      ["Old Street", "Old Street"],
+      ["King's Cross", "King's Cross St. Pancras"],
+      ["Paddington", "Paddington"],
+      ["Stratford", "Stratford"],
     ]);
     const state = createInitialAppState();
     expect(state.pinA.label).toBe("King's Cross");

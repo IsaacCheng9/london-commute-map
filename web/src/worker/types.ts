@@ -33,7 +33,6 @@ export interface OfficeHub {
   readonly shortName: string;
   readonly lng: number;
   readonly lat: number;
-  readonly stopIds: readonly string[];
   /** Station ID in the demo network. */
   readonly primaryStationId: string;
   /** Exact station name in timetable.bin. */
@@ -52,7 +51,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Bank",
     lng: -0.0886,
     lat: 51.5133,
-    stopIds: ["940GZZLUBNK", "940GZZLUMMT", "940GZZDLBNK"],
     primaryStationId: "bank",
     timetableStation: "Bank",
   },
@@ -62,7 +60,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Liverpool Street",
     lng: -0.0823,
     lat: 51.5178,
-    stopIds: ["940GZZLULVT", "910GLIVST"],
     primaryStationId: "liverpool_street",
     timetableStation: "Liverpool Street",
   },
@@ -72,15 +69,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Soho / Mayfair",
     lng: -0.1415,
     lat: 51.5152,
-    stopIds: [
-      "940GZZLUOXC",
-      "940GZZLUBND",
-      "910GBONDST",
-      "940GZZLUTCR",
-      "910GTOTCTRD",
-      "940GZZLUGPK",
-      "940GZZLUPCC",
-    ],
     primaryStationId: "oxford_circus",
     timetableStation: "Oxford Circus",
   },
@@ -90,7 +78,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Farringdon",
     lng: -0.1053,
     lat: 51.5203,
-    stopIds: ["940GZZLUFCN", "910GFRNDXR"],
     primaryStationId: "farringdon",
     timetableStation: "Farringdon",
   },
@@ -100,7 +87,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Canary Wharf",
     lng: -0.0195,
     lat: 51.5035,
-    stopIds: ["940GZZLUCYF", "910GCANWHRF", "940GZZDLCAN"],
     primaryStationId: "canary_wharf",
     timetableStation: "Canary Wharf",
   },
@@ -110,7 +96,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "London Bridge",
     lng: -0.0864,
     lat: 51.5052,
-    stopIds: ["940GZZLULNB"],
     primaryStationId: "london_bridge",
     timetableStation: "London Bridge",
   },
@@ -120,7 +105,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Victoria",
     lng: -0.1448,
     lat: 51.4965,
-    stopIds: ["940GZZLUVIC", "910GVICTRIC"],
     primaryStationId: "victoria",
     timetableStation: "Victoria",
   },
@@ -130,7 +114,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Old Street",
     lng: -0.0873,
     lat: 51.5263,
-    stopIds: ["940GZZLUODS"],
     primaryStationId: "old_street",
     timetableStation: "Old Street",
   },
@@ -140,7 +123,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "King's Cross",
     lng: -0.1238,
     lat: 51.5308,
-    stopIds: ["940GZZLUKSX", "910GKNGX"],
     primaryStationId: "kings_cross",
     timetableStation: "King's Cross St. Pancras",
   },
@@ -150,7 +132,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Paddington",
     lng: -0.1759,
     lat: 51.5154,
-    stopIds: ["940GZZLUPAC", "910GPADTON"],
     primaryStationId: "paddington",
     timetableStation: "Paddington",
   },
@@ -160,7 +141,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     shortName: "Stratford",
     lng: -0.0042,
     lat: 51.5416,
-    stopIds: ["940GZZLUSTD", "910GSTFD", "940GZZDLSTD"],
     primaryStationId: "stratford",
     timetableStation: "Stratford",
   },
@@ -178,7 +158,6 @@ export interface PinInput {
   readonly lat: number;
   readonly label: string;
   readonly hubId?: string;
-  readonly stopIds?: readonly string[];
 }
 
 export interface ResolvedPin {
@@ -327,6 +306,5 @@ export function hubToPinInput(hub: OfficeHub): PinInput {
     lat: hub.lat,
     label: hub.name,
     hubId: hub.id,
-    stopIds: hub.stopIds,
   };
 }
