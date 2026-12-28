@@ -229,6 +229,25 @@ describe("urlState", () => {
     expect(serializeUrlState(withPatch({ selectedHexId: res10Hex }))).toBe("");
   });
 
+  it("truncates custom pin labels by Unicode code point without splitting surrogate pairs", () => {
+    const label = "a".repeat(79) + "\u{1F3E0}";
+    const base = createInitialAppState();
+    const qs = `?a=51.5138,-0.0984&al=${encodeURIComponent(label)}`;
+
+    const parsed = parseUrlState(qs, base);
+    expect(parsed.pinA.label).toBe(label);
+    expect(serializeUrlState(parsed)).toBe(qs);
+
+    const overlong = withPatch({
+      pinA: {
+        lat: 51.5138,
+        lng: -0.0984,
+        label: `${label}extra`,
+      },
+    });
+    expect(serializeUrlState(overlong)).toBe(qs);
+  });
+
   it("swallows history.replaceState SecurityError without throwing", () => {
     const securityError = new DOMException(
       "Attempt to use history.replaceState() more than 100 times per 30 seconds",

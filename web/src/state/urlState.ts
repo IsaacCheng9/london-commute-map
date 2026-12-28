@@ -118,6 +118,10 @@ function isWithinUkBounds(lat: number, lng: number): boolean {
   );
 }
 
+function truncateLabel(value: string): string {
+  return Array.from(value).slice(0, MAX_CUSTOM_LABEL_LENGTH).join("");
+}
+
 function parseCustomLabel(raw: string | null): string {
   if (raw === null) {
     return DEFAULT_CUSTOM_PIN_LABEL;
@@ -126,7 +130,7 @@ function parseCustomLabel(raw: string | null): string {
   if (!trimmed) {
     return DEFAULT_CUSTOM_PIN_LABEL;
   }
-  return trimmed.slice(0, MAX_CUSTOM_LABEL_LENGTH);
+  return truncateLabel(trimmed);
 }
 
 function parsePin(
@@ -223,9 +227,10 @@ function appendPinParams(
   parts.push(`${key}=${formatCoord(pin.lat)},${formatCoord(pin.lng)}`);
   if (shouldEncodeCustomLabel(pin.label)) {
     // Percent-encode apostrophes to match WHATWG URL serialization in location.search.
-    const encoded = encodeURIComponent(
-      pin.label.trim().slice(0, MAX_CUSTOM_LABEL_LENGTH),
-    ).replace(/'/g, "%27");
+    const encoded = encodeURIComponent(truncateLabel(pin.label.trim())).replace(
+      /'/g,
+      "%27",
+    );
     parts.push(`${labelKey}=${encoded}`);
   }
 }
