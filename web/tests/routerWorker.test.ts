@@ -151,6 +151,7 @@ describe("routerWorker message handler", () => {
       payload: {
         requestId: 2,
         mode: "p90",
+        trip: "morning",
         pinA: kingsCrossPin,
         pinB: null,
         maxCutoffMins: 60,
@@ -172,6 +173,7 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       h3Index: hatfieldHex,
       mode: "p90",
+      trip: "morning",
       pinA: kingsCrossPin,
       pinB: null,
     });
@@ -193,7 +195,12 @@ describe("routerWorker message handler", () => {
       bundle.walksBytes,
       bundle.rentsBytes,
     );
-    const query = { pinA: kingsCrossPin, pinB: null, mode: "p90" } as const;
+    const query = {
+      pinA: kingsCrossPin,
+      pinB: null,
+      mode: "p90",
+      trip: "morning",
+    } as const;
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: { ...query, requestId: 2, maxCutoffMins: 90 },
@@ -263,7 +270,11 @@ describe("routerWorker message handler", () => {
 
   it("uses the dual ABI once per window and reuses the last pair across modes", async () => {
     const { handler, messages, router } = await setupWasm();
-    const pins = { pinA: kingsCrossPin, pinB: hubToPinInput(getOfficeHub("canary_wharf")) };
+    const pins = {
+      pinA: kingsCrossPin,
+      pinB: hubToPinInput(getOfficeHub("canary_wharf")),
+      trip: "morning",
+    } as const;
     for (const mode of ["scheduled", "sat_late"] as const) {
       await handler({
         type: "COMPUTE_ISOCHRONE",
@@ -295,6 +306,64 @@ describe("routerWorker message handler", () => {
       },
     });
   });
+  it("leaves the office at 17:30 for evening trips, after the walk to the station", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const [lat, lng] = cellToLatLng(second);
+    const query = {
+      pinA: { label: "Custom", lat, lng },
+      pinB: null,
+      mode: "p90",
+    } as const;
+    for (const trip of ["morning", "evening", "morning"] as const) {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: { ...query, trip, requestId: 2, maxCutoffMins: 60 },
+      });
+    }
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [0, 0, 536, 1, 50, 42n],
+      [0, 1, 1414, 2, 50, 42n],
+      [0, 1, 1054, 4, 50, 42n],
+    ]);
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { scheduledMins: 34, satLateMins: null },
+          { scheduledMins: 19, satLateMins: 44 },
+        ],
+      },
+    });
+    expect(messages[2]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { scheduledMins: null, satLateMins: null },
+          { scheduledMins: 44, satLateMins: 44 },
+        ],
+      },
+    });
+    expect(messages[3]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: (
+          messages[1] as Extract<WorkerResponse, { type: "ISOCHRONE_RESULT" }>
+        ).payload.cells,
+      },
+    });
+    await handler({
+      type: "EXPLAIN_HEX",
+      ...query,
+      trip: "evening",
+      requestId: 3,
+      h3Index: second,
+    });
+    expect(router.query_isochrone).toHaveBeenCalledTimes(3);
+    expect(router.explain_hex.mock.calls).toEqual([
+      [1, 0, 1, 1054, 4, 50, 42n],
+    ]);
+    expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
+  });
 
   it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {
     const { handler, messages, router } = await setupWasm();
@@ -303,12 +372,15 @@ describe("routerWorker message handler", () => {
       pinA: kingsCrossPin,
       pinB: { label: "Custom", lat, lng },
       mode: "p90",
+      trip: "morning",
       requestId: 2,
       maxCutoffMins: 60,
     } as const;
     await handler({ type: "COMPUTE_ISOCHRONE", payload });
-    expect(router.query_isochrone.mock.calls.slice(2)).toEqual([
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n],
       [0, 0, 536, 1, 50, 42n],
+      [1, 1, 1410, 2, 50, 42n],
       [0, 1, 1414, 2, 50, 42n],
     ]);
     expect(messages[1]).toMatchObject({
@@ -320,9 +392,17 @@ describe("routerWorker message handler", () => {
     });
     await handler({
       type: "COMPUTE_ISOCHRONE",
+      payload: { ...payload, trip: "evening", requestId: 3 },
+    });
+    expect(router.query_isochrone.mock.calls.slice(4)).toEqual([
+      [1, 1, 1050, 4, 50, 42n],
+      [0, 1, 1054, 4, 50, 42n],
+    ]);
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
       payload: { ...payload, pinB: { label: "Unsupported", lat: 0, lng: 0 } },
     });
-    expect(messages[2]).toMatchObject({
+    expect(messages[3]).toMatchObject({
       type: "ERROR",
       message: expect.stringContaining("Unsupported"),
     });
@@ -333,7 +413,7 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: { ...payload, pinB: null },
     });
-    expect(messages[3]).toMatchObject({ type: "ERROR", message: "bad stop" });
+    expect(messages[4]).toMatchObject({ type: "ERROR", message: "bad stop" });
   });
 
   it("falls back gracefully to LondonDemoEngine when R2 snapshot fetch fails", async () => {
@@ -364,6 +444,7 @@ describe("routerWorker message handler", () => {
       payload: {
         requestId: 21,
         mode: "scheduled",
+        trip: "morning",
         pinA: kingsCrossPin,
         pinB: null,
         maxCutoffMins: 60,
@@ -417,6 +498,7 @@ describe("routerWorker message handler", () => {
       requestId: 40,
       h3Index: "nonexistent-hex",
       mode: "p90",
+      trip: "morning",
       pinA: kingsCrossPin,
       pinB: null,
     });

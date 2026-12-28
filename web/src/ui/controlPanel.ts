@@ -15,12 +15,16 @@ import {
   OFFICE_HUBS,
   RELIABILITY_LABELS,
   RELIABILITY_MODES,
+  WEEKDAY_TRIPS,
+  WEEKDAY_TRIP_LABELS,
   type OfficeHub,
   type ReliabilityMode,
+  type WeekdayTrip,
 } from "../worker/types";
 
 export interface ControlPanelHandlers {
   readonly onModeChange: (mode: ReliabilityMode) => void;
+  readonly onTripChange: (trip: WeekdayTrip) => void;
   readonly onCutoffChange: (mins: number) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
@@ -46,6 +50,8 @@ export class ControlPanel {
 
   private readonly modeSlider: HTMLInputElement;
   private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
+  private readonly tripButtons = new Map<WeekdayTrip, HTMLButtonElement>();
+  private readonly tripNoteEl: HTMLElement;
   private readonly reachableCountEl: HTMLElement;
   private readonly reachableAreaEl: HTMLElement;
   private readonly deltaBadgeEl: HTMLElement;
@@ -153,6 +159,22 @@ export class ControlPanel {
       modePills.appendChild(btn);
     }
 
+    const tripToggle = document.createElement("div");
+    tripToggle.className = "segmented-control";
+    tripToggle.setAttribute("role", "group");
+    tripToggle.setAttribute("aria-label", "Weekday Trip");
+    for (const trip of WEEKDAY_TRIPS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "segmented-control__btn";
+      btn.textContent = WEEKDAY_TRIP_LABELS[trip];
+      btn.addEventListener("click", () => this.handlers.onTripChange(trip));
+      this.tripButtons.set(trip, btn);
+      tripToggle.appendChild(btn);
+    }
+    this.tripNoteEl = document.createElement("p");
+    this.tripNoteEl.className = "trip-note";
+
     const statsStrip = document.createElement("div");
     statsStrip.className = "reach-strip";
 
@@ -182,6 +204,8 @@ export class ControlPanel {
       relHeading,
       this.modeSlider,
       modePills,
+      tripToggle,
+      this.tripNoteEl,
       statsStrip,
     );
 
@@ -416,6 +440,21 @@ export class ControlPanel {
       btn.classList.toggle("is-active", mode === state.mode);
       btn.setAttribute("aria-pressed", String(mode === state.mode));
     }
+
+    const saturday = state.mode === "sat_late";
+    for (const [trip, btn] of this.tripButtons.entries()) {
+      const active = !saturday && trip === state.trip;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.disabled = saturday;
+    }
+    // Say why the switch does nothing here, so that it doesn't look broken.
+    this.tripNoteEl.textContent = saturday
+      ? "Saturday shows the trip home, leaving the office at 23:30."
+      : state.engineSource === "demo" && state.trip === "evening"
+        ? "The demo assumes trips home take as long as trips to work."
+        : "";
+    this.tripNoteEl.hidden = !this.tripNoteEl.textContent;
 
     this.deltaBadgeEl.hidden = failed || state.loading;
     this.reachableCountEl.textContent =

@@ -116,6 +116,7 @@ export function createRouterWorkerHandler(
           const explanation = (wasmEngine ?? demoEngine).explainHex(
             message.h3Index,
             message.mode,
+            message.trip,
             message.pinA,
             message.pinB,
           );

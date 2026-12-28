@@ -9,10 +9,12 @@ import {
   type PinInput,
   type ReliabilityMode,
   type ResolvedPin,
+  type WeekdayTrip,
 } from "../worker/types";
 
 export interface AppState {
   readonly mode: ReliabilityMode;
+  readonly trip: WeekdayTrip;
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
   readonly overlayMode: MapOverlayMode;
@@ -36,6 +38,7 @@ export interface AppState {
 export function createInitialAppState(): AppState {
   return {
     mode: "p90",
+    trip: "morning",
     maxCutoffMins: 60,
     maxRentGbp: 4000,
     overlayMode: "commute",

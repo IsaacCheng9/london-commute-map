@@ -1,12 +1,14 @@
 import {
   RELIABILITY_LABELS,
   RELIABILITY_MODES,
+  isHomebound,
   type EngineSource,
   type HexExplanation,
   type ReliabilityMode,
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
+  type WeekdayTrip,
 } from "../worker/types";
 import { formatHousing } from "./housing";
 
@@ -62,11 +64,12 @@ export class HexInspectorCard {
   public render(
     explanation: HexExplanation,
     activeMode: ReliabilityMode,
+    trip: WeekdayTrip,
     pinA: ResolvedPin,
     pinB: ResolvedPin | null,
     engine: EngineSource,
   ): void {
-    const homebound = activeMode === "sat_late";
+    const homebound = isHomebound(activeMode, trip);
     const demo = engine === "demo";
     this.root.hidden = false;
     this.root.replaceChildren();
@@ -108,7 +111,7 @@ export class HexInspectorCard {
     horizonSection.className = "inspector-section";
     const horizonTitle = document.createElement("h3");
     horizonTitle.className = "inspector-section__title";
-    horizonTitle.textContent = "Door-to-Door Horizons";
+    horizonTitle.textContent = `Door-to-Door Horizons (Weekday ${trip === "evening" ? "Evening" : "Morning"})`;
 
     const grid = document.createElement("div");
     grid.className = "horizon-grid";

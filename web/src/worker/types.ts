@@ -23,6 +23,24 @@ export const RELIABILITY_LABELS: Readonly<Record<ReliabilityMode, string>> = {
   sat_late: "Sat 23:30",
 };
 
+/** Weekday trip to show. Saturday night always shows the trip home. */
+export type WeekdayTrip = "morning" | "evening";
+
+export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
+  "morning",
+  "evening",
+] as const;
+
+export const WEEKDAY_TRIP_LABELS: Readonly<Record<WeekdayTrip, string>> = {
+  morning: "To Work by 09:00",
+  evening: "Home from 17:30",
+};
+
+/** Return whether the trip starts at the office and ends at home. */
+export function isHomebound(mode: ReliabilityMode, trip: WeekdayTrip): boolean {
+  return mode === "sat_late" || trip === "evening";
+}
+
 /** Describe how the source of real snapshot data differs between modes. */
 export const RELIABILITY_DATA_NOTICE =
   "National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, so they cannot show how individual services perform.";
@@ -188,6 +206,7 @@ export interface HexCommuteCell {
 export interface IsochroneRequest {
   readonly requestId: number;
   readonly mode: ReliabilityMode;
+  readonly trip: WeekdayTrip;
   readonly pinA: PinInput;
   readonly pinB: PinInput | null;
   readonly maxCutoffMins: number;
@@ -255,6 +274,7 @@ export type WorkerRequest =
       readonly requestId: number;
       readonly h3Index: string;
       readonly mode: ReliabilityMode;
+      readonly trip: WeekdayTrip;
       readonly pinA: PinInput;
       readonly pinB: PinInput | null;
     };

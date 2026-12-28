@@ -5,6 +5,7 @@ import type {
   IsochroneResponse,
   PinInput,
   ReliabilityMode,
+  WeekdayTrip,
   WorkerInitConfig,
   WorkerRequest,
   WorkerResponse,
@@ -180,6 +181,7 @@ export class RouterWorkerClient {
   public explainHex(params: {
     readonly h3Index: string;
     readonly mode: ReliabilityMode;
+    readonly trip: WeekdayTrip;
     readonly pinA: PinInput;
     readonly pinB: PinInput | null;
   }): Promise<HexExplanation> {

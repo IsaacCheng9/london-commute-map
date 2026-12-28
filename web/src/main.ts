@@ -17,6 +17,7 @@ import {
   hubToPinInput,
   type OfficeHub,
   type ReliabilityMode,
+  type WeekdayTrip,
 } from "./worker/types";
 import {
   RouterWorkerClient,
@@ -70,6 +71,13 @@ function bootstrap(): void {
         return;
       }
       setState({ mode });
+      void recomputeIsochrone();
+    },
+    onTripChange: (trip: WeekdayTrip) => {
+      if (trip === state.trip) {
+        return;
+      }
+      setState({ trip });
       void recomputeIsochrone();
     },
     onCutoffChange: (maxCutoffMins: number) => {
@@ -197,6 +205,7 @@ function bootstrap(): void {
     try {
       const result = await workerClient.computeIsochrone({
         mode: state.mode,
+        trip: state.trip,
         pinA: state.pinA,
         pinB: state.coupleMode ? state.pinB : null,
         maxCutoffMins: state.maxCutoffMins,
@@ -235,7 +244,8 @@ function bootstrap(): void {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
     const current = revision;
-    const { mode, pinA, pinB, coupleMode, resolvedPinA, resolvedPinB } = state;
+    const { mode, trip, pinA, pinB, coupleMode, resolvedPinA, resolvedPinB } =
+      state;
     if (!resolvedPinA) return;
     setState({
       selectedHexId: h3Index,
@@ -250,6 +260,7 @@ function bootstrap(): void {
       const explanation = await workerClient.explainHex({
         h3Index,
         mode,
+        trip,
         pinA,
         pinB: coupleMode ? pinB : null,
       });
@@ -258,6 +269,7 @@ function bootstrap(): void {
       inspectorCard.render(
         explanation,
         mode,
+        trip,
         resolvedPinA,
         resolvedPinB,
         state.engineSource,
