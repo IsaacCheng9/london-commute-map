@@ -17,8 +17,8 @@ function withPatch(patch: Partial<AppState>): AppState {
 
 describe("urlState", () => {
   afterEach(() => {
-    window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
   });
 
   it("serializes default state to an empty query string and round-trips", () => {
@@ -216,5 +216,33 @@ describe("urlState", () => {
     expect(parseUrlState(window.location.search, createInitialAppState()).pinA).toEqual(
       state.pinA,
     );
+  });
+
+  it("rejects valid H3 cells that are not resolution 9", () => {
+    const base = createInitialAppState();
+    const res8Hex = latLngToCell(51.515, -0.118, 8);
+    const res10Hex = latLngToCell(51.515, -0.118, 10);
+
+    expect(parseUrlState(`?hex=${res8Hex}`, base).selectedHexId).toBeNull();
+    expect(parseUrlState(`?hex=${res10Hex}`, base).selectedHexId).toBeNull();
+    expect(serializeUrlState(withPatch({ selectedHexId: res8Hex }))).toBe("");
+    expect(serializeUrlState(withPatch({ selectedHexId: res10Hex }))).toBe("");
+  });
+
+  it("swallows history.replaceState SecurityError without throwing", () => {
+    const securityError = new DOMException(
+      "Attempt to use history.replaceState() more than 100 times per 30 seconds",
+      "SecurityError",
+    );
+    const spy = vi
+      .spyOn(window.history, "replaceState")
+      .mockImplementation(() => {
+        throw securityError;
+      });
+
+    expect(() =>
+      writeUrlState(withPatch({ mode: "scheduled", maxCutoffMins: 45 })),
+    ).not.toThrow();
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

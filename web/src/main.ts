@@ -247,7 +247,11 @@ function bootstrap(): void {
       refreshVisualLayers();
 
       if (state.selectedHexId) {
-        void selectHex(state.selectedHexId);
+        if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
+          void selectHex(state.selectedHexId);
+        } else {
+          setState({ selectedHexId: null });
+        }
       }
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)

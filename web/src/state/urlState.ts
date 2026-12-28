@@ -1,4 +1,4 @@
-import { isValidCell } from "h3-js";
+import { getResolution, isValidCell } from "h3-js";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import {
   OFFICE_HUBS,
@@ -166,15 +166,18 @@ function parsePin(
   };
 }
 
+function isValidRes9Hex(value: string): boolean {
+  return (
+    H3_INDEX_RE.test(value) && isValidCell(value) && getResolution(value) === 9
+  );
+}
+
 function parseHexId(raw: string | null): string | null {
   if (raw === null) {
     return null;
   }
   const trimmed = raw.trim();
-  if (!H3_INDEX_RE.test(trimmed)) {
-    return null;
-  }
-  return isValidCell(trimmed) ? trimmed : null;
+  return isValidRes9Hex(trimmed) ? trimmed : null;
 }
 
 function formatCoord(value: number): string {
@@ -194,14 +197,7 @@ function shouldEncodeCustomLabel(label: string): boolean {
 }
 
 function isSamePin(pin: PinInput, defaultPin: PinInput): boolean {
-  if (pin.hubId !== undefined || defaultPin.hubId !== undefined) {
-    return pin.hubId === defaultPin.hubId;
-  }
-  return (
-    formatCoord(pin.lat) === formatCoord(defaultPin.lat) &&
-    formatCoord(pin.lng) === formatCoord(defaultPin.lng) &&
-    pin.label === defaultPin.label
-  );
+  return pin.hubId !== undefined && pin.hubId === defaultPin.hubId;
 }
 
 function appendPinParams(
@@ -239,12 +235,7 @@ function appendPinParams(
  * Unknown or malformed values are ignored without throwing.
  */
 export function parseUrlState(search: string, base: AppState): AppState {
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search);
-  } catch {
-    return base;
-  }
+  const params = new URLSearchParams(search);
 
   const mode = parseReliabilityMode(params.get("mode"));
   const trip = parseWeekdayTrip(params.get("trip"));
@@ -317,11 +308,7 @@ export function serializeUrlState(state: AppState): string {
     appendPinParams(parts, "b", "bl", state.pinB, DEFAULT_STATE.pinB);
   }
 
-  if (
-    state.selectedHexId !== null &&
-    H3_INDEX_RE.test(state.selectedHexId) &&
-    isValidCell(state.selectedHexId)
-  ) {
+  if (state.selectedHexId !== null && isValidRes9Hex(state.selectedHexId)) {
     parts.push(`hex=${state.selectedHexId}`);
   }
 
@@ -341,5 +328,9 @@ export function writeUrlState(state: AppState): void {
     return;
   }
   const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
-  window.history.replaceState(null, "", nextUrl);
+  try {
+    window.history.replaceState(null, "", nextUrl);
+  } catch {
+    // Ignore history rate limits (e.g. Safari SecurityError) or opaque origins.
+  }
 }

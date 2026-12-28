@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getHexFillColorExpression,
@@ -762,5 +763,30 @@ describe("CommuteMapController route overlay queuing", () => {
     await route();
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45&couple=1");
     expect(replaceSpy).toHaveBeenCalled();
+  });
+
+  it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    const unmappedHex = latLngToCell(51.5007, -0.1246, 9);
+    expect(unmappedHex).not.toBe(h3Index);
+    window.history.replaceState(null, "", `/?mode=scheduled&hex=${unmappedHex}`);
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    listeners.get("style.load")?.({});
+
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("?mode=scheduled");
+
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
   });
 });
