@@ -3,10 +3,46 @@ import {
   buildHexGeoJson,
   computeReachabilitySummary,
   getHexFillColorExpression,
-  NO_RENT_COLOR,
+  getHexFillOpacityExpression,
+  getHexOutlineColorExpression,
+  NO_RENT_FILL,
+  RENT_EXCLUDED_FILL,
+  UNREACHABLE_FILL,
 } from "../src/map/hexLayer";
+import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
+
+/** Evaluate the subset of MapLibre expressions that selects a cell state. */
+function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
+  if (!Array.isArray(expr)) return expr;
+  const [op, ...args] = expr;
+  const value = (arg: unknown) => evaluate(arg, props);
+  if (op === "get") return props[args[0] as keyof HexFeatureProperties];
+  if (op === "!") return !value(args[0]);
+  if (op === "==") return value(args[0]) === value(args[1]);
+  if (op !== "case") return expr;
+  for (let i = 0; i < args.length - 1; i += 2) {
+    if (value(args[i])) return value(args[i + 1]);
+  }
+  return value(args.at(-1));
+}
+
+const rgb = (hex: string) =>
+  [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
+/** Compute the WCAG contrast ratio of two sRGB colours. */
+function contrast(a: readonly number[], b: readonly number[]): number {
+  const [low, high] = [a, b]
+    .map((color) => {
+      const [r, g, bl] = color.map((v) =>
+        v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4,
+      );
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
+    })
+    .sort((x, y) => x - y);
+  return (high! + 0.05) / (low! + 0.05);
+}
 
 describe("hexLayer", () => {
   const engine = new LondonDemoEngine();
@@ -122,9 +158,65 @@ describe("hexLayer", () => {
       const data = buildHexGeoJson(cells, { mode: "p90", maxCutoffMins: 60, maxRentGbp });
       expect(data.features[0]?.properties.withinBudget).toBe(maxRentGbp === 4000);
     }
-    expect(getHexFillColorExpression("rent").slice(1, 3)).toEqual([
-      ["==", ["get", "medianRentGbp"], 0], NO_RENT_COLOR,
-    ]);
+  });
+
+  it("keeps unreachable, rent-excluded and missing-rent cells distinct", () => {
+    const base = isochrone.cells[0]!;
+    const feature = (p90Mins: number | null, medianRentGbp: number, cap = 4000) =>
+      buildHexGeoJson([{ ...base, p90Mins, medianRentGbp }], {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: cap,
+      }).features[0]!.properties;
+    const paint = (overlay: MapOverlayMode, props: HexFeatureProperties) => ({
+      color: evaluate(getHexFillColorExpression(overlay), props),
+      opacity: evaluate(getHexFillOpacityExpression(overlay), props),
+      outline: evaluate(getHexOutlineColorExpression(), props),
+    });
+
+    for (const overlay of ["commute", "rent"] as const) {
+      for (const cell of [
+        feature(null, 1500),
+        feature(61, 1500),
+        feature(61, 0),
+        feature(61, 3000, 1900),
+      ]) {
+        expect(paint(overlay, cell)).toEqual(UNREACHABLE_FILL);
+      }
+      expect(paint(overlay, feature(30, 3000, 1900))).toEqual(
+        RENT_EXCLUDED_FILL,
+      );
+    }
+    expect(paint("rent", feature(30, 0))).toEqual(NO_RENT_FILL);
+    expect(paint("rent", feature(30, 0, 1900))).toEqual(NO_RENT_FILL);
+    expect(paint("commute", feature(30, 0, 1900))).toEqual(RENT_EXCLUDED_FILL);
+
+    // Composite over the mean colour measured on the muted OSM basemap.
+    const basemap = [213, 212, 208];
+    const shown = (fill: { color: unknown; opacity: unknown }) =>
+      rgb(String(fill.color)).map(
+        (v, i) =>
+          v * Number(fill.opacity) + basemap[i]! * (1 - Number(fill.opacity)),
+      );
+    const unreachable = shown(UNREACHABLE_FILL);
+    const excluded = shown(RENT_EXCLUDED_FILL);
+    expect(contrast(unreachable, basemap)).toBeGreaterThan(1.6);
+    expect(contrast(excluded, basemap)).toBeGreaterThan(1.15);
+    expect(contrast(unreachable, excluded)).toBeGreaterThan(1.3);
+    for (const overlay of ["commute", "rent"] as const) {
+      const ramp = getHexFillColorExpression(overlay).at(-1) as unknown[];
+      const opacity = getHexFillOpacityExpression(overlay).at(-1);
+      const colors = ramp.filter((v) => typeof v === "string" && v[0] === "#");
+      expect(colors.length).toBeGreaterThan(4);
+      for (const color of [...colors, NO_RENT_FILL.color]) {
+        const reachable = shown({ color, opacity });
+        for (const muted of [unreachable, excluded]) {
+          expect(
+            Math.hypot(...muted.map((v, i) => v - reachable[i]!)),
+          ).toBeGreaterThan(25);
+        }
+      }
+    }
   });
 
   it("treats maxRentGbp >= 4000 as uncapped so >\u00a34,000/mo hexes stay included", () => {

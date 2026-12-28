@@ -7,6 +7,7 @@ import type { PinInput } from "../worker/types";
 import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
+  getHexOutlineColorExpression,
   type HexFeatureCollection,
   type MapOverlayMode,
 } from "./hexLayer";
@@ -266,7 +267,7 @@ export class CommuteMapController {
       paint: {
         "fill-color": getHexFillColorExpression(this.overlayMode),
         "fill-opacity": getHexFillOpacityExpression(this.overlayMode),
-        "fill-outline-color": "rgba(255, 255, 255, 0.28)",
+        "fill-outline-color": getHexOutlineColorExpression(),
         "fill-color-transition": { duration: 280, delay: 0 },
         "fill-opacity-transition": { duration: 240, delay: 0 },
       },

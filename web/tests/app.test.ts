@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HexFeatureCollection } from "../src/map/hexLayer";
+import {
+  UNREACHABLE_FILL,
+  type HexFeatureCollection,
+} from "../src/map/hexLayer";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
 
@@ -142,6 +145,22 @@ describe("application routing and map interactions", () => {
     );
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
     expect(el(".pin-b-section").hidden).toBe(true);
+    expect(el(".legend-keys").textContent).toBe("Unreachable");
+    const expected = document.createElement("span");
+    expected.style.backgroundColor = UNREACHABLE_FILL.color;
+    expected.style.opacity = String(UNREACHABLE_FILL.opacity);
+    const swatch = el(".legend-key__swatch").style;
+    expect(swatch.backgroundColor).toBe(expected.style.backgroundColor);
+    expect(swatch.opacity).toBe(expected.style.opacity);
+    const rent = el("#rent-slider") as HTMLInputElement;
+    for (const [value, legend] of [
+      ["1900", "UnreachableExcluded by Rent Filter"],
+      ["4000", "Unreachable"],
+    ] as const) {
+      rent.value = value;
+      rent.dispatchEvent(new Event("input"));
+      expect(el(".legend-keys").textContent).toBe(legend);
+    }
     const toggle = el(".control-panel__mobile-toggle");
     toggle.click();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -154,6 +173,7 @@ describe("application routing and map interactions", () => {
       "fill-color",
       expect.any(Array),
     );
+    expect(el(".legend-keys").textContent).toBe("UnreachableNo Rent Data");
     toggle.click();
   });
 

@@ -1,8 +1,11 @@
 import {
   COMMUTE_LEGEND_STOPS,
   MAX_RENT_UNCAPPED_GBP,
-  NO_RENT_COLOR,
+  NO_RENT_FILL,
+  RENT_EXCLUDED_FILL,
   RENT_LEGEND_STOPS,
+  UNREACHABLE_FILL,
+  type HexFillStyle,
   type MapOverlayMode,
   type ReachabilitySummary,
 } from "../map/hexLayer";
@@ -66,9 +69,9 @@ export class ControlPanel {
   private readonly overlayCommuteBtn: HTMLButtonElement;
   private readonly overlayRentBtn: HTMLButtonElement;
   private readonly legendTitleEl: HTMLElement;
-  private readonly noRentEl: HTMLElement;
   private readonly legendBarEl: HTMLDivElement;
   private readonly legendLabelsEl: HTMLDivElement;
+  private readonly legendKeysEl: HTMLDivElement;
   private readonly errorEl: HTMLElement;
   private readonly noticeEl: HTMLElement;
 
@@ -355,12 +358,8 @@ export class ControlPanel {
     this.legendLabelsEl = document.createElement("div");
     this.legendLabelsEl.className = "legend-labels";
 
-    this.noRentEl = document.createElement("span");
-    this.noRentEl.className = "panel-footnote";
-    const swatch = document.createElement("span");
-    swatch.textContent = "\u25a0 ";
-    swatch.style.color = NO_RENT_COLOR;
-    this.noRentEl.append(swatch, "No rent data");
+    this.legendKeysEl = document.createElement("div");
+    this.legendKeysEl.className = "legend-keys";
 
     this.noticeEl = document.createElement("p");
     this.noticeEl.className = "panel-footnote";
@@ -369,7 +368,7 @@ export class ControlPanel {
       this.legendTitleEl,
       this.legendBarEl,
       this.legendLabelsEl,
-      this.noRentEl,
+      this.legendKeysEl,
       this.noticeEl,
     );
 
@@ -491,14 +490,17 @@ export class ControlPanel {
       state.overlayMode === "rent",
     );
 
-    this.renderLegend(state.overlayMode);
+    this.renderLegend(
+      state.overlayMode,
+      state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
+    );
 
     this.noticeEl.textContent =
       state.snapshotNotice ??
       "Click any hexagon on the map to inspect station walks, leg delays, and rent bands.";
   }
 
-  private renderLegend(overlayMode: MapOverlayMode): void {
+  private renderLegend(overlayMode: MapOverlayMode, rentCapped: boolean): void {
     const stops =
       overlayMode === "commute" ? COMMUTE_LEGEND_STOPS : RENT_LEGEND_STOPS;
     this.legendTitleEl.textContent =
@@ -509,12 +511,33 @@ export class ControlPanel {
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
 
-    this.noRentEl.hidden = overlayMode !== "rent";
     this.legendLabelsEl.replaceChildren();
     for (const stop of stops) {
       const span = document.createElement("span");
       span.textContent = stop.label;
       this.legendLabelsEl.appendChild(span);
     }
+
+    this.legendKeysEl.replaceChildren(
+      this.legendKey("Unreachable", UNREACHABLE_FILL),
+      ...(overlayMode === "rent"
+        ? [this.legendKey("No Rent Data", NO_RENT_FILL)]
+        : []),
+      ...(rentCapped
+        ? [this.legendKey("Excluded by Rent Filter", RENT_EXCLUDED_FILL)]
+        : []),
+    );
+  }
+
+  private legendKey(label: string, fill: HexFillStyle): HTMLSpanElement {
+    const key = document.createElement("span");
+    key.className = "legend-key";
+    const swatch = document.createElement("span");
+    swatch.className = "legend-key__swatch";
+    swatch.style.backgroundColor = fill.color;
+    swatch.style.borderColor = fill.outline;
+    swatch.style.opacity = String(fill.opacity);
+    key.append(swatch, label);
+    return key;
   }
 }

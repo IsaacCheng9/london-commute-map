@@ -210,7 +210,38 @@ export const COMMUTE_LEGEND_STOPS: readonly {
   { label: "75m+", color: "#c44536" },
 ];
 
-export const NO_RENT_COLOR = "#796590";
+export interface HexFillStyle {
+  readonly color: string;
+  readonly opacity: number;
+  readonly outline: string;
+}
+
+const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
+const REACHABLE_OPACITY = { commute: 0.74, rent: 0.72 } as const;
+
+/**
+ * Style cells beyond the cutoff or without a route. The dark outline separates
+ * them from the ramps without relying on colour vision.
+ */
+export const UNREACHABLE_FILL: HexFillStyle = {
+  color: "#64748b",
+  opacity: 0.5,
+  outline: "#475569",
+};
+
+/** Style reachable cells that the rent filter excludes. */
+export const RENT_EXCLUDED_FILL: HexFillStyle = {
+  color: "#64748b",
+  opacity: 0.2,
+  outline: LIGHT_OUTLINE,
+};
+
+/** Style reachable cells without a rent in the rent overlay. */
+export const NO_RENT_FILL: HexFillStyle = {
+  color: "#796590",
+  opacity: REACHABLE_OPACITY.rent,
+  outline: LIGHT_OUTLINE,
+};
 
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
@@ -224,88 +255,87 @@ export const RENT_LEGEND_STOPS: readonly {
 ];
 
 /**
+ * Pick a value per cell state. Unreachable cells take precedence, so they look
+ * the same in both overlays whatever their rent.
+ */
+function matchHexState(
+  overlayMode: MapOverlayMode,
+  pick: (style: HexFillStyle) => string | number,
+  reachable: ExpressionSpecification | string | number,
+): ExpressionSpecification {
+  return [
+    "case",
+    ["!", ["get", "reachable"]],
+    pick(UNREACHABLE_FILL),
+    ...(overlayMode === "rent"
+      ? [["==", ["get", "medianRentGbp"], 0], pick(NO_RENT_FILL)]
+      : []),
+    ["!", ["get", "withinBudget"]],
+    pick(RENT_EXCLUDED_FILL),
+    reachable,
+  ] as ExpressionSpecification;
+}
+
+/**
  * Build the MapLibre fill-color expression for either Commute Time or Rent Band.
  */
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
-  if (overlayMode === "rent") {
-    return [
-      "case",
-      ["==", ["get", "medianRentGbp"], 0],
-      NO_RENT_COLOR,
-      ["!", ["get", "withinBudget"]],
-      "#cbd2d9",
-      [
-        "interpolate",
-        ["linear"],
-        ["get", "medianRentGbp"],
-        1250,
-        "#1d7874",
-        1750,
-        "#679e89",
-        2250,
-        "#e9be6c",
-        2750,
-        "#df6b4c",
-        3350,
-        "#8c2345",
-      ],
-    ];
-  }
-
-  return [
-    "case",
-    ["!", ["get", "withinBudget"]],
-    "#cbd2d9",
-    ["!", ["get", "reachable"]],
-    "#b8c1cb",
-    [
-      "interpolate",
-      ["linear"],
-      ["get", "activeMins"],
-      10,
-      "#0b6e6e",
-      22,
-      "#1d8a82",
-      34,
-      "#49ab8a",
-      46,
-      "#e5be5c",
-      58,
-      "#ec8c54",
-      72,
-      "#c44536",
-      90,
-      "#8b2635",
-    ],
-  ];
+  const ramp: ExpressionSpecification =
+    overlayMode === "rent"
+      ? [
+          "interpolate",
+          ["linear"],
+          ["get", "medianRentGbp"],
+          1250,
+          "#1d7874",
+          1750,
+          "#679e89",
+          2250,
+          "#e9be6c",
+          2750,
+          "#df6b4c",
+          3350,
+          "#8c2345",
+        ]
+      : [
+          "interpolate",
+          ["linear"],
+          ["get", "activeMins"],
+          10,
+          "#0b6e6e",
+          22,
+          "#1d8a82",
+          34,
+          "#49ab8a",
+          46,
+          "#e5be5c",
+          58,
+          "#ec8c54",
+          72,
+          "#c44536",
+          90,
+          "#8b2635",
+        ];
+  return matchHexState(overlayMode, (style) => style.color, ramp);
 }
 
 /**
- * Build the MapLibre fill-opacity expression that dims over-budget and
- * over-cutoff hexes while keeping reachable affordable hexes vivid.
+ * Build the MapLibre fill-opacity expression that mutes unreachable and
+ * rent-excluded hexes while keeping reachable hexes vivid.
  */
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
-  if (overlayMode === "rent") {
-    return [
-      "case",
-      ["!", ["get", "withinBudget"]],
-      0.12,
-      ["!", ["get", "reachable"]],
-      0.28,
-      0.72,
-    ];
-  }
+  return matchHexState(
+    overlayMode,
+    (style) => style.opacity,
+    REACHABLE_OPACITY[overlayMode],
+  );
+}
 
-  return [
-    "case",
-    ["!", ["get", "withinBudget"]],
-    0.1,
-    ["!", ["get", "reachable"]],
-    0.18,
-    0.74,
-  ];
+/** Build the MapLibre fill-outline-color expression shared by both overlays. */
+export function getHexOutlineColorExpression(): ExpressionSpecification {
+  return matchHexState("commute", (style) => style.outline, LIGHT_OUTLINE);
 }
