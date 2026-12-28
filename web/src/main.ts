@@ -1,3 +1,4 @@
+import { latLngToCell } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
@@ -15,8 +16,14 @@ import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ControlPanel } from "./ui/controlPanel";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import {
+  LocationSearch,
+  buildLocalPlaces,
+  type SearchPlace,
+} from "./ui/search";
+import {
   hubToPinInput,
   type OfficeHub,
+  type PinInput,
   type ReliabilityMode,
   type WeekdayTrip,
 } from "./worker/types";
@@ -62,7 +69,7 @@ function bootstrap(): void {
         void selectHex(h3Index);
       },
       onPinDropped: (slot, lng, lat) => {
-        const label = `Custom Pin ${slot} (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
+        const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
         if (slot === "A") {
           setState({
             pinA: { lng, lat, label },
@@ -159,12 +166,100 @@ function bootstrap(): void {
     inspectorCard.hide();
   });
 
+  const bannerHost = mapEl.parentElement ?? document.body;
+  const mapPickBanner = document.createElement("div");
+  mapPickBanner.className = "map-pick-banner";
+  mapPickBanner.setAttribute("role", "status");
+  mapPickBanner.setAttribute("aria-live", "polite");
+  mapPickBanner.hidden = true;
+  const mapPickText = document.createElement("span");
+  mapPickText.className = "map-pick-banner__text";
+  const mapPickCancelBtn = document.createElement("button");
+  mapPickCancelBtn.type = "button";
+  mapPickCancelBtn.className = "map-pick-banner__cancel";
+  mapPickCancelBtn.textContent = "Cancel";
+  mapPickCancelBtn.addEventListener("click", () => cancelMapPick());
+  mapPickBanner.append(mapPickText, mapPickCancelBtn);
+  bannerHost.appendChild(mapPickBanner);
+
+  const locationSearch = new LocationSearch(controlPanel.searchContainer, {
+    onInspectPlace: (place: SearchPlace) => {
+      setState({ mobileSheetExpanded: false });
+      mapController.flyTo(place.lng, place.lat, 12);
+      if (state.loading) {
+        locationSearch.setFeedback(
+          "Still updating commute times. Try again in a moment.",
+        );
+        refreshControlPanel();
+        return;
+      }
+      const h3Index = latLngToCell(place.lat, place.lng, 9);
+      const hasCell = state.cells.some((cell) => cell.h3Index === h3Index);
+      if (!hasCell) {
+        locationSearch.setFeedback(
+          `No mapped station within a 20-minute walk of ${place.label}.`,
+        );
+        refreshControlPanel();
+        return;
+      }
+      locationSearch.setFeedback(null);
+      void selectHex(h3Index);
+    },
+    onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
+      const pin: PinInput = {
+        lng: place.lng,
+        lat: place.lat,
+        label: place.label,
+        ...(place.hubId ? { hubId: place.hubId } : {}),
+      };
+      if (slot === "A") {
+        setState({
+          pinA: pin,
+          interactionMode: "inspect",
+          mobileSheetExpanded: false,
+        });
+      } else {
+        setState({
+          pinB: pin,
+          coupleMode: true,
+          interactionMode: "inspect",
+          mobileSheetExpanded: false,
+        });
+      }
+      mapController.setInteractionMode("inspect");
+      mapController.flyTo(place.lng, place.lat, 12);
+      void recomputeIsochrone();
+    },
+  });
+
+  function cancelMapPick(): void {
+    if (state.interactionMode === "inspect") return;
+    setState({ interactionMode: "inspect" });
+    mapController.setInteractionMode("inspect");
+    refreshControlPanel();
+  }
+
+  function refreshMapPickBanner(): void {
+    const active = state.interactionMode !== "inspect";
+    mapPickBanner.hidden = !active;
+    if (!active) return;
+
+    mapPickBanner.classList.toggle(
+      "map-pick-banner--b",
+      state.interactionMode === "drop_b",
+    );
+    const target = !state.coupleMode
+      ? "your workplace"
+      : state.interactionMode === "drop_b"
+        ? "Workplace B"
+        : "Workplace A";
+    mapPickText.textContent = `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
+  }
+
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (state.interactionMode !== "inspect") {
-        setState({ interactionMode: "inspect" });
-        mapController.setInteractionMode("inspect");
-        refreshControlPanel();
+        cancelMapPick();
         return;
       }
       if (state.selectedHexId !== null) {
@@ -191,6 +286,8 @@ function bootstrap(): void {
       state.maxRentGbp,
     );
     controlPanel.update(state, summary);
+    locationSearch.updateContext({ coupleMode: state.coupleMode });
+    refreshMapPickBanner();
   }
 
   function refreshVisualLayers(): void {
@@ -242,6 +339,10 @@ function bootstrap(): void {
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         loading: false,
+      });
+      locationSearch.updateContext({
+        coupleMode: state.coupleMode,
+        localPlaces: buildLocalPlaces(result.cells),
       });
 
       refreshVisualLayers();
