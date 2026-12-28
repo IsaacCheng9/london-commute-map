@@ -118,6 +118,16 @@ uv run commute-etl rents build \
 
 At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts an `h3_walks.bin` (`LCMW` v1) binary or a Parquet/CSV file with a `hex_h3` column.
 
+`--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns. Column names are case-insensitive.
+
+| Column | Accepted aliases | Use |
+| --- | --- | --- |
+| `Price` | | Required, in pounds |
+| `Postcode` | | Required for the postcode lookup |
+| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date |
+| `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
+| `Record Status` | `record_status` | Exclude deletions (D) when present |
+
 ### Binary Snapshot Format (`LCMR` v1)
 
 `rents.bin` is a tightly packed little-endian binary matching `router-core`:

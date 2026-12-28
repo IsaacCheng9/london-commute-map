@@ -572,9 +572,11 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
     raw = _read_ppd_raw(path)
     price_col = _resolve_column(raw.columns, ("price",))
     pc_col = _resolve_column(raw.columns, ("postcode",))
-    date_col = _resolve_column(raw.columns, ("date_of_transfer",))
-    cat_col = _resolve_column(raw.columns, ("ppd_cat",))
-    status_col = _resolve_column(raw.columns, ("record_status",))
+    date_col = _resolve_column(raw.columns, ("date_of_transfer", "date of transfer"))
+    cat_col = _resolve_column(
+        raw.columns, ("ppd_cat", "ppd_category_type", "ppd category type")
+    )
+    status_col = _resolve_column(raw.columns, ("record_status", "record status"))
 
     missing: list[str] = []
     if price_col is None:

@@ -291,6 +291,36 @@ def test_ppd_headerless_csv_filtering_since_date_and_fallback_hierarchy(
     assert by_hex[h_none] == 0
 
 
+@pytest.mark.parametrize(
+    ("headers", "since_date", "expected"),
+    [
+        ("PPD Category Type,Record Status,Date of Transfer", None, 450),
+        ("PPD Category Type,Record Status,Date of Transfer", date(2024, 1, 2), 475),
+        ("ppd_category_type,record_status,date_of_transfer", date(2024, 1, 2), 475),
+    ],
+)
+def test_ppd_titled_filters_sales(
+    tmp_path: Path, headers: str, since_date: date | None, expected: int
+) -> None:
+    """Exclude category B, deletions and sales before the inclusive cutoff."""
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n")
+    ppd = tmp_path / "ppd.csv"
+    ppd.write_text(
+        f"Price,Postcode,{headers}\n"
+        "400000,SW1A 1AA,A,A,2024-01-01\n"
+        "450000,SW1A 1AA,A,A,2024-01-02\n"
+        "500000,SW1A 1AA,A,C,2024-01-03\n"
+        "900000,SW1A 1AA,B,A,2024-01-04\n"
+        "950000,SW1A 1AA,A,D,2024-01-05\n"
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes, ppd_path=ppd, since_date=since_date, min_ppd_sales=2
+    )
+    assert table["median_price_k_gbp"].to_list() == [expected]
+
+
 def test_ppd_titled_parquet_without_optional_columns_and_datetime_dates(
     tmp_path: Path,
 ) -> None:
