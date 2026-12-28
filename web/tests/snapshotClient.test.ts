@@ -1,6 +1,8 @@
 import { latLngToCell } from "h3-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
+  formatSnapshotManifestNotice,
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
   LCMR_HEADER_BYTES,
@@ -10,8 +12,15 @@ import {
   parseDelaysHeader,
   parseH3WalksBinary,
   parseRentsBinary,
+  parseSnapshotManifest,
   parseTimetableHeader,
+  type SnapshotManifest,
 } from "../src/worker/snapshotClient";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  type WorkerResponse,
+} from "../src/worker/types";
 
 function writeAscii(bytes: Uint8Array, offset: number, text: string): void {
   for (let i = 0; i < text.length; i += 1) {
@@ -440,5 +449,346 @@ describe("snapshotClient v1 binary parsers", () => {
     expect(Array.from(bundle.walks.edgeWalkMins)).toEqual([4, 9]);
     expect(bundle.rents.header.numHexes).toBe(2);
     expect(Array.from(bundle.rents.medianRentGbp)).toEqual([1320, 2780]);
+    expect(bundle.manifest).toBeUndefined();
+  });
+});
+
+describe("snapshotClient manifest parsing and optional loading", () => {
+  const sortedHexes = [
+    latLngToCell(51.5308, -0.1238, 9),
+    latLngToCell(51.5035, -0.0195, 9),
+  ].sort((a, b) => (BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1));
+  const sortedBigInts = sortedHexes.map((hex) => BigInt(`0x${hex}`));
+
+  const validManifestInput: SnapshotManifest = {
+    schemaVersion: 1,
+    snapshotId: "2026-12-28-tfl-v1",
+    builtAtUtc: "2026-12-28T06:15:00Z",
+    modes: ["tube", "dlr"],
+    coverageNote: "Tube & DLR timetables",
+    stations: 317,
+    hexes: 14820,
+    delayProfiles: 28,
+    sources: {
+      timetable: "TfL Unified API",
+      rents: "ONS Private Rental Market",
+    },
+  };
+
+  function makeBinaryAssets(): Record<string, ArrayBuffer> {
+    return {
+      "https://r2.example.test/v1/timetable.bin": buildRawLcmt({
+        numStops: 2,
+        numRoutes: 2,
+        numTrips: 20,
+        numRouteStops: 8,
+        numStopTimes: 200,
+        numTransfers: 2,
+        numStopRoutes: 4,
+      }),
+      "https://r2.example.test/v1/delays.bin": buildRawLcmd(3),
+      "https://r2.example.test/v1/h3_walks.bin": buildRawLcmw({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        stationEdgeOffsets: [0, 1, 2],
+        edgeHexIds: [0, 1],
+        edgeWalkMins: [4, 7],
+      }),
+      "https://r2.example.test/v1/rents.bin": buildRawLcmr({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        medianRentGbp: [1950, 2450],
+        medianPriceKGbp: [480, 620],
+      }),
+    };
+  }
+
+  it("parses valid manifests with and without optional sources", () => {
+    const withSources = parseSnapshotManifest({
+      ...validManifestInput,
+      snapshotId: "  2026-12-28-tfl-v1  ",
+      modes: [" tube ", "dlr"],
+      coverageNote: "  Tube & DLR timetables  ",
+      sources: {
+        timetable: "  TfL Unified API  ",
+      },
+    });
+    expect(withSources).toEqual({
+      ...validManifestInput,
+      sources: { timetable: "TfL Unified API" },
+    });
+
+    const { sources: _unused, ...withoutSourcesInput } = validManifestInput;
+    const withoutSources = parseSnapshotManifest(withoutSourcesInput);
+    expect(withoutSources).toEqual(withoutSourcesInput);
+    expect(withoutSources.sources).toBeUndefined();
+  });
+
+  it("rejects wrong schemaVersion and missing or malformed manifest fields", () => {
+    expect(() => parseSnapshotManifest(null)).toThrow(/JSON object/i);
+    expect(() => parseSnapshotManifest([])).toThrow(/JSON object/i);
+    expect(() => parseSnapshotManifest("manifest")).toThrow(/JSON object/i);
+
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, schemaVersion: 2 }),
+    ).toThrow(/schemaVersion/i);
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, schemaVersion: "1" }),
+    ).toThrow(/schemaVersion/i);
+
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, snapshotId: "   " }),
+    ).toThrow(/snapshotId/i);
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, builtAtUtc: "" }),
+    ).toThrow(/builtAtUtc/i);
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, coverageNote: 123 }),
+    ).toThrow(/coverageNote/i);
+
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, modes: "tube" }),
+    ).toThrow(/modes/i);
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, modes: ["tube", ""] }),
+    ).toThrow(/modes\[1\]/i);
+
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, stations: -1 }),
+    ).toThrow(/stations/i);
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, hexes: 12.5 }),
+    ).toThrow(/hexes/i);
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, delayProfiles: "28" }),
+    ).toThrow(/delayProfiles/i);
+
+    expect(() =>
+      parseSnapshotManifest({ ...validManifestInput, sources: ["tfl"] }),
+    ).toThrow(/sources/i);
+    expect(() =>
+      parseSnapshotManifest({
+        ...validManifestInput,
+        sources: { timetable: "" },
+      }),
+    ).toThrow(/sources\.timetable/i);
+  });
+
+  it("formats concise 1-line notices with clean UTC dates and count formatting", () => {
+    expect(formatSnapshotManifestNotice(validManifestInput)).toBe(
+      "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+    );
+
+    expect(
+      formatSnapshotManifestNotice({
+        ...validManifestInput,
+        builtAtUtc: "2026-12-29T00:30:00+02:00",
+        coverageNote: "Tube, DLR   and Overground.",
+        stations: 1,
+        hexes: 1,
+      }),
+    ).toBe(
+      "Live snapshot (2026-12-28): Tube, DLR and Overground \u00b7 1 station, 1 hex.",
+    );
+
+    expect(
+      formatSnapshotManifestNotice({
+        ...validManifestInput,
+        builtAtUtc: "Dec 2026",
+      }),
+    ).toBe(
+      "Live snapshot (Dec 2026): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+    );
+  });
+
+  it("parses naive ISO timestamps as UTC and collapses newlines in fallback dates", () => {
+    for (const naiveIso of ["2026-12-28T00:15:00", "2026-12-28T23:45:00"]) {
+      expect(
+        formatSnapshotManifestNotice({
+          ...validManifestInput,
+          builtAtUtc: naiveIso,
+        }),
+      ).toBe(
+        "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+      );
+    }
+
+    expect(
+      formatSnapshotManifestNotice({
+        ...validManifestInput,
+        builtAtUtc: "Dec\n  2026",
+      }),
+    ).toBe(
+      "Live snapshot (Dec 2026): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+    );
+  });
+
+  it("attaches parsed manifest when manifest.json returns 200 OK", async () => {
+    const assets = makeBinaryAssets();
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://r2.example.test/v1/manifest.json") {
+        return new Response(JSON.stringify(validManifestInput), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const data = assets[url];
+      if (!data) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(data.slice(0), { status: 200 });
+    };
+
+    const bundle = await loadRemoteSnapshots(
+      "https://r2.example.test/v1/",
+      mockFetch,
+    );
+    expect(bundle.manifest).toEqual(validManifestInput);
+  });
+
+  it("succeeds without manifest when manifest.json returns 404, malformed JSON, invalid schema, or fetch error", async () => {
+    const assets = makeBinaryAssets();
+    const manifestResponses: Array<() => Promise<Response>> = [
+      async () => new Response(null, { status: 404 }),
+      async () => new Response("{not valid json", { status: 200 }),
+      async () =>
+        new Response(JSON.stringify({ schemaVersion: 99 }), { status: 200 }),
+      async () => {
+        throw new Error("Transient manifest network error");
+      },
+    ];
+
+    for (const respondManifest of manifestResponses) {
+      const mockFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return respondManifest();
+        }
+        const data = assets[url];
+        if (!data) {
+          return new Response(null, { status: 404 });
+        }
+        return new Response(data.slice(0), { status: 200 });
+      };
+
+      const bundle = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        mockFetch,
+      );
+      expect(bundle.timetable.numStops).toBe(2);
+      expect(bundle.walks.header.numHexes).toBe(2);
+      expect(bundle.manifest).toBeUndefined();
+    }
+  });
+
+  it("surfaces the manifest notice in routerWorker INIT_READY and keeps fallback when absent", async () => {
+    const assets = makeBinaryAssets();
+    const baseBundle = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input) => {
+        const data = assets[String(input)];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+    );
+
+    const makeBindings = () => ({
+      default: vi.fn(async () => undefined),
+      WasmRouter: {
+        from_snapshots: vi.fn(() => ({
+          num_stops: () => 2,
+          num_hexes: () => 2,
+          stop_name: (id: number) =>
+            ["Canary Wharf", "King's Cross St. Pancras"][id],
+          query_isochrone: vi.fn(() => ({
+            num_hexes: 2,
+            scheduled_mins: [15, 20],
+            p50_mins: [18, 23],
+            p90_mins: [25, 30],
+          })),
+          query_dual_isochrone: vi.fn(() => ({
+            num_hexes: 2,
+            scheduled_mins: [15, 20],
+            p50_mins: [18, 23],
+            p90_mins: [25, 30],
+          })),
+          explain_hex: vi.fn(),
+        })),
+      },
+    });
+
+    const expectedManifestNotice =
+      formatSnapshotManifestNotice(validManifestInput);
+    const expectedFallbackNotice =
+      "Connected to router-wasm (2 H3 hexes, 2 stations, 2 walk edges, 2 rent cells).";
+    const isochronePayload = {
+      requestId: 10,
+      mode: "p50" as const,
+      trip: "morning" as const,
+      pinA: hubToPinInput(getOfficeHub("canary_wharf")),
+      pinB: null,
+      maxCutoffMins: 60,
+    };
+
+    const withManifestMessages: WorkerResponse[] = [];
+    const withManifestHandler = createRouterWorkerHandler({
+      postMessage: (msg) => withManifestMessages.push(msg),
+      loadSnapshots: async () => ({
+        ...baseBundle,
+        manifest: validManifestInput,
+      }),
+      importWasm: async () => makeBindings(),
+    });
+    await withManifestHandler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+    expect(withManifestMessages[0]).toEqual({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "wasm",
+      notice: expectedManifestNotice,
+    });
+    await withManifestHandler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: isochronePayload,
+    });
+    expect(withManifestMessages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 10,
+        snapshotNotice: expectedManifestNotice,
+      },
+    });
+
+    const withoutManifestMessages: WorkerResponse[] = [];
+    const withoutManifestHandler = createRouterWorkerHandler({
+      postMessage: (msg) => withoutManifestMessages.push(msg),
+      loadSnapshots: async () => baseBundle,
+      importWasm: async () => makeBindings(),
+    });
+    await withoutManifestHandler({
+      type: "INIT",
+      requestId: 2,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+    expect(withoutManifestMessages[0]).toEqual({
+      type: "INIT_READY",
+      requestId: 2,
+      engineSource: "wasm",
+      notice: expectedFallbackNotice,
+    });
+    await withoutManifestHandler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: isochronePayload,
+    });
+    expect(withoutManifestMessages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 10,
+        snapshotNotice: expectedFallbackNotice,
+      },
+    });
   });
 });

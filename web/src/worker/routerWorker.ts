@@ -1,5 +1,6 @@
 import { LondonDemoEngine } from "./demoEngine";
 import {
+  formatSnapshotManifestNotice,
   loadRemoteSnapshots,
   type RemoteSnapshotBundle,
 } from "./snapshotClient";
@@ -69,7 +70,9 @@ export function createRouterWorkerHandler(
 
       return {
         source: "wasm",
-        notice: `Connected to router-wasm (${snapshots.walks.header.numHexes} H3 hexes, ${snapshots.walks.header.numStations} stations, ${snapshots.walks.header.numEdges} walk edges, ${snapshots.rents.header.numHexes} rent cells).`,
+        notice: snapshots.manifest
+          ? formatSnapshotManifestNotice(snapshots.manifest)
+          : `Connected to router-wasm (${snapshots.walks.header.numHexes} H3 hexes, ${snapshots.walks.header.numStations} stations, ${snapshots.walks.header.numEdges} walk edges, ${snapshots.rents.header.numHexes} rent cells).`,
       };
     } catch (error) {
       wasmEngine = null;
