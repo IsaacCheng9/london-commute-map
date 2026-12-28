@@ -18,8 +18,8 @@ async function setupWasm() {
   const times = (direction: number) => ({
     num_hexes: 2,
     scheduled_mins: [direction ? 65535 : 30, direction ? 40 : 15],
-    p50_mins: [32, 18],
-    p90_mins: [65535, 25],
+    p50_mins: [direction ? 65535 : 32, direction ? 43 : 18],
+    p90_mins: [65535, direction ? 49 : 25],
   });
   const router = {
     num_stops: () => 2,
@@ -363,6 +363,99 @@ describe("routerWorker message handler", () => {
       [1, 0, 1, 1054, 4, 50, 42n],
     ]);
     expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
+  });
+
+  it("uses the morning weekday baseline on Saturday even when trip is evening without evicting evening cache", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const base = {
+      pinA: kingsCrossPin,
+      pinB: null,
+      trip: "evening",
+      maxCutoffMins: 60,
+    } as const;
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...base, mode: "p90", requestId: 2 },
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...base, mode: "sat_late", requestId: 3 },
+    });
+    await handler({
+      type: "EXPLAIN_HEX",
+      pinA: kingsCrossPin,
+      pinB: null,
+      mode: "sat_late",
+      trip: "evening",
+      requestId: 4,
+      h3Index: second,
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...base, mode: "p90", requestId: 5 },
+    });
+
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [1, 1, 1050, 4, 50, 42n],
+      [1, 1, 1410, 2, 50, 42n],
+      [1, 0, 540, 1, 50, 42n],
+    ]);
+    expect(router.explain_hex.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+        cells: [
+          { h3Index: first, scheduledMins: null, satLateMins: null },
+          {
+            h3Index: second,
+            scheduledMins: 40,
+            p50Mins: 43,
+            p90Mins: 49,
+            satLateMins: 40,
+          },
+        ],
+      },
+    });
+    expect(messages[2]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 3,
+        cells: [
+          { h3Index: first, scheduledMins: 30, satLateMins: null },
+          {
+            h3Index: second,
+            scheduledMins: 15,
+            p50Mins: 18,
+            p90Mins: 25,
+            satLateMins: 40,
+          },
+        ],
+      },
+    });
+    expect(messages[3]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      requestId: 4,
+      explanation: {
+        h3Index: second,
+        scheduledMins: 15,
+        p50Mins: 18,
+        p90Mins: 25,
+        satLateMins: 40,
+      },
+    });
+    expect(messages[4]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 5,
+        cells: (
+          messages[1] as Extract<WorkerResponse, { type: "ISOCHRONE_RESULT" }>
+        ).payload.cells,
+      },
+    });
   });
 
   it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {

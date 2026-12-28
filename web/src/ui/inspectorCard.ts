@@ -1,6 +1,7 @@
 import {
   RELIABILITY_LABELS,
   RELIABILITY_MODES,
+  effectiveWeekdayTrip,
   isHomebound,
   type EngineSource,
   type HexExplanation,
@@ -111,7 +112,8 @@ export class HexInspectorCard {
     horizonSection.className = "inspector-section";
     const horizonTitle = document.createElement("h3");
     horizonTitle.className = "inspector-section__title";
-    horizonTitle.textContent = `Door-to-Door Horizons (Weekday ${trip === "evening" ? "Evening" : "Morning"})`;
+    const weekdayTrip = effectiveWeekdayTrip(activeMode, trip);
+    horizonTitle.textContent = `Door-to-Door Horizons (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"})`;
 
     const grid = document.createElement("div");
     grid.className = "horizon-grid";

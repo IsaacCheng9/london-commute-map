@@ -41,6 +41,14 @@ export function isHomebound(mode: ReliabilityMode, trip: WeekdayTrip): boolean {
   return mode === "sat_late" || trip === "evening";
 }
 
+/** Return the weekday trip used for the scheduled baseline and weekday horizons. */
+export function effectiveWeekdayTrip(
+  mode: ReliabilityMode,
+  trip: WeekdayTrip,
+): WeekdayTrip {
+  return mode === "sat_late" ? "morning" : trip;
+}
+
 /** Describe how the source of real snapshot data differs between modes. */
 export const RELIABILITY_DATA_NOTICE =
   "National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, so they cannot show how individual services perform.";
