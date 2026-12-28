@@ -1,0 +1,24 @@
+[tool.commitizen]
+name = "cz_customize"
+version = "0.1.0"
+version_files = [
+    "etl/pyproject.toml:version",
+    "etl/src/commute_etl/__init__.py:__version__",
+]
+
+[tool.commitizen.customize]
+bump_pattern = '^((BREAKING[\-\ ]CHANGE|\w+)(\([^)]+\))?!?):'
+
+[tool.commitizen.customize.bump_map]
+'^.+!$' = "MAJOR"
+'^BREAKING[\-\ ]CHANGE' = "MAJOR"
+'^feat(\([^)]+\))?$' = "MINOR"
+'^fix(\([^)]+\))?$' = "PATCH"
+'^refactor(\([^)]+\))?$' = "PATCH"
+'^perf(\([^)]+\))?$' = "PATCH"
+'^build(\([^)]+\))?$' = "PATCH"
+'^ci(\([^)]+\))?$' = "PATCH"
+'^docs(\([^)]+\))?$' = "PATCH"
+'^style(\([^)]+\))?$' = "PATCH"
+'^test(\([^)]+\))?$' = "PATCH"
+'^chore(\([^)]+\))?$' = "PATCH"

@@ -1,0 +1,103 @@
+name: Version
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  bump_version:
+    if: ${{ !startsWith(github.event.head_commit.message, 'bump:') }}
+    concurrency:
+      group: version-main
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    name: Bump version with commitizen
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check whether main already has a version bump
+        id: check_head
+        run: |
+          HEAD_MSG=$(git log -1 --pretty=%s)
+          if [[ "$HEAD_MSG" == bump:* ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Latest main commit is already a version bump, skipping."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up uv and Python 3.14
+        if: steps.check_head.outputs.skip != 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14"
+
+      - name: Bump version and update uv.lock file
+        if: steps.check_head.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+
+          # Configure git first.
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+
+          for attempt in 1 2 3; do
+            git fetch origin main --tags
+            git reset --hard origin/main
+
+            HEAD_MSG=$(git log -1 --pretty=%s)
+            if [[ "$HEAD_MSG" == bump:* ]]; then
+              echo "Latest main commit is already a version bump, skipping."
+              exit 0
+            fi
+
+            OLD_VERSION=$(uvx --from commitizen cz version -p)
+
+            # Run commitizen bump (updates files only, no commit).
+            # Exit code 21 means no bump-worthy commits - exit
+            # gracefully as a safety net for unmapped prefixes.
+            set +e
+            uvx --from commitizen cz bump --yes --files-only
+            rc=$?
+            set -e
+            if [ "$rc" -eq 21 ]; then
+              echo "No bump-worthy commits found, skipping."
+              exit 0
+            elif [ "$rc" -ne 0 ]; then
+              exit "$rc"
+            fi
+
+            # Update lockfile to match new version.
+            uv lock --directory etl
+
+            NEW_VERSION=$(uvx --from commitizen cz version -p)
+
+            # Commit changes with arrow notation and create tag.
+            git add .cz.toml etl/pyproject.toml etl/src/commute_etl/__init__.py etl/uv.lock
+            git commit -m "bump: version $OLD_VERSION → $NEW_VERSION"
+            git tag "$NEW_VERSION"
+
+            if git push origin HEAD:main; then
+              git push origin "refs/tags/$NEW_VERSION"
+              exit 0
+            fi
+
+            # Another PR landed on main during the bump window - drop the local
+            # tag and retry against the updated main tip.
+            echo "Push raced with a newer commit on main (attempt $attempt/3); retrying..."
+            git tag -d "$NEW_VERSION"
+          done
+
+          echo "Failed to push version bump after 3 attempts."
+          exit 1
