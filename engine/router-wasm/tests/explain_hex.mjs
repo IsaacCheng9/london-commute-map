@@ -49,7 +49,6 @@ try {
     const assertReachableHatfield = queryArgs => {
         const result = router.query_isochrone(...queryArgs);
         assert.equal(result.num_hexes, router.num_hexes());
-        assert.ok(result.scheduled_mins.some(mins => mins < unreachable));
         assert.ok(result.scheduled_mins[index] < unreachable);
 
         const detail = router.explain_hex(index, ...queryArgs);
@@ -60,13 +59,16 @@ try {
         assert.equal(detail.p50_mins, result.p50_mins[index]);
         assert.equal(detail.p90_mins, result.p90_mins[index]);
         assert.ok(Array.isArray(detail.legs) && detail.legs.length > 0);
-        return result;
+        return { result, detail };
     };
 
     // Exercise weekday evening Depart-After from King's Cross and London Bridge.
     const eveningPins = [0, 18];
     const eveningArgs = [1, 1050, 4, 10, 42n];
-    const [eveningA, eveningB] = eveningPins.map(pin => assertReachableHatfield([pin, ...eveningArgs]));
+    const [
+        { result: eveningA, detail: eveningDetailA },
+        { result: eveningB, detail: eveningDetailB },
+    ] = eveningPins.map(pin => assertReachableHatfield([pin, ...eveningArgs]));
     const eveningDual = router.query_dual_isochrone(...eveningPins, ...eveningArgs);
     assert.equal(eveningDual.num_hexes, router.num_hexes());
     for (const key of ['scheduled_mins', 'p50_mins', 'p90_mins']) {
@@ -78,12 +80,21 @@ try {
     }
 
     // Exercise non-default morning (08:30) and evening (18:00) target times.
-    for (const customQuery of [
-        [0, 0, 510, 1, 10, 42n],
-        [0, 1, 1080, 4, 10, 42n],
-        [18, 1, 1080, 4, 10, 42n],
+    const morning0830 = assertReachableHatfield([0, 0, 510, 1, 10, 42n]);
+    assert.ok(morning0830.detail.legs.at(-1).arrival_mins <= 510);
+    assert.notDeepEqual(morning0830.result.scheduled_mins, iso.scheduled_mins);
+
+    for (const [pin, baselineResult, baselineDetail] of [
+        [0, eveningA, eveningDetailA],
+        [18, eveningB, eveningDetailB],
     ]) {
-        assertReachableHatfield(customQuery);
+        const evening1800 = assertReachableHatfield([pin, 1, 1080, 4, 10, 42n]);
+        assert.ok(evening1800.detail.legs[0].departure_mins >= 1080);
+        assert.notEqual(
+            evening1800.detail.legs[0].departure_mins,
+            baselineDetail.legs[0].departure_mins,
+        );
+        assert.notDeepEqual(evening1800.result.scheduled_mins, baselineResult.scheduled_mins);
     }
 } finally {
     router.free();
