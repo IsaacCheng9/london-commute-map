@@ -42,6 +42,7 @@ const getSourceSetData = (id: string) => {
 const setFilter = vi.fn();
 const setPaintProperty = vi.fn();
 const addLayer = vi.fn();
+const easeTo = vi.fn();
 
 vi.mock("maplibre-gl", () => ({
   default: {
@@ -73,7 +74,7 @@ vi.mock("maplibre-gl", () => ({
       getZoom() {
         return 10;
       }
-      easeTo() {}
+      easeTo = easeTo;
       remove() {}
     },
     Marker: class {
@@ -160,6 +161,7 @@ describe("application routing and map interactions", () => {
     sourceSetData.clear();
     setFilter.mockClear();
     setPaintProperty.mockClear();
+    easeTo.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
@@ -290,7 +292,7 @@ describe("application routing and map interactions", () => {
     });
     expect(el('[role="alert"]').textContent).toBe("Outside coverage");
     expect(el(".reach-stat__value").textContent).toBe("\u2014");
-    expect(el(".snap-caption").textContent).not.toContain("snapped");
+    expect(el(".snap-caption").textContent).not.toContain("via ");
     expect(el(".pill--metric").textContent).not.toContain("ms");
     clickMap();
     expect(requests).toHaveLength(0);
@@ -305,9 +307,7 @@ describe("application routing and map interactions", () => {
     });
     expect(features()).toHaveLength(1);
     expect(el('[role="alert"]').hidden).toBe(true);
-    expect(el(".snap-caption").textContent).toContain(
-      "snapped to Liverpool Street",
-    );
+    expect(el(".snap-caption").textContent).toContain("via Liverpool Street");
   });
 
   it("shows weekday trips home and locks the switch on Saturday", async () => {
@@ -746,6 +746,255 @@ describe("application routing and map interactions", () => {
     cutoff.value = "45";
     cutoff.dispatchEvent(new Event("input"));
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
+  });
+
+  it("uses plain-English workplace labels and toggles the map-pick banner", async () => {
+    const sectionTitles = [
+      ...document.querySelectorAll(".panel-section__title"),
+    ].map((node) => node.textContent);
+    expect(sectionTitles).toContain("Workplace");
+    expect(sectionTitles).not.toContain("Office Hub & Pins");
+    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
+    expect(el(".snap-caption").textContent).not.toContain("Pin A:");
+    expect(el(".snap-caption").textContent).toContain("King's Cross (via ");
+    expect(el(".couple-toggle").textContent).toContain(
+      "Add a second workplace",
+    );
+    expect(el(".couple-toggle").textContent).toContain(
+      "Shows the longer commute of the two",
+    );
+
+    const banner = el(".map-pick-banner");
+    expect(banner.hidden).toBe(true);
+
+    // Arm map pick in single-office mode and cancel with Escape.
+    el(".pin-drop-btn").click();
+    expect(el(".pin-drop-btn").textContent).toBe("Cancel map pick");
+    expect(banner.hidden).toBe(false);
+    expect(el(".map-pick-banner__text").textContent).toBe(
+      "Click anywhere on the map to set your workplace \u00b7 Esc to cancel",
+    );
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(banner.hidden).toBe(true);
+    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
+
+    // Switch to two workplaces and verify labels and Cancel button.
+    el(".couple-toggle input").click();
+    await route();
+    expect(
+      [...document.querySelectorAll(".panel-section__title")].map(
+        (node) => node.textContent,
+      ),
+    ).toContain("Workplaces");
+    expect(el(".panel-subsection__title").textContent).toBe("Second Workplace");
+    expect(el(".snap-caption").textContent).toMatch(/^Workplace A: /);
+    expect(el(".pin-b-section .snap-caption").textContent).toMatch(
+      /^Workplace B: /,
+    );
+
+    el(".pin-drop-btn--b").click();
+    expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
+    expect(banner.hidden).toBe(false);
+    expect(el(".map-pick-banner__text").textContent).toBe(
+      "Click anywhere on the map to set Workplace B \u00b7 Esc to cancel",
+    );
+    el(".map-pick-banner__cancel").click();
+    expect(banner.hidden).toBe(true);
+    expect(el(".pin-drop-btn--b").textContent).toBe("Pick on map");
+  });
+
+  it("inspects a mapped location, flags an unmapped area, and sets workplace from search", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("SE15%204QN")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 200,
+            result: {
+              postcode: "SE15 4QN",
+              longitude: -0.0688,
+              latitude: 51.4712,
+              admin_ward: "Peckham",
+              admin_district: "Southwark",
+            },
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ type: "FeatureCollection", features: [] }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+
+    // 1. Selecting a mapped station from instant local suggestions cancels map pick and opens the inspector.
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("crosshair");
+    searchInput.value = "Hatfield";
+    searchInput.dispatchEvent(new Event("input"));
+    const mainBtn = el(".search-result__main");
+    expect(mainBtn.textContent).toContain("Hatfield");
+    mainBtn.click();
+
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
+    expect(document.body.style.cursor).toBe("");
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ zoom: 12 }),
+    );
+    const explain = next("EXPLAIN_HEX");
+    expect(explain.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explain.requestId,
+      explanation: engine.explainHex(
+        explain.h3Index,
+        explain.mode,
+        explain.trip,
+        explain.pinA,
+        explain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el(".search-feedback").hidden).toBe(true);
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(routeStops()?.features.length).toBeGreaterThan(0);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
+
+    // Escape cancels armed map pick first without closing the inspector or route overlay,
+    // then closes the inspector, clears the route overlay, and removes hex from the URL.
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(routeLines()?.features).toEqual([]);
+    expect(routeStops()?.features).toEqual([]);
+    expect(window.location.search).toBe("");
+
+    // 2. Selecting a postcode outside the loaded hex grid shows an inline note.
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+
+    el(".search-result__main").click();
+    expect(el(".search-feedback").hidden).toBe(false);
+    expect(el(".search-feedback").textContent).toBe(
+      "No mapped station within a 20-minute walk of SE15 4QN.",
+    );
+
+    // 3. Clicking "Set workplace" updates pinA with the real place label, syncs URL, and recomputes.
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+
+    const setWorkplaceBtn = el(".search-result__action");
+    expect(setWorkplaceBtn.textContent).toBe("Set workplace");
+    setWorkplaceBtn.click();
+
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    expect(payload.pinA).toMatchObject({
+      label: "SE15 4QN",
+      lng: -0.0688,
+      lat: 51.4712,
+    });
+    expect(window.location.search).toBe("?a=51.4712,-0.0688&al=SE15%204QN");
+    expect(routeLines()?.features).toEqual([]);
+    expect(routeStops()?.features).toEqual([]);
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ center: [-0.0688, 51.4712], zoom: 12 }),
+    );
+    vi.useRealTimers();
+  });
+
+  it("omits the walk suffix in the workplace caption when snapWalkMins is 0", async () => {
+    el(".hub-chip:first-child").click();
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    const result = engine.computeIsochrone(payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+        pinA: { ...result.pinA, snapWalkMins: 0 },
+      },
+    });
+    expect(el(".snap-caption").textContent).toBe("Bank (via Bank / Monument)");
+  });
+
+  it("sets Workplace B from search in two-workplace mode and guards inspect while loading", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ type: "FeatureCollection", features: [] }),
+    })) as unknown as typeof fetch;
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Enable two-workplace mode so search shows Office A / Office B actions.
+    el(".couple-toggle input").click();
+    await route();
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+    searchInput.value = "Soho";
+    searchInput.dispatchEvent(new Event("input"));
+
+    const officeBBtn = el(".search-result__action--b");
+    expect(officeBBtn.textContent).toBe("Office B");
+    officeBBtn.click();
+
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    expect(payload.pinB).toMatchObject({
+      label: "Soho / Mayfair",
+      hubId: "soho_mayfair",
+    });
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ zoom: 12 }),
+    );
+
+    // While the isochrone request is still in flight, inspecting a place shows loading feedback.
+    searchInput.value = "Bank";
+    searchInput.dispatchEvent(new Event("input"));
+    el(".search-result__main").click();
+
+    expect(el(".search-feedback").hidden).toBe(false);
+    expect(el(".search-feedback").textContent).toBe(
+      "Still updating commute times. Try again in a moment.",
+    );
+    expect(requests).toHaveLength(0);
+
+    // Complete the in-flight recompute and verify Workplace B caption updates.
+    const result = engine.computeIsochrone(payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(el(".pin-b-section .snap-caption").textContent).toContain(
+      "Workplace B: Soho / Mayfair",
+    );
+
+    vi.useRealTimers();
   });
 });
 

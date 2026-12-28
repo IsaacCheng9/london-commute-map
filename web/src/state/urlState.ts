@@ -24,7 +24,7 @@ const MAX_UK_LNG = 3;
 
 const DEFAULT_CUSTOM_PIN_LABEL = "Custom Pin";
 const MAX_CUSTOM_LABEL_LENGTH = 80;
-const AUTO_DROPPED_LABEL_RE = /^Custom Pin [AB] \([^)]+\)$/;
+const AUTO_DROPPED_LABEL_RE = /^(?:Custom Pin [AB]|Pinned location) \([^)]+\)$/;
 const STRICT_INT_RE = /^-?\d+$/;
 const STRICT_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const H3_INDEX_RE = /^[0-9a-f]{15}$/;

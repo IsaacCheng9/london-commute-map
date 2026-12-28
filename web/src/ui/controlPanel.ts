@@ -18,9 +18,25 @@ import {
   WEEKDAY_TRIPS,
   WEEKDAY_TRIP_LABELS,
   type OfficeHub,
+  type PinInput,
   type ReliabilityMode,
+  type ResolvedPin,
   type WeekdayTrip,
 } from "../worker/types";
+
+function formatWorkplaceCaption(
+  pin: PinInput,
+  resolved: ResolvedPin | null,
+  prefix: string | null,
+): string {
+  const head = prefix ? `${prefix}: ` : "";
+  if (!resolved) {
+    return `${head}${pin.label}`;
+  }
+  const walk =
+    resolved.snapWalkMins > 0 ? `, ${resolved.snapWalkMins} min walk` : "";
+  return `${head}${resolved.label} (via ${resolved.snappedStationName}${walk})`;
+}
 
 export interface ControlPanelHandlers {
   readonly onModeChange: (mode: ReliabilityMode) => void;
@@ -42,6 +58,8 @@ export class ControlPanel {
   private readonly root: HTMLElement;
   private readonly handlers: ControlPanelHandlers;
 
+  public readonly searchContainer: HTMLDivElement;
+
   private readonly sheetToggleBtn: HTMLButtonElement;
   private readonly sheetBody: HTMLDivElement;
   private readonly subtitle: HTMLElement;
@@ -56,6 +74,7 @@ export class ControlPanel {
   private readonly reachableAreaEl: HTMLElement;
   private readonly deltaBadgeEl: HTMLElement;
 
+  private readonly hubsHeading: HTMLHeadingElement;
   private readonly hubAButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinABtn: HTMLButtonElement;
   private readonly pinASnapEl: HTMLElement;
@@ -121,6 +140,9 @@ export class ControlPanel {
     this.errorEl.setAttribute("role", "alert");
     this.errorEl.className = "routing-error";
     header.append(titleWrap, statusRow, this.errorEl);
+
+    this.searchContainer = document.createElement("div");
+    this.searchContainer.className = "control-panel__search";
 
     this.sheetBody = document.createElement("div");
     this.sheetBody.className = "control-panel__body";
@@ -209,24 +231,24 @@ export class ControlPanel {
       statsStrip,
     );
 
-    // Section 2: Office Hubs & Couple Overlap
+    // Section 2: Workplace & Second Workplace
     const hubsSection = document.createElement("section");
     hubsSection.className = "panel-section";
 
     const hubHeaderRow = document.createElement("div");
     hubHeaderRow.className = "panel-section__row";
-    const hubsHeading = document.createElement("h2");
-    hubsHeading.className = "panel-section__title";
-    hubsHeading.textContent = "Office Hub & Pins";
+    this.hubsHeading = document.createElement("h2");
+    this.hubsHeading.className = "panel-section__title";
+    this.hubsHeading.textContent = "Workplace";
 
     this.dropPinABtn = document.createElement("button");
     this.dropPinABtn.type = "button";
     this.dropPinABtn.className = "pin-drop-btn";
-    this.dropPinABtn.textContent = "Drop Pin A";
+    this.dropPinABtn.textContent = "Pick on map";
     this.dropPinABtn.addEventListener("click", () => {
       this.handlers.onToggleDropPin("drop_a");
     });
-    hubHeaderRow.append(hubsHeading, this.dropPinABtn);
+    hubHeaderRow.append(this.hubsHeading, this.dropPinABtn);
 
     const hubAGrid = document.createElement("div");
     hubAGrid.className = "hub-grid";
@@ -243,17 +265,25 @@ export class ControlPanel {
     this.pinASnapEl = document.createElement("p");
     this.pinASnapEl.className = "snap-caption";
 
-    // Couple Overlap toggle
+    // Second workplace toggle
     const coupleRow = document.createElement("label");
     coupleRow.className = "couple-toggle";
+    coupleRow.title = "Shows the longer commute of the two";
     this.coupleToggle = document.createElement("input");
     this.coupleToggle.type = "checkbox";
     this.coupleToggle.addEventListener("change", () => {
       this.handlers.onToggleCoupleMode(this.coupleToggle.checked);
     });
+    const coupleCopy = document.createElement("span");
+    coupleCopy.className = "couple-toggle__copy";
     const coupleText = document.createElement("span");
-    coupleText.textContent = "Couple Overlap Mode (Max of Pin A & Pin B)";
-    coupleRow.append(this.coupleToggle, coupleText);
+    coupleText.className = "couple-toggle__label";
+    coupleText.textContent = "Add a second workplace";
+    const coupleHint = document.createElement("span");
+    coupleHint.className = "couple-toggle__hint";
+    coupleHint.textContent = "Shows the longer commute of the two";
+    coupleCopy.append(coupleText, coupleHint);
+    coupleRow.append(this.coupleToggle, coupleCopy);
 
     this.pinBSection = document.createElement("div");
     this.pinBSection.className = "pin-b-section";
@@ -263,11 +293,11 @@ export class ControlPanel {
     pinBHeader.className = "panel-section__row";
     const pinBTitle = document.createElement("h3");
     pinBTitle.className = "panel-subsection__title";
-    pinBTitle.textContent = "Partner Office (Pin B)";
+    pinBTitle.textContent = "Second Workplace";
     this.dropPinBBtn = document.createElement("button");
     this.dropPinBBtn.type = "button";
     this.dropPinBBtn.className = "pin-drop-btn pin-drop-btn--b";
-    this.dropPinBBtn.textContent = "Drop Pin B";
+    this.dropPinBBtn.textContent = "Pick on map";
     this.dropPinBBtn.addEventListener("click", () => {
       this.handlers.onToggleDropPin("drop_b");
     });
@@ -402,7 +432,12 @@ export class ControlPanel {
       filterSection,
       legendSection,
     );
-    this.root.append(this.sheetToggleBtn, header, this.sheetBody);
+    this.root.append(
+      this.sheetToggleBtn,
+      header,
+      this.searchContainer,
+      this.sheetBody,
+    );
   }
 
   public update(state: AppState, summary: ReachabilitySummary): void {
@@ -478,19 +513,23 @@ export class ControlPanel {
           : "reach-delta reach-delta--neutral";
     }
 
+    this.hubsHeading.textContent = state.coupleMode
+      ? "Workplaces"
+      : "Workplace";
+
     for (const [hubId, btn] of this.hubAButtons.entries()) {
       btn.classList.toggle("is-active", state.pinA.hubId === hubId);
     }
-    this.dropPinABtn.classList.toggle(
-      "is-armed",
-      state.interactionMode === "drop_a",
-    );
-    this.dropPinABtn.textContent =
-      state.interactionMode === "drop_a" ? "Click Map for Pin A" : "Drop Pin A";
+    const armedA = state.interactionMode === "drop_a";
+    this.dropPinABtn.classList.toggle("is-armed", armedA);
+    this.dropPinABtn.setAttribute("aria-pressed", String(armedA));
+    this.dropPinABtn.textContent = armedA ? "Cancel map pick" : "Pick on map";
 
-    this.pinASnapEl.textContent = state.resolvedPinA
-      ? `Pin A: ${state.resolvedPinA.label} (snapped to ${state.resolvedPinA.snappedStationName}, ${state.resolvedPinA.snapWalkMins} min walk)`
-      : `Pin A: ${state.pinA.label}`;
+    this.pinASnapEl.textContent = formatWorkplaceCaption(
+      state.pinA,
+      state.resolvedPinA,
+      state.coupleMode ? "Workplace A" : null,
+    );
 
     this.coupleToggle.checked = state.coupleMode;
     this.pinBSection.hidden = !state.coupleMode;
@@ -498,19 +537,14 @@ export class ControlPanel {
     for (const [hubId, btn] of this.hubBButtons.entries()) {
       btn.classList.toggle("is-active", state.pinB.hubId === hubId);
     }
-    this.dropPinBBtn.classList.toggle(
-      "is-armed",
-      state.interactionMode === "drop_b",
-    );
-    this.dropPinBBtn.textContent =
-      state.interactionMode === "drop_b" ? "Click Map for Pin B" : "Drop Pin B";
+    const armedB = state.interactionMode === "drop_b";
+    this.dropPinBBtn.classList.toggle("is-armed", armedB);
+    this.dropPinBBtn.setAttribute("aria-pressed", String(armedB));
+    this.dropPinBBtn.textContent = armedB ? "Cancel map pick" : "Pick on map";
 
-    this.pinBSnapEl.textContent = "";
-    if (state.coupleMode) {
-      this.pinBSnapEl.textContent = state.resolvedPinB
-        ? `Pin B: ${state.resolvedPinB.label} (snapped to ${state.resolvedPinB.snappedStationName}, ${state.resolvedPinB.snapWalkMins} min walk)`
-        : `Pin B: ${state.pinB.label}`;
-    }
+    this.pinBSnapEl.textContent = state.coupleMode
+      ? formatWorkplaceCaption(state.pinB, state.resolvedPinB, "Workplace B")
+      : "";
 
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;
