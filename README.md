@@ -116,9 +116,32 @@ uv run commute-etl rents build \
   --parquet-out ../data/rents.parquet
 ```
 
-At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix.
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
 
-`--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns. Column names are case-insensitive.
+All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be the same file as an input or the other output.
+
+`--postcodes` needs one row per postcode, such as an ONS Postcode Directory (ONSPD) extract. Rows with a blank postcode or invalid coordinates are ignored, and the first row is kept for repeated postcodes.
+
+| Column | Accepted aliases, in order | Use |
+| --- | --- | --- |
+| Postcode | `postcode`, `pcds`, `pcd` | Required; case and spaces are ignored |
+| Latitude | `lat`, `latitude` | Required, in WGS84 degrees |
+| Longitude | `lon`, `long`, `longitude`, `lng` | Required, in WGS84 degrees |
+| LSOA code | `lsoa21cd`, `lsoa21`, `lsoa`, `lsoa11cd`, `lsoa11` | Required |
+| MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
+| LAD code | `ladcd`, `lad`, `oslaua` | Optional; enables the LAD fallback |
+
+`--ons-rents` needs a tidy table with one rent per row, not the original ONS workbook.
+
+| Column | Accepted aliases, in order | Use |
+| --- | --- | --- |
+| `median_rent_gbp` | | Required, in pounds per month; thousands separators are allowed |
+| `area_code` | | LSOA, MSOA or LAD code; takes precedence over the columns below |
+| LSOA, MSOA or LAD code | As for `--postcodes` | At least one is required without `area_code`; each row uses its first non-blank code in LSOA, MSOA, LAD order |
+
+Area codes must match those in the postcode lookup, including the LSOA and MSOA census year. Each hex uses the median LSOA rent across its postcodes, then the median MSOA rent, then the median LAD rent. Suppressed rents (blank, `..`, `:`, `-`, `NA`, `N/A`, `NULL`, `[c]`, `[x]` or `[z]`), other non-numeric values, and zero or negative rents count as missing, so they trigger the fallback. Repeated area codes use the median of their rents.
+
+`--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns.
 
 | Column | Accepted aliases | Use |
 | --- | --- | --- |
