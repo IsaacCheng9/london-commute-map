@@ -17,6 +17,7 @@ from commute_etl.env import load_dotenv
 from commute_etl.hsp import register_hsp_commands
 from commute_etl.r2 import R2Store
 from commute_etl.rents import register_rents_commands
+from commute_etl.snapshot import register_snapshot_commands
 from commute_etl.tfl import (
     HUB_STOP_POINTS,
     _write_parquet_atomic,
@@ -268,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_delays_commands(subparsers)
     register_hsp_commands(subparsers)
     register_rents_commands(subparsers)
+    register_snapshot_commands(subparsers)
     _register_tfl_commands(subparsers)
     register_timetable_commands(subparsers)
     register_walks_commands(subparsers)
