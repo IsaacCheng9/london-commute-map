@@ -66,6 +66,22 @@ RENTS_SCHEMA: dict[str, pl.DataType] = {
 
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
+_LSOA_COLUMN_CANDIDATES: tuple[str, ...] = (
+    "lsoa21cd",
+    "lsoa21",
+    "lsoa",
+    "lsoa11cd",
+    "lsoa11",
+)
+_MSOA_COLUMN_CANDIDATES: tuple[str, ...] = (
+    "msoa21cd",
+    "msoa21",
+    "msoa",
+    "msoa11cd",
+    "msoa11",
+)
+_LAD_COLUMN_CANDIDATES: tuple[str, ...] = ("ladcd", "lad", "oslaua")
+
 
 @dataclass(frozen=True, slots=True)
 class RentsBuildResult:
@@ -98,7 +114,7 @@ def _normalize_postcode_expr(col_name: str) -> pl.Expr:
         col_name: Source column name.
 
     Returns:
-        Polars expression yielding uppercase no-space postcodes (empty -> None).
+        Polars expression for uppercase no-space postcodes (empty -> None).
     """
     cleaned = (
         pl.col(col_name)
@@ -285,6 +301,10 @@ def read_hex_filter(path: Path) -> set[int]:
 
     series = df[col].drop_nulls()
     if series.dtype.is_integer():
+        if series.dtype.is_signed_integer() and (series < 0).any():
+            raise ValueError(
+                f"Hex filter {path} contains negative H3 cell integers in '{col}'"
+            )
         values = series.cast(pl.UInt64).to_list()
         return {int(v) for v in values}
 
@@ -311,9 +331,9 @@ def _load_postcodes(path: Path) -> pl.DataFrame:
     pc_col = _resolve_column(raw.columns, ("postcode", "pcds", "pcd"))
     lat_col = _resolve_column(raw.columns, ("lat", "latitude"))
     lon_col = _resolve_column(raw.columns, ("lon", "long", "longitude", "lng"))
-    lsoa_col = _resolve_column(raw.columns, ("lsoa21cd", "lsoa", "lsoa11cd"))
-    msoa_col = _resolve_column(raw.columns, ("msoa21cd", "msoa", "msoa11cd"))
-    lad_col = _resolve_column(raw.columns, ("ladcd", "lad", "oslaua"))
+    lsoa_col = _resolve_column(raw.columns, _LSOA_COLUMN_CANDIDATES)
+    msoa_col = _resolve_column(raw.columns, _MSOA_COLUMN_CANDIDATES)
+    lad_col = _resolve_column(raw.columns, _LAD_COLUMN_CANDIDATES)
 
     missing: list[str] = []
     if pc_col is None:
@@ -428,9 +448,9 @@ def _load_ons_rents(path: Path) -> pl.DataFrame:
         geo_cols = [
             col
             for candidates in (
-                ("lsoa21cd", "lsoa", "lsoa11cd"),
-                ("msoa21cd", "msoa", "msoa11cd"),
-                ("ladcd", "lad", "oslaua"),
+                _LSOA_COLUMN_CANDIDATES,
+                _MSOA_COLUMN_CANDIDATES,
+                _LAD_COLUMN_CANDIDATES,
             )
             if (col := _resolve_column(raw.columns, candidates)) is not None
         ]
@@ -495,24 +515,32 @@ def _read_ppd_raw(path: Path) -> pl.DataFrame:
         return pl.read_parquet(path)
 
     first_row: list[str] | None = None
+    skip_lines = 0
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.reader(handle)
         for row in reader:
             if any(cell.strip() for cell in row):
                 first_row = row
                 break
+            skip_lines = reader.line_num
 
     if first_row is None:
         return pl.DataFrame(schema={col: pl.Utf8() for col in PPD_HEADERLESS_COLUMNS})
 
     lowered = {cell.strip().lower() for cell in first_row}
     if "price" in lowered and "postcode" in lowered:
-        return pl.read_csv(path, has_header=True, infer_schema=False)
+        return pl.read_csv(
+            path,
+            has_header=True,
+            skip_lines=skip_lines,
+            infer_schema=False,
+        )
 
     if len(first_row) == len(PPD_HEADERLESS_COLUMNS):
         return pl.read_csv(
             path,
             has_header=False,
+            skip_lines=skip_lines,
             new_columns=list(PPD_HEADERLESS_COLUMNS),
             infer_schema=False,
         )

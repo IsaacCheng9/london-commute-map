@@ -756,3 +756,334 @@ def test_load_postcodes_handles_mixed_type_onspd_csv_and_padded_coords(
     assert sw1a["msoa21cd"].to_list() == ["E02000002"]
     assert sw1a["ladcd"].to_list() == ["E09000033"]
     assert loaded.filter(pl.col("postcode_norm") == "E1000")["hex_h3"].to_list() == [h0]
+
+
+def test_official_onspd_column_aliases_for_postcodes_and_ons(
+    tmp_path: Path,
+) -> None:
+    """Resolve official ONSPD lsoa21/msoa21 and lsoa11/msoa11 aliases."""
+    (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
+
+    # Prefer 2021 columns when both 2011 and 2021 ONSPD columns are present.
+    onspd_21 = tmp_path / "onspd_21.csv"
+    onspd_21.write_text(
+        "\n".join(
+            [
+                "pcd,lat,long,lsoa11,lsoa21,msoa11,msoa21,oslaua",
+                f"SW1A 1AA,{lat0},{lon0},"
+                "E01_OLD_1,E01_NEW_1,E02_OLD_1,E02_NEW_1,E09000033",
+                f"SW1A 2AA,{lat1},{lon1},"
+                "E01_OLD_2,E01_NEW_2,E02_OLD_2,E02_NEW_2,E09000033",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ons_21 = tmp_path / "ons_21.csv"
+    ons_21.write_text(
+        "\n".join(
+            [
+                "lsoa21,msoa21,median_rent_gbp",
+                "E01_NEW_1,,2300",
+                ",E02_NEW_2,1950",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table_21 = rents.build_rents_table(
+        postcodes_path=onspd_21,
+        ons_rents_path=ons_21,
+    )
+    by_hex_21 = dict(
+        zip(
+            table_21["hex_h3"].to_list(),
+            table_21["median_rent_gbp"].to_list(),
+            strict=True,
+        )
+    )
+    assert by_hex_21 == {h0: 2300, h1: 1950}
+
+    # Support 2011 ONSPD column names when 2021 columns are absent.
+    onspd_11 = tmp_path / "onspd_11.csv"
+    onspd_11.write_text(
+        "\n".join(
+            [
+                "pcd,lat,long,lsoa11,msoa11",
+                f"SW1A 1AA,{lat0},{lon0},E01_OLD_1,E02_OLD_1",
+                f"SW1A 2AA,{lat1},{lon1},E01_OLD_2,E02_OLD_2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ons_11 = tmp_path / "ons_11.csv"
+    ons_11.write_text(
+        "\n".join(
+            [
+                "lsoa11,msoa11,median_rent_gbp",
+                "E01_OLD_1,,2100",
+                ",E02_OLD_2,1800",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table_11 = rents.build_rents_table(
+        postcodes_path=onspd_11,
+        ons_rents_path=ons_11,
+    )
+    by_hex_11 = dict(
+        zip(
+            table_11["hex_h3"].to_list(),
+            table_11["median_rent_gbp"].to_list(),
+            strict=True,
+        )
+    )
+    assert by_hex_11 == {h0: 2100, h1: 1800}
+
+
+def test_read_ppd_raw_skips_leading_blank_lines(tmp_path: Path) -> None:
+    """Skip leading blank lines before headerless and titled PPD CSV rows."""
+    (h0, lat0, lon0) = _distinct_london_hexes(1)[0]
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        f"postcode,lat,lon,lsoa21cd\nSW1A 1AA,{lat0},{lon0},L1\n",
+        encoding="utf-8",
+    )
+
+    headerless_ppd = tmp_path / "ppd_headerless_blanks.csv"
+    headerless_ppd.write_text(
+        "\n".join(
+            [
+                "",
+                "   ",
+                '"{1}","400000","2024-06-01 00:00","SW1A 1AA","F","N","L",'
+                '"1","","STREET","","LONDON","WESTMINSTER","GL","A","A"',
+                '"{2}","600000","2024-06-02 00:00","SW1A 1AA","F","N","L",'
+                '"2","","STREET","","LONDON","WESTMINSTER","GL","A","A"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    raw_headerless = rents._read_ppd_raw(headerless_ppd)
+    assert raw_headerless.columns == list(rents.PPD_HEADERLESS_COLUMNS)
+    assert raw_headerless.height == 2
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=headerless_ppd,
+        min_ppd_sales=2,
+    )
+    assert table["hex_h3"].to_list() == [h0]
+    assert table["median_price_k_gbp"].to_list() == [500]
+
+    titled_ppd = tmp_path / "ppd_titled_blanks.csv"
+    titled_ppd.write_text(
+        "\n   \nprice,postcode,date_of_transfer\n500000,SW1A 1AA,2024-06-01\n",
+        encoding="utf-8",
+    )
+    raw_titled = rents._read_ppd_raw(titled_ppd)
+    assert raw_titled.columns == ["price", "postcode", "date_of_transfer"]
+    assert raw_titled.height == 1
+
+
+def test_read_hex_filter_rejects_negative_signed_int_and_invalid_inputs(
+    tmp_path: Path,
+) -> None:
+    """Reject negative Int64 hex filters, missing columns, and bad strings."""
+    neg_pq = tmp_path / "neg.parquet"
+    pl.DataFrame({"hex_h3": pl.Series([-1], dtype=pl.Int64)}).write_parquet(neg_pq)
+    with pytest.raises(ValueError, match="negative"):
+        rents.read_hex_filter(neg_pq)
+
+    (h0, _lat0, _lon0) = _distinct_london_hexes(1)[0]
+    pos_pq = tmp_path / "pos.parquet"
+    pl.DataFrame({"hex_h3": pl.Series([h0], dtype=pl.Int64)}).write_parquet(pos_pq)
+    assert rents.read_hex_filter(pos_pq) == {h0}
+
+    missing_col_csv = tmp_path / "missing_col.csv"
+    missing_col_csv.write_text("other_col\n123\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must contain a 'hex_h3' column"):
+        rents.read_hex_filter(missing_col_csv)
+
+    bad_str_csv = tmp_path / "bad_str.csv"
+    bad_str_csv.write_text("hex_h3\nnot_a_valid_h3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid H3 cell string"):
+        rents.read_hex_filter(bad_str_csv)
+
+    empty_str_csv = tmp_path / "empty_str.csv"
+    empty_str_csv.write_text('hex_h3\n"   "\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="Empty H3 cell value"):
+        rents.read_hex_filter(empty_str_csv)
+
+
+def test_numeric_ons_parquet_and_date_ppd_parquet(tmp_path: Path) -> None:
+    """Load numeric ONS rent Parquet and pl.Date PPD Parquet cleanly."""
+    (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
+
+    postcodes_pq = tmp_path / "postcodes.parquet"
+    pl.DataFrame(
+        {
+            "postcode": ["SW1A 1AA", "SW1A 2AA"],
+            "lat": [lat0, lat1],
+            "lon": [lon0, lon1],
+            "lsoa21cd": ["L1", "L2"],
+        }
+    ).write_parquet(postcodes_pq)
+
+    ons_pq = tmp_path / "ons_numeric.parquet"
+    pl.DataFrame(
+        {
+            "area_code": ["L1", "L1", "L1", "L2"],
+            "median_rent_gbp": pl.Series(
+                [2000.0, 2200.0, -50.0, None], dtype=pl.Float64
+            ),
+        }
+    ).write_parquet(ons_pq)
+
+    ppd_pq = tmp_path / "ppd_date.parquet"
+    pl.DataFrame(
+        {
+            "price": [300_000, 500_000, 700_000],
+            "postcode": ["SW1A 1AA", "SW1A 1AA", "SW1A 1AA"],
+            "date_of_transfer": pl.Series(
+                [date(2023, 12, 31), date(2024, 1, 1), date(2024, 6, 15)],
+                dtype=pl.Date,
+            ),
+        }
+    ).write_parquet(ppd_pq)
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_pq,
+        ons_rents_path=ons_pq,
+        ppd_path=ppd_pq,
+        since_date=date(2024, 1, 1),
+        min_ppd_sales=2,
+    )
+    by_hex = {
+        row["hex_h3"]: (row["median_rent_gbp"], row["median_price_k_gbp"])
+        for row in table.to_dicts()
+    }
+    assert by_hex == {h0: (2100, 600), h1: (0, 0)}
+
+
+def test_empty_and_disjoint_inputs_return_empty_or_zero_metrics(
+    tmp_path: Path,
+) -> None:
+    """Handle empty inputs and disjoint hex filters without errors."""
+    (h0, lat0, lon0), (h_other, _lat1, _lon1) = _distinct_london_hexes(2)
+
+    valid_postcodes = tmp_path / "postcodes.csv"
+    valid_postcodes.write_text(
+        f"postcode,lat,lon,lsoa21cd\nSW1A 1AA,{lat0},{lon0},L1\n",
+        encoding="utf-8",
+    )
+    empty_postcodes = tmp_path / "empty_postcodes.csv"
+    empty_postcodes.write_text(
+        "postcode,lat,lon,lsoa21cd\nZZ99 3CZ,99.999999,0.0,L1\n",
+        encoding="utf-8",
+    )
+    suppressed_ons = tmp_path / "suppressed_ons.csv"
+    suppressed_ons.write_text(
+        "area_code,median_rent_gbp\nL1,..\nL2,0\n",
+        encoding="utf-8",
+    )
+    blank_ppd = tmp_path / "blank_ppd.csv"
+    blank_ppd.write_text("\n\n", encoding="utf-8")
+    unmatched_ppd = tmp_path / "unmatched_ppd.csv"
+    unmatched_ppd.write_text(
+        "price,postcode\n500000,EC1A 1BB\n",
+        encoding="utf-8",
+    )
+
+    empty_pc_table = rents.build_rents_table(
+        postcodes_path=empty_postcodes,
+        ons_rents_path=suppressed_ons,
+    )
+    assert empty_pc_table.height == 0
+    assert empty_pc_table.schema == rents.RENTS_SCHEMA
+
+    empty_metrics_table = rents.build_rents_table(
+        postcodes_path=valid_postcodes,
+        ons_rents_path=suppressed_ons,
+        ppd_path=blank_ppd,
+    )
+    assert empty_metrics_table.to_dicts() == [
+        {"hex_h3": h0, "median_rent_gbp": 0, "median_price_k_gbp": 0}
+    ]
+
+    unmatched_table = rents.build_rents_table(
+        postcodes_path=valid_postcodes,
+        ppd_path=unmatched_ppd,
+        min_ppd_sales=1,
+    )
+    assert unmatched_table.to_dicts() == [
+        {"hex_h3": h0, "median_rent_gbp": 0, "median_price_k_gbp": 0}
+    ]
+
+    empty_filter = tmp_path / "empty_filter.bin"
+    _write_lcmw_bin(empty_filter, [])
+    empty_filter_table = rents.build_rents_table(
+        postcodes_path=valid_postcodes,
+        ons_rents_path=suppressed_ons,
+        hex_filter_path=empty_filter,
+    )
+    assert empty_filter_table.height == 0
+    assert empty_filter_table.schema == rents.RENTS_SCHEMA
+
+    disjoint_filter = tmp_path / "disjoint_filter.bin"
+    _write_lcmw_bin(disjoint_filter, [h_other])
+    disjoint_table = rents.build_rents_table(
+        postcodes_path=valid_postcodes,
+        ons_rents_path=suppressed_ons,
+        hex_filter_path=disjoint_filter,
+    )
+    assert disjoint_table.height == 0
+    assert disjoint_table.schema == rents.RENTS_SCHEMA
+
+
+def test_input_schema_validation_errors(tmp_path: Path) -> None:
+    """Raise ValueError on missing required columns or malformed PPD CSVs."""
+    bad_pc = tmp_path / "bad_postcodes.csv"
+    bad_pc.write_text("foo,bar\n1,2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing required columns"):
+        rents._load_postcodes(bad_pc)
+
+    ons_no_rent = tmp_path / "ons_no_rent.csv"
+    ons_no_rent.write_text("area_code,other\nL1,100\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="median_rent_gbp"):
+        rents._load_ons_rents(ons_no_rent)
+
+    ons_no_geo = tmp_path / "ons_no_geo.csv"
+    ons_no_geo.write_text("region,median_rent_gbp\nLondon,2000\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must contain one of"):
+        rents._load_ons_rents(ons_no_geo)
+
+    malformed_ppd = tmp_path / "malformed_ppd.csv"
+    malformed_ppd.write_text("a,b,c,d,e\n1,2,3,4,5\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="headerless 16-column"):
+        rents._read_ppd_raw(malformed_ppd)
+
+    ppd_missing_cols = tmp_path / "ppd_missing_cols.parquet"
+    pl.DataFrame({"other": [1]}).write_parquet(ppd_missing_cols)
+    with pytest.raises(ValueError, match="missing required columns: price, postcode"):
+        rents._load_ppd(ppd_missing_cols)
+
+    ppd_missing_date = tmp_path / "ppd_missing_date.parquet"
+    pl.DataFrame({"price": [500_000], "postcode": ["SW1A 1AA"]}).write_parquet(
+        ppd_missing_date
+    )
+    with pytest.raises(ValueError, match="date_of_transfer"):
+        rents._load_ppd(ppd_missing_date, since_date=date(2024, 1, 1))
+
+    with pytest.raises(ValueError, match="min_ppd_sales must be >= 1"):
+        rents.build_rents_table(
+            postcodes_path=bad_pc,
+            ons_rents_path=ons_no_rent,
+            min_ppd_sales=0,
+        )

@@ -443,7 +443,7 @@ def test_main_rents_build_dispatches_and_prints_summary(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Dispatch `rents build` arguments to build_rents_snapshot and print summary."""
+    """Dispatch `rents build` to build_rents_snapshot and print summary."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     recorded: dict[str, Any] = {}
 
