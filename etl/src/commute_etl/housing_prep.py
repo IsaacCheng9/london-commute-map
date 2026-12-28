@@ -83,6 +83,10 @@ _UNIT_RE = re.compile(
     r"\s*\)",
     re.IGNORECASE,
 )
+_TRAILING_PERIOD_UNIT_RE = re.compile(
+    r"\s+per\s+(?:calendar\s+)?month$",
+    re.IGNORECASE,
+)
 _WHITESPACE_RE = re.compile(r"\s+")
 _POSTCODE_AREA_RE = re.compile(r"^([A-Z]+)")
 _EXCEL_EPOCH = date(1899, 12, 30)
@@ -115,6 +119,10 @@ _MONTH_NUMBERS: dict[str, int] = {
 }
 
 _MONTH_PATTERN = "|".join(sorted(_MONTH_NUMBERS, key=len, reverse=True))
+_ISO_DATE_OR_TIMESTAMP_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})"
+    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
+)
 _ISO_YEAR_MONTH_RE = re.compile(r"^(\d{4})[-/](\d{1,2})$")
 _UK_DMY_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _MONTH_YEAR_RE = re.compile(
@@ -795,6 +803,8 @@ def _read_xlsx_sheet_rows(
                         if cell_type == "s":
                             try:
                                 ss_idx = int(raw_v)
+                                if ss_idx < 0:
+                                    raise IndexError(ss_idx)
                                 value = shared_strings[ss_idx]
                             except (ValueError, IndexError) as exc:
                                 raise ValueError(
@@ -847,7 +857,9 @@ def _strip_header_units(normalised: str) -> str:
     """Remove trailing currency/unit tags from a normalised header label."""
     stripped = _UNIT_RE.sub("", normalised)
     stripped = stripped.replace("\u00a3", "").strip(" -:")
-    return _WHITESPACE_RE.sub(" ", stripped).strip()
+    stripped = _WHITESPACE_RE.sub(" ", stripped).strip()
+    stripped = _TRAILING_PERIOD_UNIT_RE.sub("", stripped)
+    return stripped.strip(" -:")
 
 
 def _match_ons_area_column(headers: Sequence[str]) -> int | None:
@@ -1073,10 +1085,11 @@ def _parse_single_period_date(text: str) -> date | None:
     if not cleaned:
         return None
 
-    # Handle ISO dates (YYYY-MM-DD or YYYY-MM-DD HH:MM).
-    if len(cleaned) >= 10 and _ISO_DATE_RE.fullmatch(cleaned[:10]):
+    # Handle standalone ISO dates and timestamps.
+    iso_match = _ISO_DATE_OR_TIMESTAMP_RE.fullmatch(cleaned)
+    if iso_match is not None:
         try:
-            parsed = date.fromisoformat(cleaned[:10])
+            parsed = date.fromisoformat(iso_match.group(1))
         except ValueError:
             return None
         return parsed if parsed.year >= 1000 else None
@@ -2493,6 +2506,25 @@ def _run_rents_prep(args: argparse.Namespace) -> int:
     ppd_raw_target = args.ppd_raw
     if ppd_raw_target is None and args.ppd_url is not None and args.raw_dir is not None:
         ppd_raw_target = args.raw_dir / _filename_from_url(args.ppd_url, "ppd.csv")
+
+    active_downloads = [
+        (url.strip(), target)
+        for url, target in (
+            (args.onspd_url, onspd_raw_target),
+            (args.ons_url, ons_raw_target),
+            (args.ppd_url, ppd_raw_target),
+        )
+        if url is not None and target is not None
+    ]
+    for idx, (left_url, left_target) in enumerate(active_downloads):
+        for right_url, right_target in active_downloads[idx + 1 :]:
+            if left_url != right_url and _is_same_file(left_target, right_target):
+                print(
+                    "error: Download target paths must be distinct for "
+                    f"different URLs: {left_target}",
+                    file=sys.stderr,
+                )
+                return 2
 
     known_inputs: tuple[Path | None, ...] = (
         onspd_raw_target,

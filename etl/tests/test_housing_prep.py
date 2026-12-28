@@ -376,6 +376,11 @@ def test_prepare_ons_rents_grouped_super_header_and_csv_long_category(
     ("raw", "expected"),
     [
         ("2025-01-15", date(2025, 1, 15)),
+        ("2025-01-15 00:00", date(2025, 1, 15)),
+        ("2025-01-15T12:30:45Z", date(2025, 1, 15)),
+        ("2025-01-15T12:30:45.123+01:00", date(2025, 1, 15)),
+        ("2024-04-01 to 2025-03-31", date(2025, 3, 31)),
+        ("2024-04-01 - 2025-03-31", date(2025, 3, 31)),
         ("2025-01", date(2025, 1, 1)),
         ("Jan-25", date(2025, 1, 1)),
         ("Sept 2024", date(2024, 9, 1)),
@@ -392,6 +397,19 @@ def test_prepare_ons_rents_grouped_super_header_and_csv_long_category(
 def test_parse_ons_period_formats(raw: str, expected: date) -> None:
     """Parse standard ONS period labels into comparable dates."""
     assert housing_prep.parse_ons_period(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "2024-04-01 garbage",
+        "2024-04-01T12:30 extra",
+    ],
+)
+def test_parse_ons_period_rejects_trailing_garbage(raw: str) -> None:
+    """Reject ISO date prefixes followed by unrecognised trailing text."""
+    with pytest.raises(ValueError, match="Unrecognised ONS time period format"):
+        housing_prep.parse_ons_period(raw)
 
 
 def test_prepare_onspd_zip_single_csv_and_multi_csv(tmp_path: Path) -> None:
@@ -1171,6 +1189,10 @@ def test_prepare_ppd_excludes_null_parquet_cat_and_truncated_csv_rows(
         "Monthly rent (\u00a3 per month)",
         "Median rent (\u00a3/month)",
         "Rental price (\u00a3 pcm)",
+        "Median rent per month (\u00a3)",
+        "Median rent per calendar month (\u00a3)",
+        "Private rent per month",
+        "Rental price per calendar month",
     ],
 )
 def test_score_rent_header_accepts_monthly_and_combined_units(
@@ -1186,6 +1208,7 @@ def test_score_rent_header_accepts_monthly_and_combined_units(
     "header",
     [
         "Month",
+        "Rent month",
         "Count",
         "Annual change (%)",
         "Rent index",
@@ -1567,3 +1590,123 @@ def test_download_file_strips_surrounding_url_whitespace(tmp_path: Path) -> None
         )
         assert skipped.skipped is True
         assert skipped.url == "https://example.test/data.csv"
+
+
+def test_rents_prep_cli_rejects_download_cache_collisions_before_downloading(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Abort before downloading when distinct URLs resolve to one cache file."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    download_calls: list[tuple[str, Path]] = []
+
+    def fail_if_called(url: str, dest: Path, **_kwargs: Any) -> Any:
+        download_calls.append((url, dest))
+        raise AssertionError("download_file should not be called")
+
+    monkeypatch.setattr(housing_prep, "download_file", fail_if_called)
+
+    raw_dir = tmp_path / "raw"
+    out_dir = tmp_path / "out"
+    assert (
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--onspd-url",
+                "https://a.example.test/data.csv",
+                "--ons-url",
+                "https://b.example.test/data.csv",
+                "--raw-dir",
+                str(raw_dir),
+                "--out-dir",
+                str(out_dir),
+            ]
+        )
+        == 2
+    )
+    assert "distinct" in capsys.readouterr().err
+    assert download_calls == []
+
+    assert (
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--ons-url",
+                "https://a.example.test/shared.csv",
+                "--ppd-url",
+                "https://b.example.test/shared.csv",
+                "--raw-dir",
+                str(raw_dir),
+                "--out-dir",
+                str(out_dir),
+            ]
+        )
+        == 2
+    )
+    assert "distinct" in capsys.readouterr().err
+    assert download_calls == []
+
+
+def test_read_xlsx_sheet_rows_rejects_negative_shared_string_index(
+    tmp_path: Path,
+) -> None:
+    """Raise ValueError when a corrupt workbook uses a negative SST index."""
+    xlsx_path = tmp_path / "neg_sst.xlsx"
+    ws_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        "<sheetData>"
+        '<row r="1">'
+        '<c r="A1" t="s"><v>-1</v></c>'
+        '<c r="B1" t="s"><v>1</v></c>'
+        "</row>"
+        "</sheetData>"
+        "</worksheet>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    )
+    ws_rel_type = (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{ws_rel_type}" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    )
+    sst_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'count="2" uniqueCount="2">'
+        "<si><t>Area code</t></si>"
+        "<si><t>Median</t></si>"
+        "</sst>"
+    )
+    with zipfile.ZipFile(xlsx_path, "w") as zf:
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        zf.writestr("xl/sharedStrings.xml", sst_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", ws_xml)
+
+    with (
+        zipfile.ZipFile(xlsx_path, "r") as zf,
+        pytest.raises(ValueError, match="Invalid sharedStrings index '-1'"),
+    ):
+        housing_prep._read_xlsx_sheet_rows(
+            zf,
+            "xl/worksheets/sheet1.xml",
+            ["Area code", "Median"],
+        )
+
+    with pytest.raises(ValueError, match="Invalid sharedStrings index '-1'"):
+        housing_prep.prepare_ons_rents(xlsx_path, tmp_path / "out.parquet")
