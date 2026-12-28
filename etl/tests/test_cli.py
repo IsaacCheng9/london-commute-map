@@ -592,6 +592,77 @@ def test_main_rents_build_rejects_non_positive_min_ppd_sales(
     assert "min_ppd_sales" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("option", ["--postcodes", "--ons-rents", "--ppd"])
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        (None, "No such file"),
+        (b"price,postcode\n1,2,3\n", "Could not read"),
+        (b"price,postcode\n\xff,2\n", "Could not read"),
+    ],
+)
+def test_main_rents_build_reports_unreadable_inputs(
+    option: str,
+    contents: bytes | None,
+    message: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return 2 with one stderr line for missing, ragged or binary inputs."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    paths = {
+        "--postcodes": tmp_path / "postcodes.csv",
+        "--ons-rents": tmp_path / "ons.csv",
+        "--ppd": tmp_path / "ppd.csv",
+    }
+    paths["--postcodes"].write_text("postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n")
+    paths["--ons-rents"].write_text("area_code,median_rent_gbp\nL1,2000\n")
+    paths["--ppd"].write_text("price,postcode\n500000,SW1A 1AA\n")
+    bad = paths[option]
+    if contents is None:
+        bad.unlink()
+    else:
+        bad.write_bytes(contents)
+    out = tmp_path / "rents.bin"
+
+    argv = ["rents", "build", "--out", str(out)]
+    for name, path in paths.items():
+        argv += [name, str(path)]
+    assert cli.main(argv) == 2
+
+    error = capsys.readouterr().err
+    assert error.startswith("error: ")
+    assert error.count("\n") == 1
+    assert message in error
+    assert str(bad) in error
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("option", ["--postcodes", "--ons-rents", "--hex-filter"])
+def test_main_rents_build_reports_empty_csv(
+    option: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return 2 with one stderr line for an empty CSV input."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n")
+    ons = tmp_path / "ons.csv"
+    ons.write_text("area_code,median_rent_gbp\nL1,2000\n")
+    empty = tmp_path / "empty.csv"
+    empty.touch()
+    options = {"--postcodes": postcodes, "--ons-rents": ons, option: empty}
+
+    argv = ["rents", "build", "--out", str(tmp_path / "rents.bin")]
+    for name, path in options.items():
+        argv += [name, str(path)]
+    assert cli.main(argv) == 2
+    assert capsys.readouterr().err == f"error: Could not read {empty}: empty CSV\n"
+
+
 def test_main_walks_without_subcommand_prints_help(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,

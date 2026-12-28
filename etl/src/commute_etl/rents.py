@@ -181,23 +181,31 @@ def _read_tabular(
         Loaded DataFrame.
 
     Raises:
-        ValueError: If path is a directory.
+        FileNotFoundError: If path does not exist.
+        ValueError: If path is a directory, empty, or malformed.
     """
     # Read exactly this path. Polars otherwise expands globs, directories and
     # '~' to files that the output collision check has not seen.
+    if not path.exists():
+        raise FileNotFoundError(f"No such file: {path}")
     if path.is_dir():
         raise ValueError(f"Expected an input file, got a directory: {path}")
     source = path.absolute()
-    if _is_parquet_path(path):
-        return pl.read_parquet(source, glob=False)
-    return pl.read_csv(
-        source,
-        has_header=headerless_columns is None,
-        new_columns=headerless_columns,
-        skip_lines=skip_lines,
-        infer_schema=False,
-        glob=False,
-    )
+    try:
+        if _is_parquet_path(path):
+            return pl.read_parquet(source, glob=False)
+        return pl.read_csv(
+            source,
+            has_header=headerless_columns is None,
+            new_columns=headerless_columns,
+            skip_lines=skip_lines,
+            infer_schema=False,
+            glob=False,
+        )
+    except (pl.exceptions.NoDataError, pl.exceptions.ComputeError) as exc:
+        # Keep the first line only, as the rest suggests Polars API options.
+        reason = str(exc).partition("\n")[0]
+        raise ValueError(f"Could not read {path}: {reason}") from exc
 
 
 def _is_valid_h3_int(value: int) -> bool:
@@ -247,7 +255,8 @@ def read_hex_filter(path: Path) -> set[int]:
         Set of unsigned 64-bit H3 cell indices.
 
     Raises:
-        ValueError: If the file format, magic bytes, or columns are invalid.
+        ValueError: If the file format, magic bytes, columns, or cells are
+            invalid.
     """
     with path.open("rb") as handle:
         prefix = handle.read(4)
@@ -278,7 +287,9 @@ def read_hex_filter(path: Path) -> set[int]:
             f"(found: {', '.join(df.columns)})"
         )
 
-    series = df[col].drop_nulls()
+    series = df[col]
+    if series.has_nulls():
+        raise ValueError(f"Hex filter {path} contains null H3 cells in '{col}'")
     if series.dtype.is_integer():
         if series.dtype.is_signed_integer() and (series < 0).any():
             raise ValueError(
@@ -491,20 +502,24 @@ def _read_ppd_raw(path: Path) -> pl.DataFrame:
         Raw PPD DataFrame with standardised column names when headerless.
 
     Raises:
-        ValueError: If CSV format is neither titled nor 16-column headerless.
+        ValueError: If the file is malformed, or a CSV is neither titled nor
+            16-column headerless.
     """
     if _is_parquet_path(path):
         return _read_tabular(path)
 
     first_row: list[str] | None = None
     skip_lines = 0
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.reader(handle)
-        for row in reader:
-            if any(cell.strip() for cell in row):
-                first_row = row
-                break
-            skip_lines = reader.line_num
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.reader(handle)
+            for row in reader:
+                if any(cell.strip() for cell in row):
+                    first_row = row
+                    break
+                skip_lines = reader.line_num
+    except (csv.Error, UnicodeDecodeError) as exc:
+        raise ValueError(f"Could not read {path}: {exc}") from exc
 
     if first_row is None:
         return pl.DataFrame(schema={col: pl.Utf8() for col in PPD_HEADERLESS_COLUMNS})
@@ -1215,7 +1230,8 @@ def _run_rents_build(args: argparse.Namespace) -> int:
         args: Parsed argparse namespace for `rents build`.
 
     Returns:
-        Process exit status code (0 on success, 2 on validation error).
+        Process exit status code (0 on success, 2 on input, output or
+            validation error).
     """
     try:
         result = build_rents_snapshot(
@@ -1228,7 +1244,7 @@ def _run_rents_build(args: argparse.Namespace) -> int:
             since_date=args.since_date,
             min_ppd_sales=args.min_ppd_sales,
         )
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

@@ -1127,6 +1127,22 @@ def test_write_rents_bin_rejects_invalid_cells(tmp_path: Path, cell: int) -> Non
     assert path.read_bytes() == b"existing snapshot"
 
 
+@pytest.mark.parametrize("kind", ["csv", "string_parquet", "integer_parquet"])
+def test_hex_filter_rejects_null_cells(tmp_path: Path, kind: str) -> None:
+    """Reject null H3 cells instead of silently dropping them."""
+    cell = _distinct_london_hexes(1)[0][0]
+    path = tmp_path / f"filter.{kind.removeprefix('string_').removeprefix('integer_')}"
+    if kind == "csv":
+        path.write_text(f"hex_h3,name\n{cell},a\n,b\n")
+    elif kind == "string_parquet":
+        pl.DataFrame({"hex_h3": [f"{cell:x}", None]}).write_parquet(path)
+    else:
+        pl.DataFrame({"hex_h3": [cell, None]}).write_parquet(path)
+
+    with pytest.raises(ValueError, match="null H3 cells"):
+        rents.read_hex_filter(path)
+
+
 def test_hex_filter_accepts_mixed_h3_strings(tmp_path: Path) -> None:
     """Accept decimal, prefixed hex and bare H3 strings in the same filter."""
     a, b, c = [item[0] for item in _distinct_london_hexes(3)]
