@@ -1,8 +1,8 @@
 [workspace]
 members = [
-    "crates/router-core",
-    "crates/router-cli",
-    "crates/router-wasm",
+    "engine/router-core",
+    "engine/router-cli",
+    "engine/router-wasm",
 ]
 resolver = "3"
 
