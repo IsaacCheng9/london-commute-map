@@ -1,0 +1,65 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - .github/workflows/rust-ci.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - .github/workflows/rust-ci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  rust:
+    name: Rust checks and WASM build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy on workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run clippy on router-wasm for wasm32
+        run: cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Check WASM compilation
+        run: cargo check -p router-wasm --target wasm32-unknown-unknown
+
+      - name: Install wasm-bindgen CLI matching Cargo.lock
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.131
+
+      - name: Test compiled WASM bindings with Node
+        run: |
+          cargo build --locked -p router-wasm --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/debug/router_wasm.wasm
+          cargo run --locked -p router-wasm --example write_snapshots -- target/pkg
+          node crates/router-wasm/tests/explain_hex.mjs target/pkg
