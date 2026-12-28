@@ -51,3 +51,15 @@ jobs:
 
       - name: Check WASM compilation
         run: cargo check -p router-wasm --target wasm32-unknown-unknown
+
+      - name: Install wasm-bindgen CLI matching Cargo.lock
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.131
+
+      - name: Test compiled WASM bindings with Node
+        run: |
+          cargo build --locked -p router-wasm --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/debug/router_wasm.wasm
+          cargo run --locked -p router-wasm --example write_snapshots -- target/pkg
+          node crates/router-wasm/tests/explain_hex.mjs target/pkg

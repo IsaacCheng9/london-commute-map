@@ -48,3 +48,18 @@ cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
 cargo check -p router-wasm --target wasm32-unknown-unknown
 ```
+
+The compiled `explain_hex` export returns JavaScript `BigInt` values for both
+`h3_index` and `hex_index`. Keep the H3 ID as a `BigInt` or use
+`h3_index.toString(16)` to preserve every bit. Pass the compact input index
+as a JavaScript number. Isochrone array counts and times remain numbers.
+
+Run the export regression with Node 22.12+ and the `wasm-bindgen` CLI version
+matching `Cargo.lock`.
+
+```bash
+cargo build --locked -p router-wasm --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/debug/router_wasm.wasm
+cargo run --locked -p router-wasm --example write_snapshots -- target/pkg
+node crates/router-wasm/tests/explain_hex.mjs target/pkg
+```

@@ -207,7 +207,10 @@ impl WasmRouter {
         serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
     }
 
-    /// Explains the best station, walk time, legs, and dominant reliability driver for `hex_index`.
+    /// Explain the best station, walk time, legs, and dominant reliability driver.
+    ///
+    /// Return both `h3_index` and `hex_index` as JavaScript `BigInt` values so
+    /// the 64-bit H3 cell ID survives the round trip without rounding.
     #[wasm_bindgen]
     pub fn explain_hex(
         &self,
@@ -230,7 +233,10 @@ impl WasmRouter {
                 seed,
             )
             .map_err(|err| JsValue::from_str(&err))?;
-        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+        let serializer =
+            serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
+        serde::Serialize::serialize(&result, &serializer)
+            .map_err(|err| JsValue::from_str(&err.to_string()))
     }
 }
 
