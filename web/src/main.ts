@@ -184,7 +184,8 @@ function bootstrap(): void {
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
-      setState({ mobileSheetExpanded: false });
+      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
+      mapController.setInteractionMode("inspect");
       mapController.flyTo(place.lng, place.lat, 12);
       if (state.loading) {
         locationSearch.setFeedback(

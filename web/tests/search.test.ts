@@ -779,4 +779,52 @@ describe("LocationSearch UI", () => {
 
     search.dispose();
   });
+
+  it("re-runs a dismissed pending search when Enter is pressed", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 1, name: "Peckham", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(resultsList.hidden).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(resultsList.hidden).toBe(false);
+    expect(host.querySelector(".search-status")?.textContent).toContain(
+      "Searching",
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    });
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Peckham",
+    );
+
+    search.dispose();
+  });
 });

@@ -726,11 +726,14 @@ export class LocationSearch {
         return;
       }
 
-      if (this.debounceTimer !== null && trimmed.length >= 2) {
-        clearTimeout(this.debounceTimer);
-        this.debounceTimer = null;
-        const reqId = ++this.requestSeq;
-        void this.runRemoteSearch(trimmed, reqId);
+      if (!this.abortController && trimmed.length >= 2) {
+        if (this.debounceTimer !== null) {
+          clearTimeout(this.debounceTimer);
+          this.debounceTimer = null;
+        }
+        this.searching = true;
+        this.openDropdown();
+        void this.runRemoteSearch(trimmed, ++this.requestSeq);
       }
       return;
     }

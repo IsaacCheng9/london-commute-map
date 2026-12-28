@@ -836,13 +836,19 @@ describe("application routing and map interactions", () => {
       'input[aria-label="Search location"]',
     ) as HTMLInputElement;
 
-    // 1. Selecting a mapped station from instant local suggestions opens the inspector.
+    // 1. Selecting a mapped station from instant local suggestions cancels map pick and opens the inspector.
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("crosshair");
     searchInput.value = "Hatfield";
     searchInput.dispatchEvent(new Event("input"));
     const mainBtn = el(".search-result__main");
     expect(mainBtn.textContent).toContain("Hatfield");
     mainBtn.click();
 
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
+    expect(document.body.style.cursor).toBe("");
     expect(easeTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ zoom: 12 }),
     );

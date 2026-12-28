@@ -178,11 +178,6 @@ body {
   color: var(--ink-subtle);
 }
 
-.search-input::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
-}
-
 .search-clear {
   position: absolute;
   right: 6px;
