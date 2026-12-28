@@ -8,11 +8,12 @@ use router_core::monte_carlo::{
     project_to_hexes, run_monte_carlo_sequential,
 };
 use router_core::raptor::{
-    LegKind, QueryError, QueryMode, RaptorQuery, TRIP_CANCELLED, UNREACHABLE, run_raptor,
+    DEFAULT_MAX_ROUNDS, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult, RaptorScratch,
+    TRIP_CANCELLED, UNREACHABLE, run_raptor, run_raptor_durations_into,
 };
 use router_core::snapshot::{
-    DelayTable, NO_DELAY_PROFILE, RentTable, SnapshotError, Timetable, TransitMode,
-    WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WalkTable,
+    DelayTable, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE, RentTable, SnapshotError,
+    Timetable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WalkTable,
 };
 
 #[test]
@@ -515,5 +516,763 @@ fn benchmark_fixture_round_trips_and_routes() {
     assert!(
         reachable > 1_000,
         "expected majority of benchmark hexes to be reachable, got {reachable}"
+    );
+}
+
+#[test]
+fn in_round_stop_mark_does_not_skip_downstream_route_depart_after() {
+    // Round 0 seeds A at 480 and relaxes transfer A -> B (10m) to 490, marking
+    // both A and B. In round 1, R0 (A -> B) is scanned first because it serves A
+    // and improves B to 485. R1 (B -> C) is scanned second in the same round and
+    // must still see B as marked from round 0 so B -> C -> D -> E -> F completes
+    // within 4 transit rounds (and B -> C completes in max_rounds = 1).
+    let mut builder = TimetableBuilder::new();
+    let stop_a = builder.add_stop("A");
+    let stop_b = builder.add_stop("B");
+    let stop_c = builder.add_stop("C");
+    let stop_d = builder.add_stop("D");
+    let stop_e = builder.add_stop("E");
+    let stop_f = builder.add_stop("F");
+
+    builder.add_transfer(stop_a, stop_b, 10);
+
+    let r0 = builder.add_route("R0 Fast", TransitMode::Tube, 1, vec![stop_a, stop_b]);
+    builder.add_trip(
+        r0,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![480, 485],
+        vec![480, 485],
+    );
+
+    let r1 = builder.add_route("R1", TransitMode::Tube, 2, vec![stop_b, stop_c]);
+    builder.add_trip(
+        r1,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![492, 500],
+        vec![492, 500],
+    );
+
+    let r2 = builder.add_route("R2", TransitMode::Tube, 3, vec![stop_c, stop_d]);
+    builder.add_trip(
+        r2,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![502, 510],
+        vec![502, 510],
+    );
+
+    let r3 = builder.add_route("R3", TransitMode::Tube, 4, vec![stop_d, stop_e]);
+    builder.add_trip(
+        r3,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![512, 520],
+        vec![512, 520],
+    );
+
+    let r4 = builder.add_route("R4", TransitMode::Tube, 5, vec![stop_e, stop_f]);
+    builder.add_trip(
+        r4,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![522, 530],
+        vec![522, 530],
+    );
+
+    let tt = builder.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+    let target = [stop_a];
+
+    // With max_rounds = 1, C must be reached in round 1 via Transfer(A->B) + R1.
+    let q1 = RaptorQuery {
+        target_stops: &target,
+        mode: QueryMode::DepartAfter,
+        time_mins: 480,
+        max_rounds: 1,
+        window_mask: WINDOW_WEEKDAY_AM,
+    };
+    let res1 = run_raptor(&tt, &q1, None).unwrap();
+    assert_eq!(res1.best_times[usize::from(stop_b)], 485);
+    assert_eq!(res1.best_times[usize::from(stop_c)], 500);
+    assert_eq!(res1.durations[usize::from(stop_c)], 20);
+
+    // With DEFAULT_MAX_ROUNDS = 4, F must be reached across 4 transit legs.
+    let q4 = RaptorQuery {
+        target_stops: &target,
+        mode: QueryMode::DepartAfter,
+        time_mins: 480,
+        max_rounds: DEFAULT_MAX_ROUNDS,
+        window_mask: WINDOW_WEEKDAY_AM,
+    };
+    let res4 = run_raptor(&tt, &q4, None).unwrap();
+    assert_eq!(res4.best_times[usize::from(stop_f)], 530);
+    assert_eq!(res4.durations[usize::from(stop_f)], 50);
+
+    let legs = res4.reconstruct_legs(stop_f, &tt, &delays);
+    assert_eq!(legs.len(), 5);
+    assert_eq!(legs[0].kind, LegKind::Transfer);
+    assert_eq!(legs[0].from_stop_id, stop_a);
+    assert_eq!(legs[0].to_stop_id, stop_b);
+    assert_eq!(legs[1].route_name.as_deref(), Some("R1"));
+    assert_eq!(legs[4].route_name.as_deref(), Some("R4"));
+    assert_eq!(legs[4].arrival_mins, Some(530));
+}
+
+#[test]
+fn in_round_stop_mark_does_not_skip_downstream_route_arrive_by() {
+    // Symmetric 4-leg ArriveBy journey: round 0 seeds F at 540 and relaxes
+    // transfer E -> F (10m) to 530, marking both F and E. In round 1, R0 (E -> F)
+    // is scanned first because it serves F and improves E to 535. R1 (D -> E)
+    // must still see E as marked from round 0 so A -> B -> C -> D -> E + walk F
+    // completes within DEFAULT_MAX_ROUNDS = 4.
+    let mut builder = TimetableBuilder::new();
+    let stop_f = builder.add_stop("F");
+    let stop_e = builder.add_stop("E");
+    let stop_d = builder.add_stop("D");
+    let stop_c = builder.add_stop("C");
+    let stop_b = builder.add_stop("B");
+    let stop_a = builder.add_stop("A");
+
+    builder.add_transfer(stop_e, stop_f, 10);
+
+    let r0 = builder.add_route("R0 Fast", TransitMode::Tube, 1, vec![stop_e, stop_f]);
+    builder.add_trip(
+        r0,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![535, 540],
+        vec![535, 540],
+    );
+
+    let r1 = builder.add_route("R1", TransitMode::Tube, 2, vec![stop_d, stop_e]);
+    builder.add_trip(
+        r1,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![520, 528],
+        vec![520, 528],
+    );
+
+    let r2 = builder.add_route("R2", TransitMode::Tube, 3, vec![stop_c, stop_d]);
+    builder.add_trip(
+        r2,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![510, 518],
+        vec![510, 518],
+    );
+
+    let r3 = builder.add_route("R3", TransitMode::Tube, 4, vec![stop_b, stop_c]);
+    builder.add_trip(
+        r3,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![500, 508],
+        vec![500, 508],
+    );
+
+    let r4 = builder.add_route("R4", TransitMode::Tube, 5, vec![stop_a, stop_b]);
+    builder.add_trip(
+        r4,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![490, 498],
+        vec![490, 498],
+    );
+
+    let tt = builder.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+    let target = [stop_f];
+    let query = RaptorQuery {
+        target_stops: &target,
+        mode: QueryMode::ArriveBy,
+        time_mins: 540,
+        max_rounds: DEFAULT_MAX_ROUNDS,
+        window_mask: WINDOW_WEEKDAY_AM,
+    };
+
+    let res = run_raptor(&tt, &query, None).unwrap();
+    assert_eq!(res.best_times[usize::from(stop_e)], 535);
+    assert_eq!(res.best_times[usize::from(stop_d)], 520);
+    assert_eq!(res.best_times[usize::from(stop_a)], 490);
+    assert_eq!(res.durations[usize::from(stop_a)], 50);
+
+    let legs = res.reconstruct_legs(stop_a, &tt, &delays);
+    assert_eq!(legs.len(), 5);
+    assert_eq!(legs[0].route_name.as_deref(), Some("R4"));
+    assert_eq!(legs[0].departure_mins, Some(490));
+    assert_eq!(legs[3].route_name.as_deref(), Some("R1"));
+    assert_eq!(legs[4].kind, LegKind::Transfer);
+    assert_eq!(legs[4].from_stop_id, stop_e);
+    assert_eq!(legs[4].to_stop_id, stop_f);
+}
+
+#[test]
+fn same_round_footpath_relaxation_preserves_transit_parent_for_reconstruction() {
+    // Minimal Moorgate / Liverpool Street / Bank reproducer:
+    //   Origin -> Moorgate (Northern Line, arrives 510)
+    //   Origin -> Liverpool Street (Elizabeth Line, arrives 518)
+    //   Transfers: Moorgate -> Liverpool Street (3m), Liverpool Street -> Bank (6m).
+    // Round 1 footpaths improve Liverpool Street to 513 via Moorgate, and improve
+    // Bank to 524 via Liverpool Street's pre-footpath arrival (518 + 6).
+    // Reconstructing Bank must emit Elizabeth Line + Liverpool Street -> Bank
+    // matching best_times[Bank] = 524 without chaining Moorgate -> Liverpool Street.
+    let mut b = TimetableBuilder::new();
+    let origin = b.add_stop("Origin");
+    let moorgate = b.add_stop("Moorgate");
+    let lst = b.add_stop("Liverpool Street");
+    let bank = b.add_stop("Bank");
+
+    b.add_transfer(moorgate, lst, 3);
+    b.add_transfer(lst, bank, 6);
+
+    let northern = b.add_route(
+        "Northern Line",
+        TransitMode::Tube,
+        1,
+        vec![origin, moorgate],
+    );
+    b.add_trip(
+        northern,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![490, 510],
+        vec![490, 510],
+    );
+
+    let elizabeth = b.add_route(
+        "Elizabeth Line",
+        TransitMode::Elizabeth,
+        2,
+        vec![origin, lst],
+    );
+    b.add_trip(
+        elizabeth,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![495, 518],
+        vec![495, 518],
+    );
+
+    let tt = b.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+    let target = [origin];
+    let q = RaptorQuery::depart_after(&target, 480, WINDOW_WEEKDAY_AM);
+    let res = run_raptor(&tt, &q, None).unwrap();
+
+    assert_eq!(res.best_times[usize::from(moorgate)], 510);
+    assert_eq!(res.best_times[usize::from(lst)], 513);
+    assert_eq!(res.best_times[usize::from(bank)], 524);
+
+    let bank_legs = res.reconstruct_legs(bank, &tt, &delays);
+    assert_eq!(bank_legs.len(), 2);
+    assert_eq!(bank_legs[0].kind, LegKind::Transit);
+    assert_eq!(bank_legs[0].route_name.as_deref(), Some("Elizabeth Line"));
+    assert_eq!(bank_legs[0].from_stop_id, origin);
+    assert_eq!(bank_legs[0].to_stop_id, lst);
+    assert_eq!(bank_legs[0].arrival_mins, Some(518));
+    assert_eq!(bank_legs[1].kind, LegKind::Transfer);
+    assert_eq!(bank_legs[1].from_stop_id, lst);
+    assert_eq!(bank_legs[1].to_stop_id, bank);
+    assert_eq!(bank_legs[1].duration_mins, 6);
+    assert_eq!(
+        bank_legs[0].arrival_mins.unwrap() + bank_legs[1].duration_mins,
+        res.best_times[usize::from(bank)]
+    );
+
+    let lst_legs = res.reconstruct_legs(lst, &tt, &delays);
+    assert_eq!(lst_legs.len(), 2);
+    assert_eq!(lst_legs[0].kind, LegKind::Transit);
+    assert_eq!(lst_legs[0].route_name.as_deref(), Some("Northern Line"));
+    assert_eq!(lst_legs[0].arrival_mins, Some(510));
+    assert_eq!(lst_legs[1].kind, LegKind::Transfer);
+    assert_eq!(lst_legs[1].from_stop_id, moorgate);
+    assert_eq!(lst_legs[1].to_stop_id, lst);
+    assert_eq!(lst_legs[1].duration_mins, 3);
+    assert_eq!(
+        lst_legs[0].arrival_mins.unwrap() + lst_legs[1].duration_mins,
+        res.best_times[usize::from(lst)]
+    );
+}
+
+fn assert_reconstructed_invariants(
+    res: &RaptorResult,
+    target_stops: &[u16],
+    tt: &Timetable,
+    delays: &DelayTable,
+) -> usize {
+    let mut reachable = 0usize;
+
+    for stop_idx in 0..tt.num_stops() {
+        let stop_id = stop_idx as u16;
+        let legs = res.reconstruct_legs(stop_id, tt, delays);
+
+        if res.durations[stop_idx] == UNREACHABLE {
+            assert!(
+                legs.is_empty(),
+                "unreachable stop {stop_id} must not return legs"
+            );
+            continue;
+        }
+        if target_stops.contains(&stop_id) {
+            assert_eq!(res.durations[stop_idx], 0);
+            assert_eq!(res.best_times[stop_idx], res.time_mins);
+            assert!(legs.is_empty(), "target stop {stop_id} must have zero legs");
+            continue;
+        }
+
+        reachable += 1;
+        assert!(
+            !legs.is_empty(),
+            "reachable non-target stop {stop_id} must reconstruct at least one leg"
+        );
+
+        for pair in legs.windows(2) {
+            assert!(
+                !(pair[0].kind == LegKind::Transfer && pair[1].kind == LegKind::Transfer),
+                "stop {stop_id} has chained consecutive transfers: {legs:?}"
+            );
+            assert_eq!(
+                pair[0].to_stop_id, pair[1].from_stop_id,
+                "stop {stop_id} has disconnected leg endpoints: {legs:?}"
+            );
+        }
+
+        match res.mode {
+            QueryMode::DepartAfter => {
+                assert!(target_stops.contains(&legs[0].from_stop_id));
+                assert_eq!(legs.last().unwrap().to_stop_id, stop_id);
+
+                let mut cursor = res.time_mins;
+                for leg in &legs {
+                    match leg.kind {
+                        LegKind::Transit => {
+                            let dep = leg.departure_mins.expect("transit leg has departure_mins");
+                            let arr = leg.arrival_mins.expect("transit leg has arrival_mins");
+                            assert!(
+                                dep >= cursor,
+                                "stop {stop_id}: transit departs at {dep} before cursor {cursor}"
+                            );
+                            assert!(arr >= dep);
+                            cursor = arr;
+                        }
+                        LegKind::Transfer => {
+                            cursor += leg.duration_mins;
+                        }
+                    }
+                }
+                assert_eq!(
+                    cursor, res.best_times[stop_idx],
+                    "stop {stop_id}: reconstructed arrival {cursor} != best_times {}",
+                    res.best_times[stop_idx]
+                );
+                assert_eq!(cursor - res.time_mins, res.durations[stop_idx]);
+            }
+            QueryMode::ArriveBy => {
+                assert_eq!(legs[0].from_stop_id, stop_id);
+                assert!(target_stops.contains(&legs.last().unwrap().to_stop_id));
+
+                let reconstructed_dep = match legs[0].kind {
+                    LegKind::Transit => legs[0]
+                        .departure_mins
+                        .expect("transit leg has departure_mins"),
+                    LegKind::Transfer => {
+                        if legs.len() == 1 {
+                            res.time_mins - legs[0].duration_mins
+                        } else {
+                            assert_eq!(legs[1].kind, LegKind::Transit);
+                            legs[1]
+                                .departure_mins
+                                .expect("transit leg has departure_mins")
+                                - legs[0].duration_mins
+                        }
+                    }
+                };
+                assert_eq!(
+                    reconstructed_dep, res.best_times[stop_idx],
+                    "stop {stop_id}: reconstructed departure {reconstructed_dep} != best_times {}",
+                    res.best_times[stop_idx]
+                );
+                assert_eq!(res.time_mins - reconstructed_dep, res.durations[stop_idx]);
+
+                let mut cursor = reconstructed_dep;
+                for leg in &legs {
+                    match leg.kind {
+                        LegKind::Transit => {
+                            let dep = leg.departure_mins.expect("transit leg has departure_mins");
+                            let arr = leg.arrival_mins.expect("transit leg has arrival_mins");
+                            assert!(
+                                dep >= cursor,
+                                "stop {stop_id}: transit departs at {dep} before cursor {cursor}"
+                            );
+                            assert!(arr >= dep);
+                            cursor = arr;
+                        }
+                        LegKind::Transfer => {
+                            cursor += leg.duration_mins;
+                        }
+                    }
+                }
+                assert!(
+                    cursor <= res.time_mins,
+                    "stop {stop_id}: reconstructed arrival {cursor} exceeds target {}",
+                    res.time_mins
+                );
+            }
+        }
+    }
+
+    reachable
+}
+
+#[test]
+fn benchmark_fixture_reconstruct_legs_invariants_hold_for_all_reachable_stops() {
+    let bench = build_benchmark_fixture(800, 15_000, 42);
+    let hub_target = [bench.central_hub_stop];
+
+    // ArriveBy 09:00 (540).
+    let arrive_q = RaptorQuery::arrive_by(&hub_target, 540, WINDOW_WEEKDAY_AM);
+    let arrive_res = run_raptor(&bench.timetable, &arrive_q, None).unwrap();
+    let arrive_reachable =
+        assert_reconstructed_invariants(&arrive_res, &hub_target, &bench.timetable, &bench.delays);
+    assert!(
+        arrive_reachable > 400,
+        "expected many reachable stops for ArriveBy, got {arrive_reachable}"
+    );
+
+    // DepartAfter 07:30 (450).
+    let depart_q = RaptorQuery::depart_after(&hub_target, 450, WINDOW_WEEKDAY_AM);
+    let depart_res = run_raptor(&bench.timetable, &depart_q, None).unwrap();
+    let depart_reachable =
+        assert_reconstructed_invariants(&depart_res, &hub_target, &bench.timetable, &bench.delays);
+    assert!(
+        depart_reachable > 400,
+        "expected many reachable stops for DepartAfter, got {depart_reachable}"
+    );
+}
+
+#[test]
+fn snapshot_validation_rejects_csr_eof_count_length_and_cross_table_errors() {
+    let fx = build_london_validation_fixture();
+
+    // 1. validate_csr errors: non-zero start, decreasing offsets, mismatched final offset, empty.
+    let mut nonzero_start = fx.walks.clone();
+    nonzero_start.station_edge_offsets[0] = 1;
+    assert!(matches!(
+        nonzero_start.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "station_edge_offsets",
+            detail: "first offset must be 0",
+        })
+    ));
+
+    let mut decreasing = fx.walks.clone();
+    decreasing.station_edge_offsets[1] = decreasing.station_edge_offsets[2] + 1;
+    assert!(matches!(
+        decreasing.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "station_edge_offsets",
+            detail: "offsets must be monotonically non-decreasing",
+        })
+    ));
+
+    let mut mismatched_final = fx.walks.clone();
+    *mismatched_final.station_edge_offsets.last_mut().unwrap() += 1;
+    assert!(matches!(
+        mismatched_final.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "station_edge_offsets",
+            detail: "final offset does not match item count",
+        })
+    ));
+
+    let mut empty_walk_offsets = fx.walks.clone();
+    empty_walk_offsets.station_edge_offsets.clear();
+    assert!(matches!(
+        empty_walk_offsets.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "station_edge_offsets",
+            detail: "offsets must contain at least one element",
+        })
+    ));
+
+    let mut empty_stop_routes = fx.timetable.clone();
+    empty_stop_routes.stop_route_offsets.clear();
+    assert!(matches!(
+        empty_stop_routes.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "stop_route_offsets",
+            detail: "offsets must contain at least one element",
+        })
+    ));
+
+    let mut empty_route_stops = fx.timetable.clone();
+    empty_route_stops.route_stop_offsets.clear();
+    assert!(matches!(
+        empty_route_stops.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "route_stop_offsets",
+            detail: "offsets must contain at least one element",
+        })
+    ));
+
+    let mut empty_trip_offsets = fx.timetable.clone();
+    empty_trip_offsets.trip_stop_time_offsets.clear();
+    assert!(matches!(
+        empty_trip_offsets.validate(),
+        Err(SnapshotError::InvalidCsrOffsets {
+            field: "trip_stop_time_offsets",
+            detail: "offsets must contain at least one element",
+        })
+    ));
+
+    // 2. ByteReader::take truncation: UnexpectedEof on truncated headers and timetable.bin body.
+    let walk_bytes = fx.walks.to_bytes().unwrap();
+    let rent_bytes = fx.rents.to_bytes().unwrap();
+    let delay_bytes = fx.delays.to_bytes().unwrap();
+    let tt_bytes = fx.timetable.to_bytes().unwrap();
+
+    assert!(matches!(
+        WalkTable::from_bytes(&walk_bytes[..10]),
+        Err(SnapshotError::UnexpectedEof { .. })
+    ));
+    assert!(matches!(
+        RentTable::from_bytes(&rent_bytes[..6]),
+        Err(SnapshotError::UnexpectedEof { .. })
+    ));
+    assert!(matches!(
+        DelayTable::from_bytes(&delay_bytes[..8]),
+        Err(SnapshotError::UnexpectedEof { .. })
+    ));
+    assert!(matches!(
+        Timetable::from_bytes(&tt_bytes[..16]),
+        Err(SnapshotError::UnexpectedEof { .. })
+    ));
+    assert!(matches!(
+        Timetable::from_bytes(&tt_bytes[..tt_bytes.len() - 1]),
+        Err(SnapshotError::UnexpectedEof { .. })
+    ));
+
+    // 3. CountOutOfRange on walks (num_hexes) and timetable (num_stops, num_routes).
+    let mut oob_hex_count = walk_bytes;
+    oob_hex_count[8..12].copy_from_slice(&((MAX_HEXES as u32) + 1).to_le_bytes());
+    assert!(matches!(
+        WalkTable::from_bytes(&oob_hex_count),
+        Err(SnapshotError::CountOutOfRange {
+            field: "num_hexes",
+            max: MAX_HEXES,
+            ..
+        })
+    ));
+
+    let mut oob_stop_count = tt_bytes.clone();
+    oob_stop_count[8..12].copy_from_slice(&((MAX_STOPS as u32) + 1).to_le_bytes());
+    assert!(matches!(
+        Timetable::from_bytes(&oob_stop_count),
+        Err(SnapshotError::CountOutOfRange {
+            field: "num_stops",
+            max: MAX_STOPS,
+            ..
+        })
+    ));
+
+    let mut oob_route_count = tt_bytes;
+    oob_route_count[12..16].copy_from_slice(&((MAX_ROUTES as u32) + 1).to_le_bytes());
+    assert!(matches!(
+        Timetable::from_bytes(&oob_route_count),
+        Err(SnapshotError::CountOutOfRange {
+            field: "num_routes",
+            max: MAX_ROUTES,
+            ..
+        })
+    ));
+
+    // 4. TripStopCountMismatch.
+    let mut b = TimetableBuilder::new();
+    let s0 = b.add_stop("S0");
+    let s1 = b.add_stop("S1");
+    let r = b.add_route("R", TransitMode::Tube, 1, vec![s0, s1]);
+    b.add_trip(
+        r,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![480, 490],
+        vec![480, 490],
+    );
+    b.add_trip(
+        r,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![500, 510],
+        vec![500, 510],
+    );
+    let mut bad_trip_stops = b.build().unwrap();
+    bad_trip_stops.trip_stop_time_offsets[1] = 1;
+    assert!(matches!(
+        bad_trip_stops.validate(),
+        Err(SnapshotError::TripStopCountMismatch {
+            route_id: 0,
+            trip_id: 0,
+            expected: 2,
+            actual: 1,
+        })
+    ));
+
+    // 5. InvalidArrayLength across WalkTable, RentTable, DelayTable, and Timetable.
+    let mut bad_walk_len = fx.walks.clone();
+    bad_walk_len.edge_walk_mins.pop();
+    assert!(matches!(
+        bad_walk_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "edge_walk_mins",
+            ..
+        })
+    ));
+
+    let mut bad_rent_len = fx.rents.clone();
+    bad_rent_len.median_rent_gbp.pop();
+    assert!(matches!(
+        bad_rent_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "median_rent_gbp",
+            ..
+        })
+    ));
+
+    let mut bad_delay_len = fx.delays.clone();
+    bad_delay_len.delay_quantiles_s.pop();
+    assert!(matches!(
+        bad_delay_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "delay_quantiles_s",
+            ..
+        })
+    ));
+
+    let mut bad_tt_len = fx.timetable.clone();
+    bad_tt_len.departure_mins.pop();
+    assert!(matches!(
+        bad_tt_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "departure_mins",
+            ..
+        })
+    ));
+
+    // 6. Invalid UTF-8 in route_names_utf8.
+    let mut bad_route_utf8 = fx.timetable.clone();
+    bad_route_utf8.route_names_utf8[0] = 0xFF;
+    assert!(matches!(
+        bad_route_utf8.validate(),
+        Err(SnapshotError::InvalidUtf8 {
+            field: "route_names_utf8",
+            index: 0,
+        })
+    ));
+
+    // 7. WalkTable::validate_against_timetable (StationCountMismatch).
+    let mut extra_station_walks = fx.walks.clone();
+    let last_offset = *extra_station_walks.station_edge_offsets.last().unwrap();
+    extra_station_walks.station_edge_offsets.push(last_offset);
+    extra_station_walks.validate().unwrap();
+    assert!(matches!(
+        extra_station_walks.validate_against_timetable(&fx.timetable),
+        Err(SnapshotError::StationCountMismatch {
+            walks_stations,
+            timetable_stops,
+        }) if walks_stations == timetable_stops + 1
+    ));
+}
+
+#[test]
+fn query_validation_rejects_invalid_inputs() {
+    let fx = build_london_validation_fixture();
+    let num_stops = fx.timetable.num_stops();
+    let valid_target = [fx.journeys[0].destination_stop];
+    let valid_query = RaptorQuery::arrive_by(&valid_target, 540, WINDOW_WEEKDAY_AM);
+
+    // EmptyTargetStops.
+    let empty_q = RaptorQuery::arrive_by(&[], 540, WINDOW_WEEKDAY_AM);
+    assert_eq!(
+        run_raptor(&fx.timetable, &empty_q, None).unwrap_err(),
+        QueryError::EmptyTargetStops
+    );
+
+    // StopOutOfBounds.
+    let oob_target = [num_stops as u16];
+    let oob_q = RaptorQuery::arrive_by(&oob_target, 540, WINDOW_WEEKDAY_AM);
+    assert_eq!(
+        run_raptor(&fx.timetable, &oob_q, None).unwrap_err(),
+        QueryError::StopOutOfBounds {
+            stop_id: num_stops as u16,
+            num_stops,
+        }
+    );
+
+    // InvalidPerturbationLength (both run_raptor and run_raptor_durations_into).
+    assert_eq!(
+        run_raptor(&fx.timetable, &valid_query, Some(&[0])).unwrap_err(),
+        QueryError::InvalidPerturbationLength {
+            expected: fx.timetable.num_trips(),
+            actual: 1,
+        }
+    );
+    let mut scratch = RaptorScratch::new(&fx.timetable);
+    let mut out_durations = vec![UNREACHABLE; num_stops];
+    assert_eq!(
+        run_raptor_durations_into(
+            &fx.timetable,
+            &valid_query,
+            Some(&[0, 1]),
+            &mut scratch,
+            &mut out_durations,
+        )
+        .unwrap_err(),
+        QueryError::InvalidPerturbationLength {
+            expected: fx.timetable.num_trips(),
+            actual: 2,
+        }
+    );
+
+    // InvalidQueryMode.
+    assert_eq!(QueryMode::from_u8(0), Ok(QueryMode::ArriveBy));
+    assert_eq!(QueryMode::from_u8(1), Ok(QueryMode::DepartAfter));
+    assert_eq!(
+        QueryMode::from_u8(2),
+        Err(QueryError::InvalidQueryMode { mode: 2 })
+    );
+
+    // HexOutOfBounds.
+    let oob_hex = fx.walks.num_hexes();
+    assert_eq!(
+        explain_hex(
+            oob_hex,
+            &fx.timetable,
+            &fx.delays,
+            &fx.walks,
+            Some(&fx.rents),
+            &valid_query,
+            10,
+            42,
+        )
+        .unwrap_err(),
+        QueryError::HexOutOfBounds {
+            hex_index: oob_hex,
+            num_hexes: oob_hex,
+        }
     );
 }
