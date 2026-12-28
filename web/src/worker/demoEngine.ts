@@ -1,0 +1,2572 @@
+import { cellToLatLng, gridDisk, latLngToCell } from "h3-js";
+import {
+  OFFICE_HUBS,
+  type HexCommuteCell,
+  type HexExplanation,
+  type IsochroneRequest,
+  type IsochroneResponse,
+  type PinInput,
+  type ReliabilityMode,
+  type ReliabilitySource,
+  type ResolvedPin,
+  type RouteLeg,
+  type TransitMode,
+} from "./types";
+
+interface StationDef {
+  readonly id: string;
+  readonly name: string;
+  readonly lng: number;
+  readonly lat: number;
+  readonly baseRentGbp: number;
+  readonly basePriceKGbp: number;
+  readonly catchmentRings: number;
+}
+
+interface LineProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly operator: string;
+  readonly mode: TransitMode;
+  readonly reliabilitySource: "hsp" | "tfl_ejt";
+  readonly scheduledWaitMins: number;
+  readonly p50DelayMins: number;
+  readonly p90DelayMins: number;
+  readonly p50Stretch: number;
+  readonly p90Stretch: number;
+  readonly cancelRatePct: number;
+  readonly satLateWaitMins: number;
+  readonly satLateExtraMins: number;
+  readonly satLateStretch: number;
+  readonly hasNightTube: boolean;
+}
+
+interface EdgeDef {
+  readonly from: string;
+  readonly to: string;
+  readonly lineId: string;
+  readonly scheduledMins: number;
+}
+
+interface CandidateWalk {
+  readonly stationId: string;
+  readonly walkMins: number;
+}
+
+interface HexGeometryMeta {
+  readonly h3Index: string;
+  readonly lat: number;
+  readonly lng: number;
+  readonly walks: readonly CandidateWalk[];
+  readonly medianRentGbp: number;
+  readonly medianPriceKGbp: number;
+}
+
+interface TransitPathResult {
+  readonly totalMins: number;
+  readonly legs: readonly RouteLeg[];
+  readonly reliabilitySource: ReliabilitySource;
+}
+
+const MAX_ROUTABLE_MINS = 150;
+const TRANSFER_PENALTY_MINS = 4;
+const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
+const WALK_SPEED_M_PER_MIN = 75;
+const STREET_DETOUR_FACTOR = 1.25;
+
+const LINES: Readonly<Record<string, LineProfile>> = {
+  great_northern: {
+    id: "great_northern",
+    name: "Great Northern",
+    operator: "Govia Thameslink Railway",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 6,
+    p50DelayMins: 4,
+    p90DelayMins: 18,
+    p50Stretch: 0.04,
+    p90Stretch: 0.12,
+    cancelRatePct: 8.2,
+    satLateWaitMins: 22,
+    satLateExtraMins: 16,
+    satLateStretch: 0.18,
+    hasNightTube: false,
+  },
+  thameslink: {
+    id: "thameslink",
+    name: "Thameslink",
+    operator: "Govia Thameslink Railway",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 5,
+    p50DelayMins: 3,
+    p90DelayMins: 13,
+    p50Stretch: 0.03,
+    p90Stretch: 0.1,
+    cancelRatePct: 5.4,
+    satLateWaitMins: 14,
+    satLateExtraMins: 9,
+    satLateStretch: 0.1,
+    hasNightTube: false,
+  },
+  swr: {
+    id: "swr",
+    name: "South Western Railway",
+    operator: "South Western Railway",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 5,
+    p50DelayMins: 3,
+    p90DelayMins: 12,
+    p50Stretch: 0.03,
+    p90Stretch: 0.09,
+    cancelRatePct: 4.8,
+    satLateWaitMins: 18,
+    satLateExtraMins: 13,
+    satLateStretch: 0.12,
+    hasNightTube: false,
+  },
+  southern: {
+    id: "southern",
+    name: "Southern",
+    operator: "Govia Thameslink Railway",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 6,
+    p50DelayMins: 4,
+    p90DelayMins: 15,
+    p50Stretch: 0.04,
+    p90Stretch: 0.11,
+    cancelRatePct: 6.1,
+    satLateWaitMins: 20,
+    satLateExtraMins: 15,
+    satLateStretch: 0.14,
+    hasNightTube: false,
+  },
+  southeastern: {
+    id: "southeastern",
+    name: "Southeastern",
+    operator: "Southeastern",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 6,
+    p50DelayMins: 2,
+    p90DelayMins: 11,
+    p50Stretch: 0.03,
+    p90Stretch: 0.08,
+    cancelRatePct: 4.2,
+    satLateWaitMins: 18,
+    satLateExtraMins: 12,
+    satLateStretch: 0.12,
+    hasNightTube: false,
+  },
+  gwr: {
+    id: "gwr",
+    name: "Great Western Railway",
+    operator: "Great Western Railway",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 6,
+    p50DelayMins: 3,
+    p90DelayMins: 12,
+    p50Stretch: 0.03,
+    p90Stretch: 0.1,
+    cancelRatePct: 4.5,
+    satLateWaitMins: 21,
+    satLateExtraMins: 16,
+    satLateStretch: 0.15,
+    hasNightTube: false,
+  },
+  greater_anglia: {
+    id: "greater_anglia",
+    name: "Greater Anglia",
+    operator: "Greater Anglia",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 5,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.02,
+    p90Stretch: 0.07,
+    cancelRatePct: 3.1,
+    satLateWaitMins: 16,
+    satLateExtraMins: 10,
+    satLateStretch: 0.1,
+    hasNightTube: false,
+  },
+  lnr: {
+    id: "lnr",
+    name: "London Northwestern",
+    operator: "West Midlands Trains",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 6,
+    p50DelayMins: 3,
+    p90DelayMins: 14,
+    p50Stretch: 0.04,
+    p90Stretch: 0.11,
+    cancelRatePct: 5.8,
+    satLateWaitMins: 20,
+    satLateExtraMins: 14,
+    satLateStretch: 0.15,
+    hasNightTube: false,
+  },
+  c2c: {
+    id: "c2c",
+    name: "c2c",
+    operator: "Trenitalia c2c",
+    mode: "national_rail",
+    reliabilitySource: "hsp",
+    scheduledWaitMins: 5,
+    p50DelayMins: 1,
+    p90DelayMins: 7,
+    p50Stretch: 0.02,
+    p90Stretch: 0.06,
+    cancelRatePct: 2.4,
+    satLateWaitMins: 14,
+    satLateExtraMins: 8,
+    satLateStretch: 0.09,
+    hasNightTube: false,
+  },
+  elizabeth: {
+    id: "elizabeth",
+    name: "Elizabeth line",
+    operator: "TfL",
+    mode: "elizabeth",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 3,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.02,
+    p90Stretch: 0.08,
+    cancelRatePct: 2.9,
+    satLateWaitMins: 11,
+    satLateExtraMins: 6,
+    satLateStretch: 0.08,
+    hasNightTube: false,
+  },
+  victoria: {
+    id: "victoria",
+    name: "Victoria line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 2,
+    p50DelayMins: 1,
+    p90DelayMins: 4,
+    p50Stretch: 0.01,
+    p90Stretch: 0.04,
+    cancelRatePct: 1.1,
+    satLateWaitMins: 5,
+    satLateExtraMins: 2,
+    satLateStretch: 0.04,
+    hasNightTube: true,
+  },
+  jubilee: {
+    id: "jubilee",
+    name: "Jubilee line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 2,
+    p50DelayMins: 1,
+    p90DelayMins: 5,
+    p50Stretch: 0.02,
+    p90Stretch: 0.05,
+    cancelRatePct: 1.6,
+    satLateWaitMins: 6,
+    satLateExtraMins: 2,
+    satLateStretch: 0.04,
+    hasNightTube: true,
+  },
+  northern: {
+    id: "northern",
+    name: "Northern line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 3,
+    p50DelayMins: 2,
+    p90DelayMins: 6,
+    p50Stretch: 0.02,
+    p90Stretch: 0.06,
+    cancelRatePct: 2.1,
+    satLateWaitMins: 6,
+    satLateExtraMins: 3,
+    satLateStretch: 0.05,
+    hasNightTube: true,
+  },
+  central: {
+    id: "central",
+    name: "Central line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 3,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.03,
+    p90Stretch: 0.08,
+    cancelRatePct: 3.0,
+    satLateWaitMins: 7,
+    satLateExtraMins: 4,
+    satLateStretch: 0.06,
+    hasNightTube: true,
+  },
+  piccadilly: {
+    id: "piccadilly",
+    name: "Piccadilly line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 3,
+    p50DelayMins: 2,
+    p90DelayMins: 7,
+    p50Stretch: 0.02,
+    p90Stretch: 0.07,
+    cancelRatePct: 2.5,
+    satLateWaitMins: 7,
+    satLateExtraMins: 3,
+    satLateStretch: 0.05,
+    hasNightTube: true,
+  },
+  district: {
+    id: "district",
+    name: "District line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 4,
+    p50DelayMins: 2,
+    p90DelayMins: 9,
+    p50Stretch: 0.03,
+    p90Stretch: 0.09,
+    cancelRatePct: 2.8,
+    satLateWaitMins: 14,
+    satLateExtraMins: 9,
+    satLateStretch: 0.1,
+    hasNightTube: false,
+  },
+  metropolitan: {
+    id: "metropolitan",
+    name: "Metropolitan line",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 4,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.02,
+    p90Stretch: 0.08,
+    cancelRatePct: 2.6,
+    satLateWaitMins: 15,
+    satLateExtraMins: 10,
+    satLateStretch: 0.1,
+    hasNightTube: false,
+  },
+  circle_hc: {
+    id: "circle_hc",
+    name: "Circle & H&C lines",
+    operator: "London Underground",
+    mode: "tube",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 4,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.03,
+    p90Stretch: 0.08,
+    cancelRatePct: 2.7,
+    satLateWaitMins: 13,
+    satLateExtraMins: 8,
+    satLateStretch: 0.09,
+    hasNightTube: false,
+  },
+  dlr: {
+    id: "dlr",
+    name: "DLR",
+    operator: "TfL",
+    mode: "dlr",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 3,
+    p50DelayMins: 1,
+    p90DelayMins: 5,
+    p50Stretch: 0.01,
+    p90Stretch: 0.05,
+    cancelRatePct: 1.4,
+    satLateWaitMins: 10,
+    satLateExtraMins: 6,
+    satLateStretch: 0.07,
+    hasNightTube: false,
+  },
+  overground_windrush: {
+    id: "overground_windrush",
+    name: "Windrush line",
+    operator: "London Overground",
+    mode: "overground",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 4,
+    p50DelayMins: 2,
+    p90DelayMins: 7,
+    p50Stretch: 0.02,
+    p90Stretch: 0.06,
+    cancelRatePct: 2.2,
+    satLateWaitMins: 8,
+    satLateExtraMins: 4,
+    satLateStretch: 0.06,
+    hasNightTube: true,
+  },
+  overground_mildmay: {
+    id: "overground_mildmay",
+    name: "Mildmay line",
+    operator: "London Overground",
+    mode: "overground",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 4,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.03,
+    p90Stretch: 0.07,
+    cancelRatePct: 2.9,
+    satLateWaitMins: 14,
+    satLateExtraMins: 9,
+    satLateStretch: 0.1,
+    hasNightTube: false,
+  },
+  overground_weaver: {
+    id: "overground_weaver",
+    name: "Weaver line",
+    operator: "London Overground",
+    mode: "overground",
+    reliabilitySource: "tfl_ejt",
+    scheduledWaitMins: 5,
+    p50DelayMins: 2,
+    p90DelayMins: 8,
+    p50Stretch: 0.03,
+    p90Stretch: 0.08,
+    cancelRatePct: 3.1,
+    satLateWaitMins: 15,
+    satLateExtraMins: 10,
+    satLateStretch: 0.1,
+    hasNightTube: false,
+  },
+};
+
+const STATIONS: readonly StationDef[] = [
+  // Seven preset office hubs
+  {
+    id: "kings_cross",
+    name: "King's Cross St Pancras",
+    lng: -0.1238,
+    lat: 51.5308,
+    baseRentGbp: 2780,
+    basePriceKGbp: 760,
+    catchmentRings: 3,
+  },
+  {
+    id: "bank",
+    name: "Bank / Monument",
+    lng: -0.0886,
+    lat: 51.5133,
+    baseRentGbp: 2950,
+    basePriceKGbp: 850,
+    catchmentRings: 3,
+  },
+  {
+    id: "canary_wharf",
+    name: "Canary Wharf",
+    lng: -0.0195,
+    lat: 51.5035,
+    baseRentGbp: 2480,
+    basePriceKGbp: 615,
+    catchmentRings: 3,
+  },
+  {
+    id: "paddington",
+    name: "Paddington",
+    lng: -0.1759,
+    lat: 51.5154,
+    baseRentGbp: 2920,
+    basePriceKGbp: 870,
+    catchmentRings: 3,
+  },
+  {
+    id: "victoria",
+    name: "Victoria",
+    lng: -0.1448,
+    lat: 51.4965,
+    baseRentGbp: 3060,
+    basePriceKGbp: 940,
+    catchmentRings: 3,
+  },
+  {
+    id: "old_street",
+    name: "Old Street",
+    lng: -0.0873,
+    lat: 51.5263,
+    baseRentGbp: 2660,
+    basePriceKGbp: 720,
+    catchmentRings: 3,
+  },
+  {
+    id: "stratford",
+    name: "Stratford",
+    lng: -0.0042,
+    lat: 51.5416,
+    baseRentGbp: 1960,
+    basePriceKGbp: 485,
+    catchmentRings: 3,
+  },
+
+  // Central interchanges
+  {
+    id: "farringdon",
+    name: "Farringdon",
+    lng: -0.1053,
+    lat: 51.5203,
+    baseRentGbp: 2860,
+    basePriceKGbp: 820,
+    catchmentRings: 2,
+  },
+  {
+    id: "liverpool_street",
+    name: "Liverpool Street",
+    lng: -0.0823,
+    lat: 51.5178,
+    baseRentGbp: 2820,
+    basePriceKGbp: 810,
+    catchmentRings: 2,
+  },
+  {
+    id: "waterloo",
+    name: "Waterloo",
+    lng: -0.1143,
+    lat: 51.5036,
+    baseRentGbp: 2720,
+    basePriceKGbp: 760,
+    catchmentRings: 3,
+  },
+  {
+    id: "london_bridge",
+    name: "London Bridge",
+    lng: -0.0864,
+    lat: 51.5052,
+    baseRentGbp: 2680,
+    basePriceKGbp: 740,
+    catchmentRings: 3,
+  },
+  {
+    id: "euston",
+    name: "Euston",
+    lng: -0.1337,
+    lat: 51.5282,
+    baseRentGbp: 2710,
+    basePriceKGbp: 750,
+    catchmentRings: 2,
+  },
+  {
+    id: "bond_street",
+    name: "Bond Street",
+    lng: -0.1494,
+    lat: 51.5142,
+    baseRentGbp: 3420,
+    basePriceKGbp: 1180,
+    catchmentRings: 2,
+  },
+  {
+    id: "oxford_circus",
+    name: "Oxford Circus",
+    lng: -0.1415,
+    lat: 51.5152,
+    baseRentGbp: 3360,
+    basePriceKGbp: 1150,
+    catchmentRings: 2,
+  },
+  {
+    id: "green_park",
+    name: "Green Park",
+    lng: -0.1428,
+    lat: 51.5067,
+    baseRentGbp: 3480,
+    basePriceKGbp: 1220,
+    catchmentRings: 2,
+  },
+  {
+    id: "whitechapel",
+    name: "Whitechapel",
+    lng: -0.0612,
+    lat: 51.5194,
+    baseRentGbp: 2260,
+    basePriceKGbp: 560,
+    catchmentRings: 3,
+  },
+
+  // North London and Hertfordshire commuter belt
+  {
+    id: "finsbury_park",
+    name: "Finsbury Park",
+    lng: -0.1065,
+    lat: 51.5642,
+    baseRentGbp: 2060,
+    basePriceKGbp: 570,
+    catchmentRings: 3,
+  },
+  {
+    id: "highbury_islington",
+    name: "Highbury & Islington",
+    lng: -0.1038,
+    lat: 51.546,
+    baseRentGbp: 2440,
+    basePriceKGbp: 695,
+    catchmentRings: 3,
+  },
+  {
+    id: "camden_town",
+    name: "Camden Town",
+    lng: -0.1426,
+    lat: 51.5392,
+    baseRentGbp: 2510,
+    basePriceKGbp: 730,
+    catchmentRings: 3,
+  },
+  {
+    id: "west_hampstead",
+    name: "West Hampstead",
+    lng: -0.1908,
+    lat: 51.5469,
+    baseRentGbp: 2310,
+    basePriceKGbp: 685,
+    catchmentRings: 3,
+  },
+  {
+    id: "finchley_central",
+    name: "Finchley Central",
+    lng: -0.1932,
+    lat: 51.6012,
+    baseRentGbp: 1860,
+    basePriceKGbp: 550,
+    catchmentRings: 3,
+  },
+  {
+    id: "high_barnet",
+    name: "High Barnet",
+    lng: -0.1943,
+    lat: 51.6503,
+    baseRentGbp: 1680,
+    basePriceKGbp: 510,
+    catchmentRings: 3,
+  },
+  {
+    id: "potters_bar",
+    name: "Potters Bar",
+    lng: -0.192,
+    lat: 51.6982,
+    baseRentGbp: 1520,
+    basePriceKGbp: 475,
+    catchmentRings: 3,
+  },
+  {
+    id: "hatfield",
+    name: "Hatfield",
+    lng: -0.2165,
+    lat: 51.764,
+    baseRentGbp: 1320,
+    basePriceKGbp: 365,
+    catchmentRings: 3,
+  },
+  {
+    id: "welwyn_garden_city",
+    name: "Welwyn Garden City",
+    lng: -0.2063,
+    lat: 51.8016,
+    baseRentGbp: 1420,
+    basePriceKGbp: 415,
+    catchmentRings: 3,
+  },
+  {
+    id: "st_albans",
+    name: "St Albans City",
+    lng: -0.3266,
+    lat: 51.7501,
+    baseRentGbp: 1690,
+    basePriceKGbp: 545,
+    catchmentRings: 3,
+  },
+  {
+    id: "watford_junction",
+    name: "Watford Junction",
+    lng: -0.3963,
+    lat: 51.6635,
+    baseRentGbp: 1490,
+    basePriceKGbp: 430,
+    catchmentRings: 3,
+  },
+  {
+    id: "tottenham_hale",
+    name: "Tottenham Hale",
+    lng: -0.0594,
+    lat: 51.5882,
+    baseRentGbp: 1820,
+    basePriceKGbp: 455,
+    catchmentRings: 3,
+  },
+  {
+    id: "walthamstow_central",
+    name: "Walthamstow Central",
+    lng: -0.0195,
+    lat: 51.583,
+    baseRentGbp: 1790,
+    basePriceKGbp: 490,
+    catchmentRings: 3,
+  },
+  {
+    id: "enfield_town",
+    name: "Enfield Town",
+    lng: -0.0793,
+    lat: 51.6515,
+    baseRentGbp: 1560,
+    basePriceKGbp: 450,
+    catchmentRings: 3,
+  },
+
+  // East London and Essex
+  {
+    id: "hackney_central",
+    name: "Hackney Central",
+    lng: -0.0558,
+    lat: 51.5471,
+    baseRentGbp: 2220,
+    basePriceKGbp: 595,
+    catchmentRings: 3,
+  },
+  {
+    id: "dalston_junction",
+    name: "Dalston Junction",
+    lng: -0.0751,
+    lat: 51.5461,
+    baseRentGbp: 2300,
+    basePriceKGbp: 605,
+    catchmentRings: 3,
+  },
+  {
+    id: "canada_water",
+    name: "Canada Water",
+    lng: -0.0502,
+    lat: 51.4982,
+    baseRentGbp: 2250,
+    basePriceKGbp: 570,
+    catchmentRings: 3,
+  },
+  {
+    id: "greenwich",
+    name: "Greenwich",
+    lng: -0.0149,
+    lat: 51.4781,
+    baseRentGbp: 1920,
+    basePriceKGbp: 520,
+    catchmentRings: 3,
+  },
+  {
+    id: "woolwich",
+    name: "Woolwich",
+    lng: 0.0718,
+    lat: 51.4916,
+    baseRentGbp: 1650,
+    basePriceKGbp: 410,
+    catchmentRings: 3,
+  },
+  {
+    id: "abbey_wood",
+    name: "Abbey Wood",
+    lng: 0.1204,
+    lat: 51.4908,
+    baseRentGbp: 1450,
+    basePriceKGbp: 365,
+    catchmentRings: 3,
+  },
+  {
+    id: "ilford",
+    name: "Ilford",
+    lng: 0.0697,
+    lat: 51.559,
+    baseRentGbp: 1540,
+    basePriceKGbp: 415,
+    catchmentRings: 3,
+  },
+  {
+    id: "romford",
+    name: "Romford",
+    lng: 0.1831,
+    lat: 51.5748,
+    baseRentGbp: 1410,
+    basePriceKGbp: 395,
+    catchmentRings: 3,
+  },
+  {
+    id: "barking",
+    name: "Barking",
+    lng: 0.0809,
+    lat: 51.5396,
+    baseRentGbp: 1460,
+    basePriceKGbp: 360,
+    catchmentRings: 3,
+  },
+  {
+    id: "shenfield",
+    name: "Shenfield",
+    lng: 0.3299,
+    lat: 51.6309,
+    baseRentGbp: 1550,
+    basePriceKGbp: 530,
+    catchmentRings: 3,
+  },
+
+  // South London, Surrey, and Kent
+  {
+    id: "clapham_junction",
+    name: "Clapham Junction",
+    lng: -0.1703,
+    lat: 51.4641,
+    baseRentGbp: 2220,
+    basePriceKGbp: 640,
+    catchmentRings: 3,
+  },
+  {
+    id: "brixton",
+    name: "Brixton",
+    lng: -0.1145,
+    lat: 51.4627,
+    baseRentGbp: 2080,
+    basePriceKGbp: 565,
+    catchmentRings: 3,
+  },
+  {
+    id: "balham",
+    name: "Balham",
+    lng: -0.1526,
+    lat: 51.4432,
+    baseRentGbp: 2100,
+    basePriceKGbp: 635,
+    catchmentRings: 3,
+  },
+  {
+    id: "tooting_broadway",
+    name: "Tooting Broadway",
+    lng: -0.168,
+    lat: 51.4275,
+    baseRentGbp: 1860,
+    basePriceKGbp: 540,
+    catchmentRings: 3,
+  },
+  {
+    id: "wimbledon",
+    name: "Wimbledon",
+    lng: -0.2064,
+    lat: 51.4214,
+    baseRentGbp: 2120,
+    basePriceKGbp: 685,
+    catchmentRings: 3,
+  },
+  {
+    id: "peckham_rye",
+    name: "Peckham Rye",
+    lng: -0.0691,
+    lat: 51.47,
+    baseRentGbp: 1980,
+    basePriceKGbp: 545,
+    catchmentRings: 3,
+  },
+  {
+    id: "lewisham",
+    name: "Lewisham",
+    lng: -0.0142,
+    lat: 51.4657,
+    baseRentGbp: 1720,
+    basePriceKGbp: 450,
+    catchmentRings: 3,
+  },
+  {
+    id: "east_croydon",
+    name: "East Croydon",
+    lng: -0.0924,
+    lat: 51.3755,
+    baseRentGbp: 1480,
+    basePriceKGbp: 385,
+    catchmentRings: 3,
+  },
+  {
+    id: "bromley_south",
+    name: "Bromley South",
+    lng: 0.0174,
+    lat: 51.4,
+    baseRentGbp: 1580,
+    basePriceKGbp: 475,
+    catchmentRings: 3,
+  },
+  {
+    id: "surbiton",
+    name: "Surbiton",
+    lng: -0.3042,
+    lat: 51.3926,
+    baseRentGbp: 1680,
+    basePriceKGbp: 515,
+    catchmentRings: 3,
+  },
+  {
+    id: "guildford",
+    name: "Guildford",
+    lng: -0.5805,
+    lat: 51.2371,
+    baseRentGbp: 1560,
+    basePriceKGbp: 495,
+    catchmentRings: 3,
+  },
+  {
+    id: "sevenoaks",
+    name: "Sevenoaks",
+    lng: 0.1819,
+    lat: 51.277,
+    baseRentGbp: 1620,
+    basePriceKGbp: 565,
+    catchmentRings: 3,
+  },
+
+  // West London and Berkshire
+  {
+    id: "hammersmith",
+    name: "Hammersmith",
+    lng: -0.2239,
+    lat: 51.4927,
+    baseRentGbp: 2320,
+    basePriceKGbp: 720,
+    catchmentRings: 3,
+  },
+  {
+    id: "shepherds_bush",
+    name: "Shepherd's Bush",
+    lng: -0.2187,
+    lat: 51.5046,
+    baseRentGbp: 2250,
+    basePriceKGbp: 690,
+    catchmentRings: 3,
+  },
+  {
+    id: "ealing_broadway",
+    name: "Ealing Broadway",
+    lng: -0.3017,
+    lat: 51.515,
+    baseRentGbp: 1960,
+    basePriceKGbp: 610,
+    catchmentRings: 3,
+  },
+  {
+    id: "richmond",
+    name: "Richmond",
+    lng: -0.3013,
+    lat: 51.4632,
+    baseRentGbp: 2360,
+    basePriceKGbp: 770,
+    catchmentRings: 3,
+  },
+  {
+    id: "twickenham",
+    name: "Twickenham",
+    lng: -0.3296,
+    lat: 51.4503,
+    baseRentGbp: 1880,
+    basePriceKGbp: 590,
+    catchmentRings: 3,
+  },
+  {
+    id: "harrow_on_the_hill",
+    name: "Harrow-on-the-Hill",
+    lng: -0.337,
+    lat: 51.5793,
+    baseRentGbp: 1660,
+    basePriceKGbp: 495,
+    catchmentRings: 3,
+  },
+  {
+    id: "slough",
+    name: "Slough",
+    lng: -0.5916,
+    lat: 51.5117,
+    baseRentGbp: 1390,
+    basePriceKGbp: 365,
+    catchmentRings: 3,
+  },
+  {
+    id: "maidenhead",
+    name: "Maidenhead",
+    lng: -0.7224,
+    lat: 51.5186,
+    baseRentGbp: 1460,
+    basePriceKGbp: 455,
+    catchmentRings: 3,
+  },
+  {
+    id: "reading",
+    name: "Reading",
+    lng: -0.9718,
+    lat: 51.4587,
+    baseRentGbp: 1440,
+    basePriceKGbp: 380,
+    catchmentRings: 3,
+  },
+];
+
+const EDGES: readonly EdgeDef[] = [
+  // Great Northern (Hertfordshire -> Finsbury Park -> King's Cross / Old Street)
+  {
+    from: "welwyn_garden_city",
+    to: "hatfield",
+    lineId: "great_northern",
+    scheduledMins: 5,
+  },
+  {
+    from: "hatfield",
+    to: "potters_bar",
+    lineId: "great_northern",
+    scheduledMins: 7,
+  },
+  {
+    from: "potters_bar",
+    to: "finsbury_park",
+    lineId: "great_northern",
+    scheduledMins: 12,
+  },
+  {
+    from: "finsbury_park",
+    to: "kings_cross",
+    lineId: "great_northern",
+    scheduledMins: 5,
+  },
+  {
+    from: "finsbury_park",
+    to: "highbury_islington",
+    lineId: "great_northern",
+    scheduledMins: 4,
+  },
+  {
+    from: "highbury_islington",
+    to: "old_street",
+    lineId: "great_northern",
+    scheduledMins: 5,
+  },
+
+  // Thameslink (St Albans -> West Hampstead -> King's Cross -> Farringdon -> London Bridge -> East Croydon)
+  {
+    from: "st_albans",
+    to: "west_hampstead",
+    lineId: "thameslink",
+    scheduledMins: 14,
+  },
+  {
+    from: "west_hampstead",
+    to: "kings_cross",
+    lineId: "thameslink",
+    scheduledMins: 8,
+  },
+  {
+    from: "kings_cross",
+    to: "farringdon",
+    lineId: "thameslink",
+    scheduledMins: 4,
+  },
+  {
+    from: "farringdon",
+    to: "london_bridge",
+    lineId: "thameslink",
+    scheduledMins: 7,
+  },
+  {
+    from: "london_bridge",
+    to: "east_croydon",
+    lineId: "thameslink",
+    scheduledMins: 15,
+  },
+  {
+    from: "london_bridge",
+    to: "greenwich",
+    lineId: "thameslink",
+    scheduledMins: 8,
+  },
+  {
+    from: "greenwich",
+    to: "woolwich",
+    lineId: "thameslink",
+    scheduledMins: 11,
+  },
+
+  // Victoria line (Night Tube)
+  {
+    from: "walthamstow_central",
+    to: "tottenham_hale",
+    lineId: "victoria",
+    scheduledMins: 4,
+  },
+  {
+    from: "tottenham_hale",
+    to: "finsbury_park",
+    lineId: "victoria",
+    scheduledMins: 5,
+  },
+  {
+    from: "finsbury_park",
+    to: "highbury_islington",
+    lineId: "victoria",
+    scheduledMins: 3,
+  },
+  {
+    from: "highbury_islington",
+    to: "kings_cross",
+    lineId: "victoria",
+    scheduledMins: 3,
+  },
+  {
+    from: "kings_cross",
+    to: "euston",
+    lineId: "victoria",
+    scheduledMins: 2,
+  },
+  {
+    from: "euston",
+    to: "oxford_circus",
+    lineId: "victoria",
+    scheduledMins: 4,
+  },
+  {
+    from: "oxford_circus",
+    to: "green_park",
+    lineId: "victoria",
+    scheduledMins: 2,
+  },
+  {
+    from: "green_park",
+    to: "victoria",
+    lineId: "victoria",
+    scheduledMins: 2,
+  },
+  {
+    from: "victoria",
+    to: "brixton",
+    lineId: "victoria",
+    scheduledMins: 8,
+  },
+
+  // Northern line (Night Tube)
+  {
+    from: "high_barnet",
+    to: "finchley_central",
+    lineId: "northern",
+    scheduledMins: 9,
+  },
+  {
+    from: "finchley_central",
+    to: "camden_town",
+    lineId: "northern",
+    scheduledMins: 13,
+  },
+  {
+    from: "camden_town",
+    to: "euston",
+    lineId: "northern",
+    scheduledMins: 4,
+  },
+  {
+    from: "euston",
+    to: "kings_cross",
+    lineId: "northern",
+    scheduledMins: 2,
+  },
+  {
+    from: "kings_cross",
+    to: "old_street",
+    lineId: "northern",
+    scheduledMins: 6,
+  },
+  {
+    from: "old_street",
+    to: "bank",
+    lineId: "northern",
+    scheduledMins: 4,
+  },
+  {
+    from: "bank",
+    to: "london_bridge",
+    lineId: "northern",
+    scheduledMins: 3,
+  },
+  {
+    from: "london_bridge",
+    to: "balham",
+    lineId: "northern",
+    scheduledMins: 15,
+  },
+  {
+    from: "balham",
+    to: "tooting_broadway",
+    lineId: "northern",
+    scheduledMins: 4,
+  },
+  {
+    from: "camden_town",
+    to: "waterloo",
+    lineId: "northern",
+    scheduledMins: 12,
+  },
+
+  // Jubilee line (Night Tube)
+  {
+    from: "west_hampstead",
+    to: "bond_street",
+    lineId: "jubilee",
+    scheduledMins: 10,
+  },
+  {
+    from: "bond_street",
+    to: "green_park",
+    lineId: "jubilee",
+    scheduledMins: 2,
+  },
+  {
+    from: "green_park",
+    to: "waterloo",
+    lineId: "jubilee",
+    scheduledMins: 4,
+  },
+  {
+    from: "waterloo",
+    to: "london_bridge",
+    lineId: "jubilee",
+    scheduledMins: 4,
+  },
+  {
+    from: "london_bridge",
+    to: "canada_water",
+    lineId: "jubilee",
+    scheduledMins: 4,
+  },
+  {
+    from: "canada_water",
+    to: "canary_wharf",
+    lineId: "jubilee",
+    scheduledMins: 3,
+  },
+  {
+    from: "canary_wharf",
+    to: "stratford",
+    lineId: "jubilee",
+    scheduledMins: 10,
+  },
+
+  // Elizabeth line
+  {
+    from: "reading",
+    to: "maidenhead",
+    lineId: "elizabeth",
+    scheduledMins: 13,
+  },
+  {
+    from: "maidenhead",
+    to: "slough",
+    lineId: "elizabeth",
+    scheduledMins: 7,
+  },
+  {
+    from: "slough",
+    to: "ealing_broadway",
+    lineId: "elizabeth",
+    scheduledMins: 19,
+  },
+  {
+    from: "ealing_broadway",
+    to: "paddington",
+    lineId: "elizabeth",
+    scheduledMins: 9,
+  },
+  {
+    from: "paddington",
+    to: "bond_street",
+    lineId: "elizabeth",
+    scheduledMins: 4,
+  },
+  {
+    from: "bond_street",
+    to: "farringdon",
+    lineId: "elizabeth",
+    scheduledMins: 5,
+  },
+  {
+    from: "farringdon",
+    to: "liverpool_street",
+    lineId: "elizabeth",
+    scheduledMins: 3,
+  },
+  {
+    from: "liverpool_street",
+    to: "whitechapel",
+    lineId: "elizabeth",
+    scheduledMins: 3,
+  },
+  {
+    from: "whitechapel",
+    to: "canary_wharf",
+    lineId: "elizabeth",
+    scheduledMins: 4,
+  },
+  {
+    from: "canary_wharf",
+    to: "woolwich",
+    lineId: "elizabeth",
+    scheduledMins: 7,
+  },
+  {
+    from: "woolwich",
+    to: "abbey_wood",
+    lineId: "elizabeth",
+    scheduledMins: 4,
+  },
+  {
+    from: "whitechapel",
+    to: "stratford",
+    lineId: "elizabeth",
+    scheduledMins: 6,
+  },
+  {
+    from: "stratford",
+    to: "ilford",
+    lineId: "elizabeth",
+    scheduledMins: 8,
+  },
+  {
+    from: "ilford",
+    to: "romford",
+    lineId: "elizabeth",
+    scheduledMins: 10,
+  },
+  {
+    from: "romford",
+    to: "shenfield",
+    lineId: "elizabeth",
+    scheduledMins: 13,
+  },
+
+  // Central line (Night Tube)
+  {
+    from: "ealing_broadway",
+    to: "shepherds_bush",
+    lineId: "central",
+    scheduledMins: 11,
+  },
+  {
+    from: "shepherds_bush",
+    to: "bond_street",
+    lineId: "central",
+    scheduledMins: 9,
+  },
+  {
+    from: "bond_street",
+    to: "oxford_circus",
+    lineId: "central",
+    scheduledMins: 2,
+  },
+  {
+    from: "oxford_circus",
+    to: "bank",
+    lineId: "central",
+    scheduledMins: 9,
+  },
+  {
+    from: "bank",
+    to: "liverpool_street",
+    lineId: "central",
+    scheduledMins: 2,
+  },
+  {
+    from: "liverpool_street",
+    to: "stratford",
+    lineId: "central",
+    scheduledMins: 9,
+  },
+
+  // Piccadilly line (Night Tube)
+  {
+    from: "hammersmith",
+    to: "green_park",
+    lineId: "piccadilly",
+    scheduledMins: 13,
+  },
+  {
+    from: "green_park",
+    to: "kings_cross",
+    lineId: "piccadilly",
+    scheduledMins: 10,
+  },
+  {
+    from: "kings_cross",
+    to: "finsbury_park",
+    lineId: "piccadilly",
+    scheduledMins: 8,
+  },
+
+  // District line
+  {
+    from: "richmond",
+    to: "hammersmith",
+    lineId: "district",
+    scheduledMins: 14,
+  },
+  {
+    from: "ealing_broadway",
+    to: "hammersmith",
+    lineId: "district",
+    scheduledMins: 13,
+  },
+  {
+    from: "wimbledon",
+    to: "victoria",
+    lineId: "district",
+    scheduledMins: 24,
+  },
+  {
+    from: "hammersmith",
+    to: "victoria",
+    lineId: "district",
+    scheduledMins: 14,
+  },
+  {
+    from: "victoria",
+    to: "bank",
+    lineId: "district",
+    scheduledMins: 11,
+  },
+  {
+    from: "bank",
+    to: "whitechapel",
+    lineId: "district",
+    scheduledMins: 7,
+  },
+  {
+    from: "whitechapel",
+    to: "barking",
+    lineId: "district",
+    scheduledMins: 19,
+  },
+
+  // Circle & Hammersmith & City
+  {
+    from: "paddington",
+    to: "kings_cross",
+    lineId: "circle_hc",
+    scheduledMins: 10,
+  },
+  {
+    from: "paddington",
+    to: "victoria",
+    lineId: "circle_hc",
+    scheduledMins: 16,
+  },
+  {
+    from: "kings_cross",
+    to: "farringdon",
+    lineId: "circle_hc",
+    scheduledMins: 4,
+  },
+  {
+    from: "farringdon",
+    to: "liverpool_street",
+    lineId: "circle_hc",
+    scheduledMins: 5,
+  },
+
+  // Metropolitan line
+  {
+    from: "harrow_on_the_hill",
+    to: "kings_cross",
+    lineId: "metropolitan",
+    scheduledMins: 20,
+  },
+  {
+    from: "harrow_on_the_hill",
+    to: "watford_junction",
+    lineId: "metropolitan",
+    scheduledMins: 17,
+  },
+
+  // DLR
+  {
+    from: "bank",
+    to: "canary_wharf",
+    lineId: "dlr",
+    scheduledMins: 11,
+  },
+  {
+    from: "canary_wharf",
+    to: "greenwich",
+    lineId: "dlr",
+    scheduledMins: 10,
+  },
+  {
+    from: "greenwich",
+    to: "lewisham",
+    lineId: "dlr",
+    scheduledMins: 5,
+  },
+  {
+    from: "canary_wharf",
+    to: "stratford",
+    lineId: "dlr",
+    scheduledMins: 14,
+  },
+
+  // Overground lines
+  {
+    from: "dalston_junction",
+    to: "highbury_islington",
+    lineId: "overground_windrush",
+    scheduledMins: 5,
+  },
+  {
+    from: "dalston_junction",
+    to: "whitechapel",
+    lineId: "overground_windrush",
+    scheduledMins: 8,
+  },
+  {
+    from: "whitechapel",
+    to: "canada_water",
+    lineId: "overground_windrush",
+    scheduledMins: 6,
+  },
+  {
+    from: "canada_water",
+    to: "peckham_rye",
+    lineId: "overground_windrush",
+    scheduledMins: 7,
+  },
+  {
+    from: "peckham_rye",
+    to: "clapham_junction",
+    lineId: "overground_windrush",
+    scheduledMins: 13,
+  },
+  {
+    from: "richmond",
+    to: "shepherds_bush",
+    lineId: "overground_mildmay",
+    scheduledMins: 16,
+  },
+  {
+    from: "shepherds_bush",
+    to: "west_hampstead",
+    lineId: "overground_mildmay",
+    scheduledMins: 13,
+  },
+  {
+    from: "west_hampstead",
+    to: "highbury_islington",
+    lineId: "overground_mildmay",
+    scheduledMins: 15,
+  },
+  {
+    from: "highbury_islington",
+    to: "hackney_central",
+    lineId: "overground_mildmay",
+    scheduledMins: 7,
+  },
+  {
+    from: "hackney_central",
+    to: "stratford",
+    lineId: "overground_mildmay",
+    scheduledMins: 11,
+  },
+  {
+    from: "enfield_town",
+    to: "hackney_central",
+    lineId: "overground_weaver",
+    scheduledMins: 21,
+  },
+  {
+    from: "walthamstow_central",
+    to: "liverpool_street",
+    lineId: "overground_weaver",
+    scheduledMins: 18,
+  },
+  {
+    from: "hackney_central",
+    to: "liverpool_street",
+    lineId: "overground_weaver",
+    scheduledMins: 11,
+  },
+
+  // National Rail regional lines
+  {
+    from: "reading",
+    to: "slough",
+    lineId: "gwr",
+    scheduledMins: 13,
+  },
+  {
+    from: "slough",
+    to: "paddington",
+    lineId: "gwr",
+    scheduledMins: 15,
+  },
+  {
+    from: "guildford",
+    to: "surbiton",
+    lineId: "swr",
+    scheduledMins: 19,
+  },
+  {
+    from: "surbiton",
+    to: "wimbledon",
+    lineId: "swr",
+    scheduledMins: 7,
+  },
+  {
+    from: "wimbledon",
+    to: "clapham_junction",
+    lineId: "swr",
+    scheduledMins: 7,
+  },
+  {
+    from: "clapham_junction",
+    to: "waterloo",
+    lineId: "swr",
+    scheduledMins: 9,
+  },
+  {
+    from: "twickenham",
+    to: "richmond",
+    lineId: "swr",
+    scheduledMins: 4,
+  },
+  {
+    from: "richmond",
+    to: "clapham_junction",
+    lineId: "swr",
+    scheduledMins: 10,
+  },
+  {
+    from: "east_croydon",
+    to: "clapham_junction",
+    lineId: "southern",
+    scheduledMins: 10,
+  },
+  {
+    from: "clapham_junction",
+    to: "victoria",
+    lineId: "southern",
+    scheduledMins: 7,
+  },
+  {
+    from: "balham",
+    to: "clapham_junction",
+    lineId: "southern",
+    scheduledMins: 5,
+  },
+  {
+    from: "east_croydon",
+    to: "london_bridge",
+    lineId: "southern",
+    scheduledMins: 16,
+  },
+  {
+    from: "sevenoaks",
+    to: "bromley_south",
+    lineId: "southeastern",
+    scheduledMins: 14,
+  },
+  {
+    from: "bromley_south",
+    to: "victoria",
+    lineId: "southeastern",
+    scheduledMins: 17,
+  },
+  {
+    from: "bromley_south",
+    to: "lewisham",
+    lineId: "southeastern",
+    scheduledMins: 13,
+  },
+  {
+    from: "lewisham",
+    to: "london_bridge",
+    lineId: "southeastern",
+    scheduledMins: 9,
+  },
+  {
+    from: "peckham_rye",
+    to: "victoria",
+    lineId: "southeastern",
+    scheduledMins: 12,
+  },
+  {
+    from: "shenfield",
+    to: "stratford",
+    lineId: "greater_anglia",
+    scheduledMins: 16,
+  },
+  {
+    from: "stratford",
+    to: "liverpool_street",
+    lineId: "greater_anglia",
+    scheduledMins: 7,
+  },
+  {
+    from: "tottenham_hale",
+    to: "liverpool_street",
+    lineId: "greater_anglia",
+    scheduledMins: 12,
+  },
+  {
+    from: "watford_junction",
+    to: "euston",
+    lineId: "lnr",
+    scheduledMins: 16,
+  },
+  {
+    from: "barking",
+    to: "liverpool_street",
+    lineId: "c2c",
+    scheduledMins: 15,
+  },
+];
+
+function haversineMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const earthRadius = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function deterministicUnitNoise(key: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return ((hash >>> 0) % 1000) / 1000 - 0.5;
+}
+
+/**
+ * Combine two commute times for Couple Overlap mode, propagating unreachable
+ * (null) if either partner cannot reach the hex.
+ */
+export function combineMaxMinutes(
+  a: number | null,
+  b: number | null,
+): number | null {
+  if (a === null || b === null) {
+    return null;
+  }
+  return Math.max(a, b);
+}
+
+function mergeReliabilitySources(
+  a: ReliabilitySource,
+  b: ReliabilitySource,
+): ReliabilitySource {
+  if (a === b) {
+    return a;
+  }
+  return "mixed";
+}
+
+interface AdjacencyItem {
+  readonly neighborId: string;
+  readonly lineId: string;
+  readonly scheduledMins: number;
+}
+
+interface ModeRouteTable {
+  readonly distByStation: ReadonlyMap<string, number>;
+  readonly pathByStation: ReadonlyMap<string, TransitPathResult>;
+}
+
+/**
+ * Built-in deterministic London commuter-belt H3 routing engine.
+ * Used out of the box when remote WASM/R2 snapshots are not configured.
+ */
+export class LondonDemoEngine {
+  private readonly stationMap: ReadonlyMap<string, StationDef>;
+  private readonly adjacency: ReadonlyMap<string, readonly AdjacencyItem[]>;
+  private readonly hexCells: readonly HexGeometryMeta[];
+  private readonly hexById: ReadonlyMap<string, HexGeometryMeta>;
+  private readonly routeCache = new Map<string, ModeRouteTable>();
+
+  constructor() {
+    const stationMap = new Map<string, StationDef>();
+    for (const station of STATIONS) {
+      stationMap.set(station.id, station);
+    }
+    this.stationMap = stationMap;
+
+    const adj = new Map<string, AdjacencyItem[]>();
+    for (const station of STATIONS) {
+      adj.set(station.id, []);
+    }
+    for (const edge of EDGES) {
+      adj.get(edge.from)?.push({
+        neighborId: edge.to,
+        lineId: edge.lineId,
+        scheduledMins: edge.scheduledMins,
+      });
+      adj.get(edge.to)?.push({
+        neighborId: edge.from,
+        lineId: edge.lineId,
+        scheduledMins: edge.scheduledMins,
+      });
+    }
+    this.adjacency = adj;
+
+    const cellSet = new Set<string>();
+    for (const station of STATIONS) {
+      const centerCell = latLngToCell(station.lat, station.lng, 9);
+      const disk = gridDisk(centerCell, station.catchmentRings);
+      for (const h3Index of disk) {
+        cellSet.add(h3Index);
+      }
+    }
+
+    const hexCells: HexGeometryMeta[] = [];
+    const hexById = new Map<string, HexGeometryMeta>();
+    for (const h3Index of cellSet) {
+      const [lat, lng] = cellToLatLng(h3Index);
+      const nearby: { station: StationDef; distM: number }[] = [];
+      for (const station of STATIONS) {
+        const distM = haversineMeters(lat, lng, station.lat, station.lng);
+        if (distM <= 2400) {
+          nearby.push({ station, distM });
+        }
+      }
+      if (nearby.length === 0) {
+        continue;
+      }
+      nearby.sort((a, b) => a.distM - b.distM);
+      const top = nearby.slice(0, 3);
+      const primary = top[0];
+      if (!primary) {
+        continue;
+      }
+
+      const walks: CandidateWalk[] = top.map((entry) => ({
+        stationId: entry.station.id,
+        walkMins: Math.max(
+          1,
+          Math.round(
+            (entry.distM * STREET_DETOUR_FACTOR) / WALK_SPEED_M_PER_MIN,
+          ),
+        ),
+      }));
+
+      const proximityFactor = 1.03 - Math.min(primary.distM / 1800, 1) * 0.08;
+      const noise = deterministicUnitNoise(h3Index) * 0.04;
+      const rentRaw =
+        primary.station.baseRentGbp * (proximityFactor + noise);
+      const priceRaw =
+        primary.station.basePriceKGbp * (proximityFactor + noise);
+
+      const meta: HexGeometryMeta = {
+        h3Index,
+        lat,
+        lng,
+        walks,
+        medianRentGbp: Math.round(rentRaw / 10) * 10,
+        medianPriceKGbp: Math.round(priceRaw / 5) * 5,
+      };
+      hexCells.push(meta);
+      hexById.set(h3Index, meta);
+    }
+
+    this.hexCells = hexCells;
+    this.hexById = hexById;
+  }
+
+  public getHexCount(): number {
+    return this.hexCells.length;
+  }
+
+  public getStationHex(stationId: string): string | null {
+    const station = this.stationMap.get(stationId);
+    if (!station) {
+      return null;
+    }
+    const h3Index = latLngToCell(station.lat, station.lng, 9);
+    return this.hexById.has(h3Index) ? h3Index : null;
+  }
+
+  public resolvePin(pin: PinInput): ResolvedPin {
+    if (pin.hubId) {
+      const hub = OFFICE_HUBS.find((candidate) => candidate.id === pin.hubId);
+      if (hub) {
+        const station = this.stationMap.get(hub.primaryStationId);
+        if (station) {
+          return {
+            lng: hub.lng,
+            lat: hub.lat,
+            label: hub.name,
+            hubId: hub.id,
+            snappedStationId: station.id,
+            snappedStationName: station.name,
+            snapWalkMins: 2,
+          };
+        }
+      }
+    }
+
+    let nearest = STATIONS[0];
+    let minDist = Number.POSITIVE_INFINITY;
+    for (const station of STATIONS) {
+      const d = haversineMeters(pin.lat, pin.lng, station.lat, station.lng);
+      if (d < minDist) {
+        minDist = d;
+        nearest = station;
+      }
+    }
+
+    if (!nearest) {
+      throw new Error("Station network is empty.");
+    }
+
+    const snapWalkMins = Math.min(
+      25,
+      Math.max(
+        1,
+        Math.round((minDist * STREET_DETOUR_FACTOR) / WALK_SPEED_M_PER_MIN),
+      ),
+    );
+
+    return {
+      lng: pin.lng,
+      lat: pin.lat,
+      label: pin.label,
+      hubId: pin.hubId,
+      snappedStationId: nearest.id,
+      snappedStationName: nearest.name,
+      snapWalkMins,
+    };
+  }
+
+  public computeIsochrone(request: IsochroneRequest): IsochroneResponse {
+    const start = performance.now();
+    const resolvedA = this.resolvePin(request.pinA);
+    const resolvedB = request.pinB ? this.resolvePin(request.pinB) : null;
+
+    const tablesA = this.getTablesForTarget(resolvedA.snappedStationId);
+    const tablesB = resolvedB
+      ? this.getTablesForTarget(resolvedB.snappedStationId)
+      : null;
+
+    const cells: HexCommuteCell[] = [];
+
+    for (const hex of this.hexCells) {
+      const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA);
+      if (!resolvedB || !tablesB) {
+        const activePinA = this.pickMode(evalA, request.mode);
+        cells.push({
+          h3Index: hex.h3Index,
+          scheduledMins: evalA.scheduledMins,
+          p50Mins: evalA.p50Mins,
+          p90Mins: evalA.p90Mins,
+          satLateMins: evalA.satLateMins,
+          medianRentGbp: hex.medianRentGbp,
+          medianPriceKGbp: hex.medianPriceKGbp,
+          bestStationId: evalA.bestStationId,
+          bestStationName: evalA.bestStationName,
+          walkMins: evalA.walkMins,
+          pinAMins: activePinA,
+          pinBMins: null,
+          reliabilitySource: evalA.reliabilitySource,
+        });
+      } else {
+        const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB);
+        const pinAMins = this.pickMode(evalA, request.mode);
+        const pinBMins = this.pickMode(evalB, request.mode);
+        const bindingA =
+          pinAMins !== null && (pinBMins === null || pinAMins >= pinBMins);
+        const primaryEval = bindingA ? evalA : evalB;
+
+        cells.push({
+          h3Index: hex.h3Index,
+          scheduledMins: combineMaxMinutes(
+            evalA.scheduledMins,
+            evalB.scheduledMins,
+          ),
+          p50Mins: combineMaxMinutes(evalA.p50Mins, evalB.p50Mins),
+          p90Mins: combineMaxMinutes(evalA.p90Mins, evalB.p90Mins),
+          satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
+          medianRentGbp: hex.medianRentGbp,
+          medianPriceKGbp: hex.medianPriceKGbp,
+          bestStationId: primaryEval.bestStationId,
+          bestStationName: primaryEval.bestStationName,
+          walkMins: primaryEval.walkMins,
+          pinAMins,
+          pinBMins,
+          reliabilitySource: mergeReliabilitySources(
+            evalA.reliabilitySource,
+            evalB.reliabilitySource,
+          ),
+        });
+      }
+    }
+
+    const computeMs = Math.round((performance.now() - start) * 10) / 10;
+    return {
+      requestId: request.requestId,
+      mode: request.mode,
+      cells,
+      computeMs,
+      engineSource: "demo",
+      pinA: resolvedA,
+      pinB: resolvedB,
+    };
+  }
+
+  public explainHex(
+    h3Index: string,
+    mode: ReliabilityMode,
+    pinA: PinInput,
+    pinB: PinInput | null,
+  ): HexExplanation {
+    const hex = this.hexById.get(h3Index);
+    if (!hex) {
+      throw new Error(`Unknown H3 cell: ${h3Index}`);
+    }
+
+    const resolvedA = this.resolvePin(pinA);
+    const tablesA = this.getTablesForTarget(resolvedA.snappedStationId);
+    const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA);
+    const legsA = this.extractLegs(hex, resolvedA, tablesA, mode);
+
+    if (!pinB) {
+      const driver = this.buildDegradationDriver(
+        legsA.legs,
+        resolvedA.label,
+        evalA.scheduledMins,
+        evalA.p90Mins,
+        evalA.satLateMins,
+        mode,
+      );
+      return {
+        h3Index: hex.h3Index,
+        bestStationName: legsA.stationName,
+        walkMins: legsA.walkMins,
+        scheduledMins: evalA.scheduledMins,
+        p50Mins: evalA.p50Mins,
+        p90Mins: evalA.p90Mins,
+        satLateMins: evalA.satLateMins,
+        medianRentGbp: hex.medianRentGbp,
+        medianPriceKGbp: hex.medianPriceKGbp,
+        legs: legsA.legs,
+        degradationDriver: driver,
+        reliabilityNotice: this.buildReliabilityNotice(evalA.reliabilitySource),
+        reliabilitySource: evalA.reliabilitySource,
+      };
+    }
+
+    const resolvedB = this.resolvePin(pinB);
+    const tablesB = this.getTablesForTarget(resolvedB.snappedStationId);
+    const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB);
+    const legsB = this.extractLegs(hex, resolvedB, tablesB, mode);
+    const combinedSource = mergeReliabilitySources(
+      evalA.reliabilitySource,
+      evalB.reliabilitySource,
+    );
+
+    const aMode = this.pickMode(evalA, mode);
+    const bMode = this.pickMode(evalB, mode);
+    const bindingIsA = aMode !== null && (bMode === null || aMode >= bMode);
+    const bindingLegs = bindingIsA ? legsA.legs : legsB.legs;
+    const bindingTarget = bindingIsA ? resolvedA.label : resolvedB.label;
+    const bindingSched = bindingIsA ? evalA.scheduledMins : evalB.scheduledMins;
+    const bindingP90 = bindingIsA ? evalA.p90Mins : evalB.p90Mins;
+    const bindingSat = bindingIsA ? evalA.satLateMins : evalB.satLateMins;
+
+    const baseDriver = this.buildDegradationDriver(
+      bindingLegs,
+      bindingTarget,
+      bindingSched,
+      bindingP90,
+      bindingSat,
+      mode,
+    );
+
+    const coupleDriver = `Couple overlap is governed by ${bindingTarget}: ${baseDriver}`;
+
+    return {
+      h3Index: hex.h3Index,
+      bestStationName: legsA.stationName,
+      walkMins: legsA.walkMins,
+      scheduledMins: combineMaxMinutes(
+        evalA.scheduledMins,
+        evalB.scheduledMins,
+      ),
+      p50Mins: combineMaxMinutes(evalA.p50Mins, evalB.p50Mins),
+      p90Mins: combineMaxMinutes(evalA.p90Mins, evalB.p90Mins),
+      satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
+      medianRentGbp: hex.medianRentGbp,
+      medianPriceKGbp: hex.medianPriceKGbp,
+      legs: legsA.legs,
+      pinBStationName: legsB.stationName,
+      pinBWalkMins: legsB.walkMins,
+      pinBLegs: legsB.legs,
+      degradationDriver: coupleDriver,
+      reliabilityNotice: this.buildReliabilityNotice(combinedSource),
+      reliabilitySource: combinedSource,
+    };
+  }
+
+  private pickMode(
+    evaluated: {
+      scheduledMins: number | null;
+      p50Mins: number | null;
+      p90Mins: number | null;
+      satLateMins: number | null;
+    },
+    mode: ReliabilityMode,
+  ): number | null {
+    switch (mode) {
+      case "scheduled":
+        return evaluated.scheduledMins;
+      case "p50":
+        return evaluated.p50Mins;
+      case "p90":
+        return evaluated.p90Mins;
+      case "sat_late":
+        return evaluated.satLateMins;
+    }
+  }
+
+  private getTablesForTarget(
+    targetStationId: string,
+  ): Record<ReliabilityMode, ModeRouteTable> {
+    return {
+      scheduled: this.getModeTable(targetStationId, "scheduled"),
+      p50: this.getModeTable(targetStationId, "p50"),
+      p90: this.getModeTable(targetStationId, "p90"),
+      sat_late: this.getModeTable(targetStationId, "sat_late"),
+    };
+  }
+
+  private getModeTable(
+    targetStationId: string,
+    mode: ReliabilityMode,
+  ): ModeRouteTable {
+    const key = `${targetStationId}:${mode}`;
+    const cached = this.routeCache.get(key);
+    if (cached) {
+      return cached;
+    }
+    const computed = this.computeShortestPathsToTarget(targetStationId, mode);
+    this.routeCache.set(key, computed);
+    return computed;
+  }
+
+  private computeShortestPathsToTarget(
+    targetStationId: string,
+    mode: ReliabilityMode,
+  ): ModeRouteTable {
+    interface StateNode {
+      readonly stationId: string;
+      readonly lineId: string | null;
+      readonly cost: number;
+      readonly parentKey: string | null;
+      readonly edgeMins: number;
+    }
+
+    const startKey = `${targetStationId}::START`;
+    const bestCost = new Map<string, number>([[startKey, 0]]);
+    const nodes = new Map<string, StateNode>([
+      [
+        startKey,
+        {
+          stationId: targetStationId,
+          lineId: null,
+          cost: 0,
+          parentKey: null,
+          edgeMins: 0,
+        },
+      ],
+    ]);
+
+    const queue: { key: string; cost: number }[] = [{ key: startKey, cost: 0 }];
+
+    while (queue.length > 0) {
+      let minIdx = 0;
+      for (let i = 1; i < queue.length; i += 1) {
+        const current = queue[i];
+        const minItem = queue[minIdx];
+        if (current && minItem && current.cost < minItem.cost) {
+          minIdx = i;
+        }
+      }
+      const popped = queue.splice(minIdx, 1)[0];
+      if (!popped) {
+        break;
+      }
+
+      const known = bestCost.get(popped.key);
+      if (known === undefined || popped.cost > known) {
+        continue;
+      }
+
+      const state = nodes.get(popped.key);
+      if (!state) {
+        continue;
+      }
+
+      const neighbors = this.adjacency.get(state.stationId) ?? [];
+      for (const edge of neighbors) {
+        const line = LINES[edge.lineId];
+        if (!line) {
+          continue;
+        }
+
+        const isNewLine = state.lineId !== edge.lineId;
+        let stepCost = this.segmentCost(edge.scheduledMins, line, mode);
+        if (isNewLine) {
+          stepCost += this.boardingCost(line, mode);
+          if (state.lineId !== null) {
+            stepCost +=
+              mode === "sat_late"
+                ? SAT_LATE_TRANSFER_PENALTY_MINS
+                : TRANSFER_PENALTY_MINS;
+          }
+        }
+
+        const nextCost = popped.cost + stepCost;
+        if (nextCost > MAX_ROUTABLE_MINS) {
+          continue;
+        }
+
+        const nextKey = `${edge.neighborId}::${edge.lineId}`;
+        const prevBest = bestCost.get(nextKey);
+        if (prevBest === undefined || nextCost < prevBest) {
+          bestCost.set(nextKey, nextCost);
+          nodes.set(nextKey, {
+            stationId: edge.neighborId,
+            lineId: edge.lineId,
+            cost: nextCost,
+            parentKey: popped.key,
+            edgeMins: this.segmentCost(edge.scheduledMins, line, mode),
+          });
+          queue.push({ key: nextKey, cost: nextCost });
+        }
+      }
+    }
+
+    const bestStatePerStation = new Map<string, StateNode>();
+    for (const node of nodes.values()) {
+      const existing = bestStatePerStation.get(node.stationId);
+      if (!existing || node.cost < existing.cost) {
+        bestStatePerStation.set(node.stationId, node);
+      }
+    }
+
+    const distByStation = new Map<string, number>();
+    const pathByStation = new Map<string, TransitPathResult>();
+
+    for (const [stationId, endNode] of bestStatePerStation.entries()) {
+      const roundedTotal = Math.round(endNode.cost);
+      distByStation.set(stationId, roundedTotal);
+
+      // Reconstruct forward legs from origin station to target hub.
+      const segments: {
+        fromId: string;
+        toId: string;
+        lineId: string;
+        mins: number;
+      }[] = [];
+
+      let cursor: StateNode | undefined = endNode;
+      while (cursor && cursor.parentKey !== null) {
+        const parent = nodes.get(cursor.parentKey);
+        if (!parent || !cursor.lineId) {
+          break;
+        }
+        segments.push({
+          fromId: cursor.stationId,
+          toId: parent.stationId,
+          lineId: cursor.lineId,
+          mins: cursor.edgeMins,
+        });
+        cursor = parent;
+      }
+
+      const legs: RouteLeg[] = [];
+      let hasHsp = false;
+      let hasTfl = false;
+
+      for (const seg of segments) {
+        const line = LINES[seg.lineId];
+        const fromStation = this.stationMap.get(seg.fromId);
+        const toStation = this.stationMap.get(seg.toId);
+        if (!line || !fromStation || !toStation) {
+          continue;
+        }
+
+        if (line.reliabilitySource === "hsp") {
+          hasHsp = true;
+        } else {
+          hasTfl = true;
+        }
+
+        const prevLeg = legs[legs.length - 1];
+        if (prevLeg && prevLeg.routeName === line.name) {
+          legs[legs.length - 1] = {
+            ...prevLeg,
+            toStop: toStation.name,
+            durationMins: Math.round(prevLeg.durationMins + seg.mins),
+          };
+        } else {
+          const boarding = this.boardingCost(line, mode);
+          legs.push({
+            routeName: line.name,
+            operator: line.operator,
+            mode: line.mode,
+            fromStop: fromStation.name,
+            toStop: toStation.name,
+            durationMins: Math.round(seg.mins + boarding),
+            cancelRatePct: line.cancelRatePct,
+            p90DelayMins: line.p90DelayMins,
+            reliabilitySource: line.reliabilitySource,
+          });
+        }
+      }
+
+      const reliabilitySource: ReliabilitySource =
+        hasHsp && hasTfl ? "mixed" : hasHsp ? "hsp" : "tfl_ejt";
+
+      pathByStation.set(stationId, {
+        totalMins: roundedTotal,
+        legs,
+        reliabilitySource,
+      });
+    }
+
+    return { distByStation, pathByStation };
+  }
+
+  private segmentCost(
+    scheduledMins: number,
+    line: LineProfile,
+    mode: ReliabilityMode,
+  ): number {
+    switch (mode) {
+      case "scheduled":
+        return scheduledMins;
+      case "p50":
+        return scheduledMins * (1 + line.p50Stretch);
+      case "p90":
+        return scheduledMins * (1 + line.p90Stretch);
+      case "sat_late":
+        return scheduledMins * (1 + line.satLateStretch);
+    }
+  }
+
+  private boardingCost(line: LineProfile, mode: ReliabilityMode): number {
+    switch (mode) {
+      case "scheduled":
+        return line.scheduledWaitMins;
+      case "p50":
+        return line.scheduledWaitMins + line.p50DelayMins;
+      case "p90":
+        return line.scheduledWaitMins + line.p90DelayMins;
+      case "sat_late":
+        return line.satLateWaitMins + line.satLateExtraMins;
+    }
+  }
+
+  private evaluateHexForPin(
+    hex: HexGeometryMeta,
+    pin: ResolvedPin,
+    tables: Record<ReliabilityMode, ModeRouteTable>,
+  ): {
+    scheduledMins: number | null;
+    p50Mins: number | null;
+    p90Mins: number | null;
+    satLateMins: number | null;
+    bestStationId: string;
+    bestStationName: string;
+    walkMins: number;
+    reliabilitySource: ReliabilitySource;
+  } {
+    const computeForMode = (mode: ReliabilityMode) => {
+      const table = tables[mode];
+      let bestTotal = Number.POSITIVE_INFINITY;
+      let bestWalk = hex.walks[0];
+      let bestSource: ReliabilitySource = "tfl_ejt";
+
+      for (const walk of hex.walks) {
+        const transit = table.distByStation.get(walk.stationId);
+        if (transit === undefined) {
+          continue;
+        }
+        const total = walk.walkMins + transit + pin.snapWalkMins;
+        if (total < bestTotal) {
+          bestTotal = total;
+          bestWalk = walk;
+          bestSource =
+            table.pathByStation.get(walk.stationId)?.reliabilitySource ??
+            "tfl_ejt";
+        }
+      }
+
+      if (!Number.isFinite(bestTotal) || bestTotal > MAX_ROUTABLE_MINS) {
+        return {
+          total: null,
+          walk: bestWalk,
+          source: bestSource,
+        };
+      }
+      return {
+        total: Math.round(bestTotal),
+        walk: bestWalk,
+        source: bestSource,
+      };
+    };
+
+    const sched = computeForMode("scheduled");
+    const p50 = computeForMode("p50");
+    const p90 = computeForMode("p90");
+    const sat = computeForMode("sat_late");
+
+    // Preserve strict monotonicity across integer rounding boundaries.
+    const scheduledMins = sched.total;
+    const p50Mins =
+      p50.total === null
+        ? null
+        : scheduledMins === null
+          ? p50.total
+          : Math.max(scheduledMins, p50.total);
+    const p90Mins =
+      p90.total === null
+        ? null
+        : p50Mins === null
+          ? p90.total
+          : Math.max(p50Mins, p90.total);
+
+    const refWalk = p90.walk ?? sched.walk ?? hex.walks[0];
+    const stationId = refWalk?.stationId ?? "kings_cross";
+    const stationName =
+      this.stationMap.get(stationId)?.name ?? "Nearest Station";
+
+    return {
+      scheduledMins,
+      p50Mins,
+      p90Mins,
+      satLateMins: sat.total,
+      bestStationId: stationId,
+      bestStationName: stationName,
+      walkMins: refWalk?.walkMins ?? 5,
+      reliabilitySource: p90.source,
+    };
+  }
+
+  private extractLegs(
+    hex: HexGeometryMeta,
+    pin: ResolvedPin,
+    tables: Record<ReliabilityMode, ModeRouteTable>,
+    mode: ReliabilityMode,
+  ): {
+    stationName: string;
+    walkMins: number;
+    legs: readonly RouteLeg[];
+  } {
+    const table = tables[mode];
+    let bestTotal = Number.POSITIVE_INFINITY;
+    let bestWalk = hex.walks[0];
+    let bestPath: TransitPathResult | undefined;
+
+    for (const walk of hex.walks) {
+      const path = table.pathByStation.get(walk.stationId);
+      if (!path) {
+        continue;
+      }
+      const total = walk.walkMins + path.totalMins + pin.snapWalkMins;
+      if (total < bestTotal) {
+        bestTotal = total;
+        bestWalk = walk;
+        bestPath = path;
+      }
+    }
+
+    const stationId = bestWalk?.stationId ?? "kings_cross";
+    const stationName =
+      this.stationMap.get(stationId)?.name ?? "Nearest Station";
+
+    return {
+      stationName,
+      walkMins: bestWalk?.walkMins ?? 5,
+      legs: bestPath?.legs ?? [],
+    };
+  }
+
+  private buildDegradationDriver(
+    legs: readonly RouteLeg[],
+    targetName: string,
+    scheduledMins: number | null,
+    p90Mins: number | null,
+    satLateMins: number | null,
+    mode: ReliabilityMode,
+  ): string {
+    if (legs.length === 0) {
+      return `Walking distance directly to ${targetName}; no rail reliability penalty applies.`;
+    }
+
+    let worstLeg = legs[0];
+    for (const leg of legs) {
+      if (worstLeg && leg.p90DelayMins > worstLeg.p90DelayMins) {
+        worstLeg = leg;
+      }
+    }
+    if (!worstLeg) {
+      return `Direct corridor into ${targetName}.`;
+    }
+
+    const p90Delta =
+      scheduledMins !== null && p90Mins !== null ? p90Mins - scheduledMins : 0;
+    const satDelta =
+      scheduledMins !== null && satLateMins !== null
+        ? satLateMins - scheduledMins
+        : 0;
+
+    if (mode === "sat_late") {
+      const matchingLine = Object.values(LINES).find(
+        (line) => line.name === worstLeg.routeName,
+      );
+      if (matchingLine?.hasNightTube) {
+        return `Night Tube / Night Overground on the ${worstLeg.routeName} keeps Saturday 23:30 overhead modest (+${satDelta} min vs Scheduled).`;
+      }
+      return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday 23:30 departures into ${targetName}.`;
+    }
+
+    if (worstLeg.reliabilitySource === "hsp") {
+      return `${worstLeg.routeName} historical cancellation rate (${worstLeg.cancelRatePct.toFixed(1)}%) drives +${worstLeg.p90DelayMins} min P90 tail (+${p90Delta} min door-to-door into ${targetName}).`;
+    }
+
+    return `${worstLeg.routeName} line-level TfL Excess Journey Time adds +${p90Delta} min at P90 into ${targetName} (${worstLeg.cancelRatePct.toFixed(1)}% disruption rate).`;
+  }
+
+  private buildReliabilityNotice(source: ReliabilitySource): string {
+    switch (source) {
+      case "hsp":
+        return "National Rail reliability uses empirical HSP delay and cancellation percentiles.";
+      case "tfl_ejt":
+        return "TfL Underground, Elizabeth line, Overground, and DLR legs use line-level Excess Journey Time (EJT) modelling.";
+      case "mixed":
+        return "Mixed journey: National Rail legs use empirical HSP percentiles while TfL legs use line-level Excess Journey Time (EJT).";
+    }
+  }
+}

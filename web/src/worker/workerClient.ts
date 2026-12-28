@@ -1,0 +1,233 @@
+import type {
+  EngineSource,
+  HexExplanation,
+  IsochroneRequest,
+  IsochroneResponse,
+  PinInput,
+  ReliabilityMode,
+  WorkerInitConfig,
+  WorkerRequest,
+  WorkerResponse,
+} from "./types";
+
+export class SupersededRequestError extends Error {
+  public readonly requestId: number;
+
+  constructor(requestId: number) {
+    super(`Request ${requestId} was superseded by a newer request.`);
+    this.name = "SupersededRequestError";
+    this.requestId = requestId;
+  }
+}
+
+interface PendingEntry<T> {
+  readonly requestId: number;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+/**
+ * Latest-wins request sequencer for interactive slider and pin queries.
+ * Issuing a newer request supersedes older in-flight requests in the same channel.
+ */
+export class LatestWinsSequencer<T> {
+  private latestId = 0;
+  private pending = new Map<number, PendingEntry<T>>();
+
+  public enqueue(requestId: number): Promise<T> {
+    for (const [id, entry] of this.pending.entries()) {
+      if (id < requestId) {
+        this.pending.delete(id);
+        entry.reject(new SupersededRequestError(id));
+      }
+    }
+
+    if (requestId > this.latestId) {
+      this.latestId = requestId;
+    }
+
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(requestId, { requestId, resolve, reject });
+    });
+  }
+
+  public resolve(requestId: number, value: T): boolean {
+    const entry = this.pending.get(requestId);
+    if (!entry) {
+      return false;
+    }
+    this.pending.delete(requestId);
+    if (requestId < this.latestId) {
+      entry.reject(new SupersededRequestError(requestId));
+      return false;
+    }
+    entry.resolve(value);
+    return true;
+  }
+
+  public reject(requestId: number, error: Error): boolean {
+    const entry = this.pending.get(requestId);
+    if (!entry) {
+      return false;
+    }
+    this.pending.delete(requestId);
+    entry.reject(error);
+    return true;
+  }
+
+  public getLatestId(): number {
+    return this.latestId;
+  }
+
+  public pendingCount(): number {
+    return this.pending.size;
+  }
+
+  public clear(reason: Error): void {
+    for (const entry of this.pending.values()) {
+      entry.reject(reason);
+    }
+    this.pending.clear();
+  }
+}
+
+export interface WorkerPortLike {
+  postMessage(message: WorkerRequest): void;
+  addEventListener(
+    type: "message",
+    listener: (event: MessageEvent<WorkerResponse>) => void,
+  ): void;
+  terminate(): void;
+}
+
+export interface InitAck {
+  readonly engineSource: EngineSource;
+  readonly notice?: string;
+}
+
+/**
+ * Typed Promise wrapper around the routing Web Worker with latest-wins
+ * sequencing for isochrone and hex explanation requests.
+ */
+export class RouterWorkerClient {
+  private readonly worker: WorkerPortLike;
+  private nextRequestId = 1;
+  private readonly initPending = new Map<
+    number,
+    { resolve: (ack: InitAck) => void; reject: (err: Error) => void }
+  >();
+  private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
+  private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
+
+  constructor(worker?: WorkerPortLike) {
+    this.worker =
+      worker ??
+      new Worker(new URL("./routerWorker.ts", import.meta.url), {
+        type: "module",
+      });
+
+    this.worker.addEventListener("message", (event) => {
+      this.handleMessage(event.data);
+    });
+  }
+
+  public init(config: WorkerInitConfig = {}): Promise<InitAck> {
+    const requestId = this.allocateId();
+    return new Promise<InitAck>((resolve, reject) => {
+      this.initPending.set(requestId, { resolve, reject });
+      this.worker.postMessage({
+        type: "INIT",
+        requestId,
+        config,
+      });
+    });
+  }
+
+  public computeIsochrone(
+    params: Omit<IsochroneRequest, "requestId">,
+  ): Promise<IsochroneResponse> {
+    const requestId = this.allocateId();
+    const promise = this.isochroneSeq.enqueue(requestId);
+    this.worker.postMessage({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...params,
+        requestId,
+      },
+    });
+    return promise;
+  }
+
+  public explainHex(params: {
+    readonly h3Index: string;
+    readonly mode: ReliabilityMode;
+    readonly pinA: PinInput;
+    readonly pinB: PinInput | null;
+  }): Promise<HexExplanation> {
+    const requestId = this.allocateId();
+    const promise = this.explainSeq.enqueue(requestId);
+    this.worker.postMessage({
+      type: "EXPLAIN_HEX",
+      requestId,
+      ...params,
+    });
+    return promise;
+  }
+
+  public dispose(): void {
+    const err = new Error("Router worker disposed.");
+    for (const pending of this.initPending.values()) {
+      pending.reject(err);
+    }
+    this.initPending.clear();
+    this.isochroneSeq.clear(err);
+    this.explainSeq.clear(err);
+    this.worker.terminate();
+  }
+
+  private allocateId(): number {
+    const id = this.nextRequestId;
+    this.nextRequestId += 1;
+    return id;
+  }
+
+  private handleMessage(message: WorkerResponse): void {
+    switch (message.type) {
+      case "INIT_READY": {
+        const pending = this.initPending.get(message.requestId);
+        if (pending) {
+          this.initPending.delete(message.requestId);
+          pending.resolve({
+            engineSource: message.engineSource,
+            notice: message.notice,
+          });
+        }
+        return;
+      }
+
+      case "ISOCHRONE_RESULT": {
+        this.isochroneSeq.resolve(message.payload.requestId, message.payload);
+        return;
+      }
+
+      case "EXPLAIN_RESULT": {
+        this.explainSeq.resolve(message.requestId, message.explanation);
+        return;
+      }
+
+      case "ERROR": {
+        const err = new Error(message.message);
+        const initEntry = this.initPending.get(message.requestId);
+        if (initEntry) {
+          this.initPending.delete(message.requestId);
+          initEntry.reject(err);
+          return;
+        }
+        if (this.isochroneSeq.reject(message.requestId, err)) {
+          return;
+        }
+        this.explainSeq.reject(message.requestId, err);
+      }
+    }
+  }
+}
