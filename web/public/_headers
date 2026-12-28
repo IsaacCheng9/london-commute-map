@@ -1,0 +1,20 @@
+# Security headers for all routes.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), microphone=(), camera=()
+
+# Short cache for the HTML entry point so deploys propagate quickly.
+/
+  Cache-Control: public, max-age=300
+
+/index.html
+  Cache-Control: public, max-age=300
+
+# Content-hashed Vite bundles are immutable.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Explicit MIME type if WebAssembly binaries are ever colocated on Pages.
+/*.wasm
+  Content-Type: application/wasm

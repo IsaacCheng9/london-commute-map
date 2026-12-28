@@ -1,0 +1,143 @@
+# Hosting Guide (Cloudflare Pages + R2 + PMTiles)
+
+This repository runs at £0/month on Cloudflare's free tiers:
+
+- **Cloudflare Pages** serves the static Vite bundle from `web/dist` alongside the caching and security rules in [web/public/_headers](../web/public/_headers).
+- **Cloudflare R2** hosts the precomputed binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`), the compiled `router-wasm` assets (`router_wasm.js`, `router_wasm_bg.wasm`), and the Greater London Protomaps `.pmtiles` basemap.
+
+Everything below assumes you already have a Cloudflare account and an R2 bucket (the same bucket used by `etl/` works, or you can use a dedicated public assets bucket).
+
+## 1. Enable public access and CORS on R2
+
+1. In the Cloudflare dashboard, open **R2 Object Storage**, select your bucket, and open **Settings**.
+2. Under **Public Access**, connect a **Custom Domain** (for example `assets.example.com`) rather than relying on the `r2.dev` development URL. Custom domains enable Cloudflare edge caching and avoid `r2.dev` rate limits.
+3. Apply [infra/r2-cors.json](../infra/r2-cors.json) with Wrangler so browsers can issue cross-origin `Range` requests for PMTiles and fetch binary snapshots and WASM modules:
+
+```bash
+npx wrangler r2 bucket cors set <BUCKET_NAME> --file infra/r2-cors.json
+npx wrangler r2 bucket cors list <BUCKET_NAME>
+```
+
+Notes on CORS rules:
+
+- **Custom Pages domain:** Add your custom site origin (for example `https://commute.example.com`) to `rules[0].allowed.origins` in [infra/r2-cors.json](../infra/r2-cors.json) and re-run the command above.
+- **Localhost ports:** Cloudflare R2 rejects port wildcards such as `http://localhost:*`. The policy lists Vite's default dev (`5173`) and preview (`4173`) ports on `localhost` and `127.0.0.1`; add extra ports individually if needed.
+- **Dashboard JSON format:** If you paste CORS rules into the Cloudflare dashboard JSON editor instead of using Wrangler, the dashboard expects a flat array with PascalCase keys (`AllowedOrigins`, `AllowedMethods`, `AllowedHeaders`, `ExposeHeaders`, `MaxAgeSeconds`) rather than Wrangler's `{ "rules": [...] }` schema.
+- **Cache purge:** If your custom R2 domain has already served objects before CORS was configured, purge the cache for that hostname so cached responses pick up the `Access-Control-*` headers.
+
+## 2. Build and upload the Greater London `.pmtiles` basemap
+
+Install the `pmtiles` CLI from [protomaps/go-pmtiles releases](https://github.com/protomaps/go-pmtiles/releases) (on macOS: `brew install pmtiles`).
+
+Extract the Greater London and commuter-belt bounding box (`-0.75,51.10,0.50,51.90`) from the latest Protomaps v4 daily planet build and write `data/basemap/london.pmtiles`:
+
+```bash
+./scripts/build-pmtiles.sh
+```
+
+To extract and upload directly to R2 with `Content-Type: application/vnd.pmtiles` and `Cache-Control: public, max-age=604800, stale-while-revalidate=86400`:
+
+```bash
+export R2_ENDPOINT="https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+export R2_BUCKET="<BUCKET_NAME>"
+export R2_ACCESS_KEY_ID="<ACCESS_KEY_ID>"
+export R2_SECRET_ACCESS_KEY="<SECRET_ACCESS_KEY>"
+
+./scripts/build-pmtiles.sh --upload-r2
+```
+
+Useful overrides:
+
+- Pin a specific daily build or local planet file with `--source https://build.protomaps.com/YYYYMMDD.pmtiles` (or a local path).
+- Version the object key for immutable long-term caching:
+
+```bash
+./scripts/build-pmtiles.sh \
+  --upload-r2 \
+  --r2-key basemap/london-20261228.pmtiles \
+  --cache-control "public, max-age=31536000, immutable"
+```
+
+- Switch upload backend with `--uploader etl|aws|wrangler` (defaults to `auto`, which reuses `etl/`'s `uv` + `boto3` environment before falling back to `aws` or `wrangler`). Note that `--uploader wrangler` uses single-request REST uploads capped at 300 MB per object; use `etl` or `aws` for larger extracts.
+
+## 3. Create the Cloudflare Pages project and GitHub Actions config
+
+1. Create the Pages project once (or in the Cloudflare dashboard under **Workers & Pages**):
+
+```bash
+npx wrangler pages project create london-commute-map --production-branch=main
+```
+
+2. Create a Cloudflare API token (**My Profile -> API Tokens -> Create Token**) with **Account -> Cloudflare Pages -> Edit** permission.
+3. In your GitHub repository (**Settings -> Secrets and variables -> Actions**), add:
+
+**Secrets**
+
+| Name | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with `Cloudflare Pages: Edit` |
+| `CLOUDFLARE_ACCOUNT_ID` | 32-character Cloudflare account ID |
+
+**Variables**
+
+| Name | Required | Example |
+| --- | --- | --- |
+| `CLOUDFLARE_PAGES_PROJECT` | Yes | `london-commute-map` |
+| `VITE_PMTILES_URL` | Optional | `https://assets.example.com/basemap/london.pmtiles` |
+| `VITE_SNAPSHOT_BASE_URL` | Optional | `https://assets.example.com/v1/latest` |
+| `VITE_WASM_URL` | Optional | Defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
+
+See [web/.env.example](../web/.env.example) for local development equivalents.
+
+Pushes to `main` touching `web/**` stay skipped in [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml) until `CLOUDFLARE_PAGES_PROJECT` is set, so CI stays green before hosting is activated. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/`.
+
+## 4. Verify Range requests, CORS, and WASM loading
+
+Replace `<ORIGIN>`, `<PMTILES_URL>`, `<SNAPSHOT_BASE_URL>`, and `<PAGES_URL>` with your deployed URLs.
+
+### Check PMTiles headers and HTTP Range support
+
+```bash
+curl -sS -I \
+  -H "Origin: <ORIGIN>" \
+  "<PMTILES_URL>"
+
+curl -sS -D - -o /dev/null \
+  -H "Origin: <ORIGIN>" \
+  -H "Range: bytes=0-511" \
+  "<PMTILES_URL>"
+```
+
+Confirm the second response returns:
+
+- `HTTP/2 206` (Partial Content)
+- `accept-ranges: bytes` and `content-range: bytes 0-511/...`
+- `access-control-allow-origin: <ORIGIN>`
+- `access-control-expose-headers` including `Accept-Ranges`, `Content-Length`, `Content-Range`, `ETag`
+- `etag` and `cache-control`
+
+### Check CORS preflight for `Range`
+
+```bash
+curl -sS -I -X OPTIONS \
+  -H "Origin: <ORIGIN>" \
+  -H "Access-Control-Request-Method: GET" \
+  -H "Access-Control-Request-Headers: Range" \
+  "<PMTILES_URL>"
+```
+
+Confirm `access-control-allow-methods` includes `GET` and `access-control-allow-headers` includes `Range`.
+
+### Check WASM MIME type, snapshots, and Pages headers
+
+```bash
+curl -sS -I -H "Origin: <ORIGIN>" "<SNAPSHOT_BASE_URL>/router_wasm_bg.wasm"
+curl -sS -I -H "Origin: <ORIGIN>" "<SNAPSHOT_BASE_URL>/timetable.bin"
+curl -sS -I "<PAGES_URL>/"
+```
+
+Confirm:
+
+- `router_wasm_bg.wasm` returns `content-type: application/wasm` and `access-control-allow-origin: <ORIGIN>` so `WebAssembly.instantiateStreaming` succeeds in the worker.
+- `timetable.bin` returns `200 OK` with `access-control-allow-origin: <ORIGIN>`.
+- `<PAGES_URL>/` returns `cache-control: public, max-age=300` alongside `x-content-type-options: nosniff`, `referrer-policy: strict-origin-when-cross-origin`, and `permissions-policy: geolocation=(), microphone=(), camera=()`.

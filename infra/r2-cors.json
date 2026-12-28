@@ -1,0 +1,32 @@
+{
+  "rules": [
+    {
+      "id": "london-commute-map-public-read",
+      "allowed": {
+        "origins": [
+          "https://*.pages.dev",
+          "http://localhost:5173",
+          "http://localhost:4173",
+          "http://127.0.0.1:5173",
+          "http://127.0.0.1:4173"
+        ],
+        "methods": [
+          "GET",
+          "HEAD"
+        ],
+        "headers": [
+          "Range",
+          "If-None-Match"
+        ]
+      },
+      "exposeHeaders": [
+        "Accept-Ranges",
+        "Content-Encoding",
+        "Content-Length",
+        "Content-Range",
+        "ETag"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ]
+}
