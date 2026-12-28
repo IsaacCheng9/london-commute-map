@@ -22,6 +22,7 @@ from commute_etl.tfl import (
     compact_day,
     poll_tfl,
 )
+from commute_etl.timetable import register_timetable_commands
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import register_walks_commands
 
@@ -266,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_hsp_commands(subparsers)
     register_rents_commands(subparsers)
     _register_tfl_commands(subparsers)
+    register_timetable_commands(subparsers)
     register_walks_commands(subparsers)
     return parser
 

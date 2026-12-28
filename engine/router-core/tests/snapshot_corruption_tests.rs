@@ -169,6 +169,14 @@ fn small_timetable() -> Timetable {
     b.build().unwrap()
 }
 
+/// The Python writer in `etl/` is tested against the same file, so this keeps
+/// both sides on one byte layout.
+#[test]
+fn timetable_bytes_match_shared_golden_file() {
+    let golden = include_bytes!("golden/small_timetable.bin");
+    assert_eq!(small_timetable().to_bytes().unwrap(), golden);
+}
+
 #[test]
 fn walk_bytes_report_exact_corruption() {
     let valid = small_walks().to_bytes().unwrap();

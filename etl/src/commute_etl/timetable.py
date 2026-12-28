@@ -1,0 +1,365 @@
+"""Build the `timetable.bin` routing snapshot from TfL stop times."""
+
+import argparse
+import math
+import struct
+import sys
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from itertools import accumulate
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from commute_etl.rents import _staged_output
+from commute_etl.walks import haversine_m
+
+MODES = {"tube": 0, "dlr": 3}
+NO_DELAY_PROFILE = 0xFFFF
+NOT_SERVED = 0xFFFF
+MAX_STOP_TIME_MINS = 28 * 60
+
+# Time windows, matching the WINDOW_* constants in engine/router-core. A trip
+# belongs to a window if any of it runs between the two times. The evening
+# runs late so that journeys starting at 19:00 can finish.
+_WINDOWS = (
+    # (mask, service day, start, end)
+    (1 << 0, "weekday", 6 * 60, 10 * 60),
+    (1 << 1, "saturday", 22 * 60 + 30, 27 * 60),
+    (1 << 2, "weekday", 16 * 60, 21 * 60),
+)
+
+# These lines share platforms, so changing between them needs no walk.
+_SHARED_PLATFORM_LINES = frozenset(
+    {"Circle", "District", "Hammersmith & City", "Metropolitan"}
+)
+
+CHANGE_MINS = 4
+_MAX_WALK_M = 500.0
+_WALK_M_PER_MIN = 80.0
+# Streets and passages are longer than the straight line between stations.
+_WALK_DETOUR = 1.3
+
+
+@dataclass(frozen=True, slots=True)
+class Trip:
+    """One train, with a time for each stop on its route."""
+
+    window_mask: int
+    arrivals: Sequence[int]
+    departures: Sequence[int]
+
+
+@dataclass(frozen=True, slots=True)
+class Route:
+    """Trips on one line that call at the same stops in the same order."""
+
+    name: str
+    mode: int
+    line_id: int
+    stops: Sequence[int]
+    trips: list[Trip] = field(default_factory=list)
+
+
+def _offsets(lengths: Iterable[int]) -> list[int]:
+    """Turn list lengths into start offsets, ending with the total.
+
+    Args:
+        lengths: Length of each list.
+
+    Returns:
+        Offsets, one longer than lengths.
+    """
+    return list(accumulate(lengths, initial=0))
+
+
+def serialize_timetable(
+    stop_names: Sequence[str],
+    routes: Sequence[Route],
+    transfers: Iterable[tuple[int, int, int]],
+) -> bytes:
+    """Serialise a network to the LCMT v1 binary format.
+
+    Args:
+        stop_names: Name of each stop, indexed by stop ID.
+        routes: Routes, indexed by route ID.
+        transfers: Directed (from stop, to stop, walk minutes) edges.
+
+    Returns:
+        Little-endian bytes that router-core can decode.
+    """
+    routes_at_stop: list[list[int]] = [[] for _ in stop_names]
+    for route_id, route in enumerate(routes):
+        # Circle line trips call at Edgware Road twice but list it once.
+        for stop in set(route.stops):
+            routes_at_stop[stop].append(route_id)
+    edges = sorted(transfers)
+    edges_from_stop = [0] * len(stop_names)
+    for from_stop, _, _ in edges:
+        edges_from_stop[from_stop] += 1
+
+    trips = [trip for route in routes for trip in route.trips]
+    route_stops = [stop for route in routes for stop in route.stops]
+    arrivals = [value for trip in trips for value in trip.arrivals]
+    departures = [value for trip in trips for value in trip.departures]
+    stop_routes = [route for listed in routes_at_stop for route in listed]
+    stop_name_bytes = [name.encode() for name in stop_names]
+    route_name_bytes = [route.name.encode() for route in routes]
+
+    columns: list[tuple[str, Sequence[int]]] = [
+        ("I", _offsets(map(len, routes_at_stop))),
+        ("H", stop_routes),
+        ("I", _offsets(len(route.stops) for route in routes)),
+        ("I", _offsets(len(route.trips) for route in routes)),
+        ("B", [route.mode for route in routes]),
+        ("H", [route.line_id for route in routes]),
+        ("H", route_stops),
+        ("I", _offsets(len(trip.arrivals) for trip in trips)),
+        ("B", [trip.window_mask for trip in trips]),
+        ("H", [NO_DELAY_PROFILE] * len(trips)),
+        ("H", arrivals),
+        ("H", departures),
+        ("I", _offsets(edges_from_stop)),
+        ("H", [to_stop for _, to_stop, _ in edges]),
+        ("B", [mins for _, _, mins in edges]),
+        ("I", _offsets(map(len, stop_name_bytes))),
+        ("B", b"".join(stop_name_bytes)),
+        ("I", _offsets(map(len, route_name_bytes))),
+        ("B", b"".join(route_name_bytes)),
+    ]
+    header = struct.pack(
+        "<4s2H7I",
+        b"LCMT",
+        1,
+        0,
+        len(stop_names),
+        len(routes),
+        len(trips),
+        len(route_stops),
+        len(arrivals),
+        len(edges),
+        len(stop_routes),
+    )
+    return header + b"".join(
+        struct.pack(f"<{len(values)}{code}", *values) for code, values in columns
+    )
+
+
+def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
+    """Keep trips that run in a time window, adding their window mask.
+
+    Args:
+        stop_times: Stop times from `commute-etl tfl timetable`.
+
+    Returns:
+        Stop times with a window_mask column.
+    """
+    trip = ["service_day", "trip_id"]
+    first = pl.col("departure_mins").min().over(trip)
+    last = pl.col("arrival_mins").max().over(trip)
+    mask = pl.sum_horizontal(
+        pl.when(pl.col("service_day") == day, first <= end, last >= start)
+        .then(window)
+        .otherwise(0)
+        for window, day, start, end in _WINDOWS
+    )
+    return stop_times.with_columns(window_mask=mask).filter(pl.col("window_mask") > 0)
+
+
+def _build_transfers(
+    stations: pl.DataFrame, platforms: Sequence[Sequence[int]]
+) -> list[tuple[int, int, int]]:
+    """Link entrances and platforms within and between nearby stations.
+
+    The engine never chains two walks, so each walk is a single edge. Changing
+    trains adds CHANGE_MINS to any walk. Entering or leaving does not, because
+    the walking sheds already measure to the station.
+
+    Args:
+        stations: Stations with lat and lon, indexed by entrance stop ID.
+        platforms: Platform stop IDs of each station.
+
+    Returns:
+        Directed (from stop, to stop, walk minutes) edges.
+    """
+    positions = stations.select("lat", "lon").rows()
+    edges = []
+    for a, (lat_a, lon_a) in enumerate(positions):
+        for b, (lat_b, lon_b) in enumerate(positions):
+            metres = haversine_m(lat_a, lon_a, lat_b, lon_b)
+            if metres > _MAX_WALK_M:
+                continue
+            walk = math.ceil(metres * _WALK_DETOUR / _WALK_M_PER_MIN)
+            edges.extend((a, platform, walk) for platform in platforms[b])
+            edges.extend((platform, b, walk) for platform in platforms[a])
+            edges.extend(
+                (from_stop, to_stop, walk + CHANGE_MINS)
+                for from_stop in platforms[a]
+                for to_stop in platforms[b]
+                if from_stop != to_stop
+            )
+    return edges
+
+
+def build_timetable(stop_times: pl.DataFrame) -> tuple[bytes, pl.DataFrame]:
+    """Group stop times into routes and add walking changes.
+
+    Each station gets an entrance stop, where walks from home or the office
+    start and end, and a platform stop for each group of lines that share
+    platforms. Entrances come first, so their stop IDs match the station IDs
+    used by `commute-etl walks build`.
+
+    Args:
+        stop_times: Stop times from `commute-etl tfl timetable`.
+
+    Returns:
+        Tuple of LCMT v1 bytes and a stations table with station_id, name, lat,
+        and lon.
+
+    Raises:
+        ValueError: If no trip runs in any time window.
+    """
+    selected = _select_trips(stop_times)
+    if selected.is_empty():
+        raise ValueError("No trips run in the morning, evening or late-night windows")
+
+    stations = (
+        selected.select("station_id", "station_name", "lat", "lon")
+        .unique()
+        .sort("station_id")
+        .with_row_index("stop_id")
+    )
+    entrances = dict(stations.select("station_id", "stop_id").rows())
+    stop_names = stations["station_name"].to_list()
+    line_ids = {line: i for i, line in enumerate(selected["line"].unique().sort())}
+
+    lines_by_platform: defaultdict[tuple[int, str], list[str]] = defaultdict(list)
+    for station, line in (
+        selected.select("station_id", "line").unique().sort("station_id", "line").rows()
+    ):
+        group = "shared" if line in _SHARED_PLATFORM_LINES else line
+        lines_by_platform[entrances[station], group].append(line)
+
+    platforms: list[list[int]] = [[] for _ in stop_names]
+    platform_ids: dict[tuple[str, str], int] = {}
+    station_codes = stations["station_id"].to_list()
+    for (entrance, _), lines in lines_by_platform.items():
+        stop = len(stop_names)
+        platforms[entrance].append(stop)
+        platform_ids.update(((station_codes[entrance], line), stop) for line in lines)
+        stop_names.append(f"{stop_names[entrance]} ({', '.join(lines)})")
+
+    routes: dict[tuple[str, tuple[int, ...]], Route] = {}
+    trips = selected.sort("line", "service_day", "trip_id", "stop_sequence").group_by(
+        "line", "service_day", "trip_id", maintain_order=True
+    )
+    for (line, _, _), trip in trips:
+        line = str(line)
+        stops = tuple(platform_ids[code, line] for code in trip["station_id"])
+        route = routes.get((line, stops))
+        if route is None:
+            name = "DLR" if line == "DLR" else f"{line} line"
+            route = routes[line, stops] = Route(
+                name=f"{name} to {trip['station_name'][-1]}",
+                mode=MODES[trip["mode"][0]],
+                line_id=line_ids[line],
+                stops=stops,
+            )
+        route.trips.append(
+            Trip(
+                window_mask=trip["window_mask"][0],
+                arrivals=_clamp_times(trip["arrival_mins"]),
+                departures=_clamp_times(trip["departure_mins"]),
+            )
+        )
+
+    payload = serialize_timetable(
+        stop_names, list(routes.values()), _build_transfers(stations, platforms)
+    )
+    return payload, stations.select(
+        station_id="stop_id", name="station_name", lat="lat", lon="lon"
+    )
+
+
+def _clamp_times(times: pl.Series) -> list[int]:
+    """Mark times after the engine's 04:00 limit as not served.
+
+    Args:
+        times: Minutes from midnight at the start of the service day.
+
+    Returns:
+        Times the engine accepts.
+    """
+    return [t if t <= MAX_STOP_TIME_MINS else NOT_SERVED for t in times]
+
+
+def _run_timetable_build_command(args: argparse.Namespace) -> int:
+    """Execute the `timetable build` CLI subcommand.
+
+    Args:
+        args: Parsed argparse namespace for `timetable build`.
+
+    Returns:
+        Exit status code (0 on success, 2 on invalid inputs).
+    """
+    try:
+        payload, stations = build_timetable(pl.read_parquet(args.stop_times))
+        # Stage both files so that a failure leaves the old pair in place.
+        with (
+            _staged_output(args.out) as staged_bin,
+            _staged_output(args.stations_out) as staged_stations,
+        ):
+            staged_bin.write_bytes(payload)
+            stations.write_parquet(staged_stations)
+    except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    stops, routes, trips = struct.unpack_from("<3I", payload, 8)
+    print(
+        f"Built timetable: {stations.height} stations, {stops} stops, "
+        f"{routes} routes, {trips} trips -> {args.out} ({len(payload)} bytes), "
+        f"stations -> {args.stations_out}"
+    )
+    return 0
+
+
+def register_timetable_commands(subparsers: Any) -> None:
+    """Register the `timetable` subcommand group on the top-level CLI parser.
+
+    Args:
+        subparsers: Subparsers action from ArgumentParser.add_subparsers.
+    """
+    timetable_parser = subparsers.add_parser(
+        "timetable",
+        help="Build the timetable.bin routing snapshot.",
+        description="Build the LCMT v1 timetable snapshot for the routing engine.",
+    )
+    timetable_subparsers = timetable_parser.add_subparsers(
+        dest="timetable_command", required=True
+    )
+    build_parser = timetable_subparsers.add_parser(
+        "build",
+        help="Build timetable.bin and its stations table from TfL stop times.",
+    )
+    build_parser.add_argument(
+        "--stop-times",
+        type=Path,
+        required=True,
+        help="Parquet file written by `commute-etl tfl timetable`.",
+    )
+    build_parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output path for the LCMT v1 timetable.bin snapshot.",
+    )
+    build_parser.add_argument(
+        "--stations-out",
+        type=Path,
+        required=True,
+        help="Output Parquet stations table for `commute-etl walks build`.",
+    )
+    build_parser.set_defaults(handler=_run_timetable_build_command)
