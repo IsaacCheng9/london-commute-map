@@ -2026,3 +2026,87 @@ def test_prepare_ons_rents_explicit_rent_column_on_long_format_categories(
         {"area_code": "E09000007", "median_rent_gbp": 2900.0},
         {"area_code": "E09000033", "median_rent_gbp": 3400.0},
     ]
+
+
+def test_prepare_ons_rents_wide_table_with_hyphenated_category_column(
+    tmp_path: Path,
+) -> None:
+    """Filter hybrid wide+category tables consistently with hyphen/underscore."""
+    csv_path = tmp_path / "ons_wide_with_category.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Area code,Property type,Rental price,Rental price one bed,"
+                "Rental price two bed",
+                "E09000033,all-categories,3100,2400,3200",
+                "E09000033,Detached,5500,4000,5200",
+                "E09000007,all_property_types,2500,1950,2600",
+                "E09000007,Flat,2200,1700,2300",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ons_wide_cat.parquet"
+    result = housing_prep.prepare_ons_rents(csv_path, out_pq)
+    assert result.bedroom_columns == (
+        "median_rent_1bed_gbp",
+        "median_rent_2bed_gbp",
+    )
+    assert pl.read_parquet(out_pq).to_dicts() == [
+        {
+            "area_code": "E09000007",
+            "median_rent_gbp": 2500.0,
+            "median_rent_1bed_gbp": 1950.0,
+            "median_rent_2bed_gbp": 2600.0,
+        },
+        {
+            "area_code": "E09000033",
+            "median_rent_gbp": 3100.0,
+            "median_rent_1bed_gbp": 2400.0,
+            "median_rent_2bed_gbp": 3200.0,
+        },
+    ]
+
+    # Explicit --rent-column uses the same category normalisation.
+    override_pq = tmp_path / "ons_wide_cat_override.parquet"
+    res_override = housing_prep.prepare_ons_rents(
+        csv_path,
+        override_pq,
+        rent_column="Rental price",
+    )
+    assert res_override.bedroom_columns == ()
+    assert pl.read_parquet(override_pq).to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2500.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3100.0},
+    ]
+
+
+def test_prepare_ons_rents_long_format_unrecognised_categories_fallback(
+    tmp_path: Path,
+) -> None:
+    """Fall back to overall median when long-format categories match no band."""
+    csv_path = tmp_path / "ons_unrecognised_cats.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Area code,Property type,Median",
+                "E09000033,Detached,4000",
+                "E09000033,Terraced,3000",
+                "E09000007,Flat,2200",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ons_unrecognised.parquet"
+    result = housing_prep.prepare_ons_rents(csv_path, out_pq)
+    assert result.bedroom_columns == ()
+    df = pl.read_parquet(out_pq)
+    assert df.columns == ["area_code", "median_rent_gbp"]
+    assert df.to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2200.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3500.0},
+    ]

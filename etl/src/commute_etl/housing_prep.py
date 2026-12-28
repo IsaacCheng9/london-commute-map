@@ -55,21 +55,12 @@ DEFAULT_DOWNLOAD_TIMEOUT_S = 120.0
 DEFAULT_DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 DEFAULT_MAX_HEADER_SCAN_ROWS = 60
 
-ONS_EXTRA_SUPPRESSED_MARKERS: frozenset[str] = ONS_SUPPRESSED_MARKERS | frozenset(
-    {"[U]", "[LOW]", "SUPPRESSED"}
-)
-
 PPD_OUTPUT_SCHEMA: dict[str, pl.DataType] = {
     "Price": pl.Int64(),
     "Postcode": pl.Utf8(),
     "Date of Transfer": pl.Date(),
     "PPD Category Type": pl.Utf8(),
     "Record Status": pl.Utf8(),
-}
-
-ONS_OUTPUT_SCHEMA: dict[str, pl.DataType] = {
-    "area_code": pl.Utf8(),
-    "median_rent_gbp": pl.Float64(),
 }
 
 _FOOTNOTE_RE = re.compile(r"\[[^\]]*\]")
@@ -1244,7 +1235,7 @@ def _parse_ons_rent_value(raw: str) -> float | None:
         return None
     cleaned = cleaned.replace("\u00a3", "").replace(",", "").strip()
     upper = cleaned.upper()
-    if upper in ONS_EXTRA_SUPPRESSED_MARKERS:
+    if upper in ONS_SUPPRESSED_MARKERS:
         return None
     try:
         value = float(cleaned)
@@ -1426,7 +1417,10 @@ def _tidy_ons_rows(
 
         if header.category_idx is not None:
             all_cat_wide = [
-                rec for rec in raw_wide if rec[4] in _ONS_ALL_CATEGORY_VALUES
+                rec
+                for rec in raw_wide
+                if rec[4] is not None
+                and _match_ons_category_band(rec[4]) == "median_rent_gbp"
             ]
             if all_cat_wide:
                 raw_wide = all_cat_wide
@@ -1481,7 +1475,10 @@ def _tidy_ons_rows(
         else:
             if header.category_idx is not None:
                 all_cat = [
-                    rec for rec in raw_single if rec[3] in _ONS_ALL_CATEGORY_VALUES
+                    rec
+                    for rec in raw_single
+                    if rec[3] is not None
+                    and _match_ons_category_band(rec[3]) == "median_rent_gbp"
                 ]
                 if all_cat:
                     raw_single = all_cat

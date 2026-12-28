@@ -118,7 +118,7 @@ Where a small area has no rent, or fewer sales than `--min-ppd-sales`, the figur
 <details>
 <summary>Input file requirements</summary>
 
-At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1 or v2) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
 
 All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be a directory or the same file as an input or the other output. If either output cannot be written, neither existing file is replaced.
 
@@ -133,15 +133,16 @@ All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suff
 | MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
 | LAD code | `ladcd`, `lad`, `oslaua`, then the latest year of `ladYYcd` (such as `lad25cd`) | Optional; enables the LAD fallback |
 
-`--ons-rents` needs a tidy table with one rent per row, not the original ONS workbook.
+`--ons-rents` needs a tidy table with rents in columns, not the original ONS workbook.
 
 | Column | Accepted aliases, in order | Use |
 | --- | --- | --- |
 | `median_rent_gbp` | | Required, in pounds per month; thousands separators are allowed |
+| `median_rent_1bed_gbp`, `median_rent_2bed_gbp`, `median_rent_3bed_gbp` | Short forms such as `rent_1bed_gbp`, `one_bedroom`, `1_bed`, `1bed` (and `2`/`3` equivalents) | Optional, in pounds per month; encoded alongside overall rent in `LCMR` v2 (`0` when missing) |
 | `area_code` | | LSOA, MSOA or LAD code; takes precedence over the columns below |
 | LSOA, MSOA or LAD code | As for `--postcodes` | At least one is required without `area_code`; each row uses its first non-blank code in LSOA, MSOA, LAD order |
 
-Area codes must match those in the postcode lookup, including the LSOA and MSOA census year. Each hex uses the median LSOA rent across its postcodes, then the median MSOA rent, then the median LAD rent. Suppressed rents (blank, `..`, `:`, `-`, `NA`, `N/A`, `NULL`, `[c]`, `[x]` or `[z]`), other non-numeric values, and zero or negative rents count as missing, so they trigger the fallback. Repeated area codes use the median of their rents.
+Area codes must match those in the postcode lookup, including the LSOA and MSOA census year. Each hex resolves `median_rent_gbp` and each bedroom band (`median_rent_1bed_gbp`, `median_rent_2bed_gbp`, `median_rent_3bed_gbp`) independently, using the median LSOA rent across its postcodes, then the median MSOA rent, then the median LAD rent. Suppressed rents (blank, `..`, `:`, `-`, `NA`, `N/A`, `NULL`, `[c]`, `[x]`, `[z]`, `[u]`, `[low]` or `suppressed`), other non-numeric values, and zero or negative rents count as missing, so they trigger the fallback. Repeated area codes use the median of their rents per band.
 
 `--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns.
 
