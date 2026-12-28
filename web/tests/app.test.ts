@@ -867,6 +867,25 @@ describe("application routing and map interactions", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el(".search-feedback").hidden).toBe(true);
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(routeStops()?.features.length).toBeGreaterThan(0);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
+
+    // Escape cancels armed map pick first without closing the inspector or route overlay,
+    // then closes the inspector, clears the route overlay, and removes hex from the URL.
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(routeLines()?.features).toEqual([]);
+    expect(routeStops()?.features).toEqual([]);
+    expect(window.location.search).toBe("");
 
     // 2. Selecting a postcode outside the loaded hex grid shows an inline note.
     searchInput.value = "SE15 4QN";
@@ -879,7 +898,7 @@ describe("application routing and map interactions", () => {
       "No mapped station within a 20-minute walk of SE15 4QN.",
     );
 
-    // 3. Clicking "Set workplace" updates pinA with the real place label and recomputes.
+    // 3. Clicking "Set workplace" updates pinA with the real place label, syncs URL, and recomputes.
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
@@ -894,6 +913,9 @@ describe("application routing and map interactions", () => {
       lng: -0.0688,
       lat: 51.4712,
     });
+    expect(window.location.search).toBe("?a=51.4712,-0.0688&al=SE15%204QN");
+    expect(routeLines()?.features).toEqual([]);
+    expect(routeStops()?.features).toEqual([]);
     expect(easeTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ center: [-0.0688, 51.4712], zoom: 12 }),
     );

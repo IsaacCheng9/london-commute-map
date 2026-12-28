@@ -96,11 +96,20 @@ describe("urlState", () => {
   });
 
   it("omits auto-generated dropped pin labels and ignores labels on preset hubs", () => {
-    const dropped = withPatch({
+    const legacyDropped = withPatch({
       pinA: {
         lat: 51.47,
         lng: -0.454,
         label: "Custom Pin A (51.470, -0.454)",
+      },
+    });
+    expect(serializeUrlState(legacyDropped)).toBe("?a=51.47,-0.454");
+
+    const dropped = withPatch({
+      pinA: {
+        lat: 51.47,
+        lng: -0.454,
+        label: "Pinned location (51.470, -0.454)",
       },
     });
     expect(serializeUrlState(dropped)).toBe("?a=51.47,-0.454");
