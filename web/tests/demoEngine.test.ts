@@ -8,6 +8,7 @@ import {
   RELIABILITY_MODES,
   getModeMinutes,
   hubToPinInput,
+  type RouteLeg,
 } from "../src/worker/types";
 
 describe("LondonDemoEngine", () => {
@@ -166,6 +167,61 @@ describe("LondonDemoEngine", () => {
       expect(sat.legs[i]?.fromStop).toBe(sat.legs[i - 1]?.toStop);
     }
     expect(sat.degradationDriver).not.toContain("into Canary Wharf");
+  });
+
+  it("itemises interchanges in the direction of travel", () => {
+    const pin = hubToPinInput(canaryWharf);
+    const home = engine.getStationHex("hatfield")!;
+    for (const [mode, mins] of [["scheduled", 4], ["sat_late", 6]] as const) {
+      const { legs } = engine.explainHex(home, mode, pin, null);
+      const changes = legs.filter((leg) => !leg.mode);
+      expect(changes.length).toBeGreaterThan(0);
+      expect(legs).toHaveLength(changes.length * 2 + 1);
+      legs.forEach((leg, i) => {
+        if (i % 2 === 0) return expect(leg.mode).toBeDefined();
+        const at = legs[i - 1]!.toStop;
+        expect(leg).toMatchObject({
+          routeName: "Transfer", fromStop: at, toStop: at, durationMins: mins,
+        });
+      });
+    }
+  });
+
+  it("itemises walks and legs that add up to the door-to-door total", () => {
+    const sum = (legs: readonly RouteLeg[], ...walks: number[]) =>
+      legs.reduce((total, leg) => total + leg.durationMins, 0) +
+      walks.reduce((total, walk) => total + walk, 0);
+    const mismatches: string[] = [];
+    let checked = 0;
+    OFFICE_HUBS.forEach((hub, i) => {
+      const pinA = hubToPinInput(hub);
+      const pinB = hubToPinInput(OFFICE_HUBS[(i + 1) % OFFICE_HUBS.length]!);
+      const [walkA, walkB] = [pinA, pinB].map(
+        (pin) => engine.resolvePin(pin).snapWalkMins,
+      );
+      for (const mode of ["scheduled", "sat_late"] as const) {
+        const { cells } = engine.computeIsochrone({
+          requestId: 1, mode, pinA, pinB, maxCutoffMins: 90,
+        });
+        for (const cell of cells) {
+          if (cell.pinAMins == null || cell.pinBMins == null) continue;
+          const pair = engine.explainHex(cell.h3Index, mode, pinA, pinB);
+          const a = sum(pair.legs, pair.pinAWalkMins!, walkA!);
+          const b = sum(pair.pinBLegs!, pair.pinBWalkMins!, walkB!);
+          const total = getModeMinutes(cell, mode);
+          checked++;
+          if (
+            a !== cell.pinAMins ||
+            b !== cell.pinBMins ||
+            Math.max(a, b) !== total
+          ) {
+            mismatches.push(`${hub.id} ${mode} ${cell.h3Index}`);
+          }
+        }
+      }
+    });
+    expect(checked).toBeGreaterThan(10_000);
+    expect(mismatches).toEqual([]);
   });
 
   it("matches the binding station and walk while retaining each partner's details", () => {

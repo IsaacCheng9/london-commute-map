@@ -2147,12 +2147,16 @@ export class LondonDemoEngine {
     targetStationId: string,
     mode: ReliabilityMode,
   ): ModeRouteTable {
+    const transferMins =
+      mode === "sat_late"
+        ? SAT_LATE_TRANSFER_PENALTY_MINS
+        : TRANSFER_PENALTY_MINS;
+
     interface StateNode {
       readonly stationId: string;
       readonly lineId: string | null;
       readonly cost: number;
       readonly parentKey: string | null;
-      readonly edgeMins: number;
     }
 
     const startKey = `${targetStationId}::START`;
@@ -2165,7 +2169,6 @@ export class LondonDemoEngine {
           lineId: null,
           cost: 0,
           parentKey: null,
-          edgeMins: 0,
         },
       ],
     ]);
@@ -2208,10 +2211,7 @@ export class LondonDemoEngine {
         if (isNewLine) {
           stepCost += this.boardingCost(line, mode);
           if (state.lineId !== null) {
-            stepCost +=
-              mode === "sat_late"
-                ? SAT_LATE_TRANSFER_PENALTY_MINS
-                : TRANSFER_PENALTY_MINS;
+            stepCost += transferMins;
           }
         }
 
@@ -2229,7 +2229,6 @@ export class LondonDemoEngine {
             lineId: edge.lineId,
             cost: nextCost,
             parentKey: popped.key,
-            edgeMins: this.segmentCost(edge.scheduledMins, line, mode),
           });
           queue.push({ key: nextKey, cost: nextCost });
         }
@@ -2266,11 +2265,16 @@ export class LondonDemoEngine {
         if (!parent || !cursor.lineId) {
           break;
         }
+        // Round running costs, not segments, so the legs add up to the total.
+        // The step includes any change of line, which gets its own leg below.
+        const changesLine =
+          parent.lineId !== null && parent.lineId !== cursor.lineId;
+        const stepMins = Math.round(cursor.cost) - Math.round(parent.cost);
         segments.push({
           fromId: homebound ? parent.stationId : cursor.stationId,
           toId: homebound ? cursor.stationId : parent.stationId,
           lineId: cursor.lineId,
-          mins: cursor.edgeMins,
+          mins: stepMins - (changesLine ? transferMins : 0),
         });
         cursor = parent;
       }
@@ -2292,17 +2296,26 @@ export class LondonDemoEngine {
           legs[legs.length - 1] = {
             ...prevLeg,
             toStop: toStation.name,
-            durationMins: Math.round(prevLeg.durationMins + seg.mins),
+            durationMins: prevLeg.durationMins + seg.mins,
           };
         } else {
-          const boarding = this.boardingCost(line, mode);
+          if (prevLeg) {
+            legs.push({
+              routeName: "Transfer",
+              fromStop: fromStation.name,
+              toStop: fromStation.name,
+              durationMins: transferMins,
+              cancelRatePct: 0,
+              p90DelayMins: 0,
+            });
+          }
           legs.push({
             routeName: line.name,
             operator: line.operator,
             mode: line.mode,
             fromStop: fromStation.name,
             toStop: toStation.name,
-            durationMins: Math.round(seg.mins + boarding),
+            durationMins: seg.mins,
             cancelRatePct: line.cancelRatePct,
             p90DelayMins: line.p90DelayMins,
           });
