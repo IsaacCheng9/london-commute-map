@@ -1,5 +1,6 @@
 """TfL Unified API collector and nightly R2 Parquet compaction."""
 
+import contextlib
 import logging
 import os
 import tempfile
@@ -526,35 +527,25 @@ def poll_tfl(
         polled_at_utc if polled_at_utc is not None else datetime.now(UTC)
     )
 
-    if client is not None:
+    client_cm = (
+        contextlib.nullcontext(client)
+        if client is not None
+        else httpx.Client(timeout=_DEFAULT_HTTP_TIMEOUT_S)
+    )
+    with client_cm as active_client:
         statuses_df = fetch_line_statuses(
-            client,
+            active_client,
             polled_at_utc=polled_at,
             app_key=cleaned_key,
             base_url=base_url,
         )
         arrivals_df = fetch_hub_arrivals(
-            client,
+            active_client,
             polled_at_utc=polled_at,
             hubs=hub_names,
             app_key=cleaned_key,
             base_url=base_url,
         )
-    else:
-        with httpx.Client(timeout=_DEFAULT_HTTP_TIMEOUT_S) as owned_client:
-            statuses_df = fetch_line_statuses(
-                owned_client,
-                polled_at_utc=polled_at,
-                app_key=cleaned_key,
-                base_url=base_url,
-            )
-            arrivals_df = fetch_hub_arrivals(
-                owned_client,
-                polled_at_utc=polled_at,
-                hubs=hub_names,
-                app_key=cleaned_key,
-                base_url=base_url,
-            )
 
     dt_str = polled_at.strftime("%Y-%m-%d")
     time_str = polled_at.strftime("%H%M%S")

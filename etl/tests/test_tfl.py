@@ -445,6 +445,119 @@ def test_poll_tfl_local_only_skips_r2_upload(
     assert result.arrivals_path.is_file()
 
 
+def test_poll_tfl_default_paths_poll_all_hubs_and_upload_to_r2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use owned httpx.Client, R2Store.from_env, and all 14 hub StopPoints."""
+    polled_at = datetime(2026, 4, 1, 9, 37, 0, tzinfo=UTC)
+    seen_paths: list[str] = []
+    client_timeouts: list[Any] = []
+    real_client_cls = httpx.Client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path.endswith("/Status"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "victoria",
+                        "name": "Victoria",
+                        "modeName": "tube",
+                        "lineStatuses": [
+                            {
+                                "statusSeverity": 10,
+                                "statusSeverityDescription": "Good Service",
+                            }
+                        ],
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "lineId": "victoria",
+                    "modeName": "tube",
+                    "expectedArrival": "2026-04-01T09:40:00Z",
+                    "timeToStation": 180,
+                }
+            ],
+        )
+
+    def fake_client_factory(*args: Any, **kwargs: Any) -> httpx.Client:
+        client_timeouts.append(kwargs.get("timeout"))
+        return real_client_cls(
+            *args,
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        )
+
+    store, s3 = _make_store()
+    monkeypatch.setattr(httpx, "Client", fake_client_factory)
+    monkeypatch.setattr(R2Store, "from_env", classmethod(lambda cls: store))
+
+    result = poll_tfl(
+        out_dir=tmp_path,
+        upload_r2=True,
+        hubs=None,
+        polled_at_utc=polled_at,
+        client=None,
+        store=None,
+    )
+
+    expected_stop_paths = [
+        f"/StopPoint/{stop_point_id}/Arrivals"
+        for stop_point_ids in HUB_STOP_POINTS.values()
+        for stop_point_id in stop_point_ids
+    ]
+    assert len(expected_stop_paths) == 14
+    assert client_timeouts == [30.0]
+    assert seen_paths[0] == "/Line/Mode/tube,elizabeth-line,overground,dlr/Status"
+    assert seen_paths[1:] == expected_stop_paths
+    assert result.status_rows == 1
+    assert result.arrival_rows == 14
+    expected_keys = (
+        "tfl/raw/statuses/dt=2026-04-01/093700.parquet",
+        "tfl/raw/arrivals/dt=2026-04-01/093700.parquet",
+    )
+    assert result.uploaded_keys == expected_keys
+    for key in expected_keys:
+        assert ("commute-test", key) in s3.objects
+
+
+def test_poll_tfl_upload_r2_fails_fast_on_missing_env_before_http(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raise ValueError for missing R2 env vars before any HTTP request."""
+    for var in (
+        "R2_ENDPOINT",
+        "R2_BUCKET",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    http_requests: list[str] = []
+
+    def fail_if_called(*args: Any, **kwargs: Any) -> Any:
+        http_requests.append("client_created")
+        raise AssertionError("httpx.Client must not be created before R2 check")
+
+    monkeypatch.setattr(httpx, "Client", fail_if_called)
+
+    with pytest.raises(ValueError, match="Missing required R2 environment variables"):
+        poll_tfl(
+            out_dir=tmp_path,
+            upload_r2=True,
+            polled_at_utc=datetime(2026, 4, 1, 9, 52, 0, tzinfo=UTC),
+        )
+
+    assert http_requests == []
+
+
 def test_compact_day_deduplicates_sorts_merges_existing_and_prunes(
     tmp_path: Path,
 ) -> None:
