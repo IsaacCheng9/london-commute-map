@@ -24,29 +24,18 @@ def _distinct_london_hexes(count: int) -> list[tuple[int, float, float]]:
     return result
 
 
-def _write_lcmw_bin(
-    path: Path,
-    hex_indices: list[int],
-    *,
-    header_bytes: int = 16,
-    magic: bytes = b"LCMW",
-    version: int = 1,
-) -> None:
-    """Write a synthetic LCMW binary file for --hex-filter tests."""
+def _write_lcmw_bin(path: Path, hex_indices: list[int]) -> None:
+    """Write a canonical single-station LCMW file for --hex-filter tests."""
     num_hexes = len(hex_indices)
-    if header_bytes == 12:
-        header = struct.pack("<4sHHI", magic, version, 0, num_hexes)
-    elif header_bytes == 16:
-        header = struct.pack("<4sHHII", magic, version, 0, num_hexes, 42)
-    elif header_bytes == 20:
-        header = struct.pack("<4sHHIII", magic, version, 0, num_hexes, 42, 10)
-    else:
-        raise AssertionError(f"Unexpected header_bytes: {header_bytes}")
-
-    body = struct.pack(f"<{num_hexes}Q", *hex_indices) if num_hexes else b""
-    # Append trailing CSR payload bytes to mimic a real h3_walks.bin file.
-    trailing = struct.pack(f"<{num_hexes + 1}I", *range(num_hexes + 1))
-    path.write_bytes(header + body + trailing)
+    walks.write_walks_bin(
+        walks.WalksTable(
+            hex_h3_indices=tuple(hex_indices),
+            station_edge_offsets=(0, num_hexes),
+            edge_hex_ids=tuple(range(num_hexes)),
+            edge_walk_mins=(5,) * num_hexes,
+        ),
+        path,
+    )
 
 
 def test_normalize_postcode() -> None:
@@ -362,7 +351,7 @@ def test_ppd_titled_parquet_without_optional_columns_and_datetime_dates(
 
 @pytest.mark.parametrize(
     "filter_kind",
-    ["csv_int", "csv_str", "parquet", "lcmw_20", "lcmw_16", "lcmw_12", "lcmr"],
+    ["csv_int", "csv_str", "parquet", "lcmw", "lcmr"],
 )
 def test_hex_filter_scoping_across_formats(
     tmp_path: Path,
@@ -409,24 +398,9 @@ def test_hex_filter_scoping_across_formats(
         pl.DataFrame({"hex_h3": pl.Series(keep, dtype=pl.UInt64)}).write_parquet(
             filter_path
         )
-    elif filter_kind == "lcmw_20":
+    elif filter_kind == "lcmw":
         filter_path = tmp_path / "h3_walks.bin"
-        walks.write_walks_bin(
-            walks.WalksTable(
-                hex_h3_indices=tuple(keep),
-                station_edge_offsets=(0, 2),
-                edge_hex_ids=(0, 1),
-                edge_walk_mins=(5, 10),
-            ),
-            filter_path,
-        )
-        assert rents.read_hex_filter(filter_path) == {h0, h2}
-    elif filter_kind == "lcmw_16":
-        filter_path = tmp_path / "h3_walks.bin"
-        _write_lcmw_bin(filter_path, keep, header_bytes=16)
-    elif filter_kind == "lcmw_12":
-        filter_path = tmp_path / "h3_walks.bin"
-        _write_lcmw_bin(filter_path, keep, header_bytes=12)
+        _write_lcmw_bin(filter_path, keep)
     else:
         filter_path = tmp_path / "prev_rents.bin"
         rents.write_rents_bin(
@@ -873,23 +847,53 @@ def test_build_rents_table_requires_at_least_one_metric_source(
         rents.build_rents_table(postcodes_path=postcodes_csv)
 
 
-def test_read_hex_filter_rejects_invalid_binary(tmp_path: Path) -> None:
-    """Reject unknown binary magic or invalid LCMW files in read_hex_filter."""
+def test_read_hex_filter_rejects_unknown_binary_magic(tmp_path: Path) -> None:
+    """Reject a .bin hex filter that is neither LCMW nor LCMR."""
     bad_bin = tmp_path / "unknown.bin"
     bad_bin.write_bytes(b"XXXX\x01\x00\x00\x00\x00\x00\x00\x00")
     with pytest.raises(ValueError, match="Unsupported binary hex filter magic"):
         rents.read_hex_filter(bad_bin)
 
-    bad_ver = tmp_path / "bad_walks.bin"
-    _write_lcmw_bin(bad_ver, [], version=99)
-    with pytest.raises(ValueError, match="Unsupported LCMW version"):
-        rents.read_hex_filter(bad_ver)
 
-    bad_order = tmp_path / "unsorted_walks.bin"
-    hexes = [item[0] for item in _distinct_london_hexes(2)]
-    _write_lcmw_bin(bad_order, [hexes[1], hexes[0]])
-    with pytest.raises(ValueError, match="strictly ascending"):
-        rents.read_hex_filter(bad_order)
+@pytest.mark.parametrize(
+    ("offset", "patch", "message"),
+    [
+        (4, struct.pack("<H", 99), "version"),
+        (6, struct.pack("<H", 1), "flags"),
+        (8, struct.pack("<I", 0), "length"),
+        (12, struct.pack("<I", 0), "length"),
+        (16, struct.pack("<I", 0), "length"),
+        # Two u64 cells follow the 20-byte header, then the u32 CSR offsets.
+        (20, struct.pack("<Q", 0xFFFFFFFFFFFFFFFF), "strictly ascending"),
+        (36, struct.pack("<I", 1), "station_edge_offsets"),
+        (44, struct.pack("<H", 9), "edge_hex_ids"),
+        (48, b"\xff", "edge_walk_mins"),
+    ],
+)
+def test_read_hex_filter_rejects_corrupt_walks_fields(
+    tmp_path: Path, offset: int, patch: bytes, message: str
+) -> None:
+    """Reject an LCMW filter with any corrupt header, CSR or edge field."""
+    path = tmp_path / "h3_walks.bin"
+    _write_lcmw_bin(path, [item[0] for item in _distinct_london_hexes(2)])
+    data = bytearray(path.read_bytes())
+    data[offset : offset + len(patch)] = patch
+    path.write_bytes(data)
+
+    with pytest.raises(ValueError, match=message):
+        rents.read_hex_filter(path)
+
+
+def test_read_hex_filter_rejects_walks_length_mismatch(tmp_path: Path) -> None:
+    """Reject an LCMW filter truncated at any byte or with trailing data."""
+    path = tmp_path / "h3_walks.bin"
+    _write_lcmw_bin(path, [item[0] for item in _distinct_london_hexes(2)])
+    data = path.read_bytes()
+
+    for bad in (*(data[:size] for size in range(len(data))), data + b"\x00"):
+        path.write_bytes(bad)
+        with pytest.raises(ValueError):
+            rents.read_hex_filter(path)
 
 
 def test_write_parquet_atomic_cleanup_on_replace_failure(
@@ -1101,7 +1105,7 @@ def test_hex_filter_rejects_invalid_integer_cells(
     if kind == "parquet":
         pl.DataFrame({"hex_h3": [cell]}).write_parquet(path)
     elif kind == "lcmw":
-        _write_lcmw_bin(path, [cell], header_bytes=20)
+        _write_lcmw_bin(path, [cell])
     else:
         path.write_bytes(struct.pack("<4sHHIQHH", b"LCMR", 1, 0, 1, cell, 0, 0))
         with pytest.raises(ValueError, match="H3"):

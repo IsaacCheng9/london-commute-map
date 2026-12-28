@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import csv
-import itertools
 import math
 import os
 import re
@@ -21,15 +20,13 @@ import h3
 import polars as pl
 from h3.api import basic_int as h3_int
 
+from commute_etl.walks import WALKS_MAGIC, read_walks_bin
+
 RENTS_BIN_MAGIC = b"LCMR"
 RENTS_BIN_VERSION = 1
 RENTS_BIN_FLAGS = 0
 RENTS_BIN_HEADER_STRUCT = struct.Struct("<4sHHI")
 RENTS_BIN_HEADER_SIZE = RENTS_BIN_HEADER_STRUCT.size
-
-WALKS_BIN_MAGIC = b"LCMW"
-WALKS_BIN_VERSION = 1
-_WALKS_HEADER_CANDIDATE_OFFSETS: tuple[int, ...] = (16, 12, 20)
 
 H3_RESOLUTION = 9
 U16_MAX = 65535
@@ -236,49 +233,6 @@ def _parse_h3_string(raw: str) -> int:
     return value
 
 
-def _read_walks_bin_hexes(data: bytes) -> set[int]:
-    """Extract strictly ascending H3 indices from an LCMW v1 binary file.
-
-    Supports standard little-endian LCMW v1 headers (16-byte <4sHHII,
-    12-byte <4sHHI, or 20-byte <4sHHIII) where bytes 8..12 hold num_hexes.
-
-    Args:
-        data: Raw bytes of the LCMW binary file.
-
-    Returns:
-        Set of H3 integer indices present in the walk graph.
-
-    Raises:
-        ValueError: If header fields, length, or H3 ordering are invalid.
-    """
-    if len(data) < RENTS_BIN_HEADER_SIZE:
-        raise ValueError(
-            f"Truncated LCMW binary file: expected at least "
-            f"{RENTS_BIN_HEADER_SIZE} bytes, got {len(data)}"
-        )
-    magic, version, _flags, num_hexes = RENTS_BIN_HEADER_STRUCT.unpack_from(data, 0)
-    if magic != WALKS_BIN_MAGIC:
-        raise ValueError(f"Invalid LCMW magic: {magic!r}")
-    if version != WALKS_BIN_VERSION:
-        raise ValueError(f"Unsupported LCMW version: {version}")
-    if num_hexes == 0:
-        return set()
-
-    byte_span = num_hexes * 8
-    for offset in _WALKS_HEADER_CANDIDATE_OFFSETS:
-        if len(data) < offset + byte_span:
-            continue
-        hexes = struct.unpack_from(f"<{num_hexes}Q", data, offset)
-        if not all(prev < curr for prev, curr in itertools.pairwise(hexes)):
-            continue
-        if all(_is_valid_h3_int(cell) for cell in hexes):
-            return set(hexes)
-
-    raise ValueError(
-        "Invalid LCMW binary file: expected strictly ascending H3 Res-9 cells"
-    )
-
-
 def read_hex_filter(path: Path) -> set[int]:
     """Read allowed H3 Res-9 integer indices from binary, Parquet, or CSV.
 
@@ -298,8 +252,12 @@ def read_hex_filter(path: Path) -> set[int]:
     with path.open("rb") as handle:
         prefix = handle.read(4)
 
-    if prefix == WALKS_BIN_MAGIC:
-        return _read_walks_bin_hexes(path.read_bytes())
+    if prefix == WALKS_MAGIC:
+        cells = read_walks_bin(path).hex_h3_indices
+        for cell in cells:
+            if not _is_valid_h3_int(cell):
+                raise ValueError(f"Invalid H3 Res-9 cell in hex filter: {cell}")
+        return set(cells)
     if prefix == RENTS_BIN_MAGIC:
         rents_df = read_rents_bin(path)
         return set(rents_df["hex_h3"].to_list())
