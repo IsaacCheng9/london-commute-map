@@ -82,13 +82,14 @@ function next<T extends WorkerRequest["type"]>(type: T) {
   return request as Extract<WorkerRequest, { type: T }>;
 }
 
-async function route() {
+async function route(engineSource: "demo" | "wasm" = "demo") {
   const { payload } = next("COMPUTE_ISOCHRONE");
   const result = engine.computeIsochrone(payload);
   await reply({
     type: "ISOCHRONE_RESULT",
     payload: {
       ...result,
+      engineSource,
       cells: result.cells.filter((cell) => cell.h3Index === h3Index),
     },
   });
@@ -286,6 +287,29 @@ describe("application routing and map interactions", () => {
     el(".horizon-pill:last-child").click();
     await route();
     expect(toWork!.disabled && home!.disabled).toBe(true);
+    expect(el(".trip-note").textContent).toContain("Saturday");
+  });
+
+  it("hides the evening trip note for the WASM engine and still shows the Saturday note", async () => {
+    const [, home] = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Weekday Trip"] button',
+      ),
+    ];
+    el(".hub-chip:first-child").click();
+    await route("wasm");
+    expect(el(".trip-note").hidden).toBe(true);
+
+    home!.click();
+    expect(el(".trip-note").hidden).toBe(true);
+    await route("wasm");
+    expect(home!.getAttribute("aria-pressed")).toBe("true");
+    expect(el(".trip-note").hidden).toBe(true);
+    expect(el(".trip-note").textContent).toBe("");
+
+    el(".horizon-pill:last-child").click();
+    await route("wasm");
+    expect(el(".trip-note").hidden).toBe(false);
     expect(el(".trip-note").textContent).toContain("Saturday");
   });
 
