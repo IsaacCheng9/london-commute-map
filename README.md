@@ -1,14 +1,14 @@
-# london-commute-map
+# London Commute Map
 
 Interactive London door-to-door P50/P90 commute reliability and late-night isochrone map.
 
-## Repository layout
+## Repository Layout
 
 - `etl/` – Active Python 3.14 data pipeline package (`commute-etl`), managed with `uv`.
 - `crates/` – Planned Rust/WASM routing engine.
 - `web/` – Planned TypeScript web frontend.
 
-## Local setup
+## Local Setup
 
 Requires Python 3.14 and [`uv`](https://docs.astral.sh/uv/).
 
