@@ -33,7 +33,12 @@ from commute_etl.rents import (
     read_rents_bin,
     write_rents_bin,
 )
-from commute_etl.timetable import NO_DELAY_PROFILE, build_timetable
+from commute_etl.timetable import (
+    MAX_STOP_TIME_MINS,
+    NO_DELAY_PROFILE,
+    NOT_SERVED,
+    build_timetable,
+)
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import build_walks, read_walks_bin
 
@@ -85,7 +90,7 @@ _MODE_DISPLAY_ORDER: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class TimetableHeader:
-    """Validated counts from an LCMT v1 `timetable.bin` header."""
+    """Validated counts and modes from an LCMT v1 `timetable.bin`."""
 
     num_stops: int
     num_routes: int
@@ -94,6 +99,7 @@ class TimetableHeader:
     num_stop_times: int
     num_transfers: int
     num_stop_routes: int
+    route_modes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +279,98 @@ def _validate_csr_offsets(
     return total
 
 
+def _validate_stop_times(
+    trip_stop_time_offsets: Sequence[int],
+    arrival_mins: Sequence[int],
+    departure_mins: Sequence[int],
+) -> None:
+    """Check trip stop times are in range and non-decreasing along each trip.
+
+    Matches `Timetable::validate_stop_times` in `router-core`: skips
+    `NOT_SERVED` (`0xFFFF`) entries, rejects values above `MAX_STOP_TIME_MINS`
+    (1680), and requires each non-sentinel arrival and departure along a trip
+    to be >= the previous non-sentinel time.
+
+    Args:
+        trip_stop_time_offsets: Validated CSR offsets of length num_trips + 1.
+        arrival_mins: Unpacked u16 arrival times for all stop times.
+        departure_mins: Unpacked u16 departure times for all stop times.
+
+    Raises:
+        ValueError: If any stop time is out of range or decreases along a trip.
+    """
+    num_trips = len(trip_stop_time_offsets) - 1
+    for trip_id in range(num_trips):
+        start = trip_stop_time_offsets[trip_id]
+        end = trip_stop_time_offsets[trip_id + 1]
+        previous = 0
+        for stop_index, idx in enumerate(range(start, end)):
+            for value in (arrival_mins[idx], departure_mins[idx]):
+                if value == NOT_SERVED:
+                    continue
+                if value > MAX_STOP_TIME_MINS:
+                    raise ValueError(
+                        f"LCMT stop time out of range at trip {trip_id}, "
+                        f"stop {stop_index}: {value} > {MAX_STOP_TIME_MINS}"
+                    )
+                if value < previous:
+                    raise ValueError(
+                        f"LCMT stop times decreasing at trip {trip_id}, "
+                        f"stop {stop_index}: {value} < {previous}"
+                    )
+                previous = value
+
+
+def _validate_stop_routes(
+    num_stops: int,
+    num_routes: int,
+    stop_route_offsets: Sequence[int],
+    stop_routes: Sequence[int],
+    route_stop_offsets: Sequence[int],
+    route_stops: Sequence[int],
+) -> None:
+    """Check `stop_routes` lists exact calling routes per stop in order.
+
+    Matches `Timetable::validate_stop_routes` in `router-core`: visits routes
+    in ascending order and advances one cursor per stop, allowing loop routes
+    that call at the same stop twice while being listed once in `stop_routes`.
+
+    Args:
+        num_stops: Total stop count.
+        num_routes: Total route count.
+        stop_route_offsets: Validated CSR offsets of length num_stops + 1.
+        stop_routes: Unpacked u16 route IDs per stop.
+        route_stop_offsets: Validated CSR offsets of length num_routes + 1.
+        route_stops: Unpacked u16 stop IDs per route.
+
+    Raises:
+        ValueError: If any stop's `stop_routes` slice does not match the exact
+            ascending deduplicated set of routes calling at that stop.
+    """
+    listed = [0] * num_stops
+    for route_id in range(num_routes):
+        rs_start = route_stop_offsets[route_id]
+        rs_end = route_stop_offsets[route_id + 1]
+        for rs_idx in range(rs_start, rs_end):
+            stop_id = route_stops[rs_idx]
+            sr_start = stop_route_offsets[stop_id]
+            sr_end = stop_route_offsets[stop_id + 1]
+            sr_len = sr_end - sr_start
+            next_idx = listed[stop_id]
+            # Loop routes call at the same stop twice but are listed once.
+            if next_idx > 0 and stop_routes[sr_start + next_idx - 1] == route_id:
+                continue
+            if next_idx >= sr_len or stop_routes[sr_start + next_idx] != route_id:
+                raise ValueError(f"LCMT stop_routes mismatch at stop {stop_id}")
+            listed[stop_id] = next_idx + 1
+
+    # Reject leftover entries for routes that never call at the stop.
+    for stop_id in range(num_stops):
+        sr_len = stop_route_offsets[stop_id + 1] - stop_route_offsets[stop_id]
+        if listed[stop_id] != sr_len:
+            raise ValueError(f"LCMT stop_routes mismatch at stop {stop_id}")
+
+
 def parse_timetable_binary(
     data: bytes,
     *,
@@ -280,8 +378,12 @@ def parse_timetable_binary(
 ) -> TimetableHeader:
     """Parse and validate an LCMT v1 `timetable.bin` payload.
 
-    Verifies the 36-byte header, exact total byte length, CSR offset tables,
-    route mode codes, UTF-8 string tables, and optional delay profile bounds.
+    Enforces every invariant checked by `Timetable::from_bytes` and
+    `Timetable::validate` in `engine/router-core/src/snapshot.rs`: header
+    fields, exact byte length, CSR offsets, index bounds (`stop_routes`,
+    `route_stops`, `transfer_to_stop`), `stop_routes` consistency, route mode
+    codes, per-trip stop counts, stop-time range and monotonicity, UTF-8
+    string tables, and optional delay profile bounds.
 
     Args:
         data: Raw bytes of `timetable.bin`.
@@ -289,11 +391,11 @@ def parse_timetable_binary(
             verify every non-sentinel `trip_delay_profile_id` is in range.
 
     Returns:
-        Validated TimetableHeader counts.
+        Validated TimetableHeader counts and distinct route mode codes.
 
     Raises:
-        ValueError: If header fields, layout lengths, modes, UTF-8 blobs, or
-            delay profile IDs are invalid.
+        ValueError: If header fields, layout lengths, indices, stop times,
+            modes, UTF-8 blobs, or delay profile IDs are invalid.
     """
     if len(data) < TIMETABLE_HEADER_SIZE:
         raise ValueError(
@@ -365,7 +467,12 @@ def parse_timetable_binary(
         expected_total=num_stop_routes,
         field_name="stop_route_offsets",
     )
-    _skip_bytes(num_stop_routes * 2, "stop_routes")
+    stop_routes = _read_fmt(num_stop_routes, "H", 2, "stop_routes")
+    for idx, route_id in enumerate(stop_routes):
+        if route_id >= num_routes:
+            raise ValueError(
+                f"LCMT stop_routes[{idx}]={route_id} out of range 0..{num_routes}"
+            )
 
     route_stop_offsets = _read_fmt(num_routes + 1, "I", 4, "route_stop_offsets")
     _validate_csr_offsets(
@@ -382,14 +489,21 @@ def parse_timetable_binary(
     )
 
     route_modes = _skip_bytes(num_routes, "route_mode")
+    distinct_modes: set[int] = set()
     for route_idx, mode in enumerate(route_modes):
         if mode not in _VALID_ROUTE_MODES:
             raise ValueError(
                 f"Invalid LCMT route_mode[{route_idx}]={mode}: expected 0..=4"
             )
+        distinct_modes.add(mode)
 
     _skip_bytes(num_routes * 2, "route_line_id")
-    _skip_bytes(num_route_stops * 2, "route_stops")
+    route_stops = _read_fmt(num_route_stops, "H", 2, "route_stops")
+    for idx, stop_id in enumerate(route_stops):
+        if stop_id >= num_stops:
+            raise ValueError(
+                f"LCMT route_stops[{idx}]={stop_id} out of range 0..{num_stops}"
+            )
 
     trip_stop_time_offsets = _read_fmt(num_trips + 1, "I", 4, "trip_stop_time_offsets")
     _validate_csr_offsets(
@@ -408,8 +522,33 @@ def parse_timetable_binary(
                     f"{profile_id} >= {num_delay_profiles}"
                 )
 
-    _skip_bytes(num_stop_times * 2, "arrival_mins")
-    _skip_bytes(num_stop_times * 2, "departure_mins")
+    arrival_mins = _read_fmt(num_stop_times, "H", 2, "arrival_mins")
+    departure_mins = _read_fmt(num_stop_times, "H", 2, "departure_mins")
+
+    # Verify every trip on a route has the exact same stop count as the route.
+    for route_id in range(num_routes):
+        expected_stops = route_stop_offsets[route_id + 1] - route_stop_offsets[route_id]
+        trip_start = route_trip_offsets[route_id]
+        trip_end = route_trip_offsets[route_id + 1]
+        for trip_id in range(trip_start, trip_end):
+            actual_stops = (
+                trip_stop_time_offsets[trip_id + 1] - trip_stop_time_offsets[trip_id]
+            )
+            if actual_stops != expected_stops:
+                raise ValueError(
+                    f"LCMT trip {trip_id} on route {route_id} has "
+                    f"{actual_stops} stop times, expected {expected_stops}"
+                )
+
+    _validate_stop_times(trip_stop_time_offsets, arrival_mins, departure_mins)
+    _validate_stop_routes(
+        num_stops,
+        num_routes,
+        stop_route_offsets,
+        stop_routes,
+        route_stop_offsets,
+        route_stops,
+    )
 
     transfer_offsets = _read_fmt(num_stops + 1, "I", 4, "transfer_offsets")
     _validate_csr_offsets(
@@ -417,7 +556,12 @@ def parse_timetable_binary(
         expected_total=num_transfers,
         field_name="transfer_offsets",
     )
-    _skip_bytes(num_transfers * 2, "transfer_to_stop")
+    transfer_to_stop = _read_fmt(num_transfers, "H", 2, "transfer_to_stop")
+    for idx, to_stop in enumerate(transfer_to_stop):
+        if to_stop >= num_stops:
+            raise ValueError(
+                f"LCMT transfer_to_stop[{idx}]={to_stop} out of range 0..{num_stops}"
+            )
     _skip_bytes(num_transfers, "transfer_walk_mins")
 
     stop_name_offsets = _read_fmt(num_stops + 1, "I", 4, "stop_name_offsets")
@@ -467,6 +611,7 @@ def parse_timetable_binary(
         num_stop_times=num_stop_times,
         num_transfers=num_transfers,
         num_stop_routes=num_stop_routes,
+        route_modes=tuple(sorted(distinct_modes)),
     )
 
 

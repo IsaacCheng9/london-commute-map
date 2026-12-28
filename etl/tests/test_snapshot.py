@@ -818,3 +818,292 @@ def test_publish_snapshot_rejects_latest_snapshot_id_with_update_latest(
 
     with pytest.raises(ValueError, match="snapshotId cannot be 'latest'"):
         publish_snapshot(snapshot_dir=snap_dir, update_latest=True, dry_run=True)
+
+
+def _pack_raw_timetable(
+    *,
+    magic: bytes = b"LCMT",
+    version: int = 1,
+    flags: int = 0,
+    num_stops: int | None = None,
+    num_routes: int | None = None,
+    num_trips: int | None = None,
+    num_route_stops: int | None = None,
+    num_stop_times: int | None = None,
+    num_transfers: int | None = None,
+    num_stop_routes: int | None = None,
+    stop_route_offsets: tuple[int, ...] = (0, 1, 2),
+    stop_routes: tuple[int, ...] = (0, 0),
+    route_stop_offsets: tuple[int, ...] = (0, 2),
+    route_trip_offsets: tuple[int, ...] = (0, 1),
+    route_mode: tuple[int, ...] = (0,),
+    route_line_id: tuple[int, ...] = (0,),
+    route_stops: tuple[int, ...] = (0, 1),
+    trip_stop_time_offsets: tuple[int, ...] = (0, 2),
+    trip_window_mask: tuple[int, ...] = (1,),
+    trip_delay_profile_id: tuple[int, ...] = (0xFFFF,),
+    arrival_mins: tuple[int, ...] = (480, 485),
+    departure_mins: tuple[int, ...] = (480, 485),
+    transfer_offsets: tuple[int, ...] = (0, 1, 1),
+    transfer_to_stop: tuple[int, ...] = (1,),
+    transfer_walk_mins: tuple[int, ...] = (2,),
+    stop_name_offsets: tuple[int, ...] = (0, 1, 2),
+    stop_names_utf8: bytes = b"AB",
+    route_name_offsets: tuple[int, ...] = (0, 2),
+    route_names_utf8: bytes = b"R0",
+    trailing_bytes: bytes = b"",
+) -> bytes:
+    """Pack a raw LCMT v1 binary buffer with overridable fields for testing."""
+    hdr = struct.pack(
+        "<4s2H7I",
+        magic,
+        version,
+        flags,
+        len(stop_route_offsets) - 1 if num_stops is None else num_stops,
+        len(route_stop_offsets) - 1 if num_routes is None else num_routes,
+        len(trip_stop_time_offsets) - 1 if num_trips is None else num_trips,
+        len(route_stops) if num_route_stops is None else num_route_stops,
+        len(arrival_mins) if num_stop_times is None else num_stop_times,
+        len(transfer_to_stop) if num_transfers is None else num_transfers,
+        len(stop_routes) if num_stop_routes is None else num_stop_routes,
+    )
+
+    def _pack_seq(code: str, values: tuple[int, ...]) -> bytes:
+        return struct.pack(f"<{len(values)}{code}", *values) if values else b""
+
+    return b"".join(
+        [
+            hdr,
+            _pack_seq("I", stop_route_offsets),
+            _pack_seq("H", stop_routes),
+            _pack_seq("I", route_stop_offsets),
+            _pack_seq("I", route_trip_offsets),
+            _pack_seq("B", route_mode),
+            _pack_seq("H", route_line_id),
+            _pack_seq("H", route_stops),
+            _pack_seq("I", trip_stop_time_offsets),
+            _pack_seq("B", trip_window_mask),
+            _pack_seq("H", trip_delay_profile_id),
+            _pack_seq("H", arrival_mins),
+            _pack_seq("H", departure_mins),
+            _pack_seq("I", transfer_offsets),
+            _pack_seq("H", transfer_to_stop),
+            _pack_seq("B", transfer_walk_mins),
+            _pack_seq("I", stop_name_offsets),
+            stop_names_utf8,
+            _pack_seq("I", route_name_offsets),
+            route_names_utf8,
+            trailing_bytes,
+        ]
+    )
+
+
+def test_parse_timetable_binary_valid_loop_route_and_not_served() -> None:
+    """Accept valid timetable with loop route, NOT_SERVED, and 1680 mins."""
+    # Route 0 calls at stops [0, 1, 0] (loop); stop 0 lists route 0 once.
+    payload = _pack_raw_timetable(
+        stop_route_offsets=(0, 1, 2),
+        stop_routes=(0, 0),
+        route_stop_offsets=(0, 3),
+        route_trip_offsets=(0, 1),
+        route_mode=(3,),
+        route_line_id=(0,),
+        route_stops=(0, 1, 0),
+        trip_stop_time_offsets=(0, 3),
+        trip_window_mask=(1,),
+        trip_delay_profile_id=(0xFFFF,),
+        arrival_mins=(480, 0xFFFF, 1680),
+        departure_mins=(480, 0xFFFF, 1680),
+    )
+    header = parse_timetable_binary(payload)
+    assert header.num_stops == 2
+    assert header.num_routes == 1
+    assert header.num_trips == 1
+    assert header.route_modes == (3,)
+
+
+def test_parse_timetable_binary_rejects_header_and_format_errors() -> None:
+    """Reject bad header fields, u16 count overflows, bad mode, and trailing."""
+    with pytest.raises(ValueError, match="Truncated LCMT header"):
+        parse_timetable_binary(b"LCMT" + b"\x00" * 10)
+
+    with pytest.raises(ValueError, match="Invalid LCMT magic"):
+        parse_timetable_binary(_pack_raw_timetable(magic=b"XXXX"))
+
+    with pytest.raises(ValueError, match="Unsupported LCMT version"):
+        parse_timetable_binary(_pack_raw_timetable(version=2))
+
+    with pytest.raises(ValueError, match="Unsupported LCMT flags"):
+        parse_timetable_binary(_pack_raw_timetable(flags=1))
+
+    with pytest.raises(ValueError, match="num_stops exceeds u16 limit"):
+        parse_timetable_binary(_pack_raw_timetable(num_stops=65536))
+
+    with pytest.raises(ValueError, match="num_routes exceeds u16 limit"):
+        parse_timetable_binary(_pack_raw_timetable(num_routes=65536))
+
+    with pytest.raises(ValueError, match="Invalid LCMT route_mode"):
+        parse_timetable_binary(_pack_raw_timetable(route_mode=(5,)))
+
+    with pytest.raises(ValueError, match="LCMT byte length mismatch"):
+        parse_timetable_binary(_pack_raw_timetable(trailing_bytes=b"\x00"))
+
+
+def test_parse_timetable_binary_rejects_invalid_csr_offsets_and_utf8() -> None:
+    """Reject non-zero start, decreasing, wrong-total CSRs, and bad UTF-8."""
+    with pytest.raises(ValueError, match=r"stop_route_offsets\[0\] must be 0"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(1, 1, 2)),
+        )
+
+    with pytest.raises(ValueError, match="monotonically non-decreasing"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(0, 2, 1), num_stop_routes=1),
+        )
+
+    with pytest.raises(ValueError, match=r"stop_route_offsets\[-1\] must equal 2"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(0, 1, 1), num_stop_routes=2),
+        )
+
+    with pytest.raises(ValueError, match="Invalid UTF-8 in LCMT stop_names_utf8"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_names_utf8=b"\xff\xfe"),
+        )
+
+    with pytest.raises(ValueError, match="Invalid UTF-8 in LCMT route_names_utf8"):
+        parse_timetable_binary(
+            _pack_raw_timetable(route_names_utf8=b"\xff\xfe"),
+        )
+
+
+def test_parse_timetable_binary_rejects_timetable_validate_invariants() -> None:
+    """Enforce all six Timetable::validate invariants from router-core."""
+    # (a) stop_routes index out of bounds (>= num_routes).
+    with pytest.raises(ValueError, match="stop_routes\\[0\\]=1 out of range"):
+        parse_timetable_binary(_pack_raw_timetable(stop_routes=(1, 0)))
+
+    # (b) route_stops index out of bounds (>= num_stops).
+    with pytest.raises(ValueError, match="route_stops\\[1\\]=2 out of range"):
+        parse_timetable_binary(_pack_raw_timetable(route_stops=(0, 2)))
+
+    # (c) stop_routes vs route_stops consistency: missing, extra, and unsorted.
+    with pytest.raises(ValueError, match="stop_routes mismatch at stop 1"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(0, 1, 1), stop_routes=(0,))
+        )
+
+    with pytest.raises(ValueError, match="stop_routes mismatch at stop 0"):
+        parse_timetable_binary(
+            _pack_raw_timetable(
+                stop_route_offsets=(0, 2, 3),
+                stop_routes=(0, 0, 0),
+            )
+        )
+
+    with pytest.raises(ValueError, match="stop_routes mismatch at stop 0"):
+        parse_timetable_binary(
+            _pack_raw_timetable(
+                stop_route_offsets=(0, 2, 4),
+                stop_routes=(1, 0, 0, 1),
+                route_stop_offsets=(0, 2, 4),
+                route_trip_offsets=(0, 1, 1),
+                route_mode=(0, 3),
+                route_line_id=(0, 1),
+                route_stops=(0, 1, 0, 1),
+                route_name_offsets=(0, 2, 4),
+                route_names_utf8=b"R0R1",
+            )
+        )
+
+    # (d) Per-trip stop-time count mismatches parent route stop count.
+    with pytest.raises(ValueError, match="has 1 stop times, expected 2"):
+        parse_timetable_binary(
+            _pack_raw_timetable(
+                trip_stop_time_offsets=(0, 1),
+                arrival_mins=(480,),
+                departure_mins=(480,),
+            )
+        )
+
+    # (e) Stop-time out of range (> 1680 when != 0xFFFF).
+    with pytest.raises(ValueError, match="stop time out of range"):
+        parse_timetable_binary(
+            _pack_raw_timetable(arrival_mins=(480, 1681), departure_mins=(480, 1681))
+        )
+
+    # (e) Decreasing stop times within a stop (departure < arrival).
+    with pytest.raises(ValueError, match="stop times decreasing"):
+        parse_timetable_binary(
+            _pack_raw_timetable(arrival_mins=(480, 485), departure_mins=(479, 485))
+        )
+
+    # (e) Decreasing stop times across stops (next arrival < prior departure).
+    with pytest.raises(ValueError, match="stop times decreasing"):
+        parse_timetable_binary(
+            _pack_raw_timetable(arrival_mins=(480, 484), departure_mins=(485, 486))
+        )
+
+    # (f) transfer_to_stop index out of bounds (>= num_stops).
+    with pytest.raises(ValueError, match="transfer_to_stop\\[0\\]=2 out of range"):
+        parse_timetable_binary(_pack_raw_timetable(transfer_to_stop=(2,)))
+
+
+def test_validate_snapshot_dir_rejects_corrupt_files_and_station_overflow(
+    tmp_path: Path,
+) -> None:
+    """Reject corrupt binaries, bad manifest JSON, and walks > timetable stops."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_corrupt"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="corrupt-v1",
+    )
+    originals = {name: (snap_dir / name).read_bytes() for name in SNAPSHOT_FILES}
+
+    # walks.num_stations > timetable.num_stops (sample timetable has 8 stops).
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0,) + (1,) * 20,
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / "h3_walks.bin",
+    )
+    orig_manifest = json.loads(originals["manifest.json"].decode("utf-8"))
+    (snap_dir / "manifest.json").write_text(
+        json.dumps({**orig_manifest, "stations": 20, "hexes": 1}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="exceeds timetable stop count"):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt delays.bin.
+    (snap_dir / "h3_walks.bin").write_bytes(originals["h3_walks.bin"])
+    (snap_dir / "manifest.json").write_bytes(originals["manifest.json"])
+    (snap_dir / "delays.bin").write_bytes(b"BAD_DELAYS")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt h3_walks.bin.
+    (snap_dir / "delays.bin").write_bytes(originals["delays.bin"])
+    (snap_dir / "h3_walks.bin").write_bytes(b"BAD_WALKS")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt rents.bin.
+    (snap_dir / "h3_walks.bin").write_bytes(originals["h3_walks.bin"])
+    (snap_dir / "rents.bin").write_bytes(b"BAD_RENTS")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # Invalid JSON in manifest.json.
+    (snap_dir / "rents.bin").write_bytes(originals["rents.bin"])
+    (snap_dir / "manifest.json").write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid JSON in manifest.json"):
+        validate_snapshot_dir(snap_dir)
