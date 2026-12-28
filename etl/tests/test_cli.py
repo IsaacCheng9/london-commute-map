@@ -409,7 +409,7 @@ def test_main_tfl_compact_defaults_date_to_yesterday_utc(
 
 @pytest.mark.parametrize(
     "bad_date",
-    ["not-a-date", "20260401", "2026-13-01", "2026-W01-1"],
+    ["not-a-date", "20260401", "2026-13-01", "2026-W01-1", "2026-04- 1"],
 )
 def test_main_tfl_compact_rejects_invalid_date(
     bad_date: str,

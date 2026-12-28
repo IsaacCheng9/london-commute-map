@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -46,10 +47,10 @@ def _parse_iso_date(value: str) -> date:
     Raises:
         argparse.ArgumentTypeError: If value is not a valid YYYY-MM-DD date.
     """
-    if len(value) != 10:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         raise argparse.ArgumentTypeError(f"Invalid date {value!r}: expected YYYY-MM-DD")
     try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
+        return date.fromisoformat(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(
             f"Invalid date {value!r}: expected YYYY-MM-DD"

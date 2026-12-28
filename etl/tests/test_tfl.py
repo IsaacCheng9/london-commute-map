@@ -356,6 +356,44 @@ def test_fetch_rejects_non_list_json_and_unknown_hub() -> None:
             )
 
 
+@pytest.mark.parametrize("status_code", [403, 500])
+def test_fetch_redacts_app_key_from_http_status_error(
+    status_code: int,
+) -> None:
+    """Redact app_key from HTTPStatusError messages and suppress the cause."""
+    secret_key = "SUPER_SECRET_KEY_123"
+    headers = {"Retry-After": "0"} if status_code == 500 else None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, headers=headers)
+
+    polled_at = datetime(2026, 4, 1, 8, 30, 0, tzinfo=UTC)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(httpx.HTTPStatusError) as status_exc:
+            fetch_line_statuses(
+                client,
+                polled_at_utc=polled_at,
+                app_key=secret_key,
+            )
+
+        with pytest.raises(httpx.HTTPStatusError) as arrivals_exc:
+            fetch_stop_arrivals(
+                client,
+                hub_key="victoria",
+                stop_point_id="940GZZLUVIC",
+                polled_at_utc=polled_at,
+                app_key=secret_key,
+            )
+
+    for exc_info in (status_exc, arrivals_exc):
+        exc = exc_info.value
+        assert exc.response.status_code == status_code
+        assert secret_key not in str(exc)
+        assert "app_key=REDACTED" in str(exc)
+        assert exc.__cause__ is None
+        assert exc.__suppress_context__ is True
+
+
 def test_write_parquet_atomic_removes_tmp_file_on_replace_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

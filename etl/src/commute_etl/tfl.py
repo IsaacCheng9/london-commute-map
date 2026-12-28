@@ -365,6 +365,54 @@ def parse_stop_arrivals(
     return pl.DataFrame(rows, schema=ARRIVAL_SCHEMA)
 
 
+def _tfl_get_json(
+    client: httpx.Client,
+    url: str,
+    *,
+    app_key: str | None = None,
+) -> list[Any]:
+    """Fetch a JSON list from a TfL endpoint, redacting app_key on HTTP errors.
+
+    Args:
+        client: Active httpx.Client used for the HTTP request.
+        url: Fully qualified TfL endpoint URL.
+        app_key: Optional TfL Unified API application key.
+
+    Returns:
+        Deserialised JSON list payload.
+
+    Raises:
+        httpx.HTTPStatusError: On HTTP failure, with any app_key query
+            parameter redacted from the error message.
+        ValueError: If the API response is not a JSON list.
+    """
+    try:
+        response = request_with_retry(
+            client,
+            "GET",
+            url,
+            params=_build_params(app_key),
+        )
+    except httpx.HTTPStatusError as exc:
+        raw_url = exc.request.url
+        if "app_key" not in raw_url.params:
+            raise
+        redacted_url = raw_url.copy_set_param("app_key", "REDACTED")
+        message = str(exc).replace(str(raw_url), str(redacted_url))
+        raise httpx.HTTPStatusError(
+            message,
+            request=exc.request,
+            response=exc.response,
+        ) from None
+
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError(
+            f"Expected list response from {url}, got {type(payload).__name__}"
+        )
+    return payload
+
+
 def fetch_line_statuses(
     client: httpx.Client,
     *,
@@ -386,20 +434,11 @@ def fetch_line_statuses(
         Typed Polars DataFrame conforming to STATUS_SCHEMA.
 
     Raises:
+        httpx.HTTPStatusError: On HTTP failure, with app_key redacted.
         ValueError: If the API response is not a JSON list.
     """
     url = f"{base_url.rstrip('/')}/Line/Mode/{','.join(modes)}/Status"
-    response = request_with_retry(
-        client,
-        "GET",
-        url,
-        params=_build_params(app_key),
-    )
-    payload = response.json()
-    if not isinstance(payload, list):
-        raise ValueError(
-            f"Expected list response from {url}, got {type(payload).__name__}"
-        )
+    payload = _tfl_get_json(client, url, app_key=app_key)
     return parse_line_statuses(payload, polled_at_utc)
 
 
@@ -426,20 +465,11 @@ def fetch_stop_arrivals(
         Typed Polars DataFrame conforming to ARRIVAL_SCHEMA.
 
     Raises:
+        httpx.HTTPStatusError: On HTTP failure, with app_key redacted.
         ValueError: If the API response is not a JSON list.
     """
     url = f"{base_url.rstrip('/')}/StopPoint/{stop_point_id}/Arrivals"
-    response = request_with_retry(
-        client,
-        "GET",
-        url,
-        params=_build_params(app_key),
-    )
-    payload = response.json()
-    if not isinstance(payload, list):
-        raise ValueError(
-            f"Expected list response from {url}, got {type(payload).__name__}"
-        )
+    payload = _tfl_get_json(client, url, app_key=app_key)
     return parse_stop_arrivals(
         payload,
         hub_key=hub_key,
