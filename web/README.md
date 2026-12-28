@@ -23,10 +23,10 @@ Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles
 ## How Results Are Calculated
 
 - Weekday views arrive by 09:00. The Saturday view leaves the office at 23:30 and shows scheduled times.
-- Each weekday result uses 50 random draws with a fixed seed, so it is the same every time.
+- P50 and P90 depend on the engine. The demo adds fixed delays for each line, while the Rust engine uses 50 random draws with a fixed seed. Both give the same result every time.
 - A dropped pin uses the station with the shortest walk, and that walk is added to the journey.
 - With two offices, each area shows the longer of the two commutes.
-- National Rail reliability is measured per service, while TfL reliability is only known per line. The journey card explains this.
+- With real data, National Rail reliability will be per service, but TfL reliability will only be per line. The journey card explains this.
 
 ## Deployment
 

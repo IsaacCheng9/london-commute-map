@@ -28,7 +28,7 @@ Most commute maps assume every train runs on time. This one also shows what happ
 
 - **Journey breakdown** – click a neighbourhood to see each walk, train and change, and which part is most likely to go wrong
 - **Two offices** – find areas that work for both you and a partner
-- **Rents** – colour the map by monthly rent, or hide areas over your budget
+- **Rents** – colour the map by monthly rent, or fade out areas over your budget
 - **Any workplace** – choose one of seven office areas or drop your own pin
 
 ## Screenshots
@@ -41,16 +41,16 @@ Most commute maps assume every train runs on time. This one also shows what happ
 </details>
 
 <details>
-<summary>Areas that suit two offices</summary>
+<summary>Areas that suit two offices, even on a bad day</summary>
 
-![Commute times that work for both King's Cross and Canary Wharf](docs/couple.jpg)
+![Commute times on a bad day that work for both King's Cross and Canary Wharf](docs/couple.jpg)
 
 </details>
 
 <details>
-<summary>Coloured by monthly rent</summary>
+<summary>Areas you can reach on a bad day, coloured by monthly rent</summary>
 
-![Areas within reach of King's Cross, coloured by monthly rent](docs/rent.jpg)
+![Areas within reach of King's Cross on a bad day, coloured by monthly rent](docs/rent.jpg)
 
 </details>
 
@@ -60,7 +60,7 @@ Start with the map. The other steps are only needed to work on the routing engin
 
 ### 1. The Map
 
-You need [Node.js](https://nodejs.org) 24.15 or later (22.22.2 or later also works on version 22). There are no API keys to set up.
+You need [Node.js](https://nodejs.org) 22.22.2+, 24.15+ or 26+. There are no API keys to set up.
 
 ```bash
 cd web
@@ -137,7 +137,7 @@ The map can't load these yet, because it also needs delay data that nothing buil
 
 ### 4. Tests and Checks
 
-These are the checks that run on every pull request:
+Pull requests run these checks for the parts they change:
 
 | Part | Folder | Commands |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ flowchart LR
   D --> E[Map<br>TypeScript]
 ```
 
-The data pipeline does the slow work ahead of time, so the map needs no server. All routing happens in the browser. To estimate a typical day and a bad day, the engine replays the timetable 50 times with random delays and cancellations, then takes the middle and near-worst results.
+The data pipeline does the slow work ahead of time, so the map needs no server. All routing happens in the browser. To estimate a typical day and a bad day, the engine replays the timetable 50 times with random delays and cancellations, then takes the middle and near-worst results. The demo is simpler and adds fixed delays for each line.
 
 | Folder | Contents | Guide |
 | --- | --- | --- |

@@ -69,7 +69,7 @@ The header continues with a `u32` count of delay profiles. Each field below cove
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `p_cancel_bps` | `u16` | Chance of cancellation in hundredths of a percent, `0` to `10000` |
-| `quantiles_s` | 9 x `i16` | Delay in seconds at nine points from the 10th to the 99th percentile, never decreasing |
+| `delay_quantiles_s` | 9 x `i16` | Delay in seconds at the 10th, 25th, 50th, 60th, 70th, 80th, 90th, 95th and 99th percentiles, never decreasing |
 
 ### `h3_walks.bin`
 

@@ -8,7 +8,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`timetable build`](#tube-and-dlr-timetables) | Builds `timetable.bin` and the station list | No |
 | [`walks build`](#walking-times) | Builds `h3_walks.bin`, the walking times around each station | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
-| [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended) |
+| [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
 | [`tfl compact`](#live-tfl-data) | Merges a day of recordings into one file | Cloudflare R2 |
 | [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance | Rail Data Marketplace |
 
@@ -193,7 +193,8 @@ uv run commute-etl hsp probe \
   --from-time 0730 \
   --to-time 0930 \
   --days WEEKDAY \
-  --tolerance 3 5 10
+  --tolerance 3 5 10 \
+  --out-dir ../data/hsp/service_metrics
 ```
 
-Results are saved in date chunks under `data/hsp/service_metrics`, or `--out-dir`. Running the same command again continues where it stopped, unless you pass `--force`. `--base-url` or `RDM_HSP_BASE_URL` changes the API address.
+Results are saved in date chunks in the `--out-dir` folder. Running the same command again continues where it stopped, unless you pass `--force`. `--base-url` or `RDM_HSP_BASE_URL` changes the API address.
