@@ -12,8 +12,8 @@ use std::fmt::Debug;
 use router_core::fixtures::TimetableBuilder;
 use router_core::snapshot::{
     DelayTable, MAGIC_DELAYS, MAGIC_RENTS, MAGIC_TIMETABLE, MAGIC_WALKS, MAX_HEXES, MAX_ROUTES,
-    MAX_STOPS, NO_DELAY_PROFILE, RentTable, SnapshotError, Timetable, TransitMode,
-    WINDOW_WEEKDAY_AM, WalkTable,
+    MAX_STOP_TIME_MINS, MAX_STOPS, NO_DELAY_PROFILE, NOT_SERVED, RentTable, SnapshotError,
+    Timetable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable,
 };
 
 const H3_LOW: u64 = 0x0891_94ad_1683_ffff;
@@ -302,6 +302,36 @@ fn timetable_bytes_report_exact_corruption() {
                     actual: 1,
                 },
             ),
+            // Trip 0 runs 480 -> 490 and trip 1 runs 500 -> 510.
+            (
+                99,
+                &1_681u16.to_le_bytes(),
+                SnapshotError::StopTimeOutOfRange {
+                    trip_id: 1,
+                    stop_index: 1,
+                    value: 1_681,
+                },
+            ),
+            // Arrive at the second stop before leaving the first.
+            (
+                95,
+                &479u16.to_le_bytes(),
+                SnapshotError::StopTimesDecreasing {
+                    trip_id: 0,
+                    stop_index: 1,
+                },
+            ),
+            // Leave the second stop before arriving there.
+            (
+                103,
+                &489u16.to_le_bytes(),
+                SnapshotError::StopTimesDecreasing {
+                    trip_id: 0,
+                    stop_index: 1,
+                },
+            ),
+            // Unlist route 0 from stop 0, which gives stop 1 a repeated entry.
+            (40, &[0], SnapshotError::StopRoutesMismatch { stop_id: 0 }),
             (109, &[1], bad_csr("transfer_offsets", NONZERO_START)),
             (121, &[2, 0], out_of_bounds("transfer_to_stop", 0, 2, 2)),
             (124, &[1], bad_csr("stop_names_utf8", NONZERO_START)),
@@ -341,6 +371,84 @@ fn timetable_bytes_report_exact_corruption() {
             needed: 1,
             remaining: 0,
         })
+    );
+}
+
+fn build_trip(arrivals: Vec<u16>, departures: Vec<u16>) -> Result<Timetable, SnapshotError> {
+    let mut b = TimetableBuilder::new();
+    let stops = (0..arrivals.len())
+        .map(|i| b.add_stop(format!("S{i}")))
+        .collect();
+    let route = b.add_route("R", TransitMode::Tube, 1, stops);
+    b.add_trip(
+        route,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        arrivals,
+        departures,
+    );
+    b.build()
+}
+
+#[test]
+fn stop_times_allow_the_limit_and_skipped_stops() {
+    let limit = MAX_STOP_TIME_MINS;
+    build_trip(vec![limit; 2], vec![limit; 2]).unwrap();
+    build_trip(
+        vec![NOT_SERVED, NOT_SERVED, 490],
+        vec![480, NOT_SERVED, NOT_SERVED],
+    )
+    .unwrap();
+
+    // A skipped stop must not hide a decrease across it.
+    assert_eq!(
+        build_trip(vec![480, NOT_SERVED, 479], vec![480, NOT_SERVED, 479]),
+        Err(SnapshotError::StopTimesDecreasing {
+            trip_id: 0,
+            stop_index: 2,
+        })
+    );
+}
+
+#[test]
+fn stop_routes_must_match_route_stops() {
+    let mut b = TimetableBuilder::new();
+    let a = b.add_stop("A");
+    let c = b.add_stop("B");
+    let _unserved = b.add_stop("C");
+    // Route 0 is a loop, so A appears twice in route_stops but once here.
+    b.add_route("Loop", TransitMode::Tube, 1, vec![a, c, a]);
+    b.add_route("Line", TransitMode::Tube, 2, vec![a, c]);
+    let valid = b.build().unwrap();
+    assert_eq!(valid.stop_route_offsets, [0, 2, 4, 4]);
+    assert_eq!(valid.stop_routes, [0, 1, 0, 1]);
+
+    let mismatch = |stop_id| SnapshotError::StopRoutesMismatch { stop_id };
+    assert_fields_rejected(
+        &valid,
+        Timetable::validate,
+        &[
+            // Out of order.
+            (|t| t.stop_routes = vec![1, 0, 0, 1], mismatch(0)),
+            // Repeated in place of a missing route.
+            (|t| t.stop_routes = vec![0, 0, 0, 1], mismatch(0)),
+            // Missing from B.
+            (
+                |t| {
+                    t.stop_routes = vec![0, 1, 0];
+                    t.stop_route_offsets = vec![0, 2, 3, 3];
+                },
+                mismatch(1),
+            ),
+            // Listed at C, where no route calls.
+            (
+                |t| {
+                    t.stop_routes = vec![0, 1, 0, 1, 1];
+                    t.stop_route_offsets = vec![0, 2, 4, 5];
+                },
+                mismatch(2),
+            ),
+        ],
     );
 }
 

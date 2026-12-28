@@ -16,7 +16,7 @@ All four snapshot files use packed little-endian encoding, format version `1`, s
 | --- | --- | --- | --- |
 | `h3_walks.bin` | `LCMW` | 20 B (`num_hexes`, `num_stations`, `num_edges`) | Strictly ascending H3 Res-9 `u64` indices (`<= 65535`), station edge CSR, `u16` hex IDs, `u8` walk minutes (`0..=20`) |
 | `rents.bin` | `LCMR` | 12 B (`num_hexes`) | Strictly ascending H3 Res-9 `u64` indices, `u16` median rent GBP (`0` = missing), `u16` median price k GBP (`0` = missing) |
-| `timetable.bin` | `LCMT` | 36 B (`num_stops`, `num_routes`, `num_trips`, `num_route_stops`, `num_stop_times`, `num_transfers`, `num_stop_routes`) | Structure-of-Arrays RAPTOR tables, midnight-rollover `u16` minutes (`u16::MAX` = not served), transfers CSR, UTF-8 stop/route name CSRs |
+| `timetable.bin` | `LCMT` | 36 B (`num_stops`, `num_routes`, `num_trips`, `num_route_stops`, `num_stop_times`, `num_transfers`, `num_stop_routes`) | Structure-of-Arrays RAPTOR tables, ascending `stop_routes` matching `route_stops`, midnight-rollover `u16` minutes that never decrease along a trip (`0..=1680`, `u16::MAX` = not served), transfers CSR, UTF-8 stop/route name CSRs |
 | `delays.bin` | `LCMD` | 12 B (`num_profiles`) | `u16` cancellation probabilities in basis points (`0..=10000`), 9 monotonic `i16` delay quantiles in seconds per profile (`p10..p99`) |
 
 ## CLI Usage
@@ -42,6 +42,8 @@ cargo run -p router-cli -- explain --journey "Hatfield"
 ```
 
 ## Verification and WASM Checks
+
+[`rust-toolchain.toml`](../rust-toolchain.toml) pins the Rust version for local builds and CI, so new Clippy lints only appear when the pin is raised. `rustup` installs that version on first use.
 
 ```bash
 cargo fmt --all -- --check
