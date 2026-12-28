@@ -26,6 +26,9 @@ vi.mock("maplibre-gl", () => ({
       on(name: string, ...args: ((event: unknown) => void)[]) {
         listeners.set(name, args.at(-1)!);
       }
+      once(name: string, listener: (event: unknown) => void) {
+        listeners.set(name, listener);
+      }
       addLayer = addLayer;
       addControl() {}
       addSource() {}
@@ -103,6 +106,8 @@ describe("application routing and map interactions", () => {
   beforeEach(async () => {
     vi.resetModules();
     requests.length = 0;
+    addLayer.mockClear();
+    setData.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
@@ -119,7 +124,8 @@ describe("application routing and map interactions", () => {
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
     await route();
-    listeners.get("load")!({});
+    // Leave "load" unfired, as when a basemap tile never responds.
+    listeners.get("style.load")?.({});
   });
 
   afterEach(() => {
@@ -132,7 +138,14 @@ describe("application routing and map interactions", () => {
     vi.unstubAllGlobals();
   });
 
-  it("applies pending data on load and wires the overlay and mobile sheet", () => {
+  it("draws the hexes once when the basemap never finishes loading", () => {
+    expect(addLayer).toHaveBeenCalledTimes(3);
+    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    listeners.get("load")?.({});
+    expect(addLayer).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies pending data on style load and wires the overlay and mobile sheet", () => {
     expect(addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "commute-hexes-fill",

@@ -106,7 +106,10 @@ export class CommuteMapController {
       "bottom-right",
     );
 
-    this.map.on("load", () => {
+    // Wait for the style only. "load" also waits for every basemap tile, so one
+    // stalled request would hide the hexes. MapLibre loads an inline style on a
+    // later frame, so this listener cannot miss the event.
+    this.map.once("style.load", () => {
       this.setupHexLayers();
       this.mapReady = true;
       if (this.pendingGeoJson) {
