@@ -8,7 +8,7 @@
 
 Most commute maps assume every train runs on time. This one also shows what happens when trains are late or cancelled, and how long it takes to get home late on a Saturday. Pick an office, and the map colours each neighbourhood by its door-to-door time, including walking and changes.
 
-![Commute times to King's Cross on a bad day, with the journey from Peckham Rye broken down step by step](docs/journey.jpg)
+![Commute times to King's Cross on a bad day, with the journey from Peckham Rye broken down step by step](https://github.com/user-attachments/assets/38a153df-0bde-43c4-82a1-380c6131211a)
 
 > [!NOTE]
 > This is a work in progress. The map runs on built-in demo data, so its times, delays and rents are illustrative. See [Project Status](#project-status) for what uses real data.
@@ -36,21 +36,21 @@ Most commute maps assume every train runs on time. This one also shows what happ
 <details>
 <summary>The same commute if every train runs on time</summary>
 
-![Scheduled commute times to King's Cross](docs/scheduled.jpg)
+![Scheduled commute times to King's Cross](https://github.com/user-attachments/assets/bc994344-77b8-4979-955d-fd8855108ea9)
 
 </details>
 
 <details>
 <summary>Areas that suit two offices, even on a bad day</summary>
 
-![Commute times on a bad day that work for both King's Cross and Canary Wharf](docs/couple.jpg)
+![Commute times on a bad day that work for both King's Cross and Canary Wharf](https://github.com/user-attachments/assets/a73ee982-fa6c-4022-aa2d-e7b9f12a6c76)
 
 </details>
 
 <details>
 <summary>Areas you can reach on a bad day, coloured by monthly rent</summary>
 
-![Areas within reach of King's Cross on a bad day, coloured by monthly rent](docs/rent.jpg)
+![Areas within reach of King's Cross on a bad day, coloured by monthly rent](https://github.com/user-attachments/assets/60ed93c5-974a-4f34-af03-22afd16f384e)
 
 </details>
 
@@ -133,11 +133,11 @@ uv run commute-etl walks build \
   --stations ../data/stations.parquet --out ../data/h3_walks.bin
 ```
 
-The map can't load these yet, because it also needs delay data that nothing builds so far. The [data pipeline guide](etl/README.md) covers the other commands, including rents and live TfL data, and which ones need an API key.
+The map isn't ready for these yet. It also needs rents and delay data, and nothing builds the delay data so far. The [data pipeline guide](etl/README.md) covers the other commands, including rents and live TfL data, and which ones need an API key.
 
 ### 4. Tests and Checks
 
-Pull requests run these checks for the parts they change:
+Pull requests always run the data pipeline checks, and run the others when those parts change:
 
 | Part | Folder | Commands |
 | --- | --- | --- |

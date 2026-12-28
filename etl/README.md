@@ -92,7 +92,7 @@ uv run commute-etl walks build \
   --out ../data/h3_walks.bin
 ```
 
-- Stations outside Greater London, such as Amersham and Epping, get no walking times from this extract. The summary counts them as 'unsnapped'.
+- Stations outside Greater London, such as Amersham and Epping, only cover the hexagon they are in, as this extract has no streets around them. The summary counts them as 'unsnapped'.
 - `--max-walk-mins` (up to `20`, the default), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.
 - `--parquet-out` also writes a readable copy.
 - `--stations` accepts any CSV or Parquet file with `station_id`, `lat`, `lon` and, optionally, `name`. IDs must count up from 0 without gaps.
