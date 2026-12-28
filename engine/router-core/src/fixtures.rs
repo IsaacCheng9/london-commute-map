@@ -247,6 +247,16 @@ pub struct ValidationJourney {
     pub sat_late_depart_mins: Option<u16>,
 }
 
+/// Derives realistic synthetic 1-bed, 2-bed, and 3-bed monthly rents (rounded
+/// to the nearest GBP 10) from an all-property median rent.
+const fn bedroom_rents_from_all(all_rent_gbp: u16) -> (u16, u16, u16) {
+    let base = all_rent_gbp as u32;
+    let rent_1bed = ((base * 78 / 100 + 5) / 10 * 10) as u16;
+    let rent_2bed = ((base * 105 / 100 + 5) / 10 * 10) as u16;
+    let rent_3bed = ((base * 135 / 100 + 5) / 10 * 10) as u16;
+    (rent_1bed, rent_2bed, rent_3bed)
+}
+
 /// Complete synthetic London validation snapshot bundle.
 #[derive(Debug, Clone)]
 pub struct LondonFixture {
@@ -805,11 +815,18 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     let mut station_hex = vec![0; num_stations];
     let mut hex_h3_indices = Vec::with_capacity(num_stations);
     let mut median_rent_gbp = Vec::with_capacity(num_stations);
+    let mut median_rent_1bed_gbp = Vec::with_capacity(num_stations);
+    let mut median_rent_2bed_gbp = Vec::with_capacity(num_stations);
+    let mut median_rent_3bed_gbp = Vec::with_capacity(num_stations);
     let mut median_price_k_gbp = Vec::with_capacity(num_stations);
     for (index, (h3, station, rent, price)) in cells.into_iter().enumerate() {
+        let (rent_1bed, rent_2bed, rent_3bed) = bedroom_rents_from_all(rent);
         station_hex[usize::from(station)] = index;
         hex_h3_indices.push(h3);
         median_rent_gbp.push(rent);
+        median_rent_1bed_gbp.push(rent_1bed);
+        median_rent_2bed_gbp.push(rent_2bed);
+        median_rent_3bed_gbp.push(rent_3bed);
         median_price_k_gbp.push(price);
     }
     let hex = |station: u16| station_hex[usize::from(station)];
@@ -847,6 +864,9 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         flags: 0,
         hex_h3_indices,
         median_rent_gbp,
+        median_rent_1bed_gbp,
+        median_rent_2bed_gbp,
+        median_rent_3bed_gbp,
         median_price_k_gbp,
     };
     rents
@@ -1195,17 +1215,27 @@ pub fn build_benchmark_fixture(
     walks.validate().expect("benchmark walks must be valid");
 
     let mut median_rent_gbp = Vec::with_capacity(num_hexes);
+    let mut median_rent_1bed_gbp = Vec::with_capacity(num_hexes);
+    let mut median_rent_2bed_gbp = Vec::with_capacity(num_hexes);
+    let mut median_rent_3bed_gbp = Vec::with_capacity(num_hexes);
     let mut median_price_k_gbp = Vec::with_capacity(num_hexes);
     for _ in 0..num_hexes {
         let rent = 1400 + rng.next_bounded_u16(1800);
+        let (rent_1bed, rent_2bed, rent_3bed) = bedroom_rents_from_all(rent);
         let price_k = 380 + rng.next_bounded_u16(750);
         median_rent_gbp.push(rent);
+        median_rent_1bed_gbp.push(rent_1bed);
+        median_rent_2bed_gbp.push(rent_2bed);
+        median_rent_3bed_gbp.push(rent_3bed);
         median_price_k_gbp.push(price_k);
     }
     let rents = RentTable {
         flags: 0,
         hex_h3_indices,
         median_rent_gbp,
+        median_rent_1bed_gbp,
+        median_rent_2bed_gbp,
+        median_rent_3bed_gbp,
         median_price_k_gbp,
     };
     rents.validate().expect("benchmark rents must be valid");

@@ -15,8 +15,12 @@ pub const MAGIC_TIMETABLE: [u8; 4] = *b"LCMT";
 /// Magic header for `delays.bin`.
 pub const MAGIC_DELAYS: [u8; 4] = *b"LCMD";
 
-/// Current canonical binary snapshot format version.
+/// Current canonical binary snapshot format version for walks, delays, and timetables.
 pub const SNAPSHOT_VERSION: u16 = 1;
+/// Legacy `rents.bin` (`LCMR`) format version without bedroom rent bands.
+pub const RENTS_VERSION_V1: u16 = 1;
+/// Current canonical `rents.bin` (`LCMR`) format version with bedroom rent bands.
+pub const RENTS_VERSION_V2: u16 = 2;
 
 /// Maximum number of H3 hexes supported by `u16` hex indexing.
 pub const MAX_HEXES: usize = 65_535;
@@ -103,6 +107,9 @@ pub enum SnapshotError {
         actual: u16,
     },
     UnsupportedWalkFlags {
+        flags: u16,
+    },
+    UnsupportedRentFlags {
         flags: u16,
     },
     WalkEdgesNotStrictlyAscending {
@@ -206,6 +213,7 @@ impl fmt::Display for SnapshotError {
                 "unsupported snapshot version: expected {expected}, got {actual}"
             ),
             Self::UnsupportedWalkFlags { flags } => write!(f, "unsupported v1 walk flags: {flags}"),
+            Self::UnsupportedRentFlags { flags } => write!(f, "unsupported rent flags: {flags}"),
             Self::WalkEdgesNotStrictlyAscending { station_id } => {
                 write!(
                     f,
@@ -746,54 +754,82 @@ impl WalkTable {
     }
 }
 
+/// Decoded rent bands and sale price for a single H3 hex.
+///
+/// Zero entries in `rents.bin` represent missing data and are returned as `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct HexRentRecord {
+    pub median_rent_gbp: Option<u16>,
+    pub median_rent_1bed_gbp: Option<u16>,
+    pub median_rent_2bed_gbp: Option<u16>,
+    pub median_rent_3bed_gbp: Option<u16>,
+    pub median_price_k_gbp: Option<u16>,
+}
+
 /// Decoded `rents.bin` H3 hex rent and property price snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RentTable {
     pub flags: u16,
     pub hex_h3_indices: Vec<u64>,
     pub median_rent_gbp: Vec<u16>,
+    pub median_rent_1bed_gbp: Vec<u16>,
+    pub median_rent_2bed_gbp: Vec<u16>,
+    pub median_rent_3bed_gbp: Vec<u16>,
     pub median_price_k_gbp: Vec<u16>,
 }
 
 impl RentTable {
     /// Validates structural invariants of this rent table.
     pub fn validate(&self) -> Result<(), SnapshotError> {
+        if self.flags != 0 {
+            return Err(SnapshotError::UnsupportedRentFlags { flags: self.flags });
+        }
         let num_hexes = self.hex_h3_indices.len();
         validate_strictly_ascending_u64(&self.hex_h3_indices)?;
-        if self.median_rent_gbp.len() != num_hexes {
-            return Err(SnapshotError::InvalidArrayLength {
-                field: "median_rent_gbp",
-                expected: num_hexes,
-                actual: self.median_rent_gbp.len(),
-            });
-        }
-        if self.median_price_k_gbp.len() != num_hexes {
-            return Err(SnapshotError::InvalidArrayLength {
-                field: "median_price_k_gbp",
-                expected: num_hexes,
-                actual: self.median_price_k_gbp.len(),
-            });
+        for (field, values) in [
+            ("median_rent_gbp", &self.median_rent_gbp),
+            ("median_rent_1bed_gbp", &self.median_rent_1bed_gbp),
+            ("median_rent_2bed_gbp", &self.median_rent_2bed_gbp),
+            ("median_rent_3bed_gbp", &self.median_rent_3bed_gbp),
+            ("median_price_k_gbp", &self.median_price_k_gbp),
+        ] {
+            if values.len() != num_hexes {
+                return Err(SnapshotError::InvalidArrayLength {
+                    field,
+                    expected: num_hexes,
+                    actual: values.len(),
+                });
+            }
         }
         Ok(())
     }
 
-    /// Decodes a `RentTable` from canonical `rents.bin` bytes.
+    /// Decodes a `RentTable` from canonical `LCMR` v2 or legacy `LCMR` v1 bytes.
+    ///
+    /// Legacy v1 payloads omit the three bedroom-band arrays and decode with
+    /// `0` (missing) for every hex in `median_rent_1bed_gbp`,
+    /// `median_rent_2bed_gbp`, and `median_rent_3bed_gbp`.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SnapshotError> {
         let mut reader = ByteReader::new(bytes);
         reader.read_magic(MAGIC_RENTS)?;
         let version = reader.read_u16("version")?;
-        if version != SNAPSHOT_VERSION {
-            return Err(SnapshotError::UnsupportedVersion {
-                expected: SNAPSHOT_VERSION,
-                actual: version,
-            });
-        }
+        let bytes_per_hex = match version {
+            RENTS_VERSION_V1 => 12usize,
+            RENTS_VERSION_V2 => 18usize,
+            other => {
+                return Err(SnapshotError::UnsupportedVersion {
+                    expected: RENTS_VERSION_V2,
+                    actual: other,
+                });
+            }
+        };
         let flags = reader.read_u16("flags")?;
         let num_hexes = reader.read_u32("num_hexes")? as usize;
 
         let expected_len = checked_add(
             12,
-            checked_mul(12, num_hexes, "rents body bytes")?,
+            checked_mul(bytes_per_hex, num_hexes, "rents body bytes")?,
             "rents.bin total bytes",
         )?;
         if bytes.len() != expected_len {
@@ -805,6 +841,16 @@ impl RentTable {
 
         let hex_h3_indices = reader.read_vec_u64(num_hexes, "hex_h3_indices")?;
         let median_rent_gbp = reader.read_vec_u16(num_hexes, "median_rent_gbp")?;
+        let (median_rent_1bed_gbp, median_rent_2bed_gbp, median_rent_3bed_gbp) =
+            if version == RENTS_VERSION_V2 {
+                (
+                    reader.read_vec_u16(num_hexes, "median_rent_1bed_gbp")?,
+                    reader.read_vec_u16(num_hexes, "median_rent_2bed_gbp")?,
+                    reader.read_vec_u16(num_hexes, "median_rent_3bed_gbp")?,
+                )
+            } else {
+                (vec![0; num_hexes], vec![0; num_hexes], vec![0; num_hexes])
+            };
         let median_price_k_gbp = reader.read_vec_u16(num_hexes, "median_price_k_gbp")?;
 
         debug_assert_eq!(reader.position(), bytes.len());
@@ -813,25 +859,28 @@ impl RentTable {
             flags,
             hex_h3_indices,
             median_rent_gbp,
+            median_rent_1bed_gbp,
+            median_rent_2bed_gbp,
+            median_rent_3bed_gbp,
             median_price_k_gbp,
         };
         table.validate()?;
         Ok(table)
     }
 
-    /// Encodes this `RentTable` into canonical `rents.bin` bytes.
+    /// Encodes this `RentTable` into canonical `LCMR` v2 `rents.bin` bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, SnapshotError> {
         self.validate()?;
         let num_hexes = self.hex_h3_indices.len();
         let total_len = checked_add(
             12,
-            checked_mul(12, num_hexes, "rents body bytes")?,
+            checked_mul(18, num_hexes, "rents body bytes")?,
             "rents.bin total bytes",
         )?;
 
         let mut out = Vec::with_capacity(total_len);
         out.extend_from_slice(&MAGIC_RENTS);
-        out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+        out.extend_from_slice(&RENTS_VERSION_V2.to_le_bytes());
         out.extend_from_slice(&self.flags.to_le_bytes());
         out.extend_from_slice(&u32_from_usize(num_hexes, "num_hexes")?.to_le_bytes());
 
@@ -839,6 +888,15 @@ impl RentTable {
             out.extend_from_slice(&h3.to_le_bytes());
         }
         for &rent in &self.median_rent_gbp {
+            out.extend_from_slice(&rent.to_le_bytes());
+        }
+        for &rent in &self.median_rent_1bed_gbp {
+            out.extend_from_slice(&rent.to_le_bytes());
+        }
+        for &rent in &self.median_rent_2bed_gbp {
+            out.extend_from_slice(&rent.to_le_bytes());
+        }
+        for &rent in &self.median_rent_3bed_gbp {
             out.extend_from_slice(&rent.to_le_bytes());
         }
         for &price in &self.median_price_k_gbp {
@@ -857,10 +915,22 @@ impl RentTable {
     /// Looks up `(median_rent_gbp, median_price_k_gbp)` for an H3 index.
     /// Zero values indicate missing data and are returned as `None`.
     pub fn lookup_h3(&self, h3_index: u64) -> Option<(Option<u16>, Option<u16>)> {
+        let record = self.lookup_bands(h3_index)?;
+        Some((record.median_rent_gbp, record.median_price_k_gbp))
+    }
+
+    /// Looks up all rent bands and sale price for an H3 index.
+    /// Zero values indicate missing data and are returned as `None`.
+    pub fn lookup_bands(&self, h3_index: u64) -> Option<HexRentRecord> {
         let idx = self.hex_h3_indices.binary_search(&h3_index).ok()?;
-        let rent = (self.median_rent_gbp[idx] != 0).then_some(self.median_rent_gbp[idx]);
-        let price = (self.median_price_k_gbp[idx] != 0).then_some(self.median_price_k_gbp[idx]);
-        Some((rent, price))
+        let nonzero = |value: u16| (value != 0).then_some(value);
+        Some(HexRentRecord {
+            median_rent_gbp: nonzero(self.median_rent_gbp[idx]),
+            median_rent_1bed_gbp: nonzero(self.median_rent_1bed_gbp[idx]),
+            median_rent_2bed_gbp: nonzero(self.median_rent_2bed_gbp[idx]),
+            median_rent_3bed_gbp: nonzero(self.median_rent_3bed_gbp[idx]),
+            median_price_k_gbp: nonzero(self.median_price_k_gbp[idx]),
+        })
     }
 }
 

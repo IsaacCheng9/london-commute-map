@@ -31,7 +31,7 @@ The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` on p
 
 ## Data File Formats
 
-The engine reads four files. This section is the reference for all of them. Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
+The engine reads four files. This section is the reference for all of them. Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `2` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
 
 | File | Name | Header | Contents | Built by |
 | --- | --- | --- | --- | --- |
@@ -84,13 +84,18 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 
 ### `rents.bin`
 
-The header continues with a `u32` count of hexagons.
+The header continues with a `u32` count of hexagons. Writers emit `version = 2` (18 bytes per hexagon):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `hex_h3_indices` | `u64` | H3 cells in ascending order |
-| `median_rent_gbp` | `u16` | Monthly rent in pounds, or `0` if unknown |
+| `median_rent_gbp` | `u16` | All-property monthly rent in pounds, or `0` if unknown |
+| `median_rent_1bed_gbp` | `u16` | 1-bedroom monthly rent in pounds, or `0` if unknown |
+| `median_rent_2bed_gbp` | `u16` | 2-bedroom monthly rent in pounds, or `0` if unknown |
+| `median_rent_3bed_gbp` | `u16` | 3-bedroom monthly rent in pounds, or `0` if unknown |
 | `median_price_k_gbp` | `u16` | Sale price in thousands of pounds, or `0` if unknown |
+
+Decoders also accept legacy `version = 1` files (12 bytes per hexagon, containing only `hex_h3_indices`, `median_rent_gbp` and `median_price_k_gbp`) and fill the three bedroom-band arrays with `0`.
 
 ## Development
 
