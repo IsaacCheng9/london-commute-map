@@ -125,6 +125,9 @@ function makeMockBundle(): RemoteSnapshotBundle {
       },
       hexH3Indices: [second],
       medianRentGbp: new Uint16Array([2100]),
+      medianRent1BedGbp: new Uint16Array([0]),
+      medianRent2BedGbp: new Uint16Array([0]),
+      medianRent3BedGbp: new Uint16Array([0]),
       medianPriceKGbp: new Uint16Array([512]),
     },
   };
@@ -759,6 +762,9 @@ describe("routerWorker message handler", () => {
         header: { ...base.rents.header, numHexes: 0 },
         hexH3Indices: [],
         medianRentGbp: new Uint16Array([]),
+        medianRent1BedGbp: new Uint16Array([]),
+        medianRent2BedGbp: new Uint16Array([]),
+        medianRent3BedGbp: new Uint16Array([]),
         medianPriceKGbp: new Uint16Array([]),
       },
     };
