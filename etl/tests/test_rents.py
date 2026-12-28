@@ -660,6 +660,61 @@ def test_write_rents_bin_validation_and_atomic_cleanup(
     assert [p.name for p in tmp_path.iterdir()] == ["rents.bin"]
 
 
+@pytest.mark.parametrize("source", ["postcodes.csv", "ons.csv", "ppd.csv", "hex.csv"])
+@pytest.mark.parametrize("output", ["rents.bin", "rents.parquet"])
+def test_build_rents_snapshot_preserves_inputs_on_collision(
+    tmp_path: Path, source: str, output: str
+) -> None:
+    """Reject either output aliasing any input before replacing any files."""
+    files = {
+        "postcodes.csv": "postcode,lat,lon,lsoa\nSW1A 1AA,51.5,-0.1,L1\n",
+        "ons.csv": "area_code,median_rent_gbp\nL1,2000\n",
+        "ppd.csv": "price,postcode\n450000,SW1A 1AA\n",
+        "hex.csv": f"hex_h3\n{h3.latlng_to_cell(51.5, -0.1, 9)}\n",
+        "rents.bin": "existing binary",
+        "rents.parquet": "existing parquet",
+    }
+    for name, contents in files.items():
+        (tmp_path / name).write_text(contents)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    collision = alias / source
+
+    with pytest.raises(ValueError, match="input"):
+        rents.build_rents_snapshot(
+            postcodes_path=tmp_path / "postcodes.csv",
+            ons_rents_path=tmp_path / "ons.csv",
+            ppd_path=tmp_path / "ppd.csv",
+            hex_filter_path=tmp_path / "hex.csv",
+            out_path=collision if output == "rents.bin" else tmp_path / "rents.bin",
+            parquet_out_path=(
+                collision if output == "rents.parquet" else tmp_path / "rents.parquet"
+            ),
+        )
+    for name, contents in files.items():
+        assert (tmp_path / name).read_bytes() == contents.encode()
+
+
+def test_build_rents_snapshot_rejects_shared_output(tmp_path: Path) -> None:
+    """Reject outputs resolving to the same destination before writing."""
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa\n")
+    ons = tmp_path / "ons.csv"
+    ons.write_text("area_code,median_rent_gbp\n")
+    out = tmp_path / "rents.bin"
+    out.write_bytes(b"existing snapshot")
+
+    with pytest.raises(ValueError, match="output"):
+        rents.build_rents_snapshot(
+            postcodes_path=postcodes,
+            ons_rents_path=ons,
+            out_path=out,
+            parquet_out_path=tmp_path / "nested" / ".." / out.name,
+        )
+    assert out.read_bytes() == b"existing snapshot"
+    assert not (tmp_path / "nested").exists()
+
+
 def test_build_rents_snapshot_writes_bin_and_parquet(tmp_path: Path) -> None:
     """Build rents.bin and ZSTD Parquet export and report coverage counts."""
     (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)

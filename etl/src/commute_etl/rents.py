@@ -1140,7 +1140,21 @@ def build_rents_snapshot(
 
     Returns:
         RentsBuildResult with coverage counts and written byte size.
+
+    Raises:
+        ValueError: If an output resolves to another output or an input,
+            or if the input data fails validation.
     """
+    inputs = (postcodes_path, ons_rents_path, ppd_path, hex_filter_path)
+    input_paths = {path.resolve() for path in inputs if path is not None}
+    outputs = (out_path, parquet_out_path)
+    output_paths = [path.resolve() for path in outputs if path is not None]
+    if len(set(output_paths)) != len(output_paths):
+        raise ValueError("Binary and Parquet output paths must be different")
+    for path in output_paths:
+        if path in input_paths:
+            raise ValueError(f"Rents output path would overwrite an input: {path}")
+
     table = build_rents_table(
         postcodes_path=postcodes_path,
         ons_rents_path=ons_rents_path,
