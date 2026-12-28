@@ -1,4 +1,4 @@
-"""National Rail Rail Data Marketplace HSP serviceMetrics probe."""
+"""Rail Data Marketplace HSP serviceMetrics probe."""
 
 import argparse
 import math
@@ -850,18 +850,23 @@ def _compute_weighted_punctuality(
 ) -> float | None:
     """Compute weighted punctuality percentage across chunks for one threshold.
 
-    Uses exact num_tolerance / (num_tolerance + num_not_tolerance) totals when
-    available, falling back to matched_services-weighted percent_tolerance.
+    Uses exact num_tolerance / (num_tolerance + num_not_tolerance) totals only
+    when every row provides both count fields, falling back to
+    matched_services-weighted percent_tolerance, then unweighted
+    percent_tolerance.
     """
     total_in = 0
     total_observed = 0
+    all_have_counts = bool(rows)
     for row in rows:
         num_in = row["num_tolerance"]
         num_out = row["num_not_tolerance"]
-        if num_in is not None and num_out is not None:
-            total_in += num_in
-            total_observed += num_in + num_out
-    if total_observed > 0:
+        if num_in is None or num_out is None:
+            all_have_counts = False
+            break
+        total_in += num_in
+        total_observed += num_in + num_out
+    if all_have_counts and total_observed > 0:
         return 100.0 * total_in / total_observed
 
     weighted_sum = 0.0
@@ -1066,7 +1071,7 @@ def register_hsp_commands(subparsers: Any) -> None:
     hsp_parser = subparsers.add_parser(
         "hsp",
         help="National Rail Historical Service Performance (HSP) commands.",
-        description="Query National Rail Rail Data Marketplace HSP endpoints.",
+        description="Query Rail Data Marketplace HSP endpoints.",
     )
     hsp_parser.set_defaults(handler=lambda _args: _print_subparser_help(hsp_parser))
     hsp_subparsers = hsp_parser.add_subparsers(dest="hsp_command")

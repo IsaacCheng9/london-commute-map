@@ -4,7 +4,7 @@ import json
 import os
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import polars as pl
@@ -522,6 +522,193 @@ def test_parse_service_metrics_service_without_metrics() -> None:
     assert row["matched_services"] == 2
     assert row["tolerance_value"] is None
     assert row["percent_tolerance"] is None
+
+
+@pytest.mark.parametrize("bad_payload", [[], "not-an-object", 123, None])
+def test_parse_service_metrics_rejects_non_mapping_payload(
+    bad_payload: Any,
+) -> None:
+    """Raise ValueError when the decoded JSON payload is not a mapping."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+    )
+    with pytest.raises(ValueError, match="JSON object"):
+        hsp.parse_service_metrics_response(
+            cast(Any, bad_payload),
+            query,
+            date(2026, 1, 5),
+            date(2026, 1, 11),
+        )
+
+
+def test_parse_service_metrics_coerces_native_json_types_and_invalid_values() -> None:
+    """Coerce native JSON scalars, bool strings, bad numbers, and rids shapes."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+    )
+    payload = {
+        "Services": [
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": "CBG",
+                    "destination_location": "KGX",
+                    "gbtt_ptd": "0742",
+                    "gbtt_pta": "0808",
+                    "toc_code": "GN",
+                    "matched_services": 5,
+                    "rids": " 202601057123456 ",
+                },
+                "Metrics": [
+                    {
+                        "tolerance_value": 3,
+                        "num_tolerance": 4.0,
+                        "num_not_tolerance": 1,
+                        "percent_tolerance": 80,
+                        "global_tolerance": True,
+                    },
+                    {
+                        "tolerance_value": 5.0,
+                        "num_tolerance": True,
+                        "num_not_tolerance": 1.5,
+                        "percent_tolerance": 92.5,
+                        "global_tolerance": "true",
+                    },
+                    {
+                        "tolerance_value": "nan",
+                        "num_tolerance": "abc",
+                        "num_not_tolerance": "inf",
+                        "percent_tolerance": "nan",
+                        "global_tolerance": "false",
+                    },
+                    {
+                        "tolerance_value": float("inf"),
+                        "num_tolerance": "1.5",
+                        "num_not_tolerance": False,
+                        "percent_tolerance": True,
+                        "global_tolerance": "maybe",
+                    },
+                    {
+                        "tolerance_value": 10,
+                        "num_tolerance": 0,
+                        "num_not_tolerance": 0,
+                        "percent_tolerance": "abc",
+                        "global_tolerance": False,
+                    },
+                    {
+                        "tolerance_value": 15,
+                        "num_tolerance": 0,
+                        "num_not_tolerance": 0,
+                        "percent_tolerance": float("nan"),
+                        "global_tolerance": None,
+                    },
+                ],
+            },
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": "CBG",
+                    "destination_location": "KGX",
+                    "gbtt_ptd": "0800",
+                    "gbtt_pta": "0825",
+                    "toc_code": "GN",
+                    "matched_services": True,
+                    "rids": None,
+                },
+                "Metrics": [],
+            },
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": "CBG",
+                    "destination_location": "KGX",
+                    "gbtt_ptd": "0810",
+                    "gbtt_pta": "0835",
+                    "toc_code": "GN",
+                    "matched_services": 5.0,
+                    "rids": "   ",
+                },
+                "Metrics": [],
+            },
+            {
+                "serviceAttributesMetrics": {
+                    "origin_location": "CBG",
+                    "destination_location": "KGX",
+                    "gbtt_ptd": "0820",
+                    "gbtt_pta": "0845",
+                    "toc_code": "GN",
+                    "matched_services": 2,
+                    "rids": 123,
+                },
+                "Metrics": [],
+            },
+        ]
+    }
+
+    df = hsp.parse_service_metrics_response(
+        payload,
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+
+    assert df.schema == hsp.HSP_METRICS_SCHEMA
+    assert df.height == 9
+
+    r0 = df.row(0, named=True)
+    assert r0["matched_services"] == 5
+    assert r0["rids"] == ["202601057123456"]
+    assert r0["tolerance_value"] == 3
+    assert r0["num_tolerance"] == 4
+    assert r0["num_not_tolerance"] == 1
+    assert r0["percent_tolerance"] == pytest.approx(80.0)
+    assert r0["global_tolerance"] is True
+
+    r1 = df.row(1, named=True)
+    assert r1["tolerance_value"] == 5
+    assert r1["num_tolerance"] is None
+    assert r1["num_not_tolerance"] is None
+    assert r1["percent_tolerance"] == pytest.approx(92.5)
+    assert r1["global_tolerance"] is True
+
+    r2 = df.row(2, named=True)
+    assert r2["tolerance_value"] is None
+    assert r2["num_tolerance"] is None
+    assert r2["num_not_tolerance"] is None
+    assert r2["percent_tolerance"] is None
+    assert r2["global_tolerance"] is False
+
+    r3 = df.row(3, named=True)
+    assert r3["tolerance_value"] is None
+    assert r3["num_tolerance"] is None
+    assert r3["num_not_tolerance"] is None
+    assert r3["percent_tolerance"] is None
+    assert r3["global_tolerance"] is None
+
+    r4 = df.row(4, named=True)
+    assert r4["tolerance_value"] == 10
+    assert r4["percent_tolerance"] is None
+    assert r4["global_tolerance"] is False
+
+    r5 = df.row(5, named=True)
+    assert r5["tolerance_value"] == 15
+    assert r5["percent_tolerance"] is None
+    assert r5["global_tolerance"] is None
+
+    r6 = df.row(6, named=True)
+    assert r6["matched_services"] is None
+    assert r6["rids"] == []
+
+    r7 = df.row(7, named=True)
+    assert r7["matched_services"] == 5
+    assert r7["rids"] == []
+
+    r8 = df.row(8, named=True)
+    assert r8["matched_services"] == 2
+    assert r8["rids"] == []
 
 
 def test_probe_retries_429_and_503_and_applies_polite_delay(
@@ -1201,6 +1388,64 @@ def test_format_summary_fallback_aggregation_and_missing_metrics() -> None:
         line.split() for line in only_summary.splitlines() if line.startswith("GN")
     ]
     assert only_lines == [["GN", "CBG", "KGX", "0822", "0848", "2"]]
+
+
+def test_format_summary_mixed_counts_falls_back_to_matched_weighted() -> None:
+    """Avoid dropping count-missing chunks when aggregating mixed chunks."""
+    query = hsp.build_query(
+        from_loc="HAT",
+        to_loc="KGX",
+        from_date="2026-01-05",
+        to_date="2026-01-18",
+    )
+    chunk1 = hsp.parse_service_metrics_response(
+        _sample_hsp_payload(
+            matched="5",
+            metrics=[
+                {
+                    "tolerance_value": "3",
+                    "num_tolerance": "4",
+                    "num_not_tolerance": "1",
+                    "percent_tolerance": "80.0",
+                    "global_tolerance": False,
+                }
+            ],
+        ),
+        query,
+        date(2026, 1, 5),
+        date(2026, 1, 11),
+    )
+    chunk2 = hsp.parse_service_metrics_response(
+        _sample_hsp_payload(
+            matched="10",
+            metrics=[
+                {
+                    "tolerance_value": "3",
+                    "num_tolerance": "",
+                    "num_not_tolerance": "",
+                    "percent_tolerance": "50.0",
+                    "global_tolerance": False,
+                }
+            ],
+        ),
+        query,
+        date(2026, 1, 12),
+        date(2026, 1, 18),
+    )
+    result = hsp.HspProbeResult(
+        query=query,
+        dataframe=pl.concat([chunk1, chunk2], how="vertical"),
+        fetched_chunks=2,
+        resumed_chunks=0,
+        checkpoint_paths=(),
+    )
+
+    summary = hsp.format_summary(result)
+    data_lines = [line for line in summary.splitlines() if line.startswith("GN")]
+    assert len(data_lines) == 1
+    # Weighted across both chunks: (5 * 80.0 + 10 * 50.0) / 15 = 60.0%
+    # (rather than 80.0% from silently dropping chunk 2).
+    assert data_lines[0].split()[-2:] == ["15", "60.0%"]
 
 
 def test_resolve_base_url_precedence_and_validation(
