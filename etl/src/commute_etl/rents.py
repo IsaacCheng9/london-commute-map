@@ -567,7 +567,8 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
 
     Keeps standard residential sales (`ppd_cat == 'A'` when present), excludes
     deletions (`record_status == 'D'` when present), enforces positive prices,
-    and applies an optional inclusive `since_date` cutoff.
+    and applies an optional inclusive `since_date` cutoff. Exclude blank
+    transfer dates under a cutoff, as they cannot be shown to meet it.
 
     Args:
         path: Path to PPD CSV or Parquet file.
@@ -577,7 +578,8 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
         DataFrame with `postcode_norm` (Utf8) and `price` (Float64).
 
     Raises:
-        ValueError: If required columns are missing.
+        ValueError: If required columns are missing, or `since_date` is given
+            and a non-blank transfer date is not in ISO format.
     """
     raw = _read_ppd_raw(path)
     price_col = _resolve_column(raw.columns, ("price",))
@@ -671,11 +673,22 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
     for predicate in filters[1:]:
         combined_filter = combined_filter & predicate
 
-    return (
-        raw.select(select_exprs)
-        .filter(combined_filter)
-        .select("postcode_norm", "price")
-    )
+    selected = raw.select(select_exprs)
+    if since_date is not None:
+        assert date_col is not None
+        # Parsing reads a two-digit year as the first century, so reject
+        # implausible years as well as nulls. Inspect only the failed rows.
+        dates = selected["_transfer_date"]
+        failed = raw[date_col].filter(dates.is_null() | (dates < date(1000, 1, 1)))
+        invalid = failed.cast(pl.Utf8).str.strip_chars()
+        invalid = invalid.filter(invalid != "")
+        if invalid.len() > 0:
+            raise ValueError(
+                f"PPD input {path} has a transfer date in '{date_col}' that is "
+                f"not YYYY-MM-DD: {invalid[0]!r}"
+            )
+
+    return selected.filter(combined_filter).select("postcode_norm", "price")
 
 
 def _aggregate_ons_rents_by_hex(

@@ -147,7 +147,7 @@ Area codes must match those in the postcode lookup, including the LSOA and MSOA 
 | --- | --- | --- |
 | `Price` | | Required, in pounds |
 | `Postcode` | | Required for the postcode lookup |
-| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date |
+| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date, excludes blank dates and rejects others that are not `YYYY-MM-DD`, with or without a time |
 | `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
 | `Record Status` | `record_status` | Exclude deletions (D) when present |
 

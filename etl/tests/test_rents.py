@@ -321,6 +321,38 @@ def test_ppd_titled_filters_sales(
     assert table["median_price_k_gbp"].to_list() == [expected]
 
 
+@pytest.mark.parametrize("bad_date", ["01/02/2024", "01-02-24", "2024-13-01"])
+def test_ppd_since_date_rejects_unparsable_dates(tmp_path: Path, bad_date: str) -> None:
+    """Name the file, column and value of a date that cannot be compared."""
+    ppd = tmp_path / "ppd.csv"
+    ppd.write_text(
+        "Price,Postcode,Date of Transfer\n"
+        "400000,SW1A 1AA,\n"
+        "450000,SW1A 1AA,2024-01-02 00:00\n"
+        f"500000,SW1A 1AA,{bad_date}\n"
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        rents._load_ppd(ppd, since_date=date(2024, 1, 1))
+    for expected in (str(ppd), "'Date of Transfer'", repr(bad_date)):
+        assert expected in str(exc_info.value)
+    # Dates are not used without a cutoff.
+    assert rents._load_ppd(ppd).height == 3
+
+
+def test_ppd_since_date_excludes_blank_dates(tmp_path: Path) -> None:
+    """Exclude sales with a blank date, as they cannot be shown to qualify."""
+    ppd = tmp_path / "ppd.csv"
+    ppd.write_text(
+        "price,postcode,date_of_transfer\n"
+        "400000,SW1A 1AA,\n"
+        '450000,SW1A 1AA,"  "\n'
+        "500000,SW1A 1AA,2024-01-02 00:00\n"
+    )
+    loaded = rents._load_ppd(ppd, since_date=date(2024, 1, 1))
+    assert loaded["price"].to_list() == [500_000.0]
+
+
 def test_ppd_titled_parquet_without_optional_columns_and_datetime_dates(
     tmp_path: Path,
 ) -> None:
