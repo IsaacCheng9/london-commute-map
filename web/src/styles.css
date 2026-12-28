@@ -698,29 +698,6 @@ body {
   border-top: 1px solid var(--border-hairline);
 }
 
-.source-badge {
-  align-self: flex-start;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 700;
-}
-
-.source-badge--hsp {
-  background: rgba(196, 69, 54, 0.12);
-  color: #9e2f23;
-}
-
-.source-badge--tfl_ejt {
-  background: rgba(11, 110, 110, 0.12);
-  color: #0b6e6e;
-}
-
-.source-badge--mixed {
-  background: rgba(140, 47, 75, 0.12);
-  color: #7c2440;
-}
-
 .inspector-disclosure__text {
   margin: 0;
   font-size: 0.7rem;

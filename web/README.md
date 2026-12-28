@@ -14,7 +14,7 @@ npm run dev
 
 The demo requires no API keys. Its basemap needs an internet connection.
 
-- **Routing Engine** – A built-in deterministic TypeScript London rail, Tube, Elizabeth line, Overground, and DLR engine runs inside the Web Worker (`Demo Engine`).
+- **Routing Engine** – A built-in deterministic TypeScript London rail, Tube, Elizabeth line, Overground, and DLR engine runs inside the Web Worker (`Demo Engine`). Reliability and housing values are illustrative. Custom pins must be within an estimated 25-minute walk of a demo station.
 - **Basemap** – Uses OpenStreetMap Standard raster tiles when `VITE_PMTILES_URL` is unset. Follow the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) for light interactive use and configure self-hosted PMTiles for production.
 
 ## Connecting `router-wasm` and Cloudflare R2 Snapshots

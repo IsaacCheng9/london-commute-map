@@ -1,6 +1,7 @@
 import {
   RELIABILITY_LABELS,
   RELIABILITY_MODES,
+  type EngineSource,
   type HexExplanation,
   type ReliabilityMode,
   type ResolvedPin,
@@ -63,8 +64,10 @@ export class HexInspectorCard {
     activeMode: ReliabilityMode,
     pinA: ResolvedPin,
     pinB: ResolvedPin | null,
+    engine: EngineSource,
   ): void {
     const homebound = activeMode === "sat_late";
+    const demo = engine === "demo";
     this.root.hidden = false;
     this.root.replaceChildren();
 
@@ -153,7 +156,9 @@ export class HexInspectorCard {
     rentBox.className = "housing-metric";
     const rentLabel = document.createElement("span");
     rentLabel.className = "housing-metric__label";
-    rentLabel.textContent = "Median Monthly Rent";
+    rentLabel.textContent = demo
+      ? "Illustrative Monthly Rent"
+      : "Median Monthly Rent";
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
     rentVal.textContent = formatHousing(explanation.medianRentGbp, "/mo");
@@ -163,7 +168,9 @@ export class HexInspectorCard {
     priceBox.className = "housing-metric";
     const priceLabel = document.createElement("span");
     priceLabel.className = "housing-metric__label";
-    priceLabel.textContent = "Median Sale Price";
+    priceLabel.textContent = demo
+      ? "Illustrative Sale Price"
+      : "Median Sale Price";
     const priceVal = document.createElement("strong");
     priceVal.className = "housing-metric__value";
     priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");
@@ -176,7 +183,9 @@ export class HexInspectorCard {
     driverSection.className = "inspector-driver";
     const driverTitle = document.createElement("h3");
     driverTitle.className = "inspector-section__title";
-    driverTitle.textContent = "Reliability Driver";
+    driverTitle.textContent = demo
+      ? "Illustrative Reliability"
+      : "Reliability Driver";
     const driverBody = document.createElement("p");
     driverBody.className = "inspector-driver__text";
     driverBody.textContent = explanation.degradationDriver;
@@ -232,19 +241,9 @@ export class HexInspectorCard {
     // Methodology Disclosure Badge
     const disclosure = document.createElement("footer");
     disclosure.className = "inspector-disclosure";
-    const badge = document.createElement("span");
-    badge.className = `source-badge source-badge--${explanation.reliabilitySource}`;
-    badge.textContent =
-      explanation.reliabilitySource === "hsp"
-        ? "National Rail HSP"
-        : explanation.reliabilitySource === "tfl_ejt"
-          ? "TfL Line-Level EJT"
-          : "HSP + TfL EJT";
-
     const notice = document.createElement("p");
     notice.className = "inspector-disclosure__text";
     notice.textContent = explanation.reliabilityNotice;
-    if (explanation.reliabilitySource) disclosure.append(badge);
     disclosure.append(notice);
     sections.push(disclosure);
 

@@ -137,6 +137,9 @@ describe("application routing and map interactions", () => {
       }),
     );
     expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    expect(el(".control-panel__subtitle").textContent).toContain(
+      "reliability and housing figures are illustrative",
+    );
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
     expect(el(".pin-b-section").hidden).toBe(true);
     const toggle = el(".control-panel__mobile-toggle");
@@ -238,6 +241,13 @@ describe("application routing and map interactions", () => {
       "Walk home from Hatfield",
     );
     expect(el(".inspector-card__meta").textContent).toContain("walk home");
+    expect(el(".inspector-housing").textContent).toContain(
+      "Illustrative Monthly Rent",
+    );
+    expect(el(".inspector-disclosure").textContent).toContain("illustrative");
+    expect(el("#inspector-card").textContent).not.toMatch(
+      /empirical|historical|HSP|EJT/i,
+    );
   });
 
   it("omits unknown station metadata and displays missing rent and price independently", async () => {

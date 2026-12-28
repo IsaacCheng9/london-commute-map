@@ -69,6 +69,8 @@ interface TransitPathResult {
   readonly reliabilitySource: ReliabilitySource;
 }
 
+const DEMO_NOTICE =
+  "Reliability and housing figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices.";
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
@@ -2103,7 +2105,7 @@ export class LondonDemoEngine {
         medianPriceKGbp: hex.medianPriceKGbp,
         legs: evalA.legs,
         degradationDriver: driver,
-        reliabilityNotice: this.buildReliabilityNotice(evalA.reliabilitySource),
+        reliabilityNotice: DEMO_NOTICE,
         reliabilitySource: evalA.reliabilitySource,
       };
     }
@@ -2154,7 +2156,7 @@ export class LondonDemoEngine {
       pinBWalkMins: evalB.walkMins,
       pinBLegs: evalB.legs,
       degradationDriver: coupleDriver,
-      reliabilityNotice: this.buildReliabilityNotice(combinedSource),
+      reliabilityNotice: DEMO_NOTICE,
       reliabilitySource: combinedSource,
     };
   }
@@ -2571,21 +2573,6 @@ export class LondonDemoEngine {
       return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday 23:30 departures from ${targetName}.`;
     }
 
-    if (worstLeg.reliabilitySource === "hsp") {
-      return `${worstLeg.routeName} historical cancellation rate (${worstLeg.cancelRatePct.toFixed(1)}%) drives +${worstLeg.p90DelayMins} min P90 tail (+${p90Delta} min door-to-door into ${targetName}).`;
-    }
-
-    return `${worstLeg.routeName} line-level TfL Excess Journey Time adds +${p90Delta} min at P90 into ${targetName} (${worstLeg.cancelRatePct.toFixed(1)}% disruption rate).`;
-  }
-
-  private buildReliabilityNotice(source: ReliabilitySource): string {
-    switch (source) {
-      case "hsp":
-        return "National Rail reliability uses empirical HSP delay and cancellation percentiles.";
-      case "tfl_ejt":
-        return "TfL Underground, Elizabeth line, Overground, and DLR legs use line-level Excess Journey Time (EJT) modelling.";
-      case "mixed":
-        return "Mixed journey: National Rail legs use empirical HSP percentiles while TfL legs use line-level Excess Journey Time (EJT).";
-    }
+    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min P90 delay on ${worstLeg.routeName}. The P90 journey to ${targetName} takes ${p90Delta} min longer than scheduled.`;
   }
 }

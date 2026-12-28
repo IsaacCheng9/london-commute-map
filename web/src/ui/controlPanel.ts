@@ -37,6 +37,7 @@ export class ControlPanel {
 
   private readonly sheetToggleBtn: HTMLButtonElement;
   private readonly sheetBody: HTMLDivElement;
+  private readonly subtitle: HTMLElement;
   private readonly engineBadge: HTMLSpanElement;
   private readonly computeBadge: HTMLSpanElement;
 
@@ -95,10 +96,9 @@ export class ControlPanel {
     const title = document.createElement("h1");
     title.className = "control-panel__title";
     title.textContent = "London Commute Map";
-    const subtitle = document.createElement("p");
-    subtitle.className = "control-panel__subtitle";
-    subtitle.textContent = "Door-to-Door Reliability & Late-Night Isochrones";
-    titleWrap.append(title, subtitle);
+    this.subtitle = document.createElement("p");
+    this.subtitle.className = "control-panel__subtitle";
+    titleWrap.append(title, this.subtitle);
 
     const statusRow = document.createElement("div");
     statusRow.className = "status-pills";
@@ -392,6 +392,10 @@ export class ControlPanel {
       String(state.mobileSheetExpanded),
     );
 
+    this.subtitle.textContent =
+      state.engineSource === "demo"
+        ? "Demo reliability and housing figures are illustrative."
+        : "Door-to-Door Reliability & Late-Night Isochrones";
     this.engineBadge.textContent =
       state.engineSource === "wasm" ? "WASM Engine" : "Demo Engine";
     this.engineBadge.classList.toggle(

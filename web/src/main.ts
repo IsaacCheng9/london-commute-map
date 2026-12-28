@@ -255,7 +255,13 @@ function bootstrap(): void {
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
-      inspectorCard.render(explanation, mode, resolvedPinA, resolvedPinB);
+      inspectorCard.render(
+        explanation,
+        mode,
+        resolvedPinA,
+        resolvedPinB,
+        state.engineSource,
+      );
     } catch (error) {
       if (
         current !== revision ||
