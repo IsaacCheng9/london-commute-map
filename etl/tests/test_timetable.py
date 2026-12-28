@@ -1,6 +1,7 @@
 """Tests for the timetable.bin snapshot builder."""
 
 import struct
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,17 @@ import polars as pl
 import pytest
 
 from commute_etl import cli, timetable
+from commute_etl.delays import (
+    WINDOW_ALL,
+    WINDOW_WEEKDAY_AM,
+    DelayProfile,
+    load_delay_profiles,
+    parse_delays_binary,
+    serialize_delays,
+)
+from commute_etl.tfl import STATUS_SCHEMA
 from commute_etl.timetable import (
+    NO_DELAY_PROFILE,
     NOT_SERVED,
     Route,
     Trip,
@@ -308,3 +319,266 @@ def test_main_timetable_build_failure_keeps_existing_files(
     assert cli.main(argv) == 2
     assert message in capsys.readouterr().err
     assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+
+
+def test_serialize_writes_trip_delay_profile_ids() -> None:
+    """Write explicit per-trip delay_profile_id values into LCMT v1 bytes."""
+    trips = [
+        Trip(1, [480, 490], [481, 490], delay_profile_id=3),
+        Trip(4, [1000, 1010], [1001, 1010]),
+    ]
+    route = Route(name="R", mode=0, line_id=0, stops=[0, 1], trips=trips)
+    payload = serialize_timetable(["A", "B"], [route], [])
+
+    # Header (36) + stop_route_offsets (3*4) + stop_routes (2*2)
+    # + route_stop_offsets (2*4) + route_trip_offsets (2*4) + route_mode (1)
+    # + route_line_id (2) + route_stops (2*2) + trip_stop_time_offsets (3*4)
+    # + trip_window_mask (2) = 89 bytes before trip_delay_profile_id.
+    assert struct.unpack_from("<2H", payload, 89) == (3, NO_DELAY_PROFILE)
+
+
+@pytest.mark.parametrize("bad_profile_id", [-1, NO_DELAY_PROFILE + 1, True])
+def test_serialize_rejects_out_of_range_trip_delay_profile_id(
+    bad_profile_id: Any,
+) -> None:
+    """Reject out-of-range or boolean Trip.delay_profile_id before packing."""
+    route = Route(
+        name="R",
+        mode=0,
+        line_id=0,
+        stops=[0, 1],
+        trips=[Trip(1, [480, 490], [481, 490], delay_profile_id=bad_profile_id)],
+    )
+    with pytest.raises(ValueError, match="trip_delay_profile_id"):
+        serialize_timetable(["A", "B"], [route], [])
+
+
+def test_build_assigns_delay_profile_ids_with_window_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Match (line, window_mask), then (line, 0), else NO_DELAY_PROFILE."""
+    captured: list[Any] = []
+
+    def fake_serialize(names: Any, routes: Any, transfers: Any) -> bytes:
+        captured.extend((names, routes, transfers))
+        return b""
+
+    monkeypatch.setattr(timetable, "serialize_timetable", fake_serialize)
+    stop_times = pl.concat(
+        [
+            _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]),
+            _trip("T2", "Victoria", [("S1", 1020), ("S3", 1030)]),
+            _trip("T3", "Central", [("S1", 480), ("S3", 490)]),
+        ]
+    )
+    build_timetable(
+        stop_times,
+        delay_profiles={
+            ("Victoria", 1): 7,
+            ("Victoria", 0): 2,
+        },
+    )
+    _, routes, _ = captured
+    by_route = {
+        route.name: [t.delay_profile_id for t in route.trips] for route in routes
+    }
+    assert by_route["Victoria line to C"] == [7, 2]
+    assert by_route["Central line to C"] == [NO_DELAY_PROFILE]
+
+
+def test_build_accepts_line_string_delay_profile_mapping_and_rejects_bad_ids() -> None:
+    """Accept Mapping[str, int] and reject out-of-range profile IDs."""
+    stop_times = _trip("T1", "Victoria", [("S1", 480), ("S3", 490)])
+    payload, _ = build_timetable(stop_times, delay_profiles={"Victoria": 4})
+    assert payload[:4] == b"LCMT"
+
+    with pytest.raises(ValueError, match="Invalid delay profile_id"):
+        build_timetable(stop_times, delay_profiles={"Victoria": NO_DELAY_PROFILE})
+    with pytest.raises(ValueError, match="Invalid delay profile_id"):
+        build_timetable(stop_times, delay_profiles={"Victoria": -1})
+
+
+def test_main_timetable_build_validates_delays_bounds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject --delay-profiles IDs exceeding num_profiles in --delays."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    stop_times = tmp_path / "stop_times.parquet"
+    _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]).write_parquet(stop_times)
+
+    delays_bin = tmp_path / "delays.bin"
+    delays_bin.write_bytes(
+        serialize_delays(
+            [
+                DelayProfile(
+                    key="Victoria:all",
+                    line="Victoria",
+                    window_mask=0,
+                    p_cancel_bps=100,
+                    delay_quantiles_s=(0, 30, 60, 90, 120, 180, 240, 360, 600),
+                    source="ejt",
+                )
+            ]
+        )
+    )
+    bad_profiles = tmp_path / "profiles.json"
+    bad_profiles.write_text(
+        '[{"profile_id": 1, "line": "Victoria", "window_mask": 0}]\n',
+        encoding="utf-8",
+    )
+
+    out = tmp_path / "timetable.bin"
+    stations_out = tmp_path / "stations.parquet"
+    exit_code = cli.main(
+        [
+            "timetable",
+            "build",
+            "--stop-times",
+            str(stop_times),
+            "--delay-profiles",
+            str(bad_profiles),
+            "--delays",
+            str(delays_bin),
+            "--out",
+            str(out),
+            "--stations-out",
+            str(stations_out),
+        ]
+    )
+    assert exit_code == 2
+    assert "profile_id=1 >= 1" in capsys.readouterr().err
+    assert not out.exists() and not stations_out.exists()
+
+
+def _unpack_timetable_delay_ids(payload: bytes) -> tuple[int, ...]:
+    """Extract `trip_delay_profile_id` from canonical LCMT v1 bytes."""
+    (
+        magic,
+        version,
+        _flags,
+        num_stops,
+        num_routes,
+        num_trips,
+        num_route_stops,
+        _num_stop_times,
+        _num_transfers,
+        num_stop_routes,
+    ) = struct.unpack_from("<4s2H7I", payload, 0)
+    assert magic == b"LCMT"
+    assert version == 1
+
+    offset = 36
+    offset += 4 * (num_stops + 1)  # stop_route_offsets
+    offset += 2 * num_stop_routes  # stop_routes
+    offset += 4 * (num_routes + 1)  # route_stop_offsets
+    offset += 4 * (num_routes + 1)  # route_trip_offsets
+    offset += num_routes  # route_mode
+    offset += 2 * num_routes  # route_line_id
+    offset += 2 * num_route_stops  # route_stops
+    offset += 4 * (num_trips + 1)  # trip_stop_time_offsets
+    offset += num_trips  # trip_window_mask
+    return struct.unpack_from(f"<{num_trips}H", payload, offset)
+
+
+def test_end_to_end_delays_build_wired_into_timetable_build(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Build delays.bin + profiles.parquet and verify timetable.bin IDs."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    ejt_csv = tmp_path / "ejt.csv"
+    ejt_csv.write_text(
+        "line,ejt_mins,operated_pct\nVictoria,2.5,98.5\nDLR,3.5,97.0\n",
+        encoding="utf-8",
+    )
+    statuses_pq = tmp_path / "statuses.parquet"
+    am_start = datetime(2026, 1, 12, 7, 30, tzinfo=UTC)
+    pl.DataFrame(
+        [
+            {
+                "polled_at_utc": am_start + timedelta(minutes=i),
+                "line_id": "victoria",
+                "line_name": "Victoria",
+                "mode_name": "tube",
+                "severity_code": 10 if i < 40 else 6,
+                "severity_desc": "Good Service" if i < 40 else "Severe Delays",
+                "reason": None if i < 40 else "Signal failure",
+            }
+            for i in range(50)
+        ],
+        schema=STATUS_SCHEMA,
+    ).write_parquet(statuses_pq)
+
+    delays_bin = tmp_path / "delays.bin"
+    profiles_pq = tmp_path / "profiles.parquet"
+    assert (
+        cli.main(
+            [
+                "delays",
+                "build",
+                "--ejt",
+                str(ejt_csv),
+                "--tfl-statuses",
+                str(statuses_pq),
+                "--min-live-samples",
+                "50",
+                "--out",
+                str(delays_bin),
+                "--profiles-out",
+                str(profiles_pq),
+            ]
+        )
+        == 0
+    )
+
+    stop_times = pl.concat(
+        [
+            _trip("D1", "DLR", [("S1", 480), ("S3", 492)], mode="dlr"),
+            _trip("N1", "Northern", [("S1", 485), ("S3", 490)]),
+            _trip("V1", "Victoria", [("S2", 480), ("S4", 485)]),
+            _trip("V2", "Victoria", [("S2", 1020), ("S4", 1025)]),
+        ]
+    )
+    stop_times_pq = tmp_path / "stop_times.parquet"
+    stop_times.write_parquet(stop_times_pq)
+
+    timetable_bin = tmp_path / "timetable.bin"
+    stations_pq = tmp_path / "stations.parquet"
+    assert (
+        cli.main(
+            [
+                "timetable",
+                "build",
+                "--stop-times",
+                str(stop_times_pq),
+                "--delay-profiles",
+                str(profiles_pq),
+                "--delays",
+                str(delays_bin),
+                "--out",
+                str(timetable_bin),
+                "--stations-out",
+                str(stations_pq),
+            ]
+        )
+        == 0
+    )
+
+    parsed_delays = parse_delays_binary(delays_bin.read_bytes())
+    profile_map = load_delay_profiles(profiles_pq)
+    trip_delay_ids = _unpack_timetable_delay_ids(timetable_bin.read_bytes())
+
+    # Trips sort by (line, service_day, trip_id): D1, N1, V1 (AM), V2 (PM).
+    assert trip_delay_ids == (
+        profile_map["DLR", WINDOW_ALL],
+        NO_DELAY_PROFILE,
+        profile_map["Victoria", WINDOW_WEEKDAY_AM],
+        profile_map["Victoria", WINDOW_ALL],
+    )
+    for pid in trip_delay_ids:
+        if pid != NO_DELAY_PROFILE:
+            assert 0 <= pid < parsed_delays.num_profiles
+            assert parsed_delays.delay_quantiles_s[pid][6] > 0

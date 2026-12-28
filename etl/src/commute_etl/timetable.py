@@ -5,7 +5,7 @@ import math
 import struct
 import sys
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import accumulate
 from pathlib import Path
@@ -13,6 +13,12 @@ from typing import Any
 
 import polars as pl
 
+from commute_etl.delays import (
+    WINDOW_ALL,
+    load_delay_profiles,
+    normalize_line_name,
+    parse_delays_binary,
+)
 from commute_etl.rents import _is_same_file, _staged_output
 from commute_etl.walks import haversine_m
 
@@ -50,6 +56,7 @@ class Trip:
     window_mask: int
     arrivals: Sequence[int]
     departures: Sequence[int]
+    delay_profile_id: int = NO_DELAY_PROFILE
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +108,18 @@ def serialize_timetable(
         edges_from_stop[from_stop] += 1
 
     trips = [trip for route in routes for trip in route.trips]
+    for trip_idx, trip in enumerate(trips):
+        profile_id = trip.delay_profile_id
+        if (
+            isinstance(profile_id, bool)
+            or not isinstance(profile_id, int)
+            or profile_id < 0
+            or profile_id > NO_DELAY_PROFILE
+        ):
+            raise ValueError(
+                f"trip_delay_profile_id[{trip_idx}]={profile_id!r} must be a "
+                f"u16 in [0, {NO_DELAY_PROFILE}]"
+            )
     route_stops = [stop for route in routes for stop in route.stops]
     arrivals = [value for trip in trips for value in trip.arrivals]
     departures = [value for trip in trips for value in trip.departures]
@@ -118,7 +137,7 @@ def serialize_timetable(
         ("H", route_stops),
         ("I", _offsets(len(trip.arrivals) for trip in trips)),
         ("B", [trip.window_mask for trip in trips]),
-        ("H", [NO_DELAY_PROFILE] * len(trips)),
+        ("H", [trip.delay_profile_id for trip in trips]),
         ("H", arrivals),
         ("H", departures),
         ("I", _offsets(edges_from_stop)),
@@ -203,7 +222,98 @@ def _build_transfers(
     return edges
 
 
-def build_timetable(stop_times: pl.DataFrame) -> tuple[bytes, pl.DataFrame]:
+def _normalize_delay_profiles(
+    delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None,
+) -> dict[tuple[str, int], int]:
+    """Validate and normalise delay profile mappings to `(line, window_mask)`.
+
+    Args:
+        delay_profiles: Optional mapping from `(line, window_mask)` or `line`
+            to a non-sentinel u16 delay profile ID (`0 <= id < 65535`).
+
+    Returns:
+        Normalised mapping from `(canonical_line, window_mask)` to profile ID.
+
+    Raises:
+        ValueError: If any key, window mask, or profile ID is invalid or
+            conflicting.
+    """
+    if delay_profiles is None:
+        return {}
+
+    normalized: dict[tuple[str, int], int] = {}
+    for key, profile_id in delay_profiles.items():
+        if (
+            isinstance(profile_id, bool)
+            or not isinstance(profile_id, int)
+            or profile_id < 0
+            or profile_id >= NO_DELAY_PROFILE
+        ):
+            raise ValueError(
+                f"Invalid delay profile_id for {key!r}: {profile_id!r} "
+                f"(expected integer in [0, {NO_DELAY_PROFILE - 1}])"
+            )
+        if isinstance(key, tuple):
+            if len(key) != 2:
+                raise ValueError(
+                    f"Delay profile tuple key must be (line, window_mask), got {key!r}"
+                )
+            raw_line, window_mask = key
+            if (
+                isinstance(window_mask, bool)
+                or not isinstance(window_mask, int)
+                or window_mask < 0
+                or window_mask > 255
+            ):
+                raise ValueError(f"Invalid window_mask for {key!r}: {window_mask!r}")
+            line = normalize_line_name(raw_line)
+            norm_key = (line, window_mask)
+        else:
+            line = normalize_line_name(key)
+            norm_key = (line, WINDOW_ALL)
+
+        existing = normalized.get(norm_key)
+        if existing is not None and existing != profile_id:
+            raise ValueError(
+                f"Conflicting delay profile IDs for {norm_key}: "
+                f"{existing} vs {profile_id}"
+            )
+        normalized[norm_key] = profile_id
+    return normalized
+
+
+def _lookup_delay_profile_id(
+    line: str,
+    window_mask: int,
+    profiles: Mapping[tuple[str, int], int],
+) -> int:
+    """Resolve the delay profile ID for a trip's line and window mask.
+
+    Matches `(line, window_mask)` first, falling back to `(line, 0)` for a
+    line-wide profile, and finally `NO_DELAY_PROFILE`.
+
+    Args:
+        line: Line name from stop times.
+        window_mask: Trip window bitmask.
+        profiles: Normalised `(line, window_mask) -> profile_id` mapping.
+
+    Returns:
+        Matched delay profile ID or `NO_DELAY_PROFILE`.
+    """
+    if not profiles:
+        return NO_DELAY_PROFILE
+    canonical = normalize_line_name(line)
+    exact = profiles.get((canonical, window_mask))
+    if exact is not None:
+        return exact
+    return profiles.get((canonical, WINDOW_ALL), NO_DELAY_PROFILE)
+
+
+def build_timetable(
+    stop_times: pl.DataFrame,
+    *,
+    delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
+) -> tuple[bytes, pl.DataFrame]:
     """Group stop times into routes and add walking changes.
 
     Each station gets an entrance stop, where walks from home or the office
@@ -213,14 +323,19 @@ def build_timetable(stop_times: pl.DataFrame) -> tuple[bytes, pl.DataFrame]:
 
     Args:
         stop_times: Stop times from `commute-etl tfl timetable`.
+        delay_profiles: Optional mapping from `(line, window_mask)` or `line`
+            to `delays.bin` profile IDs (`0 <= id < 65535`). Matches
+            `(line, window_mask)` first and falls back to `(line, 0)`.
 
     Returns:
         Tuple of LCMT v1 bytes and a stations table with station_id, name, lat,
         and lon.
 
     Raises:
-        ValueError: If no trip runs in any time window.
+        ValueError: If no trip runs in any time window or a delay profile ID is
+            out of range.
     """
+    normalized_profiles = _normalize_delay_profiles(delay_profiles)
     selected = _select_trips(stop_times)
     if selected.is_empty():
         raise ValueError("No trips run in the morning, evening or late-night windows")
@@ -267,11 +382,15 @@ def build_timetable(stop_times: pl.DataFrame) -> tuple[bytes, pl.DataFrame]:
                 line_id=line_ids[line],
                 stops=stops,
             )
+        window_mask = int(trip["window_mask"][0])
         route.trips.append(
             Trip(
-                window_mask=trip["window_mask"][0],
+                window_mask=window_mask,
                 arrivals=_clamp_times(trip["arrival_mins"]),
                 departures=_clamp_times(trip["departure_mins"]),
+                delay_profile_id=_lookup_delay_profile_id(
+                    line, window_mask, normalized_profiles
+                ),
             )
         )
 
@@ -305,16 +424,44 @@ def _run_timetable_build_command(args: argparse.Namespace) -> int:
         Exit status code (0 on success, 2 on invalid inputs).
     """
     outputs = (args.out, args.stations_out)
+    inputs = [args.stop_times]
+    if args.delay_profiles is not None:
+        inputs.append(args.delay_profiles)
+    if args.delays is not None:
+        inputs.append(args.delays)
     try:
         # Check first, as a failed second replacement cannot undo the first.
         for output in outputs:
             if output.is_dir():
                 raise ValueError(f"Output path is a directory: {output}")
-            if _is_same_file(output, args.stop_times):
-                raise ValueError(f"Output path would overwrite the input: {output}")
+            for input_path in inputs:
+                if _is_same_file(output, input_path):
+                    raise ValueError(f"Output path would overwrite the input: {output}")
         if _is_same_file(*outputs):
             raise ValueError("--out and --stations-out must be different files")
-        payload, stations = build_timetable(pl.read_parquet(args.stop_times))
+
+        delay_profiles: dict[tuple[str, int], int] | None = None
+        if args.delay_profiles is not None:
+            delay_profiles = load_delay_profiles(args.delay_profiles)
+        if args.delays is not None:
+            if not args.delays.exists():
+                raise ValueError(f"Delays file does not exist: {args.delays}")
+            if args.delays.is_dir():
+                raise ValueError(f"Delays path is a directory: {args.delays}")
+            parsed_delays = parse_delays_binary(args.delays.read_bytes())
+            if delay_profiles is not None:
+                for key, profile_id in delay_profiles.items():
+                    if profile_id >= parsed_delays.num_profiles:
+                        raise ValueError(
+                            f"Delay profile {key} references profile_id="
+                            f"{profile_id} >= {parsed_delays.num_profiles} "
+                            f"in {args.delays}"
+                        )
+
+        payload, stations = build_timetable(
+            pl.read_parquet(args.stop_times),
+            delay_profiles=delay_profiles,
+        )
         # Stage both files so that a failure leaves the old pair in place.
         with (
             _staged_output(args.out) as staged_bin,
@@ -370,5 +517,23 @@ def register_timetable_commands(subparsers: Any) -> None:
         type=Path,
         required=True,
         help="Output Parquet stations table for `commute-etl walks build`.",
+    )
+    build_parser.add_argument(
+        "--delay-profiles",
+        type=Path,
+        default=None,
+        help=(
+            "Optional .parquet or .json delay profiles table emitted by "
+            "`commute-etl delays build` to wire trip_delay_profile_id."
+        ),
+    )
+    build_parser.add_argument(
+        "--delays",
+        type=Path,
+        default=None,
+        help=(
+            "Optional LCMD v1 delays.bin snapshot used to validate that "
+            "assigned trip_delay_profile_id values are in bounds."
+        ),
     )
     build_parser.set_defaults(handler=_run_timetable_build_command)

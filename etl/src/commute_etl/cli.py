@@ -12,6 +12,7 @@ from pathlib import Path
 import polars as pl
 
 from commute_etl import __version__
+from commute_etl.delays import register_delays_commands
 from commute_etl.env import load_dotenv
 from commute_etl.hsp import register_hsp_commands
 from commute_etl.r2 import R2Store
@@ -264,6 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     subparsers = parser.add_subparsers(dest="command")
+    register_delays_commands(subparsers)
     register_hsp_commands(subparsers)
     register_rents_commands(subparsers)
     _register_tfl_commands(subparsers)
