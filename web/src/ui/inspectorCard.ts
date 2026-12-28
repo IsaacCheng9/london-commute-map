@@ -311,7 +311,7 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      metrics.textContent = `Cancel rate ${leg.cancelRatePct.toFixed(1)}% \u00b7 P90 tail +${leg.p90DelayMins} min`;
+      metrics.textContent = `Cancel rate ${leg.cancelRatePct.toFixed(1)}% \u00b7 P90 tail +${Number(leg.p90DelayMins.toFixed(1))} min`;
 
       item.append(head, stops);
       if (leg.mode) item.append(metrics);

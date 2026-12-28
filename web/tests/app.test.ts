@@ -316,6 +316,25 @@ describe("application routing and map interactions", () => {
     );
   });
 
+  it("rounds the P90 tail to at most one decimal place", async () => {
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB);
+    const leg = explanation.legs[0]!;
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: {
+        ...explanation,
+        legs: [170, 120].map((s) => ({ ...leg, p90DelayMins: s / 60 })),
+      },
+    });
+    const tails = [...document.querySelectorAll(".leg-item__metrics")].map(
+      (metrics) => metrics.textContent?.split(" \u00b7 ")[1],
+    );
+    expect(tails).toEqual(["P90 tail +2.8 min", "P90 tail +2 min"]);
+  });
+
   it("shows partner controls and marker only in couple mode", async () => {
     const toggle = el(".couple-toggle input");
     for (const enabled of [true, false]) {
