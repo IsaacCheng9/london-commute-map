@@ -37,6 +37,7 @@ def test_load_dotenv_parses_formats_and_preserves_existing(
         encoding="utf-8",
     )
 
+    monkeypatch.setattr(os, "environ", os.environ.copy())
     keys = [
         "PLAIN_KEY",
         "SPACED_KEY",
@@ -46,11 +47,10 @@ def test_load_dotenv_parses_formats_and_preserves_existing(
         "EXPORTED_KEY",
         "TAB_EXPORTED",
         "exported_prefix",
-        "EXISTING_KEY",
     ]
     for key in keys:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("EXISTING_KEY", "from_shell")
+        os.environ.pop(key, None)
+    os.environ["EXISTING_KEY"] = "from_shell"
 
     load_dotenv(env_file)
 
@@ -59,10 +59,9 @@ def test_load_dotenv_parses_formats_and_preserves_existing(
     assert os.environ["DOUBLE_QUOTED"] == "  hello world  "
     assert os.environ["SINGLE_QUOTED"] == "value=with=equals#and#hash"
     assert os.environ["UNMATCHED_QUOTE"] == "\"keep_me'"
-    exported_prefix_key = "exported_prefix"
     assert os.environ["EXPORTED_KEY"] == "exported_value"
     assert os.environ["TAB_EXPORTED"] == "tab_value"
-    assert os.environ[exported_prefix_key] == "not_stripped"
+    assert os.environ["exported_prefix"] == "not_stripped"  # noqa: SIM112
     assert os.environ["EXISTING_KEY"] == "from_shell"
 
 
@@ -72,7 +71,8 @@ def test_load_dotenv_finds_file_in_cwd(
 ) -> None:
     """Discover .env directly in the current working directory."""
     (tmp_path / ".env").write_text("CWD_TEST_KEY=from_cwd\n", encoding="utf-8")
-    monkeypatch.delenv("CWD_TEST_KEY", raising=False)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    os.environ.pop("CWD_TEST_KEY", None)
     monkeypatch.chdir(tmp_path)
 
     load_dotenv()
@@ -91,7 +91,8 @@ def test_load_dotenv_walks_up_to_repo_root(
     (repo_root / ".git").mkdir()
     (repo_root / ".env").write_text("ROOT_TEST_KEY=from_root\n", encoding="utf-8")
 
-    monkeypatch.delenv("ROOT_TEST_KEY", raising=False)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    os.environ.pop("ROOT_TEST_KEY", None)
     monkeypatch.chdir(nested)
 
     load_dotenv()
@@ -111,7 +112,8 @@ def test_load_dotenv_stops_at_git_root_marker(
     # Worktrees use a .git file rather than a directory.
     (repo_root / ".git").write_text("gitdir: /tmp/fake\n", encoding="utf-8")
 
-    monkeypatch.delenv("OUTSIDE_REPO_KEY", raising=False)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    os.environ.pop("OUTSIDE_REPO_KEY", None)
     monkeypatch.chdir(nested)
 
     load_dotenv()
@@ -124,7 +126,8 @@ def test_load_dotenv_missing_explicit_path_is_noop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Ignore an explicit path that does not exist."""
-    monkeypatch.delenv("MISSING_FILE_KEY", raising=False)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    os.environ.pop("MISSING_FILE_KEY", None)
 
     load_dotenv(tmp_path / "nonexistent.env")
 

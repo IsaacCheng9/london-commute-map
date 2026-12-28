@@ -36,7 +36,8 @@ def test_main_without_arguments_prints_help_and_loads_dotenv(
 ) -> None:
     """Load local .env and print help cleanly when invoked without args."""
     (tmp_path / ".env").write_text("CLI_ENV_TEST=loaded\n", encoding="utf-8")
-    monkeypatch.delenv("CLI_ENV_TEST", raising=False)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    os.environ.pop("CLI_ENV_TEST", None)
     monkeypatch.chdir(tmp_path)
 
     exit_code = cli.main([])
