@@ -728,3 +728,31 @@ def test_write_parquet_atomic_cleanup_on_replace_failure(
 
     assert not target.exists()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_load_postcodes_handles_mixed_type_onspd_csv_and_padded_coords(
+    tmp_path: Path,
+) -> None:
+    """Load ONSPD-shaped CSV with late alphanumeric codes and padded coords."""
+    (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
+
+    rows = ["pcds,lat,long,lsoa21cd,msoa21cd,oslaua,ru11ind"]
+    for idx in range(105):
+        rows.append(f"E1 {idx:03d},{lat0},{lon0},E01000001,E02000001,E09000030,6")
+    # Row 106 switches ru11ind from numeric to alphanumeric past Polars'
+    # 100-row inference window and pads lat/lon with whitespace.
+    rows.append(f'SW1A 1AA," {lat1} ","  {lon1}\t",E01000002,E02000002,E09000033,A1')
+
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    loaded = rents._load_postcodes(onspd_csv)
+
+    assert loaded.height == 106
+    sw1a = loaded.filter(pl.col("postcode_norm") == "SW1A1AA")
+    assert sw1a.height == 1
+    assert sw1a["hex_h3"].to_list() == [h1]
+    assert sw1a["lsoa21cd"].to_list() == ["E01000002"]
+    assert sw1a["msoa21cd"].to_list() == ["E02000002"]
+    assert sw1a["ladcd"].to_list() == ["E09000033"]
+    assert loaded.filter(pl.col("postcode_norm") == "E1000")["hex_h3"].to_list() == [h0]

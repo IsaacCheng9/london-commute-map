@@ -307,7 +307,7 @@ def _load_postcodes(path: Path) -> pl.DataFrame:
     Raises:
         ValueError: If required columns are missing.
     """
-    raw = _read_tabular(path, infer_schema=True)
+    raw = _read_tabular(path, infer_schema=False)
     pc_col = _resolve_column(raw.columns, ("postcode", "pcds", "pcd"))
     lat_col = _resolve_column(raw.columns, ("lat", "latitude"))
     lon_col = _resolve_column(raw.columns, ("lon", "long", "longitude", "lng"))
@@ -344,11 +344,21 @@ def _load_postcodes(path: Path) -> pl.DataFrame:
         else pl.lit(None, dtype=pl.Utf8).alias("ladcd")
     )
 
+    def _coord_expr(col_name: str) -> pl.Expr:
+        if raw.schema[col_name].is_numeric():
+            return pl.col(col_name).cast(pl.Float64, strict=False)
+        return (
+            pl.col(col_name)
+            .cast(pl.Utf8)
+            .str.strip_chars()
+            .cast(pl.Float64, strict=False)
+        )
+
     cleaned = (
         raw.select(
             _normalize_postcode_expr(pc_col).alias("postcode_norm"),
-            pl.col(lat_col).cast(pl.Float64, strict=False).alias("lat"),
-            pl.col(lon_col).cast(pl.Float64, strict=False).alias("lon"),
+            _coord_expr(lat_col).alias("lat"),
+            _coord_expr(lon_col).alias("lon"),
             _normalize_geo_code_expr(lsoa_col).alias("lsoa21cd"),
             msoa_expr,
             lad_expr,
