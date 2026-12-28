@@ -977,6 +977,64 @@ def test_read_ppd_raw_skips_leading_blank_lines(tmp_path: Path) -> None:
     assert raw_titled.height == 1
 
 
+@pytest.mark.parametrize(
+    "value", ["123", "0x123", "88194ad14dfffff", "0x88194ad14dfffff"]
+)
+@pytest.mark.parametrize("suffix", [".csv", ".parquet"])
+def test_hex_filter_rejects_invalid_string_cells(
+    tmp_path: Path, value: str, suffix: str
+) -> None:
+    """Reject malformed and wrong-resolution H3 cells in textual filters."""
+    path = tmp_path / f"filter{suffix}"
+    df = pl.DataFrame({"hex_h3": [value]})
+    if suffix == ".csv":
+        df.write_csv(path)
+    else:
+        df.write_parquet(path)
+    with pytest.raises(ValueError, match="H3"):
+        rents.read_hex_filter(path)
+
+
+@pytest.mark.parametrize("cell", [123, 0x88194AD14DFFFFF])
+@pytest.mark.parametrize("kind", ["parquet", "lcmw", "lcmr"])
+def test_hex_filter_rejects_invalid_integer_cells(
+    tmp_path: Path, cell: int, kind: str
+) -> None:
+    """Reject invalid and wrong-resolution integers in each filter format."""
+    path = tmp_path / f"filter.{kind}"
+    if kind == "parquet":
+        pl.DataFrame({"hex_h3": [cell]}).write_parquet(path)
+    elif kind == "lcmw":
+        _write_lcmw_bin(path, [cell], header_bytes=20)
+    else:
+        path.write_bytes(struct.pack("<4sHHIQHH", b"LCMR", 1, 0, 1, cell, 0, 0))
+        with pytest.raises(ValueError, match="H3"):
+            rents.read_rents_bin(path)
+    with pytest.raises(ValueError, match="H3"):
+        rents.read_hex_filter(path)
+
+
+@pytest.mark.parametrize("cell", [123, 0x88194AD14DFFFFF])
+def test_write_rents_bin_rejects_invalid_cells(tmp_path: Path, cell: int) -> None:
+    """Reject invalid and wrong-resolution cells before replacing an LCMR."""
+    path = tmp_path / "rents.bin"
+    path.write_bytes(b"existing snapshot")
+    table = pl.DataFrame(
+        {"hex_h3": [cell], "median_rent_gbp": [0], "median_price_k_gbp": [0]}
+    )
+    with pytest.raises(ValueError, match="H3"):
+        rents.write_rents_bin(table, path)
+    assert path.read_bytes() == b"existing snapshot"
+
+
+def test_hex_filter_accepts_mixed_h3_strings(tmp_path: Path) -> None:
+    """Accept decimal, prefixed hex and bare H3 strings in the same filter."""
+    a, b, c = [item[0] for item in _distinct_london_hexes(3)]
+    path = tmp_path / "filter.csv"
+    path.write_text(f"hex_h3\n{a}\n{b:#x}\n{c:x}\n")
+    assert rents.read_hex_filter(path) == {a, b, c}
+
+
 def test_read_hex_filter_rejects_negative_signed_int_and_invalid_inputs(
     tmp_path: Path,
 ) -> None:

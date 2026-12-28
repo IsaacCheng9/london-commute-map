@@ -18,6 +18,7 @@ from typing import Any
 
 import h3
 import polars as pl
+from h3.api import basic_int as h3_int
 
 RENTS_BIN_MAGIC = b"LCMR"
 RENTS_BIN_VERSION = 1
@@ -181,10 +182,12 @@ def _read_tabular(path: Path, *, infer_schema: bool = True) -> pl.DataFrame:
 
 
 def _is_valid_h3_int(value: int) -> bool:
-    """Return True when value is a valid 64-bit H3 cell integer."""
-    if value <= 0 or (value >> 63) != 0 or ((value >> 59) & 0xF) != 1:
-        return False
-    return bool(h3.is_valid_cell(h3.int_to_str(value)))
+    """Return True for a valid H3 cell at the snapshot resolution."""
+    return (
+        0 <= value <= U64_MAX
+        and h3_int.is_valid_cell(value)
+        and h3_int.get_resolution(value) == H3_RESOLUTION
+    )
 
 
 def _parse_h3_string(raw: str) -> int:
@@ -202,16 +205,12 @@ def _parse_h3_string(raw: str) -> int:
     text = raw.strip()
     if not text:
         raise ValueError("Empty H3 cell value in hex filter")
-    if text.isdigit():
-        value = int(text)
-    elif text.lower().startswith("0x"):
-        value = int(text, 16)
-    else:
-        if not h3.is_valid_cell(text):
-            raise ValueError(f"Invalid H3 cell string in hex filter: {raw!r}")
-        value = int(h3.str_to_int(text))
-    if not (0 <= value <= U64_MAX):
-        raise ValueError(f"H3 cell integer out of u64 range: {value}")
+    try:
+        value = int(text, 10 if text.isdigit() else 16)
+    except ValueError as exc:
+        raise ValueError(f"Invalid H3 cell string in hex filter: {raw!r}") from exc
+    if not _is_valid_h3_int(value):
+        raise ValueError(f"Invalid H3 Res-9 cell in hex filter: {raw!r}")
     return value
 
 
@@ -254,7 +253,7 @@ def _read_walks_bin_hexes(data: bytes) -> set[int]:
             return set(hexes)
 
     raise ValueError(
-        "Invalid LCMW binary file: could not locate strictly ascending H3 indices"
+        "Invalid LCMW binary file: expected strictly ascending H3 Res-9 cells"
     )
 
 
@@ -305,8 +304,11 @@ def read_hex_filter(path: Path) -> set[int]:
             raise ValueError(
                 f"Hex filter {path} contains negative H3 cell integers in '{col}'"
             )
-        values = series.cast(pl.UInt64).to_list()
-        return {int(v) for v in values}
+        values = set(series.to_list())
+        for value in values:
+            if not _is_valid_h3_int(value):
+                raise ValueError(f"Invalid H3 Res-9 cell in hex filter: {value}")
+        return values
 
     return {_parse_h3_string(str(v)) for v in series.to_list()}
 
@@ -943,7 +945,7 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
         Exact number of bytes written.
 
     Raises:
-        ValueError: If columns are missing, hex_h3 is null/out of u64 range/
+        ValueError: If columns are missing, H3 Res-9 cells are invalid or
             not strictly ascending, row count exceeds u32, or metrics are
             negative/infinite.
     """
@@ -962,8 +964,8 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
     for idx, raw_hex in enumerate(raw_hexes):
         if raw_hex is None or isinstance(raw_hex, bool) or not isinstance(raw_hex, int):
             raise ValueError(f"Invalid hex_h3 value at row {idx}: {raw_hex!r}")
-        if not (0 <= raw_hex <= U64_MAX):
-            raise ValueError(f"hex_h3 out of u64 range at row {idx}: {raw_hex}")
+        if not _is_valid_h3_int(raw_hex):
+            raise ValueError(f"Invalid H3 Res-9 cell at row {idx}: {raw_hex}")
         if prev_hex is not None and raw_hex <= prev_hex:
             raise ValueError(
                 f"hex_h3 must be strictly ascending: row {idx} has "
@@ -1027,8 +1029,8 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
         and `median_price_k_gbp` (UInt16).
 
     Raises:
-        ValueError: If magic, version, flags, byte length, or strict ascending
-            H3 ordering are invalid.
+        ValueError: If the header or length is invalid, or H3 Res-9 cells
+            are invalid or not strictly ascending.
     """
     data = path.read_bytes()
     if len(data) < RENTS_BIN_HEADER_SIZE:
@@ -1067,10 +1069,15 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
     price_offset = rent_offset + num_hexes * 2
 
     hex_indices = struct.unpack_from(f"<{num_hexes}Q", data, hex_offset)
-    for idx, (prev, curr) in enumerate(itertools.pairwise(hex_indices), start=1):
-        if curr <= prev:
+    for idx, cell in enumerate(hex_indices):
+        if not _is_valid_h3_int(cell):
             raise ValueError(
-                f"Non-ascending hex_h3 in rents.bin at index {idx}: {curr} <= {prev}"
+                f"Invalid H3 Res-9 cell in rents.bin at index {idx}: {cell}"
+            )
+        if idx and cell <= hex_indices[idx - 1]:
+            raise ValueError(
+                f"Non-ascending hex_h3 in rents.bin at index {idx}: "
+                f"{cell} <= {hex_indices[idx - 1]}"
             )
 
     rents = struct.unpack_from(f"<{num_hexes}H", data, rent_offset)

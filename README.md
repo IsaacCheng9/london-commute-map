@@ -116,7 +116,7 @@ uv run commute-etl rents build \
   --parquet-out ../data/rents.parquet
 ```
 
-At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts an `h3_walks.bin` (`LCMW` v1) binary or a Parquet/CSV file with a `hex_h3` column.
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix.
 
 `--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns. Column names are case-insensitive.
 
