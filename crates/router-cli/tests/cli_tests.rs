@@ -153,7 +153,7 @@ fn unknown_subcommand_fails_with_error_on_stderr() {
         .expect("run router-cli");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, b"");
     assert!(
         stderr.starts_with("error: unknown subcommand 'nope'"),
         "got: {stderr}"

@@ -8,8 +8,8 @@ use router_core::monte_carlo::{
     project_to_hexes, run_monte_carlo, run_monte_carlo_sequential,
 };
 use router_core::raptor::{
-    DEFAULT_MAX_ROUNDS, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult, RaptorScratch,
-    TRIP_CANCELLED, UNREACHABLE, run_raptor, run_raptor_durations_into,
+    DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult,
+    RaptorScratch, TRIP_CANCELLED, UNREACHABLE, run_raptor, run_raptor_durations_into,
 };
 use router_core::snapshot::{
     DelayTable, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE, RentTable, SnapshotError,
@@ -122,7 +122,12 @@ fn walk_v1_rejects_flags_and_non_increasing_station_edges() {
     for ids in [[1u16, 0], [1, 1]] {
         walks.edge_hex_ids[2..].copy_from_slice(&ids);
         let mut bytes = valid.clone();
-        for (chunk, id) in bytes[second_station..].chunks_exact_mut(2).zip(ids) {
+        for (chunk, id) in bytes[second_station..]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(ids)
+        {
             chunk.copy_from_slice(&id.to_le_bytes());
         }
         assert!(walks.to_bytes().is_err());
@@ -557,7 +562,7 @@ fn explaining_an_unreachable_hex_returns_no_station_or_legs() {
     assert_eq!(explanation.best_station_id, None);
     assert_eq!(explanation.best_station_name, None);
     assert_eq!(explanation.walk_mins, None);
-    assert!(explanation.legs.is_empty());
+    assert_eq!(explanation.legs, [] as [JourneyLeg; 0]);
 }
 
 #[test]

@@ -347,8 +347,8 @@ impl<'a> ByteReader<'a> {
             .ok_or(SnapshotError::ArithmeticOverflow { context })?;
         let raw = self.take(byte_len, context)?;
         let mut out = Vec::with_capacity(count);
-        for chunk in raw.chunks_exact(2) {
-            out.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        for chunk in raw.as_chunks::<2>().0 {
+            out.push(u16::from_le_bytes(*chunk));
         }
         Ok(out)
     }
@@ -363,8 +363,8 @@ impl<'a> ByteReader<'a> {
             .ok_or(SnapshotError::ArithmeticOverflow { context })?;
         let raw = self.take(byte_len, context)?;
         let mut out = Vec::with_capacity(count);
-        for chunk in raw.chunks_exact(2) {
-            out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+        for chunk in raw.as_chunks::<2>().0 {
+            out.push(i16::from_le_bytes(*chunk));
         }
         Ok(out)
     }
@@ -379,8 +379,8 @@ impl<'a> ByteReader<'a> {
             .ok_or(SnapshotError::ArithmeticOverflow { context })?;
         let raw = self.take(byte_len, context)?;
         let mut out = Vec::with_capacity(count);
-        for chunk in raw.chunks_exact(4) {
-            out.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        for chunk in raw.as_chunks::<4>().0 {
+            out.push(u32::from_le_bytes(*chunk));
         }
         Ok(out)
     }
@@ -395,10 +395,8 @@ impl<'a> ByteReader<'a> {
             .ok_or(SnapshotError::ArithmeticOverflow { context })?;
         let raw = self.take(byte_len, context)?;
         let mut out = Vec::with_capacity(count);
-        for chunk in raw.chunks_exact(8) {
-            out.push(u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]));
+        for chunk in raw.as_chunks::<8>().0 {
+            out.push(u64::from_le_bytes(*chunk));
         }
         Ok(out)
     }
@@ -862,7 +860,9 @@ impl DelayTable {
         }
         for (profile_id, chunk) in self
             .delay_quantiles_s
-            .chunks_exact(DELAY_QUANTILE_COUNT)
+            .as_chunks::<DELAY_QUANTILE_COUNT>()
+            .0
+            .iter()
             .enumerate()
         {
             for idx in 1..DELAY_QUANTILE_COUNT {
