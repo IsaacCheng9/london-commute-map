@@ -1,0 +1,730 @@
+"""Unit tests for commute_etl.rents."""
+
+import os
+import struct
+from datetime import date, datetime
+from pathlib import Path
+
+import h3
+import polars as pl
+import pytest
+
+from commute_etl import rents
+
+
+def _distinct_london_hexes(count: int) -> list[tuple[int, float, float]]:
+    """Return `count` guaranteed distinct H3 Res-9 hexes in central London."""
+    origin = h3.latlng_to_cell(51.5074, -0.1278, 9)
+    cells = sorted(h3.grid_disk(origin, 4), key=h3.str_to_int)
+    result: list[tuple[int, float, float]] = []
+    for cell in cells[:count]:
+        lat, lon = h3.cell_to_latlng(cell)
+        result.append((int(h3.str_to_int(cell)), float(lat), float(lon)))
+    assert len(result) == count
+    return result
+
+
+def _write_lcmw_bin(
+    path: Path,
+    hex_indices: list[int],
+    *,
+    header_bytes: int = 16,
+    magic: bytes = b"LCMW",
+    version: int = 1,
+) -> None:
+    """Write a synthetic LCMW binary file for --hex-filter tests."""
+    num_hexes = len(hex_indices)
+    if header_bytes == 12:
+        header = struct.pack("<4sHHI", magic, version, 0, num_hexes)
+    elif header_bytes == 16:
+        header = struct.pack("<4sHHII", magic, version, 0, num_hexes, 42)
+    elif header_bytes == 20:
+        header = struct.pack("<4sHHIII", magic, version, 0, num_hexes, 42, 10)
+    else:
+        raise AssertionError(f"Unexpected header_bytes: {header_bytes}")
+
+    body = struct.pack(f"<{num_hexes}Q", *hex_indices) if num_hexes else b""
+    # Append trailing CSR payload bytes to mimic a real h3_walks.bin file.
+    trailing = struct.pack(f"<{num_hexes + 1}I", *range(num_hexes + 1))
+    path.write_bytes(header + body + trailing)
+
+
+def test_normalize_postcode() -> None:
+    """Normalise UK postcodes regardless of casing or internal whitespace."""
+    assert rents.normalize_postcode("SW1A 1AA") == "SW1A1AA"
+    assert rents.normalize_postcode("  sw1a1aa ") == "SW1A1AA"
+    assert rents.normalize_postcode("ec1a\t 1bb") == "EC1A1BB"
+
+
+def test_ons_rents_fallback_suppressed_markers_and_multi_lsoa_hex(
+    tmp_path: Path,
+) -> None:
+    """Test ONS LSOA/MSOA/LAD fallback, suppressed markers, and hex medians."""
+    hexes = _distinct_london_hexes(5)
+    (
+        (h0, lat0, lon0),
+        (h1, lat1, lon1),
+        (h2, lat2, lon2),
+        (h3_id, lat3, lon3),
+        (
+            h4,
+            lat4,
+            lon4,
+        ),
+    ) = hexes
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd,msoa21cd,ladcd",
+                # h0: two LSOAs with valid rents -> median(2000, 2400) = 2200.
+                f"SW1A 1AA,{lat0},{lon0},E01000001,E02000001,E09000033",
+                f"sw1a1ab,{lat0},{lon0},E01000002,E02000001,E09000033",
+                # Duplicate postcode should not skew median.
+                f"SW1A1AA,{lat0},{lon0},E01000001,E02000001,E09000033",
+                # h1: LSOA rent suppressed ('..') -> MSOA fallback (1900).
+                f"SW1A 2AA,{lat1},{lon1},E01000003,E02000002,E09000033",
+                # h2: LSOA ':' & MSOA '-' suppressed -> LAD fallback (1750).
+                f"SW1A 3AA,{lat2},{lon2},E01000004,E02000003,E09000033",
+                # h3: all levels missing -> 0.
+                f"SW1A 4AA,{lat3},{lon3},E01000099,E02000099,E09000099",
+                # h4: LSOA rent has comma formatting ('2,650').
+                f"SW1A 5AA,{lat4},{lon4},E01000005,E02000004,E09000033",
+                # ONSPD pseudo-postcode with invalid lat=99.999999 is dropped.
+                "ZZ99 3CZ,99.999999,0.0,E01000001,E02000001,E09000033",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ons_csv = tmp_path / "ons_rents.csv"
+    ons_csv.write_text(
+        "\n".join(
+            [
+                "area_code,median_rent_gbp",
+                "e01000001,2000",
+                "E01000002,2400",
+                "E01000003,..",
+                "E01000004,:",
+                'E01000005,"2,650"',
+                "E02000002,1900",
+                "E02000003,-",
+                "E09000033,1750",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_csv,
+    )
+
+    assert table["hex_h3"].to_list() == sorted([h0, h1, h2, h3_id, h4])
+    by_hex = {
+        row["hex_h3"]: (row["median_rent_gbp"], row["median_price_k_gbp"])
+        for row in table.to_dicts()
+    }
+    assert by_hex[h0] == (2200, 0)
+    assert by_hex[h1] == (1900, 0)
+    assert by_hex[h2] == (1750, 0)
+    assert by_hex[h3_id] == (0, 0)
+    assert by_hex[h4] == (2650, 0)
+
+
+def test_ons_rents_supports_lsoa_column_without_optional_postcodes_cols(
+    tmp_path: Path,
+) -> None:
+    """Support postcodes with only `lsoa` and ONS table keyed by `lsoa21cd`."""
+    (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
+
+    postcodes_pq = tmp_path / "postcodes.parquet"
+    pl.DataFrame(
+        {
+            "postcode": ["E1 6AN", "E1 7AD"],
+            "lat": [lat0, lat1],
+            "lon": [lon0, lon1],
+            "lsoa": ["E01004200", "E01004201"],
+        }
+    ).write_parquet(postcodes_pq)
+
+    ons_pq = tmp_path / "ons.parquet"
+    pl.DataFrame(
+        {
+            "lsoa21cd": ["E01004200", "E01004201"],
+            "median_rent_gbp": ["1850.6", ".."],
+        }
+    ).write_parquet(ons_pq)
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_pq,
+        ons_rents_path=ons_pq,
+    )
+    by_hex = dict(
+        zip(
+            table["hex_h3"].to_list(),
+            table["median_rent_gbp"].to_list(),
+            strict=True,
+        )
+    )
+    assert by_hex == {h0: 1851, h1: 0}
+
+
+def test_ppd_headerless_csv_filtering_since_date_and_fallback_hierarchy(
+    tmp_path: Path,
+) -> None:
+    """Parse 16-col PPD CSV, filter records/dates, and apply fallback."""
+    hexes = _distinct_london_hexes(5)
+    (
+        (h_direct, lat0, lon0),
+        (h_lsoa_fb, lat1, lon1),
+        (h_msoa_fb, lat2, lon2),
+        (h_lad_fb, lat3, lon3),
+        (h_none, lat4, lon4),
+    ) = hexes
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd,msoa21cd,ladcd",
+                # h_direct and h_lsoa_fb share LSOA1, MSOA1, LAD1.
+                f"SW1A 1AA,{lat0},{lon0},LSOA1,MSOA1,LAD1",
+                f"SW1A 1AB,{lat1},{lon1},LSOA1,MSOA1,LAD1",
+                # h_msoa_fb is in LSOA2 (only 1 sale), shares MSOA1 and LAD1.
+                f"SW1A 2AA,{lat2},{lon2},LSOA2,MSOA1,LAD1",
+                # h_lad_fb is in LSOA3/MSOA2 (0 sales), shares LAD1.
+                f"SW1A 3AA,{lat3},{lon3},LSOA3,MSOA2,LAD1",
+                # h_none is in isolated LAD2 with 1 sale (< min_ppd_sales=3).
+                f"E1 6AN,{lat4},{lon4},LSOA9,MSOA9,LAD2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _ppd_row(
+        tx_id: str,
+        price: int,
+        dt: str,
+        pc: str,
+        *,
+        ppd_cat: str = "A",
+        status: str = "A",
+        paon: str = "12",
+    ) -> str:
+        fields = [
+            f"{{{tx_id}}}",
+            str(price),
+            dt,
+            pc,
+            "F",
+            "N",
+            "L",
+            paon,
+            "",
+            "HIGH STREET",
+            "",
+            "LONDON",
+            "WESTMINSTER",
+            "GREATER LONDON",
+            ppd_cat,
+            status,
+        ]
+        return ",".join(f'"{v}"' for v in fields)
+
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                # 3 valid sales in h_direct (postcode case/spacing varies):
+                # prices 400k, 450k, 500k -> hex median = 450k.
+                _ppd_row("1", 400_000, "2024-06-01 00:00", "sw1a1aa"),
+                _ppd_row("2", 450_000, "2024-07-15 00:00", "SW1A 1AA", paon="FLAT 4"),
+                _ppd_row("3", 500_000, "2024-08-20 00:00", "SW1A  1AA", status="C"),
+                # Excluded rows on h_direct:
+                # Category B (additional price paid) must be excluded.
+                _ppd_row("4", 9_900_000, "2024-09-01 00:00", "SW1A 1AA", ppd_cat="B"),
+                # Deletion (record_status='D') must be excluded.
+                _ppd_row("5", 9_800_000, "2024-09-02 00:00", "SW1A 1AA", status="D"),
+                # Older than since_date (2024-06-01) must be excluded.
+                _ppd_row("6", 100_000, "2024-05-31 00:00", "SW1A 1AA"),
+                # 1 outlier sale in h_lsoa_fb (shares LSOA1):
+                # LSOA1 sales = [400k, 450k, 500k, 900k] -> median = 475k.
+                _ppd_row("7", 900_000, "2024-10-01 00:00", "SW1A 1AB"),
+                # 1 outlier sale in h_msoa_fb (LSOA2 has 1 sale < 3):
+                # MSOA1 sales = [400k, 450k, 500k, 900k, 1200k] -> 500k.
+                _ppd_row("8", 1_200_000, "2024-11-01 00:00", "SW1A 2AA"),
+                # 1 sale in h_none (LSOA9/MSOA9/LAD2 all < 3 -> missing 0).
+                _ppd_row("9", 750_000, "2024-11-02 00:00", "E16AN"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_csv,
+        since_date=date(2024, 6, 1),
+        min_ppd_sales=3,
+    )
+
+    by_hex = dict(
+        zip(
+            table["hex_h3"].to_list(),
+            table["median_price_k_gbp"].to_list(),
+            strict=True,
+        )
+    )
+    assert by_hex[h_direct] == 450
+    # h_lsoa_fb had 1 sale (< 3) -> falls back to LSOA1 median (475k).
+    assert by_hex[h_lsoa_fb] == 475
+    # h_msoa_fb had 1 sale in LSOA2 (< 3) -> falls back to MSOA1 median (500k).
+    assert by_hex[h_msoa_fb] == 500
+    # h_lad_fb had 0 sales in LSOA3/MSOA2 -> falls back to LAD1 median (500k).
+    assert by_hex[h_lad_fb] == 500
+    # h_none had only 1 sale in LAD2 (< 3) -> missing (0).
+    assert by_hex[h_none] == 0
+
+
+def test_ppd_titled_parquet_without_optional_columns_and_datetime_dates(
+    tmp_path: Path,
+) -> None:
+    """Parse titled Parquet PPD with Datetime dates and no optional cols."""
+    (h0, lat0, lon0) = _distinct_london_hexes(1)[0]
+
+    postcodes_pq = tmp_path / "postcodes.parquet"
+    pl.DataFrame(
+        {
+            "postcode": ["N1 9GU"],
+            "lat": [lat0],
+            "lon": [lon0],
+            "lsoa21cd": ["E01002700"],
+        }
+    ).write_parquet(postcodes_pq)
+
+    ppd_pq = tmp_path / "ppd.parquet"
+    pl.DataFrame(
+        {
+            "price": [300_000, 600_000, 650_000],
+            "postcode": ["n19gu", "N1 9GU", "N1 9GU"],
+            "date_of_transfer": [
+                datetime(2023, 12, 31, 0, 0),
+                datetime(2024, 1, 1, 0, 0),
+                datetime(2024, 6, 15, 0, 0),
+            ],
+        }
+    ).write_parquet(ppd_pq)
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_pq,
+        ppd_path=ppd_pq,
+        since_date=date(2024, 1, 1),
+        min_ppd_sales=2,
+    )
+    assert table["hex_h3"].to_list() == [h0]
+    assert table["median_price_k_gbp"].to_list() == [625]
+
+
+@pytest.mark.parametrize(
+    "filter_kind",
+    ["csv_int", "csv_str", "parquet", "lcmw_16", "lcmw_12", "lcmr"],
+)
+def test_hex_filter_scoping_across_formats(
+    tmp_path: Path,
+    filter_kind: str,
+) -> None:
+    """Scope output hexes using CSV, Parquet, LCMW, or LCMR hex filters."""
+    hexes = _distinct_london_hexes(3)
+    (h0, lat0, lon0), (h1, lat1, lon1), (h2, lat2, lon2) = hexes
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd,msoa21cd,ladcd",
+                f"SW1A 1AA,{lat0},{lon0},L1,M1,D1",
+                f"SW1A 2AA,{lat1},{lon1},L1,M1,D1",
+                f"SW1A 3AA,{lat2},{lon2},L2,M1,D1",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ons_csv = tmp_path / "ons.csv"
+    ons_csv.write_text(
+        "area_code,median_rent_gbp\nL1,2100\nL2,2300\n",
+        encoding="utf-8",
+    )
+
+    keep = sorted([h0, h2])
+    if filter_kind == "csv_int":
+        filter_path = tmp_path / "hexes.csv"
+        filter_path.write_text(
+            "hex_h3\n" + "\n".join(str(x) for x in keep) + "\n",
+            encoding="utf-8",
+        )
+    elif filter_kind == "csv_str":
+        filter_path = tmp_path / "hexes.csv"
+        filter_path.write_text(
+            "hex_h3\n" + "\n".join(h3.int_to_str(x) for x in keep) + "\n",
+            encoding="utf-8",
+        )
+    elif filter_kind == "parquet":
+        filter_path = tmp_path / "hexes.parquet"
+        pl.DataFrame({"hex_h3": pl.Series(keep, dtype=pl.UInt64)}).write_parquet(
+            filter_path
+        )
+    elif filter_kind == "lcmw_16":
+        filter_path = tmp_path / "h3_walks.bin"
+        _write_lcmw_bin(filter_path, keep, header_bytes=16)
+    elif filter_kind == "lcmw_12":
+        filter_path = tmp_path / "h3_walks.bin"
+        _write_lcmw_bin(filter_path, keep, header_bytes=12)
+    else:
+        filter_path = tmp_path / "prev_rents.bin"
+        rents.write_rents_bin(
+            pl.DataFrame(
+                {
+                    "hex_h3": pl.Series(keep, dtype=pl.UInt64),
+                    "median_rent_gbp": pl.Series([1000, 1000], dtype=pl.UInt16),
+                    "median_price_k_gbp": pl.Series([0, 0], dtype=pl.UInt16),
+                }
+            ),
+            filter_path,
+        )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_csv,
+        hex_filter_path=filter_path,
+    )
+    assert table["hex_h3"].to_list() == keep
+    assert table["median_rent_gbp"].to_list() == [2100, 2300]
+
+
+def test_hex_filter_preserves_lsoa_fallback_from_unfiltered_postcodes(
+    tmp_path: Path,
+) -> None:
+    """Compute PPD LSOA fallback across all postcodes before hex filter."""
+    (h_in, lat0, lon0), (h_out, lat1, lon1) = _distinct_london_hexes(2)
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd",
+                f"SW1A 1AA,{lat0},{lon0},LSOA_SHARED",
+                f"SW1A 2AA,{lat1},{lon1},LSOA_SHARED",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                "price,postcode,date_of_transfer",
+                # 1 sale in h_in + 2 in h_out -> LSOA_SHARED median = 500k.
+                "400000,SW1A 1AA,2024-06-01",
+                "500000,SW1A 2AA,2024-06-02",
+                "600000,SW1A 2AA,2024-06-03",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    filter_bin = tmp_path / "h3_walks.bin"
+    _write_lcmw_bin(filter_bin, [h_in])
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_csv,
+        hex_filter_path=filter_bin,
+        min_ppd_sales=3,
+    )
+    assert table["hex_h3"].to_list() == [h_in]
+    assert table["median_price_k_gbp"].to_list() == [500]
+
+
+def test_lcmr_v1_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
+    """Verify exact LCMR v1 layout via struct.unpack and round-trip read."""
+    hexes = [item[0] for item in _distinct_london_hexes(3)]
+    df = pl.DataFrame(
+        {
+            "hex_h3": pl.Series(hexes, dtype=pl.UInt64),
+            "median_rent_gbp": pl.Series([0, 2150, 65535], dtype=pl.UInt16),
+            "median_price_k_gbp": pl.Series([450, 0, 1250], dtype=pl.UInt16),
+        }
+    )
+    out_path = tmp_path / "nested" / "rents.bin"
+    written = rents.write_rents_bin(df, out_path)
+
+    raw = out_path.read_bytes()
+    assert written == len(raw) == 12 + 3 * (8 + 2 + 2)
+
+    magic, version, flags, num_hexes = struct.unpack_from("<4sHHI", raw, 0)
+    assert magic == b"LCMR"
+    assert version == 1
+    assert flags == 0
+    assert num_hexes == 3
+
+    unpacked_hexes = struct.unpack_from("<3Q", raw, 12)
+    unpacked_rents = struct.unpack_from("<3H", raw, 12 + 24)
+    unpacked_prices = struct.unpack_from("<3H", raw, 12 + 24 + 6)
+    assert list(unpacked_hexes) == hexes
+    assert list(unpacked_rents) == [0, 2150, 65535]
+    assert list(unpacked_prices) == [450, 0, 1250]
+
+    loaded = rents.read_rents_bin(out_path)
+    assert loaded.schema == rents.RENTS_SCHEMA
+    assert loaded.equals(df)
+
+
+def test_write_rents_bin_clamps_u16_bounds_and_handles_empty(
+    tmp_path: Path,
+) -> None:
+    """Clamp positive metrics to 1..=65535, zero missing, support 0 hexes."""
+    hexes = [item[0] for item in _distinct_london_hexes(4)]
+    df = pl.DataFrame(
+        {
+            "hex_h3": pl.Series(hexes, dtype=pl.UInt64),
+            "median_rent_gbp": [None, 0.2, 1850.5, 95_000.0],
+            "median_price_k_gbp": [0.0, 0.4, 450.4, 120_000.0],
+        }
+    )
+    out_path = tmp_path / "clamped.bin"
+    rents.write_rents_bin(df, out_path)
+    loaded = rents.read_rents_bin(out_path)
+    assert loaded["median_rent_gbp"].to_list() == [0, 1, 1851, 65535]
+    assert loaded["median_price_k_gbp"].to_list() == [0, 1, 450, 65535]
+
+    empty_path = tmp_path / "empty.bin"
+    empty_bytes = rents.write_rents_bin(
+        pl.DataFrame(schema=rents.RENTS_SCHEMA), empty_path
+    )
+    assert empty_bytes == 12
+    empty_loaded = rents.read_rents_bin(empty_path)
+    assert empty_loaded.height == 0
+    assert empty_loaded.schema == rents.RENTS_SCHEMA
+
+
+def test_read_rents_bin_rejects_corrupt_files(tmp_path: Path) -> None:
+    """Reject bad magic/version/flags, truncated, trailing, unsorted data."""
+    hexes = [item[0] for item in _distinct_london_hexes(2)]
+
+    # Truncated header
+    p = tmp_path / "short_hdr.bin"
+    p.write_bytes(b"LCMR\x01\x00")
+    with pytest.raises(ValueError, match="Truncated"):
+        rents.read_rents_bin(p)
+
+    # Bad magic
+    p = tmp_path / "bad_magic.bin"
+    p.write_bytes(struct.pack("<4sHHI", b"NOPE", 1, 0, 0))
+    with pytest.raises(ValueError, match="magic"):
+        rents.read_rents_bin(p)
+
+    # Bad version
+    p = tmp_path / "bad_version.bin"
+    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 2, 0, 0))
+    with pytest.raises(ValueError, match="version"):
+        rents.read_rents_bin(p)
+
+    # Bad flags
+    p = tmp_path / "bad_flags.bin"
+    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 1, 1, 0))
+    with pytest.raises(ValueError, match="flags"):
+        rents.read_rents_bin(p)
+
+    # Truncated body
+    p = tmp_path / "truncated_body.bin"
+    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 1, 0, 2) + struct.pack("<2Q", *hexes))
+    with pytest.raises(ValueError, match="length"):
+        rents.read_rents_bin(p)
+
+    # Trailing bytes
+    p = tmp_path / "trailing.bin"
+    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 1, 0, 0) + b"\x00")
+    with pytest.raises(ValueError, match="length"):
+        rents.read_rents_bin(p)
+
+    # Non-ascending hex indices
+    p = tmp_path / "unsorted.bin"
+    p.write_bytes(
+        struct.pack("<4sHHI", b"LCMR", 1, 0, 2)
+        + struct.pack("<2Q", hexes[1], hexes[0])
+        + struct.pack("<2H", 1000, 2000)
+        + struct.pack("<2H", 400, 500)
+    )
+    with pytest.raises(ValueError, match="Non-ascending"):
+        rents.read_rents_bin(p)
+
+    # Duplicate hex indices
+    p = tmp_path / "duplicate.bin"
+    p.write_bytes(
+        struct.pack("<4sHHI", b"LCMR", 1, 0, 2)
+        + struct.pack("<2Q", hexes[0], hexes[0])
+        + struct.pack("<2H", 1000, 2000)
+        + struct.pack("<2H", 400, 500)
+    )
+    with pytest.raises(ValueError, match="Non-ascending"):
+        rents.read_rents_bin(p)
+
+
+def test_write_rents_bin_validation_and_atomic_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject bad tables and remove temp file when atomic replace fails."""
+    hexes = [item[0] for item in _distinct_london_hexes(2)]
+
+    with pytest.raises(ValueError, match="strictly ascending"):
+        rents.write_rents_bin(
+            pl.DataFrame(
+                {
+                    "hex_h3": pl.Series([hexes[1], hexes[0]], dtype=pl.UInt64),
+                    "median_rent_gbp": [1000, 1200],
+                    "median_price_k_gbp": [400, 500],
+                }
+            ),
+            tmp_path / "unsorted.bin",
+        )
+
+    with pytest.raises(ValueError, match="Negative"):
+        rents.write_rents_bin(
+            pl.DataFrame(
+                {
+                    "hex_h3": pl.Series([hexes[0]], dtype=pl.UInt64),
+                    "median_rent_gbp": [-5],
+                    "median_price_k_gbp": [0],
+                }
+            ),
+            tmp_path / "negative.bin",
+        )
+
+    valid_df = pl.DataFrame(
+        {
+            "hex_h3": pl.Series(hexes, dtype=pl.UInt64),
+            "median_rent_gbp": pl.Series([1500, 1800], dtype=pl.UInt16),
+            "median_price_k_gbp": pl.Series([400, 550], dtype=pl.UInt16),
+        }
+    )
+    target = tmp_path / "rents.bin"
+    target.write_bytes(b"original-snapshot")
+
+    def fail_replace(_src: Path, _dst: Path) -> None:
+        raise OSError("simulated atomic replace failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+
+    with pytest.raises(OSError, match="simulated atomic replace failure"):
+        rents.write_rents_bin(valid_df, target)
+
+    assert target.read_bytes() == b"original-snapshot"
+    assert [p.name for p in tmp_path.iterdir()] == ["rents.bin"]
+
+
+def test_build_rents_snapshot_writes_bin_and_parquet(tmp_path: Path) -> None:
+    """Build rents.bin and ZSTD Parquet export and report coverage counts."""
+    (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd",
+                f"SW1A 1AA,{lat0},{lon0},L1",
+                f"SW1A 2AA,{lat1},{lon1},L2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ons_csv = tmp_path / "ons.csv"
+    ons_csv.write_text("area_code,median_rent_gbp\nL1,2500\n", encoding="utf-8")
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "price,postcode,date_of_transfer\n"
+        "500000,SW1A 2AA,2024-06-01\n"
+        "600000,SW1A 2AA,2024-06-02\n",
+        encoding="utf-8",
+    )
+
+    out_bin = tmp_path / "out" / "rents.bin"
+    out_pq = tmp_path / "out" / "rents.parquet"
+    result = rents.build_rents_snapshot(
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_csv,
+        ppd_path=ppd_csv,
+        out_path=out_bin,
+        parquet_out_path=out_pq,
+        min_ppd_sales=2,
+    )
+
+    assert result == rents.RentsBuildResult(
+        out_path=out_bin,
+        parquet_path=out_pq,
+        total_hexes=2,
+        hexes_with_rent=1,
+        hexes_with_price=1,
+        bytes_written=12 + 2 * 12,
+    )
+    bin_df = rents.read_rents_bin(out_bin)
+    pq_df = pl.read_parquet(out_pq)
+    assert bin_df.equals(pq_df)
+    assert bin_df["hex_h3"].to_list() == sorted([h0, h1])
+
+
+def test_build_rents_table_requires_at_least_one_metric_source(
+    tmp_path: Path,
+) -> None:
+    """Raise ValueError when neither --ons-rents nor --ppd is provided."""
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text("postcode,lat,lon,lsoa21cd\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="--ons-rents or --ppd"):
+        rents.build_rents_table(postcodes_path=postcodes_csv)
+
+
+def test_read_hex_filter_rejects_invalid_binary(tmp_path: Path) -> None:
+    """Reject unknown binary magic or invalid LCMW files in read_hex_filter."""
+    bad_bin = tmp_path / "unknown.bin"
+    bad_bin.write_bytes(b"XXXX\x01\x00\x00\x00\x00\x00\x00\x00")
+    with pytest.raises(ValueError, match="Unsupported binary hex filter magic"):
+        rents.read_hex_filter(bad_bin)
+
+    bad_ver = tmp_path / "bad_walks.bin"
+    _write_lcmw_bin(bad_ver, [], version=99)
+    with pytest.raises(ValueError, match="Unsupported LCMW version"):
+        rents.read_hex_filter(bad_ver)
+
+    bad_order = tmp_path / "unsorted_walks.bin"
+    hexes = [item[0] for item in _distinct_london_hexes(2)]
+    _write_lcmw_bin(bad_order, [hexes[1], hexes[0]])
+    with pytest.raises(ValueError, match="strictly ascending"):
+        rents.read_hex_filter(bad_order)
+
+
+def test_write_parquet_atomic_cleanup_on_replace_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Remove temp Parquet file when atomic replace fails."""
+    df = pl.DataFrame(schema=rents.RENTS_SCHEMA)
+    target = tmp_path / "rents.parquet"
+
+    def fail_replace(_src: Path, _dst: Path) -> None:
+        raise OSError("simulated parquet replace failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated parquet replace failure"):
+        rents._write_parquet_atomic(df, target)
+
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
