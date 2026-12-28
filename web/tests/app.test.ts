@@ -4,14 +4,38 @@ import {
   UNREACHABLE_FILL,
   type HexFeatureCollection,
 } from "../src/map/hexLayer";
+import {
+  CommuteMapController,
+  buildRouteOverlayGeoJson,
+  type RouteLineFeatureCollection,
+  type RouteStopFeatureCollection,
+} from "../src/map/mapController";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
-import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  type WorkerRequest,
+  type WorkerResponse,
+} from "../src/worker/types";
 
 const engine = new LondonDemoEngine();
 const h3Index = engine.getStationHex("hatfield")!;
+const secondH3Index = engine.getStationHex("stratford")!;
+let clickedH3Index = h3Index;
 const requests: WorkerRequest[] = [];
 const listeners = new Map<string, (event: unknown) => void>();
-const setData = vi.fn((_data: HexFeatureCollection) => {});
+const sourceSetData = new Map<
+  string,
+  ReturnType<typeof vi.fn<(data: unknown) => void>>
+>();
+const getSourceSetData = (id: string) => {
+  let fn = sourceSetData.get(id);
+  if (!fn) {
+    fn = vi.fn<(data: unknown) => void>();
+    sourceSetData.set(id, fn);
+  }
+  return fn;
+};
 const setFilter = vi.fn();
 const setPaintProperty = vi.fn();
 const addLayer = vi.fn();
@@ -32,13 +56,13 @@ vi.mock("maplibre-gl", () => ({
       addLayer = addLayer;
       addControl() {}
       addSource() {}
-      getSource() {
-        return { setData };
+      getSource(id: string) {
+        return { setData: getSourceSetData(id) };
       }
       setFilter = setFilter;
       setPaintProperty = setPaintProperty;
       queryRenderedFeatures() {
-        return [{ properties: { h3Index } }];
+        return [{ properties: { h3Index: clickedH3Index } }];
       }
       getCanvas() {
         return document.body;
@@ -47,6 +71,7 @@ vi.mock("maplibre-gl", () => ({
         return 10;
       }
       easeTo() {}
+      remove() {}
     },
     Marker: class {
       constructor(private options: { element: HTMLElement }) {}
@@ -82,15 +107,19 @@ function next<T extends WorkerRequest["type"]>(type: T) {
   return request as Extract<WorkerRequest, { type: T }>;
 }
 
-async function route(engineSource: "demo" | "wasm" = "demo") {
+async function route(
+  engineSource: "demo" | "wasm" = "demo",
+  hexes: readonly string[] = [h3Index],
+) {
   const { payload } = next("COMPUTE_ISOCHRONE");
   const result = engine.computeIsochrone(payload);
+  const allowed = new Set(hexes);
   await reply({
     type: "ISOCHRONE_RESULT",
     payload: {
       ...result,
       engineSource,
-      cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      cells: result.cells.filter((cell) => allowed.has(cell.h3Index)),
     },
   });
 }
@@ -101,14 +130,33 @@ const clickMap = () =>
     point: { x: 10, y: 10 },
     lngLat: { lat: 51.47, lng: -0.454 },
   });
-const features = () => setData.mock.calls.at(-1)![0].features;
+const features = () =>
+  (
+    sourceSetData.get("commute-hexes")?.mock.calls.at(-1)?.[0] as
+      | HexFeatureCollection
+      | undefined
+  )?.features ?? [];
+const routeLineCalls = () =>
+  (sourceSetData.get("route-overlay-lines")?.mock.calls ?? []).map(
+    ([data]) => data as RouteLineFeatureCollection,
+  );
+const routeStopCalls = () =>
+  (sourceSetData.get("route-overlay-stops")?.mock.calls ?? []).map(
+    ([data]) => data as RouteStopFeatureCollection,
+  );
+const routeLines = () => routeLineCalls().at(-1);
+const routeStops = () => routeStopCalls().at(-1);
 
 describe("application routing and map interactions", () => {
   beforeEach(async () => {
     vi.resetModules();
     requests.length = 0;
+    listeners.clear();
+    clickedH3Index = h3Index;
     addLayer.mockClear();
-    setData.mockClear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    setPaintProperty.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
@@ -467,5 +515,151 @@ describe("application routing and map interactions", () => {
       await route();
       expect(features()[0]?.properties.pinBMins === -1).toBe(!enabled);
     }
+  });
+
+  it("updates and clears route overlay sources across inspection lifecycle", async () => {
+    const emptyCollection = { type: "FeatureCollection", features: [] };
+
+    const inspectActiveHex = async () => {
+      clickMap();
+      const q = next("EXPLAIN_HEX");
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: q.requestId,
+        explanation: engine.explainHex(
+          q.h3Index,
+          q.mode,
+          q.trip,
+          q.pinA,
+          q.pinB,
+        ),
+      });
+      expect(routeLines()?.features.length).toBeGreaterThan(0);
+      expect(routeStops()?.features.length).toBeGreaterThan(0);
+    };
+
+    // EXPLAIN_RESULT populates both route sources independently of commute-hexes.
+    await inspectActiveHex();
+    expect(features()).toHaveLength(1);
+    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+
+    // Inspector close clears both route sources.
+    let lineCount = routeLineCalls().length;
+    let stopCount = routeStopCalls().length;
+    el(".inspector-card__close").click();
+    expect(routeLineCalls()).toHaveLength(lineCount + 1);
+    expect(routeStopCalls()).toHaveLength(stopCount + 1);
+    expect(routeLines()).toEqual(emptyCollection);
+    expect(routeStops()).toEqual(emptyCollection);
+
+    // Escape clears both route sources.
+    await inspectActiveHex();
+    lineCount = routeLineCalls().length;
+    stopCount = routeStopCalls().length;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(routeLineCalls()).toHaveLength(lineCount + 1);
+    expect(routeStopCalls()).toHaveLength(stopCount + 1);
+    expect(routeLines()).toEqual(emptyCollection);
+    expect(routeStops()).toEqual(emptyCollection);
+
+    // Recompute start clears both route sources before ISOCHRONE_RESULT arrives.
+    await inspectActiveHex();
+    lineCount = routeLineCalls().length;
+    stopCount = routeStopCalls().length;
+    el(".hub-chip:nth-child(2)").click();
+    expect(routeLineCalls()).toHaveLength(lineCount + 1);
+    expect(routeStopCalls()).toHaveLength(stopCount + 1);
+    expect(routeLines()).toEqual(emptyCollection);
+    expect(routeStops()).toEqual(emptyCollection);
+
+    // Finish recompute with two available hexes and re-explain the selected hex.
+    await route("demo", [h3Index, secondH3Index]);
+    const refreshed = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshed.requestId,
+      explanation: engine.explainHex(
+        refreshed.h3Index,
+        refreshed.mode,
+        refreshed.trip,
+        refreshed.pinA,
+        refreshed.pinB,
+      ),
+    });
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(routeStops()?.features.length).toBeGreaterThan(0);
+
+    // New hex click clears both route sources immediately while EXPLAIN_HEX is in flight.
+    lineCount = routeLineCalls().length;
+    stopCount = routeStopCalls().length;
+    clickedH3Index = secondH3Index;
+    clickMap();
+    expect(routeLineCalls()).toHaveLength(lineCount + 1);
+    expect(routeStopCalls()).toHaveLength(stopCount + 1);
+    expect(routeLines()).toEqual(emptyCollection);
+    expect(routeStops()).toEqual(emptyCollection);
+
+    // EXPLAIN_HEX ERROR pushes empty FeatureCollections to both route sources.
+    const failedExplain = next("EXPLAIN_HEX");
+    expect(failedExplain.h3Index).toBe(secondH3Index);
+    lineCount = routeLineCalls().length;
+    stopCount = routeStopCalls().length;
+    await reply({
+      type: "ERROR",
+      requestId: failedExplain.requestId,
+      message: "Route details unavailable",
+    });
+    expect(routeLineCalls()).toHaveLength(lineCount + 1);
+    expect(routeStopCalls()).toHaveLength(stopCount + 1);
+    expect(routeLines()).toEqual(emptyCollection);
+    expect(routeStops()).toEqual(emptyCollection);
+    expect(el('[role="alert"]').textContent).toBe("Route details unavailable");
+    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      "",
+    ]);
+  });
+});
+
+describe("CommuteMapController route overlay queuing", () => {
+  beforeEach(() => {
+    listeners.clear();
+    addLayer.mockClear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    setPaintProperty.mockClear();
+    document.body.innerHTML = '<div id="map"></div>';
+  });
+
+  it("replays a queued route overlay to both route sources when style.load fires", () => {
+    const controller = new CommuteMapController(el("#map"), undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    const explanation = engine.explainHex(
+      h3Index,
+      "p50",
+      "morning",
+      hubToPinInput(getOfficeHub("kings_cross")),
+      null,
+    );
+
+    // Queue before style.load; neither route source should be updated yet.
+    controller.setRouteOverlay(explanation);
+    expect(routeLineCalls()).toHaveLength(0);
+    expect(routeStopCalls()).toHaveLength(0);
+
+    // Once style.load runs, both route sources receive the queued overlay.
+    listeners.get("style.load")!({});
+    const expected = buildRouteOverlayGeoJson(explanation);
+    expect(expected.lines.features.length).toBeGreaterThan(0);
+    expect(expected.stops.features.length).toBeGreaterThan(0);
+    expect(routeLineCalls()).toHaveLength(1);
+    expect(routeStopCalls()).toHaveLength(1);
+    expect(routeLines()).toEqual(expected.lines);
+    expect(routeStops()).toEqual(expected.stops);
+
+    controller.dispose();
   });
 });
