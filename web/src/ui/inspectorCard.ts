@@ -7,6 +7,7 @@ import {
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
+import { formatHousing } from "./housing";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -155,7 +156,7 @@ export class HexInspectorCard {
     rentLabel.textContent = "Median Monthly Rent";
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
-    rentVal.textContent = `\u00a3${explanation.medianRentGbp.toLocaleString("en-GB")}/mo`;
+    rentVal.textContent = formatHousing(explanation.medianRentGbp, "/mo");
     rentBox.append(rentLabel, rentVal);
 
     const priceBox = document.createElement("div");
@@ -165,7 +166,7 @@ export class HexInspectorCard {
     priceLabel.textContent = "Median Sale Price";
     const priceVal = document.createElement("strong");
     priceVal.className = "housing-metric__value";
-    priceVal.textContent = `\u00a3${explanation.medianPriceKGbp.toLocaleString("en-GB")}k`;
+    priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");
     priceBox.append(priceLabel, priceVal);
 
     housingSection.append(rentBox, priceBox);

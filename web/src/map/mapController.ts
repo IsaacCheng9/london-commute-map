@@ -2,6 +2,7 @@ import maplibregl, {
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
+import { formatHousing } from "../ui/housing";
 import type { PinInput } from "../worker/types";
 import {
   getHexFillColorExpression,
@@ -178,8 +179,7 @@ export class CommuteMapController {
       this.setInteractionMode(this.interactionMode);
     }
     const source = this.map.getSource(HEX_SOURCE_ID) as
-      | GeoJSONSource
-      | undefined;
+      GeoJSONSource | undefined;
     if (source) {
       source.setData(
         geojson as unknown as Parameters<GeoJSONSource["setData"]>[0],
@@ -348,16 +348,21 @@ export class CommuteMapController {
     const walkMins = Number(props.walkMins ?? -1);
 
     const minsText = activeMins >= 0 ? `${activeMins} min` : "Unreachable";
-    const rentText = `\u00a3${rent.toLocaleString("en-GB")}/mo`;
+    const rentText = formatHousing(rent, "/mo");
+    const priceText = formatHousing(Number(props.medianPriceKGbp), "k");
 
-    const prefix = station && walkMins >= 0 ? `${station} (${walkMins}m walk) \u00b7 ` : "";
-    this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 ${rentText}`;
+    const prefix =
+      station && walkMins >= 0 ? `${station} (${walkMins}m walk) \u00b7 ` : "";
+    this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 Rent ${rentText} \u00b7 Sale ${priceText}`;
     this.tooltipEl.hidden = false;
 
     const pad = 14;
-    const maxX = Math.max(pad, this.container.clientWidth - 260);
+    const maxX = Math.max(
+      pad,
+      this.container.clientWidth - this.tooltipEl.offsetWidth - pad,
+    );
     const clampedX = Math.min(x + pad, maxX);
-    const clampedY = Math.max(pad, y - 34);
+    const clampedY = Math.max(pad, y - this.tooltipEl.offsetHeight - 8);
     this.tooltipEl.style.transform = `translate(${clampedX}px, ${clampedY}px)`;
   }
 }

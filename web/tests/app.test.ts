@@ -240,6 +240,31 @@ describe("application routing and map interactions", () => {
     expect(el(".inspector-card__meta").textContent).toContain("walk home");
   });
 
+  it("omits unknown station metadata and displays missing rent and price independently", async () => {
+    const housing = { medianRentGbp: 0, medianPriceKGbp: 0 };
+    listeners.get("mousemove")!({
+      point: { x: 200, y: 300 },
+      features: [{ properties: { h3Index, activeMins: 25, ...housing } }],
+    });
+    expect(el(".map-tooltip").textContent).toBe(
+      "25 min \u00b7 Rent No data \u00b7 Sale No data",
+    );
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: { ...explanation, ...housing, medianPriceKGbp: 453 },
+    });
+    expect(el(".housing-metric:first-child strong").textContent).toBe(
+      "No data",
+    );
+    expect(el(".housing-metric:last-child strong").textContent).toBe(
+      "\u00a3453k",
+    );
+  });
+
   it("shows partner controls and marker only in couple mode", async () => {
     const toggle = el(".couple-toggle input");
     for (const enabled of [true, false]) {

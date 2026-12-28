@@ -779,7 +779,8 @@ body {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
-  white-space: nowrap;
+  max-width: calc(100% - 28px);
+  width: max-content;
 }
 
 /* Focus Accessibility */

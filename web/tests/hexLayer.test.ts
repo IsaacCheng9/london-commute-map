@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildHexGeoJson,
   computeReachabilitySummary,
+  getHexFillColorExpression,
+  NO_RENT_COLOR,
 } from "../src/map/hexLayer";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
@@ -109,6 +111,20 @@ describe("hexLayer", () => {
     expect(inBudget.every((f) => f.properties.withinBudget === true)).toBe(
       true,
     );
+  });
+
+  it("shows missing rents only when uncapped and never counts them as affordable", () => {
+    const cells = [{ ...isochrone.cells[0]!, medianRentGbp: 0, p90Mins: 23 }];
+    for (const maxRentGbp of [1900, 4000]) {
+      const summary = computeReachabilitySummary(cells, "p90", 60, maxRentGbp);
+      expect(summary.affordableHexes).toBe(0);
+      expect(summary.reachableHexes).toBe(maxRentGbp === 4000 ? 1 : 0);
+      const data = buildHexGeoJson(cells, { mode: "p90", maxCutoffMins: 60, maxRentGbp });
+      expect(data.features[0]?.properties.withinBudget).toBe(maxRentGbp === 4000);
+    }
+    expect(getHexFillColorExpression("rent").slice(1, 3)).toEqual([
+      ["==", ["get", "medianRentGbp"], 0], NO_RENT_COLOR,
+    ]);
   });
 
   it("treats maxRentGbp >= 4000 as uncapped so >\u00a34,000/mo hexes stay included", () => {

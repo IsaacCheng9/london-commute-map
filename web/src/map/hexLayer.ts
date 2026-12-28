@@ -23,7 +23,8 @@ function isWithinRentBudget(
   medianRentGbp: number,
   maxRentGbp: number,
 ): boolean {
-  return maxRentGbp >= MAX_RENT_UNCAPPED_GBP || medianRentGbp <= maxRentGbp;
+  return maxRentGbp >= MAX_RENT_UNCAPPED_GBP ||
+    (medianRentGbp > 0 && medianRentGbp <= maxRentGbp);
 }
 
 export interface HexFeatureProperties {
@@ -167,11 +168,8 @@ export function computeReachabilitySummary(
 
   for (const cell of cells) {
     const withinBudget = isWithinRentBudget(cell.medianRentGbp, maxRentGbp);
-    if (withinBudget) {
-      affordableHexes += 1;
-    } else {
-      continue;
-    }
+    if (!withinBudget) continue;
+    if (cell.medianRentGbp > 0) affordableHexes += 1;
 
     if (
       cell.scheduledMins !== null &&
@@ -215,6 +213,8 @@ export const COMMUTE_LEGEND_STOPS: readonly {
   { label: "75m+", color: "#c44536" },
 ];
 
+export const NO_RENT_COLOR = "#796590";
+
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
@@ -235,6 +235,8 @@ export function getHexFillColorExpression(
   if (overlayMode === "rent") {
     return [
       "case",
+      ["==", ["get", "medianRentGbp"], 0],
+      NO_RENT_COLOR,
       ["!", ["get", "withinBudget"]],
       "#cbd2d9",
       [

@@ -1,6 +1,7 @@
 import {
   COMMUTE_LEGEND_STOPS,
   MAX_RENT_UNCAPPED_GBP,
+  NO_RENT_COLOR,
   RENT_LEGEND_STOPS,
   type MapOverlayMode,
   type ReachabilitySummary,
@@ -64,6 +65,7 @@ export class ControlPanel {
   private readonly overlayCommuteBtn: HTMLButtonElement;
   private readonly overlayRentBtn: HTMLButtonElement;
   private readonly legendTitleEl: HTMLElement;
+  private readonly noRentEl: HTMLElement;
   private readonly legendBarEl: HTMLDivElement;
   private readonly legendLabelsEl: HTMLDivElement;
   private readonly errorEl: HTMLElement;
@@ -353,6 +355,13 @@ export class ControlPanel {
     this.legendLabelsEl = document.createElement("div");
     this.legendLabelsEl.className = "legend-labels";
 
+    this.noRentEl = document.createElement("span");
+    this.noRentEl.className = "panel-footnote";
+    const swatch = document.createElement("span");
+    swatch.textContent = "\u25a0 ";
+    swatch.style.color = NO_RENT_COLOR;
+    this.noRentEl.append(swatch, "No rent data");
+
     this.noticeEl = document.createElement("p");
     this.noticeEl.className = "panel-footnote";
 
@@ -360,6 +369,7 @@ export class ControlPanel {
       this.legendTitleEl,
       this.legendBarEl,
       this.legendLabelsEl,
+      this.noRentEl,
       this.noticeEl,
     );
 
@@ -495,6 +505,7 @@ export class ControlPanel {
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
 
+    this.noRentEl.hidden = overlayMode !== "rent";
     this.legendLabelsEl.replaceChildren();
     for (const stop of stops) {
       const span = document.createElement("span");
