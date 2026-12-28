@@ -50,6 +50,7 @@ describe("hexLayer", () => {
   const isochrone = engine.computeIsochrone({
     requestId: 1,
     mode: "p90",
+    trip: "morning",
     pinA: hubToPinInput(kingsCross),
     pinB: null,
     maxCutoffMins: 60,

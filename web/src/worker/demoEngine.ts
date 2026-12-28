@@ -3,6 +3,7 @@ import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   RELIABILITY_LABELS,
+  isHomebound,
   type HexCommuteCell,
   type HexExplanation,
   type IsochroneRequest,
@@ -12,6 +13,7 @@ import {
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
+  type WeekdayTrip,
 } from "./types";
 
 interface StationDef {
@@ -1934,9 +1936,12 @@ export class LondonDemoEngine {
     const resolvedA = this.resolvePin(request.pinA);
     const resolvedB = request.pinB ? this.resolvePin(request.pinB) : null;
 
-    const tablesA = this.getTablesForTarget(resolvedA.snappedStationId);
+    const tablesA = this.getTablesForTarget(
+      resolvedA.snappedStationId,
+      request.trip,
+    );
     const tablesB = resolvedB
-      ? this.getTablesForTarget(resolvedB.snappedStationId)
+      ? this.getTablesForTarget(resolvedB.snappedStationId, request.trip)
       : null;
 
     const cells: HexCommuteCell[] = [];
@@ -2012,6 +2017,7 @@ export class LondonDemoEngine {
   public explainHex(
     h3Index: string,
     mode: ReliabilityMode,
+    trip: WeekdayTrip,
     pinA: PinInput,
     pinB: PinInput | null,
   ): HexExplanation {
@@ -2021,7 +2027,10 @@ export class LondonDemoEngine {
     }
 
     const resolvedA = this.resolvePin(pinA);
-    const tablesA = this.getTablesForTarget(resolvedA.snappedStationId);
+    const tablesA = this.getTablesForTarget(
+      resolvedA.snappedStationId,
+      trip,
+    );
     const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA, mode);
     const aMode = this.pickMode(evalA, mode);
 
@@ -2034,6 +2043,7 @@ export class LondonDemoEngine {
         evalA.p90Mins,
         evalA.satLateMins,
         mode,
+        trip,
       );
       return {
         h3Index: hex.h3Index,
@@ -2052,7 +2062,10 @@ export class LondonDemoEngine {
     }
 
     const resolvedB = this.resolvePin(pinB);
-    const tablesB = this.getTablesForTarget(resolvedB.snappedStationId);
+    const tablesB = this.getTablesForTarget(
+      resolvedB.snappedStationId,
+      trip,
+    );
     const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB, mode);
 
     const bMode = this.pickMode(evalB, mode);
@@ -2069,6 +2082,7 @@ export class LondonDemoEngine {
       bindingEval.p90Mins,
       bindingEval.satLateMins,
       mode,
+      trip,
     );
 
     const coupleDriver = `Couple overlap is governed by ${bindingTarget}: ${baseDriver}`;
@@ -2120,25 +2134,32 @@ export class LondonDemoEngine {
 
   private getTablesForTarget(
     targetStationId: string,
+    trip: WeekdayTrip,
   ): Record<ReliabilityMode, ModeRouteTable> {
     return {
-      scheduled: this.getModeTable(targetStationId, "scheduled"),
-      p50: this.getModeTable(targetStationId, "p50"),
-      p90: this.getModeTable(targetStationId, "p90"),
-      sat_late: this.getModeTable(targetStationId, "sat_late"),
+      scheduled: this.getModeTable(targetStationId, "scheduled", trip),
+      p50: this.getModeTable(targetStationId, "p50", trip),
+      p90: this.getModeTable(targetStationId, "p90", trip),
+      sat_late: this.getModeTable(targetStationId, "sat_late", trip),
     };
   }
 
   private getModeTable(
     targetStationId: string,
     mode: ReliabilityMode,
+    trip: WeekdayTrip,
   ): ModeRouteTable {
-    const key = `${targetStationId}:${mode}`;
+    const homebound = isHomebound(mode, trip);
+    const key = `${targetStationId}:${mode}:${homebound}`;
     const cached = this.routeCache.get(key);
     if (cached) {
       return cached;
     }
-    const computed = this.computeShortestPathsToTarget(targetStationId, mode);
+    const computed = this.computeShortestPathsToTarget(
+      targetStationId,
+      mode,
+      homebound,
+    );
     this.routeCache.set(key, computed);
     return computed;
   }
@@ -2146,6 +2167,7 @@ export class LondonDemoEngine {
   private computeShortestPathsToTarget(
     targetStationId: string,
     mode: ReliabilityMode,
+    homebound: boolean,
   ): ModeRouteTable {
     const transferMins =
       mode === "sat_late"
@@ -2250,8 +2272,8 @@ export class LondonDemoEngine {
       const roundedTotal = Math.round(endNode.cost);
       distByStation.set(stationId, roundedTotal);
 
-      // Parent pointers lead towards the office. Follow them backwards on the trip home.
-      const homebound = mode === "sat_late";
+      // Parent pointers lead towards the office. Follow them backwards on the
+      // trip home, which the demo assumes takes as long as the trip to work.
       const segments: {
         fromId: string;
         toId: string;
@@ -2468,8 +2490,9 @@ export class LondonDemoEngine {
     p90Mins: number | null,
     satLateMins: number | null,
     mode: ReliabilityMode,
+    trip: WeekdayTrip,
   ): string {
-    const direction = mode === "sat_late" ? "from" : "to";
+    const direction = isHomebound(mode, trip) ? "from" : "to";
     if (activeMins === null) {
       return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${RELIABILITY_LABELS[mode]} ${direction} ${targetName}.`;
     }
@@ -2505,6 +2528,6 @@ export class LondonDemoEngine {
       return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday 23:30 departures from ${targetName}.`;
     }
 
-    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min P90 delay on ${worstLeg.routeName}. The P90 journey to ${targetName} takes ${p90Delta} min longer than scheduled.`;
+    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min P90 delay on ${worstLeg.routeName}. The P90 journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
   }
 }

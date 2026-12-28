@@ -11,12 +11,33 @@ import {
   getModeMinutes,
   hubToPinInput,
   type RouteLeg,
+  type WeekdayTrip,
 } from "../src/worker/types";
 
 describe("LondonDemoEngine", () => {
   const engine = new LondonDemoEngine();
   const kingsCross = OFFICE_HUBS.find((h) => h.id === "kings_cross")!;
   const canaryWharf = OFFICE_HUBS.find((h) => h.id === "canary_wharf")!;
+
+  it("reverses the weekday route in the evening without changing the times", () => {
+    const hatfield = engine.getStationHex("hatfield")!;
+    const pin = hubToPinInput(getOfficeHub("soho_mayfair"));
+    const explain = (trip: WeekdayTrip) =>
+      engine.explainHex(hatfield, "p90", trip, pin, null);
+    const morning = explain("morning");
+    const evening = explain("evening");
+    const stops = (legs: readonly RouteLeg[]) =>
+      legs.map((leg) => [leg.fromStop, leg.toStop]);
+    expect(morning.legs.length).toBeGreaterThan(1);
+    expect(stops(evening.legs)).toEqual(
+      stops(morning.legs)
+        .reverse()
+        .map(([from, to]) => [to, from]),
+    );
+    expect(evening.p90Mins).toBe(morning.p90Mins);
+    expect(evening.degradationDriver).toContain("journey from Soho / Mayfair");
+    expect(morning.degradationDriver).toContain("journey to Soho / Mayfair");
+  });
 
   it("lists the preset offices in order and opens on King's Cross and Canary Wharf", () => {
     // Real routing fails if a station name differs from TfL's timetable.
@@ -55,6 +76,7 @@ describe("LondonDemoEngine", () => {
       const response = engine.computeIsochrone({
         requestId: 1,
         mode: "p90",
+        trip: "morning",
         pinA: hubToPinInput(hub),
         pinB: null,
         maxCutoffMins: 60,
@@ -81,6 +103,7 @@ describe("LondonDemoEngine", () => {
     const explanation = engine.explainHex(
       hatfieldHex!,
       "p90",
+      "morning",
       hubToPinInput(kingsCross),
       null,
     );
@@ -110,12 +133,14 @@ describe("LondonDemoEngine", () => {
     const walthamstow = engine.explainHex(
       walthamstowHex,
       "sat_late",
+      "morning",
       hubToPinInput(kingsCross),
       null,
     );
     const hatfield = engine.explainHex(
       hatfieldHex,
       "sat_late",
+      "morning",
       hubToPinInput(kingsCross),
       null,
     );
@@ -133,6 +158,7 @@ describe("LondonDemoEngine", () => {
     const singleA = engine.computeIsochrone({
       requestId: 1,
       mode: "p90",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
       maxCutoffMins: 60,
@@ -140,6 +166,7 @@ describe("LondonDemoEngine", () => {
     const singleB = engine.computeIsochrone({
       requestId: 2,
       mode: "p90",
+      trip: "morning",
       pinA: hubToPinInput(canaryWharf),
       pinB: null,
       maxCutoffMins: 60,
@@ -147,6 +174,7 @@ describe("LondonDemoEngine", () => {
     const couple = engine.computeIsochrone({
       requestId: 3,
       mode: "p90",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: hubToPinInput(canaryWharf),
       maxCutoffMins: 60,
@@ -178,6 +206,7 @@ describe("LondonDemoEngine", () => {
     const explanation = engine.explainHex(
       stratfordHex,
       "p90",
+      "morning",
       hubToPinInput(kingsCross),
       hubToPinInput(canaryWharf),
     );
@@ -188,8 +217,8 @@ describe("LondonDemoEngine", () => {
   it("reconstructs Saturday journeys from the office to the home station", () => {
     const pin = hubToPinInput(canaryWharf);
     const home = engine.getStationHex("hatfield")!;
-    const am = engine.explainHex(home, "scheduled", pin, null);
-    const sat = engine.explainHex(home, "sat_late", pin, null);
+    const am = engine.explainHex(home, "scheduled", "morning", pin, null);
+    const sat = engine.explainHex(home, "sat_late", "morning", pin, null);
     expect(am.legs[0]?.fromStop).toBe("Hatfield");
     expect(am.legs.at(-1)?.toStop).toBe("Canary Wharf");
     expect(sat.legs.length).toBeGreaterThan(1);
@@ -205,7 +234,7 @@ describe("LondonDemoEngine", () => {
     const pin = hubToPinInput(canaryWharf);
     const home = engine.getStationHex("hatfield")!;
     for (const [mode, mins] of [["scheduled", 4], ["sat_late", 6]] as const) {
-      const { legs } = engine.explainHex(home, mode, pin, null);
+      const { legs } = engine.explainHex(home, mode, "morning", pin, null);
       const changes = legs.filter((leg) => !leg.mode);
       expect(changes.length).toBeGreaterThan(0);
       expect(legs).toHaveLength(changes.length * 2 + 1);
@@ -233,11 +262,11 @@ describe("LondonDemoEngine", () => {
       );
       for (const mode of ["scheduled", "sat_late"] as const) {
         const { cells } = engine.computeIsochrone({
-          requestId: 1, mode, pinA, pinB, maxCutoffMins: 90,
+          requestId: 1, mode, trip: "morning", pinA, pinB, maxCutoffMins: 90,
         });
         for (const cell of cells) {
           if (cell.pinAMins == null || cell.pinBMins == null) continue;
-          const pair = engine.explainHex(cell.h3Index, mode, pinA, pinB);
+          const pair = engine.explainHex(cell.h3Index, mode, "morning", pinA, pinB);
           const a = sum(pair.legs, pair.pinAWalkMins!, walkA!);
           const b = sum(pair.pinBLegs!, pair.pinBWalkMins!, walkB!);
           const total = getModeMinutes(cell, mode);
@@ -260,18 +289,18 @@ describe("LondonDemoEngine", () => {
     const pinA = hubToPinInput(kingsCross);
     const pinB = hubToPinInput(canaryWharf);
     const { cells } = engine.computeIsochrone({
-      requestId: 1, mode: "p90", pinA, pinB, maxCutoffMins: 90,
+      requestId: 1, mode: "p90", trip: "morning", pinA, pinB, maxCutoffMins: 90,
     });
     const cell = cells.find(c => {
       if (c.pinAMins == null || c.pinBMins == null || c.pinAMins >= c.pinBMins) return false;
-      const a = engine.explainHex(c.h3Index, "p90", pinA, null);
+      const a = engine.explainHex(c.h3Index, "p90", "morning", pinA, null);
       return c.bestStationName !== a.bestStationName && c.walkMins !== a.walkMins;
     })!;
     expect(cell).toBeDefined();
     for (const [a,b] of [[pinA,pinB],[pinB,pinA]] as const) {
-      const pair = engine.explainHex(cell.h3Index, "p90", a, b);
-      const left = engine.explainHex(cell.h3Index, "p90", a, null);
-      const right = engine.explainHex(cell.h3Index, "p90", b, null);
+      const pair = engine.explainHex(cell.h3Index, "p90", "morning", a, b);
+      const left = engine.explainHex(cell.h3Index, "p90", "morning", a, null);
+      const right = engine.explainHex(cell.h3Index, "p90", "morning", b, null);
       expect(pair).toMatchObject({
         bestStationName: cell.bestStationName, walkMins: cell.walkMins,
         pinAStationName: left.bestStationName, pinAWalkMins: left.walkMins, legs: left.legs,
@@ -314,13 +343,14 @@ describe("LondonDemoEngine", () => {
         const isochrone = engine.computeIsochrone({
           requestId: 1,
           mode,
+          trip: "morning",
           pinA,
           pinB: null,
           maxCutoffMins: 90,
         });
 
         for (const cell of isochrone.cells) {
-          const explanation = engine.explainHex(cell.h3Index, mode, pinA, null);
+          const explanation = engine.explainHex(cell.h3Index, mode, "morning", pinA, null);
           expect(cell.bestStationName).toBe(explanation.bestStationName);
           expect(cell.walkMins).toBe(explanation.walkMins);
         }
@@ -342,6 +372,7 @@ describe("LondonDemoEngine", () => {
     const isoA = engine.computeIsochrone({
       requestId: 1,
       mode: "sat_late",
+      trip: "morning",
       pinA: stratfordPin,
       pinB: null,
       maxCutoffMins: 90,
@@ -349,6 +380,7 @@ describe("LondonDemoEngine", () => {
     const isoB = engine.computeIsochrone({
       requestId: 2,
       mode: "sat_late",
+      trip: "morning",
       pinA: farWestPin,
       pinB: null,
       maxCutoffMins: 90,
@@ -370,6 +402,7 @@ describe("LondonDemoEngine", () => {
     const expAB = engine.explainHex(
       splitCell!.h3Index,
       "sat_late",
+      "morning",
       stratfordPin,
       farWestPin,
     );
@@ -385,6 +418,7 @@ describe("LondonDemoEngine", () => {
     const expBA = engine.explainHex(
       splitCell!.h3Index,
       "sat_late",
+      "morning",
       farWestPin,
       stratfordPin,
     );
@@ -407,6 +441,7 @@ describe("LondonDemoEngine", () => {
     const iso = engine.computeIsochrone({
       requestId: 1,
       mode: "sat_late",
+      trip: "morning",
       pinA: farWestPin,
       pinB: null,
       maxCutoffMins: 90,
@@ -420,6 +455,7 @@ describe("LondonDemoEngine", () => {
     const explanation = engine.explainHex(
       unreachable!.h3Index,
       "sat_late",
+      "morning",
       farWestPin,
       null,
     );

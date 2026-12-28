@@ -326,7 +326,8 @@ body {
   color: #ffffff;
 }
 
-.snap-caption {
+.snap-caption,
+.trip-note {
   margin: 0;
   font-size: 0.71rem;
   color: var(--ink-subtle);
@@ -397,6 +398,11 @@ body {
   font-size: 0.73rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.segmented-control__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .segmented-control__btn.is-active {

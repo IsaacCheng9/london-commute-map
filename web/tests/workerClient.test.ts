@@ -120,12 +120,14 @@ describe("RouterWorkerClient", () => {
 
     const req1 = client.computeIsochrone({
       mode: "scheduled",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
       maxCutoffMins: 60,
     });
     const req2 = client.computeIsochrone({
       mode: "p90",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
       maxCutoffMins: 60,
@@ -175,6 +177,7 @@ describe("RouterWorkerClient", () => {
     const initPromise = client.init({ snapshotBaseUrl: "" });
     const isoPromise = client.computeIsochrone({
       mode: "p90",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
       maxCutoffMins: 60,
@@ -182,6 +185,7 @@ describe("RouterWorkerClient", () => {
     const explainPromise = client.explainHex({
       h3Index: "89194ad2903ffff",
       mode: "p90",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
     });
@@ -196,6 +200,7 @@ describe("RouterWorkerClient", () => {
 
     const nextIso = client.computeIsochrone({
       mode: "p50",
+      trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
       maxCutoffMins: 45,

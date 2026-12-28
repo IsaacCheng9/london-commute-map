@@ -10,6 +10,7 @@ import {
   type ReliabilityMode,
   type ResolvedPin,
   type RouteLeg,
+  type WeekdayTrip,
 } from "./types";
 
 // Match the wasm-bindgen exports and serde field names in router-wasm.
@@ -83,9 +84,17 @@ interface Target extends ResolvedPin {
   stop: number;
 }
 
-function queryArgs(late: boolean, walk: number): QueryArgs {
-  // Allow the office walk before boarding on Saturday and after arrival on weekdays.
-  return late ? [1, 1410 + walk, 2, 50, 42n] : [0, 540 - walk, 1, 50, 42n];
+function queryArgs(trip: WeekdayTrip | "saturday", walk: number): QueryArgs {
+  // Allow the office walk after arriving at work and before boarding for home.
+  // The masks match the WINDOW_* constants in router-core.
+  switch (trip) {
+    case "morning":
+      return [0, 540 - walk, 1, 50, 42n];
+    case "evening":
+      return [1, 1050 + walk, 4, 50, 42n];
+    case "saturday":
+      return [1, 1410 + walk, 2, 50, 42n];
+  }
 }
 
 function minutes(value: number, walk: number): number | null {
@@ -185,9 +194,9 @@ export class WasmEngine {
     };
   }
 
-  private query(a: Target, b: Target | null): Lookup {
-    const run = (late: boolean) => {
-      const args = queryArgs(late, a.snapWalkMins);
+  private query(a: Target, b: Target | null, trip: WeekdayTrip): Lookup {
+    const run = (runTrip: WeekdayTrip | "saturday") => {
+      const args = queryArgs(runTrip, a.snapWalkMins);
       const result = b
         ? this.router.query_dual_isochrone(a.stop, b.stop, ...args)
         : this.router.query_isochrone(a.stop, ...args);
@@ -202,24 +211,26 @@ export class WasmEngine {
       }
       return result;
     };
-    const am = run(false);
-    const sat = run(true);
+    const weekday = run(trip);
+    const sat = run("saturday");
     return (id) => ({
-      scheduledMins: minutes(am.scheduled_mins[id]!, a.snapWalkMins),
-      p50Mins: minutes(am.p50_mins[id]!, a.snapWalkMins),
-      p90Mins: minutes(am.p90_mins[id]!, a.snapWalkMins),
+      scheduledMins: minutes(weekday.scheduled_mins[id]!, a.snapWalkMins),
+      p50Mins: minutes(weekday.p50_mins[id]!, a.snapWalkMins),
+      p90Mins: minutes(weekday.p90_mins[id]!, a.snapWalkMins),
       satLateMins: minutes(sat.scheduled_mins[id]!, a.snapWalkMins),
     });
   }
 
-  private horizons(a: Target, b: Target | null): Lookup {
-    const key = [a.stop, a.snapWalkMins, b?.stop, b?.snapWalkMins].join("/");
+  private horizons(a: Target, b: Target | null, trip: WeekdayTrip): Lookup {
+    const key = [trip, a.stop, a.snapWalkMins, b?.stop, b?.snapWalkMins].join(
+      "/",
+    );
     if (this.cached?.key === key) return this.cached.lookup;
     let lookup: Lookup;
     if (b && b.snapWalkMins !== a.snapWalkMins) {
       // The dual ABI accepts a single time. Apply different walks before taking the maximum.
-      const left = this.query(a, null);
-      const right = this.query(b, null);
+      const left = this.query(a, null, trip);
+      const right = this.query(b, null, trip);
       const max = (x: number | null, y: number | null) =>
         x === null || y === null ? null : Math.max(x, y);
       lookup = (id) => {
@@ -233,7 +244,7 @@ export class WasmEngine {
         };
       };
     } else {
-      lookup = this.query(a, b);
+      lookup = this.query(a, b, trip);
     }
     this.cached = { key, lookup };
     return lookup;
@@ -243,7 +254,7 @@ export class WasmEngine {
     const start = performance.now();
     const pinA = this.resolve(request.pinA);
     const pinB = request.pinB && this.resolve(request.pinB);
-    const lookup = this.horizons(pinA, pinB);
+    const lookup = this.horizons(pinA, pinB, request.trip);
     const cells = this.indices.map((h3Index, id) => ({
       h3Index,
       ...lookup(id),
@@ -263,6 +274,7 @@ export class WasmEngine {
   public explainHex(
     h3Index: string,
     mode: ReliabilityMode,
+    trip: WeekdayTrip,
     pinA: PinInput,
     pinB: PinInput | null,
   ): HexExplanation {
@@ -271,11 +283,13 @@ export class WasmEngine {
     const a = this.resolve(pinA);
     const b = pinB && this.resolve(pinB);
     const explain = (target: Target) => {
-      const late = mode === "sat_late";
       const exp = this.router.explain_hex(
         id,
         target.stop,
-        ...queryArgs(late, target.snapWalkMins),
+        ...queryArgs(
+          mode === "sat_late" ? "saturday" : trip,
+          target.snapWalkMins,
+        ),
       );
       if (
         Number(exp.hex_index) !== id ||
@@ -298,7 +312,7 @@ export class WasmEngine {
       primary.dominant_risk?.summary ?? "No dominant risk reported.";
     return {
       h3Index,
-      ...this.horizons(a, b)(id),
+      ...this.horizons(a, b, trip)(id),
       ...this.housing(h3Index),
       bestStationName: primary.best_station_name,
       walkMins: primary.walk_mins,

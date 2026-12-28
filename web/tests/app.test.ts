@@ -180,7 +180,7 @@ describe("application routing and map interactions", () => {
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);
-    el(".segmented-control__btn:last-child").click();
+    el(".segmented-control:last-child button:last-child").click();
     expect(setPaintProperty).toHaveBeenCalledWith(
       "commute-hexes-fill",
       "fill-color",
@@ -200,7 +200,7 @@ describe("application routing and map interactions", () => {
       await reply({
         type: "EXPLAIN_RESULT",
         requestId: q.requestId,
-        explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+        explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
       });
       if (action !== "late") {
         expect(el("#inspector-card").hidden).toBe(false);
@@ -222,7 +222,7 @@ describe("application routing and map interactions", () => {
     await reply({
       type: "EXPLAIN_RESULT",
       requestId: q.requestId,
-      explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
     });
     el(".pin-drop-btn").click();
     clickMap();
@@ -257,6 +257,38 @@ describe("application routing and map interactions", () => {
     );
   });
 
+  it("shows weekday trips home and locks the switch on Saturday", async () => {
+    const [toWork, home] = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Weekday Trip"] button',
+      ),
+    ];
+    expect(toWork!.getAttribute("aria-pressed")).toBe("true");
+    expect(el(".trip-note").hidden).toBe(true);
+    home!.click();
+    expect(requests[0]).toMatchObject({ payload: { trip: "evening" } });
+    await route();
+    expect(home!.getAttribute("aria-pressed")).toBe("true");
+    expect(el(".trip-note").textContent).toContain("demo assumes");
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    expect(q.trip).toBe("evening");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
+    });
+    expect(el("#inspector-card").textContent).toContain("Weekday Evening");
+    expect(el(".leg-item:last-child").textContent).toContain(
+      "Walk home from Hatfield",
+    );
+
+    el(".horizon-pill:last-child").click();
+    await route();
+    expect(toWork!.disabled && home!.disabled).toBe(true);
+    expect(el(".trip-note").textContent).toContain("Saturday");
+  });
+
   it("places Saturday office and home walks on the correct ends of the timeline", async () => {
     el(".horizon-pill:last-child").click();
     await route();
@@ -265,7 +297,7 @@ describe("application routing and map interactions", () => {
     await reply({
       type: "EXPLAIN_RESULT",
       requestId: q.requestId,
-      explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
     });
     expect(el(".leg-item:first-child").textContent).toContain(
       "Walk to King's Cross",
@@ -302,7 +334,7 @@ describe("application routing and map interactions", () => {
     );
     clickMap();
     const q = next("EXPLAIN_HEX");
-    const explanation = engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB);
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB);
     await reply({
       type: "EXPLAIN_RESULT",
       requestId: q.requestId,
@@ -319,7 +351,7 @@ describe("application routing and map interactions", () => {
   it("rounds the P90 tail to at most one decimal place", async () => {
     clickMap();
     const q = next("EXPLAIN_HEX");
-    const explanation = engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB);
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB);
     const leg = explanation.legs[0]!;
     await reply({
       type: "EXPLAIN_RESULT",
