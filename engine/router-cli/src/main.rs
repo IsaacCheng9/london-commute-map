@@ -4,13 +4,14 @@
 #![forbid(unsafe_code)]
 
 use std::env;
+use std::hint::black_box;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use router_core::fixtures::{build_benchmark_fixture, build_london_validation_fixture};
 use router_core::monte_carlo::{
-    DEFAULT_NUM_DRAWS, explain_hex, project_monte_carlo_to_hexes, run_monte_carlo_parallel,
-    run_monte_carlo_sequential,
+    DEFAULT_NUM_DRAWS, combine_dual_hex_results, explain_hex, project_monte_carlo_to_hexes,
+    run_monte_carlo_parallel, run_monte_carlo_sequential,
 };
 use router_core::raptor::{LegKind, QueryMode, RaptorQuery, UNREACHABLE, run_raptor};
 use router_core::snapshot::{
@@ -47,7 +48,7 @@ fn print_usage() {
     println!("London Commute Map Rust RAPTOR CLI");
     println!();
     println!("USAGE:");
-    println!("  router-cli bench [--stations N] [--hexes N] [--draws N] [--seed N]");
+    println!("  router-cli bench [--stations N] [--hexes N] [--draws N] [--samples N] [--seed N]");
     println!("  router-cli validate [--draws N] [--seed N]");
     println!("  router-cli explain [--journey INDEX_OR_SUBSTR] [--draws N] [--seed N]");
 }
@@ -115,84 +116,130 @@ fn format_duration(mins: u16) -> String {
     }
 }
 
+/// Time `samples` runs of `op` and return its Markdown table row.
+///
+/// Run a tenth as many untimed runs first to warm caches and the thread pool.
+/// Drop each result outside the timed section.
+fn measure<T>(
+    name: &str,
+    samples: usize,
+    mut op: impl FnMut() -> Result<T, String>,
+) -> Result<String, String> {
+    for _ in 0..samples.div_ceil(10) {
+        black_box(op()?);
+    }
+
+    let mut latencies = Vec::with_capacity(samples);
+    for _ in 0..samples {
+        let start = Instant::now();
+        let output = black_box(op()?);
+        latencies.push(start.elapsed());
+        drop(output);
+    }
+    Ok(format_row(name, &mut latencies))
+}
+
+/// Format throughput and nearest-rank p50 and p99 latency as a table row.
+fn format_row(name: &str, latencies: &mut [Duration]) -> String {
+    latencies.sort_unstable();
+    let percentile_ms = |pct: usize| {
+        let rank = (latencies.len() * pct).div_ceil(100);
+        latencies[rank - 1].as_secs_f64() * 1_000.0
+    };
+    let total: Duration = latencies.iter().sum();
+    format!(
+        "| {name:<18} | {:>10.1} | {:>8.3} | {:>8.3} |",
+        latencies.len() as f64 / total.as_secs_f64(),
+        percentile_ms(50),
+        percentile_ms(99),
+    )
+}
+
+/// Benchmark the routing engine on a synthetic Greater London network and
+/// print the results as Markdown, ready for a PR or CI job summary.
+///
+/// Scenarios:
+/// - `snapshot_decode` - decode and validate all four snapshot files.
+/// - `scheduled_route` - one route search without delays.
+/// - `hex_projection` - spread station times across every hex.
+/// - `isochrone` - one-office query as the browser runs it, on one thread.
+/// - `isochrone_dual` - two-office query as the browser runs it.
+/// - `isochrone_parallel` - one-office query across all cores (native only).
 fn cmd_bench(args: &[String]) -> Result<(), String> {
     let num_stations = parse_bounded_usize_flag(args, "--stations", 800, 16, MAX_STOPS)?;
     let num_hexes = parse_bounded_usize_flag(args, "--hexes", 15_000, 16, MAX_HEXES)?;
+    let samples = parse_bounded_usize_flag(args, "--samples", 500, 1, 100_000)?;
     let num_draws = parse_draws_flag(args)?;
     let seed = parse_u64_flag(args, "--seed", 42)?;
 
-    let t_gen = Instant::now();
     let bench = build_benchmark_fixture(num_stations, num_hexes, seed);
-    let gen_ms = t_gen.elapsed().as_secs_f64() * 1_000.0;
+    let encode_err = |e| format!("encode snapshot: {e}");
+    let tt_bytes = bench.timetable.to_bytes().map_err(encode_err)?;
+    let delay_bytes = bench.delays.to_bytes().map_err(encode_err)?;
+    let walk_bytes = bench.walks.to_bytes().map_err(encode_err)?;
+    let rent_bytes = bench.rents.to_bytes().map_err(encode_err)?;
 
-    let tt_bytes = bench
-        .timetable
-        .to_bytes()
-        .map_err(|e| format!("encode timetable: {e}"))?;
-    let delay_bytes = bench
-        .delays
-        .to_bytes()
-        .map_err(|e| format!("encode delays: {e}"))?;
-    let walk_bytes = bench
-        .walks
-        .to_bytes()
-        .map_err(|e| format!("encode walks: {e}"))?;
-    let rent_bytes = bench
-        .rents
-        .to_bytes()
-        .map_err(|e| format!("encode rents: {e}"))?;
+    let decode = || {
+        let decode_err = |e| format!("decode snapshot: {e}");
+        Ok((
+            Timetable::from_bytes(&tt_bytes).map_err(decode_err)?,
+            DelayTable::from_bytes(&delay_bytes).map_err(decode_err)?,
+            WalkTable::from_bytes(&walk_bytes).map_err(decode_err)?,
+            RentTable::from_bytes(&rent_bytes).map_err(decode_err)?,
+        ))
+    };
+    let (tt, delays, walks, _rents) = decode()?;
 
-    let total_bytes = tt_bytes.len() + delay_bytes.len() + walk_bytes.len() + rent_bytes.len();
+    let targets = [[bench.central_hub_stop], [bench.secondary_hub_stop]];
+    let [query_a, query_b] = targets
+        .each_ref()
+        .map(|target| RaptorQuery::arrive_by(target, 540, WINDOW_WEEKDAY_AM));
+    let query_err = |e| format!("query failed: {e}");
+    let isochrone = |query| {
+        run_monte_carlo_sequential(&tt, &delays, query, num_draws, seed)
+            .map(|stations| project_monte_carlo_to_hexes(&stations, &walks))
+            .map_err(query_err)
+    };
+    let isochrone_parallel = || {
+        run_monte_carlo_parallel(&tt, &delays, &query_a, num_draws, seed)
+            .map(|stations| project_monte_carlo_to_hexes(&stations, &walks))
+            .map_err(query_err)
+    };
 
-    // Measure zero-unsafe binary decode latency across all 4 files.
-    let t_decode = Instant::now();
-    let tt = Timetable::from_bytes(&tt_bytes).map_err(|e| format!("decode timetable: {e}"))?;
-    let delays = DelayTable::from_bytes(&delay_bytes).map_err(|e| format!("decode delays: {e}"))?;
-    let walks = WalkTable::from_bytes(&walk_bytes).map_err(|e| format!("decode walks: {e}"))?;
-    let _rents = RentTable::from_bytes(&rent_bytes).map_err(|e| format!("decode rents: {e}"))?;
-    let decode_ms = t_decode.elapsed().as_secs_f64() * 1_000.0;
-
-    let hub_target = [bench.central_hub_stop];
-    let query = RaptorQuery::arrive_by(&hub_target, 540, WINDOW_WEEKDAY_AM);
-
-    // Warm up once before timing.
-    let _ = run_monte_carlo_sequential(&tt, &delays, &query, 4, seed)
-        .map_err(|e| format!("warmup failed: {e}"))?;
-
-    let t_seq_mc = Instant::now();
-    let seq_station = run_monte_carlo_sequential(&tt, &delays, &query, num_draws, seed)
-        .map_err(|e| format!("sequential MC failed: {e}"))?;
-    let seq_mc_ms = t_seq_mc.elapsed().as_secs_f64() * 1_000.0;
-
-    let t_seq_proj = Instant::now();
-    let seq_hex = project_monte_carlo_to_hexes(&seq_station, &walks);
-    let seq_proj_ms = t_seq_proj.elapsed().as_secs_f64() * 1_000.0;
-    let seq_total_ms = seq_mc_ms + seq_proj_ms;
-
-    let t_par_mc = Instant::now();
-    let par_station = run_monte_carlo_parallel(&tt, &delays, &query, num_draws, seed)
-        .map_err(|e| format!("parallel MC failed: {e}"))?;
-    let par_mc_ms = t_par_mc.elapsed().as_secs_f64() * 1_000.0;
-
-    let t_par_proj = Instant::now();
-    let par_hex = project_monte_carlo_to_hexes(&par_station, &walks);
-    let par_proj_ms = t_par_proj.elapsed().as_secs_f64() * 1_000.0;
-    let par_total_ms = par_mc_ms + par_proj_ms;
-
-    if seq_station != par_station || seq_hex != par_hex {
+    // Compare stations, not hexes, as projection can hide a differing station.
+    let stations =
+        run_monte_carlo_sequential(&tt, &delays, &query_a, num_draws, seed).map_err(query_err)?;
+    let par_stations =
+        run_monte_carlo_parallel(&tt, &delays, &query_a, num_draws, seed).map_err(query_err)?;
+    if stations != par_stations {
         return Err("sequential and parallel Monte Carlo outputs diverged".to_owned());
     }
-
-    let reachable_hexes = seq_hex
+    let reachable_hexes = project_monte_carlo_to_hexes(&stations, &walks)
         .scheduled_mins
         .iter()
         .filter(|&&m| m < UNREACHABLE)
         .count();
 
-    println!("Synthetic Greater London Benchmark");
-    println!("==================================");
+    let rows = [
+        measure("snapshot_decode", samples, decode)?,
+        measure("scheduled_route", samples, || {
+            run_raptor(&tt, &query_a, None).map_err(query_err)
+        })?,
+        measure("hex_projection", samples, || {
+            Ok(project_monte_carlo_to_hexes(&stations, &walks))
+        })?,
+        measure("isochrone", samples, || isochrone(&query_a))?,
+        measure("isochrone_dual", samples, || {
+            combine_dual_hex_results(&isochrone(&query_a)?, &isochrone(&query_b)?)
+                .map_err(query_err)
+        })?,
+        measure("isochrone_parallel", samples, isochrone_parallel)?,
+    ];
+
+    println!("## Routing Engine Benchmark");
+    println!();
     println!(
-        "Topology:       {} stations, {} routes, {} trips, {} stop_times, {} hexes, {} walk edges",
+        "- Topology: {} stations, {} routes, {} trips, {} stop times, {} hexes, {} walk edges",
         tt.num_stops(),
         tt.num_routes(),
         tt.num_trips(),
@@ -200,29 +247,25 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         walks.num_hexes(),
         walks.num_edges()
     );
-    println!("Fixture build:  {gen_ms:.2} ms");
-    println!("Snapshot sizes (uncompressed raw binary):");
-    println!("  timetable.bin: {:>10} bytes", tt_bytes.len());
-    println!("  delays.bin:    {:>10} bytes", delay_bytes.len());
-    println!("  h3_walks.bin:  {:>10} bytes", walk_bytes.len());
-    println!("  rents.bin:     {:>10} bytes", rent_bytes.len());
     println!(
-        "  total:         {:>10} bytes ({:.2} MiB)",
-        total_bytes,
-        total_bytes as f64 / (1024.0 * 1024.0)
-    );
-    println!("Binary decode:  {decode_ms:.2} ms (all 4 files)");
-    println!("Query:          Arrive-By 09:00, {num_draws} Monte Carlo draws (seed={seed})");
-    println!(
-        "Sequential:     {seq_total_ms:.2} ms total (MC: {seq_mc_ms:.2} ms, H3 projection: {seq_proj_ms:.2} ms)"
+        "- Snapshots: timetable {} B, delays {} B, walks {} B, rents {} B",
+        tt_bytes.len(),
+        delay_bytes.len(),
+        walk_bytes.len(),
+        rent_bytes.len()
     );
     println!(
-        "Parallel:       {par_total_ms:.2} ms total (MC: {par_mc_ms:.2} ms, H3 projection: {par_proj_ms:.2} ms, speedup: {:.2}x)",
-        seq_total_ms / par_total_ms.max(0.001)
+        "- Query: Arrive-By 09:00, {num_draws} Monte Carlo draws (seed={seed}), {samples} samples"
     );
     println!(
-        "Verification:   sequential == parallel (bit-for-bit); {reachable_hexes}/{num_hexes} hexes reachable"
+        "- Verification: sequential == parallel (bit-for-bit); {reachable_hexes}/{num_hexes} hexes reachable"
     );
+    println!();
+    println!("| Scenario           |    Ops/sec | p50 (ms) | p99 (ms) |");
+    println!("| ------------------ | ---------: | -------: | -------: |");
+    for row in rows {
+        println!("{row}");
+    }
 
     Ok(())
 }
@@ -459,5 +502,22 @@ mod tests {
 
         let high_draws = cmd_bench(&to_args(&["--draws", "65536"])).unwrap_err();
         assert!(high_draws.contains("--draws"), "got: {high_draws}");
+
+        let zero_samples = cmd_bench(&to_args(&["--samples", "0"])).unwrap_err();
+        assert!(zero_samples.contains("--samples"), "got: {zero_samples}");
+    }
+
+    #[test]
+    fn format_row_reports_throughput_and_nearest_rank_percentiles() {
+        // 1 ms to 200 ms in reverse, so the total is 20.1 s.
+        let mut latencies: Vec<_> = (1..=200).rev().map(Duration::from_millis).collect();
+        assert_eq!(
+            format_row("x", &mut latencies),
+            "| x                  |       10.0 |  100.000 |  198.000 |"
+        );
+        assert_eq!(
+            format_row("x", &mut [Duration::from_millis(4)]),
+            "| x                  |      250.0 |    4.000 |    4.000 |"
+        );
     }
 }

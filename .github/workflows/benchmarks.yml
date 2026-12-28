@@ -1,0 +1,58 @@
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - engine/**
+      - .github/workflows/benchmarks.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - engine/**
+      - .github/workflows/benchmarks.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GIT_DEFAULT_HASH: sha256
+  # Name the PR's own commit rather than its temporary merge commit.
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  benchmarks:
+    name: Routing engine benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build benchmark binary
+        run: cargo build --release --locked -p router-cli
+
+      - name: Run benchmarks
+        # Use bash explicitly for pipefail, so tee cannot hide a failed run.
+        shell: bash
+        run: |
+          {
+            ./target/release/router-cli bench
+            echo
+            echo "Commit $COMMIT, $(rustc --version), $(nproc) cores"
+          } | tee benchmark_results.md
+          cat benchmark_results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-results-${{ env.COMMIT }}
+          path: benchmark_results.md
+          retention-days: 90

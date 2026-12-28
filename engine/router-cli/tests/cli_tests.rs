@@ -28,14 +28,31 @@ fn assert_contains_all(output: &str, expected: &[&str]) {
 
 #[test]
 fn bench_reports_matching_runs_for_smallest_network() {
-    let output = run_cli(&["bench", "--stations", "16", "--hexes", "16", "--draws", "8"]);
+    let output = run_cli(&[
+        "bench",
+        "--stations",
+        "16",
+        "--hexes",
+        "16",
+        "--draws",
+        "8",
+        "--samples",
+        "2",
+    ]);
     assert_contains_all(
         &output,
         &[
             "Topology: 16 stations, ",
             " 16 hexes, ",
-            "Query: Arrive-By 09:00, 8 Monte Carlo draws (seed=42)",
+            "Query: Arrive-By 09:00, 8 Monte Carlo draws (seed=42), 2 samples",
             "sequential == parallel (bit-for-bit); 16/16 hexes reachable",
+            "| Scenario | Ops/sec | p50 (ms) | p99 (ms) |",
+            "| snapshot_decode | ",
+            "| scheduled_route | ",
+            "| hex_projection | ",
+            "| isochrone | ",
+            "| isochrone_dual | ",
+            "| isochrone_parallel | ",
         ],
     );
 }
@@ -51,6 +68,8 @@ fn bench_queries_arrive_by_the_hub() {
         "--hexes",
         "200",
         "--draws",
+        "1",
+        "--samples",
         "1",
     ]);
     assert_contains_all(&output, &["200/200 hexes reachable"]);
