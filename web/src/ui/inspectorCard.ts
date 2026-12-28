@@ -1,0 +1,344 @@
+import {
+  RELIABILITY_LABELS,
+  RELIABILITY_MODES,
+  type EngineSource,
+  type HexExplanation,
+  type ReliabilityMode,
+  type ResolvedPin,
+  type RouteLeg,
+  type TransitMode,
+} from "../worker/types";
+import { formatHousing } from "./housing";
+
+const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
+  national_rail: "National Rail",
+  tube: "Tube",
+  elizabeth: "Elizabeth Line",
+  overground: "Overground",
+  dlr: "DLR",
+};
+
+function formatMinutes(value: number | null): string {
+  return value === null ? "Unreachable" : `${value} min`;
+}
+
+function getExplanationMinutes(
+  exp: HexExplanation,
+  mode: ReliabilityMode,
+): number | null {
+  switch (mode) {
+    case "scheduled":
+      return exp.scheduledMins;
+    case "p50":
+      return exp.p50Mins;
+    case "p90":
+      return exp.p90Mins;
+    case "sat_late":
+      return exp.satLateMins;
+  }
+}
+
+/**
+ * Floating Hex Inspector Card displaying station walk time, 4-horizon
+ * reliability breakdown, rent/price context, leg-by-leg route timeline,
+ * plain-English degradation driver, and methodology disclosure.
+ */
+export class HexInspectorCard {
+  private readonly root: HTMLElement;
+  private readonly onClose: () => void;
+
+  constructor(container: HTMLElement, onClose: () => void) {
+    this.root = container;
+    this.onClose = onClose;
+    this.root.className = "inspector-card";
+    this.root.hidden = true;
+  }
+
+  public hide(): void {
+    this.root.hidden = true;
+    this.root.replaceChildren();
+  }
+
+  public render(
+    explanation: HexExplanation,
+    activeMode: ReliabilityMode,
+    pinA: ResolvedPin,
+    pinB: ResolvedPin | null,
+    engine: EngineSource,
+  ): void {
+    const homebound = activeMode === "sat_late";
+    const demo = engine === "demo";
+    this.root.hidden = false;
+    this.root.replaceChildren();
+
+    // Header
+    const header = document.createElement("header");
+    header.className = "inspector-card__header";
+
+    const titleBlock = document.createElement("div");
+    const title = document.createElement("h2");
+    title.className = "inspector-card__title";
+    title.textContent = explanation.bestStationName ?? "No route available";
+
+    const meta = document.createElement("div");
+    meta.className = "inspector-card__meta";
+
+    const walkTag = document.createElement("span");
+    walkTag.textContent = `${explanation.walkMins} min walk ${homebound ? "home" : "to station"}`;
+
+    const h3Tag = document.createElement("code");
+    h3Tag.className = "h3-chip";
+    h3Tag.textContent = explanation.h3Index;
+
+    if (explanation.walkMins !== undefined) meta.append(walkTag);
+    meta.append(h3Tag);
+    titleBlock.append(title, meta);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "inspector-card__close";
+    closeBtn.setAttribute("aria-label", "Close Hex Inspector");
+    closeBtn.textContent = "\u00d7";
+    closeBtn.addEventListener("click", () => this.onClose());
+
+    header.append(titleBlock, closeBtn);
+
+    // 4-Horizon Badges
+    const horizonSection = document.createElement("section");
+    horizonSection.className = "inspector-section";
+    const horizonTitle = document.createElement("h3");
+    horizonTitle.className = "inspector-section__title";
+    horizonTitle.textContent = "Door-to-Door Horizons";
+
+    const grid = document.createElement("div");
+    grid.className = "horizon-grid";
+
+    for (const mode of RELIABILITY_MODES) {
+      const value = getExplanationMinutes(explanation, mode);
+      const card = document.createElement("div");
+      card.className = "horizon-stat";
+      if (mode === activeMode) {
+        card.classList.add("is-active");
+      }
+
+      const label = document.createElement("span");
+      label.className = "horizon-stat__label";
+      label.textContent = RELIABILITY_LABELS[mode];
+
+      const mins = document.createElement("strong");
+      mins.className = "horizon-stat__value";
+      mins.textContent = formatMinutes(value);
+
+      const delta = document.createElement("span");
+      delta.className = "horizon-stat__delta";
+      if (
+        mode !== "scheduled" &&
+        value !== null &&
+        explanation.scheduledMins !== null
+      ) {
+        const diff = value - explanation.scheduledMins;
+        delta.textContent = diff >= 0 ? `+${diff}m vs Sched` : `${diff}m`;
+      } else {
+        delta.textContent = mode === "scheduled" ? "Timetable" : "\u2014";
+      }
+
+      card.append(label, mins, delta);
+      grid.appendChild(card);
+    }
+
+    horizonSection.append(horizonTitle, grid);
+
+    // Housing Context
+    const housingSection = document.createElement("section");
+    housingSection.className = "inspector-section inspector-housing";
+
+    const rentBox = document.createElement("div");
+    rentBox.className = "housing-metric";
+    const rentLabel = document.createElement("span");
+    rentLabel.className = "housing-metric__label";
+    rentLabel.textContent = demo
+      ? "Illustrative Monthly Rent"
+      : "Median Monthly Rent";
+    const rentVal = document.createElement("strong");
+    rentVal.className = "housing-metric__value";
+    rentVal.textContent = formatHousing(explanation.medianRentGbp, "/mo");
+    rentBox.append(rentLabel, rentVal);
+
+    const priceBox = document.createElement("div");
+    priceBox.className = "housing-metric";
+    const priceLabel = document.createElement("span");
+    priceLabel.className = "housing-metric__label";
+    priceLabel.textContent = demo
+      ? "Illustrative Sale Price"
+      : "Median Sale Price";
+    const priceVal = document.createElement("strong");
+    priceVal.className = "housing-metric__value";
+    priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");
+    priceBox.append(priceLabel, priceVal);
+
+    housingSection.append(rentBox, priceBox);
+
+    // Degradation Driver Callout
+    const driverSection = document.createElement("section");
+    driverSection.className = "inspector-driver";
+    const driverTitle = document.createElement("h3");
+    driverTitle.className = "inspector-section__title";
+    driverTitle.textContent = demo
+      ? "Illustrative Reliability"
+      : "Reliability Driver";
+    const driverBody = document.createElement("p");
+    driverBody.className = "inspector-driver__text";
+    driverBody.textContent = explanation.degradationDriver;
+    driverSection.append(driverTitle, driverBody);
+
+    // Route Breakdown for Pin A
+    const legsSection = document.createElement("section");
+    legsSection.className = "inspector-section";
+    const legsTitle = document.createElement("h3");
+    legsTitle.className = "inspector-section__title";
+    legsTitle.textContent = pinB
+      ? `Route Breakdown \u2013 Pin A (${pinA.label})`
+      : `Route Breakdown (${pinA.label})`;
+    legsSection.append(
+      legsTitle,
+      this.renderLegList(
+        pinA,
+        homebound,
+        explanation.legs,
+        pinB ? explanation.pinAStationName : explanation.bestStationName,
+        pinB ? explanation.pinAWalkMins : explanation.walkMins,
+      ),
+    );
+
+    const sections: HTMLElement[] = [
+      header,
+      horizonSection,
+      housingSection,
+      driverSection,
+      legsSection,
+    ];
+
+    // Optional Pin B Route Breakdown in Couple Overlap Mode
+    if (pinB && explanation.pinBLegs) {
+      const legsBSection = document.createElement("section");
+      legsBSection.className = "inspector-section";
+      const legsBTitle = document.createElement("h3");
+      legsBTitle.className = "inspector-section__title";
+      legsBTitle.textContent = `Route Breakdown \u2013 Pin B (${pinB.label})`;
+      legsBSection.append(
+        legsBTitle,
+        this.renderLegList(
+          pinB,
+          homebound,
+          explanation.pinBLegs,
+          explanation.pinBStationName,
+          explanation.pinBWalkMins,
+        ),
+      );
+      sections.push(legsBSection);
+    }
+
+    // Methodology Disclosure Badge
+    const disclosure = document.createElement("footer");
+    disclosure.className = "inspector-disclosure";
+    const notice = document.createElement("p");
+    notice.className = "inspector-disclosure__text";
+    notice.textContent = explanation.reliabilityNotice;
+    disclosure.append(notice);
+    sections.push(disclosure);
+
+    this.root.append(...sections);
+  }
+
+  private renderLegList(
+    pin: ResolvedPin,
+    homebound: boolean,
+    legs: readonly RouteLeg[],
+    stationName: string | undefined,
+    walkMins: number | undefined,
+  ): HTMLOListElement {
+    const list = document.createElement("ol");
+    list.className = "leg-list";
+
+    if (stationName === undefined || walkMins === undefined) {
+      const empty = document.createElement("li");
+      empty.textContent = "No route available";
+      list.append(empty);
+      return list;
+    }
+
+    const homeWalk = this.walkItem(
+      homebound ? `Walk home from ${stationName}` : `Walk to ${stationName}`,
+      walkMins,
+    );
+    const officeWalk = this.walkItem(
+      homebound ? `Walk to ${pin.snappedStationName}` : `Walk to ${pin.label}`,
+      pin.snapWalkMins,
+    );
+    if (homebound) {
+      if (pin.snapWalkMins) list.append(officeWalk);
+    } else {
+      list.append(homeWalk);
+    }
+
+    for (const leg of legs) {
+      const item = document.createElement("li");
+      item.className = "leg-item";
+
+      const head = document.createElement("div");
+      head.className = "leg-item__head";
+
+      const left = document.createElement("div");
+      left.className = "leg-item__left";
+      const modePill = document.createElement("span");
+      modePill.className = `mode-tag mode-tag--${leg.mode}`;
+      if (leg.mode) modePill.textContent = MODE_LABELS[leg.mode];
+
+      const routeName = document.createElement("strong");
+      routeName.className = "leg-item__route";
+      routeName.textContent = leg.routeName;
+      if (leg.mode) left.append(modePill);
+      left.append(routeName);
+
+      const dur = document.createElement("span");
+      dur.className = "leg-item__mins";
+      dur.textContent = `${leg.durationMins} min`;
+      head.append(left, dur);
+
+      const stops = document.createElement("div");
+      stops.className = "leg-item__stops";
+      stops.textContent = `${leg.fromStop} \u2192 ${leg.toStop}`;
+
+      const metrics = document.createElement("div");
+      metrics.className = "leg-item__metrics";
+      metrics.textContent = `Cancel rate ${leg.cancelRatePct.toFixed(1)}% \u00b7 P90 tail +${Number(leg.p90DelayMins.toFixed(1))} min`;
+
+      item.append(head, stops);
+      if (leg.mode) item.append(metrics);
+      list.appendChild(item);
+    }
+
+    if (homebound) {
+      list.append(homeWalk);
+    } else if (pin.snapWalkMins) {
+      list.append(officeWalk);
+    }
+    return list;
+  }
+
+  private walkItem(label: string, minutes: number): HTMLLIElement {
+    const walkItem = document.createElement("li");
+    walkItem.className = "leg-item leg-item--walk";
+    const walkHead = document.createElement("div");
+    walkHead.className = "leg-item__head";
+    const walkLabel = document.createElement("span");
+    walkLabel.className = "leg-item__route";
+    walkLabel.textContent = label;
+    const walkDur = document.createElement("span");
+    walkDur.className = "leg-item__mins";
+    walkDur.textContent = `${minutes} min`;
+    walkHead.append(walkLabel, walkDur);
+    walkItem.appendChild(walkHead);
+    return walkItem;
+  }
+}

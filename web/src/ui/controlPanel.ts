@@ -1,0 +1,543 @@
+import {
+  COMMUTE_LEGEND_STOPS,
+  MAX_RENT_UNCAPPED_GBP,
+  NO_RENT_FILL,
+  RENT_EXCLUDED_FILL,
+  RENT_LEGEND_STOPS,
+  UNREACHABLE_FILL,
+  type HexFillStyle,
+  type MapOverlayMode,
+  type ReachabilitySummary,
+} from "../map/hexLayer";
+import type { MapInteractionMode } from "../map/mapController";
+import type { AppState } from "../state/appState";
+import {
+  OFFICE_HUBS,
+  RELIABILITY_LABELS,
+  RELIABILITY_MODES,
+  type OfficeHub,
+  type ReliabilityMode,
+} from "../worker/types";
+
+export interface ControlPanelHandlers {
+  readonly onModeChange: (mode: ReliabilityMode) => void;
+  readonly onCutoffChange: (mins: number) => void;
+  readonly onMaxRentChange: (rentGbp: number) => void;
+  readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
+  readonly onSelectHubA: (hub: OfficeHub) => void;
+  readonly onSelectHubB: (hub: OfficeHub) => void;
+  readonly onToggleCoupleMode: (enabled: boolean) => void;
+  readonly onToggleDropPin: (mode: MapInteractionMode) => void;
+  readonly onToggleMobileSheet: () => void;
+}
+
+/**
+ * Editorial floating control panel on desktop and collapsible bottom sheet on mobile.
+ */
+export class ControlPanel {
+  private readonly root: HTMLElement;
+  private readonly handlers: ControlPanelHandlers;
+
+  private readonly sheetToggleBtn: HTMLButtonElement;
+  private readonly sheetBody: HTMLDivElement;
+  private readonly subtitle: HTMLElement;
+  private readonly engineBadge: HTMLSpanElement;
+  private readonly computeBadge: HTMLSpanElement;
+
+  private readonly modeSlider: HTMLInputElement;
+  private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
+  private readonly reachableCountEl: HTMLElement;
+  private readonly reachableAreaEl: HTMLElement;
+  private readonly deltaBadgeEl: HTMLElement;
+
+  private readonly hubAButtons = new Map<string, HTMLButtonElement>();
+  private readonly dropPinABtn: HTMLButtonElement;
+  private readonly pinASnapEl: HTMLElement;
+
+  private readonly coupleToggle: HTMLInputElement;
+  private readonly pinBSection: HTMLDivElement;
+  private readonly hubBButtons = new Map<string, HTMLButtonElement>();
+  private readonly dropPinBBtn: HTMLButtonElement;
+  private readonly pinBSnapEl: HTMLElement;
+
+  private readonly cutoffSlider: HTMLInputElement;
+  private readonly cutoffValueEl: HTMLElement;
+
+  private readonly rentSlider: HTMLInputElement;
+  private readonly rentValueEl: HTMLElement;
+
+  private readonly overlayCommuteBtn: HTMLButtonElement;
+  private readonly overlayRentBtn: HTMLButtonElement;
+  private readonly legendTitleEl: HTMLElement;
+  private readonly legendBarEl: HTMLDivElement;
+  private readonly legendLabelsEl: HTMLDivElement;
+  private readonly legendKeysEl: HTMLDivElement;
+  private readonly errorEl: HTMLElement;
+  private readonly noticeEl: HTMLElement;
+
+  constructor(container: HTMLElement, handlers: ControlPanelHandlers) {
+    this.root = container;
+    this.handlers = handlers;
+
+    this.root.className = "control-panel";
+
+    // Mobile handle and header
+    this.sheetToggleBtn = document.createElement("button");
+    this.sheetToggleBtn.type = "button";
+    this.sheetToggleBtn.className = "control-panel__mobile-toggle";
+    this.sheetToggleBtn.setAttribute("aria-expanded", "false");
+    this.sheetToggleBtn.innerHTML =
+      '<span class="mobile-handle"></span><span class="mobile-toggle-label">Commute Controls</span>';
+    this.sheetToggleBtn.addEventListener("click", () => {
+      this.handlers.onToggleMobileSheet();
+    });
+
+    const header = document.createElement("header");
+    header.className = "control-panel__header";
+
+    const titleWrap = document.createElement("div");
+    const title = document.createElement("h1");
+    title.className = "control-panel__title";
+    title.textContent = "London Commute Map";
+    this.subtitle = document.createElement("p");
+    this.subtitle.className = "control-panel__subtitle";
+    titleWrap.append(title, this.subtitle);
+
+    const statusRow = document.createElement("div");
+    statusRow.className = "status-pills";
+    this.engineBadge = document.createElement("span");
+    this.engineBadge.className = "pill pill--engine";
+    this.computeBadge = document.createElement("span");
+    this.computeBadge.className = "pill pill--metric";
+    statusRow.append(this.engineBadge, this.computeBadge);
+
+    this.errorEl = document.createElement("div");
+    this.errorEl.setAttribute("role", "alert");
+    this.errorEl.className = "routing-error";
+    header.append(titleWrap, statusRow, this.errorEl);
+
+    this.sheetBody = document.createElement("div");
+    this.sheetBody.className = "control-panel__body";
+
+    // Section 1: Reliability Horizon
+    const reliabilitySection = document.createElement("section");
+    reliabilitySection.className = "panel-section";
+    const relHeading = document.createElement("h2");
+    relHeading.className = "panel-section__title";
+    relHeading.textContent = "Reliability Horizon";
+
+    this.modeSlider = document.createElement("input");
+    this.modeSlider.type = "range";
+    this.modeSlider.min = "0";
+    this.modeSlider.max = String(RELIABILITY_MODES.length - 1);
+    this.modeSlider.step = "1";
+    this.modeSlider.className = "range-input range-input--horizon";
+    this.modeSlider.setAttribute("aria-label", "Reliability Horizon");
+    this.modeSlider.addEventListener("input", () => {
+      const idx = Number(this.modeSlider.value);
+      const next = RELIABILITY_MODES[idx];
+      if (next) {
+        this.handlers.onModeChange(next);
+      }
+    });
+
+    const modePills = document.createElement("div");
+    modePills.className = "horizon-pills";
+    for (const mode of RELIABILITY_MODES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "horizon-pill";
+      btn.textContent = RELIABILITY_LABELS[mode];
+      btn.addEventListener("click", () => this.handlers.onModeChange(mode));
+      this.modeButtons.set(mode, btn);
+      modePills.appendChild(btn);
+    }
+
+    const statsStrip = document.createElement("div");
+    statsStrip.className = "reach-strip";
+
+    const countStat = document.createElement("div");
+    countStat.className = "reach-stat";
+    this.reachableCountEl = document.createElement("strong");
+    this.reachableCountEl.className = "reach-stat__value";
+    const countLabel = document.createElement("span");
+    countLabel.className = "reach-stat__label";
+    countLabel.textContent = "Reachable Hexes";
+    countStat.append(this.reachableCountEl, countLabel);
+
+    const areaStat = document.createElement("div");
+    areaStat.className = "reach-stat";
+    this.reachableAreaEl = document.createElement("strong");
+    this.reachableAreaEl.className = "reach-stat__value";
+    const areaLabel = document.createElement("span");
+    areaLabel.className = "reach-stat__label";
+    areaLabel.textContent = "Approx. Area";
+    areaStat.append(this.reachableAreaEl, areaLabel);
+
+    this.deltaBadgeEl = document.createElement("div");
+    this.deltaBadgeEl.className = "reach-delta";
+
+    statsStrip.append(countStat, areaStat, this.deltaBadgeEl);
+    reliabilitySection.append(
+      relHeading,
+      this.modeSlider,
+      modePills,
+      statsStrip,
+    );
+
+    // Section 2: Office Hubs & Couple Overlap
+    const hubsSection = document.createElement("section");
+    hubsSection.className = "panel-section";
+
+    const hubHeaderRow = document.createElement("div");
+    hubHeaderRow.className = "panel-section__row";
+    const hubsHeading = document.createElement("h2");
+    hubsHeading.className = "panel-section__title";
+    hubsHeading.textContent = "Office Hub & Pins";
+
+    this.dropPinABtn = document.createElement("button");
+    this.dropPinABtn.type = "button";
+    this.dropPinABtn.className = "pin-drop-btn";
+    this.dropPinABtn.textContent = "Drop Pin A";
+    this.dropPinABtn.addEventListener("click", () => {
+      this.handlers.onToggleDropPin("drop_a");
+    });
+    hubHeaderRow.append(hubsHeading, this.dropPinABtn);
+
+    const hubAGrid = document.createElement("div");
+    hubAGrid.className = "hub-grid";
+    for (const hub of OFFICE_HUBS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hub-chip";
+      btn.textContent = hub.shortName;
+      btn.addEventListener("click", () => this.handlers.onSelectHubA(hub));
+      this.hubAButtons.set(hub.id, btn);
+      hubAGrid.appendChild(btn);
+    }
+
+    this.pinASnapEl = document.createElement("p");
+    this.pinASnapEl.className = "snap-caption";
+
+    // Couple Overlap toggle
+    const coupleRow = document.createElement("label");
+    coupleRow.className = "couple-toggle";
+    this.coupleToggle = document.createElement("input");
+    this.coupleToggle.type = "checkbox";
+    this.coupleToggle.addEventListener("change", () => {
+      this.handlers.onToggleCoupleMode(this.coupleToggle.checked);
+    });
+    const coupleText = document.createElement("span");
+    coupleText.textContent = "Couple Overlap Mode (Max of Pin A & Pin B)";
+    coupleRow.append(this.coupleToggle, coupleText);
+
+    this.pinBSection = document.createElement("div");
+    this.pinBSection.className = "pin-b-section";
+    this.pinBSection.hidden = true;
+
+    const pinBHeader = document.createElement("div");
+    pinBHeader.className = "panel-section__row";
+    const pinBTitle = document.createElement("h3");
+    pinBTitle.className = "panel-subsection__title";
+    pinBTitle.textContent = "Partner Office (Pin B)";
+    this.dropPinBBtn = document.createElement("button");
+    this.dropPinBBtn.type = "button";
+    this.dropPinBBtn.className = "pin-drop-btn pin-drop-btn--b";
+    this.dropPinBBtn.textContent = "Drop Pin B";
+    this.dropPinBBtn.addEventListener("click", () => {
+      this.handlers.onToggleDropPin("drop_b");
+    });
+    pinBHeader.append(pinBTitle, this.dropPinBBtn);
+
+    const hubBGrid = document.createElement("div");
+    hubBGrid.className = "hub-grid";
+    for (const hub of OFFICE_HUBS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hub-chip hub-chip--b";
+      btn.textContent = hub.shortName;
+      btn.addEventListener("click", () => this.handlers.onSelectHubB(hub));
+      this.hubBButtons.set(hub.id, btn);
+      hubBGrid.appendChild(btn);
+    }
+
+    this.pinBSnapEl = document.createElement("p");
+    this.pinBSnapEl.className = "snap-caption";
+    this.pinBSection.append(pinBHeader, hubBGrid, this.pinBSnapEl);
+
+    hubsSection.append(
+      hubHeaderRow,
+      hubAGrid,
+      this.pinASnapEl,
+      coupleRow,
+      this.pinBSection,
+    );
+
+    // Section 3: Commute & Rent Filters
+    const filterSection = document.createElement("section");
+    filterSection.className = "panel-section";
+    const filterHeading = document.createElement("h2");
+    filterHeading.className = "panel-section__title";
+    filterHeading.textContent = "Commute & Rent Filters";
+
+    const cutoffRow = document.createElement("div");
+    cutoffRow.className = "slider-row";
+    const cutoffLabel = document.createElement("label");
+    cutoffLabel.htmlFor = "cutoff-slider";
+    cutoffLabel.textContent = "Max Commute Cutoff";
+    this.cutoffValueEl = document.createElement("span");
+    this.cutoffValueEl.className = "slider-value";
+    cutoffRow.append(cutoffLabel, this.cutoffValueEl);
+
+    this.cutoffSlider = document.createElement("input");
+    this.cutoffSlider.id = "cutoff-slider";
+    this.cutoffSlider.type = "range";
+    this.cutoffSlider.min = "15";
+    this.cutoffSlider.max = "90";
+    this.cutoffSlider.step = "5";
+    this.cutoffSlider.className = "range-input";
+    this.cutoffSlider.addEventListener("input", () => {
+      this.handlers.onCutoffChange(Number(this.cutoffSlider.value));
+    });
+
+    const rentRow = document.createElement("div");
+    rentRow.className = "slider-row";
+    const rentLabel = document.createElement("label");
+    rentLabel.htmlFor = "rent-slider";
+    rentLabel.textContent = "Max Monthly Rent";
+    this.rentValueEl = document.createElement("span");
+    this.rentValueEl.className = "slider-value";
+    rentRow.append(rentLabel, this.rentValueEl);
+
+    this.rentSlider = document.createElement("input");
+    this.rentSlider.id = "rent-slider";
+    this.rentSlider.type = "range";
+    this.rentSlider.min = "1000";
+    this.rentSlider.max = String(MAX_RENT_UNCAPPED_GBP);
+    this.rentSlider.step = "100";
+    this.rentSlider.className = "range-input";
+    this.rentSlider.addEventListener("input", () => {
+      this.handlers.onMaxRentChange(Number(this.rentSlider.value));
+    });
+
+    const overlayToggle = document.createElement("div");
+    overlayToggle.className = "segmented-control";
+    this.overlayCommuteBtn = document.createElement("button");
+    this.overlayCommuteBtn.type = "button";
+    this.overlayCommuteBtn.className = "segmented-control__btn";
+    this.overlayCommuteBtn.textContent = "Colour by Commute";
+    this.overlayCommuteBtn.addEventListener("click", () => {
+      this.handlers.onOverlayModeChange("commute");
+    });
+
+    this.overlayRentBtn = document.createElement("button");
+    this.overlayRentBtn.type = "button";
+    this.overlayRentBtn.className = "segmented-control__btn";
+    this.overlayRentBtn.textContent = "Colour by Rent Band";
+    this.overlayRentBtn.addEventListener("click", () => {
+      this.handlers.onOverlayModeChange("rent");
+    });
+    overlayToggle.append(this.overlayCommuteBtn, this.overlayRentBtn);
+
+    filterSection.append(
+      filterHeading,
+      cutoffRow,
+      this.cutoffSlider,
+      rentRow,
+      this.rentSlider,
+      overlayToggle,
+    );
+
+    // Legend & Snapshot Notice
+    const legendSection = document.createElement("section");
+    legendSection.className = "panel-section panel-section--legend";
+    this.legendTitleEl = document.createElement("h2");
+    this.legendTitleEl.className = "panel-section__title";
+    this.legendBarEl = document.createElement("div");
+    this.legendBarEl.className = "legend-bar";
+    this.legendLabelsEl = document.createElement("div");
+    this.legendLabelsEl.className = "legend-labels";
+
+    this.legendKeysEl = document.createElement("div");
+    this.legendKeysEl.className = "legend-keys";
+
+    this.noticeEl = document.createElement("p");
+    this.noticeEl.className = "panel-footnote";
+
+    legendSection.append(
+      this.legendTitleEl,
+      this.legendBarEl,
+      this.legendLabelsEl,
+      this.legendKeysEl,
+      this.noticeEl,
+    );
+
+    this.sheetBody.append(
+      reliabilitySection,
+      hubsSection,
+      filterSection,
+      legendSection,
+    );
+    this.root.append(this.sheetToggleBtn, header, this.sheetBody);
+  }
+
+  public update(state: AppState, summary: ReachabilitySummary): void {
+    this.root.classList.toggle(
+      "control-panel--expanded",
+      state.mobileSheetExpanded,
+    );
+    this.sheetToggleBtn.setAttribute(
+      "aria-expanded",
+      String(state.mobileSheetExpanded),
+    );
+
+    this.subtitle.textContent =
+      state.engineSource === "demo"
+        ? "Demo reliability and housing figures are illustrative."
+        : "Door-to-Door Reliability & Late-Night Isochrones";
+    this.engineBadge.textContent =
+      state.engineSource === "wasm" ? "WASM Engine" : "Demo Engine";
+    this.engineBadge.classList.toggle(
+      "pill--wasm",
+      state.engineSource === "wasm",
+    );
+    this.errorEl.hidden = !state.routingError;
+    this.errorEl.textContent = state.routingError ?? "";
+    const failed = Boolean(state.routingError && !state.cells.length);
+    this.computeBadge.textContent = state.loading
+      ? "Routing..."
+      : failed
+        ? "Routing failed"
+        : `${state.computeMs.toFixed(1)} ms`;
+
+    const modeIdx = RELIABILITY_MODES.indexOf(state.mode);
+    this.modeSlider.value = String(modeIdx >= 0 ? modeIdx : 0);
+    for (const [mode, btn] of this.modeButtons.entries()) {
+      btn.classList.toggle("is-active", mode === state.mode);
+      btn.setAttribute("aria-pressed", String(mode === state.mode));
+    }
+
+    this.deltaBadgeEl.hidden = failed || state.loading;
+    this.reachableCountEl.textContent =
+      failed || state.loading
+        ? "\u2014"
+        : summary.reachableHexes.toLocaleString("en-GB");
+    this.reachableAreaEl.textContent =
+      failed || state.loading
+        ? "\u2014"
+        : `${summary.reachableAreaKm2.toFixed(1)} km\u00b2`;
+
+    if (state.mode === "scheduled") {
+      this.deltaBadgeEl.textContent = "Baseline (Scheduled)";
+      this.deltaBadgeEl.className = "reach-delta reach-delta--neutral";
+    } else if (summary.deltaPctVsScheduled < 0) {
+      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs Scheduled`;
+      this.deltaBadgeEl.className = "reach-delta reach-delta--negative";
+    } else {
+      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs Scheduled`;
+      this.deltaBadgeEl.className = "reach-delta reach-delta--neutral";
+    }
+
+    for (const [hubId, btn] of this.hubAButtons.entries()) {
+      btn.classList.toggle("is-active", state.pinA.hubId === hubId);
+    }
+    this.dropPinABtn.classList.toggle(
+      "is-armed",
+      state.interactionMode === "drop_a",
+    );
+    this.dropPinABtn.textContent =
+      state.interactionMode === "drop_a" ? "Click Map for Pin A" : "Drop Pin A";
+
+    this.pinASnapEl.textContent = state.resolvedPinA
+      ? `Pin A: ${state.resolvedPinA.label} (snapped to ${state.resolvedPinA.snappedStationName}, ${state.resolvedPinA.snapWalkMins} min walk)`
+      : `Pin A: ${state.pinA.label}`;
+
+    this.coupleToggle.checked = state.coupleMode;
+    this.pinBSection.hidden = !state.coupleMode;
+
+    for (const [hubId, btn] of this.hubBButtons.entries()) {
+      btn.classList.toggle("is-active", state.pinB.hubId === hubId);
+    }
+    this.dropPinBBtn.classList.toggle(
+      "is-armed",
+      state.interactionMode === "drop_b",
+    );
+    this.dropPinBBtn.textContent =
+      state.interactionMode === "drop_b" ? "Click Map for Pin B" : "Drop Pin B";
+
+    this.pinBSnapEl.textContent = "";
+    if (state.coupleMode) {
+      this.pinBSnapEl.textContent = state.resolvedPinB
+        ? `Pin B: ${state.resolvedPinB.label} (snapped to ${state.resolvedPinB.snappedStationName}, ${state.resolvedPinB.snapWalkMins} min walk)`
+        : `Pin B: ${state.pinB.label}`;
+    }
+
+    this.cutoffSlider.value = String(state.maxCutoffMins);
+    this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;
+
+    this.rentSlider.value = String(state.maxRentGbp);
+    this.rentValueEl.textContent =
+      state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP
+        ? "All rents"
+        : `\u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}/mo`;
+
+    this.overlayCommuteBtn.classList.toggle(
+      "is-active",
+      state.overlayMode === "commute",
+    );
+    this.overlayRentBtn.classList.toggle(
+      "is-active",
+      state.overlayMode === "rent",
+    );
+
+    this.renderLegend(
+      state.overlayMode,
+      state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
+    );
+
+    this.noticeEl.textContent =
+      state.snapshotNotice ??
+      "Click any hexagon on the map to inspect station walks, leg delays, and rent bands.";
+  }
+
+  private renderLegend(overlayMode: MapOverlayMode, rentCapped: boolean): void {
+    const stops =
+      overlayMode === "commute" ? COMMUTE_LEGEND_STOPS : RENT_LEGEND_STOPS;
+    this.legendTitleEl.textContent =
+      overlayMode === "commute"
+        ? "Door-to-Door Commute Scale"
+        : "Median Monthly Rent Band";
+
+    const gradient = stops.map((stop) => stop.color).join(", ");
+    this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
+
+    this.legendLabelsEl.replaceChildren();
+    for (const stop of stops) {
+      const span = document.createElement("span");
+      span.textContent = stop.label;
+      this.legendLabelsEl.appendChild(span);
+    }
+
+    this.legendKeysEl.replaceChildren(
+      this.legendKey("Unreachable", UNREACHABLE_FILL),
+      ...(overlayMode === "rent"
+        ? [this.legendKey("No Rent Data", NO_RENT_FILL)]
+        : []),
+      ...(rentCapped
+        ? [this.legendKey("Excluded by Rent Filter", RENT_EXCLUDED_FILL)]
+        : []),
+    );
+  }
+
+  private legendKey(label: string, fill: HexFillStyle): HTMLSpanElement {
+    const key = document.createElement("span");
+    key.className = "legend-key";
+    const swatch = document.createElement("span");
+    swatch.className = "legend-key__swatch";
+    swatch.style.backgroundColor = fill.color;
+    swatch.style.borderColor = fill.outline;
+    swatch.style.opacity = String(fill.opacity);
+    key.append(swatch, label);
+    return key;
+  }
+}

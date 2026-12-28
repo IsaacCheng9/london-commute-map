@@ -1,0 +1,430 @@
+import { cellToLatLng } from "h3-js";
+import { describe, expect, it, vi } from "vitest";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
+import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import {
+  OFFICE_HUBS,
+  hubToPinInput,
+  type WorkerResponse,
+} from "../src/worker/types";
+
+const first = "89194ad1683ffff";
+const second = "89195da4d8fffff";
+
+async function setupWasm() {
+  const bundle = makeMockBundle();
+  const messages: WorkerResponse[] = [];
+  const times = (direction: number) => ({
+    num_hexes: 2,
+    scheduled_mins: [direction ? 65535 : 30, direction ? 40 : 15],
+    p50_mins: [32, 18],
+    p90_mins: [65535, 25],
+  });
+  const router = {
+    num_stops: () => 2,
+    num_hexes: () => 2,
+    stop_name: (id: number) => ["Canary Wharf", "King's Cross"][id],
+    query_isochrone: vi.fn((_stop: number, direction: number) =>
+      times(direction),
+    ),
+    query_dual_isochrone: vi.fn((_a: number, _b: number, direction: number) =>
+      times(direction),
+    ),
+    explain_hex: vi.fn((id: number, stop: number, direction: number) => ({
+      hex_index: BigInt(id),
+      h3_index: BigInt("0x" + second),
+      best_station_name: stop ? "Victoria" : "Bank",
+      walk_mins: 5,
+      scheduled_mins: direction ? (stop ? 32 : 40) : 15,
+      p50_mins: 18,
+      p90_mins: 25,
+      dominant_risk: { summary: "Risk" },
+      legs: [
+        {
+          kind: "Transit" as const,
+          route_name: "Victoria Line",
+          mode: "Tube" as const,
+          from_stop_name: "Victoria",
+          to_stop_name: "King's Cross",
+          duration_mins: 10,
+          p_cancel_bps: 30,
+          p90_delay_s: 120,
+        },
+      ],
+    })),
+  };
+  const bindings = {
+    default: vi.fn(async () => undefined),
+    WasmRouter: { from_snapshots: vi.fn(() => router) },
+  };
+  const handler = createRouterWorkerHandler({
+    postMessage: (msg) => messages.push(msg),
+    loadSnapshots: async () => bundle,
+    importWasm: async () => bindings,
+  });
+  await handler({
+    type: "INIT",
+    requestId: 1,
+    config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+  });
+  expect(messages[0]).toMatchObject({
+    type: "INIT_READY",
+    engineSource: "wasm",
+  });
+  return { handler, messages, bindings, router, bundle };
+}
+
+function makeMockBundle(): RemoteSnapshotBundle {
+  return {
+    timetableBytes: new Uint8Array(36),
+    delaysBytes: new Uint8Array(12),
+    walksBytes: new Uint8Array(24),
+    rentsBytes: new Uint8Array(12),
+    timetable: {
+      magic: "LCMT",
+      version: 1,
+      flags: 0,
+      numStops: 2,
+      numRoutes: 25,
+      numTrips: 800,
+      numRouteStops: 400,
+      numStopTimes: 18000,
+      numTransfers: 50,
+      numStopRoutes: 310,
+    },
+    delays: {
+      magic: "LCMD",
+      version: 1,
+      flags: 0,
+      numProfiles: 14,
+    },
+    walks: {
+      header: {
+        magic: "LCMW",
+        version: 1,
+        flags: 0,
+        numHexes: 2,
+        numStations: 2,
+        numEdges: 2,
+      },
+      hexH3Indices: [first, second],
+      stationEdgeOffsets: new Uint32Array([0, 1, 2]),
+      edgeHexIds: new Uint16Array([1, 1]),
+      edgeWalkMins: new Uint8Array([4, 7]),
+    },
+    rents: {
+      header: {
+        magic: "LCMR",
+        version: 1,
+        flags: 0,
+        numHexes: 1,
+      },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2100]),
+      medianPriceKGbp: new Uint16Array([512]),
+    },
+  };
+}
+
+describe("routerWorker message handler", () => {
+  const kingsCross = OFFICE_HUBS[0]!;
+  const kingsCrossPin = hubToPinInput(kingsCross);
+
+  it("initialises in default demo mode and handles COMPUTE_ISOCHRONE and EXPLAIN_HEX", async () => {
+    const messages: WorkerResponse[] = [];
+    const demoEngine = new LondonDemoEngine();
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      demoEngine,
+    });
+
+    await handler({ type: "INIT", requestId: 1, config: {} });
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "demo",
+    });
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+
+    const isoMsg = messages[1];
+    expect(isoMsg?.type).toBe("ISOCHRONE_RESULT");
+    if (isoMsg?.type === "ISOCHRONE_RESULT") {
+      expect(isoMsg.payload.requestId).toBe(2);
+      expect(isoMsg.payload.engineSource).toBe("demo");
+      expect(isoMsg.payload.cells.length).toBeGreaterThan(500);
+      expect(isoMsg.payload.snapshotNotice).toContain("demo network");
+    }
+
+    const hatfieldHex = demoEngine.getStationHex("hatfield")!;
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 3,
+      h3Index: hatfieldHex,
+      mode: "p90",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+
+    const expMsg = messages[2];
+    expect(expMsg?.type).toBe("EXPLAIN_RESULT");
+    if (expMsg?.type === "EXPLAIN_RESULT") {
+      expect(expMsg.requestId).toBe(3);
+      expect(expMsg.explanation.bestStationName).toBe("Hatfield");
+    }
+  });
+
+  it("routes with numeric stops, joins sparse rents by H3 and explains only the selected cell", async () => {
+    const { handler, messages, router, bindings, bundle } = await setupWasm();
+    expect(bindings.default).toHaveBeenCalledOnce();
+    expect(bindings.WasmRouter.from_snapshots).toHaveBeenCalledWith(
+      bundle.timetableBytes,
+      bundle.delaysBytes,
+      bundle.walksBytes,
+      bundle.rentsBytes,
+    );
+    const query = { pinA: kingsCrossPin, pinB: null, mode: "p90" } as const;
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...query, requestId: 2, maxCutoffMins: 90 },
+    });
+    expect(router.query_isochrone.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n],
+      [1, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(router.explain_hex).not.toHaveBeenCalled();
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+        engineSource: "wasm",
+        cells: [
+          {
+            h3Index: first,
+            medianRentGbp: 0,
+            p90Mins: null,
+            satLateMins: null,
+          },
+          {
+            h3Index: second,
+            medianRentGbp: 2100,
+            medianPriceKGbp: 512,
+            scheduledMins: 15,
+            p50Mins: 18,
+            p90Mins: 25,
+            satLateMins: 40,
+          },
+        ],
+      },
+    });
+    await handler({
+      type: "EXPLAIN_HEX",
+      ...query,
+      requestId: 3,
+      h3Index: second,
+    });
+    expect(router.explain_hex.mock.calls).toEqual([[1, 1, 0, 540, 1, 50, 42n]]);
+    expect(messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        h3Index: second,
+        bestStationName: "Victoria",
+        walkMins: 5,
+        medianRentGbp: 2100,
+        p90Mins: 25,
+        satLateMins: 40,
+        degradationDriver: "Risk",
+        reliabilityNotice: expect.stringMatching(
+          /^National Rail legs use service-level .*HSP.*Tube, Elizabeth line, Overground and DLR.*coarser line-level data.*50 draws/,
+        ),
+        legs: [
+          {
+            mode: "tube",
+            fromStop: "Victoria",
+            toStop: "King's Cross",
+            durationMins: 10,
+            cancelRatePct: 0.3,
+            p90DelayMins: 2,
+          },
+        ],
+      },
+    });
+  });
+
+  it("uses the dual ABI once per window and reuses the last pair across modes", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const pins = { pinA: kingsCrossPin, pinB: hubToPinInput(OFFICE_HUBS[2]!) };
+    for (const mode of ["scheduled", "sat_late"] as const) {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: { ...pins, mode, requestId: 2, maxCutoffMins: 60 },
+      });
+    }
+    expect(router.query_dual_isochrone.mock.calls).toEqual([
+      [1, 0, 0, 540, 1, 50, 42n],
+      [1, 0, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(router.query_isochrone).not.toHaveBeenCalled();
+    await handler({
+      type: "EXPLAIN_HEX",
+      ...pins,
+      mode: "sat_late",
+      requestId: 4,
+      h3Index: second,
+    });
+    expect(router.explain_hex.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n],
+      [1, 0, 1, 1410, 2, 50, 42n],
+    ]);
+    expect(messages[3]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Bank",
+        pinAStationName: "Victoria",
+        pinBStationName: "Bank",
+      },
+    });
+  });
+
+  it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const [lat, lng] = cellToLatLng(second);
+    const payload = {
+      pinA: kingsCrossPin,
+      pinB: { label: "Custom", lat, lng },
+      mode: "p90",
+      requestId: 2,
+      maxCutoffMins: 60,
+    } as const;
+    await handler({ type: "COMPUTE_ISOCHRONE", payload });
+    expect(router.query_isochrone.mock.calls.slice(2)).toEqual([
+      [0, 0, 536, 1, 50, 42n],
+      [0, 1, 1414, 2, 50, 42n],
+    ]);
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        pinB: { snappedStationName: "Canary Wharf", snapWalkMins: 4 },
+        cells: [{ p90Mins: null }, { p90Mins: 29, satLateMins: 44 }],
+      },
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...payload, pinB: { label: "Unsupported", lat: 0, lng: 0 } },
+    });
+    expect(messages[2]).toMatchObject({
+      type: "ERROR",
+      message: expect.stringContaining("Unsupported"),
+    });
+    router.query_isochrone.mockImplementationOnce(() => {
+      throw "bad stop";
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...payload, pinB: null },
+    });
+    expect(messages[3]).toMatchObject({ type: "ERROR", message: "bad stop" });
+  });
+
+  it("falls back gracefully to LondonDemoEngine when R2 snapshot fetch fails", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => {
+        throw new Error("HTTP 503 from R2");
+      },
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 20,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+
+    expect(messages[0]).toEqual({
+      type: "INIT_READY",
+      requestId: 20,
+      engineSource: "demo",
+      notice:
+        "Remote WASM snapshots unavailable (HTTP 503 from R2); running built-in London demo engine.",
+    });
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 21,
+        mode: "scheduled",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 21,
+        engineSource: "demo",
+      },
+    });
+  });
+
+  it("falls back gracefully to LondonDemoEngine when WASM import fails", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm: async () => {
+        throw new Error("Missing glue");
+      },
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 30,
+      config: {
+        snapshotBaseUrl: "https://r2.example.test/v1",
+        wasmUrl: "https://cdn.example.test/router_wasm.js",
+      },
+    });
+
+    expect(messages[0]).toEqual({
+      type: "INIT_READY",
+      requestId: 30,
+      engineSource: "demo",
+      notice:
+        "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
+    });
+  });
+
+  it("emits ERROR responses when EXPLAIN_HEX throws", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+    });
+
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 40,
+      h3Index: "nonexistent-hex",
+      mode: "p90",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+
+    expect(messages[0]).toEqual({
+      type: "ERROR",
+      requestId: 40,
+      message: "Unknown H3 cell: nonexistent-hex",
+    });
+  });
+});

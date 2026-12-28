@@ -1,0 +1,341 @@
+import { cellToBoundary } from "h3-js";
+import type { ExpressionSpecification } from "maplibre-gl";
+import {
+  getModeMinutes,
+  type HexCommuteCell,
+  type ReliabilityMode,
+} from "../worker/types";
+
+export type MapOverlayMode = "commute" | "rent";
+
+/**
+ * Average area of an H3 Resolution-9 hexagon in square kilometres.
+ */
+export const H3_RES9_AREA_KM2 = 0.1053325;
+
+/**
+ * Rent slider ceiling at or above which the upper rent filter is disabled.
+ */
+export const MAX_RENT_UNCAPPED_GBP = 4000;
+
+function isWithinRentBudget(
+  medianRentGbp: number,
+  maxRentGbp: number,
+): boolean {
+  return maxRentGbp >= MAX_RENT_UNCAPPED_GBP ||
+    (medianRentGbp > 0 && medianRentGbp <= maxRentGbp);
+}
+
+export interface HexFeatureProperties {
+  readonly h3Index: string;
+  readonly activeMins: number;
+  readonly reachable: boolean;
+  readonly withinBudget: boolean;
+  readonly scheduledMins: number;
+  readonly p50Mins: number;
+  readonly p90Mins: number;
+  readonly satLateMins: number;
+  readonly medianRentGbp: number;
+  readonly medianPriceKGbp: number;
+  readonly bestStationName?: string;
+  readonly walkMins?: number;
+  readonly pinAMins?: number;
+  readonly pinBMins?: number;
+}
+
+export interface HexPolygonFeature {
+  readonly type: "Feature";
+  readonly id: string;
+  readonly properties: HexFeatureProperties;
+  readonly geometry: {
+    readonly type: "Polygon";
+    readonly coordinates: readonly (readonly (readonly [number, number])[])[];
+  };
+}
+
+export interface HexFeatureCollection {
+  readonly type: "FeatureCollection";
+  readonly features: readonly HexPolygonFeature[];
+}
+
+export interface ReachabilitySummary {
+  readonly totalHexes: number;
+  readonly reachableHexes: number;
+  readonly reachableAreaKm2: number;
+  readonly scheduledReachableHexes: number;
+  readonly deltaHexesVsScheduled: number;
+  readonly deltaPctVsScheduled: number;
+  readonly affordableHexes: number;
+}
+
+export interface BuildHexGeoJsonOptions {
+  readonly mode: ReliabilityMode;
+  readonly maxCutoffMins: number;
+  readonly maxRentGbp: number;
+}
+
+const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
+
+function getCachedGeoJsonRing(
+  h3Index: string,
+): readonly (readonly [number, number])[] {
+  const cached = boundaryCache.get(h3Index);
+  if (cached) {
+    return cached;
+  }
+
+  // Pass formatAsGeoJson=true so h3-js returns closed [lng, lat] rings.
+  const coords = cellToBoundary(h3Index, true) as [number, number][];
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (
+    first &&
+    last &&
+    (first[0] !== last[0] || first[1] !== last[1])
+  ) {
+    coords.push([first[0], first[1]]);
+  }
+
+  boundaryCache.set(h3Index, coords);
+  return coords;
+}
+
+/**
+ * Convert H3 commute cells into a MapLibre-ready GeoJSON FeatureCollection.
+ */
+export function buildHexGeoJson(
+  cells: readonly HexCommuteCell[],
+  options: BuildHexGeoJsonOptions,
+): HexFeatureCollection {
+  const features: HexPolygonFeature[] = [];
+
+  for (const cell of cells) {
+    const active = getModeMinutes(cell, options.mode);
+    const reachable = active !== null && active <= options.maxCutoffMins;
+    const withinBudget = isWithinRentBudget(
+      cell.medianRentGbp,
+      options.maxRentGbp,
+    );
+
+    features.push({
+      type: "Feature",
+      id: cell.h3Index,
+      properties: {
+        h3Index: cell.h3Index,
+        activeMins: active ?? -1,
+        reachable,
+        withinBudget,
+        scheduledMins: cell.scheduledMins ?? -1,
+        p50Mins: cell.p50Mins ?? -1,
+        p90Mins: cell.p90Mins ?? -1,
+        satLateMins: cell.satLateMins ?? -1,
+        medianRentGbp: cell.medianRentGbp,
+        medianPriceKGbp: cell.medianPriceKGbp,
+        bestStationName: cell.bestStationName,
+        walkMins: cell.walkMins,
+        pinAMins: cell.pinAMins ?? -1,
+        pinBMins: cell.pinBMins ?? -1,
+      },
+      geometry: {
+        type: "Polygon",
+        coordinates: [getCachedGeoJsonRing(cell.h3Index)],
+      },
+    });
+  }
+
+  return {
+    type: "FeatureCollection",
+    features,
+  };
+}
+
+/**
+ * Compute reachable cell counts, estimated area, and contraction delta
+ * relative to the Scheduled baseline under the active commute and rent filters.
+ */
+export function computeReachabilitySummary(
+  cells: readonly HexCommuteCell[],
+  mode: ReliabilityMode,
+  maxCutoffMins: number,
+  maxRentGbp: number,
+): ReachabilitySummary {
+  let reachableHexes = 0;
+  let scheduledReachableHexes = 0;
+  let affordableHexes = 0;
+
+  for (const cell of cells) {
+    const withinBudget = isWithinRentBudget(cell.medianRentGbp, maxRentGbp);
+    if (!withinBudget) continue;
+    if (cell.medianRentGbp > 0) affordableHexes += 1;
+
+    if (
+      cell.scheduledMins !== null &&
+      cell.scheduledMins <= maxCutoffMins
+    ) {
+      scheduledReachableHexes += 1;
+    }
+
+    const active = getModeMinutes(cell, mode);
+    if (active !== null && active <= maxCutoffMins) {
+      reachableHexes += 1;
+    }
+  }
+
+  const deltaHexesVsScheduled = reachableHexes - scheduledReachableHexes;
+  const deltaPctVsScheduled =
+    scheduledReachableHexes === 0
+      ? 0
+      : Math.round((deltaHexesVsScheduled / scheduledReachableHexes) * 100);
+
+  return {
+    totalHexes: cells.length,
+    reachableHexes,
+    reachableAreaKm2:
+      Math.round(reachableHexes * H3_RES9_AREA_KM2 * 10) / 10,
+    scheduledReachableHexes,
+    deltaHexesVsScheduled,
+    deltaPctVsScheduled,
+    affordableHexes,
+  };
+}
+
+export const COMMUTE_LEGEND_STOPS: readonly {
+  readonly label: string;
+  readonly color: string;
+}[] = [
+  { label: "15m", color: "#0b6e6e" },
+  { label: "30m", color: "#2b9d8f" },
+  { label: "45m", color: "#e5be5c" },
+  { label: "60m", color: "#ec8c54" },
+  { label: "75m+", color: "#c44536" },
+];
+
+export interface HexFillStyle {
+  readonly color: string;
+  readonly opacity: number;
+  readonly outline: string;
+}
+
+const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
+const REACHABLE_OPACITY = { commute: 0.74, rent: 0.72 } as const;
+
+/**
+ * Style cells beyond the cutoff or without a route. The dark outline separates
+ * them from the ramps without relying on colour vision.
+ */
+export const UNREACHABLE_FILL: HexFillStyle = {
+  color: "#64748b",
+  opacity: 0.5,
+  outline: "#475569",
+};
+
+/** Style reachable cells that the rent filter excludes. */
+export const RENT_EXCLUDED_FILL: HexFillStyle = {
+  color: "#64748b",
+  opacity: 0.2,
+  outline: LIGHT_OUTLINE,
+};
+
+/** Style reachable cells without a rent in the rent overlay. */
+export const NO_RENT_FILL: HexFillStyle = {
+  color: "#796590",
+  opacity: REACHABLE_OPACITY.rent,
+  outline: LIGHT_OUTLINE,
+};
+
+export const RENT_LEGEND_STOPS: readonly {
+  readonly label: string;
+  readonly color: string;
+}[] = [
+  { label: "\u00a31.3k", color: "#1d7874" },
+  { label: "\u00a31.8k", color: "#679e89" },
+  { label: "\u00a32.3k", color: "#e9be6c" },
+  { label: "\u00a32.8k", color: "#df6b4c" },
+  { label: "\u00a33.3k+", color: "#8c2345" },
+];
+
+/**
+ * Pick a value per cell state. Unreachable cells take precedence, so they look
+ * the same in both overlays whatever their rent.
+ */
+function matchHexState(
+  overlayMode: MapOverlayMode,
+  pick: (style: HexFillStyle) => string | number,
+  reachable: ExpressionSpecification | string | number,
+): ExpressionSpecification {
+  return [
+    "case",
+    ["!", ["get", "reachable"]],
+    pick(UNREACHABLE_FILL),
+    ...(overlayMode === "rent"
+      ? [["==", ["get", "medianRentGbp"], 0], pick(NO_RENT_FILL)]
+      : []),
+    ["!", ["get", "withinBudget"]],
+    pick(RENT_EXCLUDED_FILL),
+    reachable,
+  ] as ExpressionSpecification;
+}
+
+/**
+ * Build the MapLibre fill-color expression for either Commute Time or Rent Band.
+ */
+export function getHexFillColorExpression(
+  overlayMode: MapOverlayMode,
+): ExpressionSpecification {
+  const ramp: ExpressionSpecification =
+    overlayMode === "rent"
+      ? [
+          "interpolate",
+          ["linear"],
+          ["get", "medianRentGbp"],
+          1250,
+          "#1d7874",
+          1750,
+          "#679e89",
+          2250,
+          "#e9be6c",
+          2750,
+          "#df6b4c",
+          3350,
+          "#8c2345",
+        ]
+      : [
+          "interpolate",
+          ["linear"],
+          ["get", "activeMins"],
+          10,
+          "#0b6e6e",
+          22,
+          "#1d8a82",
+          34,
+          "#49ab8a",
+          46,
+          "#e5be5c",
+          58,
+          "#ec8c54",
+          72,
+          "#c44536",
+          90,
+          "#8b2635",
+        ];
+  return matchHexState(overlayMode, (style) => style.color, ramp);
+}
+
+/**
+ * Build the MapLibre fill-opacity expression that mutes unreachable and
+ * rent-excluded hexes while keeping reachable hexes vivid.
+ */
+export function getHexFillOpacityExpression(
+  overlayMode: MapOverlayMode,
+): ExpressionSpecification {
+  return matchHexState(
+    overlayMode,
+    (style) => style.opacity,
+    REACHABLE_OPACITY[overlayMode],
+  );
+}
+
+/** Build the MapLibre fill-outline-color expression shared by both overlays. */
+export function getHexOutlineColorExpression(): ExpressionSpecification {
+  return matchHexState("commute", (style) => style.outline, LIGHT_OUTLINE);
+}

@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  UNREACHABLE_FILL,
+  type HexFeatureCollection,
+} from "../src/map/hexLayer";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
+
+const engine = new LondonDemoEngine();
+const h3Index = engine.getStationHex("hatfield")!;
+const requests: WorkerRequest[] = [];
+const listeners = new Map<string, (event: unknown) => void>();
+const setData = vi.fn((_data: HexFeatureCollection) => {});
+const setFilter = vi.fn();
+const setPaintProperty = vi.fn();
+const addLayer = vi.fn();
+
+vi.mock("maplibre-gl", () => ({
+  default: {
+    addProtocol: vi.fn(),
+    NavigationControl: class {},
+    AttributionControl: class {},
+    ScaleControl: class {},
+    Map: class {
+      on(name: string, ...args: ((event: unknown) => void)[]) {
+        listeners.set(name, args.at(-1)!);
+      }
+      once(name: string, listener: (event: unknown) => void) {
+        listeners.set(name, listener);
+      }
+      addLayer = addLayer;
+      addControl() {}
+      addSource() {}
+      getSource() {
+        return { setData };
+      }
+      setFilter = setFilter;
+      setPaintProperty = setPaintProperty;
+      queryRenderedFeatures() {
+        return [{ properties: { h3Index } }];
+      }
+      getCanvas() {
+        return document.body;
+      }
+      getZoom() {
+        return 10;
+      }
+      easeTo() {}
+    },
+    Marker: class {
+      constructor(private options: { element: HTMLElement }) {}
+      setLngLat() {
+        return this;
+      }
+      addTo() {
+        document.body.append(this.options.element);
+        return this;
+      }
+      remove() {
+        this.options.element.remove();
+      }
+    },
+  },
+}));
+
+class TestWorker extends EventTarget {
+  postMessage(message: WorkerRequest) {
+    requests.push(message);
+  }
+}
+
+let port: TestWorker;
+async function reply(data: WorkerResponse) {
+  port.dispatchEvent(new MessageEvent("message", { data }));
+  await Promise.resolve();
+}
+
+function next<T extends WorkerRequest["type"]>(type: T) {
+  const request = requests.shift();
+  expect(request?.type).toBe(type);
+  return request as Extract<WorkerRequest, { type: T }>;
+}
+
+async function route() {
+  const { payload } = next("COMPUTE_ISOCHRONE");
+  const result = engine.computeIsochrone(payload);
+  await reply({
+    type: "ISOCHRONE_RESULT",
+    payload: {
+      ...result,
+      cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+    },
+  });
+}
+
+const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+const clickMap = () =>
+  listeners.get("click")!({
+    point: { x: 10, y: 10 },
+    lngLat: { lat: 51.47, lng: -0.454 },
+  });
+const features = () => setData.mock.calls.at(-1)![0].features;
+
+describe("application routing and map interactions", () => {
+  beforeEach(async () => {
+    vi.resetModules();
+    requests.length = 0;
+    addLayer.mockClear();
+    setData.mockClear();
+    port = new TestWorker();
+    vi.spyOn(window, "addEventListener");
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    // Leave "load" unfired, as when a basemap tile never responds.
+    listeners.get("style.load")?.({});
+  });
+
+  afterEach(() => {
+    const target: EventTarget = window;
+    for (const [type, listener] of vi.mocked(target.addEventListener).mock
+      .calls) {
+      if (type === "keydown") target.removeEventListener(type, listener);
+    }
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("draws the hexes once when the basemap never finishes loading", () => {
+    expect(addLayer).toHaveBeenCalledTimes(3);
+    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    listeners.get("load")?.({});
+    expect(addLayer).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies pending data on style load and wires the overlay and mobile sheet", () => {
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "commute-hexes-fill",
+        source: "commute-hexes",
+      }),
+    );
+    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    expect(el(".control-panel__subtitle").textContent).toContain(
+      "reliability and housing figures are illustrative",
+    );
+    expect(el(".map-pin__label").textContent).toBe("King's Cross");
+    expect(el(".pin-b-section").hidden).toBe(true);
+    expect(el(".legend-keys").textContent).toBe("Unreachable");
+    const expected = document.createElement("span");
+    expected.style.backgroundColor = UNREACHABLE_FILL.color;
+    expected.style.opacity = String(UNREACHABLE_FILL.opacity);
+    const swatch = el(".legend-key__swatch").style;
+    expect(swatch.backgroundColor).toBe(expected.style.backgroundColor);
+    expect(swatch.opacity).toBe(expected.style.opacity);
+    const rent = el("#rent-slider") as HTMLInputElement;
+    for (const [value, legend] of [
+      ["1900", "UnreachableExcluded by Rent Filter"],
+      ["4000", "Unreachable"],
+    ] as const) {
+      rent.value = value;
+      rent.dispatchEvent(new Event("input"));
+      expect(el(".legend-keys").textContent).toBe(legend);
+    }
+    const toggle = el(".control-panel__mobile-toggle");
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    el(".segmented-control__btn:last-child").click();
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      "commute-hexes-fill",
+      "fill-color",
+      expect.any(Array),
+    );
+    expect(el(".legend-keys").textContent).toBe("UnreachableNo Rent Data");
+    toggle.click();
+  });
+
+  it("dismisses the inspector by button or Escape and ignores late explanations", async () => {
+    for (const action of ["button", "escape", "late"]) {
+      clickMap();
+      const q = next("EXPLAIN_HEX");
+      const escape = () =>
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      if (action === "late") escape();
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: q.requestId,
+        explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+      });
+      if (action !== "late") {
+        expect(el("#inspector-card").hidden).toBe(false);
+        if (action === "button") el(".inspector-card__close").click();
+        else escape();
+      }
+      expect(el("#inspector-card").hidden).toBe(true);
+      expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+        "==",
+        ["get", "h3Index"],
+        "",
+      ]);
+    }
+  });
+
+  it("invalidates old results, reports a failed drop and recovers with the latest pin", async () => {
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+    });
+    el(".pin-drop-btn").click();
+    clickMap();
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    expect(payload.pinA).toMatchObject({ lat: 51.47, lng: -0.454 });
+    expect(features()).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+    await reply({
+      type: "ERROR",
+      requestId: payload.requestId,
+      message: "Outside coverage",
+    });
+    expect(el('[role="alert"]').textContent).toBe("Outside coverage");
+    expect(el(".reach-stat__value").textContent).toBe("\u2014");
+    expect(el(".snap-caption").textContent).not.toContain("snapped");
+    expect(el(".pill--metric").textContent).not.toContain("ms");
+    clickMap();
+    expect(requests).toHaveLength(0);
+    el(".hub-chip:nth-child(2)").click();
+    const stale = next("COMPUTE_ISOCHRONE");
+    el(".hub-chip:first-child").click();
+    await route();
+    await reply({
+      type: "ERROR",
+      requestId: stale.payload.requestId,
+      message: "Stale failure",
+    });
+    expect(features()).toHaveLength(1);
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(el(".snap-caption").textContent).toContain(
+      "snapped to King's Cross",
+    );
+  });
+
+  it("places Saturday office and home walks on the correct ends of the timeline", async () => {
+    el(".horizon-pill:last-child").click();
+    await route();
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB),
+    });
+    expect(el(".leg-item:first-child").textContent).toContain(
+      "Walk to King's Cross",
+    );
+    expect(el(".leg-item:last-child").textContent).toContain(
+      "Walk home from Hatfield",
+    );
+    expect(el(".inspector-card__meta").textContent).toContain("walk home");
+    expect(el(".inspector-housing").textContent).toContain(
+      "Illustrative Monthly Rent",
+    );
+    const card = el("#inspector-card").textContent!;
+    const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
+    expect(el(".inspector-disclosure").textContent).toContain(
+      "figures are illustrative",
+    );
+    expect(demoCopy).not.toMatch(
+      /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,
+    );
+    expect(snapshotCopy).toMatch(/National Rail legs use service-level .*HSP/);
+    expect(snapshotCopy).toMatch(
+      /Tube, Elizabeth line, Overground and DLR.* coarser line-level data/,
+    );
+  });
+
+  it("omits unknown station metadata and displays missing rent and price independently", async () => {
+    const housing = { medianRentGbp: 0, medianPriceKGbp: 0 };
+    listeners.get("mousemove")!({
+      point: { x: 200, y: 300 },
+      features: [{ properties: { h3Index, activeMins: 25, ...housing } }],
+    });
+    expect(el(".map-tooltip").textContent).toBe(
+      "25 min \u00b7 Rent No data \u00b7 Sale No data",
+    );
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: { ...explanation, ...housing, medianPriceKGbp: 453 },
+    });
+    expect(el(".housing-metric:first-child strong").textContent).toBe(
+      "No data",
+    );
+    expect(el(".housing-metric:last-child strong").textContent).toBe(
+      "\u00a3453k",
+    );
+  });
+
+  it("rounds the P90 tail to at most one decimal place", async () => {
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.pinA, q.pinB);
+    const leg = explanation.legs[0]!;
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: {
+        ...explanation,
+        legs: [170, 120].map((s) => ({ ...leg, p90DelayMins: s / 60 })),
+      },
+    });
+    const tails = [...document.querySelectorAll(".leg-item__metrics")].map(
+      (metrics) => metrics.textContent?.split(" \u00b7 ")[1],
+    );
+    expect(tails).toEqual(["P90 tail +2.8 min", "P90 tail +2 min"]);
+  });
+
+  it("shows partner controls and marker only in couple mode", async () => {
+    const toggle = el(".couple-toggle input");
+    for (const enabled of [true, false]) {
+      toggle.click();
+      expect(el(".pin-b-section").hidden).toBe(!enabled);
+      expect(Boolean(el(".map-pin--b"))).toBe(enabled);
+      await route();
+      expect(features()[0]?.properties.pinBMins === -1).toBe(!enabled);
+    }
+  });
+});

@@ -1,0 +1,318 @@
+import { latLngToCell } from "h3-js";
+import type { RemoteSnapshotBundle, RentSnapshot } from "./snapshotClient";
+import {
+  OFFICE_HUBS,
+  RELIABILITY_DATA_NOTICE,
+  type HexExplanation,
+  type IsochroneRequest,
+  type IsochroneResponse,
+  type PinInput,
+  type ReliabilityMode,
+  type ResolvedPin,
+  type RouteLeg,
+} from "./types";
+
+// Match the wasm-bindgen exports and serde field names in router-wasm.
+type QueryArgs = [
+  direction: number,
+  time: number,
+  mask: number,
+  draws: number,
+  seed: bigint,
+];
+interface Times {
+  scheduled_mins: number[];
+  p50_mins: number[];
+  p90_mins: number[];
+  num_hexes: number;
+}
+
+const modes = {
+  NationalRail: "national_rail",
+  Dlr: "dlr",
+  Tube: "tube",
+  Overground: "overground",
+  Elizabeth: "elizabeth",
+} as const;
+
+interface JourneyLeg {
+  kind: "Transit" | "Transfer";
+  route_name?: string;
+  mode?: keyof typeof modes;
+  from_stop_name: string;
+  to_stop_name: string;
+  duration_mins: number;
+  p_cancel_bps: number;
+  p90_delay_s: number;
+}
+
+interface Explanation {
+  hex_index: number | bigint;
+  h3_index: bigint | string;
+  best_station_name?: string;
+  walk_mins?: number;
+  scheduled_mins: number;
+  p50_mins: number;
+  p90_mins: number;
+  legs: JourneyLeg[];
+  dominant_risk?: { summary: string };
+}
+
+interface Router {
+  num_stops(): number;
+  num_hexes(): number;
+  stop_name(stop: number): string | undefined;
+  query_isochrone(stop: number, ...args: QueryArgs): Times;
+  query_dual_isochrone(a: number, b: number, ...args: QueryArgs): Times;
+  explain_hex(hex: number, stop: number, ...args: QueryArgs): Explanation;
+}
+
+export interface WasmRouterBindings {
+  default(): Promise<unknown>;
+  WasmRouter: {
+    from_snapshots(
+      timetable: Uint8Array,
+      delays: Uint8Array,
+      walks: Uint8Array,
+      rents: Uint8Array,
+    ): Router;
+  };
+}
+
+interface Target extends ResolvedPin {
+  stop: number;
+}
+
+function queryArgs(late: boolean, walk: number): QueryArgs {
+  // Allow the office walk before boarding on Saturday and after arrival on weekdays.
+  return late ? [1, 1410 + walk, 2, 50, 42n] : [0, 540 - walk, 1, 50, 42n];
+}
+
+function minutes(value: number, walk: number): number | null {
+  return value === 65535 ? null : value + walk;
+}
+
+function routeLeg(leg: JourneyLeg): RouteLeg {
+  return {
+    routeName:
+      leg.route_name ?? (leg.kind === "Transfer" ? "Transfer" : "Transit"),
+    mode: leg.mode && modes[leg.mode],
+    fromStop: leg.from_stop_name,
+    toStop: leg.to_stop_name,
+    durationMins: leg.duration_mins,
+    cancelRatePct: leg.p_cancel_bps / 100,
+    p90DelayMins: leg.p90_delay_s / 60,
+  };
+}
+
+type Horizons = Pick<
+  HexExplanation,
+  "scheduledMins" | "p50Mins" | "p90Mins" | "satLateMins"
+>;
+type Lookup = (id: number) => Horizons;
+
+export class WasmEngine {
+  private readonly router: Router;
+  private readonly stops = new Map<string, number>();
+  private readonly hexIds = new Map<string, number>();
+  private readonly rentIds = new Map<string, number>();
+  private readonly nearest = new Map<number, { stop: number; walk: number }>();
+  private cached?: { key: string; lookup: Lookup };
+
+  private readonly rents: RentSnapshot;
+  private readonly indices: readonly string[];
+
+  constructor(bindings: WasmRouterBindings, snapshots: RemoteSnapshotBundle) {
+    this.rents = snapshots.rents;
+    this.indices = snapshots.walks.hexH3Indices;
+    this.router = bindings.WasmRouter.from_snapshots(
+      snapshots.timetableBytes,
+      snapshots.delaysBytes,
+      snapshots.walksBytes,
+      snapshots.rentsBytes,
+    );
+    const { walks, rents } = snapshots;
+    walks.hexH3Indices.forEach((h3, id) => this.hexIds.set(h3, id));
+    rents.hexH3Indices.forEach((h3, id) => this.rentIds.set(h3, id));
+    if (this.router.num_hexes() !== this.hexIds.size)
+      throw new Error("Walk table size mismatch.");
+    const count = this.router.num_stops();
+    for (let stop = 0; stop < count; stop++) {
+      const name = this.router.stop_name(stop);
+      if (name) this.stops.set(name, stop);
+    }
+    // Invert the station CSR once so a dropped pin needs one H3 lookup.
+    for (let stop = 0; stop < walks.header.numStations; stop++) {
+      for (
+        let i = walks.stationEdgeOffsets[stop]!;
+        i < walks.stationEdgeOffsets[stop + 1]!;
+        i++
+      ) {
+        const id = walks.edgeHexIds[i]!;
+        const walk = walks.edgeWalkMins[i]!;
+        if (walk < (this.nearest.get(id)?.walk ?? Infinity))
+          this.nearest.set(id, { stop, walk });
+      }
+    }
+  }
+
+  private resolve(pin: PinInput): Target {
+    const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
+    const id = this.hexIds.get(latLngToCell(pin.lat, pin.lng, 9));
+    const edge = id === undefined ? undefined : this.nearest.get(id);
+    const stop = hub ? this.stops.get(hub.name) : edge?.stop;
+    const name = stop === undefined ? undefined : this.router.stop_name(stop);
+    if (stop === undefined || !name) {
+      throw new Error(
+        `No station in the snapshot for ${pin.label}. Choose a supported hub or drop a pin inside a mapped cell.`,
+      );
+    }
+    return {
+      ...pin,
+      stop,
+      snappedStationId: String(stop),
+      snappedStationName: name,
+      snapWalkMins: hub ? 0 : edge!.walk,
+    };
+  }
+
+  private housing(h3: string) {
+    const id = this.rentIds.get(h3);
+    const { rents } = this;
+    return {
+      medianRentGbp: id === undefined ? 0 : rents.medianRentGbp[id]!,
+      medianPriceKGbp: id === undefined ? 0 : rents.medianPriceKGbp[id]!,
+    };
+  }
+
+  private query(a: Target, b: Target | null): Lookup {
+    const run = (late: boolean) => {
+      const args = queryArgs(late, a.snapWalkMins);
+      const result = b
+        ? this.router.query_dual_isochrone(a.stop, b.stop, ...args)
+        : this.router.query_isochrone(a.stop, ...args);
+      const n = this.hexIds.size;
+      if (
+        result.num_hexes !== n ||
+        result.scheduled_mins.length !== n ||
+        result.p50_mins.length !== n ||
+        result.p90_mins.length !== n
+      ) {
+        throw new Error("Router result does not match the walk table.");
+      }
+      return result;
+    };
+    const am = run(false);
+    const sat = run(true);
+    return (id) => ({
+      scheduledMins: minutes(am.scheduled_mins[id]!, a.snapWalkMins),
+      p50Mins: minutes(am.p50_mins[id]!, a.snapWalkMins),
+      p90Mins: minutes(am.p90_mins[id]!, a.snapWalkMins),
+      satLateMins: minutes(sat.scheduled_mins[id]!, a.snapWalkMins),
+    });
+  }
+
+  private horizons(a: Target, b: Target | null): Lookup {
+    const key = [a.stop, a.snapWalkMins, b?.stop, b?.snapWalkMins].join("/");
+    if (this.cached?.key === key) return this.cached.lookup;
+    let lookup: Lookup;
+    if (b && b.snapWalkMins !== a.snapWalkMins) {
+      // The dual ABI accepts a single time. Apply different walks before taking the maximum.
+      const left = this.query(a, null);
+      const right = this.query(b, null);
+      const max = (x: number | null, y: number | null) =>
+        x === null || y === null ? null : Math.max(x, y);
+      lookup = (id) => {
+        const x = left(id);
+        const y = right(id);
+        return {
+          scheduledMins: max(x.scheduledMins, y.scheduledMins),
+          p50Mins: max(x.p50Mins, y.p50Mins),
+          p90Mins: max(x.p90Mins, y.p90Mins),
+          satLateMins: max(x.satLateMins, y.satLateMins),
+        };
+      };
+    } else {
+      lookup = this.query(a, b);
+    }
+    this.cached = { key, lookup };
+    return lookup;
+  }
+
+  public computeIsochrone(request: IsochroneRequest): IsochroneResponse {
+    const start = performance.now();
+    const pinA = this.resolve(request.pinA);
+    const pinB = request.pinB && this.resolve(request.pinB);
+    const lookup = this.horizons(pinA, pinB);
+    const cells = this.indices.map((h3Index, id) => ({
+      h3Index,
+      ...lookup(id),
+      ...this.housing(h3Index),
+    }));
+    return {
+      requestId: request.requestId,
+      mode: request.mode,
+      pinA,
+      pinB,
+      cells,
+      engineSource: "wasm",
+      computeMs: performance.now() - start,
+    };
+  }
+
+  public explainHex(
+    h3Index: string,
+    mode: ReliabilityMode,
+    pinA: PinInput,
+    pinB: PinInput | null,
+  ): HexExplanation {
+    const id = this.hexIds.get(h3Index);
+    if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
+    const a = this.resolve(pinA);
+    const b = pinB && this.resolve(pinB);
+    const explain = (target: Target) => {
+      const late = mode === "sat_late";
+      const exp = this.router.explain_hex(
+        id,
+        target.stop,
+        ...queryArgs(late, target.snapWalkMins),
+      );
+      if (
+        Number(exp.hex_index) !== id ||
+        BigInt(exp.h3_index) !== BigInt("0x" + h3Index)
+      )
+        throw new Error("Router returned the wrong cell.");
+      const active =
+        mode === "p90"
+          ? exp.p90_mins
+          : mode === "p50"
+            ? exp.p50_mins
+            : exp.scheduled_mins;
+      return { exp, total: minutes(active, target.snapWalkMins) ?? Infinity };
+    };
+    const left = explain(a);
+    const right = b && explain(b);
+    const useB = right && right.total > left.total;
+    const primary = useB ? right.exp : left.exp;
+    const driver =
+      primary.dominant_risk?.summary ?? "No dominant risk reported.";
+    return {
+      h3Index,
+      ...this.horizons(a, b)(id),
+      ...this.housing(h3Index),
+      bestStationName: primary.best_station_name,
+      walkMins: primary.walk_mins,
+      pinAStationName: left.exp.best_station_name,
+      pinAWalkMins: left.exp.walk_mins,
+      legs: left.exp.legs.map(routeLeg),
+      pinBStationName: right?.exp.best_station_name,
+      pinBWalkMins: right?.exp.walk_mins,
+      pinBLegs: right?.exp.legs.map(routeLeg),
+      degradationDriver: b
+        ? `Couple overlap is governed by ${useB ? b.label : a.label}. ${driver}`
+        : driver,
+      reliabilityNotice:
+        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. Percentiles use 50 draws and may favour other stations. Saturday shows scheduled travel home.`,
+    };
+  }
+}
