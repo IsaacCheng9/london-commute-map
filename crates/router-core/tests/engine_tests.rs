@@ -521,6 +521,46 @@ fn hex_projection_dual_pin_and_explainability() {
 }
 
 #[test]
+fn zero_draws_report_scheduled_times_as_p50_and_p90() {
+    let fx = build_london_validation_fixture();
+    let target = [fx.journeys[0].destination_stop];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let scheduled = run_raptor(&fx.timetable, &query, None).unwrap().durations;
+
+    // `run_monte_carlo` is parallel when that feature is enabled.
+    for run in [run_monte_carlo_sequential, run_monte_carlo] {
+        let mc = run(&fx.timetable, &fx.delays, &query, 0, 42).unwrap();
+        assert_eq!(mc.scheduled_mins, scheduled);
+        assert_eq!(mc.p50_mins, scheduled);
+        assert_eq!(mc.p90_mins, scheduled);
+    }
+}
+
+#[test]
+fn explaining_an_unreachable_hex_returns_no_station_or_legs() {
+    let fx = build_london_validation_fixture();
+    // No weekday AM service runs outbound to Hatfield.
+    let target = [fx.journeys[0].origin_stop];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let explanation = explain_hex(
+        fx.journeys[1].origin_hex_index,
+        &fx.timetable,
+        &fx.delays,
+        &fx.walks,
+        Some(&fx.rents),
+        &query,
+        DEFAULT_NUM_DRAWS,
+        42,
+    )
+    .unwrap();
+    assert_eq!(explanation.scheduled_mins, UNREACHABLE);
+    assert_eq!(explanation.best_station_id, None);
+    assert_eq!(explanation.best_station_name, None);
+    assert_eq!(explanation.walk_mins, None);
+    assert!(explanation.legs.is_empty());
+}
+
+#[test]
 fn benchmark_fixture_round_trips_and_routes() {
     let bench = build_benchmark_fixture(120, 1_500, 42);
     let tt_bytes = bench.timetable.to_bytes().unwrap();
