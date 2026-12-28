@@ -1,0 +1,8 @@
+[tool.commitizen]
+version = "0.1.0"
+version_files = [
+    "etl/pyproject.toml:version",
+    "etl/src/commute_etl/__init__.py:__version__",
+]
+bump_map = { feat = "MINOR", fix = "PATCH", refactor = "PATCH", perf = "PATCH", build = "PATCH", ci = "PATCH", docs = "PATCH", style = "PATCH", test = "PATCH", chore = "PATCH", "BREAKING CHANGE" = "MAJOR" }
+bump_pattern = "^(feat|fix|refactor|perf|build|ci|docs|style|test|chore|BREAKING CHANGE)"
