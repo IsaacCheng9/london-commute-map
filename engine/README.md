@@ -4,9 +4,9 @@ Zero-`unsafe` Rust/WASM RAPTOR routing and Monte Carlo reliability engine for Lo
 
 ## Workspace Crates
 
-- `crates/router-core` – Pure Rust routing library (`#![forbid(unsafe_code)]`) implementing binary snapshot codecs, Forward-RAPTOR and Reverse-RAPTOR, deterministic 50-draw Monte Carlo P50/P90 simulation (with optional `parallel` Rayon feature), single-pass H3 hex projection, dual-pin couple overlap, and leg-by-leg explainability.
-- `crates/router-cli` – Native CLI for running the 800-station / 15,000-hex latency benchmark (`bench`), the 10-journey synthetic London validation suite (`validate`), and leg-by-leg route explainability (`explain`).
-- `crates/router-wasm` – `wasm-bindgen` `cdylib` + `rlib` wrapper exposing `WasmRouter` (`from_snapshots`, `query_isochrone`, `query_dual_isochrone`, `explain_hex`) for browser execution.
+- `engine/router-core` – Pure Rust routing library (`#![forbid(unsafe_code)]`) implementing binary snapshot codecs, Forward-RAPTOR and Reverse-RAPTOR, deterministic 50-draw Monte Carlo P50/P90 simulation (with optional `parallel` Rayon feature), single-pass H3 hex projection, dual-pin couple overlap, and leg-by-leg explainability.
+- `engine/router-cli` – Native CLI for running the 800-station / 15,000-hex latency benchmark (`bench`), the 10-journey synthetic London validation suite (`validate`), and leg-by-leg route explainability (`explain`).
+- `engine/router-wasm` – `wasm-bindgen` `cdylib` + `rlib` wrapper exposing `WasmRouter` (`from_snapshots`, `query_isochrone`, `query_dual_isochrone`, `explain_hex`) for browser execution.
 
 ## Binary Snapshot Contract
 
@@ -61,5 +61,5 @@ matching `Cargo.lock`.
 cargo build --locked -p router-wasm --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/debug/router_wasm.wasm
 cargo run --locked -p router-wasm --example write_snapshots -- target/pkg
-node crates/router-wasm/tests/explain_hex.mjs target/pkg
+node engine/router-wasm/tests/explain_hex.mjs target/pkg
 ```
