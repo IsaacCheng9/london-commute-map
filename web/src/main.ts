@@ -170,7 +170,6 @@ function bootstrap(): void {
       maxRentGbp: state.maxRentGbp,
     });
     mapController.setHexData(geojson);
-    mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
     refreshControlPanel();
   }
 
@@ -215,39 +214,69 @@ function bootstrap(): void {
     setState({ selectedHexId: h3Index });
     mapController.setSelectedHex(h3Index);
 
+    const requestSnapshot = {
+      mode: state.mode,
+      pinA: state.pinA,
+      pinB: state.pinB,
+      coupleMode: state.coupleMode,
+    };
+
     try {
       const explanation = await workerClient.explainHex({
         h3Index,
-        mode: state.mode,
-        pinA: state.pinA,
-        pinB: state.coupleMode ? state.pinB : null,
+        mode: requestSnapshot.mode,
+        pinA: requestSnapshot.pinA,
+        pinB: requestSnapshot.coupleMode ? requestSnapshot.pinB : null,
       });
+      if (
+        state.selectedHexId !== h3Index ||
+        state.mode !== requestSnapshot.mode ||
+        state.pinA !== requestSnapshot.pinA ||
+        state.pinB !== requestSnapshot.pinB ||
+        state.coupleMode !== requestSnapshot.coupleMode
+      ) {
+        return;
+      }
       setState({ explanation });
       inspectorCard.render(
         explanation,
-        state.mode,
-        state.pinA.label,
-        state.coupleMode ? state.pinB.label : null,
+        requestSnapshot.mode,
+        requestSnapshot.pinA.label,
+        requestSnapshot.coupleMode ? requestSnapshot.pinB.label : null,
       );
     } catch (error) {
       if (error instanceof SupersededRequestError) {
         return;
       }
-      inspectorCard.hide();
+      if (state.selectedHexId === h3Index) {
+        inspectorCard.hide();
+      }
     }
   }
 
   async function start(): Promise<void> {
     refreshControlPanel();
-    const ack = await workerClient.init({
-      snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
-      wasmUrl: import.meta.env.VITE_WASM_URL,
-    });
-    setState({
-      engineSource: ack.engineSource,
-      snapshotNotice: ack.notice,
-    });
-    await recomputeIsochrone();
+    try {
+      const ack = await workerClient.init({
+        snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
+        wasmUrl: import.meta.env.VITE_WASM_URL,
+      });
+      setState({
+        engineSource: ack.engineSource,
+        snapshotNotice: ack.notice,
+      });
+      await recomputeIsochrone();
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? error.message
+          : "Failed to initialise routing worker.";
+      setState({
+        loading: false,
+        snapshotNotice: `Routing engine unavailable: ${detail}`,
+      });
+      refreshControlPanel();
+    }
   }
 
   void start();

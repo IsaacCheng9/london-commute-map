@@ -29,7 +29,7 @@ const LONDON_ZOOM = 10.1;
 function createPinMarkerElement(
   slot: "A" | "B",
   label: string,
-): HTMLDivElement {
+): { root: HTMLDivElement; labelEl: HTMLSpanElement } {
   const root = document.createElement("div");
   root.className = `map-pin map-pin--${slot.toLowerCase()}`;
 
@@ -42,7 +42,7 @@ function createPinMarkerElement(
   text.textContent = label;
 
   root.append(badge, text);
-  return root;
+  return { root, labelEl: text };
 }
 
 /**
@@ -63,6 +63,8 @@ export class CommuteMapController {
   private hoveredHexId: string | null = null;
   private pinAMarker: maplibregl.Marker | null = null;
   private pinBMarker: maplibregl.Marker | null = null;
+  private pinALabelEl: HTMLSpanElement | null = null;
+  private pinBLabelEl: HTMLSpanElement | null = null;
 
   constructor(
     container: HTMLElement,
@@ -74,11 +76,6 @@ export class CommuteMapController {
 
     registerPmtilesProtocol();
 
-    this.tooltipEl = document.createElement("div");
-    this.tooltipEl.className = "map-tooltip";
-    this.tooltipEl.hidden = true;
-    this.container.appendChild(this.tooltipEl);
-
     this.map = new maplibregl.Map({
       container,
       style: resolveBasemapStyle(pmtilesUrl),
@@ -88,6 +85,11 @@ export class CommuteMapController {
       maxZoom: 15.5,
       attributionControl: false,
     });
+
+    this.tooltipEl = document.createElement("div");
+    this.tooltipEl.className = "map-tooltip";
+    this.tooltipEl.hidden = true;
+    this.container.appendChild(this.tooltipEl);
 
     this.map.addControl(
       new maplibregl.AttributionControl({ compact: true }),
@@ -185,23 +187,41 @@ export class CommuteMapController {
   }
 
   public setPins(pinA: PinInput, pinB: PinInput | null): void {
-    if (this.pinAMarker) {
-      this.pinAMarker.remove();
+    if (this.pinAMarker && this.pinALabelEl) {
+      this.pinAMarker.setLngLat([pinA.lng, pinA.lat]);
+      if (this.pinALabelEl.textContent !== pinA.label) {
+        this.pinALabelEl.textContent = pinA.label;
+      }
+    } else {
+      const { root, labelEl } = createPinMarkerElement("A", pinA.label);
+      this.pinALabelEl = labelEl;
+      this.pinAMarker = new maplibregl.Marker({
+        element: root,
+        anchor: "bottom",
+      })
+        .setLngLat([pinA.lng, pinA.lat])
+        .addTo(this.map);
     }
-    this.pinAMarker = new maplibregl.Marker({
-      element: createPinMarkerElement("A", pinA.label),
-      anchor: "bottom",
-    })
-      .setLngLat([pinA.lng, pinA.lat])
-      .addTo(this.map);
 
-    if (this.pinBMarker) {
-      this.pinBMarker.remove();
-      this.pinBMarker = null;
+    if (!pinB) {
+      if (this.pinBMarker) {
+        this.pinBMarker.remove();
+        this.pinBMarker = null;
+        this.pinBLabelEl = null;
+      }
+      return;
     }
-    if (pinB) {
+
+    if (this.pinBMarker && this.pinBLabelEl) {
+      this.pinBMarker.setLngLat([pinB.lng, pinB.lat]);
+      if (this.pinBLabelEl.textContent !== pinB.label) {
+        this.pinBLabelEl.textContent = pinB.label;
+      }
+    } else {
+      const { root, labelEl } = createPinMarkerElement("B", pinB.label);
+      this.pinBLabelEl = labelEl;
       this.pinBMarker = new maplibregl.Marker({
-        element: createPinMarkerElement("B", pinB.label),
+        element: root,
         anchor: "bottom",
       })
         .setLngLat([pinB.lng, pinB.lat])

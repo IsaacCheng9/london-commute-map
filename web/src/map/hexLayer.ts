@@ -14,6 +14,18 @@ export type MapOverlayMode = "commute" | "rent";
  */
 export const H3_RES9_AREA_KM2 = 0.1053325;
 
+/**
+ * Rent slider ceiling at or above which the upper rent filter is disabled.
+ */
+export const MAX_RENT_UNCAPPED_GBP = 4000;
+
+function isWithinRentBudget(
+  medianRentGbp: number,
+  maxRentGbp: number,
+): boolean {
+  return maxRentGbp >= MAX_RENT_UNCAPPED_GBP || medianRentGbp <= maxRentGbp;
+}
+
 export interface HexFeatureProperties {
   readonly h3Index: string;
   readonly activeMins: number;
@@ -101,7 +113,10 @@ export function buildHexGeoJson(
   for (const cell of cells) {
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
-    const withinBudget = cell.medianRentGbp <= options.maxRentGbp;
+    const withinBudget = isWithinRentBudget(
+      cell.medianRentGbp,
+      options.maxRentGbp,
+    );
 
     features.push({
       type: "Feature",
@@ -151,7 +166,7 @@ export function computeReachabilitySummary(
   let affordableHexes = 0;
 
   for (const cell of cells) {
-    const withinBudget = cell.medianRentGbp <= maxRentGbp;
+    const withinBudget = isWithinRentBudget(cell.medianRentGbp, maxRentGbp);
     if (withinBudget) {
       affordableHexes += 1;
     } else {

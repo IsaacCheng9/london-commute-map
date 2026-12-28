@@ -10,22 +10,64 @@ import {
 class FakeWorkerPort implements WorkerPortLike {
   public readonly sent: WorkerRequest[] = [];
   public terminated = false;
-  private listeners: ((event: MessageEvent<WorkerResponse>) => void)[] = [];
+  private messageListeners: ((event: MessageEvent<WorkerResponse>) => void)[] =
+    [];
+  private errorListeners: ((event: Event) => void)[] = [];
+  private messageErrorListeners: ((event: MessageEvent) => void)[] = [];
 
   public postMessage(message: WorkerRequest): void {
     this.sent.push(message);
   }
 
   public addEventListener(
-    _type: "message",
+    type: "message",
     listener: (event: MessageEvent<WorkerResponse>) => void,
+  ): void;
+  public addEventListener(
+    type: "error",
+    listener: (event: Event) => void,
+  ): void;
+  public addEventListener(
+    type: "messageerror",
+    listener: (event: MessageEvent) => void,
+  ): void;
+  public addEventListener(
+    type: "message" | "error" | "messageerror",
+    listener:
+      | ((event: MessageEvent<WorkerResponse>) => void)
+      | ((event: Event) => void)
+      | ((event: MessageEvent) => void),
   ): void {
-    this.listeners.push(listener);
+    if (type === "message") {
+      this.messageListeners.push(
+        listener as (event: MessageEvent<WorkerResponse>) => void,
+      );
+    } else if (type === "error") {
+      this.errorListeners.push(listener as (event: Event) => void);
+    } else {
+      this.messageErrorListeners.push(listener as (event: MessageEvent) => void);
+    }
   }
 
   public emit(response: WorkerResponse): void {
     const event = { data: response } as MessageEvent<WorkerResponse>;
-    for (const listener of this.listeners) {
+    for (const listener of this.messageListeners) {
+      listener(event);
+    }
+  }
+
+  public emitError(message?: string): void {
+    const event = (
+      message !== undefined ? { message } : {}
+    ) as unknown as Event;
+    for (const listener of this.errorListeners) {
+      listener(event);
+    }
+  }
+
+  public emitMessageError(): void {
+    const event = {} as MessageEvent;
+    for (const listener of this.messageErrorListeners) {
       listener(event);
     }
   }
@@ -123,5 +165,42 @@ describe("RouterWorkerClient", () => {
 
     client.dispose();
     expect(port.terminated).toBe(true);
+  });
+
+  it("rejects all pending promises when worker emits error or messageerror events", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const kingsCross = OFFICE_HUBS[0]!;
+
+    const initPromise = client.init({ snapshotBaseUrl: "" });
+    const isoPromise = client.computeIsochrone({
+      mode: "p90",
+      pinA: hubToPinInput(kingsCross),
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    const explainPromise = client.explainHex({
+      h3Index: "89194ad2903ffff",
+      mode: "p90",
+      pinA: hubToPinInput(kingsCross),
+      pinB: null,
+    });
+
+    port.emitError("Worker script failed to load");
+
+    await expect(initPromise).rejects.toThrow("Worker script failed to load");
+    await expect(isoPromise).rejects.toThrow("Worker script failed to load");
+    await expect(explainPromise).rejects.toThrow(
+      "Worker script failed to load",
+    );
+
+    const nextIso = client.computeIsochrone({
+      mode: "p50",
+      pinA: hubToPinInput(kingsCross),
+      pinB: null,
+      maxCutoffMins: 45,
+    });
+    port.emitMessageError();
+    await expect(nextIso).rejects.toThrow(/deserialize/i);
   });
 });

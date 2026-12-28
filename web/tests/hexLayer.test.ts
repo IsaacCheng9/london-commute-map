@@ -110,4 +110,48 @@ describe("hexLayer", () => {
       true,
     );
   });
+
+  it("treats maxRentGbp >= 4000 as uncapped so >\u00a34,000/mo hexes stay included", () => {
+    const baseCell = isochrone.cells[0]!;
+    const luxuryCell = {
+      ...baseCell,
+      scheduledMins: 25,
+      p50Mins: 28,
+      p90Mins: 32,
+      satLateMins: 35,
+      medianRentGbp: 4850,
+    };
+
+    const uncappedGeoJson = buildHexGeoJson([luxuryCell], {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+    });
+    expect(uncappedGeoJson.features[0]?.properties.withinBudget).toBe(true);
+
+    const uncappedSummary = computeReachabilitySummary(
+      [luxuryCell],
+      "p90",
+      60,
+      4000,
+    );
+    expect(uncappedSummary.affordableHexes).toBe(1);
+    expect(uncappedSummary.reachableHexes).toBe(1);
+
+    const cappedGeoJson = buildHexGeoJson([luxuryCell], {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 3900,
+    });
+    expect(cappedGeoJson.features[0]?.properties.withinBudget).toBe(false);
+
+    const cappedSummary = computeReachabilitySummary(
+      [luxuryCell],
+      "p90",
+      60,
+      3900,
+    );
+    expect(cappedSummary.affordableHexes).toBe(0);
+    expect(cappedSummary.reachableHexes).toBe(0);
+  });
 });

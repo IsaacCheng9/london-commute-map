@@ -97,6 +97,11 @@ export interface WorkerPortLike {
     type: "message",
     listener: (event: MessageEvent<WorkerResponse>) => void,
   ): void;
+  addEventListener(type: "error", listener: (event: Event) => void): void;
+  addEventListener(
+    type: "messageerror",
+    listener: (event: MessageEvent) => void,
+  ): void;
   terminate(): void;
 }
 
@@ -128,6 +133,20 @@ export class RouterWorkerClient {
 
     this.worker.addEventListener("message", (event) => {
       this.handleMessage(event.data);
+    });
+    this.worker.addEventListener("error", (event) => {
+      const detail =
+        "message" in event &&
+        typeof event.message === "string" &&
+        event.message.length > 0
+          ? event.message
+          : "Router worker encountered an unexpected error.";
+      this.rejectAllPending(new Error(detail));
+    });
+    this.worker.addEventListener("messageerror", () => {
+      this.rejectAllPending(
+        new Error("Router worker failed to deserialize a message."),
+      );
     });
   }
 
@@ -175,14 +194,17 @@ export class RouterWorkerClient {
   }
 
   public dispose(): void {
-    const err = new Error("Router worker disposed.");
+    this.rejectAllPending(new Error("Router worker disposed."));
+    this.worker.terminate();
+  }
+
+  private rejectAllPending(err: Error): void {
     for (const pending of this.initPending.values()) {
       pending.reject(err);
     }
     this.initPending.clear();
     this.isochroneSeq.clear(err);
     this.explainSeq.clear(err);
-    this.worker.terminate();
   }
 
   private allocateId(): number {

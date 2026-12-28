@@ -1,5 +1,6 @@
 import {
   COMMUTE_LEGEND_STOPS,
+  MAX_RENT_UNCAPPED_GBP,
   RENT_LEGEND_STOPS,
   type MapOverlayMode,
   type ReachabilitySummary,
@@ -304,7 +305,7 @@ export class ControlPanel {
     this.rentSlider.id = "rent-slider";
     this.rentSlider.type = "range";
     this.rentSlider.min = "1000";
-    this.rentSlider.max = "4000";
+    this.rentSlider.max = String(MAX_RENT_UNCAPPED_GBP);
     this.rentSlider.step = "100";
     this.rentSlider.className = "range-input";
     this.rentSlider.addEventListener("input", () => {
@@ -448,8 +449,8 @@ export class ControlPanel {
 
     this.rentSlider.value = String(state.maxRentGbp);
     this.rentValueEl.textContent =
-      state.maxRentGbp >= 4000
-        ? "All rents (\u2264\u00a34,000)"
+      state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP
+        ? "All rents"
         : `\u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}/mo`;
 
     this.overlayCommuteBtn.classList.toggle(
