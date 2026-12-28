@@ -27,7 +27,7 @@ cp .env.example .env.local
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_PMTILES_URL` | Public URL of a self-hosted Protomaps `.pmtiles` archive on Cloudflare R2 (served via MapLibre `pmtiles://` protocol). |
+| `VITE_PMTILES_URL` | Public URL of a self-hosted Protomaps `.pmtiles` archive on Cloudflare R2 (served via MapLibre `pmtiles://` protocol). It must use the Protomaps basemap tile schema v4 (checked with v4.15.2). Older v3 archives use `pmap:kind` and will not show roads, railways or parks. |
 | `VITE_SNAPSHOT_BASE_URL` | Base URL hosting the v1 binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`). |
 | `VITE_WASM_URL` | Optional explicit URL to the compiled `router-wasm` ES module JS glue (defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js`). |
 

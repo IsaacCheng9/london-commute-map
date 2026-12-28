@@ -17,7 +17,8 @@ export function registerPmtilesProtocol(): void {
 
 /**
  * Build an editorial muted light vector style backed by a self-hosted
- * Protomaps PMTiles archive on Cloudflare R2.
+ * Protomaps PMTiles archive on Cloudflare R2. Target tile schema v4, which
+ * stores the feature class in "kind" (v3 used a "pmap:" prefix).
  */
 export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
   const normalizedUrl = pmtilesUrl.startsWith("pmtiles://")
@@ -50,6 +51,8 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         type: "fill",
         source: "protomaps",
         "source-layer": "earth",
+        // Skip the cliff lines and island label points in this layer.
+        filter: ["==", "$type", "Polygon"],
         paint: {
           "fill-color": "#f4f2ec",
         },
@@ -61,10 +64,12 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         "source-layer": "landuse",
         filter: [
           "in",
-          "pmap:kind",
+          "kind",
           "park",
+          "wood",
           "forest",
           "grass",
+          "grassland",
           "meadow",
           "nature_reserve",
         ],
@@ -78,6 +83,8 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         type: "fill",
         source: "protomaps",
         "source-layer": "water",
+        // Skip river and canal centre lines, which would fill as wedges.
+        filter: ["==", "$type", "Polygon"],
         paint: {
           "fill-color": "#cbdce6",
         },
@@ -88,7 +95,7 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         source: "protomaps",
         "source-layer": "roads",
         minzoom: 11,
-        filter: ["==", "pmap:kind", "minor_road"],
+        filter: ["==", "kind", "minor_road"],
         paint: {
           "line-color": "#e3e0d8",
           "line-width": 0.8,
@@ -99,13 +106,7 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         type: "line",
         source: "protomaps",
         "source-layer": "roads",
-        filter: [
-          "in",
-          "pmap:kind",
-          "highway",
-          "major_road",
-          "medium_road",
-        ],
+        filter: ["in", "kind", "highway", "major_road"],
         paint: {
           "line-color": "#d6d1c6",
           "line-width": [
@@ -124,7 +125,7 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         type: "line",
         source: "protomaps",
         "source-layer": "roads",
-        filter: ["==", "pmap:kind", "rail"],
+        filter: ["==", "kind", "rail"],
         paint: {
           "line-color": "#b7b2a6",
           "line-width": 1.1,
