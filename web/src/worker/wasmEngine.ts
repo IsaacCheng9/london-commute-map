@@ -3,6 +3,7 @@ import type { RemoteSnapshotBundle, RentSnapshot } from "./snapshotClient";
 import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  effectiveWeekdayTrip,
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
@@ -263,7 +264,11 @@ export class WasmEngine {
     const start = performance.now();
     const pinA = this.resolve(request.pinA);
     const pinB = request.pinB && this.resolve(request.pinB);
-    const lookup = this.horizons(pinA, pinB, request.trip);
+    const lookup = this.horizons(
+      pinA,
+      pinB,
+      effectiveWeekdayTrip(request.mode, request.trip),
+    );
     const cells = this.indices.map((h3Index, id) => ({
       h3Index,
       ...lookup(id),
@@ -321,7 +326,7 @@ export class WasmEngine {
       primary.dominant_risk?.summary ?? "No dominant risk reported.";
     return {
       h3Index,
-      ...this.horizons(a, b, trip)(id),
+      ...this.horizons(a, b, effectiveWeekdayTrip(mode, trip))(id),
       ...this.housing(h3Index),
       bestStationName: primary.best_station_name,
       walkMins: primary.walk_mins,

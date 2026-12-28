@@ -290,6 +290,73 @@ describe("application routing and map interactions", () => {
     expect(el(".trip-note").textContent).toContain("Saturday");
   });
 
+  it("labels Saturday against the morning scheduled baseline and restores evening trip on P90", async () => {
+    const [toWork, home] = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Weekday Trip"] button',
+      ),
+    ];
+    const pills = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ];
+    const p90Pill = pills[2]!;
+    const satPill = pills[3]!;
+
+    home!.click();
+    await route();
+    expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
+
+    satPill.click();
+    await route();
+    expect(toWork!.disabled && home!.disabled).toBe(true);
+    expect(el(".reach-delta").textContent).toMatch(/% vs Morning Sched$/);
+
+    clickMap();
+    const satExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: satExplain.requestId,
+      explanation: engine.explainHex(
+        satExplain.h3Index,
+        satExplain.mode,
+        satExplain.trip,
+        satExplain.pinA,
+        satExplain.pinB,
+      ),
+    });
+    expect(el(".inspector-section__title").textContent).toBe(
+      "Door-to-Door Horizons (Weekday Morning)",
+    );
+
+    p90Pill.click();
+    expect(requests[0]).toMatchObject({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { mode: "p90", trip: "evening" },
+    });
+    await route();
+    expect(toWork!.disabled || home!.disabled).toBe(false);
+    expect(home!.getAttribute("aria-pressed")).toBe("true");
+    expect(toWork!.getAttribute("aria-pressed")).toBe("false");
+    expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
+
+    const p90Explain = next("EXPLAIN_HEX");
+    expect(p90Explain).toMatchObject({ mode: "p90", trip: "evening" });
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: p90Explain.requestId,
+      explanation: engine.explainHex(
+        p90Explain.h3Index,
+        p90Explain.mode,
+        p90Explain.trip,
+        p90Explain.pinA,
+        p90Explain.pinB,
+      ),
+    });
+    expect(el(".inspector-section__title").textContent).toBe(
+      "Door-to-Door Horizons (Weekday Evening)",
+    );
+  });
+
   it("hides the evening trip note for the WASM engine and still shows the Saturday note", async () => {
     const [, home] = [
       ...document.querySelectorAll<HTMLButtonElement>(

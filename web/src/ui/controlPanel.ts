@@ -469,12 +469,13 @@ export class ControlPanel {
     if (state.mode === "scheduled") {
       this.deltaBadgeEl.textContent = "Baseline (Scheduled)";
       this.deltaBadgeEl.className = "reach-delta reach-delta--neutral";
-    } else if (summary.deltaPctVsScheduled < 0) {
-      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs Scheduled`;
-      this.deltaBadgeEl.className = "reach-delta reach-delta--negative";
     } else {
-      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs Scheduled`;
-      this.deltaBadgeEl.className = "reach-delta reach-delta--neutral";
+      const baseline = saturday ? "Morning Sched" : "Scheduled";
+      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs ${baseline}`;
+      this.deltaBadgeEl.className =
+        summary.deltaPctVsScheduled < 0
+          ? "reach-delta reach-delta--negative"
+          : "reach-delta reach-delta--neutral";
     }
 
     for (const [hubId, btn] of this.hubAButtons.entries()) {
