@@ -295,6 +295,8 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(
       'input[aria-label="Search location"]',
     )!;
+    expect(input.type).toBe("text");
+    expect(input.enterKeyHint).toBe("search");
     expect(input.placeholder).toBe("Search postcode, station or area...");
 
     // Instant local match appears before debounce fires.
@@ -404,6 +406,133 @@ describe("LocationSearch UI", () => {
     expect(host.querySelector<HTMLElement>(".search-results")!.hidden).toBe(
       true,
     );
+
+    search.dispose();
+  });
+
+  it("cancels pending timers and in-flight fetches on Escape and keeps results hidden", async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const fetchMock = vi.fn(
+      (_url: string | URL | Request, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      },
+    );
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+
+    // Escape during debounce cancels the scheduled fetch.
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    expect(resultsList.hidden).toBe(false);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(resultsList.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(resultsList.hidden).toBe(true);
+
+    // Escape while fetch is in-flight aborts the request and ignores late resolution.
+    input.value = "Brixton";
+    input.dispatchEvent(new Event("input"));
+    vi.advanceTimersByTime(220);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(resultsList.hidden).toBe(true);
+
+    resolvers[0]!(
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.1145, 51.4613] },
+            properties: { osm_id: 10, name: "Brixton", city: "London" },
+          },
+        ],
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resultsList.hidden).toBe(true);
+
+    search.dispose();
+  });
+
+  it("cancels pending timers and in-flight fetches on outside click and keeps results hidden", async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const fetchMock = vi.fn(
+      (_url: string | URL | Request, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      },
+    );
+
+    const host = document.createElement("div");
+    const outside = document.createElement("div");
+    document.body.append(host, outside);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+
+    // Outside click during debounce cancels the scheduled fetch.
+    input.value = "Hackney";
+    input.dispatchEvent(new Event("input"));
+    expect(resultsList.hidden).toBe(false);
+    outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(resultsList.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(resultsList.hidden).toBe(true);
+
+    // Outside click while fetch is in-flight aborts the request and ignores late resolution.
+    input.value = "Clapham";
+    input.dispatchEvent(new Event("input"));
+    vi.advanceTimersByTime(220);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(resultsList.hidden).toBe(true);
+
+    resolvers[0]!(
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.138, 51.461] },
+            properties: { osm_id: 20, name: "Clapham", city: "London" },
+          },
+        ],
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resultsList.hidden).toBe(true);
 
     search.dispose();
   });

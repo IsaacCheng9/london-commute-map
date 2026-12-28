@@ -509,7 +509,8 @@ export class LocationSearch {
     inputWrap.className = "search-input-wrap";
 
     this.inputEl = document.createElement("input");
-    this.inputEl.type = "search";
+    this.inputEl.type = "text";
+    this.inputEl.enterKeyHint = "search";
     this.inputEl.className = "search-input";
     this.inputEl.placeholder = "Search postcode, station or area...";
     this.inputEl.autocomplete = "off";
@@ -675,6 +676,9 @@ export class LocationSearch {
 
     this.abortController = null;
     this.searching = false;
+    if (!this.isOpen) {
+      return;
+    }
     this.results = resolved;
     this.activeIndex = resolved.length > 0 ? 0 : -1;
     this.openDropdown();
@@ -760,6 +764,8 @@ export class LocationSearch {
   }
 
   private closeDropdown(): void {
+    this.cancelPending();
+    this.searching = false;
     this.isOpen = false;
     this.listEl.hidden = true;
     this.inputEl.setAttribute("aria-expanded", "false");
