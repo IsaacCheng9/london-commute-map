@@ -129,7 +129,7 @@ All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suff
 | Longitude | `lon`, `long`, `longitude`, `lng` | Required, in WGS84 degrees |
 | LSOA code | `lsoa21cd`, `lsoa21`, `lsoa`, `lsoa11cd`, `lsoa11` | Required |
 | MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
-| LAD code | `ladcd`, `lad`, `oslaua` | Optional; enables the LAD fallback |
+| LAD code | `ladcd`, `lad`, `oslaua`, then the latest year of `ladYYcd` (such as `lad25cd`) | Optional; enables the LAD fallback |
 
 `--ons-rents` needs a tidy table with one rent per row, not the original ONS workbook.
 

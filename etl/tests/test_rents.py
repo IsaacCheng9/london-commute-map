@@ -9,7 +9,18 @@ import h3
 import polars as pl
 import pytest
 
-from commute_etl import rents, walks
+from commute_etl import cli, rents, walks
+
+# Keep the column order of the ONSPD_NOV_2025_UK feature service.
+ONSPD_NOV_2025_HEADER = (
+    "pcd7,pcd8,pcds,dointr,doterm,cty25cd,ced25cd,lad25cd,wd25cd,parncp25cd,"
+    "usrtypind,east1m,north1m,gridind,hlth19cd,nhser24cd,ctry25cd,rgn25cd,"
+    "ssr95cd,pcon24cd,eer20cd,educ23cd,ttwa15cd,pco19cd,itl25cd,wdstl05cd,"
+    "oa01cd,wdcas03cd,npark16cd,lsoa01cd,msoa01cd,ruc01ind,oac01ind,oa11cd,"
+    "lsoa11cd,msoa11cd,wz11cd,sicbl24cd,bua24cd,ruc11ind,oac11ind,lat,long,"
+    "lep21cd1,lep21cd2,pfa23cd,imd20ind,cal24cd,icb23cd,oa21cd,lsoa21cd,"
+    "msoa21cd,ruc21ind"
+)
 
 
 def _distinct_london_hexes(count: int) -> list[tuple[int, float, float]]:
@@ -1028,6 +1039,92 @@ def test_official_onspd_column_aliases_for_postcodes_and_ons(
         )
     )
     assert by_hex_11 == {h0: 2100, h1: 1800}
+
+
+def _write_onspd_nov_2025(path: Path) -> None:
+    """Write two postcodes in different hexes with the real ONSPD header.
+
+    Fill every other column with its own name, so that reading the wrong
+    census vintage is visible. Suffix the 2021 codes with the row number, so
+    that the postcodes share only their LAD.
+    """
+    columns = ONSPD_NOV_2025_HEADER.split(",")
+    lines = [ONSPD_NOV_2025_HEADER]
+    for idx, lat in enumerate(("51.5", "51.52")):
+        values = {
+            "pcds": f"SW1A {idx}AA",
+            "lat": lat,
+            "long": "-0.1",
+            "lsoa21cd": f"lsoa21cd-{idx}",
+            "msoa21cd": f"msoa21cd-{idx}",
+        }
+        lines.append(",".join(values.get(col, col) for col in columns))
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_load_postcodes_reads_november_2025_onspd(tmp_path: Path) -> None:
+    """Pick 2021 census codes and the yearly LAD code from a real header."""
+    postcodes = tmp_path / "onspd.csv"
+    _write_onspd_nov_2025(postcodes)
+
+    loaded = rents._load_postcodes(postcodes)
+    assert loaded["postcode_norm"].to_list() == ["SW1A0AA", "SW1A1AA"]
+    assert loaded["lsoa21cd"].to_list() == ["LSOA21CD-0", "LSOA21CD-1"]
+    assert loaded["msoa21cd"].to_list() == ["MSOA21CD-0", "MSOA21CD-1"]
+    assert loaded["ladcd"].to_list() == ["LAD25CD", "LAD25CD"]
+
+
+@pytest.mark.parametrize("rents_column", ["lad25cd", "area_code"])
+def test_cli_uses_november_2025_onspd_lad_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rents_column: str
+) -> None:
+    """Fall back to LAD rents and prices through the yearly LAD column."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    postcodes = tmp_path / "onspd.csv"
+    _write_onspd_nov_2025(postcodes)
+    ons = tmp_path / "ons.csv"
+    ons.write_text(f"{rents_column},median_rent_gbp\nLAD25CD,2000\n")
+    ppd = tmp_path / "ppd.csv"
+    ppd.write_text("price,postcode\n400000,SW1A 0AA\n600000,SW1A 1AA\n")
+    out = tmp_path / "rents.bin"
+
+    argv = ["rents", "build", "--postcodes", str(postcodes), "--out", str(out)]
+    argv += ["--ons-rents", str(ons), "--ppd", str(ppd), "--min-ppd-sales", "2"]
+    assert cli.main(argv) == 0
+
+    table = rents.read_rents_bin(out)
+    assert table["median_rent_gbp"].to_list() == [2000, 2000]
+    assert table["median_price_k_gbp"].to_list() == [500, 500]
+
+
+@pytest.mark.parametrize(
+    ("columns", "expected"),
+    [
+        (["lad24cd", "LAD26CD", "lad25cd"], "LAD26CD"),
+        (["lad26cd", "oslaua"], "oslaua"),
+        (["lad26cd", "lad", "ladcd"], "ladcd"),
+        (["lad26nm", "lad2026cd", "xlad26cd"], None),
+    ],
+)
+def test_lad_column_precedence(
+    tmp_path: Path, columns: list[str], expected: str | None
+) -> None:
+    """Prefer unversioned LAD names, then the latest year, for both inputs."""
+    codes = ",".join(columns)
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text(
+        f"postcode,lat,lon,lsoa,{codes}\nSW1A 1AA,51.5,-0.1,L1,{codes}\n"
+    )
+    ons = tmp_path / "ons.csv"
+    ons.write_text(f"median_rent_gbp,{codes}\n2000,{codes}\n")
+
+    code = expected.upper() if expected is not None else None
+    assert rents._load_postcodes(postcodes)["ladcd"].to_list() == [code]
+    if code is None:
+        with pytest.raises(ValueError, match="must contain one of"):
+            rents._load_ons_rents(ons)
+    else:
+        assert rents._load_ons_rents(ons)["area_code"].to_list() == [code]
 
 
 def test_read_ppd_raw_skips_leading_blank_lines(tmp_path: Path) -> None:

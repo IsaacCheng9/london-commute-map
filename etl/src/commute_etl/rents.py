@@ -80,6 +80,7 @@ _MSOA_COLUMN_CANDIDATES: tuple[str, ...] = (
     "msoa11",
 )
 _LAD_COLUMN_CANDIDATES: tuple[str, ...] = ("ladcd", "lad", "oslaua")
+_LAD_YEAR_COLUMN_RE = re.compile(r"lad[0-9]{2}cd")
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +158,25 @@ def _resolve_column(
         if match is not None:
             return match
     return None
+
+
+def _resolve_lad_column(columns: Sequence[str]) -> str | None:
+    """Find the LAD code column, including names versioned by year.
+
+    ONSPD releases rename this column each year (e.g. 'lad25cd'). Prefer an
+    unversioned alias, then the latest year. LSOA and MSOA columns must not
+    be matched this way, as their years are census vintages that ONSPD
+    carries side by side.
+
+    Args:
+        columns: Available column names in the dataframe.
+
+    Returns:
+        Actual matching column name from columns, or None if not found.
+    """
+    names = {col.strip().lower() for col in columns}
+    by_year = sorted(filter(_LAD_YEAR_COLUMN_RE.fullmatch, names), reverse=True)
+    return _resolve_column(columns, (*_LAD_COLUMN_CANDIDATES, *by_year))
 
 
 def _is_parquet_path(path: Path) -> bool:
@@ -326,7 +346,7 @@ def _load_postcodes(path: Path) -> pl.DataFrame:
     lon_col = _resolve_column(raw.columns, ("lon", "long", "longitude", "lng"))
     lsoa_col = _resolve_column(raw.columns, _LSOA_COLUMN_CANDIDATES)
     msoa_col = _resolve_column(raw.columns, _MSOA_COLUMN_CANDIDATES)
-    lad_col = _resolve_column(raw.columns, _LAD_COLUMN_CANDIDATES)
+    lad_col = _resolve_lad_column(raw.columns)
 
     missing: list[str] = []
     if pc_col is None:
@@ -440,12 +460,12 @@ def _load_ons_rents(path: Path) -> pl.DataFrame:
     else:
         geo_cols = [
             col
-            for candidates in (
-                _LSOA_COLUMN_CANDIDATES,
-                _MSOA_COLUMN_CANDIDATES,
-                _LAD_COLUMN_CANDIDATES,
+            for col in (
+                _resolve_column(raw.columns, _LSOA_COLUMN_CANDIDATES),
+                _resolve_column(raw.columns, _MSOA_COLUMN_CANDIDATES),
+                _resolve_lad_column(raw.columns),
             )
-            if (col := _resolve_column(raw.columns, candidates)) is not None
+            if col is not None
         ]
         if not geo_cols:
             raise ValueError(
