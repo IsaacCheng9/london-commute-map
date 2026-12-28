@@ -624,48 +624,6 @@ describe("application routing and map interactions", () => {
       "",
     ]);
   });
-});
-
-describe("CommuteMapController route overlay queuing", () => {
-  beforeEach(() => {
-    listeners.clear();
-    addLayer.mockClear();
-    sourceSetData.clear();
-    setFilter.mockClear();
-    setPaintProperty.mockClear();
-    document.body.innerHTML = '<div id="map"></div>';
-  });
-
-  it("replays a queued route overlay to both route sources when style.load fires", () => {
-    const controller = new CommuteMapController(el("#map"), undefined, {
-      onHexClick: vi.fn(),
-      onPinDropped: vi.fn(),
-    });
-    const explanation = engine.explainHex(
-      h3Index,
-      "p50",
-      "morning",
-      hubToPinInput(getOfficeHub("kings_cross")),
-      null,
-    );
-
-    // Queue before style.load; neither route source should be updated yet.
-    controller.setRouteOverlay(explanation);
-    expect(routeLineCalls()).toHaveLength(0);
-    expect(routeStopCalls()).toHaveLength(0);
-
-    // Once style.load runs, both route sources receive the queued overlay.
-    listeners.get("style.load")!({});
-    const expected = buildRouteOverlayGeoJson(explanation);
-    expect(expected.lines.features.length).toBeGreaterThan(0);
-    expect(expected.stops.features.length).toBeGreaterThan(0);
-    expect(routeLineCalls()).toHaveLength(1);
-    expect(routeStopCalls()).toHaveLength(1);
-    expect(routeLines()).toEqual(expected.lines);
-    expect(routeStops()).toEqual(expected.stops);
-
-    controller.dispose();
-  });
 
   it("hydrates search state from URL query parameters on startup", async () => {
     vi.resetModules();
@@ -788,5 +746,47 @@ describe("CommuteMapController route overlay queuing", () => {
     cutoff.value = "45";
     cutoff.dispatchEvent(new Event("input"));
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
+  });
+});
+
+describe("CommuteMapController route overlay queuing", () => {
+  beforeEach(() => {
+    listeners.clear();
+    addLayer.mockClear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    setPaintProperty.mockClear();
+    document.body.innerHTML = '<div id="map"></div>';
+  });
+
+  it("replays a queued route overlay to both route sources when style.load fires", () => {
+    const controller = new CommuteMapController(el("#map"), undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    const explanation = engine.explainHex(
+      h3Index,
+      "p50",
+      "morning",
+      hubToPinInput(getOfficeHub("kings_cross")),
+      null,
+    );
+
+    // Queue before style.load; neither route source should be updated yet.
+    controller.setRouteOverlay(explanation);
+    expect(routeLineCalls()).toHaveLength(0);
+    expect(routeStopCalls()).toHaveLength(0);
+
+    // Once style.load runs, both route sources receive the queued overlay.
+    listeners.get("style.load")!({});
+    const expected = buildRouteOverlayGeoJson(explanation);
+    expect(expected.lines.features.length).toBeGreaterThan(0);
+    expect(expected.stops.features.length).toBeGreaterThan(0);
+    expect(routeLineCalls()).toHaveLength(1);
+    expect(routeStopCalls()).toHaveLength(1);
+    expect(routeLines()).toEqual(expected.lines);
+    expect(routeStops()).toEqual(expected.stops);
+
+    controller.dispose();
   });
 });
