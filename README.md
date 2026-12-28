@@ -99,6 +99,34 @@ Optional flags tune the pedestrian routing parameters: `--max-walk-mins` (defaul
 
 `h3_walks.bin` uses the little-endian `LCMW` v1 layout consumed directly by the Rust routing engine: a 20-byte header (`magic="LCMW"`, `version=1`, `flags=0`, `num_hexes`, `num_stations`, `num_edges`), followed by tightly packed `hex_h3_indices` (`num_hexes` x `u64`, strictly ascending H3 Resolution-9 integer IDs), CSR `station_edge_offsets` (`num_stations + 1` x `u32`), `edge_hex_ids` (`num_edges` x `u16`, ascending within each station), and `edge_walk_mins` (`num_edges` x `u8`, `0..=20`). Passing `--parquet-out` also writes a flat `(station_id, hex_h3, walk_mins)` ZSTD Parquet file for inspection.
 
+## Private Rents and Property Prices
+
+Build an H3 Resolution-9 snapshot (`rents.bin`, `LCMR` v1) combining ONS Private Rental Market Statistics (with LSOA -> MSOA -> LAD geographic fallback) and HM Land Registry Price Paid Data (standard residential sales, with configurable minimum-sale fallback to LSOA -> MSOA -> LAD):
+
+```bash
+cd etl
+uv run commute-etl rents build \
+  --postcodes ../data/onspd_london.parquet \
+  --ons-rents ../data/ons_private_rents.csv \
+  --ppd ../data/ppd_london.csv \
+  --since-date 2024-01-01 \
+  --min-ppd-sales 3 \
+  --hex-filter ../data/h3_walks.bin \
+  --out ../data/rents.bin \
+  --parquet-out ../data/rents.parquet
+```
+
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts an `h3_walks.bin` (`LCMW` v1) binary or a Parquet/CSV file with a `hex_h3` column.
+
+### Binary Snapshot Format (`LCMR` v1)
+
+`rents.bin` is a tightly packed little-endian binary matching `router-core`:
+
+- Header (12 bytes, `<4sHHI`): magic `LCMR`, version `1` (`u16`), flags `0` (`u16`), `num_hexes` (`u32`).
+- `hex_h3_indices`: `num_hexes` × `u64` strictly ascending unique H3 Resolution-9 indices.
+- `median_rent_gbp`: `num_hexes` × `u16` rounded monthly rent in GBP (`0` = unavailable; positive values clamped to `1..=65535`).
+- `median_price_k_gbp`: `num_hexes` × `u16` rounded median sale price in £k GBP (`0` = unavailable; positive values clamped to `1..=65535`).
+
 ## Verification
 
 Run formatting, linting, type checking, and tests from `etl/`:
