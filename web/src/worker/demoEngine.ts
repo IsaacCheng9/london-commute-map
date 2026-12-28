@@ -1,6 +1,7 @@
 import { cellToLatLng, gridDisk, latLngToCell } from "h3-js";
 import {
   OFFICE_HUBS,
+  RELIABILITY_LABELS,
   type HexCommuteCell,
   type HexExplanation,
   type IsochroneRequest,
@@ -1773,14 +1774,33 @@ export function combineMaxMinutes(
   return Math.max(a, b);
 }
 
-function mergeReliabilitySources(
-  a: ReliabilitySource,
-  b: ReliabilitySource,
+function combineReliabilitySourcesFromLegs(
+  legsA: readonly RouteLeg[],
+  legsB: readonly RouteLeg[],
 ): ReliabilitySource {
-  if (a === b) {
-    return a;
+  let hasHsp = false;
+  let hasTfl = false;
+  for (const leg of legsA) {
+    if (leg.reliabilitySource === "hsp") {
+      hasHsp = true;
+    } else {
+      hasTfl = true;
+    }
   }
-  return "mixed";
+  for (const leg of legsB) {
+    if (leg.reliabilitySource === "hsp") {
+      hasHsp = true;
+    } else {
+      hasTfl = true;
+    }
+  }
+  if (hasHsp && hasTfl) {
+    return "mixed";
+  }
+  if (hasHsp) {
+    return "hsp";
+  }
+  return "tfl_ejt";
 }
 
 interface AdjacencyItem {
@@ -1971,7 +1991,12 @@ export class LondonDemoEngine {
     const cells: HexCommuteCell[] = [];
 
     for (const hex of this.hexCells) {
-      const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA);
+      const evalA = this.evaluateHexForPin(
+        hex,
+        resolvedA,
+        tablesA,
+        request.mode,
+      );
       if (!resolvedB || !tablesB) {
         const activePinA = this.pickMode(evalA, request.mode);
         cells.push({
@@ -1990,11 +2015,16 @@ export class LondonDemoEngine {
           reliabilitySource: evalA.reliabilitySource,
         });
       } else {
-        const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB);
+        const evalB = this.evaluateHexForPin(
+          hex,
+          resolvedB,
+          tablesB,
+          request.mode,
+        );
         const pinAMins = this.pickMode(evalA, request.mode);
         const pinBMins = this.pickMode(evalB, request.mode);
         const bindingA =
-          pinAMins !== null && (pinBMins === null || pinAMins >= pinBMins);
+          pinAMins === null || (pinBMins !== null && pinAMins >= pinBMins);
         const primaryEval = bindingA ? evalA : evalB;
 
         cells.push({
@@ -2013,9 +2043,9 @@ export class LondonDemoEngine {
           walkMins: primaryEval.walkMins,
           pinAMins,
           pinBMins,
-          reliabilitySource: mergeReliabilitySources(
-            evalA.reliabilitySource,
-            evalB.reliabilitySource,
+          reliabilitySource: combineReliabilitySourcesFromLegs(
+            evalA.legs,
+            evalB.legs,
           ),
         });
       }
@@ -2046,13 +2076,14 @@ export class LondonDemoEngine {
 
     const resolvedA = this.resolvePin(pinA);
     const tablesA = this.getTablesForTarget(resolvedA.snappedStationId);
-    const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA);
-    const legsA = this.extractLegs(hex, resolvedA, tablesA, mode);
+    const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA, mode);
+    const aMode = this.pickMode(evalA, mode);
 
     if (!pinB) {
       const driver = this.buildDegradationDriver(
-        legsA.legs,
+        evalA.legs,
         resolvedA.label,
+        aMode,
         evalA.scheduledMins,
         evalA.p90Mins,
         evalA.satLateMins,
@@ -2060,15 +2091,15 @@ export class LondonDemoEngine {
       );
       return {
         h3Index: hex.h3Index,
-        bestStationName: legsA.stationName,
-        walkMins: legsA.walkMins,
+        bestStationName: evalA.bestStationName,
+        walkMins: evalA.walkMins,
         scheduledMins: evalA.scheduledMins,
         p50Mins: evalA.p50Mins,
         p90Mins: evalA.p90Mins,
         satLateMins: evalA.satLateMins,
         medianRentGbp: hex.medianRentGbp,
         medianPriceKGbp: hex.medianPriceKGbp,
-        legs: legsA.legs,
+        legs: evalA.legs,
         degradationDriver: driver,
         reliabilityNotice: this.buildReliabilityNotice(evalA.reliabilitySource),
         reliabilitySource: evalA.reliabilitySource,
@@ -2077,28 +2108,25 @@ export class LondonDemoEngine {
 
     const resolvedB = this.resolvePin(pinB);
     const tablesB = this.getTablesForTarget(resolvedB.snappedStationId);
-    const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB);
-    const legsB = this.extractLegs(hex, resolvedB, tablesB, mode);
-    const combinedSource = mergeReliabilitySources(
-      evalA.reliabilitySource,
-      evalB.reliabilitySource,
+    const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB, mode);
+    const combinedSource = combineReliabilitySourcesFromLegs(
+      evalA.legs,
+      evalB.legs,
     );
 
-    const aMode = this.pickMode(evalA, mode);
     const bMode = this.pickMode(evalB, mode);
-    const bindingIsA = aMode !== null && (bMode === null || aMode >= bMode);
-    const bindingLegs = bindingIsA ? legsA.legs : legsB.legs;
+    const bindingIsA = aMode === null || (bMode !== null && aMode >= bMode);
+    const bindingEval = bindingIsA ? evalA : evalB;
+    const bindingActive = bindingIsA ? aMode : bMode;
     const bindingTarget = bindingIsA ? resolvedA.label : resolvedB.label;
-    const bindingSched = bindingIsA ? evalA.scheduledMins : evalB.scheduledMins;
-    const bindingP90 = bindingIsA ? evalA.p90Mins : evalB.p90Mins;
-    const bindingSat = bindingIsA ? evalA.satLateMins : evalB.satLateMins;
 
     const baseDriver = this.buildDegradationDriver(
-      bindingLegs,
+      bindingEval.legs,
       bindingTarget,
-      bindingSched,
-      bindingP90,
-      bindingSat,
+      bindingActive,
+      bindingEval.scheduledMins,
+      bindingEval.p90Mins,
+      bindingEval.satLateMins,
       mode,
     );
 
@@ -2106,8 +2134,8 @@ export class LondonDemoEngine {
 
     return {
       h3Index: hex.h3Index,
-      bestStationName: legsA.stationName,
-      walkMins: legsA.walkMins,
+      bestStationName: evalA.bestStationName,
+      walkMins: evalA.walkMins,
       scheduledMins: combineMaxMinutes(
         evalA.scheduledMins,
         evalB.scheduledMins,
@@ -2117,10 +2145,10 @@ export class LondonDemoEngine {
       satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
       medianRentGbp: hex.medianRentGbp,
       medianPriceKGbp: hex.medianPriceKGbp,
-      legs: legsA.legs,
-      pinBStationName: legsB.stationName,
-      pinBWalkMins: legsB.walkMins,
-      pinBLegs: legsB.legs,
+      legs: evalA.legs,
+      pinBStationName: evalB.bestStationName,
+      pinBWalkMins: evalB.walkMins,
+      pinBLegs: evalB.legs,
       degradationDriver: coupleDriver,
       reliabilityNotice: this.buildReliabilityNotice(combinedSource),
       reliabilitySource: combinedSource,
@@ -2392,6 +2420,7 @@ export class LondonDemoEngine {
     hex: HexGeometryMeta,
     pin: ResolvedPin,
     tables: Record<ReliabilityMode, ModeRouteTable>,
+    mode: ReliabilityMode,
   ): {
     scheduledMins: number | null;
     p50Mins: number | null;
@@ -2400,47 +2429,13 @@ export class LondonDemoEngine {
     bestStationId: string;
     bestStationName: string;
     walkMins: number;
+    legs: readonly RouteLeg[];
     reliabilitySource: ReliabilitySource;
   } {
-    const computeForMode = (mode: ReliabilityMode) => {
-      const table = tables[mode];
-      let bestTotal = Number.POSITIVE_INFINITY;
-      let bestWalk = hex.walks[0];
-      let bestSource: ReliabilitySource = "tfl_ejt";
-
-      for (const walk of hex.walks) {
-        const transit = table.distByStation.get(walk.stationId);
-        if (transit === undefined) {
-          continue;
-        }
-        const total = walk.walkMins + transit + pin.snapWalkMins;
-        if (total < bestTotal) {
-          bestTotal = total;
-          bestWalk = walk;
-          bestSource =
-            table.pathByStation.get(walk.stationId)?.reliabilitySource ??
-            "tfl_ejt";
-        }
-      }
-
-      if (!Number.isFinite(bestTotal) || bestTotal > MAX_ROUTABLE_MINS) {
-        return {
-          total: null,
-          walk: bestWalk,
-          source: bestSource,
-        };
-      }
-      return {
-        total: Math.round(bestTotal),
-        walk: bestWalk,
-        source: bestSource,
-      };
-    };
-
-    const sched = computeForMode("scheduled");
-    const p50 = computeForMode("p50");
-    const p90 = computeForMode("p90");
-    const sat = computeForMode("sat_late");
+    const sched = this.extractLegs(hex, pin, tables, "scheduled");
+    const p50 = this.extractLegs(hex, pin, tables, "p50");
+    const p90 = this.extractLegs(hex, pin, tables, "p90");
+    const sat = this.extractLegs(hex, pin, tables, "sat_late");
 
     // Preserve strict monotonicity across integer rounding boundaries.
     const scheduledMins = sched.total;
@@ -2457,20 +2452,25 @@ export class LondonDemoEngine {
           ? p90.total
           : Math.max(p50Mins, p90.total);
 
-    const refWalk = p90.walk ?? sched.walk ?? hex.walks[0];
-    const stationId = refWalk?.stationId ?? "kings_cross";
-    const stationName =
-      this.stationMap.get(stationId)?.name ?? "Nearest Station";
+    const active =
+      mode === "scheduled"
+        ? sched
+        : mode === "p50"
+          ? p50
+          : mode === "p90"
+            ? p90
+            : sat;
 
     return {
       scheduledMins,
       p50Mins,
       p90Mins,
       satLateMins: sat.total,
-      bestStationId: stationId,
-      bestStationName: stationName,
-      walkMins: refWalk?.walkMins ?? 5,
-      reliabilitySource: p90.source,
+      bestStationId: active.stationId,
+      bestStationName: active.stationName,
+      walkMins: active.walkMins,
+      legs: active.legs,
+      reliabilitySource: active.reliabilitySource,
     };
   }
 
@@ -2480,13 +2480,16 @@ export class LondonDemoEngine {
     tables: Record<ReliabilityMode, ModeRouteTable>,
     mode: ReliabilityMode,
   ): {
+    total: number | null;
+    stationId: string;
     stationName: string;
     walkMins: number;
     legs: readonly RouteLeg[];
+    reliabilitySource: ReliabilitySource;
   } {
     const table = tables[mode];
     let bestTotal = Number.POSITIVE_INFINITY;
-    let bestWalk = hex.walks[0];
+    let bestWalk: CandidateWalk | undefined;
     let bestPath: TransitPathResult | undefined;
 
     for (const walk of hex.walks) {
@@ -2495,32 +2498,53 @@ export class LondonDemoEngine {
         continue;
       }
       const total = walk.walkMins + path.totalMins + pin.snapWalkMins;
-      if (total < bestTotal) {
+      if (total <= MAX_ROUTABLE_MINS && total < bestTotal) {
         bestTotal = total;
         bestWalk = walk;
         bestPath = path;
       }
     }
 
-    const stationId = bestWalk?.stationId ?? "kings_cross";
+    const chosenWalk = bestWalk ?? hex.walks[0];
+    const stationId = chosenWalk?.stationId ?? "kings_cross";
     const stationName =
       this.stationMap.get(stationId)?.name ?? "Nearest Station";
+    const walkMins = chosenWalk?.walkMins ?? 5;
+
+    if (!bestPath || !Number.isFinite(bestTotal)) {
+      return {
+        total: null,
+        stationId,
+        stationName,
+        walkMins,
+        legs: [],
+        reliabilitySource: "tfl_ejt",
+      };
+    }
 
     return {
+      total: Math.round(bestTotal),
+      stationId,
       stationName,
-      walkMins: bestWalk?.walkMins ?? 5,
-      legs: bestPath?.legs ?? [],
+      walkMins,
+      legs: bestPath.legs,
+      reliabilitySource: bestPath.reliabilitySource,
     };
   }
 
   private buildDegradationDriver(
     legs: readonly RouteLeg[],
     targetName: string,
+    activeMins: number | null,
     scheduledMins: number | null,
     p90Mins: number | null,
     satLateMins: number | null,
     mode: ReliabilityMode,
   ): string {
+    if (activeMins === null) {
+      return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${RELIABILITY_LABELS[mode]} into ${targetName}.`;
+    }
+
     if (legs.length === 0) {
       return `Walking distance directly to ${targetName}; no rail reliability penalty applies.`;
     }

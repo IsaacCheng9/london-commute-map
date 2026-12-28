@@ -31,19 +31,16 @@ cp .env.example .env.local
 | `VITE_SNAPSHOT_BASE_URL` | Base URL hosting the v1 binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`). |
 | `VITE_WASM_URL` | Optional explicit URL to the compiled `router-wasm` ES module JS glue (defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js`). |
 
-When `VITE_SNAPSHOT_BASE_URL` is configured, the Web Worker validates the 16-byte v1 binary headers (`LCMT`, `LCMD`, `LCMW`, `LCMR`), parses `h3_walks.bin` and `rents.bin`, and delegates routing to `router-wasm`. If remote snapshots or WASM fail to load, it gracefully falls back to the built-in London engine and reports status in the control panel.
+When `VITE_SNAPSHOT_BASE_URL` is configured, the Web Worker validates the v1 binary headers and columnar payloads (`LCMT`, `LCMD`, `LCMW`, `LCMR`), parses `h3_walks.bin` and `rents.bin`, and delegates routing to `router-wasm`. If remote snapshots or WASM fail to load, it gracefully falls back to the built-in London engine and reports status in the control panel.
 
 ## Binary Snapshot Contract
 
-All four v1 snapshot binaries share a 16-byte little-endian header:
+All four v1 snapshot binaries are little-endian and begin with an 8-byte common prefix (`magic[4]`, `version: u16 = 1`, `flags: u16 = 0`), validated in [`src/worker/snapshotClient.ts`](src/worker/snapshotClient.ts):
 
-- Bytes `0..4`: 4-byte ASCII magic (`LCMT`, `LCMD`, `LCMW`, `LCMR`)
-- Bytes `4..6`: `u16` format version (`1`)
-- Bytes `6..8`: `u16` flags
-- Bytes `8..12`: `u32` record count
-- Bytes `12..16`: `u32` reserved
-
-`LCMW` (`h3_walks.bin`) and `LCMR` (`rents.bin`) store 16-byte aligned records parsed directly in [`src/worker/snapshotClient.ts`](src/worker/snapshotClient.ts).
+- **`LCMT` (`timetable.bin`)** – 36-byte header containing `num_stops`, `num_routes`, `num_trips`, `num_route_stops`, `num_stop_times`, `num_transfers`, and `num_stop_routes` (`u32` each).
+- **`LCMD` (`delays.bin`)** – 12-byte header containing `num_profiles: u32`, followed by `num_profiles` 20-byte delay profiles (exact byte length `12 + 20 * num_profiles`).
+- **`LCMW` (`h3_walks.bin`)** – 20-byte header containing `num_hexes: u32` (`<= 65535`), `num_stations: u32`, and `num_edges: u32`, followed by columnar CSR arrays: strictly ascending `hex_h3_indices: [u64; num_hexes]`, `station_edge_offsets: [u32; num_stations + 1]`, `edge_hex_ids: [u16; num_edges]`, and `edge_walk_mins: [u8; num_edges]` (`0..=20`) (exact byte length `20 + 8 * num_hexes + 4 * (num_stations + 1) + 3 * num_edges`).
+- **`LCMR` (`rents.bin`)** – 12-byte header containing `num_hexes: u32`, followed by columnar arrays: strictly ascending `hex_h3_indices: [u64; num_hexes]`, `median_rent_gbp: [u16; num_hexes]` (`0` = missing), and `median_price_k_gbp: [u16; num_hexes]` (`0` = missing) (exact byte length `12 + 12 * num_hexes`).
 
 ## Verification Commands
 

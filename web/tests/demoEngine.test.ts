@@ -3,7 +3,30 @@ import {
   LondonDemoEngine,
   combineMaxMinutes,
 } from "../src/worker/demoEngine";
-import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
+import {
+  OFFICE_HUBS,
+  RELIABILITY_MODES,
+  getModeMinutes,
+  hubToPinInput,
+  type ReliabilitySource,
+  type RouteLeg,
+} from "../src/worker/types";
+
+function expectedSourceFromLegs(legs: readonly RouteLeg[]): ReliabilitySource {
+  let hasHsp = false;
+  let hasTfl = false;
+  for (const leg of legs) {
+    if (leg.reliabilitySource === "hsp") {
+      hasHsp = true;
+    } else {
+      hasTfl = true;
+    }
+  }
+  if (hasHsp && hasTfl) {
+    return "mixed";
+  }
+  return hasHsp ? "hsp" : "tfl_ejt";
+}
 
 describe("LondonDemoEngine", () => {
   const engine = new LondonDemoEngine();
@@ -168,5 +191,133 @@ describe("LondonDemoEngine", () => {
     expect(resolved.snappedStationName).toBe("Greenwich");
     expect(resolved.snapWalkMins).toBeGreaterThanOrEqual(1);
     expect(resolved.snapWalkMins).toBeLessThanOrEqual(5);
+  });
+
+  it("matches explainHex reliabilitySource with legs and computeIsochrone bestStationName across all 7 hubs x 4 modes", () => {
+    for (const hub of OFFICE_HUBS) {
+      const pinA = hubToPinInput(hub);
+      for (const mode of RELIABILITY_MODES) {
+        const isochrone = engine.computeIsochrone({
+          requestId: 1,
+          mode,
+          pinA,
+          pinB: null,
+          maxCutoffMins: 90,
+        });
+
+        for (const cell of isochrone.cells) {
+          const explanation = engine.explainHex(cell.h3Index, mode, pinA, null);
+          expect(explanation.reliabilitySource).toBe(
+            expectedSourceFromLegs(explanation.legs),
+          );
+          expect(cell.reliabilitySource).toBe(explanation.reliabilitySource);
+          expect(cell.bestStationName).toBe(explanation.bestStationName);
+          expect(cell.walkMins).toBe(explanation.walkMins);
+        }
+      }
+    }
+  });
+
+  it("attributes couple overlap governance to the unreachable pin when one pin is reachable and one is unreachable", () => {
+    // Far custom pin near Reading / West outer edge to force sat_late unreachability (>150 min)
+    // for outer eastern hexes while Stratford remains easily reachable.
+    const farWestPin = {
+      lng: -0.95,
+      lat: 51.45,
+      label: "Far West Office",
+    };
+    const stratford = OFFICE_HUBS.find((h) => h.id === "stratford")!;
+    const stratfordPin = hubToPinInput(stratford);
+
+    const isoA = engine.computeIsochrone({
+      requestId: 1,
+      mode: "sat_late",
+      pinA: stratfordPin,
+      pinB: null,
+      maxCutoffMins: 90,
+    });
+    const isoB = engine.computeIsochrone({
+      requestId: 2,
+      mode: "sat_late",
+      pinA: farWestPin,
+      pinB: null,
+      maxCutoffMins: 90,
+    });
+
+    const mapB = new Map(isoB.cells.map((c) => [c.h3Index, c]));
+    const splitCell = isoA.cells.find((cellA) => {
+      const cellB = mapB.get(cellA.h3Index);
+      return (
+        getModeMinutes(cellA, "sat_late") !== null &&
+        cellB !== undefined &&
+        getModeMinutes(cellB, "sat_late") === null
+      );
+    });
+
+    expect(splitCell).toBeDefined();
+
+    // Reachable Pin A + Unreachable Pin B -> Pin B must govern.
+    const expAB = engine.explainHex(
+      splitCell!.h3Index,
+      "sat_late",
+      stratfordPin,
+      farWestPin,
+    );
+    expect(expAB.satLateMins).toBeNull();
+    expect(expAB.pinBLegs).toEqual([]);
+    expect(expAB.degradationDriver).toContain(
+      `Couple overlap is governed by ${farWestPin.label}`,
+    );
+    expect(expAB.degradationDriver).toContain("Unreachable");
+    expect(expAB.degradationDriver).not.toContain("Walking distance directly");
+
+    // Unreachable Pin A + Reachable Pin B -> Pin A must govern.
+    const expBA = engine.explainHex(
+      splitCell!.h3Index,
+      "sat_late",
+      farWestPin,
+      stratfordPin,
+    );
+    expect(expBA.satLateMins).toBeNull();
+    expect(expBA.legs).toEqual([]);
+    expect(expBA.degradationDriver).toContain(
+      `Couple overlap is governed by ${farWestPin.label}`,
+    );
+    expect(expBA.degradationDriver).toContain("Unreachable");
+    expect(expBA.degradationDriver).not.toContain("Walking distance directly");
+  });
+
+  it("never outputs walking-distance copy for an unreachable single-pin hex", () => {
+    const farWestPin = {
+      lng: -0.95,
+      lat: 51.45,
+      label: "Far West Office",
+    };
+
+    const iso = engine.computeIsochrone({
+      requestId: 1,
+      mode: "sat_late",
+      pinA: farWestPin,
+      pinB: null,
+      maxCutoffMins: 90,
+    });
+
+    const unreachable = iso.cells.find(
+      (cell) => getModeMinutes(cell, "sat_late") === null,
+    );
+    expect(unreachable).toBeDefined();
+
+    const explanation = engine.explainHex(
+      unreachable!.h3Index,
+      "sat_late",
+      farWestPin,
+      null,
+    );
+    expect(explanation.satLateMins).toBeNull();
+    expect(explanation.legs).toEqual([]);
+    expect(explanation.degradationDriver).toContain("Unreachable");
+    expect(explanation.degradationDriver).not.toContain(
+      "Walking distance directly",
+    );
   });
 });

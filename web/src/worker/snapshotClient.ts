@@ -1,39 +1,63 @@
 export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR";
 
-export const SNAPSHOT_HEADER_BYTES = 16;
 export const SNAPSHOT_FORMAT_VERSION = 1;
-export const LCMW_RECORD_BYTES = 16;
-export const LCMR_RECORD_BYTES = 16;
+export const LCMT_HEADER_BYTES = 36;
+export const LCMD_HEADER_BYTES = 12;
+export const LCMD_PROFILE_BYTES = 20;
+export const LCMW_HEADER_BYTES = 20;
+export const LCMW_MAX_HEXES = 65535;
+export const LCMW_MAX_WALK_MINS = 20;
+export const LCMR_HEADER_BYTES = 12;
 
-export interface SnapshotHeader {
-  readonly magic: SnapshotMagic;
+export interface TimetableHeader {
+  readonly magic: "LCMT";
   readonly version: number;
   readonly flags: number;
-  readonly recordCount: number;
-  readonly reserved: number;
+  readonly numStops: number;
+  readonly numRoutes: number;
+  readonly numTrips: number;
+  readonly numRouteStops: number;
+  readonly numStopTimes: number;
+  readonly numTransfers: number;
+  readonly numStopRoutes: number;
 }
 
-export interface H3WalkRecord {
-  readonly h3Index: string;
-  readonly stopIdx: number;
-  readonly walkSecs: number;
+export interface DelaysHeader {
+  readonly magic: "LCMD";
+  readonly version: number;
+  readonly flags: number;
+  readonly numProfiles: number;
+}
+
+export interface H3WalksHeader {
+  readonly magic: "LCMW";
+  readonly version: number;
+  readonly flags: number;
+  readonly numHexes: number;
+  readonly numStations: number;
+  readonly numEdges: number;
 }
 
 export interface H3WalkSnapshot {
-  readonly header: SnapshotHeader;
-  readonly records: readonly H3WalkRecord[];
+  readonly header: H3WalksHeader;
+  readonly hexH3Indices: readonly string[];
+  readonly stationEdgeOffsets: Uint32Array;
+  readonly edgeHexIds: Uint16Array;
+  readonly edgeWalkMins: Uint8Array;
 }
 
-export interface RentRecord {
-  readonly h3Index: string;
-  readonly medianRentGbp: number;
-  readonly medianPriceKGbp: number;
-  readonly rentBandCode: number;
+export interface RentsHeader {
+  readonly magic: "LCMR";
+  readonly version: number;
+  readonly flags: number;
+  readonly numHexes: number;
 }
 
 export interface RentSnapshot {
-  readonly header: SnapshotHeader;
-  readonly records: readonly RentRecord[];
+  readonly header: RentsHeader;
+  readonly hexH3Indices: readonly string[];
+  readonly medianRentGbp: Uint16Array;
+  readonly medianPriceKGbp: Uint16Array;
 }
 
 export interface RemoteSnapshotBundle {
@@ -41,11 +65,15 @@ export interface RemoteSnapshotBundle {
   readonly delaysBytes: Uint8Array;
   readonly walksBytes: Uint8Array;
   readonly rentsBytes: Uint8Array;
+  readonly timetable: TimetableHeader;
+  readonly delays: DelaysHeader;
   readonly walks: H3WalkSnapshot;
   readonly rents: RentSnapshot;
 }
 
-const VALID_MAGICS = new Set<SnapshotMagic>(["LCMT", "LCMD", "LCMW", "LCMR"]);
+function toBytes(buffer: ArrayBuffer | Uint8Array): Uint8Array {
+  return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+}
 
 function decodeMagic(bytes: Uint8Array): string {
   return String.fromCharCode(
@@ -60,34 +88,21 @@ function formatH3Index(value: bigint): string {
   return value.toString(16).padStart(15, "0");
 }
 
-function parseH3IndexToBigInt(h3Index: string): bigint {
-  return BigInt(`0x${h3Index}`);
-}
-
-/**
- * Parse and validate the 16-byte v1 binary snapshot header.
- */
-export function parseSnapshotHeader(
-  buffer: ArrayBuffer | Uint8Array,
-  expectedMagic?: SnapshotMagic,
-): SnapshotHeader {
-  const bytes =
-    buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  if (bytes.byteLength < SNAPSHOT_HEADER_BYTES) {
+function parseCommonPrefix(
+  bytes: Uint8Array,
+  expectedMagic: SnapshotMagic,
+  minHeaderBytes: number,
+): { view: DataView; version: number; flags: number } {
+  if (bytes.byteLength < minHeaderBytes) {
     throw new Error(
-      `Snapshot buffer too short: expected at least ${SNAPSHOT_HEADER_BYTES} bytes, got ${bytes.byteLength}.`,
+      `${expectedMagic} buffer too short: expected at least ${minHeaderBytes} bytes, got ${bytes.byteLength}.`,
     );
   }
 
   const magicStr = decodeMagic(bytes);
-  if (!VALID_MAGICS.has(magicStr as SnapshotMagic)) {
-    throw new Error(`Unsupported snapshot magic header: "${magicStr}".`);
-  }
-  const magic = magicStr as SnapshotMagic;
-
-  if (expectedMagic !== undefined && magic !== expectedMagic) {
+  if (magicStr !== expectedMagic) {
     throw new Error(
-      `Snapshot magic mismatch: expected "${expectedMagic}", got "${magic}".`,
+      `Snapshot magic mismatch: expected "${expectedMagic}", got "${magicStr}".`,
     );
   }
 
@@ -95,161 +110,240 @@ export function parseSnapshotHeader(
   const version = view.getUint16(4, true);
   if (version !== SNAPSHOT_FORMAT_VERSION) {
     throw new Error(
-      `Unsupported ${magic} snapshot version: expected ${SNAPSHOT_FORMAT_VERSION}, got ${version}.`,
+      `Unsupported ${expectedMagic} snapshot version: expected ${SNAPSHOT_FORMAT_VERSION}, got ${version}.`,
     );
   }
 
   const flags = view.getUint16(6, true);
-  const recordCount = view.getUint32(8, true);
-  const reserved = view.getUint32(12, true);
+  if (flags !== 0) {
+    throw new Error(
+      `Unsupported ${expectedMagic} snapshot flags: expected 0, got ${flags}.`,
+    );
+  }
 
-  return { magic, version, flags, recordCount, reserved };
+  return { view, version, flags };
 }
 
 /**
- * Parse an LCMW (h3_walks.bin) v1 binary snapshot into typed walk records.
+ * Parse and validate the 36-byte LCMT (timetable.bin) v1 binary header.
+ */
+export function parseTimetableHeader(
+  buffer: ArrayBuffer | Uint8Array,
+): TimetableHeader {
+  const bytes = toBytes(buffer);
+  const { view, version, flags } = parseCommonPrefix(
+    bytes,
+    "LCMT",
+    LCMT_HEADER_BYTES,
+  );
+
+  return {
+    magic: "LCMT",
+    version,
+    flags,
+    numStops: view.getUint32(8, true),
+    numRoutes: view.getUint32(12, true),
+    numTrips: view.getUint32(16, true),
+    numRouteStops: view.getUint32(20, true),
+    numStopTimes: view.getUint32(24, true),
+    numTransfers: view.getUint32(28, true),
+    numStopRoutes: view.getUint32(32, true),
+  };
+}
+
+/**
+ * Parse and validate the 12-byte LCMD (delays.bin) v1 header and exact length.
+ */
+export function parseDelaysHeader(
+  buffer: ArrayBuffer | Uint8Array,
+): DelaysHeader {
+  const bytes = toBytes(buffer);
+  const { view, version, flags } = parseCommonPrefix(
+    bytes,
+    "LCMD",
+    LCMD_HEADER_BYTES,
+  );
+
+  const numProfiles = view.getUint32(8, true);
+  const expectedLength = LCMD_HEADER_BYTES + LCMD_PROFILE_BYTES * numProfiles;
+  if (bytes.byteLength !== expectedLength) {
+    throw new Error(
+      `LCMD byte length mismatch: expected ${expectedLength} bytes for ${numProfiles} profiles, got ${bytes.byteLength}.`,
+    );
+  }
+
+  return {
+    magic: "LCMD",
+    version,
+    flags,
+    numProfiles,
+  };
+}
+
+/**
+ * Parse and validate an LCMW (h3_walks.bin) v1 columnar CSR binary snapshot.
  */
 export function parseH3WalksBinary(
   buffer: ArrayBuffer | Uint8Array,
 ): H3WalkSnapshot {
-  const bytes =
-    buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  const header = parseSnapshotHeader(bytes, "LCMW");
-  const expectedLength =
-    SNAPSHOT_HEADER_BYTES + header.recordCount * LCMW_RECORD_BYTES;
+  const bytes = toBytes(buffer);
+  const { view, version, flags } = parseCommonPrefix(
+    bytes,
+    "LCMW",
+    LCMW_HEADER_BYTES,
+  );
 
-  if (bytes.byteLength < expectedLength) {
+  const numHexes = view.getUint32(8, true);
+  const numStations = view.getUint32(12, true);
+  const numEdges = view.getUint32(16, true);
+
+  if (numHexes > LCMW_MAX_HEXES) {
     throw new Error(
-      `LCMW payload truncated: expected ${expectedLength} bytes for ${header.recordCount} records, got ${bytes.byteLength}.`,
+      `LCMW num_hexes exceeds u16 index limit (${LCMW_MAX_HEXES}): got ${numHexes}.`,
     );
   }
 
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const records: H3WalkRecord[] = [];
-  for (let i = 0; i < header.recordCount; i += 1) {
-    const offset = SNAPSHOT_HEADER_BYTES + i * LCMW_RECORD_BYTES;
-    const h3BigInt = view.getBigUint64(offset, true);
-    const stopIdx = view.getUint32(offset + 8, true);
-    const walkSecs = view.getUint16(offset + 12, true);
-    records.push({
-      h3Index: formatH3Index(h3BigInt),
-      stopIdx,
-      walkSecs,
-    });
+  const expectedLength =
+    LCMW_HEADER_BYTES + 8 * numHexes + 4 * (numStations + 1) + 3 * numEdges;
+  if (bytes.byteLength !== expectedLength) {
+    throw new Error(
+      `LCMW byte length mismatch: expected ${expectedLength} bytes, got ${bytes.byteLength}.`,
+    );
   }
 
-  return { header, records };
+  const hexH3Indices: string[] = [];
+  let prevH3 = 0n;
+  for (let i = 0; i < numHexes; i += 1) {
+    const h3Value = view.getBigUint64(LCMW_HEADER_BYTES + i * 8, true);
+    if (i > 0 && h3Value <= prevH3) {
+      throw new Error(
+        `LCMW hex_h3_indices must be strictly ascending at index ${i}.`,
+      );
+    }
+    prevH3 = h3Value;
+    hexH3Indices.push(formatH3Index(h3Value));
+  }
+
+  const offsetsStart = LCMW_HEADER_BYTES + 8 * numHexes;
+  const stationEdgeOffsets = new Uint32Array(numStations + 1);
+  for (let i = 0; i <= numStations; i += 1) {
+    const edgeOffset = view.getUint32(offsetsStart + i * 4, true);
+    stationEdgeOffsets[i] = edgeOffset;
+    if (i === 0 && edgeOffset !== 0) {
+      throw new Error(
+        `LCMW station_edge_offsets[0] must be 0, got ${edgeOffset}.`,
+      );
+    }
+    if (i > 0 && edgeOffset < (stationEdgeOffsets[i - 1] ?? 0)) {
+      throw new Error(
+        `LCMW station_edge_offsets must be monotonically non-decreasing at index ${i}.`,
+      );
+    }
+  }
+  const finalOffset = stationEdgeOffsets[numStations] ?? 0;
+  if (finalOffset !== numEdges) {
+    throw new Error(
+      `LCMW station_edge_offsets[${numStations}] must equal num_edges (${numEdges}), got ${finalOffset}.`,
+    );
+  }
+
+  const edgeHexStart = offsetsStart + 4 * (numStations + 1);
+  const edgeHexIds = new Uint16Array(numEdges);
+  for (let i = 0; i < numEdges; i += 1) {
+    const hexId = view.getUint16(edgeHexStart + i * 2, true);
+    if (hexId >= numHexes) {
+      throw new Error(
+        `LCMW edge_hex_ids[${i}] (${hexId}) out of range for num_hexes (${numHexes}).`,
+      );
+    }
+    edgeHexIds[i] = hexId;
+  }
+
+  const edgeWalkStart = edgeHexStart + 2 * numEdges;
+  const edgeWalkMins = new Uint8Array(numEdges);
+  for (let i = 0; i < numEdges; i += 1) {
+    const walkMins = view.getUint8(edgeWalkStart + i);
+    if (walkMins > LCMW_MAX_WALK_MINS) {
+      throw new Error(
+        `LCMW edge_walk_mins[${i}] (${walkMins}) exceeds maximum ${LCMW_MAX_WALK_MINS}.`,
+      );
+    }
+    edgeWalkMins[i] = walkMins;
+  }
+
+  return {
+    header: {
+      magic: "LCMW",
+      version,
+      flags,
+      numHexes,
+      numStations,
+      numEdges,
+    },
+    hexH3Indices,
+    stationEdgeOffsets,
+    edgeHexIds,
+    edgeWalkMins,
+  };
 }
 
 /**
- * Parse an LCMR (rents.bin) v1 binary snapshot into typed rent/price records.
+ * Parse and validate an LCMR (rents.bin) v1 columnar binary snapshot.
  */
 export function parseRentsBinary(
   buffer: ArrayBuffer | Uint8Array,
 ): RentSnapshot {
-  const bytes =
-    buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  const header = parseSnapshotHeader(bytes, "LCMR");
-  const expectedLength =
-    SNAPSHOT_HEADER_BYTES + header.recordCount * LCMR_RECORD_BYTES;
+  const bytes = toBytes(buffer);
+  const { view, version, flags } = parseCommonPrefix(
+    bytes,
+    "LCMR",
+    LCMR_HEADER_BYTES,
+  );
 
-  if (bytes.byteLength < expectedLength) {
+  const numHexes = view.getUint32(8, true);
+  const expectedLength = LCMR_HEADER_BYTES + 12 * numHexes;
+  if (bytes.byteLength !== expectedLength) {
     throw new Error(
-      `LCMR payload truncated: expected ${expectedLength} bytes for ${header.recordCount} records, got ${bytes.byteLength}.`,
+      `LCMR byte length mismatch: expected ${expectedLength} bytes for ${numHexes} hexes, got ${bytes.byteLength}.`,
     );
   }
 
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const records: RentRecord[] = [];
-  for (let i = 0; i < header.recordCount; i += 1) {
-    const offset = SNAPSHOT_HEADER_BYTES + i * LCMR_RECORD_BYTES;
-    const h3BigInt = view.getBigUint64(offset, true);
-    const medianRentGbp = view.getUint16(offset + 8, true);
-    const medianPriceKGbp = view.getUint16(offset + 10, true);
-    const rentBandCode = view.getUint8(offset + 12);
-    records.push({
-      h3Index: formatH3Index(h3BigInt),
-      medianRentGbp,
-      medianPriceKGbp,
-      rentBandCode,
-    });
-  }
-
-  return { header, records };
-}
-
-function writeHeader(
-  view: DataView,
-  bytes: Uint8Array,
-  magic: SnapshotMagic,
-  recordCount: number,
-  flags = 0,
-): void {
-  for (let i = 0; i < 4; i += 1) {
-    bytes[i] = magic.charCodeAt(i);
-  }
-  view.setUint16(4, SNAPSHOT_FORMAT_VERSION, true);
-  view.setUint16(6, flags, true);
-  view.setUint32(8, recordCount, true);
-  view.setUint32(12, 0, true);
-}
-
-/**
- * Encode walk records into an LCMW v1 binary buffer.
- */
-export function encodeH3WalksBinary(
-  records: readonly H3WalkRecord[],
-  flags = 0,
-): Uint8Array {
-  const buffer = new ArrayBuffer(
-    SNAPSHOT_HEADER_BYTES + records.length * LCMW_RECORD_BYTES,
-  );
-  const bytes = new Uint8Array(buffer);
-  const view = new DataView(buffer);
-  writeHeader(view, bytes, "LCMW", records.length, flags);
-
-  for (let i = 0; i < records.length; i += 1) {
-    const record = records[i];
-    if (!record) {
-      continue;
+  const hexH3Indices: string[] = [];
+  let prevH3 = 0n;
+  for (let i = 0; i < numHexes; i += 1) {
+    const h3Value = view.getBigUint64(LCMR_HEADER_BYTES + i * 8, true);
+    if (i > 0 && h3Value <= prevH3) {
+      throw new Error(
+        `LCMR hex_h3_indices must be strictly ascending at index ${i}.`,
+      );
     }
-    const offset = SNAPSHOT_HEADER_BYTES + i * LCMW_RECORD_BYTES;
-    view.setBigUint64(offset, parseH3IndexToBigInt(record.h3Index), true);
-    view.setUint32(offset + 8, record.stopIdx, true);
-    view.setUint16(offset + 12, record.walkSecs, true);
-    view.setUint16(offset + 14, 0, true);
+    prevH3 = h3Value;
+    hexH3Indices.push(formatH3Index(h3Value));
   }
 
-  return bytes;
-}
-
-/**
- * Encode rent/price records into an LCMR v1 binary buffer.
- */
-export function encodeRentsBinary(
-  records: readonly RentRecord[],
-  flags = 0,
-): Uint8Array {
-  const buffer = new ArrayBuffer(
-    SNAPSHOT_HEADER_BYTES + records.length * LCMR_RECORD_BYTES,
-  );
-  const bytes = new Uint8Array(buffer);
-  const view = new DataView(buffer);
-  writeHeader(view, bytes, "LCMR", records.length, flags);
-
-  for (let i = 0; i < records.length; i += 1) {
-    const record = records[i];
-    if (!record) {
-      continue;
-    }
-    const offset = SNAPSHOT_HEADER_BYTES + i * LCMR_RECORD_BYTES;
-    view.setBigUint64(offset, parseH3IndexToBigInt(record.h3Index), true);
-    view.setUint16(offset + 8, record.medianRentGbp, true);
-    view.setUint16(offset + 10, record.medianPriceKGbp, true);
-    view.setUint8(offset + 12, record.rentBandCode);
+  const rentStart = LCMR_HEADER_BYTES + 8 * numHexes;
+  const medianRentGbp = new Uint16Array(numHexes);
+  for (let i = 0; i < numHexes; i += 1) {
+    medianRentGbp[i] = view.getUint16(rentStart + i * 2, true);
   }
 
-  return bytes;
+  const priceStart = rentStart + 2 * numHexes;
+  const medianPriceKGbp = new Uint16Array(numHexes);
+  for (let i = 0; i < numHexes; i += 1) {
+    medianPriceKGbp[i] = view.getUint16(priceStart + i * 2, true);
+  }
+
+  return {
+    header: {
+      magic: "LCMR",
+      version,
+      flags,
+      numHexes,
+    },
+    hexH3Indices,
+    medianRentGbp,
+    medianPriceKGbp,
+  };
 }
 
 async function fetchBinaryAsset(
@@ -281,8 +375,8 @@ export async function loadRemoteSnapshots(
       fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
     ]);
 
-  parseSnapshotHeader(timetableBytes, "LCMT");
-  parseSnapshotHeader(delaysBytes, "LCMD");
+  const timetable = parseTimetableHeader(timetableBytes);
+  const delays = parseDelaysHeader(delaysBytes);
   const walks = parseH3WalksBinary(walksBytes);
   const rents = parseRentsBinary(rentsBytes);
 
@@ -291,6 +385,8 @@ export async function loadRemoteSnapshots(
     delaysBytes,
     walksBytes,
     rentsBytes,
+    timetable,
+    delays,
     walks,
     rents,
   };
