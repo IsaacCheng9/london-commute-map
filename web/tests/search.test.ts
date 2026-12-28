@@ -1,0 +1,410 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  LocationSearch,
+  buildLocalPlaces,
+  matchLocalPlaces,
+  searchPlaces,
+  type SearchPlace,
+} from "../src/ui/search";
+
+function jsonResponse(body: unknown, ok = true, status = 200): Response {
+  return {
+    ok,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+describe("searchPlaces", () => {
+  const localPlaces = buildLocalPlaces();
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("matches preset office hubs synchronously without network calls", () => {
+    const soho = matchLocalPlaces("Soho", localPlaces);
+    expect(soho[0]).toMatchObject({
+      label: "Soho / Mayfair",
+      hubId: "soho_mayfair",
+      source: "hub",
+    });
+
+    const bank = matchLocalPlaces("Bank", localPlaces);
+    expect(bank[0]).toMatchObject({
+      label: "Bank",
+      hubId: "bank_monument",
+      source: "hub",
+    });
+
+    const kingsCross = matchLocalPlaces("kings cross", localPlaces);
+    expect(kingsCross[0]).toMatchObject({
+      label: "King's Cross",
+      hubId: "kings_cross",
+    });
+  });
+
+  it("resolves a full UK postcode via postcodes.io", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toBe(
+        "https://api.postcodes.io/postcodes/SE15%204QN",
+      );
+      return jsonResponse({
+        status: 200,
+        result: {
+          postcode: "SE15 4QN",
+          longitude: -0.0688,
+          latitude: 51.4712,
+          admin_ward: "Peckham",
+          admin_district: "Southwark",
+        },
+      });
+    });
+
+    const results = await searchPlaces(
+      "se15 4qn",
+      localPlaces,
+      fetchMock as typeof fetch,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(results).toEqual([
+      {
+        id: "postcode:SE15 4QN",
+        label: "SE15 4QN",
+        subtitle: "Peckham, Southwark",
+        lng: -0.0688,
+        lat: 51.4712,
+        source: "postcode",
+      },
+    ]);
+  });
+
+  it("resolves a UK outward code via postcodes.io", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toBe("https://api.postcodes.io/outcodes/E14");
+      return jsonResponse({
+        status: 200,
+        result: {
+          outcode: "E14",
+          longitude: -0.0172,
+          latitude: 51.5074,
+          admin_district: ["Tower Hamlets"],
+        },
+      });
+    });
+
+    const results = await searchPlaces(
+      "e14",
+      localPlaces,
+      fetchMock as typeof fetch,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(results).toEqual([
+      {
+        id: "outcode:E14",
+        label: "E14",
+        subtitle: "Tower Hamlets",
+        lng: -0.0172,
+        lat: 51.5074,
+        source: "outcode",
+      },
+    ]);
+  });
+
+  it("resolves London neighbourhoods via Photon and filters out-of-London results", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toBe(
+        "https://photon.komoot.io/api/?q=Peckham&lat=51.509&lon=-0.118&bbox=-1.0,51.0,0.7,52.0&limit=5",
+      );
+      return jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: {
+              osm_id: 101,
+              name: "Peckham",
+              district: "London Borough of Southwark",
+              city: "London",
+            },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-2.2426, 53.4808] },
+            properties: {
+              osm_id: 202,
+              name: "Peckham Street",
+              city: "Manchester",
+            },
+          },
+          {
+            geometry: { type: "Point", coordinates: [0.85, 51.5] },
+            properties: {
+              osm_id: 303,
+              name: "Too Far East",
+              city: "Essex",
+            },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.1, 50.82] },
+            properties: {
+              osm_id: 404,
+              name: "Brighton",
+              city: "Brighton",
+            },
+          },
+        ],
+      });
+    });
+
+    const results = await searchPlaces(
+      "Peckham",
+      localPlaces,
+      fetchMock as typeof fetch,
+    );
+
+    expect(results).toEqual([
+      {
+        id: "area:101",
+        label: "Peckham",
+        subtitle: "London Borough of Southwark, London",
+        lng: -0.069,
+        lat: 51.473,
+        source: "area",
+      },
+    ]);
+  });
+
+  it("deduplicates near-identical Photon matches against local hubs", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.0885, 51.5134] },
+            properties: { osm_id: 1, name: "Bank", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.11, 51.501] },
+            properties: { osm_id: 2, name: "Bankside", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const results = await searchPlaces(
+      "Bank",
+      localPlaces,
+      fetchMock as typeof fetch,
+    );
+
+    expect(results.map((place) => place.label)).toEqual(["Bank", "Bankside"]);
+    expect(results[0]?.source).toBe("hub");
+    expect(results[1]?.source).toBe("area");
+  });
+
+  it("falls back cleanly to local matches on network or HTTP errors", async () => {
+    const offlineFetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const offlineResults = await searchPlaces(
+      "Soho",
+      localPlaces,
+      offlineFetch as typeof fetch,
+    );
+    expect(offlineResults).toHaveLength(1);
+    expect(offlineResults[0]?.label).toBe("Soho / Mayfair");
+
+    const errorFetch = vi.fn(async () => jsonResponse({}, false, 503));
+    const httpErrResults = await searchPlaces(
+      "Bank",
+      localPlaces,
+      errorFetch as typeof fetch,
+    );
+    expect(httpErrResults).toHaveLength(1);
+    expect(httpErrResults[0]?.label).toBe("Bank");
+  });
+
+  it("handles already-aborted signals and AbortError cleanly without throwing", async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const fetchNeverCalled = vi.fn();
+
+    const skipped = await searchPlaces(
+      "Bank",
+      localPlaces,
+      fetchNeverCalled as typeof fetch,
+      preAborted.signal,
+    );
+    expect(fetchNeverCalled).not.toHaveBeenCalled();
+    expect(skipped[0]?.label).toBe("Bank");
+
+    const liveController = new AbortController();
+    const abortingFetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        expect(init?.signal).toBe(liveController.signal);
+        throw new DOMException("Aborted", "AbortError");
+      },
+    );
+
+    const aborted = await searchPlaces(
+      "Soho",
+      localPlaces,
+      abortingFetch as typeof fetch,
+      liveController.signal,
+    );
+    expect(abortingFetch).toHaveBeenCalledTimes(1);
+    expect(aborted[0]?.label).toBe("Soho / Mayfair");
+  });
+});
+
+describe("LocationSearch UI", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  it("debounces remote calls, aborts stale requests, and supports keyboard navigation", async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<(res: Response) => void> = [];
+
+    const fetchMock = vi.fn(
+      (_url: string | URL | Request, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      },
+    );
+
+    const onInspectPlace = vi.fn((_place: SearchPlace) => {});
+    const onSetWorkplace = vi.fn((_slot: "A" | "B", _place: SearchPlace) => {});
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Search location"]',
+    )!;
+    expect(input.placeholder).toBe("Search postcode, station or area...");
+
+    // Instant local match appears before debounce fires.
+    input.value = "Ba";
+    input.dispatchEvent(new Event("input"));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Bank",
+    );
+
+    // First remote request starts after debounce, then gets aborted by a newer query.
+    vi.advanceTimersByTime(220);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(host.querySelector(".search-status")?.textContent).toContain(
+      "Searching",
+    );
+
+    vi.advanceTimersByTime(220);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    resolvers[1]!(
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 1, name: "Peckham", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.07, 51.47] },
+            properties: { osm_id: 2, name: "Peckham Rye", city: "London" },
+          },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".search-result")).toHaveLength(2);
+    });
+
+    const items = host.querySelectorAll(".search-result");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.classList.contains("is-active")).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    expect(
+      host.querySelectorAll(".search-result")[1]?.classList.contains(
+        "is-active",
+      ),
+    ).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "Peckham Rye" }),
+    );
+    expect(host.querySelector<HTMLElement>(".search-results")!.hidden).toBe(
+      true,
+    );
+
+    // Couple mode swaps "Set workplace" for "Office A" and "Office B".
+    search.updateContext({ coupleMode: true });
+    input.value = "Soho";
+    input.dispatchEvent(new Event("input"));
+    const actions = [
+      ...host.querySelectorAll<HTMLButtonElement>(".search-result__action"),
+    ].map((btn) => btn.textContent);
+    expect(actions).toEqual(["Office A", "Office B"]);
+
+    host
+      .querySelectorAll<HTMLButtonElement>(".search-result__action")[1]!
+      .click();
+    expect(onSetWorkplace).toHaveBeenCalledWith(
+      "B",
+      expect.objectContaining({ label: "Soho / Mayfair" }),
+    );
+
+    search.dispose();
+  });
+
+  it("shows a clear empty status message when nothing matches", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "zzznomatch";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(host.querySelector(".search-status")?.textContent).toBe(
+      "No matching London locations found.",
+    );
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(host.querySelector<HTMLElement>(".search-results")!.hidden).toBe(
+      true,
+    );
+
+    search.dispose();
+  });
+});
