@@ -8,7 +8,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 
-from commute_etl import __version__, cli, hsp, rents, walks
+from commute_etl import __version__, cli, hsp, rents, snapshot, walks
 from commute_etl.r2 import R2Config, R2Store, S3Client
 from commute_etl.tfl import DatasetCompactionResult, PollResult
 
@@ -882,3 +882,252 @@ def test_main_walks_build_validation_error_returns_exit_code_2(
     assert exit_code == 2
     captured = capsys.readouterr()
     assert "max_walk_mins" in captured.err
+
+
+def test_main_snapshot_without_subcommand_prints_help(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Print snapshot help when invoked as `commute-etl snapshot`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(["snapshot"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "build" in captured.out
+    assert "publish" in captured.out
+
+
+def test_main_snapshot_build_dispatches_and_prints_summary(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `snapshot build` flags to build_snapshot and print summary."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded: dict[str, Any] = {}
+    out_dir = tmp_path / "snap"
+
+    def fake_build_snapshot(**kwargs: Any) -> snapshot.ValidatedSnapshot:
+        recorded.update(kwargs)
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=out_dir / name,
+                size_bytes=12,
+                sha256="0" * 64,
+            )
+            for name in snapshot.SNAPSHOT_FILES
+        }
+        return snapshot.ValidatedSnapshot(
+            snapshot_dir=out_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2026-12-28",
+                built_at_utc="2026-12-28T23:00:00Z",
+                modes=("Tube", "DLR"),
+                coverage_note="Tube & DLR",
+                stations=4,
+                hexes=10,
+                delay_profiles=2,
+                sources={"tfl": "2026-12-28"},
+            ),
+            timetable=snapshot.TimetableHeader(8, 2, 2, 4, 4, 4, 4),
+            walks_num_stations=4,
+            walks_num_hexes=10,
+            walks_num_edges=12,
+            delays_num_profiles=2,
+            rents_num_hexes=5,
+            files=files,
+        )
+
+    monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+
+    st = tmp_path / "st.parquet"
+    osm = tmp_path / "london.osm"
+    ejt = tmp_path / "ejt.csv"
+    pc = tmp_path / "pc.csv"
+    ons = tmp_path / "ons.csv"
+
+    exit_code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--ejt",
+            str(ejt),
+            "--postcodes",
+            str(pc),
+            "--ons-rents",
+            str(ons),
+            "--out-dir",
+            str(out_dir),
+            "--snapshot-id",
+            "2026-12-28",
+            "--modes",
+            "Tube",
+            "DLR",
+            "--coverage-note",
+            "Custom note",
+            "--source",
+            "tfl=2026-12-28",
+            "--source",
+            "osm=2026-12",
+        ]
+    )
+
+    assert exit_code == 0
+    assert recorded == {
+        "out_dir": out_dir,
+        "stop_times_path": st,
+        "tfl_archive_path": None,
+        "weekday": None,
+        "saturday": None,
+        "ejt_path": ejt,
+        "tfl_statuses_path": None,
+        "tfl_arrivals_path": None,
+        "osm_path": osm,
+        "walks_bin_path": None,
+        "postcodes_path": pc,
+        "ons_rents_path": ons,
+        "ppd_path": None,
+        "rents_bin_path": None,
+        "snapshot_id": "2026-12-28",
+        "modes": ["Tube", "DLR"],
+        "coverage_note": "Custom note",
+        "sources": {"tfl": "2026-12-28", "osm": "2026-12"},
+    }
+    output = capsys.readouterr().out
+    assert "Built snapshot 2026-12-28" in output
+    assert "4 stations, 10 hexes, 2 delay profiles" in output
+    assert "manifest.json: 12 bytes" in output
+
+
+def test_main_snapshot_build_rejects_malformed_source_flag(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return exit code 2 when --source is not KEY=VALUE."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(tmp_path / "st.parquet"),
+            "--osm",
+            str(tmp_path / "m.osm"),
+            "--out-dir",
+            str(tmp_path / "out"),
+            "--source",
+            "missing-equals",
+        ]
+    )
+
+    assert exit_code == 2
+    assert "KEY=VALUE" in capsys.readouterr().err
+
+
+def test_main_snapshot_publish_dispatches_and_reports_errors(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `snapshot publish` flags and map validation/runtime codes."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded: dict[str, Any] = {}
+    snap_dir = tmp_path / "snap"
+
+    def fake_publish_snapshot(**kwargs: Any) -> snapshot.SnapshotPublishResult:
+        recorded.update(kwargs)
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=snap_dir / name,
+                size_bytes=12,
+                sha256="a" * 64,
+            )
+            for name in snapshot.SNAPSHOT_FILES
+        }
+        validated = snapshot.ValidatedSnapshot(
+            snapshot_dir=snap_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2026-12-28",
+                built_at_utc="2026-12-28T23:00:00Z",
+                modes=("Tube", "DLR"),
+                coverage_note="Tube & DLR",
+                stations=4,
+                hexes=10,
+                delay_profiles=0,
+            ),
+            timetable=snapshot.TimetableHeader(8, 2, 2, 4, 4, 4, 4),
+            walks_num_stations=4,
+            walks_num_hexes=10,
+            walks_num_edges=12,
+            delays_num_profiles=0,
+            rents_num_hexes=0,
+            files=files,
+        )
+        return snapshot.SnapshotPublishResult(
+            snapshot=validated,
+            uploads=(
+                snapshot.PlannedUpload(
+                    filename="timetable.bin",
+                    local_path=snap_dir / "timetable.bin",
+                    key="custom/2026-12-28/timetable.bin",
+                    size_bytes=12,
+                    sha256="a" * 64,
+                    content_type=snapshot.BINARY_CONTENT_TYPE,
+                    cache_control=snapshot.IMMUTABLE_CACHE_CONTROL,
+                ),
+            ),
+            dry_run=kwargs["dry_run"],
+        )
+
+    monkeypatch.setattr(snapshot, "publish_snapshot", fake_publish_snapshot)
+
+    exit_code = cli.main(
+        [
+            "snapshot",
+            "publish",
+            "--snapshot-dir",
+            str(snap_dir),
+            "--prefix",
+            "custom",
+            "--update-latest",
+            "--dry-run",
+        ]
+    )
+
+    assert exit_code == 0
+    assert recorded == {
+        "snapshot_dir": snap_dir,
+        "prefix": "custom",
+        "update_latest": True,
+        "dry_run": True,
+    }
+    output = capsys.readouterr().out
+    assert "Dry-run publish plan for snapshot 2026-12-28" in output
+    assert "custom/2026-12-28/timetable.bin" in output
+    assert "Cache-Control=public, max-age=31536000, immutable" in output
+
+    def fail_runtime(**_kwargs: Any) -> snapshot.SnapshotPublishResult:
+        raise RuntimeError("Uploaded size mismatch")
+
+    monkeypatch.setattr(snapshot, "publish_snapshot", fail_runtime)
+    assert cli.main(["snapshot", "publish", "--snapshot-dir", str(snap_dir)]) == 1
+    assert "Uploaded size mismatch" in capsys.readouterr().err
+
+    def fail_value(**_kwargs: Any) -> snapshot.SnapshotPublishResult:
+        raise ValueError("Missing required snapshot file")
+
+    monkeypatch.setattr(snapshot, "publish_snapshot", fail_value)
+    assert cli.main(["snapshot", "publish", "--snapshot-dir", str(snap_dir)]) == 2
+    assert "Missing required snapshot file" in capsys.readouterr().err

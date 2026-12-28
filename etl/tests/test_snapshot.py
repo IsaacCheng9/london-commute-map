@@ -1,0 +1,1376 @@
+"""Unit and end-to-end tests for commute_etl.snapshot."""
+
+import hashlib
+import json
+import struct
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import h3
+import polars as pl
+import pytest
+
+from commute_etl import r2, snapshot
+from commute_etl.delays import parse_delays_binary
+from commute_etl.r2 import R2Config, R2Store
+from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
+from commute_etl.snapshot import (
+    BINARY_CONTENT_TYPE,
+    DEFAULT_MODES,
+    IMMUTABLE_CACHE_CONTROL,
+    LATEST_CACHE_CONTROL,
+    MANIFEST_CONTENT_TYPE,
+    SNAPSHOT_BINARY_FILES,
+    SNAPSHOT_FILES,
+    _derive_modes,
+    _normalize_prefix,
+    build_snapshot,
+    parse_snapshot_manifest,
+    parse_timetable_binary,
+    publish_snapshot,
+    validate_snapshot_dir,
+    validate_snapshot_id,
+)
+from commute_etl.tfl import ARRIVAL_SCHEMA, STATUS_SCHEMA
+from commute_etl.transxchange import STOP_TIMES_SCHEMA
+from commute_etl.walks import WalksTable, read_walks_bin, write_walks_bin
+
+
+class RecordingS3Client:
+    """In-memory S3 client double recording upload order and ExtraArgs."""
+
+    def __init__(self, *, head_overrides: dict[str, int] | None = None) -> None:
+        self.objects: dict[tuple[str, str], bytes] = {}
+        self.upload_log: list[tuple[str, dict[str, Any] | None]] = []
+        self.head_overrides = head_overrides or {}
+
+    def upload_file(
+        self,
+        Filename: str,
+        Bucket: str,
+        Key: str,
+        ExtraArgs: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Record uploaded bytes, key order, and ExtraArgs."""
+        self.objects[(Bucket, Key)] = Path(Filename).read_bytes()
+        self.upload_log.append(
+            (Key, dict(ExtraArgs) if ExtraArgs is not None else None)
+        )
+
+    def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
+        """Write stored bytes to Filename."""
+        Path(Filename).write_bytes(self.objects[(Bucket, Key)])
+
+    def list_objects_v2(self, **kwargs: Any) -> Mapping[str, Any]:
+        """Return empty listing."""
+        return {"Contents": [], "IsTruncated": False}
+
+    def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
+        """Return overridden or actual ContentLength."""
+        if Key in self.head_overrides:
+            return {"ContentLength": self.head_overrides[Key]}
+        return {"ContentLength": len(self.objects[(Bucket, Key)])}
+
+    def delete_objects(
+        self, *, Bucket: str, Delete: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """No-op delete."""
+        return {}
+
+
+def _write_sample_stop_times(path: Path) -> Path:
+    """Write a minimal Tube + DLR stop-times Parquet fixture."""
+    rows = [
+        # Weekday AM Victoria line trip: King's Cross -> Euston.
+        {
+            "service_day": "weekday",
+            "line": "Victoria",
+            "mode": "tube",
+            "trip_id": "vic-am-1",
+            "stop_sequence": 0,
+            "station_id": "940GZZLUKSX",
+            "station_name": "King's Cross St. Pancras",
+            "lat": 51.5308,
+            "lon": -0.1238,
+            "arrival_mins": 480,
+            "departure_mins": 480,
+        },
+        {
+            "service_day": "weekday",
+            "line": "Victoria",
+            "mode": "tube",
+            "trip_id": "vic-am-1",
+            "stop_sequence": 1,
+            "station_id": "940GZZLUEUS",
+            "station_name": "Euston",
+            "lat": 51.5282,
+            "lon": -0.1337,
+            "arrival_mins": 483,
+            "departure_mins": 483,
+        },
+        # Saturday late DLR trip: Bank -> Shadwell.
+        {
+            "service_day": "saturday",
+            "line": "DLR",
+            "mode": "dlr",
+            "trip_id": "dlr-sat-1",
+            "stop_sequence": 0,
+            "station_id": "940GZZDLBNK",
+            "station_name": "Bank DLR",
+            "lat": 51.5133,
+            "lon": -0.0886,
+            "arrival_mins": 1380,
+            "departure_mins": 1380,
+        },
+        {
+            "service_day": "saturday",
+            "line": "DLR",
+            "mode": "dlr",
+            "trip_id": "dlr-sat-1",
+            "stop_sequence": 1,
+            "station_id": "940GZZDLSHA",
+            "station_name": "Shadwell DLR",
+            "lat": 51.5117,
+            "lon": -0.0560,
+            "arrival_mins": 1384,
+            "departure_mins": 1384,
+        },
+    ]
+    pl.DataFrame(rows, schema=STOP_TIMES_SCHEMA).write_parquet(path)
+    return path
+
+
+def _write_sample_osm(path: Path) -> Path:
+    """Write a minimal OSM XML file with footways near the sample stations."""
+    path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <node id="3" lat="51.5282" lon="-0.1337"/>\n'
+        '  <node id="4" lat="51.5295" lon="-0.1337"/>\n'
+        '  <node id="5" lat="51.5133" lon="-0.0886"/>\n'
+        '  <node id="6" lat="51.5145" lon="-0.0886"/>\n'
+        '  <way id="10">\n'
+        '    <nd ref="1"/>\n'
+        '    <nd ref="2"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        '  <way id="11">\n'
+        '    <nd ref="3"/>\n'
+        '    <nd ref="4"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        '  <way id="12">\n'
+        '    <nd ref="5"/>\n'
+        '    <nd ref="6"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_sample_ejt(path: Path) -> Path:
+    """Write a minimal TfL EJT CSV covering Victoria and DLR."""
+    path.write_text(
+        "line,excess_journey_time_mins,scheduled_operated_pct\n"
+        "Victoria,3.2,97.5\n"
+        "DLR,1.8,98.8\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_sample_housing(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Write postcodes, ONS rents, and PPD CSVs with one out-of-shed hex."""
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text(
+        "postcode,lat,lon,lsoa21cd\n"
+        "N1C 4AG,51.5308,-0.1238,E01000950\n"
+        "NW1 2RT,51.5282,-0.1337,E01000951\n"
+        "SW1A 1AA,51.5014,-0.1419,E01004736\n",
+        encoding="utf-8",
+    )
+    ons_rents = tmp_path / "ons_rents.csv"
+    ons_rents.write_text(
+        "area_code,median_rent_gbp\nE01000950,2450\nE01000951,2300\nE01004736,3100\n",
+        encoding="utf-8",
+    )
+    ppd = tmp_path / "ppd.csv"
+    ppd.write_text(
+        "price,postcode,date_of_transfer\n"
+        "600000,N1C 4AG,2026-01-10\n"
+        "620000,N1C 4AG,2026-02-15\n"
+        "640000,N1C 4AG,2026-03-20\n"
+        "900000,SW1A 1AA,2026-01-05\n"
+        "920000,SW1A 1AA,2026-02-05\n"
+        "940000,SW1A 1AA,2026-03-05\n",
+        encoding="utf-8",
+    )
+    return postcodes, ons_rents, ppd
+
+
+def test_build_snapshot_minimal_emits_empty_delays_and_rents(tmp_path: Path) -> None:
+    """Build a 5-file bundle with 0-profile delays.bin and 0-hex rents.bin."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    out_dir = tmp_path / "snapshot_out"
+    built_at = datetime(2026, 12, 28, 23, 0, 0, tzinfo=UTC)
+
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        built_at_utc=built_at,
+    )
+
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(SNAPSHOT_FILES)
+    assert result.delays_num_profiles == 0
+    assert result.rents_num_hexes == 0
+    assert result.files["delays.bin"].size_bytes == 12
+    assert result.files["rents.bin"].size_bytes == 12
+    assert parse_delays_binary((out_dir / "delays.bin").read_bytes()).num_profiles == 0
+    assert read_rents_bin(out_dir / "rents.bin").height == 0
+
+    raw_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert raw_manifest == {
+        "schemaVersion": 1,
+        "snapshotId": "2026-12-28",
+        "builtAtUtc": "2026-12-28T23:00:00Z",
+        "modes": ["Tube", "DLR"],
+        "coverageNote": (
+            "Tube & DLR timetables (weekday morning, evening & late Saturday)"
+        ),
+        "stations": 4,
+        "hexes": result.walks_num_hexes,
+        "delayProfiles": 0,
+    }
+    assert "sources" not in raw_manifest
+
+    revalidated = validate_snapshot_dir(out_dir)
+    assert revalidated.manifest == result.manifest
+    assert revalidated.total_bytes == sum(
+        (out_dir / name).stat().st_size for name in SNAPSHOT_FILES
+    )
+    for name in SNAPSHOT_FILES:
+        expected_sha = hashlib.sha256((out_dir / name).read_bytes()).hexdigest()
+        assert revalidated.files[name].sha256 == expected_sha
+
+
+def test_build_snapshot_full_wires_delays_and_filters_rents(tmp_path: Path) -> None:
+    """Build with EJT delays, OSM walks, ONS/PPD rents, and metadata."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    ejt = _write_sample_ejt(tmp_path / "ejt.csv")
+    postcodes, ons_rents, ppd = _write_sample_housing(tmp_path)
+    out_dir = tmp_path / "snapshot_full"
+    built_at = datetime(2026, 12, 28, 23, 15, 0, tzinfo=UTC)
+
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        ejt_path=ejt,
+        osm_path=osm,
+        postcodes_path=postcodes,
+        ons_rents_path=ons_rents,
+        ppd_path=ppd,
+        snapshot_id="2026-12-28-rc1",
+        modes=("Tube", "DLR"),
+        sources={"tfl": "2026-12-28", "osm": "geofabrik-2026-12"},
+        built_at_utc=built_at,
+    )
+
+    assert result.delays_num_profiles == 2
+    assert result.manifest.snapshot_id == "2026-12-28-rc1"
+    assert result.manifest.delay_profiles == 2
+    assert result.manifest.sources == {
+        "tfl": "2026-12-28",
+        "osm": "geofabrik-2026-12",
+    }
+    assert "delay profiles and housing data" in result.manifest.coverage_note
+
+    # Verify rents.bin was filtered strictly to hexes present in h3_walks.bin.
+    walks_hexes = set(read_walks_bin(out_dir / "h3_walks.bin").hex_h3_indices)
+    rents_df = read_rents_bin(out_dir / "rents.bin")
+    assert rents_df.height == 2
+    assert set(rents_df["hex_h3"].to_list()).issubset(walks_hexes)
+
+    # Verify timetable.bin trips actually received valid delay profile IDs.
+    tt_bytes = (out_dir / "timetable.bin").read_bytes()
+    tt_header = parse_timetable_binary(tt_bytes, num_delay_profiles=2)
+    assert tt_header.num_trips == 2
+    # Confirm non-sentinel profile IDs were wired (0 and 1, not 0xFFFF).
+    assert struct.pack("<H", 0xFFFF) not in tt_bytes[36:]
+
+
+def test_build_snapshot_with_prebuilt_walks_and_rents(tmp_path: Path) -> None:
+    """Copy and validate pre-built h3_walks.bin and rents.bin files."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    walks_bin = tmp_path / "prebuilt_walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_bin,
+    )
+    rents_bin = tmp_path / "prebuilt_rents.bin"
+    write_rents_bin(
+        pl.DataFrame(
+            {
+                "hex_h3": [h3_cell],
+                "median_rent_gbp": [2500],
+                "median_price_k_gbp": [650],
+            },
+            schema=RENTS_SCHEMA,
+        ),
+        rents_bin,
+    )
+
+    out_dir = tmp_path / "out_prebuilt"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        walks_bin_path=walks_bin,
+        rents_bin_path=rents_bin,
+        snapshot_id="prebuilt-v1",
+    )
+
+    assert result.manifest.stations == 4
+    assert result.manifest.hexes == 1
+    assert result.rents_num_hexes == 1
+    assert (out_dir / "h3_walks.bin").read_bytes() == walks_bin.read_bytes()
+    assert (out_dir / "rents.bin").read_bytes() == rents_bin.read_bytes()
+
+
+def test_build_snapshot_rejects_walks_bin_exceeding_timetable_stops(
+    tmp_path: Path,
+) -> None:
+    """Fail when pre-built walks has more stations than timetable stops."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    # Sample timetable has 4 entrances + 4 platforms = 8 stops; use 20.
+    walks_bin = tmp_path / "too_many_stations.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0,) + (1,) * 20,
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_bin,
+    )
+
+    with pytest.raises(ValueError, match="exceeds timetable stop count"):
+        build_snapshot(
+            out_dir=tmp_path / "out",
+            stop_times_path=stop_times,
+            walks_bin_path=walks_bin,
+        )
+
+
+def test_build_snapshot_tfl_archive_path_calls_build_tfl_stop_times(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Invoke build_tfl_stop_times when --tfl-archive is supplied."""
+    sample_df = pl.read_parquet(_write_sample_stop_times(tmp_path / "st.parquet"))
+    archive_path = tmp_path / "tfl.zip"
+    archive_path.write_bytes(b"placeholder")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    recorded: dict[str, Any] = {}
+
+    def fake_build_tfl_stop_times(
+        archive: Path, *, weekday: date, saturday: date
+    ) -> pl.DataFrame:
+        recorded["archive"] = archive
+        recorded["weekday"] = weekday
+        recorded["saturday"] = saturday
+        return sample_df
+
+    monkeypatch.setattr(snapshot, "build_tfl_stop_times", fake_build_tfl_stop_times)
+
+    result = build_snapshot(
+        out_dir=tmp_path / "out_archive",
+        tfl_archive_path=archive_path,
+        weekday=date(2026, 12, 22),
+        saturday=date(2026, 12, 26),
+        osm_path=osm,
+        snapshot_id="archive-run",
+    )
+
+    assert recorded == {
+        "archive": archive_path,
+        "weekday": date(2026, 12, 22),
+        "saturday": date(2026, 12, 26),
+    }
+    assert result.manifest.stations == 4
+
+
+def test_build_snapshot_failed_rebuild_preserves_existing_files(tmp_path: Path) -> None:
+    """Leave existing out_dir files untouched when a subsequent build fails."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    out_dir = tmp_path / "stable_out"
+
+    build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="good-v1",
+    )
+    before = {name: (out_dir / name).read_bytes() for name in SNAPSHOT_FILES}
+
+    bad_rents = tmp_path / "bad_rents.bin"
+    bad_rents.write_bytes(b"NOT_LCMR_DATA")
+
+    with pytest.raises(ValueError, match="Invalid rents.bin magic"):
+        build_snapshot(
+            out_dir=out_dir,
+            stop_times_path=stop_times,
+            osm_path=osm,
+            rents_bin_path=bad_rents,
+            snapshot_id="bad-v2",
+        )
+
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(SNAPSHOT_FILES)
+    after = {name: (out_dir / name).read_bytes() for name in SNAPSHOT_FILES}
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "",
+        " ",
+        "../escape",
+        "2026/12/28",
+        ".hidden",
+        "-leading-dash",
+        "has space",
+        "a" * 65,
+    ],
+)
+def test_validate_snapshot_id_rejects_unsafe_values(bad_id: str) -> None:
+    """Reject snapshot IDs with path traversal, slashes, or invalid chars."""
+    with pytest.raises(ValueError, match="Invalid snapshotId"):
+        validate_snapshot_id(bad_id)
+
+
+def test_build_snapshot_validates_mutually_exclusive_and_dependent_args(
+    tmp_path: Path,
+) -> None:
+    """Reject missing or conflicting timetable, walks, and rents options."""
+    stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
+    archive = tmp_path / "tfl.zip"
+    archive.write_bytes(b"x")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    walks_bin = tmp_path / "w.bin"
+    walks_bin.write_bytes(b"x")
+    rents_bin = tmp_path / "r.bin"
+    rents_bin.write_bytes(b"x")
+    postcodes = tmp_path / "pc.csv"
+    postcodes.write_text("postcode,lat,lon,lsoa\n", encoding="utf-8")
+    ons = tmp_path / "ons.csv"
+    ons.write_text("area_code,median_rent_gbp\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="--stop-times or --tfl-archive"):
+        build_snapshot(out_dir=tmp_path / "o1", osm_path=osm)
+
+    with pytest.raises(ValueError, match="--stop-times or --tfl-archive"):
+        build_snapshot(
+            out_dir=tmp_path / "o2",
+            stop_times_path=stop_times,
+            tfl_archive_path=archive,
+            osm_path=osm,
+        )
+
+    with pytest.raises(ValueError, match="--weekday and --saturday"):
+        build_snapshot(
+            out_dir=tmp_path / "o3",
+            tfl_archive_path=archive,
+            weekday=date(2026, 12, 22),
+            osm_path=osm,
+        )
+
+    with pytest.raises(ValueError, match="can only be used with --tfl-archive"):
+        build_snapshot(
+            out_dir=tmp_path / "o4",
+            stop_times_path=stop_times,
+            weekday=date(2026, 12, 22),
+            osm_path=osm,
+        )
+
+    with pytest.raises(ValueError, match="--osm or --walks-bin"):
+        build_snapshot(out_dir=tmp_path / "o5", stop_times_path=stop_times)
+
+    with pytest.raises(ValueError, match="--osm or --walks-bin"):
+        build_snapshot(
+            out_dir=tmp_path / "o6",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            walks_bin_path=walks_bin,
+        )
+
+    with pytest.raises(ValueError, match="--rents-bin cannot be combined"):
+        build_snapshot(
+            out_dir=tmp_path / "o7",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            rents_bin_path=rents_bin,
+            postcodes_path=postcodes,
+        )
+
+    with pytest.raises(ValueError, match="require --postcodes"):
+        build_snapshot(
+            out_dir=tmp_path / "o8",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            ons_rents_path=ons,
+        )
+
+    with pytest.raises(ValueError, match="at least one of --ons-rents or --ppd"):
+        build_snapshot(
+            out_dir=tmp_path / "o9",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            postcodes_path=postcodes,
+        )
+
+
+def test_parse_snapshot_manifest_enforces_schema_v1_rules() -> None:
+    """Reject malformed Schema v1 manifests matching snapshotClient.ts."""
+    valid = {
+        "schemaVersion": 1,
+        "snapshotId": "2026-12-28",
+        "builtAtUtc": "2026-12-28T23:00:00Z",
+        "modes": ["Tube", "DLR"],
+        "coverageNote": "Tube & DLR",
+        "stations": 4,
+        "hexes": 10,
+        "delayProfiles": 0,
+    }
+    parsed = parse_snapshot_manifest(valid)
+    assert parsed.stations == 4
+    assert parsed.sources == {}
+
+    bad_payloads: list[Any] = [
+        "not-an-object",
+        {**valid, "schemaVersion": 2},
+        {**valid, "schemaVersion": True},
+        {**valid, "snapshotId": "../bad"},
+        {**valid, "builtAtUtc": "   "},
+        {**valid, "coverageNote": ""},
+        {**valid, "modes": []},
+        {**valid, "modes": ["Tube", ""]},
+        {**valid, "stations": -1},
+        {**valid, "stations": True},
+        {**valid, "hexes": "10"},
+        {**valid, "delayProfiles": -2},
+        {**valid, "sources": None},
+        {**valid, "sources": {"tfl": ""}},
+        {**valid, "sources": {"": "v"}},
+    ]
+    for bad in bad_payloads:
+        with pytest.raises(ValueError):
+            parse_snapshot_manifest(bad)
+
+
+def test_validate_snapshot_dir_detects_missing_and_mismatched_artefacts(
+    tmp_path: Path,
+) -> None:
+    """Catch missing files, corrupt binaries, and manifest count mismatches."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="check-v1",
+    )
+
+    # Corrupt manifest stations count.
+    manifest_path = snap_dir / "manifest.json"
+    orig_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_path.write_text(
+        json.dumps({**orig_manifest, "stations": 999}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Manifest stations"):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt manifest hexes count.
+    manifest_path.write_text(
+        json.dumps({**orig_manifest, "hexes": 999}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Manifest hexes"):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt manifest delayProfiles count.
+    manifest_path.write_text(
+        json.dumps({**orig_manifest, "delayProfiles": 5}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Manifest delayProfiles"):
+        validate_snapshot_dir(snap_dir)
+
+    # Restore manifest, then truncate timetable.bin.
+    manifest_path.write_text(json.dumps(orig_manifest), encoding="utf-8")
+    orig_tt = (snap_dir / "timetable.bin").read_bytes()
+    (snap_dir / "timetable.bin").write_bytes(orig_tt[:-4])
+    with pytest.raises(ValueError, match="Truncated LCMT"):
+        validate_snapshot_dir(snap_dir)
+
+    # Restore timetable.bin, then remove rents.bin.
+    (snap_dir / "timetable.bin").write_bytes(orig_tt)
+    (snap_dir / "rents.bin").unlink()
+    with pytest.raises(ValueError, match="Missing required snapshot file"):
+        validate_snapshot_dir(snap_dir)
+
+
+def test_validate_snapshot_dir_detects_out_of_bounds_delay_profile_ref(
+    tmp_path: Path,
+) -> None:
+    """Reject a snapshot whose timetable references missing delay profiles."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    ejt = _write_sample_ejt(tmp_path / "ejt.csv")
+    snap_dir = tmp_path / "snap_delays"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        ejt_path=ejt,
+        osm_path=osm,
+        snapshot_id="delays-v1",
+    )
+
+    # Replace delays.bin with 0 profiles while timetable still references 0/1.
+    (snap_dir / "delays.bin").write_bytes(struct.pack("<4sHHI", b"LCMD", 1, 0, 0))
+    manifest_path = snap_dir / "manifest.json"
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw["delayProfiles"] = 0
+    manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="references delay profile"):
+        validate_snapshot_dir(snap_dir)
+
+
+def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
+    tmp_path: Path,
+) -> None:
+    """Upload binaries before manifest.json with versioned and latest TTLs."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_pub"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="2026-12-28",
+    )
+
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+
+    result = publish_snapshot(
+        snapshot_dir=snap_dir,
+        prefix="snapshots/",
+        update_latest=True,
+        store=store,
+    )
+
+    assert not result.dry_run
+    assert len(result.uploads) == 10
+
+    expected_keys = [
+        *(f"snapshots/2026-12-28/{name}" for name in SNAPSHOT_BINARY_FILES),
+        "snapshots/2026-12-28/manifest.json",
+        *(f"snapshots/latest/{name}" for name in SNAPSHOT_BINARY_FILES),
+        "snapshots/latest/manifest.json",
+    ]
+    assert [key for key, _ in client.upload_log] == expected_keys
+
+    # Verify headers for immutable versioned objects.
+    for key, extra in client.upload_log[:4]:
+        assert key.endswith(".bin")
+        assert extra == {
+            "ContentType": BINARY_CONTENT_TYPE,
+            "CacheControl": IMMUTABLE_CACHE_CONTROL,
+        }
+    assert client.upload_log[4][1] == {
+        "ContentType": MANIFEST_CONTENT_TYPE,
+        "CacheControl": IMMUTABLE_CACHE_CONTROL,
+    }
+
+    # Verify headers for mutable latest/ objects.
+    for key, extra in client.upload_log[5:9]:
+        assert key.endswith(".bin")
+        assert extra == {
+            "ContentType": BINARY_CONTENT_TYPE,
+            "CacheControl": LATEST_CACHE_CONTROL,
+        }
+    assert client.upload_log[9][1] == {
+        "ContentType": MANIFEST_CONTENT_TYPE,
+        "CacheControl": LATEST_CACHE_CONTROL,
+    }
+
+
+def test_publish_snapshot_verifies_head_size_before_uploading_manifest(
+    tmp_path: Path,
+) -> None:
+    """Abort before manifest.json when a binary upload size mismatches."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_mismatch"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="2026-12-28",
+    )
+
+    client = RecordingS3Client(head_overrides={"snapshots/2026-12-28/timetable.bin": 1})
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+
+    with pytest.raises(RuntimeError, match="Uploaded size mismatch"):
+        publish_snapshot(snapshot_dir=snap_dir, store=store)
+
+    uploaded_keys = [key for key, _ in client.upload_log]
+    assert uploaded_keys == ["snapshots/2026-12-28/timetable.bin"]
+    assert "snapshots/2026-12-28/manifest.json" not in uploaded_keys
+
+
+def test_publish_snapshot_validates_before_uploading_any_byte(tmp_path: Path) -> None:
+    """Reject invalid snapshot directory before performing any R2 upload."""
+    snap_dir = tmp_path / "empty_snap"
+    snap_dir.mkdir()
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+
+    with pytest.raises(ValueError, match="Missing required snapshot file"):
+        publish_snapshot(snapshot_dir=snap_dir, store=store)
+
+    assert client.upload_log == []
+
+
+def test_publish_snapshot_dry_run_requires_no_r2_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate and return upload plan in dry-run mode without R2 env vars."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_dry"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="2026-12-28",
+    )
+
+    for var in (
+        "R2_ENDPOINT",
+        "R2_BUCKET",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    result = publish_snapshot(
+        snapshot_dir=snap_dir,
+        prefix="snapshots",
+        update_latest=True,
+        dry_run=True,
+    )
+
+    assert result.dry_run is True
+    assert len(result.uploads) == 10
+    assert result.uploads[0].key == "snapshots/2026-12-28/timetable.bin"
+    assert result.uploads[0].cache_control == IMMUTABLE_CACHE_CONTROL
+    assert result.uploads[-1].key == "snapshots/latest/manifest.json"
+    assert result.uploads[-1].cache_control == LATEST_CACHE_CONTROL
+
+
+def test_publish_snapshot_rejects_latest_snapshot_id_with_update_latest(
+    tmp_path: Path,
+) -> None:
+    """Reject publishing snapshotId='latest' together with --update-latest."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_latest"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="latest",
+    )
+
+    with pytest.raises(ValueError, match="snapshotId cannot be 'latest'"):
+        publish_snapshot(snapshot_dir=snap_dir, update_latest=True, dry_run=True)
+
+
+def _pack_raw_timetable(
+    *,
+    magic: bytes = b"LCMT",
+    version: int = 1,
+    flags: int = 0,
+    num_stops: int | None = None,
+    num_routes: int | None = None,
+    num_trips: int | None = None,
+    num_route_stops: int | None = None,
+    num_stop_times: int | None = None,
+    num_transfers: int | None = None,
+    num_stop_routes: int | None = None,
+    stop_route_offsets: tuple[int, ...] = (0, 1, 2),
+    stop_routes: tuple[int, ...] = (0, 0),
+    route_stop_offsets: tuple[int, ...] = (0, 2),
+    route_trip_offsets: tuple[int, ...] = (0, 1),
+    route_mode: tuple[int, ...] = (0,),
+    route_line_id: tuple[int, ...] = (0,),
+    route_stops: tuple[int, ...] = (0, 1),
+    trip_stop_time_offsets: tuple[int, ...] = (0, 2),
+    trip_window_mask: tuple[int, ...] = (1,),
+    trip_delay_profile_id: tuple[int, ...] = (0xFFFF,),
+    arrival_mins: tuple[int, ...] = (480, 485),
+    departure_mins: tuple[int, ...] = (480, 485),
+    transfer_offsets: tuple[int, ...] = (0, 1, 1),
+    transfer_to_stop: tuple[int, ...] = (1,),
+    transfer_walk_mins: tuple[int, ...] = (2,),
+    stop_name_offsets: tuple[int, ...] = (0, 1, 2),
+    stop_names_utf8: bytes = b"AB",
+    route_name_offsets: tuple[int, ...] = (0, 2),
+    route_names_utf8: bytes = b"R0",
+    trailing_bytes: bytes = b"",
+) -> bytes:
+    """Pack a raw LCMT v1 binary buffer with overridable fields for testing."""
+    hdr = struct.pack(
+        "<4s2H7I",
+        magic,
+        version,
+        flags,
+        len(stop_route_offsets) - 1 if num_stops is None else num_stops,
+        len(route_stop_offsets) - 1 if num_routes is None else num_routes,
+        len(trip_stop_time_offsets) - 1 if num_trips is None else num_trips,
+        len(route_stops) if num_route_stops is None else num_route_stops,
+        len(arrival_mins) if num_stop_times is None else num_stop_times,
+        len(transfer_to_stop) if num_transfers is None else num_transfers,
+        len(stop_routes) if num_stop_routes is None else num_stop_routes,
+    )
+
+    def _pack_seq(code: str, values: tuple[int, ...]) -> bytes:
+        return struct.pack(f"<{len(values)}{code}", *values) if values else b""
+
+    return b"".join(
+        [
+            hdr,
+            _pack_seq("I", stop_route_offsets),
+            _pack_seq("H", stop_routes),
+            _pack_seq("I", route_stop_offsets),
+            _pack_seq("I", route_trip_offsets),
+            _pack_seq("B", route_mode),
+            _pack_seq("H", route_line_id),
+            _pack_seq("H", route_stops),
+            _pack_seq("I", trip_stop_time_offsets),
+            _pack_seq("B", trip_window_mask),
+            _pack_seq("H", trip_delay_profile_id),
+            _pack_seq("H", arrival_mins),
+            _pack_seq("H", departure_mins),
+            _pack_seq("I", transfer_offsets),
+            _pack_seq("H", transfer_to_stop),
+            _pack_seq("B", transfer_walk_mins),
+            _pack_seq("I", stop_name_offsets),
+            stop_names_utf8,
+            _pack_seq("I", route_name_offsets),
+            route_names_utf8,
+            trailing_bytes,
+        ]
+    )
+
+
+def test_parse_timetable_binary_valid_loop_route_and_not_served() -> None:
+    """Accept valid timetable with loop route, NOT_SERVED, and 1680 mins."""
+    # Route 0 calls at stops [0, 1, 0] (loop); stop 0 lists route 0 once.
+    payload = _pack_raw_timetable(
+        stop_route_offsets=(0, 1, 2),
+        stop_routes=(0, 0),
+        route_stop_offsets=(0, 3),
+        route_trip_offsets=(0, 1),
+        route_mode=(3,),
+        route_line_id=(0,),
+        route_stops=(0, 1, 0),
+        trip_stop_time_offsets=(0, 3),
+        trip_window_mask=(1,),
+        trip_delay_profile_id=(0xFFFF,),
+        arrival_mins=(480, 0xFFFF, 1680),
+        departure_mins=(480, 0xFFFF, 1680),
+    )
+    header = parse_timetable_binary(payload)
+    assert header.num_stops == 2
+    assert header.num_routes == 1
+    assert header.num_trips == 1
+    assert header.route_modes == (3,)
+
+
+def test_parse_timetable_binary_rejects_header_and_format_errors() -> None:
+    """Reject bad header fields, u16 count overflows, bad mode, and trailing."""
+    with pytest.raises(ValueError, match="Truncated LCMT header"):
+        parse_timetable_binary(b"LCMT" + b"\x00" * 10)
+
+    with pytest.raises(ValueError, match="Invalid LCMT magic"):
+        parse_timetable_binary(_pack_raw_timetable(magic=b"XXXX"))
+
+    with pytest.raises(ValueError, match="Unsupported LCMT version"):
+        parse_timetable_binary(_pack_raw_timetable(version=2))
+
+    with pytest.raises(ValueError, match="Unsupported LCMT flags"):
+        parse_timetable_binary(_pack_raw_timetable(flags=1))
+
+    with pytest.raises(ValueError, match="num_stops exceeds u16 limit"):
+        parse_timetable_binary(_pack_raw_timetable(num_stops=65536))
+
+    with pytest.raises(ValueError, match="num_routes exceeds u16 limit"):
+        parse_timetable_binary(_pack_raw_timetable(num_routes=65536))
+
+    with pytest.raises(ValueError, match="Invalid LCMT route_mode"):
+        parse_timetable_binary(_pack_raw_timetable(route_mode=(5,)))
+
+    with pytest.raises(ValueError, match="LCMT byte length mismatch"):
+        parse_timetable_binary(_pack_raw_timetable(trailing_bytes=b"\x00"))
+
+
+def test_parse_timetable_binary_rejects_invalid_csr_offsets_and_utf8() -> None:
+    """Reject non-zero start, decreasing, wrong-total CSRs, and bad UTF-8."""
+    with pytest.raises(ValueError, match=r"stop_route_offsets\[0\] must be 0"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(1, 1, 2)),
+        )
+
+    with pytest.raises(ValueError, match="monotonically non-decreasing"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(0, 2, 1), num_stop_routes=1),
+        )
+
+    with pytest.raises(ValueError, match=r"stop_route_offsets\[-1\] must equal 2"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(0, 1, 1), num_stop_routes=2),
+        )
+
+    with pytest.raises(ValueError, match="Invalid UTF-8 in LCMT stop_names_utf8"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_names_utf8=b"\xff\xfe"),
+        )
+
+    with pytest.raises(ValueError, match="Invalid UTF-8 in LCMT route_names_utf8"):
+        parse_timetable_binary(
+            _pack_raw_timetable(route_names_utf8=b"\xff\xfe"),
+        )
+
+
+def test_parse_timetable_binary_rejects_timetable_validate_invariants() -> None:
+    """Enforce all six Timetable::validate invariants from router-core."""
+    # (a) stop_routes index out of bounds (>= num_routes).
+    with pytest.raises(ValueError, match="stop_routes\\[0\\]=1 out of range"):
+        parse_timetable_binary(_pack_raw_timetable(stop_routes=(1, 0)))
+
+    # (b) route_stops index out of bounds (>= num_stops).
+    with pytest.raises(ValueError, match="route_stops\\[1\\]=2 out of range"):
+        parse_timetable_binary(_pack_raw_timetable(route_stops=(0, 2)))
+
+    # (c) stop_routes vs route_stops consistency: missing, extra, and unsorted.
+    with pytest.raises(ValueError, match="stop_routes mismatch at stop 1"):
+        parse_timetable_binary(
+            _pack_raw_timetable(stop_route_offsets=(0, 1, 1), stop_routes=(0,))
+        )
+
+    with pytest.raises(ValueError, match="stop_routes mismatch at stop 0"):
+        parse_timetable_binary(
+            _pack_raw_timetable(
+                stop_route_offsets=(0, 2, 3),
+                stop_routes=(0, 0, 0),
+            )
+        )
+
+    with pytest.raises(ValueError, match="stop_routes mismatch at stop 0"):
+        parse_timetable_binary(
+            _pack_raw_timetable(
+                stop_route_offsets=(0, 2, 4),
+                stop_routes=(1, 0, 0, 1),
+                route_stop_offsets=(0, 2, 4),
+                route_trip_offsets=(0, 1, 1),
+                route_mode=(0, 3),
+                route_line_id=(0, 1),
+                route_stops=(0, 1, 0, 1),
+                route_name_offsets=(0, 2, 4),
+                route_names_utf8=b"R0R1",
+            )
+        )
+
+    # (d) Per-trip stop-time count mismatches parent route stop count.
+    with pytest.raises(ValueError, match="has 1 stop times, expected 2"):
+        parse_timetable_binary(
+            _pack_raw_timetable(
+                trip_stop_time_offsets=(0, 1),
+                arrival_mins=(480,),
+                departure_mins=(480,),
+            )
+        )
+
+    # (e) Stop-time out of range (> 1680 when != 0xFFFF).
+    with pytest.raises(ValueError, match="stop time out of range"):
+        parse_timetable_binary(
+            _pack_raw_timetable(arrival_mins=(480, 1681), departure_mins=(480, 1681))
+        )
+
+    # (e) Decreasing stop times within a stop (departure < arrival).
+    with pytest.raises(ValueError, match="stop times decreasing"):
+        parse_timetable_binary(
+            _pack_raw_timetable(arrival_mins=(480, 485), departure_mins=(479, 485))
+        )
+
+    # (e) Decreasing stop times across stops (next arrival < prior departure).
+    with pytest.raises(ValueError, match="stop times decreasing"):
+        parse_timetable_binary(
+            _pack_raw_timetable(arrival_mins=(480, 484), departure_mins=(485, 486))
+        )
+
+    # (f) transfer_to_stop index out of bounds (>= num_stops).
+    with pytest.raises(ValueError, match="transfer_to_stop\\[0\\]=2 out of range"):
+        parse_timetable_binary(_pack_raw_timetable(transfer_to_stop=(2,)))
+
+
+def test_validate_snapshot_dir_rejects_corrupt_files_and_station_overflow(
+    tmp_path: Path,
+) -> None:
+    """Reject corrupt binaries, bad manifest JSON, and walks > timetable stops."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_corrupt"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="corrupt-v1",
+    )
+    originals = {name: (snap_dir / name).read_bytes() for name in SNAPSHOT_FILES}
+
+    # walks.num_stations > timetable.num_stops (sample timetable has 8 stops).
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0,) + (1,) * 20,
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / "h3_walks.bin",
+    )
+    orig_manifest = json.loads(originals["manifest.json"].decode("utf-8"))
+    (snap_dir / "manifest.json").write_text(
+        json.dumps({**orig_manifest, "stations": 20, "hexes": 1}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="exceeds timetable stop count"):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt delays.bin.
+    (snap_dir / "h3_walks.bin").write_bytes(originals["h3_walks.bin"])
+    (snap_dir / "manifest.json").write_bytes(originals["manifest.json"])
+    (snap_dir / "delays.bin").write_bytes(b"BAD_DELAYS")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt h3_walks.bin.
+    (snap_dir / "delays.bin").write_bytes(originals["delays.bin"])
+    (snap_dir / "h3_walks.bin").write_bytes(b"BAD_WALKS")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # Corrupt rents.bin.
+    (snap_dir / "h3_walks.bin").write_bytes(originals["h3_walks.bin"])
+    (snap_dir / "rents.bin").write_bytes(b"BAD_RENTS")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # Invalid JSON in manifest.json.
+    (snap_dir / "rents.bin").write_bytes(originals["rents.bin"])
+    (snap_dir / "manifest.json").write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid JSON in manifest.json"):
+        validate_snapshot_dir(snap_dir)
+
+
+def test_derive_modes_maps_timetable_route_modes_and_handles_empty() -> None:
+    """Map route_mode codes 0..=4 in canonical order and fall back when empty."""
+    assert _derive_modes((), None) == DEFAULT_MODES
+    assert _derive_modes((4, 3, 2, 1, 0), None) == (
+        "Tube",
+        "Elizabeth",
+        "Overground",
+        "DLR",
+        "National Rail",
+    )
+    assert _derive_modes((3, 0, 3), None) == ("Tube", "DLR")
+
+
+def test_build_snapshot_derives_modes_from_built_timetable_not_filtered_trips(
+    tmp_path: Path,
+) -> None:
+    """Exclude modes whose stop_times trips fall outside all commute windows."""
+    stop_times_path = tmp_path / "filtered_modes.parquet"
+    rows = [
+        # Weekday AM Tube trip (inside 06:00-10:00 window).
+        {
+            "service_day": "weekday",
+            "line": "Victoria",
+            "mode": "tube",
+            "trip_id": "vic-am-1",
+            "stop_sequence": 0,
+            "station_id": "940GZZLUKSX",
+            "station_name": "King's Cross St. Pancras",
+            "lat": 51.5308,
+            "lon": -0.1238,
+            "arrival_mins": 480,
+            "departure_mins": 480,
+        },
+        {
+            "service_day": "weekday",
+            "line": "Victoria",
+            "mode": "tube",
+            "trip_id": "vic-am-1",
+            "stop_sequence": 1,
+            "station_id": "940GZZLUEUS",
+            "station_name": "Euston",
+            "lat": 51.5282,
+            "lon": -0.1337,
+            "arrival_mins": 483,
+            "departure_mins": 483,
+        },
+        # Weekday midday DLR trip (13:00-13:04, outside AM/PM/Sat windows).
+        {
+            "service_day": "weekday",
+            "line": "DLR",
+            "mode": "dlr",
+            "trip_id": "dlr-midday-1",
+            "stop_sequence": 0,
+            "station_id": "940GZZDLBNK",
+            "station_name": "Bank DLR",
+            "lat": 51.5133,
+            "lon": -0.0886,
+            "arrival_mins": 780,
+            "departure_mins": 780,
+        },
+        {
+            "service_day": "weekday",
+            "line": "DLR",
+            "mode": "dlr",
+            "trip_id": "dlr-midday-1",
+            "stop_sequence": 1,
+            "station_id": "940GZZDLSHA",
+            "station_name": "Shadwell DLR",
+            "lat": 51.5117,
+            "lon": -0.0560,
+            "arrival_mins": 784,
+            "departure_mins": 784,
+        },
+    ]
+    pl.DataFrame(rows, schema=STOP_TIMES_SCHEMA).write_parquet(stop_times_path)
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    out_dir = tmp_path / "snap_tube_only"
+
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times_path,
+        osm_path=osm,
+        snapshot_id="tube-only",
+    )
+
+    raw_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert result.manifest.modes == ("Tube",)
+    assert raw_manifest["modes"] == ["Tube"]
+    assert raw_manifest["coverageNote"] == (
+        "Tube timetables (weekday morning, evening & late Saturday)"
+    )
+
+
+@pytest.mark.parametrize("bad_prefix", ["", "/", "../x", "a//b"])
+def test_normalize_prefix_rejects_empty_and_unsafe_prefixes(bad_prefix: str) -> None:
+    """Reject empty, root-only, traversal, and double-slash R2 prefixes."""
+    with pytest.raises(ValueError):
+        _normalize_prefix(bad_prefix)
+
+
+def test_build_snapshot_wires_live_tfl_statuses_and_arrivals(tmp_path: Path) -> None:
+    """Build delays.bin from live TfL statuses and arrivals Parquet files."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    start_utc = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
+
+    statuses_path = tmp_path / "statuses.parquet"
+    status_rows = [
+        {
+            "polled_at_utc": start_utc + timedelta(minutes=i),
+            "line_id": "victoria",
+            "line_name": "Victoria",
+            "mode_name": "tube",
+            "severity_code": 9 if i % 10 == 0 else 10,
+            "severity_desc": "Minor Delays" if i % 10 == 0 else "Good Service",
+            "reason": "Signal failure" if i % 10 == 0 else None,
+        }
+        for i in range(60)
+    ]
+    pl.DataFrame(status_rows, schema=STATUS_SCHEMA).write_parquet(statuses_path)
+
+    arrivals_path = tmp_path / "arrivals.parquet"
+    arrival_rows: list[dict[str, Any]] = []
+    for poll_idx in range(25):
+        polled_at = start_utc + timedelta(minutes=poll_idx)
+        for train_idx, tts in enumerate((120, 240, 360, 480)):
+            arrival_rows.append(
+                {
+                    "polled_at_utc": polled_at,
+                    "hub_key": "victoria",
+                    "stop_point_id": "940GZZLUKSX",
+                    "line_id": "victoria",
+                    "mode_name": "tube",
+                    "direction": "inbound",
+                    "destination_naptan_id": "940GZZLUVIC",
+                    "destination_name": "Brixton",
+                    "platform_name": "Southbound - Platform 4",
+                    "vehicle_id": f"v-{poll_idx}-{train_idx}",
+                    "expected_arrival_utc": polled_at + timedelta(seconds=tts),
+                    "time_to_station_s": tts,
+                }
+            )
+    pl.DataFrame(arrival_rows, schema=ARRIVAL_SCHEMA).write_parquet(arrivals_path)
+
+    out_dir = tmp_path / "snap_live_delays"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        tfl_statuses_path=statuses_path,
+        tfl_arrivals_path=arrivals_path,
+        osm_path=osm,
+        snapshot_id="live-delays-v1",
+    )
+
+    assert result.delays_num_profiles == 1
+    assert result.manifest.delay_profiles == 1
+    assert "delay profiles" in result.manifest.coverage_note
+
+
+def test_build_snapshot_rejects_input_overwrite_in_out_dir(tmp_path: Path) -> None:
+    """Reject building when an output file path collides with an input file."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    out_dir = tmp_path / "collide_out"
+    out_dir.mkdir()
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    walks_in_out_dir = out_dir / "h3_walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_in_out_dir,
+    )
+
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=out_dir,
+            stop_times_path=stop_times,
+            walks_bin_path=walks_in_out_dir,
+        )
+
+
+def test_publish_snapshot_detects_local_file_size_drift(tmp_path: Path) -> None:
+    """Abort publish if a local file changes size after validation."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_drift"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="drift-v1",
+    )
+
+    class MutatingS3Client(RecordingS3Client):
+        def upload_file(
+            self,
+            Filename: str,
+            Bucket: str,
+            Key: str,
+            ExtraArgs: Mapping[str, Any] | None = None,
+        ) -> None:
+            super().upload_file(Filename, Bucket, Key, ExtraArgs=ExtraArgs)
+            if Key.endswith("/timetable.bin"):
+                # Append a byte to the next file before it is uploaded.
+                delays_path = snap_dir / "delays.bin"
+                delays_path.write_bytes(delays_path.read_bytes() + b"\x00")
+
+    client = MutatingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+
+    with pytest.raises(RuntimeError, match="Local file changed during publish"):
+        publish_snapshot(snapshot_dir=snap_dir, store=store)
+
+    uploaded_keys = [key for key, _ in client.upload_log]
+    assert uploaded_keys == ["snapshots/drift-v1/timetable.bin"]
+
+
+def test_publish_snapshot_uses_r2_store_from_env_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Construct R2Store via R2Store.from_env() when store is omitted."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_env"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="env-v1",
+    )
+
+    client = RecordingS3Client()
+    seen_configs: list[R2Config] = []
+
+    def fake_create_s3_client(config: R2Config) -> RecordingS3Client:
+        seen_configs.append(config)
+        return client
+
+    monkeypatch.setenv("R2_ENDPOINT", "https://env.r2.test")
+    monkeypatch.setenv("R2_BUCKET", "env-bucket")
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "env-id")
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "env-secret")
+    monkeypatch.setattr(r2, "_create_s3_client", fake_create_s3_client)
+
+    result = publish_snapshot(snapshot_dir=snap_dir, prefix="snapshots")
+
+    assert not result.dry_run
+    assert seen_configs == [
+        R2Config("https://env.r2.test", "env-bucket", "env-id", "env-secret")
+    ]
+    assert [key for key, _ in client.upload_log] == [
+        *(f"snapshots/env-v1/{name}" for name in SNAPSHOT_BINARY_FILES),
+        "snapshots/env-v1/manifest.json",
+    ]
