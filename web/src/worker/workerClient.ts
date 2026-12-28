@@ -184,6 +184,9 @@ export class RouterWorkerClient {
     readonly trip: WeekdayTrip;
     readonly pinA: PinInput;
     readonly pinB: PinInput | null;
+    readonly morningArriveMins?: number;
+    readonly eveningDepartMins?: number;
+    readonly satLateDepartMins?: number;
   }): Promise<HexExplanation> {
     const requestId = this.allocateId();
     const promise = this.explainSeq.enqueue(requestId);

@@ -9,8 +9,11 @@ import {
 import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
-  RELIABILITY_LABELS,
+  formatClockMins,
+  formatReliabilityLabel,
   isHomebound,
+  resolveCommuteTimes,
+  type CommuteTimes,
   type HexCommuteCell,
   type HexExplanation,
   type IsochroneRequest,
@@ -2027,7 +2030,9 @@ export class LondonDemoEngine {
     trip: WeekdayTrip,
     pinA: PinInput,
     pinB: PinInput | null,
+    times?: Partial<CommuteTimes>,
   ): HexExplanation {
+    const resolvedTimes = resolveCommuteTimes(times);
     const hex = this.hexById.get(h3Index);
     if (!hex) {
       throw new Error(`Unknown H3 cell: ${h3Index}`);
@@ -2057,6 +2062,7 @@ export class LondonDemoEngine {
         evalA.satLateMins,
         mode,
         trip,
+        resolvedTimes,
       );
       return {
         h3Index: hex.h3Index,
@@ -2101,6 +2107,7 @@ export class LondonDemoEngine {
       bindingEval.satLateMins,
       mode,
       trip,
+      resolvedTimes,
     );
 
     const coupleDriver = `Couple overlap is governed by ${bindingTarget}: ${baseDriver}`;
@@ -2563,10 +2570,11 @@ export class LondonDemoEngine {
     satLateMins: number | null,
     mode: ReliabilityMode,
     trip: WeekdayTrip,
+    times: CommuteTimes,
   ): string {
     const direction = isHomebound(mode, trip) ? "from" : "to";
     if (activeMins === null) {
-      return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${RELIABILITY_LABELS[mode]} ${direction} ${targetName}.`;
+      return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
     }
 
     if (legs.length === 0) {
@@ -2595,13 +2603,14 @@ export class LondonDemoEngine {
         : 0;
 
     if (mode === "sat_late") {
+      const satClock = formatClockMins(times.satLateDepartMins);
       const matchingLine = Object.values(LINES).find(
         (line) => line.name === worstLeg.routeName,
       );
       if (matchingLine?.hasNightTube) {
-        return `Night Tube / Night Overground on the ${worstLeg.routeName} keeps Saturday 23:30 overhead modest (+${satDelta} min vs Scheduled).`;
+        return `Night Tube / Night Overground on the ${worstLeg.routeName} keeps Saturday ${satClock} overhead modest (+${satDelta} min vs Scheduled).`;
       }
-      return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday 23:30 departures from ${targetName}.`;
+      return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday ${satClock} departures from ${targetName}.`;
     }
 
     return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min P90 delay on ${worstLeg.routeName}. The P90 journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;

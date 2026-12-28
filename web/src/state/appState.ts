@@ -1,6 +1,7 @@
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import {
+  DEFAULT_COMMUTE_TIMES,
   getOfficeHub,
   hubToPinInput,
   type EngineSource,
@@ -15,6 +16,9 @@ import {
 export interface AppState {
   readonly mode: ReliabilityMode;
   readonly trip: WeekdayTrip;
+  readonly morningArriveMins: number;
+  readonly eveningDepartMins: number;
+  readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
   readonly overlayMode: MapOverlayMode;
@@ -39,6 +43,9 @@ export function createInitialAppState(): AppState {
   return {
     mode: "p90",
     trip: "morning",
+    morningArriveMins: DEFAULT_COMMUTE_TIMES.morningArriveMins,
+    eveningDepartMins: DEFAULT_COMMUTE_TIMES.eveningDepartMins,
+    satLateDepartMins: DEFAULT_COMMUTE_TIMES.satLateDepartMins,
     maxCutoffMins: 60,
     maxRentGbp: 4000,
     overlayMode: "commute",
