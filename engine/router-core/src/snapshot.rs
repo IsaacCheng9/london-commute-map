@@ -30,6 +30,8 @@ pub const MAX_WALK_MINS: u8 = 20;
 pub const MAX_CANCEL_BPS: u16 = 10_000;
 /// Number of delay quantiles stored per delay profile.
 pub const DELAY_QUANTILE_COUNT: usize = 9;
+/// Latest stop time in minutes since midnight (04:00 the next day).
+pub const MAX_STOP_TIME_MINS: u16 = 28 * 60;
 /// Sentinel indicating a stop time is not served.
 pub const NOT_SERVED: u16 = u16::MAX;
 /// Sentinel indicating a trip has no delay profile (deterministic).
@@ -142,6 +144,18 @@ pub enum SnapshotError {
         expected: usize,
         actual: usize,
     },
+    StopTimeOutOfRange {
+        trip_id: usize,
+        stop_index: usize,
+        value: u16,
+    },
+    StopTimesDecreasing {
+        trip_id: usize,
+        stop_index: usize,
+    },
+    StopRoutesMismatch {
+        stop_id: usize,
+    },
     InvalidUtf8 {
         field: &'static str,
         index: usize,
@@ -234,6 +248,25 @@ impl fmt::Display for SnapshotError {
             } => write!(
                 f,
                 "route {route_id} trip {trip_id} has {actual} stop times, expected {expected}"
+            ),
+            Self::StopTimeOutOfRange {
+                trip_id,
+                stop_index,
+                value,
+            } => write!(
+                f,
+                "trip {trip_id} has time {value} at stop index {stop_index}, maximum {MAX_STOP_TIME_MINS}"
+            ),
+            Self::StopTimesDecreasing {
+                trip_id,
+                stop_index,
+            } => write!(
+                f,
+                "trip {trip_id} goes back in time at stop index {stop_index}"
+            ),
+            Self::StopRoutesMismatch { stop_id } => write!(
+                f,
+                "stop_routes for stop {stop_id} does not match the routes that call there in route_stops"
             ),
             Self::InvalidUtf8 { field, index } => {
                 write!(f, "invalid UTF-8 in {field} at entry {index}")
@@ -1099,7 +1132,71 @@ impl Timetable {
         self.rev_transfer_walk_mins = rev_walk;
     }
 
-    /// Validates all CSR offsets, array lengths, indices, trip stop counts, and UTF-8 strings.
+    /// Checks that times along every trip never decrease and stay within the
+    /// service day. Skips `NOT_SERVED` entries.
+    fn validate_stop_times(&self) -> Result<(), SnapshotError> {
+        for trip_id in 0..self.num_trips() {
+            let (arrivals, departures) = self.trip_stop_times(trip_id);
+            let mut previous = 0;
+            for (stop_index, (&arrival, &departure)) in arrivals.iter().zip(departures).enumerate()
+            {
+                for value in [arrival, departure] {
+                    if value == NOT_SERVED {
+                        continue;
+                    }
+                    if value > MAX_STOP_TIME_MINS {
+                        return Err(SnapshotError::StopTimeOutOfRange {
+                            trip_id,
+                            stop_index,
+                            value,
+                        });
+                    }
+                    if value < previous {
+                        return Err(SnapshotError::StopTimesDecreasing {
+                            trip_id,
+                            stop_index,
+                        });
+                    }
+                    previous = value;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that `stop_routes` lists exactly the routes calling at each stop,
+    /// once each and in ascending order.
+    ///
+    /// Visits routes in ascending order and advances one cursor per stop, so
+    /// each call must match the next entry in that stop's list.
+    fn validate_stop_routes(&self) -> Result<(), SnapshotError> {
+        let num_stops = self.num_stops();
+        let mut listed = vec![0usize; num_stops];
+        for route_id in 0..self.num_routes() {
+            let route = route_id as u16;
+            for &stop in self.stops_of_route(route_id) {
+                let stop_id = usize::from(stop);
+                let routes = self.routes_at_stop(stop_id);
+                let next = listed[stop_id];
+                // Loop routes call at the same stop twice but are listed once.
+                if next > 0 && routes[next - 1] == route {
+                    continue;
+                }
+                if routes.get(next) != Some(&route) {
+                    return Err(SnapshotError::StopRoutesMismatch { stop_id });
+                }
+                listed[stop_id] += 1;
+            }
+        }
+        // Reject leftover entries for routes that never call at the stop.
+        match (0..num_stops).find(|&stop| listed[stop] != self.routes_at_stop(stop).len()) {
+            Some(stop_id) => Err(SnapshotError::StopRoutesMismatch { stop_id }),
+            None => Ok(()),
+        }
+    }
+
+    /// Validates all CSR offsets, array lengths, indices, stop times, stop-to-route
+    /// consistency, and UTF-8 strings.
     pub fn validate(&self) -> Result<(), SnapshotError> {
         if self.stop_route_offsets.is_empty() {
             return Err(SnapshotError::InvalidCsrOffsets {
@@ -1250,6 +1347,9 @@ impl Timetable {
                 }
             }
         }
+
+        self.validate_stop_times()?;
+        self.validate_stop_routes()?;
 
         validate_csr(
             &self.transfer_offsets,
