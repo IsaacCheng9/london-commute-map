@@ -8,7 +8,7 @@
 
 Most commute maps assume every train runs on time. This one also shows what happens when trains are late or cancelled, and how long it takes to get home late on a Saturday. Pick an office, and the map colours each neighbourhood by its door-to-door time, including walking and changes.
 
-![Commute times to King's Cross on a bad day, with the journey from Peckham Rye broken down step by step](https://github.com/user-attachments/assets/38a153df-0bde-43c4-82a1-380c6131211a)
+![Commute times to King's Cross on a bad day, with the journey from Peckham Rye broken down step by step](https://github.com/user-attachments/assets/1d9c487c-90ef-406d-b2ca-1c9ae9ea2abd)
 
 > [!NOTE]
 > This is a work in progress. The map runs on built-in demo data, so its times, delays and rents are illustrative. See [Project Status](#project-status) for what uses real data.
@@ -21,36 +21,37 @@ Most commute maps assume every train runs on time. This one also shows what happ
 
   | View | What it shows |
   | --- | --- |
-  | Scheduled | Arriving by 09:00 on a weekday, if every train runs on time |
+  | Scheduled | On a weekday, if every train runs on time |
   | P50 | A typical day – half of journeys take this long or less |
   | P90 | A bad day – 9 in 10 journeys take this long or less |
   | Sat 23:30 | Getting home when you leave at 23:30 on a Saturday |
 
+- **Morning and evening commutes** – switch weekday views between arriving by 09:00 and leaving the office at 17:30
 - **Journey breakdown** – click a neighbourhood to see each walk, train and change, and which part is most likely to go wrong
 - **Two offices** – find areas that work for both you and a partner
 - **Rents** – colour the map by monthly rent, or fade out areas over your budget
-- **Any workplace** – choose one of seven office areas or drop your own pin
+- **Any workplace** – choose one of 11 office areas or drop your own pin
 
 ## Screenshots
 
 <details>
 <summary>The same commute if every train runs on time</summary>
 
-![Scheduled commute times to King's Cross](https://github.com/user-attachments/assets/bc994344-77b8-4979-955d-fd8855108ea9)
+![Scheduled commute times to King's Cross](https://github.com/user-attachments/assets/ba507d11-e77b-4cc9-bbf5-580f2a516a53)
 
 </details>
 
 <details>
 <summary>Areas that suit two offices, even on a bad day</summary>
 
-![Commute times on a bad day that work for both King's Cross and Canary Wharf](https://github.com/user-attachments/assets/a73ee982-fa6c-4022-aa2d-e7b9f12a6c76)
+![Commute times on a bad day that work for both King's Cross and Canary Wharf](https://github.com/user-attachments/assets/10786d72-a55b-48db-8e76-c14a105a97ca)
 
 </details>
 
 <details>
 <summary>Areas you can reach on a bad day, coloured by monthly rent</summary>
 
-![Areas within reach of King's Cross on a bad day, coloured by monthly rent](https://github.com/user-attachments/assets/60ed93c5-974a-4f34-af03-22afd16f384e)
+![Areas within reach of King's Cross on a bad day, coloured by monthly rent](https://github.com/user-attachments/assets/6d9f4541-0694-4c57-88fc-530a32d333b1)
 
 </details>
 
@@ -167,13 +168,12 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 
 | Part | Status |
 | --- | --- |
-| Map | Works with demo data |
+| Map | Works with demo data, including morning and evening switching (the demo uses the same times both ways) |
 | Routing engine | Works with sample data |
 | Tube and DLR timetables | Built from TfL data, for weekday mornings, weekday evenings and late Saturdays |
 | Walking times | Built from OpenStreetMap |
 | Rents and sale prices | Can be built, but the source files need preparing by hand |
 | Delays and cancellations | Live TfL data is being collected, but isn't used yet |
-| Evening commutes on the map | Not started |
 | Overground, Elizabeth line and National Rail | Not started, as TfL's timetables don't include them |
 
 ## Data Sources

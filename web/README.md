@@ -22,9 +22,9 @@ Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles
 
 ## How Results Are Calculated
 
-- Weekday views arrive by 09:00. The Saturday view leaves the office at 23:30 and shows scheduled times. The demo has no timetable, so it estimates both from fixed waits and journey times.
+- Weekday views either arrive by 09:00 or leave the office at 17:30. The Saturday view leaves the office at 23:30 and shows scheduled times. The demo has no timetable, so it estimates commutes from fixed waits and journey times and uses the same times for weekday mornings and evenings.
 - P50 and P90 depend on the engine. The demo adds fixed delays for each line, while the Rust engine uses 50 random draws with a fixed seed. Both give the same result every time.
-- With real data, each preset office must match a station name in `timetable.bin`. King's Cross doesn't match TfL's 'King's Cross St. Pancras' yet.
+- With real data, each preset office maps to a station name in `timetable.bin` (for example, Soho / Mayfair maps to Oxford Circus and King's Cross maps to King's Cross St. Pancras).
 - A dropped pin uses the station with the shortest walk, and that walk is added to the journey.
 - With two offices, each area shows the longer of the two commutes.
 - With real data, National Rail reliability will be per service, but TfL reliability will only be per line. The journey card explains this.
