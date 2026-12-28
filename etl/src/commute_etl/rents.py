@@ -821,23 +821,18 @@ def build_rents_table(
         read_hex_filter(hex_filter_path) if hex_filter_path is not None else None
     )
 
-    if postcodes.height == 0:
-        return pl.DataFrame(schema=RENTS_SCHEMA)
+    # Load every source even if no hexes remain, so invalid files are rejected.
+    ons_rents = _load_ons_rents(ons_rents_path) if ons_rents_path is not None else None
+    ppd = _load_ppd(ppd_path, since_date=since_date) if ppd_path is not None else None
 
     base = postcodes.select("hex_h3").unique()
     if hex_filter is not None:
-        if not hex_filter:
-            return pl.DataFrame(schema=RENTS_SCHEMA)
         filter_df = pl.DataFrame(
             {"hex_h3": pl.Series("hex_h3", sorted(hex_filter), dtype=pl.UInt64)}
         )
         base = base.join(filter_df, on="hex_h3", how="semi")
 
-    if base.height == 0:
-        return pl.DataFrame(schema=RENTS_SCHEMA)
-
-    if ons_rents_path is not None:
-        ons_rents = _load_ons_rents(ons_rents_path)
+    if ons_rents is not None:
         rents_by_hex = _aggregate_ons_rents_by_hex(postcodes, ons_rents)
         base = base.join(rents_by_hex, on="hex_h3", how="left")
     else:
@@ -845,8 +840,7 @@ def build_rents_table(
             pl.lit(None, dtype=pl.Float64).alias("median_rent_raw")
         )
 
-    if ppd_path is not None:
-        ppd = _load_ppd(ppd_path, since_date=since_date)
+    if ppd is not None:
         prices_by_hex = _aggregate_ppd_prices_by_hex(
             postcodes, ppd, min_ppd_sales=min_ppd_sales
         )

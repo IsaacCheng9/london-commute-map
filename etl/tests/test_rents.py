@@ -1290,6 +1290,53 @@ def test_empty_and_disjoint_inputs_return_empty_or_zero_metrics(
     assert disjoint_table.schema == rents.RENTS_SCHEMA
 
 
+@pytest.mark.parametrize("empty_by", ["postcodes", "empty_filter", "disjoint_filter"])
+@pytest.mark.parametrize("bad_source", [None, "ons", "ppd", "hex_filter"])
+def test_empty_output_still_validates_every_source(
+    tmp_path: Path, empty_by: str, bad_source: str | None
+) -> None:
+    """Reject invalid sources even when no hexes remain in the output."""
+    (_cell, lat, lon), (other, _lat, _lon) = _distinct_london_hexes(2)
+    postcodes = tmp_path / "postcodes.csv"
+    row = "" if empty_by == "postcodes" else f"SW1A 1AA,{lat},{lon},L1\n"
+    postcodes.write_text(f"postcode,lat,lon,lsoa\n{row}")
+    ons = tmp_path / "ons.csv"
+    ons.write_text("area_code,median_rent_gbp\nL1,2000\n")
+    ppd = tmp_path / "ppd.csv"
+    ppd.write_text("price,postcode,date_of_transfer\n500000,SW1A 1AA,2024-06-01\n")
+    hex_filter = tmp_path / "filter.csv"
+    hex_filter.write_text(
+        "hex_h3\n" if empty_by == "empty_filter" else f"hex_h3\n{other}\n"
+    )
+
+    def _build() -> pl.DataFrame:
+        return rents.build_rents_table(
+            postcodes_path=postcodes,
+            ons_rents_path=ons,
+            ppd_path=ppd,
+            hex_filter_path=hex_filter,
+            since_date=date(2024, 1, 1),
+        )
+
+    if bad_source is None:
+        table = _build()
+        assert table.height == 0
+        assert table.schema == rents.RENTS_SCHEMA
+        return
+
+    if bad_source == "ons":
+        ons.write_text("area_code\nL1\n")
+        message = "median_rent_gbp"
+    elif bad_source == "ppd":
+        ppd.write_text("price,postcode\n500000,SW1A 1AA\n")
+        message = "date_of_transfer"
+    else:
+        hex_filter.write_text("other\n1\n")
+        message = "hex_h3"
+    with pytest.raises(ValueError, match=message):
+        _build()
+
+
 def test_input_schema_validation_errors(tmp_path: Path) -> None:
     """Raise ValueError on missing required columns or malformed PPD CSVs."""
     bad_pc = tmp_path / "bad_postcodes.csv"
