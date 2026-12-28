@@ -1305,3 +1305,156 @@ fn query_validation_rejects_invalid_inputs() {
         }
     );
 }
+
+#[test]
+fn faster_walk_cannot_replace_transit_before_another_walk() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![],
+        delay_quantiles_s: vec![],
+    };
+    for reverse in [false, true] {
+        let mut builder = TimetableBuilder::new();
+        let a = builder.add_stop("A");
+        let b = builder.add_stop("B");
+        let c = builder.add_stop("C");
+        builder.add_transfer(a, b, 3);
+        builder.add_transfer(b, c, 3);
+        let stops = if reverse { vec![b, c] } else { vec![a, b] };
+        let line = builder.add_route("Train", TransitMode::Tube, 1, stops);
+        builder.add_trip(
+            line,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![485, 490],
+            vec![485, 490],
+        );
+        let tt = builder.build().unwrap();
+        let origin = [a];
+        let destination = [c];
+        let (query, end, expected, walk_time, kinds) = if reverse {
+            (
+                RaptorQuery::arrive_by(&destination, 490, WINDOW_WEEKDAY_AM),
+                a,
+                482,
+                487,
+                [LegKind::Transfer, LegKind::Transit],
+            )
+        } else {
+            (
+                RaptorQuery::depart_after(&origin, 485, WINDOW_WEEKDAY_AM),
+                c,
+                493,
+                488,
+                [LegKind::Transit, LegKind::Transfer],
+            )
+        };
+        let result = run_raptor(&tt, &query, None).unwrap();
+        assert_eq!(result.best_times[usize::from(b)], walk_time);
+        assert_eq!(result.best_times[usize::from(end)], expected);
+        let legs = result.reconstruct_legs(end, &tt, &delays);
+        assert_eq!(legs.iter().map(|leg| leg.kind).collect::<Vec<_>>(), kinds);
+        assert_reconstructed_invariants(&result, query.target_stops, &tt, &delays);
+        let cancelled = run_raptor(&tt, &query, Some(&[TRIP_CANCELLED])).unwrap();
+        assert_eq!(cancelled.best_times[usize::from(end)], UNREACHABLE);
+    }
+}
+
+#[test]
+fn delayed_interchange_uses_effective_departures_but_preserves_first_board_time() {
+    for walk in [0, 3] {
+        let mut builder = TimetableBuilder::new();
+        let a = builder.add_stop("A");
+        let b = builder.add_stop("B");
+        let c = builder.add_stop("C");
+        let platform = if walk == 0 {
+            b
+        } else {
+            let platform = builder.add_stop("Platform");
+            builder.add_transfer(b, platform, walk);
+            platform
+        };
+        let first = builder.add_route("First", TransitMode::Tube, 1, vec![a, b]);
+        builder.add_trip(first, WINDOW_WEEKDAY_AM, 0, vec![480, 500], vec![480, 500]);
+        let last = builder.add_route("Last", TransitMode::Tube, 2, vec![platform, c]);
+        builder.add_trip(last, WINDOW_WEEKDAY_AM, 1, vec![502, 520], vec![502, 520]);
+        let tt = builder.build().unwrap();
+        let origin = [a];
+        let destination = [c];
+        for (query, end, duration) in [
+            (
+                RaptorQuery::arrive_by(&destination, 530, WINDOW_WEEKDAY_AM),
+                a,
+                50,
+            ),
+            (
+                RaptorQuery::depart_after(&origin, 480, WINDOW_WEEKDAY_AM),
+                c,
+                45,
+            ),
+        ] {
+            for delay in [4, 8] {
+                let delays = DelayTable {
+                    flags: 0,
+                    p_cancel_bps: vec![0, 0],
+                    delay_quantiles_s: [[i16::try_from(delay * 60).unwrap(); 9], [300; 9]].concat(),
+                };
+                let res = run_raptor(&tt, &query, Some(&[delay, 5])).unwrap();
+                let expected = if delay == 4 { duration } else { UNREACHABLE };
+                let index = usize::from(end);
+                assert_eq!(res.durations[index], expected);
+                let mc = run_monte_carlo_sequential(&tt, &delays, &query, 5, 42).unwrap();
+                assert_eq!(mc.p50_mins[index], expected);
+                assert_eq!(mc.p90_mins[index], expected);
+                assert_reconstructed_invariants(&res, query.target_stops, &tt, &delays);
+                if delay == 4 {
+                    let legs = res.reconstruct_legs(end, &tt, &delays);
+                    assert_eq!(legs.len(), if walk == 0 { 2 } else { 3 });
+                    assert_eq!(legs[0].arrival_mins, Some(504));
+                    assert_eq!(legs.last().unwrap().departure_mins, Some(507));
+                    if query.mode == QueryMode::ArriveBy {
+                        assert_eq!(res.best_times[usize::from(b)], 502 - u16::from(walk));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reverse_parents_follow_the_selected_scheduled_or_effective_trip() {
+    let mut builder = TimetableBuilder::new();
+    let a = builder.add_stop("A");
+    let b = builder.add_stop("B");
+    let c = builder.add_stop("C");
+    for (name, from, to, times) in [
+        ("Feeder", a, b, [480, 506]),
+        ("Delayed", b, c, [502, 520]),
+        ("On time", b, c, [505, 521]),
+    ] {
+        let route = builder.add_route(name, TransitMode::Tube, 1, vec![from, to]);
+        builder.add_trip(
+            route,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            times.to_vec(),
+            times.to_vec(),
+        );
+    }
+    let tt = builder.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![],
+        delay_quantiles_s: vec![],
+    };
+    let target = [c];
+    let query = RaptorQuery::arrive_by(&target, 530, WINDOW_WEEKDAY_AM);
+    let res = run_raptor(&tt, &query, Some(&[0, 5, 0])).unwrap();
+    assert_eq!(res.best_times, [480, 505, 530]);
+    let from_b = res.reconstruct_legs(b, &tt, &delays);
+    assert_eq!(from_b[0].route_name.as_deref(), Some("On time"));
+    let from_a = res.reconstruct_legs(a, &tt, &delays);
+    assert_eq!(from_a[1].route_name.as_deref(), Some("Delayed"));
+    assert_eq!(from_a[1].departure_mins, Some(507));
+    assert_reconstructed_invariants(&res, &target, &tt, &delays);
+}

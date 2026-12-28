@@ -4,6 +4,11 @@
 //! queries, per-draw trip cancellations and delays (without assuming FIFO trip
 //! order after perturbation), midnight rollover times, and parent-pointer
 //! journey reconstruction.
+//!
+//! Trips and interchanges always use effective (delayed) times. Arrive-By
+//! results additionally assume the traveller turns up for the scheduled
+//! departure of their first trip, so a late first trip never shortens the
+//! reported duration.
 
 use std::fmt;
 
@@ -155,9 +160,9 @@ impl TripPerturbation {
     }
 }
 
-/// Transit or seed parent pointer recorded during a single RAPTOR run.
+/// Parent of the best transit-only (or seed) time at a stop in one round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TransitParent {
+enum TransitParent {
     None,
     Seed,
     Transit {
@@ -170,11 +175,35 @@ pub(crate) enum TransitParent {
     },
 }
 
-/// Footpath transfer parent recorded during same-round footpath relaxation.
+/// Parent of the best overall time at a stop in one round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TransferParent {
-    pub(crate) peer_stop: u16,
-    pub(crate) walk_mins: u8,
+enum LabelParent {
+    /// The overall time did not improve in this round.
+    None,
+    /// Follow the [`TransitParent`] of the same stop and round.
+    Transit,
+    /// Walk to or from `peer_stop`, then follow its [`TransitParent`] in the
+    /// same round so that footpaths never chain.
+    Transfer { peer_stop: u16, walk_mins: u8 },
+}
+
+/// Parent pointers for one set of [`Labels`], indexed by round then stop.
+#[derive(Debug, Clone)]
+struct ParentTables {
+    transit: Vec<TransitParent>,
+    label: Vec<LabelParent>,
+    best_round: Vec<u8>,
+}
+
+impl ParentTables {
+    fn new(num_stops: usize, max_rounds: u8) -> Self {
+        let slots = (usize::from(max_rounds) + 1) * num_stops;
+        Self {
+            transit: vec![TransitParent::None; slots],
+            label: vec![LabelParent::None; slots],
+            best_round: vec![0; num_stops],
+        }
+    }
 }
 
 /// Leg type in a reconstructed journey.
@@ -211,13 +240,15 @@ pub struct RaptorResult {
     pub mode: QueryMode,
     pub time_mins: u16,
     pub max_rounds: u8,
-    /// Optimal arrival (Forward) or latest departure (Reverse) timestamp per stop.
+    /// Earliest effective arrival (Forward) or latest scheduled departure
+    /// (Reverse) timestamp per stop.
     pub best_times: Vec<u16>,
     /// Optimal transit duration per stop (`UNREACHABLE` if unreachable).
     pub durations: Vec<u16>,
-    best_round: Vec<u8>,
-    transit_parents: Vec<TransitParent>,
-    transfer_parents: Vec<Option<TransferParent>>,
+    routing_parents: ParentTables,
+    /// Parents for the first leg of Arrive-By journeys, whose reported time
+    /// uses the scheduled rather than the effective departure.
+    reported_parents: Option<ParentTables>,
     num_stops: usize,
 }
 
@@ -240,16 +271,20 @@ impl RaptorResult {
         }
 
         let mut legs = Vec::new();
-        let mut round = usize::from(self.best_round[stop_idx]);
+        let mut parents = self
+            .reported_parents
+            .as_ref()
+            .unwrap_or(&self.routing_parents);
+        let mut round = usize::from(parents.best_round[stop_idx]);
         let mut current = stop_id;
         let max_steps = usize::from(self.max_rounds) + 1;
 
         for _ in 0..max_steps {
             let slot = round * self.num_stops + usize::from(current);
-            if let Some(TransferParent {
+            if let LabelParent::Transfer {
                 peer_stop,
                 walk_mins,
-            }) = self.transfer_parents[slot]
+            } = parents.label[slot]
             {
                 let (from_stop, to_stop) = match self.mode {
                     QueryMode::ArriveBy => (current, peer_stop),
@@ -274,10 +309,10 @@ impl RaptorResult {
                 current = peer_stop;
             }
 
-            // Always resolve `current` strictly from `transit_parents` after
-            // any same-round transfer so footpaths never chain within a round.
+            // Resolve `current` strictly from its transit parent after any
+            // same-round transfer so footpaths never chain within a round.
             let transit_slot = round * self.num_stops + usize::from(current);
-            match self.transit_parents[transit_slot] {
+            match parents.transit[transit_slot] {
                 TransitParent::None | TransitParent::Seed => break,
                 TransitParent::Transit {
                     route_id,
@@ -325,17 +360,14 @@ impl RaptorResult {
                         QueryMode::ArriveBy => alight_stop,
                         QueryMode::DepartAfter => board_stop,
                     };
-                    // Jump to the latest prior round where `next_stop` was improved.
-                    let mut next_round = None;
-                    for r in (0..round).rev() {
-                        let prior_slot = r * self.num_stops + usize::from(next_stop);
-                        if self.transfer_parents[prior_slot].is_some()
-                            || !matches!(self.transit_parents[prior_slot], TransitParent::None)
-                        {
-                            next_round = Some(r);
-                            break;
-                        }
-                    }
+                    // Only the first leg can follow the scheduled departure. The
+                    // rest follow the latest prior round that improved the time
+                    // used to check this interchange.
+                    parents = &self.routing_parents;
+                    let next_round = (0..round).rev().find(|r| {
+                        parents.label[r * self.num_stops + usize::from(next_stop)]
+                            != LabelParent::None
+                    });
                     let Some(r) = next_round else {
                         break;
                     };
@@ -352,15 +384,151 @@ impl RaptorResult {
     }
 }
 
+/// Return whether `candidate` beats `current` in the direction of `mode`.
+#[inline]
+fn improves(mode: QueryMode, candidate: u16, current: u16) -> bool {
+    current == UNREACHABLE
+        || match mode {
+            QueryMode::ArriveBy => candidate > current,
+            QueryMode::DepartAfter => candidate < current,
+        }
+}
+
+/// Best known times per stop, keeping transit-only times apart from overall
+/// times.
+///
+/// A walk may only follow a trip or a target stop, never another walk. A
+/// faster walk to a stop must therefore not hide the slower trip there that
+/// can still precede an onward walk.
+#[derive(Debug, Clone)]
+struct Labels {
+    best: Vec<u16>,
+    transit: Vec<u16>,
+    /// Round of the last transit improvement, used to queue each stop once.
+    transit_round: Vec<u8>,
+    transit_updates: Vec<u16>,
+    parents: Option<ParentTables>,
+}
+
+impl Labels {
+    fn new(num_stops: usize) -> Self {
+        Self {
+            best: vec![UNREACHABLE; num_stops],
+            transit: vec![UNREACHABLE; num_stops],
+            transit_round: vec![0; num_stops],
+            transit_updates: Vec::with_capacity(num_stops),
+            parents: None,
+        }
+    }
+
+    /// Clear all times, then seed `target_stops` at `time_mins` in round 0.
+    fn seed(&mut self, target_stops: &[u16], time_mins: u16) {
+        self.best.fill(UNREACHABLE);
+        self.transit.fill(UNREACHABLE);
+        self.transit_round.fill(0);
+        self.transit_updates.clear();
+        self.transit_updates.extend_from_slice(target_stops);
+        for &stop_id in target_stops {
+            let stop = usize::from(stop_id);
+            self.best[stop] = time_mins;
+            self.transit[stop] = time_mins;
+            if let Some(parents) = &mut self.parents {
+                parents.transit[stop] = TransitParent::Seed;
+                parents.label[stop] = LabelParent::Transit;
+            }
+        }
+    }
+
+    /// Record a trip reaching `stop_id`, returning whether the overall time
+    /// improved.
+    #[inline]
+    fn offer_transit(
+        &mut self,
+        mode: QueryMode,
+        round: u8,
+        stop_id: u16,
+        time_mins: u16,
+        parent: impl FnOnce() -> TransitParent,
+    ) -> bool {
+        let stop = usize::from(stop_id);
+        if !improves(mode, time_mins, self.transit[stop]) {
+            return false;
+        }
+        self.transit[stop] = time_mins;
+        if self.transit_round[stop] != round {
+            self.transit_round[stop] = round;
+            self.transit_updates.push(stop_id);
+        }
+        let improved = improves(mode, time_mins, self.best[stop]);
+        if improved {
+            self.best[stop] = time_mins;
+        }
+        if let Some(parents) = &mut self.parents {
+            let slot = usize::from(round) * self.best.len() + stop;
+            parents.transit[slot] = parent();
+            if improved {
+                parents.label[slot] = LabelParent::Transit;
+                parents.best_round[stop] = round;
+            }
+        }
+        improved
+    }
+
+    /// Relax footpaths from the transit-only times improved in `round`,
+    /// calling `on_improved` for each stop whose overall time improves.
+    fn relax_footpaths(
+        &mut self,
+        timetable: &Timetable,
+        mode: QueryMode,
+        round: u8,
+        mut on_improved: impl FnMut(u16),
+    ) {
+        let round_offset = usize::from(round) * self.best.len();
+        for &peer_stop in &self.transit_updates {
+            let peer = usize::from(peer_stop);
+            let peer_time = self.transit[peer];
+            let (stops, walks) = match mode {
+                QueryMode::ArriveBy => timetable.transfers_to(peer),
+                QueryMode::DepartAfter => timetable.transfers_from(peer),
+            };
+            for (&stop_id, &walk_mins) in stops.iter().zip(walks) {
+                let walk = u16::from(walk_mins);
+                let candidate = match mode {
+                    QueryMode::ArriveBy => peer_time.checked_sub(walk),
+                    QueryMode::DepartAfter => peer_time.checked_add(walk),
+                };
+                let Some(time_mins) = candidate.filter(|&time| time != UNREACHABLE) else {
+                    continue;
+                };
+                let stop = usize::from(stop_id);
+                if improves(mode, time_mins, self.best[stop]) {
+                    self.best[stop] = time_mins;
+                    on_improved(stop_id);
+                    if let Some(parents) = &mut self.parents {
+                        parents.label[round_offset + stop] = LabelParent::Transfer {
+                            peer_stop,
+                            walk_mins,
+                        };
+                        parents.best_round[stop] = round;
+                    }
+                }
+            }
+        }
+        self.transit_updates.clear();
+    }
+}
+
 /// Reusable scratch buffers for zero-allocation RAPTOR execution across Monte Carlo draws.
 #[derive(Debug, Clone)]
 pub struct RaptorScratch {
-    best: Vec<u16>,
+    /// Times that decide which trips and interchanges are feasible.
+    routing: Labels,
+    /// Arrive-By only: times reported to the traveller, which use the
+    /// scheduled departure of the first trip and never affect feasibility.
+    reported: Labels,
     prev_round: Vec<u16>,
-    curr_round: Vec<u16>,
     marked_stops: Vec<u16>,
     next_marked: Vec<u16>,
-    transit_updates: Vec<(u16, u16)>,
     prev_stop_mark_gen: Vec<u32>,
     curr_stop_mark_gen: Vec<u32>,
     route_touch_gen: Vec<u32>,
@@ -374,12 +542,11 @@ impl RaptorScratch {
         let num_stops = timetable.num_stops();
         let num_routes = timetable.num_routes();
         Self {
-            best: vec![UNREACHABLE; num_stops],
+            routing: Labels::new(num_stops),
+            reported: Labels::new(num_stops),
             prev_round: vec![UNREACHABLE; num_stops],
-            curr_round: vec![UNREACHABLE; num_stops],
             marked_stops: Vec::with_capacity(num_stops),
             next_marked: Vec::with_capacity(num_stops),
-            transit_updates: Vec::with_capacity(num_stops),
             prev_stop_mark_gen: vec![0; num_stops],
             curr_stop_mark_gen: vec![0; num_stops],
             route_touch_gen: vec![0; num_routes],
@@ -389,10 +556,10 @@ impl RaptorScratch {
     }
 
     fn ensure_capacity(&mut self, num_stops: usize, num_routes: usize) {
-        if self.best.len() != num_stops {
-            self.best.resize(num_stops, UNREACHABLE);
+        if self.prev_round.len() != num_stops {
+            self.routing = Labels::new(num_stops);
+            self.reported = Labels::new(num_stops);
             self.prev_round.resize(num_stops, UNREACHABLE);
-            self.curr_round.resize(num_stops, UNREACHABLE);
             self.prev_stop_mark_gen.resize(num_stops, 0);
             self.curr_stop_mark_gen.resize(num_stops, 0);
         }
@@ -425,12 +592,6 @@ impl RaptorScratch {
     }
 }
 
-struct ParentTracker<'a> {
-    transit_parents: &'a mut [TransitParent],
-    transfer_parents: &'a mut [Option<TransferParent>],
-    best_round: &'a mut [u8],
-}
-
 /// Runs a full RAPTOR query with parent tracking enabled (for scheduled baseline
 /// and journey explainability).
 pub fn run_raptor(
@@ -449,36 +610,28 @@ pub fn run_raptor(
     }
 
     let num_stops = timetable.num_stops();
-    let rounds_total = usize::from(query.max_rounds) + 1;
     let mut scratch = RaptorScratch::new(timetable);
-    let mut transit_parents = vec![TransitParent::None; rounds_total * num_stops];
-    let mut transfer_parents = vec![None; rounds_total * num_stops];
-    let mut best_round = vec![0u8; num_stops];
+    scratch.routing.parents = Some(ParentTables::new(num_stops, query.max_rounds));
+    if query.mode == QueryMode::ArriveBy {
+        scratch.reported.parents = Some(ParentTables::new(num_stops, query.max_rounds));
+    }
     let mut durations = vec![UNREACHABLE; num_stops];
+    run_raptor_core(timetable, query, perturbation, &mut scratch, &mut durations);
 
-    let mut tracker = ParentTracker {
-        transit_parents: &mut transit_parents,
-        transfer_parents: &mut transfer_parents,
-        best_round: &mut best_round,
-    };
-    run_raptor_core(
-        timetable,
-        query,
-        perturbation,
-        &mut scratch,
-        Some(&mut tracker),
-        &mut durations,
-    );
-
+    let RaptorScratch {
+        routing, reported, ..
+    } = scratch;
     Ok(RaptorResult {
         mode: query.mode,
         time_mins: query.time_mins,
         max_rounds: query.max_rounds,
-        best_times: scratch.best,
+        best_times: match query.mode {
+            QueryMode::ArriveBy => reported.best,
+            QueryMode::DepartAfter => routing.best,
+        },
         durations,
-        best_round,
-        transit_parents,
-        transfer_parents,
+        routing_parents: routing.parents.expect("parents were enabled above"),
+        reported_parents: reported.parents,
         num_stops,
     })
 }
@@ -501,7 +654,7 @@ pub fn run_raptor_durations_into(
         });
     }
     debug_assert_eq!(out_durations.len(), timetable.num_stops());
-    run_raptor_core(timetable, query, perturbation, scratch, None, out_durations);
+    run_raptor_core(timetable, query, perturbation, scratch, out_durations);
     Ok(())
 }
 
@@ -510,7 +663,6 @@ fn run_raptor_core(
     query: &RaptorQuery<'_>,
     perturbation: Option<&[u16]>,
     scratch: &mut RaptorScratch,
-    mut parent_state: Option<&mut ParentTracker<'_>>,
     out_durations: &mut [u16],
 ) {
     let num_stops = timetable.num_stops();
@@ -518,45 +670,36 @@ fn run_raptor_core(
     scratch.ensure_capacity(num_stops, num_routes);
     scratch.reset_generations_if_needed(query.max_rounds);
 
-    scratch.best.fill(UNREACHABLE);
-    scratch.prev_round.fill(UNREACHABLE);
-    scratch.curr_round.fill(UNREACHABLE);
     scratch.marked_stops.clear();
     scratch.next_marked.clear();
-    scratch.transit_updates.clear();
 
     // Round 0: seed target stops and relax initial footpaths.
     let mut prev_mark_gen = scratch.next_generation();
+    scratch.routing.seed(query.target_stops, query.time_mins);
     for &stop_id in query.target_stops {
-        let s = usize::from(stop_id);
-        scratch.best[s] = query.time_mins;
-        scratch.curr_round[s] = query.time_mins;
-        if scratch.prev_stop_mark_gen[s] != prev_mark_gen {
-            scratch.prev_stop_mark_gen[s] = prev_mark_gen;
+        let stop = usize::from(stop_id);
+        if scratch.prev_stop_mark_gen[stop] != prev_mark_gen {
+            scratch.prev_stop_mark_gen[stop] = prev_mark_gen;
             scratch.marked_stops.push(stop_id);
-            scratch.transit_updates.push((stop_id, query.time_mins));
-        }
-        if let Some(tracker) = parent_state.as_deref_mut() {
-            tracker.transit_parents[s] = TransitParent::Seed;
-            tracker.transfer_parents[s] = None;
-            tracker.best_round[s] = 0;
         }
     }
+    scratch
+        .routing
+        .relax_footpaths(timetable, query.mode, 0, |stop_id| {
+            let stop = usize::from(stop_id);
+            if scratch.prev_stop_mark_gen[stop] != prev_mark_gen {
+                scratch.prev_stop_mark_gen[stop] = prev_mark_gen;
+                scratch.marked_stops.push(stop_id);
+            }
+        });
+    if query.mode == QueryMode::ArriveBy {
+        scratch.reported.seed(query.target_stops, query.time_mins);
+        scratch
+            .reported
+            .relax_footpaths(timetable, query.mode, 0, |_| {});
+    }
 
-    relax_footpaths(
-        timetable,
-        query.mode,
-        0,
-        prev_mark_gen,
-        &scratch.transit_updates,
-        &mut scratch.best,
-        &mut scratch.curr_round,
-        &mut scratch.prev_stop_mark_gen,
-        &mut scratch.marked_stops,
-        parent_state.as_deref_mut(),
-    );
-
-    scratch.prev_round.copy_from_slice(&scratch.curr_round);
+    scratch.prev_round.copy_from_slice(&scratch.routing.best);
 
     // Transit rounds 1..=max_rounds.
     for round in 1..=query.max_rounds {
@@ -579,7 +722,6 @@ fn run_raptor_core(
 
         let curr_mark_gen = scratch.next_generation();
         scratch.next_marked.clear();
-        let round_offset = usize::from(round) * num_stops;
 
         for route_idx in 0..scratch.touched_routes.len() {
             let route_id = scratch.touched_routes[route_idx];
@@ -619,30 +761,37 @@ fn run_raptor_core(
                             let stop_u16 = route_stops[pos];
                             let stop = usize::from(stop_u16);
 
-                            if let Some(ap) = alight_pos {
+                            if let Some(ap) = alight_pos
+                                && deps[pos] != NOT_SERVED
+                            {
                                 let sched_dep = deps[pos];
-                                if sched_dep != NOT_SERVED && sched_dep <= query.time_mins {
-                                    let current_best = scratch.best[stop];
-                                    if current_best == UNREACHABLE || sched_dep > current_best {
-                                        scratch.best[stop] = sched_dep;
-                                        scratch.curr_round[stop] = sched_dep;
-                                        if scratch.curr_stop_mark_gen[stop] != curr_mark_gen {
-                                            scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
-                                            scratch.next_marked.push(stop_u16);
-                                        }
-                                        if let Some(tracker) = parent_state.as_deref_mut() {
-                                            tracker.transit_parents[round_offset + stop] =
-                                                TransitParent::Transit {
-                                                    route_id,
-                                                    trip_id: trip_id as u32,
-                                                    board_stop: stop_u16,
-                                                    alight_stop: route_stops[ap],
-                                                    dep_mins: sched_dep,
-                                                    arr_mins: alight_arr,
-                                                };
-                                            tracker.transfer_parents[round_offset + stop] = None;
-                                            tracker.best_round[stop] = round;
-                                        }
+                                let eff_dep = sched_dep.saturating_add(delay);
+                                if eff_dep <= query.time_mins {
+                                    let parent = |dep_mins| TransitParent::Transit {
+                                        route_id,
+                                        trip_id: trip_id as u32,
+                                        board_stop: stop_u16,
+                                        alight_stop: route_stops[ap],
+                                        dep_mins,
+                                        arr_mins: alight_arr,
+                                    };
+                                    scratch.reported.offer_transit(
+                                        query.mode,
+                                        round,
+                                        stop_u16,
+                                        sched_dep,
+                                        || parent(sched_dep),
+                                    );
+                                    if scratch.routing.offer_transit(
+                                        query.mode,
+                                        round,
+                                        stop_u16,
+                                        eff_dep,
+                                        || parent(eff_dep),
+                                    ) && scratch.curr_stop_mark_gen[stop] != curr_mark_gen
+                                    {
+                                        scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
+                                        scratch.next_marked.push(stop_u16);
                                     }
                                 }
                             }
@@ -691,35 +840,29 @@ fn run_raptor_core(
                             let stop_u16 = route_stops[pos];
                             let stop = usize::from(stop_u16);
 
-                            if let Some(bp) = board_pos {
-                                let raw_arr = arrs[pos];
-                                if raw_arr != NOT_SERVED {
-                                    let eff_arr = raw_arr.saturating_add(delay);
-                                    if eff_arr < UNREACHABLE {
-                                        let current_best = scratch.best[stop];
-                                        if current_best == UNREACHABLE || eff_arr < current_best {
-                                            scratch.best[stop] = eff_arr;
-                                            scratch.curr_round[stop] = eff_arr;
-                                            if scratch.curr_stop_mark_gen[stop] != curr_mark_gen {
-                                                scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
-                                                scratch.next_marked.push(stop_u16);
-                                            }
-                                            if let Some(tracker) = parent_state.as_deref_mut() {
-                                                tracker.transit_parents[round_offset + stop] =
-                                                    TransitParent::Transit {
-                                                        route_id,
-                                                        trip_id: trip_id as u32,
-                                                        board_stop: route_stops[bp],
-                                                        alight_stop: stop_u16,
-                                                        dep_mins: board_dep,
-                                                        arr_mins: eff_arr,
-                                                    };
-                                                tracker.transfer_parents[round_offset + stop] =
-                                                    None;
-                                                tracker.best_round[stop] = round;
-                                            }
-                                        }
-                                    }
+                            if let Some(bp) = board_pos
+                                && arrs[pos] != NOT_SERVED
+                            {
+                                let eff_arr = arrs[pos].saturating_add(delay);
+                                if eff_arr < UNREACHABLE
+                                    && scratch.routing.offer_transit(
+                                        query.mode,
+                                        round,
+                                        stop_u16,
+                                        eff_arr,
+                                        || TransitParent::Transit {
+                                            route_id,
+                                            trip_id: trip_id as u32,
+                                            board_stop: route_stops[bp],
+                                            alight_stop: stop_u16,
+                                            dep_mins: board_dep,
+                                            arr_mins: eff_arr,
+                                        },
+                                    )
+                                    && scratch.curr_stop_mark_gen[stop] != curr_mark_gen
+                                {
+                                    scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
+                                    scratch.next_marked.push(stop_u16);
                                 }
                             }
 
@@ -740,28 +883,22 @@ fn run_raptor_core(
             }
         }
 
-        // Snapshot post-transit improvements so footpath relaxation cannot chain.
-        scratch.transit_updates.clear();
-        for &stop_id in &scratch.next_marked {
+        scratch
+            .routing
+            .relax_footpaths(timetable, query.mode, round, |stop_id| {
+                let stop = usize::from(stop_id);
+                if scratch.curr_stop_mark_gen[stop] != curr_mark_gen {
+                    scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
+                    scratch.next_marked.push(stop_id);
+                }
+            });
+        if query.mode == QueryMode::ArriveBy {
             scratch
-                .transit_updates
-                .push((stop_id, scratch.curr_round[usize::from(stop_id)]));
+                .reported
+                .relax_footpaths(timetable, query.mode, round, |_| {});
         }
 
-        relax_footpaths(
-            timetable,
-            query.mode,
-            round,
-            curr_mark_gen,
-            &scratch.transit_updates,
-            &mut scratch.best,
-            &mut scratch.curr_round,
-            &mut scratch.curr_stop_mark_gen,
-            &mut scratch.next_marked,
-            parent_state.as_deref_mut(),
-        );
-
-        scratch.prev_round.copy_from_slice(&scratch.curr_round);
+        scratch.prev_round.copy_from_slice(&scratch.routing.best);
         std::mem::swap(&mut scratch.marked_stops, &mut scratch.next_marked);
         std::mem::swap(
             &mut scratch.prev_stop_mark_gen,
@@ -773,7 +910,7 @@ fn run_raptor_core(
     // Convert optimal timestamps to durations relative to query.time_mins.
     match query.mode {
         QueryMode::ArriveBy => {
-            for (dst, &best_dep) in out_durations.iter_mut().zip(scratch.best.iter()) {
+            for (dst, &best_dep) in out_durations.iter_mut().zip(&scratch.reported.best) {
                 *dst = if best_dep == UNREACHABLE || best_dep > query.time_mins {
                     UNREACHABLE
                 } else {
@@ -782,86 +919,12 @@ fn run_raptor_core(
             }
         }
         QueryMode::DepartAfter => {
-            for (dst, &best_arr) in out_durations.iter_mut().zip(scratch.best.iter()) {
+            for (dst, &best_arr) in out_durations.iter_mut().zip(&scratch.routing.best) {
                 *dst = if best_arr == UNREACHABLE || best_arr < query.time_mins {
                     UNREACHABLE
                 } else {
                     best_arr - query.time_mins
                 };
-            }
-        }
-    }
-}
-
-fn relax_footpaths(
-    timetable: &Timetable,
-    mode: QueryMode,
-    round: u8,
-    mark_gen: u32,
-    transit_updates: &[(u16, u16)],
-    best: &mut [u16],
-    curr_round: &mut [u16],
-    stop_mark_gen: &mut [u32],
-    marked_list: &mut Vec<u16>,
-    mut parent_state: Option<&mut ParentTracker<'_>>,
-) {
-    let num_stops = timetable.num_stops();
-    let round_offset = usize::from(round) * num_stops;
-
-    match mode {
-        QueryMode::ArriveBy => {
-            for &(to_stop, arr_limit) in transit_updates {
-                let (from_stops, walks) = timetable.transfers_to(usize::from(to_stop));
-                for (&from_stop, &walk_mins) in from_stops.iter().zip(walks.iter()) {
-                    let walk = u16::from(walk_mins);
-                    if arr_limit < walk {
-                        continue;
-                    }
-                    let cand = arr_limit - walk;
-                    let f = usize::from(from_stop);
-                    if best[f] == UNREACHABLE || cand > best[f] {
-                        best[f] = cand;
-                        curr_round[f] = cand;
-                        if stop_mark_gen[f] != mark_gen {
-                            stop_mark_gen[f] = mark_gen;
-                            marked_list.push(from_stop);
-                        }
-                        if let Some(tracker) = parent_state.as_deref_mut() {
-                            tracker.transfer_parents[round_offset + f] = Some(TransferParent {
-                                peer_stop: to_stop,
-                                walk_mins,
-                            });
-                            tracker.best_round[f] = round;
-                        }
-                    }
-                }
-            }
-        }
-        QueryMode::DepartAfter => {
-            for &(from_stop, dep_time) in transit_updates {
-                let (to_stops, walks) = timetable.transfers_from(usize::from(from_stop));
-                for (&to_stop, &walk_mins) in to_stops.iter().zip(walks.iter()) {
-                    let cand = dep_time.saturating_add(u16::from(walk_mins));
-                    if cand == UNREACHABLE {
-                        continue;
-                    }
-                    let t = usize::from(to_stop);
-                    if best[t] == UNREACHABLE || cand < best[t] {
-                        best[t] = cand;
-                        curr_round[t] = cand;
-                        if stop_mark_gen[t] != mark_gen {
-                            stop_mark_gen[t] = mark_gen;
-                            marked_list.push(to_stop);
-                        }
-                        if let Some(tracker) = parent_state.as_deref_mut() {
-                            tracker.transfer_parents[round_offset + t] = Some(TransferParent {
-                                peer_stop: from_stop,
-                                walk_mins,
-                            });
-                            tracker.best_round[t] = round;
-                        }
-                    }
-                }
             }
         }
     }
