@@ -103,7 +103,7 @@ cd web
 VITE_SNAPSHOT_BASE_URL=http://localhost:8080 npm run dev
 ```
 
-The panel should now say 'WASM Engine' instead of 'Demo Engine'.
+The panel should now say 'WASM Engine' instead of 'Demo Engine'. The sample network still names its first station 'King's Cross' rather than 'King's Cross St. Pancras' and leaves out London Bridge and weekday evening trips, so pick another office such as Bank (in morning or Saturday view) to see routes on the map.
 
 ### 3. Real London Data
 
