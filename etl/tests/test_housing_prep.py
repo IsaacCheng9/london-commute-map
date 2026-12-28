@@ -1,0 +1,993 @@
+"""Unit and integration tests for commute_etl.housing_prep."""
+
+import zipfile
+from datetime import UTC, date, datetime
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import h3
+import httpx
+import polars as pl
+import pytest
+
+from commute_etl import cli, housing_prep, rents
+
+
+def _col_letter(index: int) -> str:
+    """Convert a 0-based column index to an Excel column letter (A..AA)."""
+    letters: list[str] = []
+    n = index + 1
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters.append(chr(ord("A") + rem))
+    return "".join(reversed(letters))
+
+
+def _write_minimal_xlsx(
+    path: Path,
+    sheets: list[tuple[str, list[list[object]]]],
+    *,
+    inline_str_cells: set[tuple[str, int, int]] | None = None,
+) -> None:
+    """Write a valid OOXML .xlsx workbook using only Python stdlib zipfile.
+
+    Supports shared strings (`t="s"`), inline strings (`t="inlineStr"`),
+    numeric values (`t="n"`), and booleans (`t="b"`).
+    """
+    inline_cells = inline_str_cells or set()
+    shared_strings: list[str] = []
+    shared_index: dict[str, int] = {}
+
+    def _intern_string(value: str) -> int:
+        idx = shared_index.get(value)
+        if idx is None:
+            idx = len(shared_strings)
+            shared_strings.append(value)
+            shared_index[value] = idx
+        return idx
+
+    sheet_xml_blobs: list[tuple[str, str, str]] = []
+    for sheet_num, (sheet_name, rows) in enumerate(sheets, start=1):
+        row_xml_parts: list[str] = []
+        for row_idx, row in enumerate(rows, start=1):
+            cell_xml_parts: list[str] = []
+            for col_idx, cell_val in enumerate(row):
+                if cell_val is None or cell_val == "":
+                    continue
+                ref = f"{_col_letter(col_idx)}{row_idx}"
+                if isinstance(cell_val, bool):
+                    b_val = "1" if cell_val else "0"
+                    cell_xml_parts.append(f'<c r="{ref}" t="b"><v>{b_val}</v></c>')
+                elif isinstance(cell_val, (int, float)):
+                    cell_xml_parts.append(f'<c r="{ref}"><v>{cell_val}</v></c>')
+                else:
+                    text = str(cell_val)
+                    if (sheet_name, row_idx - 1, col_idx) in inline_cells:
+                        cell_xml_parts.append(
+                            f'<c r="{ref}" t="inlineStr">'
+                            f"<is><t>{escape(text)}</t></is></c>"
+                        )
+                    else:
+                        ss_idx = _intern_string(text)
+                        cell_xml_parts.append(f'<c r="{ref}" t="s"><v>{ss_idx}</v></c>')
+            row_xml_parts.append(f'<row r="{row_idx}">{"".join(cell_xml_parts)}</row>')
+
+        ws_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f"<sheetData>{''.join(row_xml_parts)}</sheetData>"
+            "</worksheet>"
+        )
+        sheet_xml_blobs.append((sheet_name, f"rId{sheet_num}", ws_xml))
+
+    workbook_sheets = "".join(
+        f'<sheet name="{escape(name)}" sheetId="{idx}" r:id="{rid}"/>'
+        for idx, (name, rid, _xml) in enumerate(sheet_xml_blobs, start=1)
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f"<sheets>{workbook_sheets}</sheets>"
+        "</workbook>"
+    )
+
+    ws_rel_type = (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+    )
+    rels_items = "".join(
+        f'<Relationship Id="{rid}" '
+        f'Type="{ws_rel_type}" '
+        f'Target="worksheets/sheet{idx}.xml"/>'
+        for idx, (_name, rid, _xml) in enumerate(sheet_xml_blobs, start=1)
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f"{rels_items}"
+        "</Relationships>"
+    )
+
+    sst_items = "".join(f"<si><t>{escape(text)}</t></si>" for text in shared_strings)
+    shared_strings_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        f'count="{len(shared_strings)}" uniqueCount="{len(shared_strings)}">'
+        f"{sst_items}</sst>"
+    )
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/workbook.xml", workbook_xml)
+        archive.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        archive.writestr("xl/sharedStrings.xml", shared_strings_xml)
+        for idx, (_name, _rid, ws_xml) in enumerate(sheet_xml_blobs, start=1):
+            archive.writestr(f"xl/worksheets/sheet{idx}.xml", ws_xml)
+
+
+def _ppd_row(
+    tx_id: str,
+    price: int,
+    dt: str,
+    pc: str,
+    *,
+    ppd_cat: str = "A",
+    status: str = "A",
+) -> str:
+    """Build one quoted 16-column headerless HM Land Registry PPD CSV row."""
+    fields = [
+        f"{{{tx_id}}}",
+        str(price),
+        dt,
+        pc,
+        "F",
+        "N",
+        "L",
+        "10",
+        "",
+        "HIGH STREET",
+        "",
+        "LONDON",
+        "WESTMINSTER",
+        "GREATER LONDON",
+        ppd_cat,
+        status,
+    ]
+    return ",".join(f'"{val}"' for val in fields)
+
+
+def test_prepare_ons_rents_pipr_xlsx_selects_latest_period_per_area(
+    tmp_path: Path,
+) -> None:
+    """Parse multi-sheet PIPR .xlsx and keep the latest valid period."""
+    xlsx_path = tmp_path / "pipr.xlsx"
+    _write_minimal_xlsx(
+        xlsx_path,
+        [
+            (
+                "Contents",
+                [
+                    ["Price Index of Private Rents, UK"],
+                    ["Table 1", "Index values"],
+                    ["Table 2", "Monthly rental prices"],
+                ],
+            ),
+            (
+                "Table 1",
+                [
+                    ["Table 1: Index of private rents"],
+                    ["Time period", "Area code", "Area name", "Index", "Annual change"],
+                    ["Jan-25", "E09000033", "Westminster", 125.4, 9.2],
+                ],
+            ),
+            (
+                "Table 2",
+                [
+                    ["Table 2: Monthly rental prices by local authority"],
+                    ["Source: Office for National Statistics"],
+                    [],
+                    [
+                        "Time period",
+                        "Area code",
+                        "Area name",
+                        "Index",
+                        "Rental price",
+                    ],
+                    # Chronological order differs from alphabetical order.
+                    ["Nov-24", "E09000033", "Westminster", 120.0, 2900],
+                    ["Dec-24", "E09000033", "Westminster", 122.0, 2950],
+                    ["Jan-25", "E09000033", "Westminster", 125.0, 3100],
+                    # Suppressed latest period falls back to Dec-24.
+                    ["Dec-24", "E09000007", "Camden", 118.0, 2450],
+                    ["Jan-25", "E09000007", "Camden", 119.0, "[c]"],
+                    # Excel serial 45658 (2025-01-01) > 45627 (2024-12-01).
+                    [45627, "E09000030", "Tower Hamlets", 115.0, 2100],
+                    [45658, "E09000030", "Tower Hamlets", 117.0, 2225],
+                    # All suppressed -> omitted cleanly.
+                    ["Jan-25", "E09000001", "City of London", 110.0, ".."],
+                    ["Source: ONS notes"],
+                ],
+            ),
+        ],
+        inline_str_cells={("Table 2", 3, 1), ("Table 2", 4, 1)},
+    )
+
+    out_pq = tmp_path / "ons_rents.parquet"
+    res = housing_prep.prepare_ons_rents(xlsx_path, out_pq)
+
+    assert res.sheet_name == "Table 2"
+    assert res.area_column == "Area code"
+    assert res.rent_column == "Rental price"
+    assert res.period_column == "Time period"
+    assert res.latest_period == "2025-01-01"
+    assert res.rows_written == 3
+
+    df = pl.read_parquet(out_pq)
+    assert df.columns == ["area_code", "median_rent_gbp"]
+    by_code = dict(
+        zip(
+            df["area_code"].to_list(),
+            df["median_rent_gbp"].to_list(),
+            strict=True,
+        )
+    )
+    assert by_code == {
+        "E09000007": 2450.0,
+        "E09000030": 2225.0,
+        "E09000033": 3100.0,
+    }
+
+
+def test_prepare_ons_rents_prms_xlsx_preamble_all_categories_and_override(
+    tmp_path: Path,
+) -> None:
+    """Handle PRMS preamble rows, suppressed tokens, and column overrides."""
+    xlsx_path = tmp_path / "prms.xlsx"
+    _write_minimal_xlsx(
+        xlsx_path,
+        [
+            (
+                "Table 2.1",
+                [
+                    ["Table 2.1: Summary of monthly rents - Room"],
+                    [],
+                    ["LA code", "Local authority", "Count", "Median"],
+                    ["E09000033", "Westminster", 120, 1100],
+                ],
+            ),
+            (
+                "Table 2.7",
+                [
+                    ["Table 2.7: Private rental market summary - All categories"],
+                    ["Reference period: Apr 2024 to Mar 2025"],
+                    [],
+                    [
+                        "LA code",
+                        "Local authority",
+                        "Room",
+                        "One bedroom",
+                        "All categories",
+                    ],
+                    ["e09000033", "Westminster", 1100, 2250, "\u00a32,850"],
+                    ["E09000007", "Camden", 950, 2000, 2400],
+                    ["E09000001", "City of London", "[c]", "..", "-"],
+                    ["E09000012", "Hackney", 900, 1850, "2,150"],
+                ],
+            ),
+        ],
+    )
+
+    # Auto-detect selects Table 2.7 and prefers 'All categories'.
+    out_all = tmp_path / "prms_all.csv"
+    res_all = housing_prep.prepare_ons_rents(xlsx_path, out_all)
+    assert res_all.sheet_name == "Table 2.7"
+    assert res_all.rent_column == "All categories"
+    assert res_all.rows_written == 3
+
+    df_all = pl.read_csv(out_all)
+    assert dict(
+        zip(
+            df_all["area_code"].to_list(),
+            df_all["median_rent_gbp"].to_list(),
+            strict=True,
+        )
+    ) == {
+        "E09000007": 2400.0,
+        "E09000012": 2150.0,
+        "E09000033": 2850.0,
+    }
+
+    # Explicit --rent-column and --ons-sheet override.
+    out_one_bed = tmp_path / "prms_one_bed.parquet"
+    res_one = housing_prep.prepare_ons_rents(
+        xlsx_path,
+        out_one_bed,
+        sheet_name="table 2.7",
+        rent_column="One bedroom",
+    )
+    assert res_one.rent_column == "One bedroom"
+    df_one = pl.read_parquet(out_one_bed)
+    assert dict(
+        zip(
+            df_one["area_code"].to_list(),
+            df_one["median_rent_gbp"].to_list(),
+            strict=True,
+        )
+    ) == {
+        "E09000007": 2000.0,
+        "E09000012": 1850.0,
+        "E09000033": 2250.0,
+    }
+
+
+def test_prepare_ons_rents_grouped_super_header_and_csv_long_category(
+    tmp_path: Path,
+) -> None:
+    """Disambiguate grouped super-headers in .xlsx and long category CSVs."""
+    xlsx_path = tmp_path / "grouped.xlsx"
+    _write_minimal_xlsx(
+        xlsx_path,
+        [
+            (
+                "Summary",
+                [
+                    ["Private Rental Market Summary"],
+                    ["", "", "One bedroom", "", "All categories", ""],
+                    ["Area code", "Area name", "Count", "Median", "Count", "Median"],
+                    ["E01000001", "LSOA 1", 50, 1700, 200, 2350],
+                    ["E01000002", "LSOA 2", 40, 1600, 180, "[x]"],
+                ],
+            )
+        ],
+    )
+    out_grouped = tmp_path / "grouped.parquet"
+    res_grouped = housing_prep.prepare_ons_rents(xlsx_path, out_grouped)
+    assert res_grouped.rent_column == "All categories - Median"
+    df_grouped = pl.read_parquet(out_grouped)
+    assert df_grouped.to_dicts() == [
+        {"area_code": "E01000001", "median_rent_gbp": 2350.0}
+    ]
+
+    csv_path = tmp_path / "ons_long.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Title,ONS Private Rental Market Summary",
+                "Notes,Confidential figures suppressed with [c]",
+                "",
+                "Period,Area code,Bedroom category,Median",
+                "Apr 2023 to Mar 2024,E09000033,All categories,2600",
+                "Apr 2024 to Mar 2025,E09000033,Room,1100",
+                "Apr 2024 to Mar 2025,E09000033,All categories,2800",
+                "Apr 2024 to Mar 2025,E09000007,All categories,[c]",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_csv_pq = tmp_path / "ons_long.parquet"
+    res_csv = housing_prep.prepare_ons_rents(csv_path, out_csv_pq)
+    assert res_csv.latest_period == "2025-03-01"
+    df_csv = pl.read_parquet(out_csv_pq)
+    assert df_csv.to_dicts() == [{"area_code": "E09000033", "median_rent_gbp": 2800.0}]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("2025-01-15", date(2025, 1, 15)),
+        ("2025-01", date(2025, 1, 1)),
+        ("Jan-25", date(2025, 1, 1)),
+        ("Sept 2024", date(2024, 9, 1)),
+        ("2024 Dec", date(2024, 12, 1)),
+        ("Apr 2024 to Mar 2025", date(2025, 3, 1)),
+        ("YE Mar 2025", date(2025, 3, 1)),
+        ("2025 Q2", date(2025, 6, 1)),
+        ("Q4 2024", date(2024, 12, 1)),
+        ("01/02/2025", date(2025, 2, 1)),
+        ("45658", date(2025, 1, 1)),
+        ("2025", date(2025, 12, 31)),
+    ],
+)
+def test_parse_ons_period_formats(raw: str, expected: date) -> None:
+    """Parse standard ONS period labels into comparable dates."""
+    assert housing_prep.parse_ons_period(raw) == expected
+
+
+def test_prepare_onspd_zip_single_csv_and_multi_csv(tmp_path: Path) -> None:
+    """Stream ONSPD single-CSV and multi_csv zips with live/bbox filtering."""
+    header = "pcds,doterm,lat,long,lsoa11cd,lsoa21cd,msoa21cd,lad24cd,lad25cd"
+    london_row = (
+        "SW1A 1AA,,51.5014,-0.1419,E01_11,E01004736,E02000977,E09000033,E09000033"
+    )
+    commuter_row = (
+        "GU1 4AA,,51.2362,-0.5704,E01_11B,E01030400,E02006350,E07000209,E07000209"
+    )
+    terminated_row = (
+        "SW1A 2AA,202105,51.5030,-0.1270,E01_11,E01004736,E02000977,E09000033,E09000033"
+    )
+    manchester_row = (
+        "M1 1AE,,53.4808,-2.2426,E01_M,E01005123,E02001050,E08000003,E08000003"
+    )
+    pseudo_row = "ZZ99 3CZ,,99.999999,0.0,E01_Z,E01000001,E02000001,E09000001,E09000001"
+
+    # Archive containing BOTH Data/ONSPD_*.csv and Data/multi_csv/*.csv:
+    # should read only Data/ONSPD_*.csv without duplicating work.
+    single_zip = tmp_path / "ONSPD_NOV_2025_UK.zip"
+    with zipfile.ZipFile(single_zip, "w") as zf:
+        zf.writestr("Documents/LA_names.csv", "code,name\nE09000033,Westminster\n")
+        zf.writestr(
+            "Data/ONSPD_NOV_2025_UK.csv",
+            "\n".join(
+                [
+                    header,
+                    london_row,
+                    commuter_row,
+                    terminated_row,
+                    manchester_row,
+                    pseudo_row,
+                ]
+            )
+            + "\n",
+        )
+        zf.writestr(
+            "Data/multi_csv/ONSPD_NOV_2025_UK_SW.csv",
+            f"{header}\n{london_row}\n",
+        )
+
+    out_single = tmp_path / "postcodes_single.parquet"
+    res_single = housing_prep.prepare_onspd(single_zip, out_single)
+    assert res_single.files_read == 1
+    assert res_single.rows_scanned == 5
+    assert res_single.rows_written == 2
+    assert res_single.lsoa_column == "lsoa21cd"
+    assert res_single.msoa_column == "msoa21cd"
+    assert res_single.lad_column == "lad25cd"
+
+    df_single = pl.read_parquet(out_single)
+    assert df_single.columns == [
+        "postcode",
+        "lat",
+        "lon",
+        "lsoa21cd",
+        "msoa21cd",
+        "lad25cd",
+    ]
+    assert df_single["postcode"].to_list() == ["SW1A 1AA", "GU1 4AA"]
+
+    # Archive with ONLY Data/multi_csv/*.csv shards (2011 census + oslaua).
+    multi_header = "pcd,doterm,lat,long,lsoa11cd,msoa11cd,oslaua"
+    multi_zip = tmp_path / "ONSPD_MULTI.zip"
+    with zipfile.ZipFile(multi_zip, "w") as zf:
+        zf.writestr(
+            "Data/multi_csv/ONSPD_SW.csv",
+            "\n".join(
+                [
+                    multi_header,
+                    "SW1A 1AA,,51.5014,-0.1419,E01004736,E02000977,E09000033",
+                    "SW1A 2AA,202001,51.5020,-0.1410,E01004736,E02000977,E09000033",
+                ]
+            )
+            + "\n",
+        )
+        zf.writestr(
+            "Data/multi_csv/ONSPD_M.csv",
+            f"{multi_header}\nM1 1AE,,53.4808,-2.2426,E01005123,E02001050,E08000003\n",
+        )
+        zf.writestr(
+            "Data/multi_csv/ONSPD_E.csv",
+            f"{multi_header}\nE1 6AN,,51.5194,-0.0754,E01004200,E02000870,E09000030\n",
+        )
+
+    out_multi = tmp_path / "postcodes_multi.parquet"
+    res_multi = housing_prep.prepare_onspd(multi_zip, out_multi)
+    assert res_multi.files_read == 3
+    assert res_multi.rows_scanned == 4
+    assert res_multi.rows_written == 2
+    assert res_multi.lsoa_column == "lsoa11cd"
+    assert res_multi.msoa_column == "msoa11cd"
+    assert res_multi.lad_column == "oslaua"
+
+    df_multi = pl.read_parquet(out_multi)
+    assert sorted(df_multi["postcode"].to_list()) == ["E1 6AN", "SW1A 1AA"]
+
+
+def test_prepare_onspd_parquet_and_custom_bbox(tmp_path: Path) -> None:
+    """Filter an ONSPD Parquet input with a custom bounding box."""
+    raw_pq = tmp_path / "raw_onspd.parquet"
+    pl.DataFrame(
+        {
+            "pcds": ["SW1A 1AA", "GU1 4AA", "SW1A 2AA"],
+            "doterm": ["", None, "202301"],
+            "lat": [51.5014, 51.2362, 51.5020],
+            "long": [-0.1419, -0.5704, -0.1410],
+            "lsoa21cd": ["L1", "L2", "L1"],
+            "lad25cd": ["E09000033", "E07000209", "E09000033"],
+        }
+    ).write_parquet(raw_pq)
+
+    out_pq = tmp_path / "tight.parquet"
+    tight_bbox = housing_prep.parse_bbox("51.4,-0.3,51.6,0.1")
+    res = housing_prep.prepare_onspd(raw_pq, out_pq, bbox=tight_bbox)
+    assert res.rows_written == 1
+    df = pl.read_parquet(out_pq)
+    assert df["postcode"].to_list() == ["SW1A 1AA"]
+
+
+def test_prepare_ppd_filters_category_status_since_date_and_postcodes(
+    tmp_path: Path,
+) -> None:
+    """Filter headerless 16-col PPD CSV by category, status, date, postcodes."""
+    ppd_csv = tmp_path / "pp-2025.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                # Keep: Cat A, status A, on cutoff date, in allowed postcodes.
+                _ppd_row("1", 450_000, "2024-06-01 00:00", "sw1a 1aa"),
+                # Keep: Cat A, status C (change), after cutoff.
+                _ppd_row("2", 550_000, "2024-09-15 00:00", "SW1A1AA", status="C"),
+                # Drop: Cat B.
+                _ppd_row("3", 9_900_000, "2024-09-20 00:00", "SW1A 1AA", ppd_cat="B"),
+                # Drop: Deletion status D.
+                _ppd_row("4", 8_800_000, "2024-09-21 00:00", "SW1A 1AA", status="D"),
+                # Drop: Before since_date.
+                _ppd_row("5", 300_000, "2024-05-31 00:00", "SW1A 1AA"),
+                # Drop: Outside allowed ONSPD postcodes (Manchester).
+                _ppd_row("6", 250_000, "2024-10-01 00:00", "M1 1AE"),
+                # Drop: Blank date under since_date.
+                _ppd_row("7", 400_000, "", "SW1A 1AA"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    onspd_pq = tmp_path / "postcodes.parquet"
+    pl.DataFrame(
+        {
+            "postcode": ["SW1A 1AA", "E1 6AN"],
+            "lat": [51.5014, 51.5194],
+            "lon": [-0.1419, -0.0754],
+            "lsoa21cd": ["E01004736", "E01004200"],
+        }
+    ).write_parquet(onspd_pq)
+
+    out_pq = tmp_path / "ppd_filtered.parquet"
+    res = housing_prep.prepare_ppd(
+        out_pq,
+        raw_path=ppd_csv,
+        since_date=date(2024, 6, 1),
+        postcodes_path=onspd_pq,
+    )
+
+    assert res.rows_scanned == 7
+    assert res.rows_written == 2
+    assert res.filtered_by_postcodes is True
+
+    df = pl.read_parquet(out_pq)
+    assert df.schema == housing_prep.PPD_OUTPUT_SCHEMA
+    assert df["Price"].to_list() == [450_000, 550_000]
+    assert df["Postcode"].to_list() == ["SW1A 1AA", "SW1A1AA"]
+    assert df["Date of Transfer"].to_list() == [date(2024, 6, 1), date(2024, 9, 15)]
+    assert df["PPD Category Type"].to_list() == ["A", "A"]
+    assert df["Record Status"].to_list() == ["A", "C"]
+
+
+def test_prepare_ppd_postcode_prefix_distinguishes_e_from_ec(
+    tmp_path: Path,
+) -> None:
+    """Match postcode area 'E' strictly without matching 'EC' postcodes."""
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                _ppd_row("1", 500_000, "2025-01-10 00:00", "E1 6AN"),
+                _ppd_row("2", 900_000, "2025-01-11 00:00", "EC1A 1BB"),
+                _ppd_row("3", 700_000, "2025-01-12 00:00", "SW1A 1AA"),
+                _ppd_row("4", 600_000, "2025-01-13 00:00", "SW2 1AA"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ppd_prefix.parquet"
+    housing_prep.prepare_ppd(
+        out_pq,
+        raw_path=ppd_csv,
+        postcode_prefixes=["E", "SW1"],
+    )
+    df = pl.read_parquet(out_pq)
+    assert df["Postcode"].to_list() == ["E1 6AN", "SW1A 1AA"]
+
+
+def test_prepare_ppd_streaming_from_url_and_mock_transport(tmp_path: Path) -> None:
+    """Stream PPD CSV from an HTTP URL via MockTransport to staged Parquet."""
+    payload = (
+        "\n".join(
+            [
+                _ppd_row("1", 620_000, "2025-02-01 00:00", "SW1A 1AA"),
+                _ppd_row("2", 990_000, "2025-02-02 00:00", "SW1A 1AA", ppd_cat="B"),
+            ]
+        )
+        + "\n"
+    ).encode("utf-8")
+
+    seen_headers: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(request.headers.get("User-Agent", ""))
+        return httpx.Response(200, content=payload)
+
+    transport = httpx.MockTransport(handler)
+    out_pq = tmp_path / "ppd_streamed.parquet"
+    with httpx.Client(transport=transport) as client:
+        res = housing_prep.prepare_ppd(
+            out_pq,
+            url="http://prod.publicdata.landregistry.gov.uk.s3-website-eu-west-1.amazonaws.com/pp-2025.csv",
+            since_date=date(2025, 1, 1),
+            client=client,
+        )
+
+    assert res.rows_written == 1
+    assert seen_headers == [housing_prep.DEFAULT_USER_AGENT]
+    df = pl.read_parquet(out_pq)
+    assert df["Price"].to_list() == [620_000]
+
+
+def test_download_file_streaming_skip_force_retries_and_errors(
+    tmp_path: Path,
+) -> None:
+    """Verify streaming download, skip/--force, Retry-After, and cleanup."""
+    calls = 0
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.headers["User-Agent"] == housing_prep.DEFAULT_USER_AGENT
+        if request.url.path == "/flaky":
+            if calls == 1:
+                return httpx.Response(429, headers={"Retry-After": "2"})
+            if calls == 2:
+                raise httpx.ConnectError("transient network drop")
+            return httpx.Response(200, content=b"chunk-one-chunk-two")
+        if request.url.path == "/missing":
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"fresh-body")
+
+    dest = tmp_path / "downloads" / "sample.bin"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        first = housing_prep.download_file(
+            "https://example.test/flaky",
+            dest,
+            chunk_size=6,
+            client=client,
+            sleep=sleeps.append,
+            jitter=lambda d: d,
+            now=lambda: datetime(2026, 1, 1, tzinfo=UTC),
+        )
+        assert first.skipped is False
+        assert first.bytes_written == len(b"chunk-one-chunk-two")
+        assert dest.read_bytes() == b"chunk-one-chunk-two"
+        assert calls == 3
+        assert sleeps == [2.0, 1.0]
+
+        # Subsequent call without force skips HTTP entirely.
+        second = housing_prep.download_file(
+            "https://example.test/flaky",
+            dest,
+            client=client,
+        )
+        assert second.skipped is True
+        assert second.bytes_written == len(b"chunk-one-chunk-two")
+        assert calls == 3
+
+        # force=True re-downloads and atomically replaces dest.
+        third = housing_prep.download_file(
+            "https://example.test/updated",
+            dest,
+            force=True,
+            client=client,
+        )
+        assert third.skipped is False
+        assert dest.read_bytes() == b"fresh-body"
+        assert calls == 4
+
+        # Non-retryable 404 fails immediately without leaving temp files.
+        missing_dest = tmp_path / "downloads" / "missing.bin"
+        with pytest.raises(httpx.HTTPStatusError):
+            housing_prep.download_file(
+                "https://example.test/missing",
+                missing_dest,
+                client=client,
+                sleep=sleeps.append,
+            )
+        assert not missing_dest.exists()
+        assert calls == 5
+        assert [p.name for p in (tmp_path / "downloads").iterdir()] == ["sample.bin"]
+
+    with pytest.raises(ValueError, match="Unsupported download URL"):
+        housing_prep.download_file("ftp://example.test/file", tmp_path / "x.bin")
+
+
+def test_end_to_end_rents_prep_into_rents_build(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Run `rents prep` on all 3 raw sources and build a valid rents.bin."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    origin = h3.latlng_to_cell(51.5074, -0.1278, 9)
+    cells = sorted(h3.grid_disk(origin, 2), key=h3.str_to_int)
+    h0, h1 = int(h3.str_to_int(cells[0])), int(h3.str_to_int(cells[1]))
+    lat0, lon0 = h3.cell_to_latlng(cells[0])
+    lat1, lon1 = h3.cell_to_latlng(cells[1])
+
+    # 1. Synthetic ONSPD zip with London, terminated, and Manchester rows.
+    onspd_zip = tmp_path / "onspd.zip"
+    with zipfile.ZipFile(onspd_zip, "w") as zf:
+        zf.writestr(
+            "Data/ONSPD_NOV_2025_UK.csv",
+            "\n".join(
+                [
+                    "pcds,doterm,lat,long,lsoa21cd,msoa21cd,lad25cd",
+                    f"SW1A 1AA,,{lat0},{lon0},E01000001,E02000001,E09000033",
+                    f"SW1A 2AA,,{lat1},{lon1},E01000002,E02000001,E09000033",
+                    f"SW1A 3AA,202204,{lat1},{lon1},E01000003,E02000001,E09000033",
+                    "M1 1AE,,53.4808,-2.2426,E01005123,E02001050,E08000003",
+                ]
+            )
+            + "\n",
+        )
+
+    # 2. Synthetic ONS PIPR .xlsx with multi-period LAD & LSOA rents.
+    ons_xlsx = tmp_path / "ons_pipr.xlsx"
+    _write_minimal_xlsx(
+        ons_xlsx,
+        [
+            ("Contents", [["ONS Private Rents"]]),
+            (
+                "Rental prices",
+                [
+                    ["Table 1: Monthly private rents"],
+                    [],
+                    ["Time period", "Area code", "Area name", "Rental price"],
+                    ["2024-12", "E01000001", "LSOA 1", 2300],
+                    ["2025-01", "E01000001", "LSOA 1", 2500],
+                    ["2025-01", "E01000002", "LSOA 2", "[c]"],
+                    ["2024-12", "E09000033", "Westminster", 2050],
+                    ["2025-01", "E09000033", "Westminster", 2200],
+                ],
+            ),
+        ],
+    )
+
+    # 3. Synthetic 16-column headerless PPD CSV.
+    ppd_csv = tmp_path / "pp-2025.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                _ppd_row("1", 500_000, "2024-07-01 00:00", "SW1A 1AA"),
+                _ppd_row("2", 600_000, "2024-08-01 00:00", "SW1A 1AA"),
+                _ppd_row("3", 700_000, "2024-09-01 00:00", "SW1A 1AA"),
+                # Excluded: Cat B, Deletion, old date, Manchester postcode.
+                _ppd_row("4", 9_900_000, "2024-10-01 00:00", "SW1A 1AA", ppd_cat="B"),
+                _ppd_row("5", 9_800_000, "2024-10-02 00:00", "SW1A 1AA", status="D"),
+                _ppd_row("6", 100_000, "2023-12-01 00:00", "SW1A 1AA"),
+                _ppd_row("7", 200_000, "2024-08-01 00:00", "M1 1AE"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    prep_dir = tmp_path / "prepared"
+    exit_prep = cli.main(
+        [
+            "rents",
+            "prep",
+            "--onspd-raw",
+            str(onspd_zip),
+            "--ons-raw",
+            str(ons_xlsx),
+            "--ppd-raw",
+            str(ppd_csv),
+            "--since-date",
+            "2024-01-01",
+            "--out-dir",
+            str(prep_dir),
+        ]
+    )
+    assert exit_prep == 0
+    stdout = capsys.readouterr().out
+    assert "Prepared ONSPD" in stdout
+    assert "Prepared ONS rents" in stdout
+    assert "Prepared PPD" in stdout
+
+    # Verify PPD was automatically filtered to the prepared ONSPD postcodes.
+    ppd_prepared = pl.read_parquet(prep_dir / "ppd.parquet")
+    assert ppd_prepared.height == 3
+    assert set(ppd_prepared["Postcode"].to_list()) == {"SW1A 1AA"}
+
+    # Feed all three prepared files straight into rents.build_rents_snapshot.
+    rents_bin = tmp_path / "rents.bin"
+    build_res = rents.build_rents_snapshot(
+        postcodes_path=prep_dir / "postcodes.parquet",
+        ons_rents_path=prep_dir / "ons_rents.parquet",
+        ppd_path=prep_dir / "ppd.parquet",
+        out_path=rents_bin,
+        min_ppd_sales=3,
+    )
+    assert build_res.total_hexes == 2
+    assert build_res.hexes_with_rent == 2
+    assert build_res.hexes_with_price == 2
+
+    loaded = rents.read_rents_bin(rents_bin)
+    by_hex = {
+        row["hex_h3"]: (row["median_rent_gbp"], row["median_price_k_gbp"])
+        for row in loaded.to_dicts()
+    }
+    # h0 gets LSOA rent (2500) and direct hex median price (600k).
+    # h1 has suppressed LSOA rent -> falls back to LAD (2200),
+    # and 0 direct sales -> falls back to MSOA1/LAD1 median price (600k).
+    assert by_hex[h0] == (2500, 600)
+    assert by_hex[h1] == (2200, 600)
+
+
+def test_rents_prep_cli_validation_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return exit code 2 when sources, outputs, or bbox args are invalid."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    assert cli.main(["rents", "prep"]) == 2
+    assert "At least one source" in capsys.readouterr().err
+
+    ons_csv = tmp_path / "ons.csv"
+    ons_csv.write_text("area_code,median_rent_gbp\nL1,2000\n", encoding="utf-8")
+    assert cli.main(["rents", "prep", "--ons-raw", str(ons_csv)]) == 2
+    assert "--ons-out" in capsys.readouterr().err
+
+    shared_out = tmp_path / "same.parquet"
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text("price,postcode\n500000,SW1A 1AA\n", encoding="utf-8")
+    assert (
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--ons-raw",
+                str(ons_csv),
+                "--ons-out",
+                str(shared_out),
+                "--ppd-raw",
+                str(ppd_csv),
+                "--ppd-out",
+                str(shared_out),
+            ]
+        )
+        == 2
+    )
+    assert "distinct" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(
+            [
+                "rents",
+                "prep",
+                "--ons-raw",
+                str(ons_csv),
+                "--ons-out",
+                str(tmp_path / "out.parquet"),
+                "--bbox",
+                "52.0,-1.0,51.0,0.7",
+            ]
+        )
+    assert exc_info.value.code == 2
+
+
+def test_download_file_cleans_up_on_mid_stream_error(tmp_path: Path) -> None:
+    """Preserve existing destination and remove temp files on stream error."""
+
+    class _FailingStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"partial-bytes"
+            raise httpx.ReadError("connection reset mid-stream")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_FailingStream())
+
+    dest = tmp_path / "data.csv"
+    dest.write_bytes(b"original-content")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(httpx.ReadError),
+    ):
+        housing_prep.download_file(
+            "https://example.test/broken.csv",
+            dest,
+            force=True,
+            max_retries=1,
+            client=client,
+            sleep=lambda _s: None,
+        )
+
+    assert dest.read_bytes() == b"original-content"
+    assert [p.name for p in tmp_path.iterdir()] == ["data.csv"]
+
+
+def test_prepare_edge_cases_and_error_handling(tmp_path: Path) -> None:
+    """Validate error handling across ONS, ONSPD, and PPD prep functions."""
+    # Corrupt .xlsx archive raises ValueError.
+    bad_xlsx = tmp_path / "bad.xlsx"
+    bad_xlsx.write_bytes(b"not-a-zip")
+    with pytest.raises(ValueError, match="Could not read workbook"):
+        housing_prep.prepare_ons_rents(bad_xlsx, tmp_path / "ons.parquet")
+
+    # Missing explicit sheet raises ValueError listing available sheets.
+    valid_xlsx = tmp_path / "valid.xlsx"
+    _write_minimal_xlsx(
+        valid_xlsx,
+        [("Summary", [["Area code", "Median"], ["E09000033", 2500]])],
+    )
+    with pytest.raises(ValueError, match="Summary"):
+        housing_prep.prepare_ons_rents(
+            valid_xlsx,
+            tmp_path / "ons.parquet",
+            sheet_name="DoesNotExist",
+        )
+
+    # Output colliding with input raises ValueError.
+    ons_csv = tmp_path / "ons.csv"
+    ons_csv.write_text("Area code,Median\nE09000033,2500\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="overwrite an input"):
+        housing_prep.prepare_ons_rents(ons_csv, ons_csv)
+
+    # Local ONSPD CSV input and missing-column rejection.
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text(
+        "pcds,doterm,lat,long,lsoa21cd\nSW1A 1AA,,51.5,-0.1,E01000001\n",
+        encoding="utf-8",
+    )
+    onspd_out = tmp_path / "onspd.parquet"
+    onspd_res = housing_prep.prepare_onspd(onspd_csv, onspd_out)
+    assert onspd_res.rows_written == 1
+
+    bad_onspd = tmp_path / "bad_onspd.csv"
+    bad_onspd.write_text("foo,bar\n1,2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing required columns"):
+        housing_prep.prepare_onspd(bad_onspd, tmp_path / "bad_out.parquet")
+
+    # PPD Parquet input + invalid date rejection under since_date.
+    ppd_pq = tmp_path / "raw_ppd.parquet"
+    pl.DataFrame(
+        {
+            "price": [450_000, 600_000],
+            "postcode": ["SW1A 1AA", "SW1A 1AA"],
+            "date_of_transfer": ["2024-05-01", "2024-08-01"],
+        }
+    ).write_parquet(ppd_pq)
+    ppd_out = tmp_path / "ppd_from_pq.parquet"
+    ppd_res = housing_prep.prepare_ppd(
+        ppd_out,
+        raw_path=ppd_pq,
+        since_date=date(2024, 6, 1),
+    )
+    assert ppd_res.rows_written == 1
+    assert pl.read_parquet(ppd_out)["Price"].to_list() == [600_000]
+
+    bad_date_ppd = tmp_path / "bad_date_ppd.csv"
+    bad_date_ppd.write_text(
+        "Price,Postcode,Date of Transfer\n500000,SW1A 1AA,01/06/2024\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="not YYYY-MM-DD"):
+        housing_prep.prepare_ppd(
+            tmp_path / "bad_date_out.parquet",
+            raw_path=bad_date_ppd,
+            since_date=date(2024, 1, 1),
+        )

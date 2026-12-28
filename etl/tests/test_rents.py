@@ -1577,3 +1577,15 @@ def test_input_schema_validation_errors(tmp_path: Path) -> None:
             ons_rents_path=ons_no_rent,
             min_ppd_sales=0,
         )
+
+
+def test_rents_subcommand_registers_prep(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Expose `rents prep` alongside `rents build` under `commute-etl rents`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    assert cli.main(["rents"]) == 0
+    help_text = capsys.readouterr().out
+    assert "build" in help_text
+    assert "prep" in help_text
