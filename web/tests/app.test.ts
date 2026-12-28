@@ -183,6 +183,7 @@ describe("application routing and map interactions", () => {
       .calls) {
       if (type === "keydown") target.removeEventListener(type, listener);
     }
+    window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -661,5 +662,92 @@ describe("CommuteMapController route overlay queuing", () => {
     expect(routeStops()).toEqual(expected.stops);
 
     controller.dispose();
+  });
+
+  it("hydrates search state from URL query parameters on startup", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?mode=scheduled&trip=evening&a=bank&couple=1&b=farringdon&cutoff=45&overlay=rent&hex=${h3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+
+    const computeReq = next("COMPUTE_ISOCHRONE");
+    expect(computeReq.payload).toMatchObject({
+      mode: "scheduled",
+      trip: "evening",
+      maxCutoffMins: 45,
+      pinA: { hubId: "bank_monument", label: "Bank" },
+      pinB: { hubId: "farringdon", label: "Farringdon" },
+    });
+
+    const result = engine.computeIsochrone(computeReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    listeners.get("style.load")?.({});
+
+    expect(el(".horizon-pill:first-child").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(
+      el('[aria-label="Weekday Trip"] button:last-child').getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
+    expect(el(".pin-b-section").hidden).toBe(false);
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
+    expect(
+      el(".segmented-control:last-child button:last-child").classList.contains(
+        "is-active",
+      ),
+    ).toBe(true);
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+  });
+
+  it("syncs control changes to window.location.search via replaceState", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    expect(window.location.search).toBe("");
+
+    el(".horizon-pill:first-child").click();
+    await route();
+    expect(window.location.search).toBe("?mode=scheduled");
+
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
+
+    el(".couple-toggle input").click();
+    await route();
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45&couple=1");
+    expect(replaceSpy).toHaveBeenCalled();
   });
 });
