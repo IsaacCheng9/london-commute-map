@@ -32,7 +32,7 @@ _RAIL_ARCHIVE_PREFIX = "LULDLR"
 _TUBE_OR_DLR_FILE = re.compile(r"tfl_(?:1|25)-")
 _PLATFORM_CODE = re.compile(r"9400(ZZ(?:(?:LU|DL)[A-Z0-9]{3}|[A-Z]+))\d*")
 _STATION_SUFFIX = re.compile(
-    r"(?: Platform .*|(?: DLR| Underground)? Station(?: DLR| \(London\))?| DLR)$"
+    r"(?: Platform .*|(?: DLR| Underground)? Station(?: DLR| \(London\))?| DLR|\.)$"
 )
 _DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?")
 
@@ -284,7 +284,8 @@ def build_tfl_stop_times(
 
     Raises:
         ValueError: If a date falls on the wrong day, has no services, or has
-            more than one timetable for a line, or if the archive is invalid.
+            more than one timetable for a line, or if the archive has no Tube or
+            DLR timetables.
     """
     if weekday.weekday() >= 5:
         raise ValueError(f"{weekday} is not a Monday to Friday")

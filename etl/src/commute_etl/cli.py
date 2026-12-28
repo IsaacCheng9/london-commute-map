@@ -150,7 +150,7 @@ def _handle_tfl_timetable(args: argparse.Namespace) -> int:
         return 2
 
     trips = stop_times.group_by("service_day", "line").agg(pl.col("trip_id").n_unique())
-    for (day,), lines in trips.sort("line").group_by(
+    for (day,), lines in trips.sort("service_day", "line").group_by(
         "service_day", maintain_order=True
     ):
         counts = ", ".join(f"{line} {count}" for _, line, count in lines.rows())

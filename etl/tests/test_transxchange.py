@@ -54,7 +54,7 @@ def _document(
 ) -> str:
     """Build a one-pattern document calling at three platforms.
 
-    The run times are 90 and 60 seconds, with middle_to added to the To
+    Both run times are 90 seconds, with middle_to added to the To
     element of the middle stop.
     """
     if journeys is None:
@@ -75,7 +75,7 @@ def _document(
 <To>{middle_to}<StopPointRef>{b}</StopPointRef></To>
 <RunTime>PT1M30S</RunTime></JourneyPatternTimingLink>
 <JourneyPatternTimingLink><From><StopPointRef>{b}</StopPointRef></From>
-<To><StopPointRef>{c}</StopPointRef></To><RunTime>PT1M</RunTime>
+<To><StopPointRef>{c}</StopPointRef></To><RunTime>PT1M30S</RunTime>
 </JourneyPatternTimingLink></JourneyPatternSection></JourneyPatternSections>
 <Services><Service><ServiceCode>{code}</ServiceCode>
 <Lines><Line><LineName>{line.replace("&", "&amp;")}</LineName></Line></Lines>
@@ -132,7 +132,7 @@ def test_build_converts_trips_to_stop_times(tmp_path: Path) -> None:
         ("VJ1", "Victoria", "tube", 1, "940GZZLUGPK", "Green Park"),
         ("VJ1", "Victoria", "tube", 2, "940GZZLUVIC", "Victoria"),
     ]
-    assert weekday["arrival_mins"].to_list() == [480, 481, 482]
+    assert weekday["arrival_mins"].to_list() == [480, 481, 483]
     assert _trips(df, "saturday") == ["VJ1"]
     # Oxford Circus is at about 51.515 N, 0.142 W.
     assert weekday["lat"][0] == pytest.approx(51.515, abs=0.002)
@@ -144,8 +144,8 @@ def test_build_applies_dwell_times(tmp_path: Path) -> None:
     df = _build(tmp_path, _document(middle_to="<WaitTime>PT2M</WaitTime>"))
 
     weekday = df.filter(pl.col("service_day") == "weekday")
-    assert weekday["arrival_mins"].to_list() == [480, 481, 484]
-    assert weekday["departure_mins"].to_list() == [480, 483, 484]
+    assert weekday["arrival_mins"].to_list() == [480, 481, 485]
+    assert weekday["departure_mins"].to_list() == [480, 483, 485]
 
 
 def test_build_skips_stops_passed_without_stopping(tmp_path: Path) -> None:
@@ -155,7 +155,7 @@ def test_build_skips_stops_passed_without_stopping(tmp_path: Path) -> None:
     weekday = df.filter(pl.col("service_day") == "weekday")
     assert weekday["station_name"].to_list() == ["Oxford Circus", "Victoria"]
     assert weekday["stop_sequence"].to_list() == [0, 1]
-    assert weekday["arrival_mins"].to_list() == [480, 482]
+    assert weekday["arrival_mins"].to_list() == [480, 483]
 
 
 def test_build_counts_past_midnight_for_shifted_trips(tmp_path: Path) -> None:
@@ -205,13 +205,38 @@ def test_build_applies_vehicle_journey_calendars(
     assert ("VJ1" in _trips(df, "saturday")) is saturday_runs
 
 
-def test_build_ignores_expired_timetables(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("start", "end"), [("2027-01-01", "2027-01-18"), ("2027-01-24", "2027-12-31")]
+)
+def test_build_ignores_expired_and_future_timetables(
+    tmp_path: Path, start: str, end: str
+) -> None:
     """Skip a timetable whose operating period misses both dates."""
-    expired = _document(
-        code="1-VIC-OLD", journeys=_journey("OLD", "08:00:00"), end="2027-01-18"
+    other = _document(
+        code="1-VIC-OTHER", journeys=_journey("OTHER", "08:00:00"), start=start, end=end
     )
 
-    assert _trips(_build(tmp_path, _document(), expired), "weekday") == ["VJ1"]
+    assert _trips(_build(tmp_path, _document(), other), "weekday") == ["VJ1"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("<MondayToSunday/>", "<Holiday/>", "Unsupported TransXChange day type"),
+        ("<ServiceCode>1-VIC</ServiceCode>", "", "is missing t:ServiceCode"),
+        ("Service>", "Other>", "has no Service"),
+        ("OperatingProfile>", "Other>", "1-VIC has no profile"),
+    ],
+)
+def test_build_rejects_unsupported_documents(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    """Raise instead of silently dropping trips."""
+    document = _document()
+    assert old in document
+
+    with pytest.raises(ValueError, match=message):
+        _build(tmp_path, document.replace(old, new))
 
 
 def test_build_rejects_two_timetables_for_a_line(tmp_path: Path) -> None:
@@ -236,7 +261,7 @@ def test_build_separates_dlr_stations_sharing_a_tube_name(tmp_path: Path) -> Non
         stops=(
             ("9400ZZDLBNK1", "Bank DLR Station", 532700, 181000),
             ("9400ZZDLSHA1", "Shadwell Station DLR", 535000, 180900),
-            ("9400ZZDLLIM1", "Limehouse DLR", 536000, 181000),
+            ("9400ZZDLKGV1", "King George V.", 536000, 181000),
         ),
     )
     df = _build(tmp_path, tube, dlr)
@@ -247,7 +272,7 @@ def test_build_separates_dlr_stations_sharing_a_tube_name(tmp_path: Path) -> Non
         "940GZZLUVIC": "Victoria",
         "940GZZDLBNK": "Bank DLR",
         "940GZZDLSHA": "Shadwell",
-        "940GZZDLLIM": "Limehouse",
+        "940GZZDLKGV": "King George V",
     }
     assert df.filter(pl.col("line") == "DLR")["mode"].unique().to_list() == ["dlr"]
     assert df.filter(pl.col("station_id") == "940GZZLUBNK")["lon"].n_unique() == 1
