@@ -466,16 +466,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
 
 function formatManifestDate(builtAtUtc: string): string {
   const trimmed = builtAtUtc.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return trimmed;
-  }
   if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
-    const parsed = Date.parse(trimmed);
+    const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+      ? trimmed
+      : `${trimmed}Z`;
+    const parsed = Date.parse(normalized);
     if (Number.isFinite(parsed)) {
       return new Date(parsed).toISOString().slice(0, 10);
     }
   }
-  return trimmed;
+  return trimmed.replace(/\s+/g, " ");
 }
 
 /**

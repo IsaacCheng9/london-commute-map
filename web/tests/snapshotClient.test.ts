@@ -16,7 +16,11 @@ import {
   parseTimetableHeader,
   type SnapshotManifest,
 } from "../src/worker/snapshotClient";
-import type { WorkerResponse } from "../src/worker/types";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  type WorkerResponse,
+} from "../src/worker/types";
 
 function writeAscii(bytes: Uint8Array, offset: number, text: string): void {
   for (let i = 0; i < text.length; i += 1) {
@@ -595,6 +599,28 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
   });
 
+  it("parses naive ISO timestamps as UTC and collapses newlines in fallback dates", () => {
+    for (const naiveIso of ["2026-12-28T00:15:00", "2026-12-28T23:45:00"]) {
+      expect(
+        formatSnapshotManifestNotice({
+          ...validManifestInput,
+          builtAtUtc: naiveIso,
+        }),
+      ).toBe(
+        "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+      );
+    }
+
+    expect(
+      formatSnapshotManifestNotice({
+        ...validManifestInput,
+        builtAtUtc: "Dec\n  2026",
+      }),
+    ).toBe(
+      "Live snapshot (Dec 2026): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+    );
+  });
+
   it("attaches parsed manifest when manifest.json returns 200 OK", async () => {
     const assets = makeBinaryAssets();
     const mockFetch: typeof fetch = async (input) => {
@@ -691,6 +717,19 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       },
     });
 
+    const expectedManifestNotice =
+      formatSnapshotManifestNotice(validManifestInput);
+    const expectedFallbackNotice =
+      "Connected to router-wasm (2 H3 hexes, 2 stations, 2 walk edges, 2 rent cells).";
+    const isochronePayload = {
+      requestId: 10,
+      mode: "p50" as const,
+      trip: "morning" as const,
+      pinA: hubToPinInput(getOfficeHub("canary_wharf")),
+      pinB: null,
+      maxCutoffMins: 60,
+    };
+
     const withManifestMessages: WorkerResponse[] = [];
     const withManifestHandler = createRouterWorkerHandler({
       postMessage: (msg) => withManifestMessages.push(msg),
@@ -709,7 +748,18 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       type: "INIT_READY",
       requestId: 1,
       engineSource: "wasm",
-      notice: formatSnapshotManifestNotice(validManifestInput),
+      notice: expectedManifestNotice,
+    });
+    await withManifestHandler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: isochronePayload,
+    });
+    expect(withManifestMessages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 10,
+        snapshotNotice: expectedManifestNotice,
+      },
     });
 
     const withoutManifestMessages: WorkerResponse[] = [];
@@ -727,8 +777,18 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       type: "INIT_READY",
       requestId: 2,
       engineSource: "wasm",
-      notice:
-        "Connected to router-wasm (2 H3 hexes, 2 stations, 2 walk edges, 2 rent cells).",
+      notice: expectedFallbackNotice,
+    });
+    await withoutManifestHandler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: isochronePayload,
+    });
+    expect(withoutManifestMessages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 10,
+        snapshotNotice: expectedFallbackNotice,
+      },
     });
   });
 });
