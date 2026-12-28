@@ -160,7 +160,7 @@ export class WasmEngine {
     const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
     const id = this.hexIds.get(latLngToCell(pin.lat, pin.lng, 9));
     const edge = id === undefined ? undefined : this.nearest.get(id);
-    const stop = hub ? this.stops.get(hub.name) : edge?.stop;
+    const stop = hub ? this.stops.get(hub.timetableStation) : edge?.stop;
     const name = stop === undefined ? undefined : this.router.stop_name(stop);
     if (stop === undefined || !name) {
       throw new Error(

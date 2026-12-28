@@ -119,12 +119,12 @@ def _put_parquet(
 
 
 def test_tfl_constants_match_verified_blueprint_configuration() -> None:
-    """Verify configured TfL base URL, modes, and 14 hub StopPoints."""
+    """Verify configured TfL base URL, modes, and 26 hub StopPoints."""
     assert TFL_BASE_URL == "https://api.tfl.gov.uk"
     assert TFL_MODES == ("tube", "elizabeth-line", "overground", "dlr")
-    assert len(HUB_STOP_POINTS) == 7
+    assert len(HUB_STOP_POINTS) == 11
     total_stop_points = sum(len(stops) for stops in HUB_STOP_POINTS.values())
-    assert total_stop_points == 14
+    assert total_stop_points == 26
 
 
 def test_parse_line_statuses_flattens_and_handles_missing_fields() -> None:
@@ -545,7 +545,7 @@ def test_poll_tfl_default_paths_poll_all_hubs_and_upload_to_r2(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Use owned httpx.Client, R2Store.from_env, and all 14 hub StopPoints."""
+    """Use owned httpx.Client, R2Store.from_env, and all hub StopPoints."""
     polled_at = datetime(2026, 4, 1, 9, 37, 0, tzinfo=UTC)
     seen_paths: list[str] = []
     client_timeouts: list[Any] = []
@@ -608,12 +608,12 @@ def test_poll_tfl_default_paths_poll_all_hubs_and_upload_to_r2(
         for stop_point_ids in HUB_STOP_POINTS.values()
         for stop_point_id in stop_point_ids
     ]
-    assert len(expected_stop_paths) == 14
+    assert len(expected_stop_paths) == 26
     assert client_timeouts == [30.0]
     assert seen_paths[0] == "/Line/Mode/tube,elizabeth-line,overground,dlr/Status"
     assert seen_paths[1:] == expected_stop_paths
     assert result.status_rows == 1
-    assert result.arrival_rows == 14
+    assert result.arrival_rows == 26
     expected_keys = (
         "tfl/raw/statuses/dt=2026-04-01/093700.parquet",
         "tfl/raw/arrivals/dt=2026-04-01/093700.parquet",

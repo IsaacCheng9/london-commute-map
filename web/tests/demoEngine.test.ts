@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { createInitialAppState } from "../src/state/appState";
 import {
   LondonDemoEngine,
   combineMaxMinutes,
 } from "../src/worker/demoEngine";
 import {
   OFFICE_HUBS,
+  getOfficeHub,
   RELIABILITY_MODES,
   getModeMinutes,
   hubToPinInput,
@@ -16,7 +18,37 @@ describe("LondonDemoEngine", () => {
   const kingsCross = OFFICE_HUBS.find((h) => h.id === "kings_cross")!;
   const canaryWharf = OFFICE_HUBS.find((h) => h.id === "canary_wharf")!;
 
-  it("maintains Scheduled <= P50 <= P90 monotonicity across all 7 office hubs", () => {
+  it("lists the preset offices in order and opens on King's Cross and Canary Wharf", () => {
+    // Real routing fails if a station name differs from TfL's timetable.
+    expect(
+      OFFICE_HUBS.map((hub) => [hub.name, hub.timetableStation]),
+    ).toEqual([
+      ["Bank", "Bank"],
+      ["Liverpool Street", "Liverpool Street"],
+      ["Soho / Mayfair", "Oxford Circus"],
+      ["Farringdon", "Farringdon"],
+      ["Canary Wharf", "Canary Wharf"],
+      ["London Bridge", "London Bridge"],
+      ["Victoria", "Victoria"],
+      ["Old Street", "Old Street"],
+      ["King's Cross", "King's Cross St. Pancras"],
+      ["Paddington", "Paddington"],
+      ["Stratford", "Stratford"],
+    ]);
+    const state = createInitialAppState();
+    expect(state.pinA.label).toBe("King's Cross");
+    expect(state.pinB.label).toBe("Canary Wharf");
+  });
+
+  it("routes Soho / Mayfair to Oxford Circus", () => {
+    const soho = hubToPinInput(getOfficeHub("soho_mayfair"));
+    expect(engine.resolvePin(soho)).toMatchObject({
+      label: "Soho / Mayfair",
+      snappedStationName: "Oxford Circus",
+    });
+  });
+
+  it("maintains Scheduled <= P50 <= P90 monotonicity across all office hubs", () => {
     expect(engine.getHexCount()).toBeGreaterThan(500);
 
     for (const hub of OFFICE_HUBS) {
@@ -275,7 +307,7 @@ describe("LondonDemoEngine", () => {
     expect(resolved.snapWalkMins).toBeLessThanOrEqual(5);
   });
 
-  it("matches explainHex and computeIsochrone stations and walks across all 7 hubs x 4 modes", () => {
+  it("matches explainHex and computeIsochrone stations and walks across all hubs x 4 modes", () => {
     for (const hub of OFFICE_HUBS) {
       const pinA = hubToPinInput(hub);
       for (const mode of RELIABILITY_MODES) {

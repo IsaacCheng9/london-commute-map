@@ -23,12 +23,25 @@ TFL_MODES: tuple[str, ...] = ("tube", "elizabeth-line", "overground", "dlr")
 TFL_DATASETS: tuple[str, ...] = ("statuses", "arrivals")
 
 HUB_STOP_POINTS: dict[str, tuple[str, ...]] = {
-    "kings_cross": ("940GZZLUKSX",),
     "bank_monument": ("940GZZLUBNK", "940GZZLUMMT", "940GZZDLBNK"),
+    # The rail ID covers both the Elizabeth line and the Overground.
+    "liverpool_street": ("940GZZLULVT", "910GLIVST"),
+    "soho_mayfair": (
+        "940GZZLUOXC",
+        "940GZZLUBND",
+        "910GBONDST",
+        "940GZZLUTCR",
+        "910GTOTCTRD",
+        "940GZZLUGPK",
+        "940GZZLUPCC",
+    ),
+    "farringdon": ("940GZZLUFCN", "910GFRNDXR"),
     "canary_wharf": ("940GZZLUCYF", "910GCANWHRF", "940GZZDLCAN"),
-    "paddington": ("940GZZLUPAC", "910GPADTON"),
+    "london_bridge": ("940GZZLULNB",),
     "victoria": ("940GZZLUVIC",),
     "old_street": ("940GZZLUODS",),
+    "kings_cross": ("940GZZLUKSX",),
+    "paddington": ("940GZZLUPAC", "910GPADTON"),
     "stratford": ("940GZZLUSTD", "910GSTFD", "940GZZDLSTD"),
 }
 

@@ -4,7 +4,7 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
-  OFFICE_HUBS,
+  getOfficeHub,
   hubToPinInput,
   type WorkerResponse,
 } from "../src/worker/types";
@@ -24,7 +24,7 @@ async function setupWasm() {
   const router = {
     num_stops: () => 2,
     num_hexes: () => 2,
-    stop_name: (id: number) => ["Canary Wharf", "King's Cross"][id],
+    stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
     query_isochrone: vi.fn((_stop: number, direction: number) =>
       times(direction),
     ),
@@ -128,7 +128,7 @@ function makeMockBundle(): RemoteSnapshotBundle {
 }
 
 describe("routerWorker message handler", () => {
-  const kingsCross = OFFICE_HUBS[0]!;
+  const kingsCross = getOfficeHub("kings_cross");
   const kingsCrossPin = hubToPinInput(kingsCross);
 
   it("initialises in default demo mode and handles COMPUTE_ISOCHRONE and EXPLAIN_HEX", async () => {
@@ -263,7 +263,7 @@ describe("routerWorker message handler", () => {
 
   it("uses the dual ABI once per window and reuses the last pair across modes", async () => {
     const { handler, messages, router } = await setupWasm();
-    const pins = { pinA: kingsCrossPin, pinB: hubToPinInput(OFFICE_HUBS[2]!) };
+    const pins = { pinA: kingsCrossPin, pinB: hubToPinInput(getOfficeHub("canary_wharf")) };
     for (const mode of ["scheduled", "sat_late"] as const) {
       await handler({
         type: "COMPUTE_ISOCHRONE",

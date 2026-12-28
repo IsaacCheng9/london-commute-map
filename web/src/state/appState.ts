@@ -1,7 +1,7 @@
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import {
-  OFFICE_HUBS,
+  getOfficeHub,
   hubToPinInput,
   type EngineSource,
   type HexCommuteCell,
@@ -34,20 +34,14 @@ export interface AppState {
 }
 
 export function createInitialAppState(): AppState {
-  const defaultA = OFFICE_HUBS[0];
-  const defaultB = OFFICE_HUBS[2];
-  if (!defaultA || !defaultB) {
-    throw new Error("OFFICE_HUBS must contain at least three preset hubs.");
-  }
-
   return {
     mode: "p90",
     maxCutoffMins: 60,
     maxRentGbp: 4000,
     overlayMode: "commute",
     coupleMode: false,
-    pinA: hubToPinInput(defaultA),
-    pinB: hubToPinInput(defaultB),
+    pinA: hubToPinInput(getOfficeHub("kings_cross")),
+    pinB: hubToPinInput(getOfficeHub("canary_wharf")),
     interactionMode: "inspect",
     selectedHexId: null,
     engineSource: "demo",
