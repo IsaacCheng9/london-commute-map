@@ -1322,6 +1322,17 @@ describe("routerWorker message handler", () => {
         pinA: kingsCrossPin,
         pinB: null,
         maxCutoffMins: 60,
+      },
+    });
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "sat_late",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
         morningArriveMins: 510,
         eveningDepartMins: 1080,
         satLateDepartMins: 1440,
@@ -1330,7 +1341,7 @@ describe("routerWorker message handler", () => {
     const hatfieldHex = demoEngine.getStationHex("hatfield")!;
     await handler({
       type: "EXPLAIN_HEX",
-      requestId: 3,
+      requestId: 4,
       h3Index: hatfieldHex,
       mode: "sat_late",
       trip: "morning",
@@ -1341,7 +1352,21 @@ describe("routerWorker message handler", () => {
       satLateDepartMins: 1440,
     });
 
-    const expMsg = messages[2];
+    const defaultIso = messages[1];
+    const nonDefaultIso = messages[2];
+    expect(defaultIso?.type).toBe("ISOCHRONE_RESULT");
+    expect(nonDefaultIso?.type).toBe("ISOCHRONE_RESULT");
+    if (
+      defaultIso?.type === "ISOCHRONE_RESULT" &&
+      nonDefaultIso?.type === "ISOCHRONE_RESULT"
+    ) {
+      const defaultCells = defaultIso.payload.cells;
+      const nonDefaultCells = nonDefaultIso.payload.cells;
+      expect(defaultCells.length).toBeGreaterThan(0);
+      expect(nonDefaultCells).toEqual(defaultCells);
+    }
+
+    const expMsg = messages[3];
     expect(expMsg?.type).toBe("EXPLAIN_RESULT");
     if (expMsg?.type === "EXPLAIN_RESULT") {
       expect(expMsg.explanation.degradationDriver).toContain("Saturday 00:00");

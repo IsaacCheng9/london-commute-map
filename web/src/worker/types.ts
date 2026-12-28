@@ -16,13 +16,6 @@ export const RELIABILITY_MODES: readonly ReliabilityMode[] = [
   "sat_late",
 ] as const;
 
-export const RELIABILITY_LABELS: Readonly<Record<ReliabilityMode, string>> = {
-  scheduled: "Scheduled",
-  p50: "P50",
-  p90: "P90",
-  sat_late: "Sat 23:30",
-};
-
 /** Weekday trip to show. Saturday night always shows the trip home. */
 export type WeekdayTrip = "morning" | "evening";
 
@@ -30,11 +23,6 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "morning",
   "evening",
 ] as const;
-
-export const WEEKDAY_TRIP_LABELS: Readonly<Record<WeekdayTrip, string>> = {
-  morning: "To Work by 09:00",
-  evening: "Home from 17:30",
-};
 
 export interface CommuteTimes {
   readonly morningArriveMins: number;
@@ -119,11 +107,18 @@ export function formatReliabilityLabel(
   mode: ReliabilityMode,
   times?: Partial<CommuteTimes>,
 ): string {
-  if (mode === "sat_late") {
-    const resolved = resolveCommuteTimes(times);
-    return `Sat ${formatClockMins(resolved.satLateDepartMins)}`;
+  switch (mode) {
+    case "scheduled":
+      return "Scheduled";
+    case "p50":
+      return "P50";
+    case "p90":
+      return "P90";
+    case "sat_late": {
+      const resolved = resolveCommuteTimes(times);
+      return `Sat ${formatClockMins(resolved.satLateDepartMins)}`;
+    }
   }
-  return RELIABILITY_LABELS[mode];
 }
 
 /** Return whether the trip starts at the office and ends at home. */
