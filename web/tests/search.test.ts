@@ -196,6 +196,47 @@ describe("searchPlaces", () => {
     });
   });
 
+  it("skips direct-walk cells without bestStationId in buildLocalPlaces", () => {
+    const directWalkHex = latLngToCell(51.522, -0.095, 9);
+    const stationHex = latLngToCell(51.4627, -0.1145, 9);
+
+    const places = buildLocalPlaces([
+      {
+        h3Index: directWalkHex,
+        scheduledMins: 8,
+        p50Mins: 8,
+        p90Mins: 8,
+        satLateMins: 8,
+        medianRentGbp: 2400,
+        medianPriceKGbp: 650,
+        bestStationId: undefined,
+        bestStationName: "Pinned location (51.522, -0.095)",
+        walkMins: 8,
+      },
+      {
+        h3Index: stationHex,
+        scheduledMins: 22,
+        p50Mins: 24,
+        p90Mins: 29,
+        satLateMins: 31,
+        medianRentGbp: 2000,
+        medianPriceKGbp: 500,
+        bestStationId: "stn-brixton",
+        bestStationName: "Brixton",
+        walkMins: 3,
+      },
+    ]);
+
+    expect(
+      places.some(
+        (place) => place.label === "Pinned location (51.522, -0.095)",
+      ),
+    ).toBe(false);
+    expect(places.some((place) => place.id === "station:stn-brixton")).toBe(
+      true,
+    );
+  });
+
   it("resolves London neighbourhoods via Photon and filters out-of-London results", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       expect(String(input)).toBe(

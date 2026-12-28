@@ -164,8 +164,8 @@ export function buildLocalPlaces(
   >();
   for (const cell of cells) {
     const stationName = cell.bestStationName?.trim();
-    if (!stationName) continue;
-    const key = cell.bestStationId ?? normalizeQuery(stationName);
+    if (!cell.bestStationId || !stationName) continue;
+    const key = cell.bestStationId;
     const walkMins = cell.walkMins ?? Number.POSITIVE_INFINITY;
     const prev = bestByStation.get(key);
     if (!prev || walkMins < prev.walkMins) {

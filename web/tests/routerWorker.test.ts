@@ -808,7 +808,6 @@ describe("routerWorker message handler", () => {
           p90_mins: [36, 38, 44],
         };
       }),
-      query_dual_isochrone: vi.fn(),
       explain_hex: vi.fn((id: number, stop: number, direction: number) => {
         const h3 = walkBundle.walks.hexH3Indices[id]!;
         if (stop === 1 && id === 0) {
