@@ -56,9 +56,56 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.131
 
-      - name: Test compiled WASM bindings with Node
+      - name: Build and test release WASM bindings with Node
         run: |
-          cargo build --locked -p router-wasm --target wasm32-unknown-unknown
-          wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/debug/router_wasm.wasm
+          cargo build --locked --release -p router-wasm --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir target/pkg target/wasm32-unknown-unknown/release/router_wasm.wasm
           cargo run --locked -p router-wasm --example write_snapshots -- target/pkg
           node engine/router-wasm/tests/explain_hex.mjs target/pkg
+
+      - name: Check release WASM gzip size budget
+        shell: bash
+        env:
+          WASM_PATH: target/pkg/router_wasm_bg.wasm
+          MAX_WASM_GZIP_BYTES: "153600"
+        run: |
+          set -euo pipefail
+          if [ ! -f "$WASM_PATH" ]; then
+            echo "::error::Expected release WASM artifact not found at $WASM_PATH."
+            exit 1
+          fi
+
+          raw_bytes=$(wc -c < "$WASM_PATH" | tr -d '[:space:]')
+          gzip_bytes=$(gzip -9 -c "$WASM_PATH" | wc -c | tr -d '[:space:]')
+          max_bytes="$MAX_WASM_GZIP_BYTES"
+
+          raw_kib=$(awk -v b="$raw_bytes" 'BEGIN { printf "%.1f", b / 1024 }')
+          gzip_kib=$(awk -v b="$gzip_bytes" 'BEGIN { printf "%.1f", b / 1024 }')
+          max_kib=$(awk -v b="$max_bytes" 'BEGIN { printf "%.1f", b / 1024 }')
+
+          echo "Release WASM size ($WASM_PATH): raw=${raw_bytes} B (${raw_kib} KiB), gzip=${gzip_bytes} B (${gzip_kib} KiB), budget=${max_bytes} B (${max_kib} KiB)"
+
+          if (( gzip_bytes > max_bytes )); then
+            status="FAIL (exceeds budget by $((gzip_bytes - max_bytes)) B)"
+          else
+            status="PASS ($((max_bytes - gzip_bytes)) B remaining)"
+          fi
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Release WASM Size Budget"
+              echo ""
+              echo "| Metric | Bytes | KiB |"
+              echo "| --- | ---: | ---: |"
+              echo "| Raw (\`$WASM_PATH\`) | ${raw_bytes} | ${raw_kib} |"
+              echo "| Gzip (\`gzip -9\`) | ${gzip_bytes} | ${gzip_kib} |"
+              echo "| Budget | ${max_bytes} | ${max_kib} |"
+              echo ""
+              echo "Status: ${status}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if (( gzip_bytes > max_bytes )); then
+            echo "::error::Release WASM gzipped size ${gzip_bytes} B (${gzip_kib} KiB) exceeds budget ${max_bytes} B (${max_kib} KiB). Inspect Cargo dependencies, opt-level/LTO settings, or wasm-bindgen exports to reduce bundle size."
+            exit 1
+          fi
