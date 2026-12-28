@@ -1989,3 +1989,40 @@ def test_prepare_ons_rents_long_format_bedroom_categories_into_rents_build(
         "median_rent_3bed_gbp": 3350,
         "median_price_k_gbp": 0,
     }
+
+
+def test_prepare_ons_rents_explicit_rent_column_on_long_format_categories(
+    tmp_path: Path,
+) -> None:
+    """Keep only 'All categories' rows when --rent-column overrides long CSV."""
+    csv_path = tmp_path / "ons_long_override.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Period,Area code,Bedroom category,Median,Upper quartile",
+                "Apr 2024 to Mar 2025,E09000033,All categories,2850,3400",
+                "Apr 2024 to Mar 2025,E09000033,One bedroom,2150,2500",
+                "Apr 2024 to Mar 2025,E09000033,Two bedrooms,2950,3600",
+                "Apr 2024 to Mar 2025,E09000033,Three bedrooms,4100,4900",
+                "Apr 2024 to Mar 2025,E09000007,All categories,2400,2900",
+                "Apr 2024 to Mar 2025,E09000007,One bedroom,1900,2200",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ons_override.parquet"
+    result = housing_prep.prepare_ons_rents(
+        csv_path,
+        out_pq,
+        rent_column="Upper quartile",
+    )
+    assert result.rent_column == "Upper quartile"
+    assert result.bedroom_columns == ()
+    df = pl.read_parquet(out_pq)
+    assert df.columns == ["area_code", "median_rent_gbp"]
+    assert df.to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2900.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3400.0},
+    ]
