@@ -21,11 +21,13 @@ All four snapshot files use packed little-endian encoding, format version `1`, s
 
 ## CLI Usage
 
-Run the 800-station, 15,000-hex 50-draw Monte Carlo benchmark (measuring both sequential WASM-equivalent and parallel Rayon latency):
+Benchmark snapshot decoding, routing, and one- and two-office queries on an 800-station, 15,000-hex synthetic network, printing ops/sec, p50, and p99 as a Markdown table:
 
 ```bash
 cargo run --release -p router-cli -- bench
 ```
+
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs this on every pull request and `main` commit that touches the engine. Results appear in the job summary and are kept for 90 days as a `benchmark-results-<commit>` artifact. Shared runners vary between runs, so compare builds on one machine before trusting a small difference.
 
 Run the 10-journey synthetic London validation suite (Scheduled vs P50 vs P90 vs Saturday 23:30):
 
