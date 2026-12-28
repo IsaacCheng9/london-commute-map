@@ -93,7 +93,7 @@ export class CommuteMapController {
     this.container.appendChild(this.tooltipEl);
 
     this.map.addControl(
-      new maplibregl.AttributionControl({ compact: true }),
+      new maplibregl.AttributionControl({ compact: false }),
       "bottom-right",
     );
     this.map.addControl(

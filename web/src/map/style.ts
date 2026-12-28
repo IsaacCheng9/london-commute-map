@@ -162,25 +162,18 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
   };
 }
 
-/**
- * Build a zero-API-key Carto Positron raster fallback style so the map renders
- * crisp light editorial cartography when VITE_PMTILES_URL is unset.
- */
-export function buildDefaultPositronStyle(): StyleSpecification {
+/** Use OpenStreetMap Standard for small interactive demos. */
+function buildDemoStyle(): StyleSpecification {
   return {
     version: 8,
-    name: "London Commute Editorial (Carto Positron)",
+    name: "London Commute (OpenStreetMap)",
     sources: {
-      "carto-positron": {
+      "osm": {
         type: "raster",
-        tiles: [
-          "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
-          "https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
-          "https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
-        ],
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
         tileSize: 256,
         attribution:
-          "&copy; OpenStreetMap contributors &copy; CARTO",
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       },
     },
     layers: [
@@ -192,15 +185,15 @@ export function buildDefaultPositronStyle(): StyleSpecification {
         },
       },
       {
-        id: "carto-positron-layer",
+        id: "osm-layer",
         type: "raster",
-        source: "carto-positron",
+        source: "osm",
         minzoom: 0,
         maxzoom: 19,
         paint: {
-          "raster-saturation": -0.25,
-          "raster-contrast": 0.04,
-          "raster-opacity": 0.92,
+          "raster-saturation": -0.78,
+          "raster-contrast": -0.08,
+          "raster-opacity": 0.72,
         },
       },
     ],
@@ -209,7 +202,7 @@ export function buildDefaultPositronStyle(): StyleSpecification {
 
 /**
  * Select the Protomaps PMTiles style when VITE_PMTILES_URL is provided,
- * otherwise fall back to the zero-key Positron style.
+ * otherwise use the demo raster tiles.
  */
 export function resolveBasemapStyle(
   pmtilesUrl?: string,
@@ -218,5 +211,5 @@ export function resolveBasemapStyle(
   if (trimmed) {
     return buildProtomapsStyle(trimmed);
   }
-  return buildDefaultPositronStyle();
+  return buildDemoStyle();
 }

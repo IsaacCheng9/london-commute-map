@@ -4,7 +4,7 @@ Static TypeScript, MapLibre GL JS, Protomaps PMTiles, H3 Resolution-9, and Web W
 
 ## Local Development
 
-Requires Node.js 22+ (or 24 LTS) and `npm`.
+Requires Node.js 22.22.2+, 24.15+ or 26+ and `npm`.
 
 ```bash
 cd web
@@ -12,10 +12,10 @@ npm ci
 npm run dev
 ```
 
-Out of the box, the app runs with zero API keys or external services:
+The demo requires no API keys. Its basemap needs an internet connection.
 
 - **Routing Engine** – A built-in deterministic TypeScript London rail, Tube, Elizabeth line, Overground, and DLR engine runs inside the Web Worker (`Demo Engine`).
-- **Basemap** – Uses a muted light Carto Positron raster style when `VITE_PMTILES_URL` is unset.
+- **Basemap** – Uses OpenStreetMap Standard raster tiles when `VITE_PMTILES_URL` is unset. Follow the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) for light interactive use and configure self-hosted PMTiles for production.
 
 ## Connecting `router-wasm` and Cloudflare R2 Snapshots
 
