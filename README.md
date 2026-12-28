@@ -4,13 +4,13 @@ Interactive London door-to-door P50/P90 commute reliability and late-night isoch
 
 ## Repository Layout
 
-- `etl/` – Active Python 3.14 data pipeline package (`commute-etl`), managed with `uv`.
+- `etl/` – Active Python 3.15 data pipeline package (`commute-etl`), managed with `uv`.
 - `crates/` – Planned Rust/WASM routing engine.
 - `web/` – Planned TypeScript web frontend.
 
 ## Local Setup
 
-Requires Python 3.14 and [`uv`](https://docs.astral.sh/uv/).
+Requires Python 3.15 and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
 cd etl
