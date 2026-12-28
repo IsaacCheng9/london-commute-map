@@ -478,18 +478,57 @@ class TestBinaryFormat:
         with pytest.raises(ValueError, match="strictly ascending"):
             walks.deserialize_walks_bin(unsorted_hexes)
 
-        # Non-monotonic station_edge_offsets.
-        bad_offsets = b"".join(
+        # station_edge_offsets[0] != 0.
+        nonzero_start = b"".join(
             (
-                struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 2, 2),
+                struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 1, 2),
                 struct.pack("<2Q", 100, 200),
-                struct.pack("<3I", 0, 2, 1),
+                struct.pack("<2I", 1, 2),
                 struct.pack("<2H", 0, 1),
                 bytes((0, 15)),
             )
         )
-        with pytest.raises(ValueError, match="station_edge_offsets"):
-            walks.deserialize_walks_bin(bad_offsets)
+        with pytest.raises(ValueError, match=r"station_edge_offsets\[0\]"):
+            walks.deserialize_walks_bin(nonzero_start)
+
+        # station_edge_offsets[-1] != num_edges.
+        bad_end = b"".join(
+            (
+                struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 2, 2),
+                struct.pack("<2Q", 100, 200),
+                struct.pack("<3I", 0, 1, 1),
+                struct.pack("<2H", 0, 1),
+                bytes((0, 15)),
+            )
+        )
+        with pytest.raises(ValueError, match=r"station_edge_offsets\[-1\]"):
+            walks.deserialize_walks_bin(bad_end)
+
+        # Non-monotonic station_edge_offsets within num_edges bounds.
+        non_monotonic_in_bounds = b"".join(
+            (
+                struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 3, 2),
+                struct.pack("<2Q", 100, 200),
+                struct.pack("<4I", 0, 2, 1, 2),
+                struct.pack("<2H", 0, 1),
+                bytes((0, 15)),
+            )
+        )
+        with pytest.raises(ValueError, match="monotonically non-decreasing"):
+            walks.deserialize_walks_bin(non_monotonic_in_bounds)
+
+        # Non-monotonic station_edge_offsets exceeding num_edges.
+        non_monotonic_oob = b"".join(
+            (
+                struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 2, 2),
+                struct.pack("<2Q", 100, 200),
+                struct.pack("<3I", 0, 5, 2),
+                struct.pack("<2H", 0, 1),
+                bytes((0, 15)),
+            )
+        )
+        with pytest.raises(ValueError, match="monotonically non-decreasing"):
+            walks.deserialize_walks_bin(non_monotonic_oob)
 
         # Out-of-bounds edge_hex_id (>= num_hexes).
         oob_hex_id = b"".join(

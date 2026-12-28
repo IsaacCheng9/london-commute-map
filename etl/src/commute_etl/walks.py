@@ -780,24 +780,29 @@ def validate_walks_table(table: WalksTable) -> None:
             )
         prev_h3 = h3_int
 
-    if table.station_edge_offsets[0] != 0:
-        raise ValueError(
-            f"station_edge_offsets[0] must be 0, got {table.station_edge_offsets[0]}"
-        )
-    if table.station_edge_offsets[-1] != num_edges:
+    offsets = table.station_edge_offsets
+    if offsets[0] != 0:
+        raise ValueError(f"station_edge_offsets[0] must be 0, got {offsets[0]}")
+    if offsets[-1] != num_edges:
         raise ValueError(
             f"station_edge_offsets[-1] must equal num_edges ({num_edges}), "
-            f"got {table.station_edge_offsets[-1]}"
+            f"got {offsets[-1]}"
         )
 
+    # Validate monotonicity before slicing edge arrays so every offset lies in
+    # 0..=num_edges.
     for s in range(num_stations):
-        start = table.station_edge_offsets[s]
-        end = table.station_edge_offsets[s + 1]
+        start = offsets[s]
+        end = offsets[s + 1]
         if end < start:
             raise ValueError(
-                f"station_edge_offsets must be monotonically non-decreasing "
+                "station_edge_offsets must be monotonically non-decreasing "
                 f"(station {s}: {start} > {end})"
             )
+
+    for s in range(num_stations):
+        start = offsets[s]
+        end = offsets[s + 1]
         prev_hex_id = -1
         for edge_idx in range(start, end):
             hex_id = table.edge_hex_ids[edge_idx]
