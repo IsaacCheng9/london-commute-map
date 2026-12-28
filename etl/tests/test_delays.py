@@ -373,8 +373,8 @@ def test_live_tfl_statuses_and_arrivals_with_ejt_fallback(
 
     # Victoria AM: 60 polls (40 Good Service, 10 Minor, 10 Severe) -> >= 50.
     vic_am_sevs = [10] * 40 + [9] * 10 + [6] * 10
-    # Add a duplicate status row at the first timestamp with severity 10 to
-    # ensure per-poll dedup keeps the most severe entry and does not overcount.
+    # Add a duplicate severity-10 row at the first timestamp to verify that
+    # duplicate rows at the same timestamp are not overcounted.
     vic_am_df = pl.concat(
         [
             _make_status_frame(
@@ -502,6 +502,58 @@ def test_live_arrivals_only_without_ejt_or_statuses(tmp_path: Path) -> None:
     assert profile.source == "live"
     assert profile.p_cancel_bps > 0
     assert profile.delay_quantiles_s[6] > profile.delay_quantiles_s[2]
+
+
+def test_live_arrivals_with_ejt_uses_ejt_cancel_rate_and_live_quantiles(
+    tmp_path: Path,
+) -> None:
+    """Use EJT cancel rate with live arrival quantiles without statuses."""
+    ejt_csv = tmp_path / "ejt.csv"
+    # 96.5% scheduled operated -> 350 bps cancel rate.
+    ejt_csv.write_text(
+        "line,ejt_mins,operated_pct\nPiccadilly,3.0,96.5\n",
+        encoding="utf-8",
+    )
+
+    arrivals_path = tmp_path / "arrivals.parquet"
+    am_start = datetime(2026, 1, 12, 8, 0, tzinfo=UTC)
+    # 25 polls with 3 trains each -> 50 headways (10 severe >= 900 s excess,
+    # giving arrival fallback_cancel_bps = 1000 != 350 from EJT).
+    batches = [[30, 150, 270] for _ in range(15)] + [[30, 210, 1320] for _ in range(10)]
+    _make_arrivals_frame(
+        line_id="piccadilly",
+        stop_point_id="940GZZLUPCC",
+        platform_name="Eastbound",
+        start_utc=am_start,
+        headway_batches=batches,
+    ).write_parquet(arrivals_path)
+
+    arrival_stats = delays._load_live_arrival_stats(
+        [arrivals_path], min_live_samples=50
+    )["Piccadilly", WINDOW_WEEKDAY_AM]
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        ejt_path=ejt_csv,
+        tfl_arrivals_path=arrivals_path,
+        min_live_samples=50,
+    )
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+    assert set(by_key) == {
+        ("Piccadilly", WINDOW_ALL),
+        ("Piccadilly", WINDOW_WEEKDAY_AM),
+    }
+
+    ejt_profile = by_key["Piccadilly", WINDOW_ALL]
+    live_profile = by_key["Piccadilly", WINDOW_WEEKDAY_AM]
+    assert ejt_profile.source == "ejt"
+    assert ejt_profile.p_cancel_bps == 350
+    assert arrival_stats.fallback_cancel_bps != ejt_profile.p_cancel_bps
+
+    assert live_profile.source == "live"
+    assert live_profile.p_cancel_bps == ejt_profile.p_cancel_bps
+    assert live_profile.delay_quantiles_s == arrival_stats.quantiles_s
+    assert live_profile.delay_quantiles_s != ejt_profile.delay_quantiles_s
 
 
 def test_cli_delays_help_and_build_json_profiles(
