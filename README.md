@@ -53,6 +53,33 @@ uv run commute-etl hsp probe \
 
 Each date chunk is written atomically as a ZSTD Parquet file under `data/hsp/service_metrics` (overridable with `--out-dir`). Re-running the same command resumes from existing checkpoints without re-querying the API unless `--force` is passed. Use `--base-url` or `RDM_HSP_BASE_URL` to override the default endpoint.
 
+## TfL Data Collection
+
+Poll live TfL line statuses and hub arrivals into local ZSTD Parquet snapshots (with optional Cloudflare R2 upload):
+
+```bash
+cd etl
+uv run commute-etl tfl poll --out-dir ../data/tfl
+uv run commute-etl tfl poll --hubs kings_cross victoria --upload-r2
+```
+
+Compact a UTC day of raw R2 snapshots into deduplicated daily ZSTD Parquet archives (`--date` defaults to yesterday UTC):
+
+```bash
+cd etl
+uv run commute-etl tfl compact --date 2026-04-01 --prune-raw
+```
+
+### GitHub Actions Secrets
+
+Scheduled workflows in [`.github/workflows/tfl-poll.yml`](.github/workflows/tfl-poll.yml) (every 15 minutes) and [`.github/workflows/tfl-compact.yml`](.github/workflows/tfl-compact.yml) (nightly at 00:25 UTC) require the following repository secrets:
+
+- `TFL_APP_KEY` – TfL Unified API key (optional for local dry runs; recommended in CI).
+- `R2_ENDPOINT` – Cloudflare R2 S3-compatible endpoint URL.
+- `R2_BUCKET` – Target Cloudflare R2 bucket name.
+- `R2_ACCESS_KEY_ID` – Cloudflare R2 API token access key ID.
+- `R2_SECRET_ACCESS_KEY` – Cloudflare R2 API token secret access key.
+
 ## Verification
 
 Run formatting, linting, type checking, and tests from `etl/`:
