@@ -611,7 +611,7 @@ def _read_tabular(path: Path) -> pl.DataFrame:
         if suffix in {".parquet", ".pq"}:
             return pl.read_parquet(path)
         if suffix == ".csv":
-            return pl.read_csv(path, infer_schema_length=1000)
+            return pl.read_csv(path, infer_schema_length=None)
     except (OSError, pl.exceptions.PolarsError) as exc:
         raise ValueError(f"Could not read {path}: {exc}") from exc
 
@@ -930,16 +930,20 @@ def _compute_excess_samples(
 
 def _load_live_arrival_stats(
     files: Sequence[Path],
+    *,
+    min_live_samples: int = DEFAULT_MIN_LIVE_SAMPLES,
 ) -> dict[tuple[str, int], _LiveArrivalStats]:
     """Compute empirical headway/wait excess per (line, window) from arrivals.
 
     Within each poll at a `(stop_point_id, platform)`, computes consecutive
     headways `t_{i+1} - t_i` and measures excess over the platform's 25th
     percentile baseline headway. Falls back to next-train `time_to_station_s`
-    excess when polls contain only one arrival per platform.
+    excess when headway samples are fewer than `min_live_samples`.
 
     Args:
         files: Parquet files written by `tfl poll` or `tfl compact`.
+        min_live_samples: Minimum headway observations required before using
+            consecutive headways instead of single-train wait-time fallback.
 
     Returns:
         Mapping from `(line, window_mask)` to empirical arrival statistics.
@@ -1050,10 +1054,22 @@ def _load_live_arrival_stats(
     stats: dict[tuple[str, int], _LiveArrivalStats] = {}
     all_keys = set(headways_by_lw) | set(waits_by_lw)
     for key in all_keys:
-        if key in headways_by_lw:
-            excess = _compute_excess_samples(headways_by_lw[key])
+        headway_excess = (
+            _compute_excess_samples(headways_by_lw[key])
+            if key in headways_by_lw
+            else []
+        )
+        if len(headway_excess) >= min_live_samples:
+            excess = headway_excess
         else:
-            excess = _compute_excess_samples(waits_by_lw[key])
+            wait_excess = (
+                _compute_excess_samples(waits_by_lw[key]) if key in waits_by_lw else []
+            )
+            excess = (
+                wait_excess
+                if len(wait_excess) >= min_live_samples
+                else (headway_excess or wait_excess)
+            )
         if not excess:
             continue
         severe_frac = sum(1 for val in excess if val >= _SEVERE_HEADWAY_EXCESS_S) / len(
@@ -1277,7 +1293,11 @@ def build_tfl_delays(
         else {}
     )
     status_stats = _load_live_status_stats(status_files) if status_files else {}
-    arrival_stats = _load_live_arrival_stats(arrival_files) if arrival_files else {}
+    arrival_stats = (
+        _load_live_arrival_stats(arrival_files, min_live_samples=min_live_samples)
+        if arrival_files
+        else {}
+    )
 
     combined: dict[tuple[str, int], DelayProfile] = {
         (line, WINDOW_ALL): profile for line, profile in ejt_profiles.items()

@@ -870,3 +870,134 @@ def test_live_status_dedup_selects_highest_impact_regardless_of_order(
     assert northern.sample_count == poll_count
     assert northern.p_cancel_bps == expected_cancel_bps
     assert northern.quantiles_s == (expected_delay_s,) * 9
+
+
+def test_live_arrivals_falls_back_to_waits_when_headways_below_threshold(
+    tmp_path: Path,
+) -> None:
+    """Use wait-time fallback when headway count is below min_live_samples."""
+    arrivals_pq = tmp_path / "sparse_headways.parquet"
+    am_start = datetime(2026, 1, 12, 8, 0, tzinfo=UTC)
+    # 1 multi-train poll (1 headway sample) plus 50 single-train polls
+    # (51 wait samples total): the single headway must not shadow the waits.
+    batches: list[list[int]] = [[60, 180]] + [[60 + (i % 5) * 60] for i in range(50)]
+    _make_arrivals_frame(
+        line_id="bakerloo",
+        stop_point_id="940GZZLUBST",
+        platform_name="Southbound",
+        start_utc=am_start,
+        headway_batches=batches,
+    ).write_parquet(arrivals_pq)
+
+    stats = delays._load_live_arrival_stats([arrivals_pq], min_live_samples=50)
+    assert stats["Bakerloo", WINDOW_WEEKDAY_AM].sample_count == 51
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        tfl_arrivals_path=arrivals_pq,
+        min_live_samples=50,
+    )
+    assert len(result.profiles) == 1
+    bakerloo = result.profiles[0]
+    assert bakerloo.line == "Bakerloo"
+    assert bakerloo.window_mask == WINDOW_WEEKDAY_AM
+    assert bakerloo.source == "live"
+    assert bakerloo.delay_quantiles_s[2] > 0
+
+
+def test_ejt_csv_infers_schema_past_first_thousand_rows(tmp_path: Path) -> None:
+    """Parse EJT CSVs whose column format changes after row 1000."""
+    csv_path = tmp_path / "long_ejt.csv"
+    lines = ["line,ejt_mins,operated_pct\n"]
+    # First 1005 rows use plain numeric operated_pct; row 1006 adds a '%'.
+    lines.extend("Victoria,2,98\n" for _ in range(1005))
+    lines.append("Victoria,2.5,97.5%\n")
+    csv_path.write_text("".join(lines), encoding="utf-8")
+
+    profiles = load_ejt_profiles(csv_path)
+    assert "Victoria" in profiles
+    assert profiles["Victoria"].p_cancel_bps == 200
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "expected_mask"),
+    [
+        # GMT (winter, UTC+0): Saturday late boundaries.
+        (datetime(2026, 1, 17, 22, 29, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 1, 17, 22, 30, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 1, 17, 23, 59, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 1, 18, 3, 0, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 1, 18, 3, 1, tzinfo=UTC), WINDOW_ALL),
+        # GMT weekday AM, midday out-of-window, and PM boundaries.
+        (datetime(2026, 1, 19, 5, 59, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 1, 19, 6, 0, tzinfo=UTC), WINDOW_WEEKDAY_AM),
+        (datetime(2026, 1, 19, 10, 0, tzinfo=UTC), WINDOW_WEEKDAY_AM),
+        (datetime(2026, 1, 19, 10, 1, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 1, 19, 12, 30, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 1, 19, 15, 59, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 1, 19, 16, 0, tzinfo=UTC), WINDOW_WEEKDAY_PM),
+        (datetime(2026, 1, 19, 21, 0, tzinfo=UTC), WINDOW_WEEKDAY_PM),
+        (datetime(2026, 1, 19, 21, 1, tzinfo=UTC), WINDOW_ALL),
+        # BST (summer, UTC+1) boundaries shift by 1 hour relative to UTC.
+        (datetime(2026, 6, 15, 4, 59, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 6, 15, 5, 0, tzinfo=UTC), WINDOW_WEEKDAY_AM),
+        (datetime(2026, 6, 15, 9, 0, tzinfo=UTC), WINDOW_WEEKDAY_AM),
+        (datetime(2026, 6, 15, 9, 1, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 6, 15, 11, 30, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 6, 15, 15, 0, tzinfo=UTC), WINDOW_WEEKDAY_PM),
+        (datetime(2026, 6, 15, 20, 0, tzinfo=UTC), WINDOW_WEEKDAY_PM),
+        (datetime(2026, 6, 15, 20, 1, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 6, 20, 21, 29, tzinfo=UTC), WINDOW_ALL),
+        (datetime(2026, 6, 20, 21, 30, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 6, 20, 22, 59, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 6, 21, 2, 0, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 6, 21, 2, 1, tzinfo=UTC), WINDOW_ALL),
+        # Spring-forward GMT -> BST night (2026-03-29 01:00 UTC -> 02:00 BST).
+        (datetime(2026, 3, 29, 0, 59, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 3, 29, 1, 0, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 3, 29, 2, 0, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 3, 29, 2, 1, tzinfo=UTC), WINDOW_ALL),
+        # Fall-back BST -> GMT night (2026-10-25 01:00 UTC -> 01:00 GMT).
+        (datetime(2026, 10, 25, 0, 30, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 10, 25, 1, 30, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 10, 25, 3, 0, tzinfo=UTC), WINDOW_SATURDAY_LATE),
+        (datetime(2026, 10, 25, 3, 1, tzinfo=UTC), WINDOW_ALL),
+    ],
+)
+def test_timestamp_to_window_mask_boundaries(
+    timestamp: datetime, expected_mask: int
+) -> None:
+    """Map UTC timestamps across GMT, BST, and DST transitions to windows."""
+    assert delays._timestamp_to_window_mask(timestamp) == expected_mask
+
+
+def test_live_loaders_filter_out_of_window_observations(tmp_path: Path) -> None:
+    """Drop weekday midday polls from both live status and arrival loaders."""
+    midday_start = datetime(2026, 1, 19, 12, 0, tzinfo=UTC)
+    statuses_pq = tmp_path / "midday_statuses.parquet"
+    _make_status_frame(
+        line_id="victoria",
+        line_name="Victoria",
+        start_utc=midday_start,
+        severities=[6] * 60,
+    ).write_parquet(statuses_pq)
+
+    arrivals_pq = tmp_path / "midday_arrivals.parquet"
+    _make_arrivals_frame(
+        line_id="victoria",
+        stop_point_id="940GZZLUVIC",
+        platform_name="Northbound",
+        start_utc=midday_start,
+        headway_batches=[[60, 180, 300] for _ in range(30)],
+    ).write_parquet(arrivals_pq)
+
+    assert delays._load_live_status_stats([statuses_pq]) == {}
+    assert delays._load_live_arrival_stats([arrivals_pq], min_live_samples=50) == {}
+
+    with pytest.raises(ValueError, match="No delay profiles produced"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            tfl_statuses_path=statuses_pq,
+            tfl_arrivals_path=arrivals_pq,
+            min_live_samples=50,
+        )

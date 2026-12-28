@@ -337,6 +337,22 @@ def test_serialize_writes_trip_delay_profile_ids() -> None:
     assert struct.unpack_from("<2H", payload, 89) == (3, NO_DELAY_PROFILE)
 
 
+@pytest.mark.parametrize("bad_profile_id", [-1, NO_DELAY_PROFILE + 1, True])
+def test_serialize_rejects_out_of_range_trip_delay_profile_id(
+    bad_profile_id: Any,
+) -> None:
+    """Reject out-of-range or boolean Trip.delay_profile_id before packing."""
+    route = Route(
+        name="R",
+        mode=0,
+        line_id=0,
+        stops=[0, 1],
+        trips=[Trip(1, [480, 490], [481, 490], delay_profile_id=bad_profile_id)],
+    )
+    with pytest.raises(ValueError, match="trip_delay_profile_id"):
+        serialize_timetable(["A", "B"], [route], [])
+
+
 def test_build_assigns_delay_profile_ids_with_window_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
