@@ -98,6 +98,12 @@ pub enum SnapshotError {
         expected: u16,
         actual: u16,
     },
+    UnsupportedWalkFlags {
+        flags: u16,
+    },
+    WalkEdgesNotStrictlyAscending {
+        station_id: usize,
+    },
     LengthMismatch {
         expected: usize,
         actual: usize,
@@ -183,6 +189,13 @@ impl fmt::Display for SnapshotError {
                 f,
                 "unsupported snapshot version: expected {expected}, got {actual}"
             ),
+            Self::UnsupportedWalkFlags { flags } => write!(f, "unsupported v1 walk flags: {flags}"),
+            Self::WalkEdgesNotStrictlyAscending { station_id } => {
+                write!(
+                    f,
+                    "edge_hex_ids not strictly ascending at station {station_id}"
+                )
+            }
             Self::LengthMismatch { expected, actual } => write!(
                 f,
                 "snapshot byte length mismatch: expected {expected}, got {actual}"
@@ -489,6 +502,9 @@ pub struct WalkTable {
 impl WalkTable {
     /// Validates structural invariants of this walk table.
     pub fn validate(&self) -> Result<(), SnapshotError> {
+        if self.flags != 0 {
+            return Err(SnapshotError::UnsupportedWalkFlags { flags: self.flags });
+        }
         let num_hexes = self.hex_h3_indices.len();
         if num_hexes > MAX_HEXES {
             return Err(SnapshotError::CountOutOfRange {
@@ -529,6 +545,12 @@ impl WalkTable {
                     value: usize::from(hex_id),
                     limit: num_hexes,
                 });
+            }
+        }
+        for station_id in 0..num_stations {
+            let (ids, _) = self.station_edges(station_id);
+            if !ids.is_sorted_by(|a, b| a < b) {
+                return Err(SnapshotError::WalkEdgesNotStrictlyAscending { station_id });
             }
         }
         for (idx, &walk_mins) in self.edge_walk_mins.iter().enumerate() {

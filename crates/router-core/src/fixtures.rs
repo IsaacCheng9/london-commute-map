@@ -639,25 +639,53 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         .expect("validation timetable delay profiles must be valid");
 
     let num_stations = timetable.num_stops();
-    let hex_h3_indices: Vec<u64> = (0..num_stations)
-        .map(|i| 0x8919_4ad0_0000_0000u64 + (i as u64) * 0x1000)
-        .collect();
+    // Keep each station's resolution-9 cell and synthetic housing values together.
+    let cells = [
+        (0x0891_94ad_1683_ffff, vic, 2850, 920),
+        (0x0891_94ad_229b_ffff, cwf, 2500, 610),
+        (0x0891_94ad_3047_ffff, bnk, 2750, 790),
+        (0x0891_94ad_3053_ffff, mog, 2550, 750),
+        (0x0891_94ad_30c7_ffff, lst, 2600, 760),
+        (0x0891_94ad_329b_ffff, zfd, 2650, 780),
+        (0x0891_94ad_36af_ffff, old, 2400, 670),
+        (0x0891_94e6_99c3_ffff, sra, 2050, 520),
+        (0x0891_95d2_b1c3_ffff, rdg, 1500, 430),
+        (0x0891_95da_3527_ffff, sac, 1650, 560),
+        (0x0891_95da_493b_ffff, gpk, 3100, 1150),
+        (0x0891_95da_49b3_ffff, lsq, 3000, 1020),
+        (0x0891_95da_49c7_ffff, oxc, 2950, 990),
+        (0x0891_95da_4bd7_ffff, pad, 2600, 820),
+        (0x0891_95da_4d8f_ffff, kgx, 2450, 720),
+        (0x0891_95da_4e57_ffff, whp, 2300, 680),
+        (0x0891_95da_6807_ffff, fpk, 2100, 590),
+        (0x0891_95db_0973_ffff, hat, 1450, 410),
+    ];
+    let mut station_hex = vec![0; num_stations];
+    let mut hex_h3_indices = Vec::with_capacity(num_stations);
+    let mut median_rent_gbp = Vec::with_capacity(num_stations);
+    let mut median_price_k_gbp = Vec::with_capacity(num_stations);
+    for (index, (h3, station, rent, price)) in cells.into_iter().enumerate() {
+        station_hex[usize::from(station)] = index;
+        hex_h3_indices.push(h3);
+        median_rent_gbp.push(rent);
+        median_price_k_gbp.push(price);
+    }
+    let hex = |station: u16| station_hex[usize::from(station)];
 
-    // 1 primary H3 hex per station (5-minute walk), plus secondary interchange walk edge.
-    let mut station_edge_offsets = Vec::with_capacity(num_stations + 1);
+    let mut station_edge_offsets = vec![0];
     let mut edge_hex_ids = Vec::with_capacity(num_stations + 2);
     let mut edge_walk_mins = Vec::with_capacity(num_stations + 2);
-    station_edge_offsets.push(0u32);
-    for station_id in 0..num_stations {
-        edge_hex_ids.push(station_id as u16);
-        edge_walk_mins.push(5);
-        if station_id == usize::from(lst) {
-            edge_hex_ids.push(mog);
-            edge_walk_mins.push(8);
+    for station in 0..num_stations as u16 {
+        let mut edges = vec![(hex(station), 5)];
+        if station == lst {
+            edges.push((hex(mog), 8));
+        } else if station == mog {
+            edges.push((hex(lst), 8));
         }
-        if station_id == usize::from(mog) {
-            edge_hex_ids.push(lst);
-            edge_walk_mins.push(8);
+        edges.sort_unstable();
+        for (id, mins) in edges {
+            edge_hex_ids.push(id as u16);
+            edge_walk_mins.push(mins);
         }
         station_edge_offsets.push(edge_hex_ids.len() as u32);
     }
@@ -673,13 +701,6 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         .validate()
         .expect("validation walk table must be valid");
 
-    let median_rent_gbp = vec![
-        2450, 1450, 2050, 2300, 2500, 2600, 2750, 2850, 2400, 1650, 1500, 3100, 2650, 2600, 2550,
-        2950, 3000, 2100,
-    ];
-    let median_price_k_gbp = vec![
-        720, 410, 520, 680, 610, 820, 790, 920, 670, 560, 430, 1150, 780, 760, 750, 990, 1020, 590,
-    ];
     let rents = RentTable {
         flags: 0,
         hex_h3_indices,
@@ -695,7 +716,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Hatfield -> King's Cross",
             origin_stop: hat,
             destination_stop: kgx,
-            origin_hex_index: usize::from(hat),
+            origin_hex_index: hex(hat),
             mode: QueryMode::ArriveBy,
             time_mins: 540, // 09:00
             window_mask: WINDOW_WEEKDAY_AM,
@@ -705,7 +726,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Stratford -> King's Cross",
             origin_stop: sra,
             destination_stop: kgx,
-            origin_hex_index: usize::from(sra),
+            origin_hex_index: hex(sra),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -715,7 +736,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "West Hampstead -> King's Cross",
             origin_stop: whp,
             destination_stop: kgx,
-            origin_hex_index: usize::from(whp),
+            origin_hex_index: hex(whp),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -725,7 +746,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Canary Wharf -> King's Cross",
             origin_stop: cwf,
             destination_stop: kgx,
-            origin_hex_index: usize::from(cwf),
+            origin_hex_index: hex(cwf),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -735,7 +756,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Paddington -> Bank",
             origin_stop: pad,
             destination_stop: bnk,
-            origin_hex_index: usize::from(pad),
+            origin_hex_index: hex(pad),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -745,7 +766,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Victoria -> Canary Wharf",
             origin_stop: vic,
             destination_stop: cwf,
-            origin_hex_index: usize::from(vic),
+            origin_hex_index: hex(vic),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -755,7 +776,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Old Street -> Paddington",
             origin_stop: old,
             destination_stop: pad,
-            origin_hex_index: usize::from(old),
+            origin_hex_index: hex(old),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -765,7 +786,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "St Albans -> King's Cross",
             origin_stop: sac,
             destination_stop: kgx,
-            origin_hex_index: usize::from(sac),
+            origin_hex_index: hex(sac),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -775,7 +796,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Reading -> Paddington",
             origin_stop: rdg,
             destination_stop: pad,
-            origin_hex_index: usize::from(rdg),
+            origin_hex_index: hex(rdg),
             mode: QueryMode::ArriveBy,
             time_mins: 540,
             window_mask: WINDOW_WEEKDAY_AM,
@@ -785,7 +806,7 @@ pub fn build_london_validation_fixture() -> LondonFixture {
             name: "Leicester Square -> Hatfield (Sat 23:30)",
             origin_stop: lsq,
             destination_stop: hat,
-            origin_hex_index: usize::from(hat),
+            origin_hex_index: hex(hat),
             mode: QueryMode::DepartAfter,
             time_mins: 1410, // Saturday 23:30 -> arrives 24:25 (00:25)
             window_mask: WINDOW_SATURDAY_LATE,

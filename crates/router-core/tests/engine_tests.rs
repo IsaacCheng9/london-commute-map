@@ -102,6 +102,35 @@ fn walk_table_rejects_corruption_and_bounds_violations() {
 }
 
 #[test]
+fn walk_v1_rejects_flags_and_non_increasing_station_edges() {
+    let mut walks = WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![0x0891_94ad_1683_ffff, 0x0891_94ad_229b_ffff],
+        station_edge_offsets: vec![0, 2, 4],
+        edge_hex_ids: vec![0, 1, 0, 1],
+        edge_walk_mins: vec![2, 3, 4, 5],
+    };
+    let valid = walks.to_bytes().unwrap();
+    let mut bytes = valid.clone();
+    bytes[6] = 1;
+    walks.flags = 1;
+    assert!(walks.to_bytes().is_err());
+    assert!(WalkTable::from_bytes(&bytes).is_err());
+
+    walks.flags = 0;
+    let second_station = 20 + 8 * 2 + 4 * 3 + 2 * 2;
+    for ids in [[1u16, 0], [1, 1]] {
+        walks.edge_hex_ids[2..].copy_from_slice(&ids);
+        let mut bytes = valid.clone();
+        for (chunk, id) in bytes[second_station..].chunks_exact_mut(2).zip(ids) {
+            chunk.copy_from_slice(&id.to_le_bytes());
+        }
+        assert!(walks.to_bytes().is_err());
+        assert!(WalkTable::from_bytes(&bytes).is_err());
+    }
+}
+
+#[test]
 fn rent_and_delay_tables_reject_corruption() {
     let fx = build_london_validation_fixture();
 
