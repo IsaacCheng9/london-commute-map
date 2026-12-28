@@ -600,6 +600,15 @@ describe("LondonDemoEngine", () => {
 
     // Inspector renders a single clean walk row (no duplicate home/office walks) and no alternative note.
     card.render(walkOnlyP90, "p90", "morning", resolvedLiverpoolStreet, null, "demo");
+    expect(container.querySelector(".inspector-card__meta")?.textContent).toContain(
+      `${expectedOldStreetWalk} min direct walk`,
+    );
+    expect(container.querySelector(".inspector-card__meta")?.textContent).not.toContain(
+      "direct walk home",
+    );
+    expect(container.querySelector(".inspector-card__meta")?.textContent).not.toContain(
+      "walk to station",
+    );
     const morningWalkRows = container.querySelectorAll(".leg-item");
     expect(morningWalkRows).toHaveLength(1);
     expect(morningWalkRows[0]?.textContent).toContain("Walk directly to Liverpool Street");
@@ -619,6 +628,9 @@ describe("LondonDemoEngine", () => {
       `Walking distance directly from Liverpool Street (about ${expectedOldStreetWalk} min). No rail reliability penalty applies.`,
     );
     card.render(walkOnlySat, "sat_late", "morning", resolvedLiverpoolStreet, null, "demo");
+    expect(container.querySelector(".inspector-card__meta")?.textContent).toContain(
+      `${expectedOldStreetWalk} min direct walk home`,
+    );
     const satWalkRows = container.querySelectorAll(".leg-item");
     expect(satWalkRows).toHaveLength(1);
     expect(satWalkRows[0]?.textContent).toContain("Walk directly home from Liverpool Street");
@@ -634,5 +646,143 @@ describe("LondonDemoEngine", () => {
     ).toBeGreaterThan(DIRECT_WALK_ALTERNATIVE_MINS);
     card.render(farExp, "p90", "morning", resolvedKingsCross, null, "demo");
     expect(container.querySelector(".walk-alternative")).toBeNull();
+  });
+
+  it("renders couple-mode direct-walk headers, Pin B direct walks, and Pin B walk alternatives accurately", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const findSection = (needle: string) =>
+      Array.from(container.querySelectorAll("section.inspector-section")).find((s) =>
+        s.querySelector("h3")?.textContent?.includes(needle),
+      );
+
+    // 1. Governing transit Pin A vs non-governing direct-walk Pin B sharing station name and walk minutes:
+    // header must keep "min walk to station" and never mislabel the commute as a direct walk.
+    const bankPin = hubToPinInput(getOfficeHub("bank_monument"));
+    const liverpoolStreetPin = hubToPinInput(getOfficeHub("liverpool_street"));
+    const resolvedBank = engine.resolvePin(bankPin);
+    const resolvedLiverpoolStreet = engine.resolvePin(liverpoolStreetPin);
+    const sharedStationHex = "89194ad30cfffff";
+
+    const transitVsWalk = engine.explainHex(
+      sharedStationHex,
+      "scheduled",
+      "morning",
+      bankPin,
+      liverpoolStreetPin,
+    );
+    expect(transitVsWalk.legs.length).toBeGreaterThan(0);
+    expect(transitVsWalk.pinBLegs).toEqual([]);
+    expect(transitVsWalk.bestStationName).toBe("Liverpool Street");
+    expect(transitVsWalk.pinBStationName).toBe("Liverpool Street");
+    expect(transitVsWalk.walkMins).toBe(transitVsWalk.pinBWalkMins);
+    expect(transitVsWalk.pinBWalkMins).toBe(transitVsWalk.pinBDirectWalkMins);
+    expect(transitVsWalk.scheduledMins!).toBeGreaterThan(transitVsWalk.walkMins!);
+
+    card.render(
+      transitVsWalk,
+      "scheduled",
+      "morning",
+      resolvedBank,
+      resolvedLiverpoolStreet,
+      "demo",
+    );
+    const sharedMeta = container.querySelector(".inspector-card__meta")?.textContent ?? "";
+    expect(sharedMeta).toContain(`${transitVsWalk.walkMins} min walk to station`);
+    expect(sharedMeta).not.toContain("min direct walk");
+
+    // 2. Couple-mode governing Pin B direct walk: header renders "min direct walk"
+    // and Pin B renders a single direct-walk leg row without a walk-only alternative note.
+    const oldStreetHex = engine.getStationHex("old_street")!;
+    const oldStreetPin = hubToPinInput(getOfficeHub("old_street"));
+    const resolvedOldStreet = engine.resolvePin(oldStreetPin);
+
+    const pinBGovernsWalk = engine.explainHex(
+      oldStreetHex,
+      "p90",
+      "morning",
+      oldStreetPin,
+      liverpoolStreetPin,
+    );
+    expect(pinBGovernsWalk.pinBLegs).toEqual([]);
+    expect(pinBGovernsWalk.bestStationName).toBe("Liverpool Street");
+    expect(pinBGovernsWalk.walkMins).toBe(pinBGovernsWalk.pinBDirectWalkMins);
+    expect(pinBGovernsWalk.p90Mins).toBe(pinBGovernsWalk.walkMins);
+
+    card.render(
+      pinBGovernsWalk,
+      "p90",
+      "morning",
+      resolvedOldStreet,
+      resolvedLiverpoolStreet,
+      "demo",
+    );
+    const pinBGovernsMeta = container.querySelector(".inspector-card__meta")?.textContent ?? "";
+    expect(pinBGovernsMeta).toContain(`${pinBGovernsWalk.walkMins} min direct walk`);
+    expect(pinBGovernsMeta).not.toContain("walk to station");
+
+    const pinBWalkSection = findSection("Pin B");
+    expect(pinBWalkSection).toBeDefined();
+    const pinBWalkRows = pinBWalkSection!.querySelectorAll(".leg-item");
+    expect(pinBWalkRows).toHaveLength(1);
+    expect(pinBWalkRows[0]?.textContent).toContain("Walk directly to Liverpool Street");
+    expect(pinBWalkRows[0]?.textContent).toContain(`${pinBGovernsWalk.walkMins} min`);
+    expect(pinBWalkSection!.querySelector(".walk-alternative")).toBeNull();
+
+    // 3. Couple-mode Pin B walk-only alternative note when Pin B uses transit within 35 min walk.
+    const farringdonHex = engine.getStationHex("farringdon")!;
+    const canaryWharfPin = hubToPinInput(canaryWharf);
+    const kingsCrossPin = hubToPinInput(kingsCross);
+    const resolvedCanaryWharf = engine.resolvePin(canaryWharfPin);
+    const resolvedKingsCross = engine.resolvePin(kingsCrossPin);
+
+    const pinBAltExp = engine.explainHex(
+      farringdonHex,
+      "scheduled",
+      "morning",
+      canaryWharfPin,
+      kingsCrossPin,
+    );
+    expect(pinBAltExp.directWalkMins).toBeUndefined();
+    expect(pinBAltExp.pinBLegs!.length).toBeGreaterThan(0);
+    expect(pinBAltExp.pinBDirectWalkMins).toBeDefined();
+    expect(pinBAltExp.pinBDirectWalkMins!).toBeLessThanOrEqual(
+      DIRECT_WALK_ALTERNATIVE_MINS,
+    );
+
+    card.render(
+      pinBAltExp,
+      "scheduled",
+      "morning",
+      resolvedCanaryWharf,
+      resolvedKingsCross,
+      "demo",
+    );
+    const pinASection = findSection("Pin A");
+    const pinBAltSection = findSection("Pin B");
+    expect(pinASection?.querySelector(".walk-alternative")).toBeNull();
+    expect(pinBAltSection?.querySelector(".walk-alternative")?.textContent).toBe(
+      `Walk-only alternative: about ${pinBAltExp.pinBDirectWalkMins} min directly to King's Cross (no rail delay risk).`,
+    );
+
+    // Evening homebound flips "to" -> "from" on Pin B's walk-only alternative note.
+    const pinBAltEvening = engine.explainHex(
+      farringdonHex,
+      "scheduled",
+      "evening",
+      canaryWharfPin,
+      kingsCrossPin,
+    );
+    card.render(
+      pinBAltEvening,
+      "scheduled",
+      "evening",
+      resolvedCanaryWharf,
+      resolvedKingsCross,
+      "demo",
+    );
+    expect(findSection("Pin B")?.querySelector(".walk-alternative")?.textContent).toBe(
+      `Walk-only alternative: about ${pinBAltEvening.pinBDirectWalkMins} min directly from King's Cross (no rail delay risk).`,
+    );
   });
 });

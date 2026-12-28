@@ -108,13 +108,16 @@ export class HexInspectorCard {
         explanation.pinBWalkMins,
         explanation.pinBDirectWalkMins,
       );
+    const activeMins = getExplanationMinutes(explanation, activeMode);
     const headerDirectWalkOnly = pinB
-      ? (pinADirectWalkOnly &&
+      ? explanation.walkMins !== undefined &&
+        activeMins === explanation.walkMins &&
+        ((pinADirectWalkOnly &&
           explanation.bestStationName === pinAStation &&
           explanation.walkMins === pinAWalkMins) ||
-        (pinBDirectWalkOnly &&
-          explanation.bestStationName === explanation.pinBStationName &&
-          explanation.walkMins === explanation.pinBWalkMins)
+          (pinBDirectWalkOnly &&
+            explanation.bestStationName === explanation.pinBStationName &&
+            explanation.walkMins === explanation.pinBWalkMins))
       : pinADirectWalkOnly;
 
     const walkTag = document.createElement("span");

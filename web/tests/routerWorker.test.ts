@@ -1083,5 +1083,63 @@ describe("routerWorker message handler", () => {
       (messages[7] as Extract<WorkerResponse, { type: "EXPLAIN_RESULT" }>)
         .explanation.pinBDirectWalkMins,
     ).toBeUndefined();
+
+    // Couple mode with Pin B within 35 min direct walk populates pinBDirectWalkMins cleanly
+    // (both as a walk-only alternative in scheduled mode and as a direct-walk route in p90 mode).
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 9,
+      h3Index: walkAlternativeHex,
+      mode: "scheduled",
+      trip: "morning",
+      pinA: canaryWharfPin,
+      pinB: kingsCrossPin,
+    });
+    expect(messages[8]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Farringdon",
+        walkMins: 4,
+        pinAStationName: "Farringdon",
+        pinAWalkMins: 4,
+        legs: [{ routeName: "Elizabeth line" }],
+        pinBStationName: "Barbican",
+        pinBWalkMins: 5,
+        pinBDirectWalkMins: 35,
+        pinBLegs: [{ routeName: "Circle line" }],
+      },
+    });
+    expect(
+      (messages[8] as Extract<WorkerResponse, { type: "EXPLAIN_RESULT" }>)
+        .explanation.directWalkMins,
+    ).toBeUndefined();
+
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 10,
+      h3Index: farringdonHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: canaryWharfPin,
+      pinB: kingsCrossPin,
+    });
+    expect(messages[9]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        bestStationName: "Farringdon",
+        walkMins: 4,
+        pinAStationName: "Farringdon",
+        pinAWalkMins: 4,
+        legs: [{ routeName: "Elizabeth line" }],
+        pinBStationName: "King's Cross",
+        pinBWalkMins: 30,
+        pinBDirectWalkMins: 30,
+        pinBLegs: [],
+      },
+    });
+    expect(
+      (messages[9] as Extract<WorkerResponse, { type: "EXPLAIN_RESULT" }>)
+        .explanation.directWalkMins,
+    ).toBeUndefined();
   });
 });
