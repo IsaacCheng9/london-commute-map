@@ -13,7 +13,7 @@ from typing import Any
 
 import polars as pl
 
-from commute_etl.rents import _staged_output
+from commute_etl.rents import _is_same_file, _staged_output
 from commute_etl.walks import haversine_m
 
 MODES = {"tube": 0, "dlr": 3}
@@ -304,7 +304,16 @@ def _run_timetable_build_command(args: argparse.Namespace) -> int:
     Returns:
         Exit status code (0 on success, 2 on invalid inputs).
     """
+    outputs = (args.out, args.stations_out)
     try:
+        # Check first, as a failed second replacement cannot undo the first.
+        for output in outputs:
+            if output.is_dir():
+                raise ValueError(f"Output path is a directory: {output}")
+            if _is_same_file(output, args.stop_times):
+                raise ValueError(f"Output path would overwrite the input: {output}")
+        if _is_same_file(*outputs):
+            raise ValueError("--out and --stations-out must be different files")
         payload, stations = build_timetable(pl.read_parquet(args.stop_times))
         # Stage both files so that a failure leaves the old pair in place.
         with (

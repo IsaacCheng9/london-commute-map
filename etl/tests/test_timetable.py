@@ -17,9 +17,7 @@ from commute_etl.timetable import (
 )
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 
-_GOLDEN = (
-    Path(__file__).parents[2] / "engine/router-core/tests/golden/small_timetable.bin"
-)
+_GOLDEN = Path(__file__).parents[2] / "engine/router-core/tests/golden/timetable.bin"
 
 # Station ID -> (name, latitude). A and B are about 222 m apart, and C and D
 # are each more than 1 km from any other station.
@@ -81,10 +79,14 @@ def _capture(
 
 def test_serialize_matches_rust_golden_file() -> None:
     """Write the same bytes as the encoder in router-core."""
-    trips = [Trip(1, [t, t + 10], [t, t + 10]) for t in (480, 500)]
-    route = Route(name="R", mode=0, line_id=1, stops=[0, 1], trips=trips)
+    trips = [
+        Trip(mask, [t, t + 8, t + 20], [t + 1, t + 10, t + 20])
+        for mask, t in ((1, 480), (4, 1000))
+    ]
+    route = Route(name="R", mode=3, line_id=1, stops=[0, 1, 2], trips=trips)
+    unordered_walks = [(2, 0, 7), (0, 2, 9), (0, 1, 5)]
 
-    assert serialize_timetable(["A", "B"], [route], [(0, 1, 5)]) == (
+    assert serialize_timetable(["A", "B", "C"], [route], unordered_walks) == (
         _GOLDEN.read_bytes()
     )
 
@@ -117,6 +119,23 @@ def test_build_groups_trips_with_the_same_stops(
         ("Victoria line to A", 0, 1, 1),
     ]
     assert [trip.arrivals for trip in routes[1].trips] == [[480, 490], [500, 510]]
+
+
+def test_build_orders_calls_and_keeps_dwell_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sort calls along the trip, with arrivals apart from departures."""
+    trip = _trip("T1", "Victoria", [("S1", 480), ("S3", 490), ("S4", 500)])
+    shuffled = trip.with_columns(pl.col("departure_mins") + 1)[[2, 0, 1]]
+    names, routes, _, _ = _capture(monkeypatch, shuffled)
+
+    assert [names[stop] for stop in routes[0].stops] == [
+        "A (Victoria)",
+        "C (Victoria)",
+        "D (Victoria)",
+    ]
+    assert routes[0].trips[0].arrivals == [480, 490, 500]
+    assert routes[0].trips[0].departures == [481, 491, 501]
 
 
 def test_build_links_entrances_and_platforms(
@@ -217,3 +236,44 @@ def test_main_timetable_build(
     assert "2 stations, 4 stops, 1 routes, 1 trips" in capsys.readouterr().out
     assert out.read_bytes()[:4] == b"LCMT"
     assert pl.read_parquet(stations_out)["name"].to_list() == ["A", "C"]
+
+
+@pytest.mark.parametrize(
+    ("out", "stations_out", "message"),
+    [
+        ("directory", "stations.parquet", "is a directory"),
+        ("timetable.bin", "directory", "is a directory"),
+        ("timetable.bin", "stop_times.parquet", "would overwrite the input"),
+        ("stop_times.parquet", "stations.parquet", "would overwrite the input"),
+        ("timetable.bin", "./timetable.bin", "must be different files"),
+        ("timetable.bin", "stations.parquet", "disk full"),
+    ],
+)
+def test_main_timetable_build_failure_keeps_existing_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    out: str,
+    stations_out: str,
+    message: str,
+) -> None:
+    """Leave the input and both old outputs unchanged when a build fails."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    source = tmp_path / "stop_times.parquet"
+    _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]).write_parquet(source)
+    (tmp_path / "timetable.bin").write_text("old timetable")
+    (tmp_path / "stations.parquet").write_text("old stations")
+    (tmp_path / "directory").mkdir()
+    before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+
+    def fail_to_write(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", fail_to_write)
+    argv = ["timetable", "build", "--stop-times", str(source)]
+    argv += ["--out", str(tmp_path / out)]
+    argv += ["--stations-out", str(tmp_path / stations_out)]
+
+    assert cli.main(argv) == 2
+    assert message in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before

@@ -19,7 +19,7 @@ All four snapshot files use packed little-endian encoding, format version `1`, s
 | `timetable.bin` | `LCMT` | 36 B (`num_stops`, `num_routes`, `num_trips`, `num_route_stops`, `num_stop_times`, `num_transfers`, `num_stop_routes`) | Structure-of-Arrays RAPTOR tables, ascending `stop_routes` matching `route_stops`, midnight-rollover `u16` minutes that never decrease along a trip (`0..=1680`, `u16::MAX` = not served), transfers CSR, UTF-8 stop/route name CSRs |
 | `delays.bin` | `LCMD` | 12 B (`num_profiles`) | `u16` cancellation probabilities in basis points (`0..=10000`), 9 monotonic `i16` delay quantiles in seconds per profile (`p10..p99`) |
 
-Each trip in `timetable.bin` has a time window mask: `1` for the weekday morning peak, `2` for late Saturday, and `4` for the weekday evening peak. `commute-etl timetable build` writes the file from TfL's timetables, and `router-core/tests/golden/small_timetable.bin` keeps its byte layout in step with this decoder.
+Each trip in `timetable.bin` has a time window mask: `1` for the weekday morning peak, `2` for late Saturday, and `4` for the weekday evening peak. `commute-etl timetable build` writes the file from TfL's timetables, and `router-core/tests/golden/timetable.bin` keeps its byte layout in step with this decoder.
 
 ## CLI Usage
 
