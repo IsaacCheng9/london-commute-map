@@ -208,4 +208,79 @@ describe("RouterWorkerClient", () => {
     port.emitMessageError();
     await expect(nextIso).rejects.toThrow(/deserialize/i);
   });
+
+  it("forwards hasBuses on INIT_READY, includeBuses on queries, and notifies onBusesReady listeners", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const kingsCross = getOfficeHub("kings_cross");
+
+    const readyEvents: boolean[] = [];
+    const unsubscribe = client.onBusesReady((available) => {
+      readyEvents.push(available);
+    });
+
+    const initPromise = client.init({
+      snapshotBaseUrl: "https://r2.example.test/v1",
+    });
+    const initMsg = port.sent[0]!;
+    expect(initMsg.type).toBe("INIT");
+    if (initMsg.type === "INIT") {
+      port.emit({
+        type: "INIT_READY",
+        requestId: initMsg.requestId,
+        engineSource: "wasm",
+        hasCycles: true,
+        hasBuses: true,
+        notice: "Live snapshot",
+      });
+    }
+    await expect(initPromise).resolves.toEqual({
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+      notice: "Live snapshot",
+    });
+
+    port.emit({ type: "BUSES_READY", available: true });
+    port.emit({ type: "BUSES_READY", available: false });
+    expect(readyEvents).toEqual([true, false]);
+
+    unsubscribe();
+    port.emit({ type: "BUSES_READY", available: true });
+    expect(readyEvents).toEqual([true, false]);
+
+    void client
+      .computeIsochrone({
+        mode: "p90",
+        trip: "morning",
+        pinA: hubToPinInput(kingsCross),
+        pinB: null,
+        maxCutoffMins: 60,
+        includeBuses: false,
+      })
+      .catch(() => {});
+    const isoMsg = port.sent[1]!;
+    expect(isoMsg.type).toBe("COMPUTE_ISOCHRONE");
+    if (isoMsg.type === "COMPUTE_ISOCHRONE") {
+      expect(isoMsg.payload.includeBuses).toBe(false);
+    }
+
+    void client
+      .explainHex({
+        h3Index: "89194ad2903ffff",
+        mode: "p90",
+        trip: "morning",
+        pinA: hubToPinInput(kingsCross),
+        pinB: null,
+        includeBuses: false,
+      })
+      .catch(() => {});
+    const explainMsg = port.sent[2]!;
+    expect(explainMsg.type).toBe("EXPLAIN_HEX");
+    if (explainMsg.type === "EXPLAIN_HEX") {
+      expect(explainMsg.includeBuses).toBe(false);
+    }
+
+    client.dispose();
+  });
 });

@@ -32,6 +32,7 @@ const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   elizabeth: "Elizabeth Line",
   overground: "Overground",
   dlr: "DLR",
+  bus: "Bus",
 };
 
 function formatMinutes(value: number | null): string {
@@ -296,6 +297,8 @@ export class HexInspectorCard {
         pinAWalkMins,
         explanation.directWalkMins,
         pinAAccessMode,
+        explanation.pinAOfficeStationName,
+        explanation.pinAOfficeWalkMins,
       ),
     );
     const pinAAlternative = this.renderWalkAlternative(
@@ -333,6 +336,8 @@ export class HexInspectorCard {
           explanation.pinBWalkMins,
           explanation.pinBDirectWalkMins,
           pinBAccessMode,
+          explanation.pinBOfficeStationName,
+          explanation.pinBOfficeWalkMins,
         ),
       );
       const pinBAlternative = this.renderWalkAlternative(
@@ -365,6 +370,8 @@ export class HexInspectorCard {
     walkMins: number | undefined,
     directWalkMins: number | undefined,
     accessMode: ResolvedAccessMode = "walk",
+    officeStationName?: string,
+    officeWalkMins?: number,
   ): HTMLOListElement {
     const list = document.createElement("ol");
     list.className = "leg-list";
@@ -388,6 +395,9 @@ export class HexInspectorCard {
       return list;
     }
 
+    const resolvedOfficeStationName =
+      officeStationName ?? pin.snappedStationName;
+    const resolvedOfficeWalkMins = officeWalkMins ?? pin.snapWalkMins;
     const homeAccessLabel =
       accessMode === "cycle"
         ? homebound
@@ -398,11 +408,13 @@ export class HexInspectorCard {
           : `Walk to ${stationName}`;
     const homeWalk = this.walkItem(homeAccessLabel, walkMins);
     const officeWalk = this.walkItem(
-      homebound ? `Walk to ${pin.snappedStationName}` : `Walk to ${pin.label}`,
-      pin.snapWalkMins,
+      homebound
+        ? `Walk to ${resolvedOfficeStationName}`
+        : `Walk to ${pin.label}`,
+      resolvedOfficeWalkMins,
     );
     if (homebound) {
-      if (pin.snapWalkMins) list.append(officeWalk);
+      if (resolvedOfficeWalkMins) list.append(officeWalk);
     } else {
       list.append(homeWalk);
     }
@@ -446,7 +458,7 @@ export class HexInspectorCard {
 
     if (homebound) {
       list.append(homeWalk);
-    } else if (pin.snapWalkMins) {
+    } else if (resolvedOfficeWalkMins) {
       list.append(officeWalk);
     }
     return list;

@@ -28,6 +28,10 @@ export interface AppState {
   readonly accessMode: AccessMode;
   readonly maxAccessMins: number;
   readonly hasCycles: boolean;
+  readonly hasBuses: boolean;
+  readonly busesReady: boolean;
+  readonly busesLoading: boolean;
+  readonly includeBuses: boolean;
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly overlayMode: MapOverlayMode;
@@ -60,6 +64,10 @@ export function createInitialAppState(): AppState {
     accessMode: DEFAULT_ACCESS_MODE,
     maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
     hasCycles: true,
+    hasBuses: false,
+    busesReady: false,
+    busesLoading: false,
+    includeBuses: true,
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     overlayMode: "commute",

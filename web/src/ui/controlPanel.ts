@@ -152,6 +152,8 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.maxCutoffMins !== DEFAULT_APP_STATE.maxCutoffMins ||
     state.accessMode !== DEFAULT_APP_STATE.accessMode ||
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins ||
+    (state.hasBuses &&
+      state.includeBuses !== DEFAULT_APP_STATE.includeBuses) ||
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
@@ -185,6 +187,7 @@ export interface ControlPanelHandlers {
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
+  readonly onToggleIncludeBuses: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
@@ -252,6 +255,9 @@ export class ControlPanel {
   private readonly maxAccessLabelEl: HTMLLabelElement;
   private readonly maxAccessSlider: HTMLInputElement;
   private readonly maxAccessValueEl: HTMLElement;
+  private readonly busToggleRow: HTMLLabelElement;
+  private readonly busToggle: HTMLInputElement;
+  private readonly busToggleHintEl: HTMLSpanElement;
 
   private readonly rentBedroomsButtons = new Map<
     RentBedroomBand,
@@ -653,6 +659,26 @@ export class ControlPanel {
     }
     accessRow.append(accessModeLabel, accessModeGroup);
 
+    this.busToggleRow = document.createElement("label");
+    this.busToggleRow.className = "bus-toggle";
+    this.busToggleRow.hidden = true;
+    this.busToggle = document.createElement("input");
+    this.busToggle.type = "checkbox";
+    this.busToggle.className = "bus-toggle__input";
+    this.busToggle.addEventListener("change", () => {
+      this.handlers.onToggleIncludeBuses(this.busToggle.checked);
+    });
+    const busCopy = document.createElement("span");
+    busCopy.className = "bus-toggle__copy";
+    const busLabel = document.createElement("span");
+    busLabel.className = "bus-toggle__label";
+    busLabel.textContent = "Include buses";
+    this.busToggleHintEl = document.createElement("span");
+    this.busToggleHintEl.className = "bus-toggle__hint";
+    this.busToggleHintEl.hidden = true;
+    busCopy.append(busLabel, this.busToggleHintEl);
+    this.busToggleRow.append(this.busToggle, busCopy);
+
     const rentBedroomsGroup = document.createElement("div");
     rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
     rentBedroomsGroup.setAttribute("role", "group");
@@ -727,6 +753,7 @@ export class ControlPanel {
       filterHeading,
       sliderPair,
       accessRow,
+      this.busToggleRow,
       rentBedroomsGroup,
       rentField,
       overlayRow,
@@ -1001,6 +1028,16 @@ export class ControlPanel {
     this.maxAccessLabelEl.title = formatMaxAccessTitle(state.accessMode);
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
+
+    this.busToggleRow.hidden = !state.hasBuses;
+    this.busToggle.checked = state.includeBuses;
+    this.busToggleHintEl.hidden = !state.busesLoading;
+    this.busToggleHintEl.textContent = state.busesLoading
+      ? "\u00b7 Loading..."
+      : "";
+    this.busToggleRow.title = state.busesLoading
+      ? "Loading London bus routes in the background"
+      : "Include London bus routes in door-to-door commutes";
 
     for (const [band, btn] of this.rentBedroomsButtons.entries()) {
       const active = band === state.rentBedrooms;

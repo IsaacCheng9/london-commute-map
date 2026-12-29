@@ -43,6 +43,14 @@ const EXPECTED_LONDON_MODES: readonly ExpectedModeSpec[] = [
   },
 ] as const;
 
+const OPTIONAL_LONDON_MODES: readonly ExpectedModeSpec[] = [
+  {
+    id: "bus",
+    label: "Bus",
+    aliases: ["bus", "buses", "tfl bus", "tfl buses", "london bus", "london buses"],
+  },
+] as const;
+
 let nextPopoverId = 1;
 
 function normalizeModeToken(raw: string): string {
@@ -55,6 +63,12 @@ function normalizeModeToken(raw: string): string {
 
 function findExpectedMode(normalized: string): ExpectedModeSpec | undefined {
   return EXPECTED_LONDON_MODES.find((spec) =>
+    spec.aliases.includes(normalized),
+  );
+}
+
+function findOptionalMode(normalized: string): ExpectedModeSpec | undefined {
+  return OPTIONAL_LONDON_MODES.find((spec) =>
     spec.aliases.includes(normalized),
   );
 }
@@ -93,6 +107,7 @@ export function describeCoverageGap(
   }
 
   const matchedIds = new Set<string>();
+  const matchedOptionalIds = new Set<string>();
   const extraModes: string[] = [];
   const seenExtra = new Set<string>();
 
@@ -105,13 +120,24 @@ export function describeCoverageGap(
     const matched = findExpectedMode(normalized);
     if (matched) {
       matchedIds.add(matched.id);
-    } else if (!seenExtra.has(normalized)) {
+      continue;
+    }
+    const optional = findOptionalMode(normalized);
+    if (optional) {
+      matchedOptionalIds.add(optional.id);
+      continue;
+    }
+    if (!seenExtra.has(normalized)) {
       seenExtra.add(normalized);
       extraModes.push(trimmed);
     }
   }
 
-  if (matchedIds.size === 0 && extraModes.length === 0) {
+  if (
+    matchedIds.size === 0 &&
+    matchedOptionalIds.size === 0 &&
+    extraModes.length === 0
+  ) {
     return null;
   }
 
@@ -127,6 +153,9 @@ export function describeCoverageGap(
     ...EXPECTED_LONDON_MODES.filter((spec) => matchedIds.has(spec.id)).map(
       (spec) => spec.label,
     ),
+    ...OPTIONAL_LONDON_MODES.filter((spec) =>
+      matchedOptionalIds.has(spec.id),
+    ).map((spec) => spec.label),
     ...extraModes,
   ];
 

@@ -403,6 +403,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MIN_ACCESS_MINS,
     MAX_ACCESS_MINS,
   );
+  const includeBuses = parseBooleanFlag(params.get("buses"));
   const maxRentGbp = parseClampedInt(
     params.get("rent"),
     MIN_RENT_GBP,
@@ -425,6 +426,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     accessMode: accessMode ?? base.accessMode,
     maxAccessMins: maxAccessMins ?? base.maxAccessMins,
+    includeBuses: includeBuses ?? base.includeBuses,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     overlayMode: overlayMode ?? base.overlayMode,
@@ -490,6 +492,10 @@ export function serializeUrlState(state: AppState): string {
   );
   if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
     parts.push(`walk=${maxAccess}`);
+  }
+
+  if (!state.includeBuses) {
+    parts.push("buses=0");
   }
 
   if (state.rentBedrooms !== DEFAULT_STATE.rentBedrooms) {

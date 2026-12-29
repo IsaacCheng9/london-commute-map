@@ -111,6 +111,8 @@ const TRANSIT_MODE_COLOR_EXPRESSION: ExpressionSpecification = [
   "#d97706",
   "dlr",
   "#008a8e",
+  "bus",
+  "#c62828",
   "#1a222b",
 ];
 
@@ -151,7 +153,7 @@ function scaledDistSq(
 }
 
 function baseStationName(name: string): string {
-  return name.replace(/\s+\([^()]+\)$/, "").trim();
+  return name.replace(/\s+\((?!Bus\))[^()]+\)$/, "").trim();
 }
 
 function inferHomeboundDirection(

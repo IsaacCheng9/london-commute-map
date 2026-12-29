@@ -110,6 +110,7 @@ export interface WorkerPortLike {
 export interface InitAck {
   readonly engineSource: EngineSource;
   readonly hasCycles?: boolean;
+  readonly hasBuses?: boolean;
   readonly notice?: string;
 }
 
@@ -126,6 +127,7 @@ export class RouterWorkerClient {
   >();
   private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
+  private readonly busesReadyListeners = new Set<(available: boolean) => void>();
 
   constructor(worker?: WorkerPortLike) {
     this.worker =
@@ -191,6 +193,7 @@ export class RouterWorkerClient {
     readonly satLateDepartMins?: number;
     readonly accessMode?: AccessMode;
     readonly maxAccessMins?: number;
+    readonly includeBuses?: boolean;
   }): Promise<HexExplanation> {
     const requestId = this.allocateId();
     const promise = this.explainSeq.enqueue(requestId);
@@ -202,7 +205,15 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  public onBusesReady(listener: (available: boolean) => void): () => void {
+    this.busesReadyListeners.add(listener);
+    return () => {
+      this.busesReadyListeners.delete(listener);
+    };
+  }
+
   public dispose(): void {
+    this.busesReadyListeners.clear();
     this.rejectAllPending(new Error("Router worker disposed."));
     this.worker.terminate();
   }
@@ -233,8 +244,18 @@ export class RouterWorkerClient {
             ...(message.hasCycles !== undefined
               ? { hasCycles: message.hasCycles }
               : {}),
+            ...(message.hasBuses !== undefined
+              ? { hasBuses: message.hasBuses }
+              : {}),
             notice: message.notice,
           });
+        }
+        return;
+      }
+
+      case "BUSES_READY": {
+        for (const listener of this.busesReadyListeners) {
+          listener(message.available);
         }
         return;
       }

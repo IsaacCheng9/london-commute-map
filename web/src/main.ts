@@ -47,6 +47,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxCutoffMins",
   "accessMode",
   "maxAccessMins",
+  "includeBuses",
   "maxRentGbp",
   "rentBedrooms",
   "overlayMode",
@@ -204,6 +205,20 @@ function bootstrap(): void {
       setState({ maxAccessMins });
       void recomputeIsochrone();
     },
+    onToggleIncludeBuses: (includeBuses: boolean) => {
+      if (includeBuses === state.includeBuses) {
+        return;
+      }
+      setState({ includeBuses });
+      if (state.busesReady) {
+        void recomputeIsochrone();
+      } else {
+        if (!includeBuses) {
+          clearUnmatchedSelectedHex();
+        }
+        refreshControlPanel();
+      }
+    },
     onMaxRentChange: (maxRentGbp: number) => {
       setState({ maxRentGbp });
       refreshVisualLayers();
@@ -282,6 +297,7 @@ function bootstrap(): void {
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
+        includeBuses: defaults.includeBuses,
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
         overlayMode: defaults.overlayMode,
@@ -474,6 +490,20 @@ function bootstrap(): void {
     }
   });
 
+  function clearUnmatchedSelectedHex(): void {
+    if (
+      state.loading ||
+      state.selectedHexId === null ||
+      state.cells.some((cell) => cell.h3Index === state.selectedHexId)
+    ) {
+      return;
+    }
+    setState({ selectedHexId: null, explanation: null });
+    mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
+    inspectorCard.hide();
+  }
+
   function setState(patch: Partial<AppState>): void {
     state = { ...state, ...patch };
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
@@ -549,25 +579,32 @@ function bootstrap(): void {
     );
   }
 
-  async function recomputeIsochrone(): Promise<void> {
+  async function recomputeIsochrone(options?: {
+    readonly silent?: boolean;
+  }): Promise<void> {
     if (!routingReady) {
       refreshControlPanel();
       return;
     }
+    const silent = options?.silent === true;
     const current = ++revision;
-    setState({
-      loading: true,
-      routingError: undefined,
-      cells: [],
-      computeMs: 0,
-      resolvedPinA: null,
-      resolvedPinB: null,
-      explanation: null,
-    });
-    mapController.setSelectedHex(null);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-    refreshVisualLayers();
+    if (silent) {
+      refreshControlPanel();
+    } else {
+      setState({
+        loading: true,
+        routingError: undefined,
+        cells: [],
+        computeMs: 0,
+        resolvedPinA: null,
+        resolvedPinB: null,
+        explanation: null,
+      });
+      mapController.setSelectedHex(null);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
+      refreshVisualLayers();
+    }
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
 
     try {
@@ -582,6 +619,7 @@ function bootstrap(): void {
         satLateDepartMins: state.satLateDepartMins,
         accessMode: state.accessMode,
         maxAccessMins: state.maxAccessMins,
+        includeBuses: state.includeBuses,
       });
 
       if (current !== revision) return;
@@ -594,6 +632,7 @@ function bootstrap(): void {
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
         loading: false,
+        routingError: undefined,
       });
       locationSearch.updateContext({
         coupleMode: state.coupleMode,
@@ -604,31 +643,46 @@ function bootstrap(): void {
 
       if (state.selectedHexId) {
         if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
-          void selectHex(state.selectedHexId);
-        } else {
-          setState({ selectedHexId: null });
+          void selectHex(
+            state.selectedHexId,
+            silent ? { silent: true } : undefined,
+          );
+        } else if (!(state.busesLoading && state.includeBuses)) {
+          setState({ selectedHexId: null, explanation: null });
+          mapController.setSelectedHex(null);
+          mapController.setRouteOverlay(null);
+          inspectorCard.hide();
           refreshControlPanel();
         }
       }
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
+      const preserveSelectedHex = state.busesLoading && state.includeBuses;
       setState({
         loading: false,
-        selectedHexId: null,
+        ...(preserveSelectedHex ? {} : { selectedHexId: null }),
+        explanation: null,
         routingError:
           error instanceof Error ? error.message : "Routing failed.",
       });
+      mapController.setSelectedHex(null);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
       refreshControlPanel();
     }
   }
 
   async function selectHex(
     h3Index: string,
-    options?: { focusInspectorOnNarrow?: boolean },
+    options?: {
+      readonly focusInspectorOnNarrow?: boolean;
+      readonly silent?: boolean;
+    },
   ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
+    const silent = options?.silent === true;
     const current = revision;
     const {
       mode,
@@ -638,6 +692,7 @@ function bootstrap(): void {
       satLateDepartMins,
       accessMode,
       maxAccessMins,
+      includeBuses,
       pinA,
       pinB,
       coupleMode,
@@ -645,15 +700,17 @@ function bootstrap(): void {
       resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
-    setState({
-      selectedHexId: h3Index,
-      explanation: null,
-      routingError: undefined,
-    });
-    inspectorCard.hide();
     mapController.setSelectedHex(h3Index);
-    mapController.setRouteOverlay(null);
-    refreshControlPanel();
+    if (!silent) {
+      setState({
+        selectedHexId: h3Index,
+        explanation: null,
+        routingError: undefined,
+      });
+      inspectorCard.hide();
+      mapController.setRouteOverlay(null);
+      refreshControlPanel();
+    }
 
     try {
       const explanation = await workerClient.explainHex({
@@ -667,6 +724,7 @@ function bootstrap(): void {
         satLateDepartMins,
         accessMode,
         maxAccessMins,
+        includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
@@ -710,14 +768,38 @@ function bootstrap(): void {
         return;
       setState({
         selectedHexId: null,
+        explanation: null,
         routingError:
           error instanceof Error ? error.message : "Route details unavailable.",
       });
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
+      inspectorCard.hide();
       refreshControlPanel();
     }
   }
+
+  workerClient.onBusesReady((available: boolean) => {
+    if (available) {
+      setState({
+        busesLoading: false,
+        busesReady: true,
+      });
+      if (state.includeBuses && routingReady) {
+        void recomputeIsochrone({ silent: true });
+      } else {
+        refreshControlPanel();
+      }
+      return;
+    }
+    setState({
+      hasBuses: false,
+      busesLoading: false,
+      busesReady: false,
+    });
+    clearUnmatchedSelectedHex();
+    refreshControlPanel();
+  });
 
   async function start(): Promise<void> {
     mapController.setOverlayMode(state.overlayMode);
@@ -729,12 +811,16 @@ function bootstrap(): void {
       });
       routingReady = true;
       const hasCycles = ack.hasCycles ?? state.hasCycles;
+      const hasBuses = Boolean(ack.hasBuses);
       const coercedAccessMode: AccessMode =
         !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
       setState({
         engineSource: ack.engineSource,
         snapshotNotice: ack.notice,
         hasCycles,
+        hasBuses,
+        busesLoading: hasBuses,
+        busesReady: false,
         accessMode: coercedAccessMode,
       });
       await recomputeIsochrone();
