@@ -605,9 +605,11 @@ impl WasmRouter {
 
 #[cfg(test)]
 mod tests {
-    use router_core::fixtures::build_london_validation_fixture;
+    use std::fmt;
+
+    use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
     use router_core::raptor::UNREACHABLE;
-    use router_core::snapshot::{WINDOW_WEEKDAY_AM, WalkTable};
+    use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
 
     use super::WasmRouter;
 
@@ -1103,5 +1105,137 @@ mod tests {
                 assert_eq!(combined, &expected);
             }
         }
+    }
+
+    /// Display a mode through its serde unit-variant name.
+    struct SerdeName(TransitMode);
+
+    impl fmt::Display for SerdeName {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            serde::Serialize::serialize(&self.0, f)
+        }
+    }
+
+    #[test]
+    fn wasm_router_supports_bus_mode_serialization_and_smaller_cycles_table() {
+        // Confirm serde emits exact enum variant names across all modes, including Bus.
+        for (mode, expected_variant) in [
+            (TransitMode::Tube, "Tube"),
+            (TransitMode::Elizabeth, "Elizabeth"),
+            (TransitMode::Overground, "Overground"),
+            (TransitMode::Dlr, "Dlr"),
+            (TransitMode::NationalRail, "NationalRail"),
+            (TransitMode::Bus, "Bus"),
+        ] {
+            assert_eq!(SerdeName(mode).to_string(), expected_variant);
+        }
+
+        // Build a bus-enabled timetable with 2 rail stops (0..=1) and 1 appended bus stop (2).
+        let mut b = TimetableBuilder::new();
+        let hub = b.add_stop("Victoria Station");
+        let rail_stop = b.add_stop("Brixton Underground");
+        let bus_stop = b.add_stop("Battersea Park Bus");
+
+        let tube = b.add_route("Victoria Line", TransitMode::Tube, 1, vec![rail_stop, hub]);
+        b.add_trip(tube, WINDOW_WEEKDAY_AM, 0, vec![520, 530], vec![520, 530]);
+
+        let bus = b.add_route("Route 44", TransitMode::Bus, 44, vec![bus_stop, hub]);
+        b.add_trip(bus, WINDOW_WEEKDAY_AM, 0, vec![512, 530], vec![512, 530]);
+
+        let timetable = b.build().expect("valid bus-enabled timetable");
+        assert_eq!(timetable.num_stops(), 3);
+
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![150],
+            delay_quantiles_s: vec![0, 0, 60, 120, 180, 240, 300, 420, 540],
+        };
+
+        let rail_hex = 0x8919_5da0_0000_0001u64;
+        let bus_hex = 0x8919_5da0_0000_0002u64;
+
+        // Walk table covers all 3 stops (including the bus stop at index 2).
+        let walks = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex, bus_hex],
+            station_edge_offsets: vec![0, 0, 1, 2],
+            edge_hex_ids: vec![0, 1],
+            edge_walk_mins: vec![5, 3],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex, bus_hex],
+            median_rent_gbp: vec![2000, 1800],
+            median_rent_1bed_gbp: vec![1700, 1550],
+            median_rent_2bed_gbp: vec![2300, 2050],
+            median_rent_3bed_gbp: vec![2900, 2600],
+            median_price_k_gbp: vec![550, 500],
+            price_sales_count: vec![10, 8],
+            last_sold_days: vec![20_000, 20_010],
+        };
+
+        let mut router = WasmRouter::from_snapshot_slices(
+            &timetable.to_bytes().unwrap(),
+            &delays.to_bytes().unwrap(),
+            &walks.to_bytes().unwrap(),
+            &rents.to_bytes().unwrap(),
+        )
+        .expect("construct bus-enabled WasmRouter");
+
+        // Cycling table only covers rail stops (2 < 3 timetable stops).
+        let cycles = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex],
+            station_edge_offsets: vec![0, 0, 1],
+            edge_hex_ids: vec![0],
+            edge_walk_mins: vec![2],
+        };
+        assert!(cycles.num_stations() < timetable.num_stops());
+        router
+            .load_cycles_slice(&cycles.to_bytes().unwrap())
+            .expect("smaller h3_cycles.bin must load cleanly against bus-enabled timetable");
+        assert!(router.has_cycles());
+
+        // Explain the bus-served hex via Walk and verify the Bus mode fields.
+        let walk_exp = router
+            .compute_hex_explanation(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
+            .expect("explain bus hex");
+        assert_eq!(
+            walk_exp.best_station_name.as_deref(),
+            Some("Battersea Park Bus")
+        );
+        assert_eq!(walk_exp.legs.len(), 1);
+        assert_eq!(walk_exp.legs[0].mode, Some(TransitMode::Bus));
+        assert_eq!(
+            walk_exp.dominant_risk.as_ref().map(|r| r.mode),
+            Some(TransitMode::Bus)
+        );
+
+        // Cycle-only mode still serves rail_hex while WalkOrCycle serves both rail and bus hexes.
+        let cycle_iso = router
+            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15)
+            .expect("cycle isochrone");
+        assert_eq!(cycle_iso.num_hexes, 1);
+        assert!(cycle_iso.scheduled_mins[0] < UNREACHABLE);
+
+        let union_iso = router
+            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .expect("union isochrone");
+        assert_eq!(union_iso.num_hexes, 2);
+        assert_ne!(union_iso.scheduled_mins[0], UNREACHABLE);
+        assert_ne!(union_iso.scheduled_mins[1], UNREACHABLE);
+
+        let union_rail_exp = router
+            .compute_hex_explanation_with_access(0, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .expect("union explain rail hex");
+        assert_eq!(union_rail_exp.access_mode.as_deref(), Some("cycle"));
+        assert_eq!(union_rail_exp.walk_mins, Some(2));
+
+        let union_exp = router
+            .compute_hex_explanation_with_access(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .expect("union explain bus hex");
+        assert_eq!(union_exp.access_mode.as_deref(), Some("walk"));
+        assert_eq!(union_exp.legs.len(), 1);
+        assert_eq!(union_exp.legs[0].mode, Some(TransitMode::Bus));
     }
 }

@@ -2258,3 +2258,80 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
         })
     ));
 }
+
+#[test]
+fn transit_mode_bus_decode_display_and_invalid_upper_bound() {
+    assert_eq!(TransitMode::from_u8(5), Ok(TransitMode::Bus));
+    assert_eq!(TransitMode::Bus as u8, 5);
+    assert_eq!(TransitMode::Bus.as_str(), "Bus");
+    assert_eq!(TransitMode::Bus.to_string(), "Bus");
+    assert_eq!(
+        TransitMode::from_u8(6),
+        Err(SnapshotError::InvalidRouteMode { mode: 6 })
+    );
+    assert_eq!(
+        TransitMode::from_u8(u8::MAX),
+        Err(SnapshotError::InvalidRouteMode { mode: u8::MAX })
+    );
+}
+
+#[test]
+fn bus_route_roundtrips_and_explains_with_bus_mode() {
+    let mut b = TimetableBuilder::new();
+    let origin = b.add_stop("Battersea Park Bus");
+    let dest = b.add_stop("Victoria Station");
+    let route = b.add_route("Route 44", TransitMode::Bus, 44, vec![origin, dest]);
+    b.add_trip(route, WINDOW_WEEKDAY_AM, 0, vec![510, 528], vec![510, 528]);
+    let tt = b.build().expect("valid bus timetable");
+
+    let bytes = tt.to_bytes().expect("encode bus timetable");
+    let decoded = Timetable::from_bytes(&bytes).expect("decode bus timetable");
+    assert_eq!(decoded, tt);
+    assert_eq!(decoded.route_transit_mode(0), TransitMode::Bus);
+
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![200],
+        delay_quantiles_s: vec![0, 0, 60, 120, 180, 240, 300, 420, 600],
+    };
+    decoded
+        .validate_against_delays(&delays)
+        .expect("delay profile must match");
+
+    // Verify RAPTOR leg reconstruction directly for both query directions.
+    let dest_stops = [dest];
+    let arrive_query = RaptorQuery::arrive_by(&dest_stops, 540, WINDOW_WEEKDAY_AM);
+    let arrive_res = run_raptor(&decoded, &arrive_query, None).expect("arrive-by RAPTOR");
+    let arrive_legs = arrive_res.reconstruct_legs(origin, &decoded, &delays);
+    assert_eq!(arrive_legs.len(), 1);
+    assert_eq!(arrive_legs[0].kind, LegKind::Transit);
+    assert_eq!(arrive_legs[0].mode, Some(TransitMode::Bus));
+    assert_eq!(arrive_legs[0].route_name.as_deref(), Some("Route 44"));
+
+    let origin_stops = [origin];
+    let depart_query = RaptorQuery::depart_after(&origin_stops, 500, WINDOW_WEEKDAY_AM);
+    let depart_res = run_raptor(&decoded, &depart_query, None).expect("depart-after RAPTOR");
+    let depart_legs = depart_res.reconstruct_legs(dest, &decoded, &delays);
+    assert_eq!(depart_legs.len(), 1);
+    assert_eq!(depart_legs[0].kind, LegKind::Transit);
+    assert_eq!(depart_legs[0].mode, Some(TransitMode::Bus));
+
+    // Verify explain_hex propagates TransitMode::Bus on both legs and dominant_risk.
+    let walks = WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![0x8919_5da0_0000_0001],
+        station_edge_offsets: vec![0, 1, 1],
+        edge_hex_ids: vec![0],
+        edge_walk_mins: vec![4],
+    };
+    walks.validate_against_timetable(&decoded).unwrap();
+
+    let exp = explain_hex(0, &decoded, &delays, &walks, None, &arrive_query, 20, 42)
+        .expect("explain bus hex");
+    assert_eq!(exp.best_station_id, Some(origin));
+    assert_eq!(exp.walk_mins, Some(4));
+    assert_eq!(exp.legs.len(), 1);
+    assert_eq!(exp.legs[0].mode, Some(TransitMode::Bus));
+    let risk = exp.dominant_risk.expect("bus leg has non-zero delay risk");
+    assert_eq!(risk.mode, TransitMode::Bus);
+}

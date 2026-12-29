@@ -403,7 +403,7 @@ fn timetable_bytes_report_exact_corruption() {
             (50, &[1, 0], out_of_bounds("stop_routes", 1, 1, 1)),
             (52, &[1], bad_csr("route_stop_offsets", NONZERO_START)),
             (60, &[1], bad_csr("route_trip_offsets", NONZERO_START)),
-            (68, &[5], SnapshotError::InvalidRouteMode { mode: 5 }),
+            (68, &[6], SnapshotError::InvalidRouteMode { mode: 6 }),
             (73, &[2, 0], out_of_bounds("route_stops", 1, 2, 2)),
             (75, &[1], bad_csr("trip_stop_time_offsets", NONZERO_START)),
             (
@@ -486,6 +486,12 @@ fn timetable_bytes_report_exact_corruption() {
             remaining: 0,
         })
     );
+
+    // Route mode byte 5 decodes as TransitMode::Bus.
+    let mut bus_bytes = valid;
+    bus_bytes[68] = 5;
+    let bus_tt = Timetable::from_bytes(&bus_bytes).expect("mode byte 5 must decode as Bus");
+    assert_eq!(bus_tt.route_transit_mode(0), TransitMode::Bus);
 }
 
 fn build_trip(arrivals: Vec<u16>, departures: Vec<u16>) -> Result<Timetable, SnapshotError> {
