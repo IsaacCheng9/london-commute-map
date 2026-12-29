@@ -50,6 +50,7 @@ from commute_etl.timetable import (
 )
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import (
+    WalksTable,
     _normalize_osm_paths,
     build_walks,
     deserialize_walks_bin,
@@ -71,6 +72,7 @@ SNAPSHOT_BINARY_FILES: tuple[str, ...] = (
     "h3_walks.bin",
     "rents.bin",
 )
+SNAPSHOT_CYCLES_FILE = "h3_cycles.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
 
@@ -130,6 +132,8 @@ class SnapshotManifest:
         hexes: Number of unique H3 Res-9 cells (`len(walks.hex_h3_indices)`).
         delay_profiles: Number of profiles in `delays.bin`.
         sources: Optional provenance map (omitted from JSON when empty).
+        has_cycles: Whether optional `h3_cycles.bin` is bundled (omitted from
+            JSON when False).
     """
 
     schema_version: int
@@ -141,6 +145,7 @@ class SnapshotManifest:
     hexes: int
     delay_profiles: int
     sources: dict[str, str] = field(default_factory=dict)
+    has_cycles: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the manifest to its camelCase Schema v1 JSON dict."""
@@ -156,6 +161,8 @@ class SnapshotManifest:
         }
         if self.sources:
             payload["sources"] = dict(self.sources)
+        if self.has_cycles:
+            payload["hasCycles"] = True
         return payload
 
 
@@ -171,7 +178,7 @@ class SnapshotFileInfo:
 
 @dataclass(frozen=True, slots=True)
 class ValidatedSnapshot:
-    """Summary returned after validating all five files in a snapshot dir."""
+    """Summary returned after validating all artefacts in a snapshot dir."""
 
     snapshot_dir: Path
     manifest: SnapshotManifest
@@ -182,10 +189,12 @@ class ValidatedSnapshot:
     delays_num_profiles: int
     rents_num_hexes: int
     files: dict[str, SnapshotFileInfo]
+    cycles_num_hexes: int = 0
+    cycles_num_edges: int = 0
 
     @property
     def total_bytes(self) -> int:
-        """Return total uncompressed byte size across all five files."""
+        """Return total uncompressed byte size across all snapshot files."""
         return sum(info.size_bytes for info in self.files.values())
 
 
@@ -209,6 +218,13 @@ class SnapshotPublishResult:
     snapshot: ValidatedSnapshot
     uploads: tuple[PlannedUpload, ...]
     dry_run: bool
+
+
+def _ordered_snapshot_files(include_cycles: bool) -> tuple[str, ...]:
+    """Return snapshot filenames ordered with binaries before manifest.json."""
+    if include_cycles:
+        return (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CYCLES_FILE, SNAPSHOT_MANIFEST_FILE)
+    return SNAPSHOT_FILES
 
 
 def validate_snapshot_id(snapshot_id: str) -> str:
@@ -722,6 +738,13 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
                 )
             sources[trimmed_key] = value.strip()
 
+    has_cycles = False
+    if "hasCycles" in raw:
+        raw_has_cycles = raw["hasCycles"]
+        if not isinstance(raw_has_cycles, bool):
+            raise ValueError("Invalid snapshot manifest: 'hasCycles' must be a boolean")
+        has_cycles = raw_has_cycles
+
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
         snapshot_id=snapshot_id,
@@ -732,30 +755,35 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         hexes=hexes,
         delay_profiles=delay_profiles,
         sources=sources,
+        has_cycles=has_cycles,
     )
 
 
 def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
-    """Validate all five required artefacts in a snapshot directory.
+    """Validate all required and optional artefacts in a snapshot directory.
 
     Checks file presence, parses and validates `timetable.bin` (LCMT v1),
     `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin` (LCMR v1/v2),
-    and `manifest.json` (Schema v1), and verifies cross-file consistency:
+    `manifest.json` (Schema v1), and optional `h3_cycles.bin` (LCMW v1), and
+    verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
       - `manifest.hexes == len(walks.hex_h3_indices)`
       - `manifest.delay_profiles == delays.num_profiles`
       - Every `trip_delay_profile_id` in `timetable.bin` exists in `delays.bin`
+      - `h3_cycles.bin` presence matches `manifest.has_cycles` and, when
+        present, `cycles.num_stations <= timetable.num_stops` and
+        `cycles.num_stations == walks.num_stations`
 
     Args:
-        snapshot_dir: Directory containing the five snapshot files.
+        snapshot_dir: Directory containing the snapshot files.
 
     Returns:
         ValidatedSnapshot summary with per-file byte sizes and SHA-256 digests.
 
     Raises:
-        ValueError: If any file is missing, invalid, or cross-file counts
-            disagree.
+        ValueError: If any file is missing, unexpected, invalid, or cross-file
+            counts disagree.
     """
     if not snapshot_dir.exists():
         raise ValueError(f"Snapshot directory does not exist: {snapshot_dir}")
@@ -814,6 +842,45 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             f"delays.bin num_profiles ({delays_table.num_profiles})"
         )
 
+    cycles_path = snapshot_dir / SNAPSHOT_CYCLES_FILE
+    cycles_present = cycles_path.exists() or cycles_path.is_symlink()
+    if manifest.has_cycles and not cycles_present:
+        raise ValueError(
+            f"Missing required snapshot file when manifest hasCycles is true: "
+            f"{cycles_path}"
+        )
+    if not manifest.has_cycles and cycles_present:
+        raise ValueError(
+            f"Unexpected snapshot file {SNAPSHOT_CYCLES_FILE} present while "
+            f"manifest hasCycles is false: {cycles_path}"
+        )
+
+    cycles_num_hexes = 0
+    cycles_num_edges = 0
+    if cycles_present:
+        if not cycles_path.is_file():
+            raise ValueError(f"Snapshot artefact is not a regular file: {cycles_path}")
+        cycles_payload = cycles_path.read_bytes()
+        cycles_table = deserialize_walks_bin(cycles_payload)
+        if cycles_table.num_stations > timetable_header.num_stops:
+            raise ValueError(
+                f"Cycle table station count ({cycles_table.num_stations}) exceeds "
+                f"timetable stop count ({timetable_header.num_stops})"
+            )
+        if cycles_table.num_stations != walks_table.num_stations:
+            raise ValueError(
+                f"Cycle table station count ({cycles_table.num_stations}) does not "
+                f"match h3_walks.bin num_stations ({walks_table.num_stations})"
+            )
+        files[SNAPSHOT_CYCLES_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_CYCLES_FILE,
+            path=cycles_path,
+            size_bytes=len(cycles_payload),
+            sha256=hashlib.sha256(cycles_payload).hexdigest(),
+        )
+        cycles_num_hexes = len(cycles_table.hex_h3_indices)
+        cycles_num_edges = cycles_table.num_edges
+
     return ValidatedSnapshot(
         snapshot_dir=snapshot_dir,
         manifest=manifest,
@@ -824,6 +891,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         delays_num_profiles=delays_table.num_profiles,
         rents_num_hexes=rents_df.height,
         files=files,
+        cycles_num_hexes=cycles_num_hexes,
+        cycles_num_edges=cycles_num_edges,
     )
 
 
@@ -950,6 +1019,8 @@ def build_snapshot(
     min_hsp_services: int = DEFAULT_MIN_HSP_SERVICES,
     osm_path: Path | Sequence[Path] | None = None,
     walks_bin_path: Path | None = None,
+    cycles_bin_path: Path | None = None,
+    build_cycles: bool = False,
     postcodes_path: Path | None = None,
     ons_rents_path: Path | None = None,
     ppd_path: Path | None = None,
@@ -963,9 +1034,10 @@ def build_snapshot(
     """Orchestrate building a complete self-contained v1 snapshot directory.
 
     Stages all intermediate files and final artefacts (`timetable.bin`,
-    `delays.bin`, `h3_walks.bin`, `rents.bin`, `manifest.json`) in a temporary
-    directory inside `out_dir`, validates the complete bundle, and atomically
-    replaces the five output files so partial builds never corrupt `out_dir`.
+    `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, `rents.bin`, and
+    `manifest.json`) in a temporary directory inside `out_dir`, validates the
+    complete bundle, and atomically replaces the output files so partial builds
+    never corrupt `out_dir`.
 
     Manifest count semantics:
       - `stations`: distinct physical stations parsed from `h3_walks.bin`
@@ -974,9 +1046,10 @@ def build_snapshot(
       - `hexes`: unique H3 Res-9 cells parsed from `h3_walks.bin`
         (`len(walks.hex_h3_indices)`).
       - `delayProfiles`: number of delay profiles parsed from `delays.bin`.
+      - `hasCycles`: present and true only when `h3_cycles.bin` is included.
 
     Args:
-        out_dir: Destination directory for the five snapshot artefacts.
+        out_dir: Destination directory for the snapshot artefacts.
         stop_times_path: Pre-built stop-times Parquet from `tfl timetable` or
             `rail timetable` (mutually exclusive with archive inputs).
         tfl_archive_path: TfL TransXChange zip archive (may be combined with
@@ -1005,6 +1078,11 @@ def build_snapshot(
         osm_path: Single OSM PBF/XML file or non-empty sequence of files for
             building `h3_walks.bin` (mutually exclusive with `walks_bin_path`).
         walks_bin_path: Pre-built `h3_walks.bin` to copy and validate.
+        cycles_bin_path: Optional pre-built `h3_cycles.bin` (LCMW v1) to copy
+            and validate (mutually exclusive with `build_cycles`).
+        build_cycles: Build `h3_cycles.bin` via `build_walks(...,
+            access_mode="cycle")` from `osm_path` (requires `osm_path`;
+            mutually exclusive with `cycles_bin_path`).
         postcodes_path: Optional postcode lookup for building `rents.bin`.
         ons_rents_path: Optional ONS private rents table for `rents.bin`.
         ppd_path: Optional Land Registry PPD table for `rents.bin`.
@@ -1069,6 +1147,12 @@ def build_snapshot(
             "Provide exactly one of --osm or --walks-bin for walking-shed input"
         )
 
+    # Validate optional cycling-shed inputs.
+    if build_cycles and cycles_bin_path is not None:
+        raise ValueError("--build-cycles cannot be combined with --cycles-bin")
+    if build_cycles and osm_path is None:
+        raise ValueError("--build-cycles requires --osm")
+
     # Validate optional rents inputs.
     has_rents_build_inputs = any(
         p is not None for p in (postcodes_path, ons_rents_path, ppd_path)
@@ -1100,7 +1184,9 @@ def build_snapshot(
     if out_dir.exists() and not out_dir.is_dir():
         raise ValueError(f"--out-dir exists and is not a directory: {out_dir}")
 
-    target_outputs = [out_dir / filename for filename in SNAPSHOT_FILES]
+    target_outputs = [
+        out_dir / filename for filename in (*SNAPSHOT_FILES, SNAPSHOT_CYCLES_FILE)
+    ]
     for target in target_outputs:
         if target.is_dir():
             raise ValueError(f"Output path is a directory: {target}")
@@ -1114,6 +1200,7 @@ def build_snapshot(
         ("--ejt", ejt_path),
         ("--tfl-operated", tfl_operated_path),
         ("--walks-bin", walks_bin_path),
+        ("--cycles-bin", cycles_bin_path),
         ("--postcodes", postcodes_path),
         ("--ons-rents", ons_rents_path),
         ("--ppd", ppd_path),
@@ -1156,6 +1243,7 @@ def build_snapshot(
         staged_timetable = stage_dir / "timetable.bin"
         staged_stations = stage_dir / "stations.parquet"
         staged_walks = stage_dir / "h3_walks.bin"
+        staged_cycles = stage_dir / SNAPSHOT_CYCLES_FILE
         staged_rents = stage_dir / "rents.bin"
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
@@ -1253,14 +1341,41 @@ def build_snapshot(
                     f"exceeds timetable stop count ({timetable_header.num_stops})"
                 )
 
+        # 3b. Build or copy and validate optional h3_cycles.bin.
+        cycles_table: WalksTable | None = None
+        if build_cycles:
+            assert osm_paths is not None
+            cycles_result = build_walks(
+                osm_path=osm_paths,
+                stations_path=staged_stations,
+                out_path=staged_cycles,
+                access_mode="cycle",
+            )
+            cycles_table = cycles_result.table
+        elif cycles_bin_path is not None:
+            shutil.copyfile(cycles_bin_path, staged_cycles)
+            cycles_table = read_walks_bin(staged_cycles)
+
         # 4. Build, copy, or emit 0-hex rents.bin.
         if postcodes_path is not None:
+            if cycles_table is not None:
+                # Filter rents to the union of walk and cycle sheds so
+                # cycling-only hexes retain ONS/PPD housing metrics.
+                union_hexes = sorted(
+                    set(walks_table.hex_h3_indices) | set(cycles_table.hex_h3_indices)
+                )
+                rent_hex_filter = stage_dir / "rent_hex_filter.parquet"
+                pl.DataFrame(
+                    {"hex_h3": pl.Series("hex_h3", union_hexes, dtype=pl.UInt64)}
+                ).write_parquet(rent_hex_filter)
+            else:
+                rent_hex_filter = staged_walks
             rents_result = build_rents_snapshot(
                 postcodes_path=postcodes_path,
                 out_path=staged_rents,
                 ons_rents_path=ons_rents_path,
                 ppd_path=ppd_path,
-                hex_filter_path=staged_walks,
+                hex_filter_path=rent_hex_filter,
             )
             rent_hexes = rents_result.total_hexes
         elif rents_bin_path is not None:
@@ -1271,6 +1386,7 @@ def build_snapshot(
             rent_hexes = 0
 
         # 5. Build manifest.json from counts parsed from written binaries.
+        include_cycles = cycles_table is not None
         resolved_modes = _derive_modes(timetable_header.route_modes, modes)
         resolved_coverage = (
             coverage_note.strip()
@@ -1291,6 +1407,7 @@ def build_snapshot(
             hexes=len(walks_table.hex_h3_indices),
             delay_profiles=parsed_delays.num_profiles,
             sources=cleaned_sources,
+            has_cycles=include_cycles,
         )
         staged_manifest.write_text(
             json.dumps(manifest.to_dict(), indent=2) + "\n",
@@ -1300,9 +1417,12 @@ def build_snapshot(
         # Validate the staged bundle completely before touching out_dir.
         staged_validated = validate_snapshot_dir(stage_dir)
 
-        # Replace binary assets before manifest.json.
-        for filename in SNAPSHOT_FILES:
+        # Replace binary assets before manifest.json, then remove any stale
+        # h3_cycles.bin when the new bundle omits cycles.
+        for filename in _ordered_snapshot_files(include_cycles):
             os.replace(stage_dir / filename, out_dir / filename)
+        if not include_cycles:
+            (out_dir / SNAPSHOT_CYCLES_FILE).unlink(missing_ok=True)
 
     final_files = {
         filename: SnapshotFileInfo(
@@ -1323,6 +1443,8 @@ def build_snapshot(
         delays_num_profiles=staged_validated.delays_num_profiles,
         rents_num_hexes=staged_validated.rents_num_hexes,
         files=final_files,
+        cycles_num_hexes=staged_validated.cycles_num_hexes,
+        cycles_num_edges=staged_validated.cycles_num_edges,
     )
 
 
@@ -1333,15 +1455,14 @@ def _content_type_for_file(filename: str) -> str:
     return BINARY_CONTENT_TYPE
 
 
-def _build_upload_plan(
-    validated: ValidatedSnapshot,
+def _target_prefixes(
     *,
     prefix: str,
+    snapshot_id: str,
     update_latest: bool,
-) -> tuple[PlannedUpload, ...]:
-    """Construct the ordered R2 upload plan (binaries before manifest.json)."""
+) -> tuple[tuple[str, str], ...]:
+    """Return ordered `(base_key, cache_control)` publish targets."""
     clean_prefix = _normalize_prefix(prefix)
-    snapshot_id = validated.manifest.snapshot_id
     if update_latest and snapshot_id == "latest":
         raise ValueError(
             "snapshotId cannot be 'latest' when --update-latest is enabled"
@@ -1352,10 +1473,26 @@ def _build_upload_plan(
     ]
     if update_latest:
         targets.append((f"{clean_prefix}/latest", LATEST_CACHE_CONTROL))
+    return tuple(targets)
 
+
+def _build_upload_plan(
+    validated: ValidatedSnapshot,
+    *,
+    prefix: str,
+    update_latest: bool,
+) -> tuple[PlannedUpload, ...]:
+    """Construct the ordered R2 upload plan (binaries before manifest.json)."""
+    targets = _target_prefixes(
+        prefix=prefix,
+        snapshot_id=validated.manifest.snapshot_id,
+        update_latest=update_latest,
+    )
+
+    ordered_files = _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in validated.files)
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
-        for filename in SNAPSHOT_FILES:
+        for filename in ordered_files:
             info = validated.files[filename]
             plan.append(
                 PlannedUpload(
@@ -1381,12 +1518,15 @@ def publish_snapshot(
 ) -> SnapshotPublishResult:
     """Validate and upload a snapshot directory to Cloudflare R2.
 
-    Uploads the four binary assets before `manifest.json` and verifies each
+    Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
+    When publishing a walk-only snapshot (`has_cycles=False`), deletes any
+    stale `h3_cycles.bin` objects under the target prefix(es) after all uploads
+    and size checks complete.
 
     Args:
-        snapshot_dir: Directory containing the five snapshot artefacts.
+        snapshot_dir: Directory containing the snapshot artefacts.
         prefix: R2 key prefix (default 'snapshots').
         update_latest: Also upload the bundle under `<prefix>/latest/` with
             short mutable cache headers (`public, max-age=300`).
@@ -1400,7 +1540,7 @@ def publish_snapshot(
     Raises:
         ValueError: If validation, prefix, or R2 configuration fails.
         RuntimeError: If an uploaded object's remote size mismatches the local
-            file size.
+            file size or stale key deletion fails.
     """
     validated = validate_snapshot_dir(snapshot_dir)
     plan = _build_upload_plan(
@@ -1435,6 +1575,17 @@ def publish_snapshot(
                 f"Uploaded size mismatch for {item.key}: "
                 f"expected {expected_size} bytes, got {remote_size} bytes"
             )
+
+    if not validated.manifest.has_cycles:
+        stale_cycle_keys = [
+            f"{base_key}/{SNAPSHOT_CYCLES_FILE}"
+            for base_key, _ in _target_prefixes(
+                prefix=prefix,
+                snapshot_id=validated.manifest.snapshot_id,
+                update_latest=update_latest,
+            )
+        ]
+        active_store.delete_keys(stale_cycle_keys)
 
     return SnapshotPublishResult(
         snapshot=validated,
@@ -1478,6 +1629,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             min_hsp_services=args.min_hsp_services,
             osm_path=args.osm,
             walks_bin_path=args.walks_bin,
+            cycles_bin_path=args.cycles_bin,
+            build_cycles=args.build_cycles,
             postcodes_path=args.postcodes,
             ons_rents_path=args.ons_rents,
             ppd_path=args.ppd,
@@ -1491,13 +1644,17 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    cycles_summary = (
+        f", {result.cycles_num_hexes} cycle hexes" if result.manifest.has_cycles else ""
+    )
     print(
         f"Built snapshot {result.manifest.snapshot_id} -> {result.snapshot_dir}: "
         f"{result.manifest.stations} stations, {result.manifest.hexes} hexes, "
         f"{result.manifest.delay_profiles} delay profiles, "
-        f"{result.rents_num_hexes} rent hexes ({result.total_bytes} bytes total)"
+        f"{result.rents_num_hexes} rent hexes{cycles_summary} "
+        f"({result.total_bytes} bytes total)"
     )
-    for filename in SNAPSHOT_FILES:
+    for filename in _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in result.files):
         info = result.files[filename]
         print(f"  {filename}: {info.size_bytes} bytes sha256={info.sha256}")
     return 0
@@ -1551,8 +1708,8 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help="Build and publish complete routing snapshot bundles.",
         description=(
             "Build self-contained v1 snapshot directories (timetable.bin, "
-            "delays.bin, h3_walks.bin, rents.bin, manifest.json) and publish "
-            "them to Cloudflare R2."
+            "delays.bin, h3_walks.bin, optional h3_cycles.bin, rents.bin, "
+            "manifest.json) and publish them to Cloudflare R2."
         ),
     )
     snapshot_parser.set_defaults(
@@ -1564,8 +1721,9 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "build",
         help="Build a complete v1 snapshot directory.",
         description=(
-            "Build timetable.bin, delays.bin, h3_walks.bin, rents.bin, and "
-            "manifest.json in one validated snapshot directory."
+            "Build timetable.bin, delays.bin, h3_walks.bin, optional "
+            "h3_cycles.bin, rents.bin, and manifest.json in one validated "
+            "snapshot directory."
         ),
     )
     build_parser.add_argument(
@@ -1703,6 +1861,21 @@ def register_snapshot_commands(subparsers: Any) -> None:
     )
 
     build_parser.add_argument(
+        "--cycles-bin",
+        type=Path,
+        default=None,
+        help="Optional pre-built h3_cycles.bin (LCMW v1) to copy and validate.",
+    )
+    build_parser.add_argument(
+        "--build-cycles",
+        action="store_true",
+        help=(
+            "Build optional h3_cycles.bin cycling access shed from --osm "
+            "(mutually exclusive with --cycles-bin)."
+        ),
+    )
+
+    build_parser.add_argument(
         "--postcodes",
         type=Path,
         default=None,
@@ -1731,7 +1904,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--out-dir",
         type=Path,
         required=True,
-        help="Output directory for the five snapshot files.",
+        help="Output directory for the snapshot files.",
     )
     build_parser.add_argument(
         "--snapshot-id",
@@ -1764,7 +1937,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "publish",
         help="Validate and publish a snapshot directory to Cloudflare R2.",
         description=(
-            "Validate all five snapshot files and upload them to Cloudflare R2 "
+            "Validate the snapshot files and upload them to Cloudflare R2 "
             "under <prefix>/<snapshotId>/ and optionally <prefix>/latest/."
         ),
     )
@@ -1783,7 +1956,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
     publish_parser.add_argument(
         "--update-latest",
         action="store_true",
-        help="Also publish all five files to <prefix>/latest/ with short cache.",
+        help="Also publish the snapshot files to <prefix>/latest/ with short cache.",
     )
     publish_parser.add_argument(
         "--dry-run",

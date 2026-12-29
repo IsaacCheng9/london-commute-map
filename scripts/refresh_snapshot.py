@@ -41,9 +41,10 @@ from commute_etl.http import _default_jitter
 from commute_etl.r2 import R2Store
 from commute_etl.snapshot import (
     DEFAULT_SNAPSHOT_PREFIX,
-    SNAPSHOT_FILES,
+    SNAPSHOT_CYCLES_FILE,
     SnapshotPublishResult,
     _normalize_prefix,
+    _ordered_snapshot_files,
     build_snapshot,
     publish_snapshot,
     validate_snapshot_id,
@@ -1022,6 +1023,7 @@ def refresh_snapshot(
     osm_cache: Path | None = None,
     osm_url: str = DEFAULT_OSM_URL,
     walks_bin: str | None = None,
+    build_cycles: bool = False,
     rents_bin: str | None = None,
     reuse_r2_rents: bool = True,
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
@@ -1035,7 +1037,7 @@ def refresh_snapshot(
     """Gather inputs, build a validated snapshot bundle, and publish it to R2.
 
     Args:
-        out_dir: Local output directory for the five snapshot artefacts.
+        out_dir: Local output directory for the snapshot artefacts.
         snapshot_id: Safe version slug; defaults to today's UTC YYYY-MM-DD.
         weekday: Optional ordinary weekday override (YYYY-MM-DD).
         saturday: Optional ordinary Saturday override (YYYY-MM-DD).
@@ -1053,6 +1055,8 @@ def refresh_snapshot(
         osm_url: URL for downloading Geofabrik OSM PBF.
         walks_bin: Optional local path to a pre-built `h3_walks.bin` for
             testing (R2 specifiers are rejected).
+        build_cycles: Build optional `h3_cycles.bin` cycling access shed from
+            the resolved OSM file (incompatible with `walks_bin`).
         rents_bin: Optional local path or `r2`/`r2://<key>` for `rents.bin`.
         reuse_r2_rents: Preserve `<prefix>/latest/rents.bin` from R2 when
             `rents_bin` is omitted.
@@ -1094,6 +1098,10 @@ def refresh_snapshot(
         raise ValueError(f"--osm-cache is a directory, expected a file: {osm_cache}")
     if osm_path is not None and walks_bin is not None:
         raise ValueError("Cannot specify both --osm and --walks-bin")
+    if build_cycles and walks_bin is not None:
+        raise ValueError(
+            "--build-cycles cannot be combined with --walks-bin (requires OSM input)"
+        )
     if tfl_archive_path is not None and not tfl_archive_path.is_file():
         raise ValueError(f"TfL archive file does not exist: {tfl_archive_path}")
     if osm_path is not None and not osm_path.is_file():
@@ -1289,6 +1297,7 @@ def refresh_snapshot(
                 tfl_arrivals_path=live_delays.arrivals_path,
                 osm_path=resolved_osm,
                 walks_bin_path=resolved_walks_bin,
+                build_cycles=build_cycles,
                 rents_bin_path=resolved_rents_bin,
                 snapshot_id=resolved_snapshot_id,
                 sources=sources,
@@ -1331,6 +1340,7 @@ def refresh_snapshot(
                 tfl_arrivals_path=None,
                 osm_path=resolved_osm,
                 walks_bin_path=resolved_walks_bin,
+                build_cycles=build_cycles,
                 rents_bin_path=resolved_rents_bin,
                 snapshot_id=resolved_snapshot_id,
                 sources=fallback_sources,
@@ -1400,6 +1410,14 @@ def format_markdown_summary(result: RefreshResult) -> str:
         f"| Live TfL data | {live_summary} |",
         f"| Stations | {manifest.stations:,} |",
         f"| H3 hexes | {manifest.hexes:,} ({snapshot.walks_num_edges:,} walk edges) |",
+        *(
+            (
+                f"| Cycle H3 hexes | {snapshot.cycles_num_hexes:,} "
+                f"({snapshot.cycles_num_edges:,} cycle edges) |",
+            )
+            if manifest.has_cycles
+            else ()
+        ),
         f"| Delay profiles | {manifest.delay_profiles:,} |",
         f"| Rent hexes | {snapshot.rents_num_hexes:,} |",
         (
@@ -1412,7 +1430,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
         "| File | Bytes | KiB | SHA-256 |",
         "| --- | ---: | ---: | --- |",
     ]
-    for filename in SNAPSHOT_FILES:
+    for filename in _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in snapshot.files):
         info = snapshot.files[filename]
         lines.append(
             f"| `{filename}` | {info.size_bytes:,} | "
@@ -1555,6 +1573,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--build-cycles",
+        action="store_true",
+        help="Also build optional h3_cycles.bin cycling access shed from OSM.",
+    )
+    parser.add_argument(
         "--rents-bin",
         type=str,
         default=None,
@@ -1580,7 +1603,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--update-latest",
         action="store_true",
-        help="Also publish all five files under <prefix>/latest/.",
+        help="Also publish the snapshot files under <prefix>/latest/.",
     )
     parser.add_argument(
         "--dry-run",
@@ -1639,6 +1662,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             osm_cache=args.osm_cache,
             osm_url=args.osm_url,
             walks_bin=args.walks_bin,
+            build_cycles=args.build_cycles,
             rents_bin=args.rents_bin,
             reuse_r2_rents=not args.no_reuse_r2_rents,
             prefix=args.prefix,
