@@ -585,6 +585,119 @@ def test_parse_tfl_bus_network_per_window_dedup_and_bank_holiday_skip(
     } <= cluster_names
 
 
+def test_parse_tfl_bus_network_deduplicates_saturday_and_sunday_late_separately(
+    tmp_path: Path,
+) -> None:
+    """Deduplicate Saturday pre-midnight and Sunday post-midnight trips separately."""
+    xml_dir = tmp_path / "sat_sun_dedup_xmls"
+    xml_dir.mkdir()
+
+    sat_only_stops = (
+        ("490000100A", "King's Cross Road", 530280, 182980),
+        ("490000200A", "Angel Islington", 531520, 183160),
+    )
+    sun_only_stops = (
+        ("490000200A", "Angel Islington", 531520, 183160),
+        ("490000300A", "Dalston Junction", 533600, 184770),
+    )
+
+    # Direction 1: Base file (2026-12-01..2027-12-31) has Saturday 23:15 +
+    # Sunday 00:45; newer one-day Saturday diversion (2027-01-23..2027-01-23)
+    # has Saturday 23:20. Must keep 23:20 (1400) AND 00:45 (1485), dropping 23:15.
+    (xml_dir / "tfl_40-23-_-y05-100.xml").write_text(
+        _bus_xml(
+            line="23",
+            stops=sun_only_stops,
+            start="2026-12-01",
+            end="2027-12-31",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ23_BASE_SAT</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>23:15:00</DepartureTime></VehicleJourney>"
+                f"<VehicleJourney><OperatingProfile>{_SUNDAY_ONLY}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ23_BASE_SUN</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>00:45:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+    (xml_dir / "tfl_40-23-_-y05-200.xml").write_text(
+        _bus_xml(
+            line="23",
+            stops=sat_only_stops,
+            start="2027-01-23",
+            end="2027-01-23",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ23_DIV_SAT</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>23:20:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+
+    # Direction 2: Old file ending Saturday (..2027-01-23, Saturday 23:15) AND
+    # new file starting Sunday (2027-01-24.., Sunday 00:45) -> keeps BOTH
+    # 1395 (23:15) AND 1485 (00:45).
+    (xml_dir / "tfl_40-55-_-y05-100.xml").write_text(
+        _bus_xml(
+            line="55",
+            stops=sat_only_stops,
+            start="2026-12-01",
+            end="2027-01-23",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ55_OLD_SAT</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>23:15:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+    (xml_dir / "tfl_40-55-_-y05-200.xml").write_text(
+        _bus_xml(
+            line="55",
+            stops=sun_only_stops,
+            start="2027-01-24",
+            end="2027-12-31",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_SUNDAY_ONLY}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ55_NEW_SUN</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>00:45:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+
+    net = parse_tfl_bus_network(xml_dir, weekday=WEEKDAY, saturday=SATURDAY)
+
+    assert net.lines == ("23", "55")
+    trips_23 = sorted(
+        (t.window_mask, t.arrivals[0]) for t in net.trips if t.line == "23"
+    )
+    assert trips_23 == [
+        (WINDOW_SATURDAY_LATE, 23 * 60 + 20),
+        (WINDOW_SATURDAY_LATE, 24 * 60 + 45),
+    ]
+    trips_55 = sorted(
+        (t.window_mask, t.arrivals[0]) for t in net.trips if t.line == "55"
+    )
+    assert trips_55 == [
+        (WINDOW_SATURDAY_LATE, 23 * 60 + 15),
+        (WINDOW_SATURDAY_LATE, 24 * 60 + 45),
+    ]
+    cluster_names = {c.name for c in net.clusters}
+    assert {
+        "King's Cross Road (Bus)",
+        "Angel Islington (Bus)",
+        "Dalston Junction (Bus)",
+    } <= cluster_names
+
+
 def test_parse_tfl_bus_network_respects_serviced_organisation_day_type(
     tmp_path: Path,
 ) -> None:

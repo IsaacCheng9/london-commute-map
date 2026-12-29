@@ -130,9 +130,11 @@ class _ParsedBusFile:
     line: str
     sort_key: tuple[date, str, str, int, int, str]
     weekday_stops: dict[str, _RawBusStop]
-    saturday_late_stops: dict[str, _RawBusStop]
+    saturday_stops: dict[str, _RawBusStop]
+    sunday_late_stops: dict[str, _RawBusStop]
     weekday_trips: tuple[_RawBusTrip, ...]
-    saturday_late_trips: tuple[_RawBusTrip, ...]
+    saturday_trips: tuple[_RawBusTrip, ...]
+    sunday_late_trips: tuple[_RawBusTrip, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -615,9 +617,11 @@ def _parse_bus_xml_bytes(
     service_profile = service.find("t:OperatingProfile", _TXC_NS)
 
     weekday_trips: list[_RawBusTrip] = []
-    saturday_late_trips: list[_RawBusTrip] = []
+    saturday_trips: list[_RawBusTrip] = []
+    sunday_late_trips: list[_RawBusTrip] = []
     weekday_stop_refs: set[str] = set()
-    saturday_late_stop_refs: set[str] = set()
+    saturday_stop_refs: set[str] = set()
+    sunday_late_stop_refs: set[str] = set()
 
     for journey in root.iterfind("t:VehicleJourneys/t:VehicleJourney", _TXC_NS):
         profile = journey.find("t:OperatingProfile", _TXC_NS)
@@ -700,13 +704,25 @@ def _parse_bus_xml_bytes(
                 )
                 weekday_stop_refs.update(stop_refs)
 
-        sat_starts: list[int] = []
         if (
             runs_saturday
             and first_dep_min <= _SATURDAY_LATE_END_MINS
             and last_arr_min >= _SATURDAY_LATE_START_MINS
         ):
-            sat_starts.append(dep_s)
+            saturday_trips.append(
+                _RawBusTrip(
+                    line=trip_line,
+                    window_mask=WINDOW_SATURDAY_LATE,
+                    stop_refs=stop_refs,
+                    arrivals=tuple(
+                        (dep_s + rel_arr_s) // 60 for _, rel_arr_s, _ in rel_calls
+                    ),
+                    departures=tuple(
+                        (dep_s + rel_dep_s) // 60 for _, _, rel_dep_s in rel_calls
+                    ),
+                )
+            )
+            saturday_stop_refs.update(stop_refs)
 
         if runs_sunday and shift == 0 and dep_s <= _SUNDAY_POST_MIDNIGHT_CUTOFF_S:
             shifted_dep_s = dep_s + 86_400
@@ -716,41 +732,47 @@ def _parse_bus_xml_bytes(
                 shifted_first_min <= _SATURDAY_LATE_END_MINS
                 and shifted_last_min >= _SATURDAY_LATE_START_MINS
             ):
-                sat_starts.append(shifted_dep_s)
-
-        for start_s in sat_starts:
-            saturday_late_trips.append(
-                _RawBusTrip(
-                    line=trip_line,
-                    window_mask=WINDOW_SATURDAY_LATE,
-                    stop_refs=stop_refs,
-                    arrivals=tuple(
-                        (start_s + rel_arr_s) // 60 for _, rel_arr_s, _ in rel_calls
-                    ),
-                    departures=tuple(
-                        (start_s + rel_dep_s) // 60 for _, _, rel_dep_s in rel_calls
-                    ),
+                sunday_late_trips.append(
+                    _RawBusTrip(
+                        line=trip_line,
+                        window_mask=WINDOW_SATURDAY_LATE,
+                        stop_refs=stop_refs,
+                        arrivals=tuple(
+                            (shifted_dep_s + rel_arr_s) // 60
+                            for _, rel_arr_s, _ in rel_calls
+                        ),
+                        departures=tuple(
+                            (shifted_dep_s + rel_dep_s) // 60
+                            for _, _, rel_dep_s in rel_calls
+                        ),
+                    )
                 )
-            )
-            saturday_late_stop_refs.update(stop_refs)
+                sunday_late_stop_refs.update(stop_refs)
 
-    if not weekday_trips and not saturday_late_trips:
+    if not weekday_trips and not saturday_trips and not sunday_late_trips:
         return None
 
-    all_stops = _extract_stop_points(root, weekday_stop_refs | saturday_late_stop_refs)
+    all_stops = _extract_stop_points(
+        root, weekday_stop_refs | saturday_stop_refs | sunday_late_stop_refs
+    )
     weekday_stops = {
         ref: all_stops[ref] for ref in weekday_stop_refs if ref in all_stops
     }
-    saturday_late_stops = {
-        ref: all_stops[ref] for ref in saturday_late_stop_refs if ref in all_stops
+    saturday_stops = {
+        ref: all_stops[ref] for ref in saturday_stop_refs if ref in all_stops
+    }
+    sunday_late_stops = {
+        ref: all_stops[ref] for ref in sunday_late_stop_refs if ref in all_stops
     }
     return _ParsedBusFile(
         line=default_line,
         sort_key=sort_key,
         weekday_stops=weekday_stops,
-        saturday_late_stops=saturday_late_stops,
+        saturday_stops=saturday_stops,
+        sunday_late_stops=sunday_late_stops,
         weekday_trips=tuple(weekday_trips),
-        saturday_late_trips=tuple(saturday_late_trips),
+        saturday_trips=tuple(saturday_trips),
+        sunday_late_trips=tuple(sunday_late_trips),
     )
 
 
@@ -973,13 +995,13 @@ def parse_tfl_bus_network(
 
     Reads bus TransXChange XML files from TfL's journey-planner archive
     (nested `*bus*.zip` excluding `*replacement*`), a flat bus `.zip`, or a
-    directory of `.xml` files. Deduplicates each bus line separately for
-    weekday and Saturday-late windows to its latest active XML file, filters
-    trips to weekday AM (`06:00-10:00`), weekday PM (`16:00-21:00`), and
-    Saturday late (`22:30-03:00`, including Sunday `00:00-03:00` shifted
-    `+1440`), snaps stops to H3 Res-9 cells, and collapses consecutive calls in
-    the same H3 cell (keeping first arrival and last departure, dropping
-    degenerate `<2`-stop trips).
+    directory of `.xml` files. Deduplicates each bus line separately per
+    service day (weekday, Saturday, and Sunday post-midnight) to its latest
+    active XML file, filters trips to weekday AM (`06:00-10:00`), weekday PM
+    (`16:00-21:00`), and Saturday late (`22:30-03:00`, including Sunday
+    `00:00-03:00` shifted `+1440`), snaps stops to H3 Res-9 cells, and
+    collapses consecutive calls in the same H3 cell (keeping first arrival and
+    last departure, dropping degenerate `<2`-stop trips).
 
     Args:
         archive_or_dir: Path to TfL timetable zip, bus zip, or XML directory.
@@ -1007,28 +1029,38 @@ def parse_tfl_bus_network(
         max_workers=max_workers,
     )
 
-    # Deduplicate each bus line separately for weekday and Saturday-late so a
-    # weekend schedule handover never wipes out weekday trips (and vice versa).
+    # Deduplicate each bus line separately per service day (weekday, Saturday,
+    # Sunday post-midnight) so a one-day diversion or weekend schedule handover
+    # never drops another service day's trips.
     latest_weekday_by_line: dict[str, _ParsedBusFile] = {}
-    latest_sat_late_by_line: dict[str, _ParsedBusFile] = {}
+    latest_saturday_by_line: dict[str, _ParsedBusFile] = {}
+    latest_sunday_late_by_line: dict[str, _ParsedBusFile] = {}
     for parsed in parsed_files:
         line_key = parsed.line.upper()
         if parsed.weekday_trips:
             existing_wd = latest_weekday_by_line.get(line_key)
             if existing_wd is None or parsed.sort_key > existing_wd.sort_key:
                 latest_weekday_by_line[line_key] = parsed
-        if parsed.saturday_late_trips:
-            existing_sat = latest_sat_late_by_line.get(line_key)
+        if parsed.saturday_trips:
+            existing_sat = latest_saturday_by_line.get(line_key)
             if existing_sat is None or parsed.sort_key > existing_sat.sort_key:
-                latest_sat_late_by_line[line_key] = parsed
+                latest_saturday_by_line[line_key] = parsed
+        if parsed.sunday_late_trips:
+            existing_sun = latest_sunday_late_by_line.get(line_key)
+            if existing_sun is None or parsed.sort_key > existing_sun.sort_key:
+                latest_sunday_late_by_line[line_key] = parsed
 
-    all_line_keys = sorted(set(latest_weekday_by_line) | set(latest_sat_late_by_line))
+    all_line_keys = sorted(
+        set(latest_weekday_by_line)
+        | set(latest_saturday_by_line)
+        | set(latest_sunday_late_by_line)
+    )
     if not all_line_keys:
         raise ValueError(
             f"No active TfL bus timetables for weekday {weekday} or Saturday {saturday}"
         )
 
-    # Collect trips and stops from each winning (line, window) slice.
+    # Collect trips and stops from each winning (line, service_day) slice.
     winning_slices: list[
         tuple[
             tuple[date, str, str, int, int, str],
@@ -1042,13 +1074,18 @@ def parse_tfl_bus_network(
             winning_slices.append(
                 (wd_file.sort_key, wd_file.weekday_trips, wd_file.weekday_stops)
             )
-        sat_file = latest_sat_late_by_line.get(line_key)
+        sat_file = latest_saturday_by_line.get(line_key)
         if sat_file is not None:
             winning_slices.append(
+                (sat_file.sort_key, sat_file.saturday_trips, sat_file.saturday_stops)
+            )
+        sun_file = latest_sunday_late_by_line.get(line_key)
+        if sun_file is not None:
+            winning_slices.append(
                 (
-                    sat_file.sort_key,
-                    sat_file.saturday_late_trips,
-                    sat_file.saturday_late_stops,
+                    sun_file.sort_key,
+                    sun_file.sunday_late_trips,
+                    sun_file.sunday_late_stops,
                 )
             )
 
