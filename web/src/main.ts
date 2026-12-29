@@ -23,7 +23,6 @@ import {
 } from "./ui/search";
 import {
   MAX_ACCESS_MINS,
-  getModeMinutes,
   hubToPinInput,
   type AccessMode,
   type OfficeHub,
@@ -338,7 +337,10 @@ function bootstrap(): void {
       );
       const excludedByAccessLimit =
         cell !== undefined &&
-        getModeMinutes(cell, state.mode) === null &&
+        cell.scheduledMins === null &&
+        cell.p50Mins === null &&
+        cell.p90Mins === null &&
+        cell.satLateMins === null &&
         state.maxAccessMins < MAX_ACCESS_MINS;
       if (!cell || excludedByAccessLimit) {
         const accessPhrase =
@@ -347,8 +349,11 @@ function bootstrap(): void {
             : state.accessMode === "both"
               ? `${state.maxAccessMins} minutes (walk or cycle)`
               : `a ${state.maxAccessMins}-minute walk`;
+        const stationQualifier = excludedByAccessLimit
+          ? "reachable"
+          : "mapped";
         locationSearch.setFeedback(
-          `No mapped station within ${accessPhrase} of ${place.label}.`,
+          `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
         );
         refreshControlPanel();
         return;

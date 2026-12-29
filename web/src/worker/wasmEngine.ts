@@ -654,6 +654,15 @@ export class WasmEngine {
       const resolvedAccessMode: ResolvedAccessMode | undefined = walkOnly
         ? "walk"
         : parseResolvedAccessMode(exp.access_mode);
+      const modeLabel =
+        effectiveAccessMode === "cycle"
+          ? "cycle"
+          : effectiveAccessMode === "both"
+            ? "walk or cycle"
+            : "walk";
+      const fallbackDriver = !exp.best_station_name
+        ? `No reachable station within your ${resolvedMaxAccessMins}-minute ${modeLabel} limit.`
+        : "No dominant risk reported.";
       return {
         stationName: walkOnly ? target.label : exp.best_station_name,
         walkMins: walkOnly ? directWalk : exp.walk_mins,
@@ -662,7 +671,7 @@ export class WasmEngine {
         legs: walkOnly ? [] : this.mapLegs(exp.legs),
         driver: walkOnly
           ? formatDirectWalkDriver(target.label, directWalk, homebound)
-          : (exp.dominant_risk?.summary ?? "No dominant risk reported."),
+          : (exp.dominant_risk?.summary || fallbackDriver),
         total: effectiveTotal ?? Infinity,
       };
     };

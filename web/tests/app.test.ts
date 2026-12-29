@@ -2620,7 +2620,7 @@ describe("station access mode and max access time app wiring", () => {
     el(".search-result__main").click();
 
     expect(el(".search-feedback").textContent).toBe(
-      "No mapped station within a 15-minute walk of SE15 4QN.",
+      "No reachable station within a 15-minute walk of SE15 4QN.",
     );
     expect(requests).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
@@ -2645,5 +2645,132 @@ describe("station access mode and max access time app wiring", () => {
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(searchedHex);
+  });
+
+  it("opens the inspector under sat_late with maxAccessMins < 30 when weekday horizons are reachable, and rejects only when all four horizons are null", async () => {
+    vi.useFakeTimers();
+    const weekdayLat = 51.466;
+    const weekdayLng = -0.068;
+    const weekdayHex = latLngToCell(weekdayLat, weekdayLng, 9);
+    const allNullLat = 51.475;
+    const allNullLng = -0.055;
+    const allNullHex = latLngToCell(allNullLat, allNullLng, 9);
+    expect(allNullHex).not.toBe(weekdayHex);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        const result = url.includes("SE14%205AA")
+          ? {
+              postcode: "SE14 5AA",
+              latitude: allNullLat,
+              longitude: allNullLng,
+              admin_district: "Lewisham",
+            }
+          : {
+              postcode: "SE15 4QN",
+              latitude: weekdayLat,
+              longitude: weekdayLng,
+              admin_district: "Southwark",
+            };
+        return new Response(JSON.stringify({ status: 200, result }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+    });
+    const initialIso = next("COMPUTE_ISOCHRONE");
+    const weekdayOnlyCell = {
+      h3Index: weekdayHex,
+      scheduledMins: 30,
+      p50Mins: 33,
+      p90Mins: 40,
+      satLateMins: null,
+      medianRentGbp: 2000,
+      medianRent1BedGbp: 1600,
+      medianRent2BedGbp: 2100,
+      medianRent3BedGbp: 2700,
+      medianPriceKGbp: 500,
+    };
+    const allNullCell = {
+      ...weekdayOnlyCell,
+      h3Index: allNullHex,
+      scheduledMins: null,
+      p50Mins: null,
+      p90Mins: null,
+      satLateMins: null,
+    };
+    const cells = [weekdayOnlyCell, allNullCell];
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(initialIso.payload),
+        engineSource: "wasm",
+        cells,
+      },
+    });
+    listeners.get("style.load")?.({});
+
+    // Switch to Saturday late mode and lower maxAccessMins to 15.
+    const satPill = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ][3]!;
+    satPill.click();
+    const satIso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(satIso.payload),
+        engineSource: "wasm",
+        cells,
+      },
+    });
+
+    const slider = el("#max-access-slider") as HTMLInputElement;
+    slider.value = "15";
+    slider.dispatchEvent(new Event("input"));
+    const sat15Iso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(sat15Iso.payload),
+        engineSource: "wasm",
+        cells,
+      },
+    });
+
+    // Cell reachable on weekdays (scheduledMins: 30) with satLateMins: null opens the inspector.
+    const searchInput = el(".search-input") as HTMLInputElement;
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(weekdayHex);
+    expect(explainReq.mode).toBe("sat_late");
+    expect(explainReq.maxAccessMins).toBe(15);
+    expect(el(".search-feedback").hidden).toBe(true);
+
+    // Cell with all four horizons null under maxAccessMins: 15 shows "No reachable station within ...".
+    searchInput.value = "SE14 5AA";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+
+    expect(el(".search-feedback").textContent).toBe(
+      "No reachable station within a 15-minute walk of SE14 5AA.",
+    );
+    expect(requests).toHaveLength(0);
   });
 });

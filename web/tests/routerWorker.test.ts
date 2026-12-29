@@ -2481,4 +2481,149 @@ describe("routerWorker message handler", () => {
       },
     });
   });
+
+  it("reports an access-limit message when WASM explainHex returns no best station or dominant risk", async () => {
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes: new Uint8Array([76, 67, 77, 87]),
+    };
+    const hexes = BigUint64Array.from([
+      BigInt(`0x${first}`),
+      BigInt(`0x${second}`),
+    ]);
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: vi.fn(() => true),
+      hex_h3_indices_for_access: vi.fn(() => hexes),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [65535, 65535],
+        p50_mins: [65535, 65535],
+        p90_mins: [65535, 65535],
+      })),
+      explain_hex_with_access: vi.fn(
+        (
+          id: number,
+        ): {
+          hex_index: bigint;
+          h3_index: bigint;
+          best_station_name?: string;
+          walk_mins?: number;
+          access_mode?: string;
+          scheduled_mins: number;
+          p50_mins: number;
+          p90_mins: number;
+          dominant_risk?: { summary: string };
+          legs: never[];
+        } => ({
+          hex_index: BigInt(id),
+          h3_index: BigInt("0x" + second),
+          best_station_name: undefined,
+          walk_mins: undefined,
+          access_mode: undefined,
+          scheduled_mins: 65535,
+          p50_mins: 65535,
+          p90_mins: 65535,
+          dominant_risk: undefined,
+          legs: [],
+        }),
+      ),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    const cases = [
+      {
+        accessMode: "walk" as const,
+        maxAccessMins: 10,
+        expected: "No reachable station within your 10-minute walk limit.",
+      },
+      {
+        accessMode: "cycle" as const,
+        maxAccessMins: 15,
+        expected: "No reachable station within your 15-minute cycle limit.",
+      },
+      {
+        accessMode: "both" as const,
+        maxAccessMins: 12,
+        expected:
+          "No reachable station within your 12-minute walk or cycle limit.",
+      },
+    ];
+
+    for (const [idx, testCase] of cases.entries()) {
+      await handler({
+        type: "EXPLAIN_HEX",
+        requestId: idx + 2,
+        h3Index: second,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        accessMode: testCase.accessMode,
+        maxAccessMins: testCase.maxAccessMins,
+      });
+
+      expect(messages[idx + 1]).toMatchObject({
+        type: "EXPLAIN_RESULT",
+        requestId: idx + 2,
+        explanation: {
+          h3Index: second,
+          degradationDriver: testCase.expected,
+        },
+      });
+    }
+
+    // When best_station_name is present and dominant_risk is absent, keep the default fallback.
+    router.explain_hex_with_access.mockImplementationOnce((id: number) => ({
+      hex_index: BigInt(id),
+      h3_index: BigInt("0x" + second),
+      best_station_name: "Victoria",
+      walk_mins: 6,
+      access_mode: "walk",
+      scheduled_mins: 20,
+      p50_mins: 22,
+      p90_mins: 28,
+      dominant_risk: undefined,
+      legs: [],
+    }));
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 10,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      accessMode: "walk",
+      maxAccessMins: 10,
+    });
+    expect(messages[4]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      requestId: 10,
+      explanation: {
+        h3Index: second,
+        bestStationName: "Victoria",
+        degradationDriver: "No dominant risk reported.",
+      },
+    });
+  });
 });
