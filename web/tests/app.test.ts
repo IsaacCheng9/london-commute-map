@@ -2512,6 +2512,100 @@ describe("application routing and map interactions", () => {
     expect(drawer.hidden).toBe(true);
   });
 
+  it("collapses an open shortlist drawer when inspecting a place via search", async () => {
+    const toggle = el(".shortlist-toggle");
+    const drawer = el("#shortlist-drawer");
+
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    const searchInput = el(".search-input") as HTMLInputElement;
+    searchInput.value = "Hatfield";
+    searchInput.dispatchEvent(new Event("input"));
+    const mainBtn = el(".search-result__main");
+    expect(mainBtn.textContent).toContain("Hatfield");
+    mainBtn.click();
+
+    expect(drawer.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(drawer.hidden).toBe(true);
+  });
+
+  it("keeps an expanded shortlist drawer open across filter recomputes when a hex is selected", async () => {
+    const toggle = el(".shortlist-toggle");
+    const drawer = el("#shortlist-drawer");
+
+    // Select a hex so the inspector is open.
+    clickMap();
+    const initialExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: initialExplain.requestId,
+      explanation: engine.explainHex(
+        initialExplain.h3Index,
+        initialExplain.mode,
+        initialExplain.trip,
+        initialExplain.pinA,
+        initialExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+
+    // Expand the shortlist drawer alongside the inspector (wide desktop > 1220px).
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    // Switch reliability mode from P90 to P50, triggering recomputeIsochrone()
+    // and re-selecting the active hex.
+    const p50Pill = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ][1]!;
+    p50Pill.click();
+
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    await route();
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    const refreshedExplain = next("EXPLAIN_HEX");
+    expect(refreshedExplain.h3Index).toBe(h3Index);
+    expect(refreshedExplain.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplain.requestId,
+      explanation: engine.explainHex(
+        refreshedExplain.h3Index,
+        refreshedExplain.mode,
+        refreshedExplain.trip,
+        refreshedExplain.pinA,
+        refreshedExplain.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("throws when #shortlist-panel mount node is missing", async () => {
     vi.resetModules();
     document.body.innerHTML =

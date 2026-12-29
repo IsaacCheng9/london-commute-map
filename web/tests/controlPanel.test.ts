@@ -1116,4 +1116,33 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect(block?.[1]).toMatch(/\bdisplay\s*:\s*none\b/);
     }
   });
+
+  it("tightens header meta row spacing and padding in a narrow-phone media query after the 768px block", async () => {
+    const stylesCss = await readStylesCss();
+    const mobileHeaderBtnIdx = stylesCss.indexOf(
+      ".header-action-btn {\n    padding: 4px 9px;",
+    );
+    const narrowMediaMarker = "@media (max-width: 380px) {";
+    const narrowStart = stylesCss.indexOf(narrowMediaMarker);
+    expect(mobileHeaderBtnIdx).toBeGreaterThan(-1);
+    expect(narrowStart).toBeGreaterThan(mobileHeaderBtnIdx);
+
+    let depth = 1;
+    let i = narrowStart + narrowMediaMarker.length;
+    while (i < stylesCss.length && depth > 0) {
+      if (stylesCss[i] === "{") depth += 1;
+      else if (stylesCss[i] === "}") depth -= 1;
+      i += 1;
+    }
+    const narrowBlock = stylesCss.slice(narrowStart, i);
+
+    expect(narrowBlock).toMatch(/\.header-meta-row\s*\{[^}]*gap\s*:\s*6px 4px/);
+    expect(narrowBlock).toMatch(
+      /\.status-pills,\s*\.header-actions\s*\{[^}]*gap\s*:\s*4px/,
+    );
+    expect(narrowBlock).toMatch(/\.pill\s*\{[^}]*padding\s*:\s*2px 6px/);
+    expect(narrowBlock).toMatch(
+      /\.header-action-btn\s*\{[^}]*padding\s*:\s*4px 7px/,
+    );
+  });
 });
