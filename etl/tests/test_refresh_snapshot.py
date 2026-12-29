@@ -24,6 +24,8 @@ from commute_etl.housing_prep import DownloadResult
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, write_rents_bin
 from commute_etl.snapshot import (
+    SNAPSHOT_BINARY_FILES,
+    SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     PlannedUpload,
     SnapshotFileInfo,
@@ -2187,3 +2189,119 @@ def test_cli_wires_tfl_service_status_and_operated_flags(
     assert code == 2
     assert captured["tfl_service_status"] == "r2://perf/status.csv"
     assert captured["tfl_operated"] == "https://example.test/operated.csv"
+    assert captured["build_cycles"] is False
+
+
+def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
+    tmp_path: Path,
+) -> None:
+    """Build and publish h3_cycles.bin and include cycle metrics in summary."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = tmp_path / "london_cycle.osm"
+    osm_path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5315" lon="-0.1235"/>\n'
+        '  <node id="2" lat="51.5350" lon="-0.1235"/>\n'
+        '  <way id="10"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="residential"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    # Include sparse live samples (< min threshold) to verify fallback keeps cycles.
+    day_key = date(2026, 12, 26)
+    store, s3_client = _make_store(
+        {
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                _sample_status_df(day_key, count=2)
+            ),
+        }
+    )
+
+    out_dir = tmp_path / "out_cycles"
+    result = rs.refresh_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=archive_path,
+        osm_path=osm_path,
+        build_cycles=True,
+        lookback_days=28,
+        prefix="snapshots",
+        update_latest=True,
+        dry_run=False,
+        today=date(2026, 12, 27),
+        built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+        store=store,
+    )
+
+    snap = result.publish_result.snapshot
+    assert snap.manifest.has_cycles is True
+    assert snap.cycles_num_hexes > 0
+    assert snap.cycles_num_edges > 0
+    assert (out_dir / SNAPSHOT_CYCLES_FILE).is_file()
+
+    expected_order = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CYCLES_FILE, "manifest.json")
+    assert [key for key, _ in s3_client.upload_log] == [
+        *(f"snapshots/2026-12-27/{f}" for f in expected_order),
+        *(f"snapshots/latest/{f}" for f in expected_order),
+    ]
+
+    summary = rs.format_markdown_summary(result)
+    assert "| Cycle H3 hexes |" in summary
+    assert f"`{SNAPSHOT_CYCLES_FILE}`" in summary
+
+
+def test_cli_build_cycles_flag_and_walks_bin_conflict(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Forward --build-cycles from CLI and fail fast when paired with --walks-bin."""
+    captured: dict[str, Any] = {}
+
+    def fake_refresh(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        raise ValueError("stop-early")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
+    code = rs.main(["--build-cycles", "--dry-run"])
+    assert code == 2
+    assert captured["build_cycles"] is True
+
+    # Real refresh_snapshot rejects build_cycles + walks_bin before any downloads.
+    monkeypatch.undo()
+    walks_file = tmp_path / "walks.bin"
+    walks_file.write_bytes(_sample_walks_bin_bytes(tmp_path))
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client,
+        pytest.raises(ValueError, match="--build-cycles cannot be combined"),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out_conflict",
+            tfl_archive_url="https://example.test/timetables.zip",
+            walks_bin=str(walks_file),
+            build_cycles=True,
+            dry_run=True,
+            client=client,
+        )
+    capsys.readouterr()
