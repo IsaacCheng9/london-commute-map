@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { ControlPanel, type ControlPanelHandlers } from "../src/ui/controlPanel";
+import { LocationSearch } from "../src/ui/search";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";
 
 const EMPTY_SUMMARY: ReachabilitySummary = {
@@ -63,6 +64,57 @@ function pointerEvent(
     pointerType,
     button,
   });
+}
+
+function makeTouchList(touches: Touch[]): TouchList {
+  return Object.assign(touches, {
+    item: (index: number) => touches[index] ?? null,
+  }) as unknown as TouchList;
+}
+
+function dispatchTouch(
+  target: EventTarget,
+  type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
+  {
+    clientX = 160,
+    clientY,
+    identifier = 7,
+    cancelable = true,
+  }: {
+    clientX?: number;
+    clientY: number;
+    identifier?: number;
+    cancelable?: boolean;
+  },
+): Event {
+  const list = makeTouchList([{ identifier, clientX, clientY } as Touch]);
+  const ev = new Event(type, { bubbles: true, cancelable });
+  Object.defineProperties(ev, {
+    touches: {
+      value:
+        type === "touchend" || type === "touchcancel"
+          ? makeTouchList([])
+          : list,
+    },
+    changedTouches: { value: list },
+  });
+  target.dispatchEvent(ev);
+  return ev;
+}
+
+function withNoPointerEvents(fn: () => void): void {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    "PointerEvent",
+  );
+  Reflect.deleteProperty(window, "PointerEvent");
+  try {
+    fn();
+  } finally {
+    if (originalDescriptor) {
+      Object.defineProperty(window, "PointerEvent", originalDescriptor);
+    }
+  }
 }
 
 function mountPanel(overrides: Partial<AppState> = {}) {
@@ -368,52 +420,182 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
   });
 
-  it("falls back cleanly to touch events when PointerEvent is unavailable", () => {
-    const originalDescriptor = Object.getOwnPropertyDescriptor(
-      window,
-      "PointerEvent",
+  it("guards body touchmove against native overscroll only for downward drags at scrollTop 0", () => {
+    const { bodyEl } = createPanel({ mobileSheetExpanded: true });
+    const heading = bodyEl.querySelector<HTMLElement>(".panel-section__title")!;
+
+    bodyEl.scrollTop = 0;
+    heading.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
+
+    const downwardAtTop = dispatchTouch(window, "touchmove", { clientY: 312 });
+    expect(downwardAtTop.defaultPrevented).toBe(true);
+
+    const upwardAtTop = dispatchTouch(window, "touchmove", { clientY: 288 });
+    expect(upwardAtTop.defaultPrevented).toBe(false);
+
+    bodyEl.scrollTop = 24;
+    const downwardWhenScrolled = dispatchTouch(window, "touchmove", {
+      clientY: 318,
+    });
+    expect(downwardWhenScrolled.defaultPrevented).toBe(false);
+
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 318 }));
+  });
+
+  it("cancels an active drag cleanly on pointercancel and suppresses a trailing toggle click", () => {
+    const { container, handlers, toggleBtn } = createPanel({
+      mobileSheetExpanded: false,
+    });
+
+    toggleBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 730 }));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(-50px)");
+
+    window.dispatchEvent(pointerEvent("pointercancel", { clientY: 730 }));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+    toggleBtn.click();
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+  });
+
+  it("aborts a horizontal drag on the toggle bar cleanly without toggling", () => {
+    const { container, handlers, toggleBtn } = createPanel({
+      mobileSheetExpanded: false,
+    });
+
+    toggleBtn.dispatchEvent(
+      pointerEvent("pointerdown", { clientX: 160, clientY: 780 }),
     );
-    Reflect.deleteProperty(window, "PointerEvent");
-    try {
+    window.dispatchEvent(
+      pointerEvent("pointermove", { clientX: 180, clientY: 778 }),
+    );
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+
+    window.dispatchEvent(
+      pointerEvent("pointermove", { clientX: 180, clientY: 700 }),
+    );
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+
+    window.dispatchEvent(
+      pointerEvent("pointerup", { clientX: 180, clientY: 700 }),
+    );
+    toggleBtn.click();
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+  });
+
+  it("falls back cleanly to touch events when PointerEvent is unavailable", () => {
+    withNoPointerEvents(() => {
       const { container, handlers, toggleBtn } = createPanel({
         mobileSheetExpanded: false,
       });
 
-      const makeTouchList = (touches: Touch[]): TouchList =>
-        Object.assign(touches, {
-          item: (index: number) => touches[index] ?? null,
-        }) as unknown as TouchList;
-
-      const touch = (clientY: number) =>
-        ({ identifier: 7, clientX: 160, clientY }) as Touch;
-
-      const dispatchTouch = (
-        target: EventTarget,
-        type: "touchstart" | "touchmove" | "touchend",
-        clientY: number,
-      ) => {
-        const list = makeTouchList([touch(clientY)]);
-        const ev = new Event(type, { bubbles: true, cancelable: true });
-        Object.defineProperties(ev, {
-          touches: { value: type === "touchend" ? makeTouchList([]) : list },
-          changedTouches: { value: list },
-        });
-        target.dispatchEvent(ev);
-      };
-
-      dispatchTouch(toggleBtn, "touchstart", 780);
-      dispatchTouch(window, "touchmove", 730);
+      dispatchTouch(toggleBtn, "touchstart", { clientY: 780 });
+      dispatchTouch(window, "touchmove", { clientY: 730 });
       expect(container.classList.contains("is-dragging")).toBe(true);
       expect(container.style.transform).toBe("translateY(-50px)");
 
-      dispatchTouch(window, "touchend", 730);
+      dispatchTouch(window, "touchend", { clientY: 730 });
       expect(container.classList.contains("is-dragging")).toBe(false);
       expect(container.style.transform).toBe("");
       expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
-    } finally {
-      if (originalDescriptor) {
-        Object.defineProperty(window, "PointerEvent", originalDescriptor);
+    });
+  });
+
+  it("cancels a touch-fallback drag cleanly on touchcancel and suppresses trailing click", () => {
+    withNoPointerEvents(() => {
+      const { container, handlers, toggleBtn } = createPanel({
+        mobileSheetExpanded: false,
+      });
+
+      dispatchTouch(toggleBtn, "touchstart", { clientY: 780 });
+      dispatchTouch(window, "touchmove", { clientY: 730 });
+      expect(container.classList.contains("is-dragging")).toBe(true);
+      expect(container.style.transform).toBe("translateY(-50px)");
+
+      dispatchTouch(window, "touchcancel", { clientY: 730 });
+      expect(container.classList.contains("is-dragging")).toBe(false);
+      expect(container.style.transform).toBe("");
+      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+      toggleBtn.click();
+      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+    });
+  });
+
+  it("supports touch-fallback body swipe-down at scrollTop 0 and ignores interactive controls", () => {
+    withNoPointerEvents(() => {
+      const { container, handlers, bodyEl } = createPanel({
+        mobileSheetExpanded: true,
+      });
+
+      const cutoffSlider = container.querySelector<HTMLInputElement>(
+        "#cutoff-slider",
+      )!;
+      const timeSelect = container.querySelector<HTMLSelectElement>(
+        "#commute-time-select",
+      )!;
+      const hubButton = container.querySelector<HTMLButtonElement>(".hub-chip")!;
+
+      for (const target of [cutoffSlider, timeSelect, hubButton]) {
+        dispatchTouch(target, "touchstart", { clientY: 300 });
+        dispatchTouch(window, "touchmove", { clientY: 380 });
+        dispatchTouch(window, "touchend", { clientY: 380 });
       }
+      expect(container.classList.contains("is-dragging")).toBe(false);
+      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+      bodyEl.scrollTop = 0;
+      const heading = bodyEl.querySelector<HTMLElement>(
+        ".panel-section__title",
+      )!;
+      dispatchTouch(heading, "touchstart", { clientY: 300 });
+      const moveEvent = dispatchTouch(window, "touchmove", { clientY: 360 });
+      expect(moveEvent.defaultPrevented).toBe(true);
+      expect(container.classList.contains("is-dragging")).toBe(true);
+      expect(container.style.transform).toBe("translateY(60px)");
+
+      dispatchTouch(window, "touchend", { clientY: 360 });
+      expect(container.classList.contains("is-dragging")).toBe(false);
+      expect(container.style.transform).toBe("");
+      expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("keeps search feedback selectable in a collapsed mobile sheet while targeting input and results to hide", () => {
+    const { container, panel } = createPanel({ mobileSheetExpanded: false });
+    const search = new LocationSearch(panel.searchContainer, {
+      onInspectPlace: vi.fn(),
+      onSetWorkplace: vi.fn(),
+    });
+    try {
+      const hiddenSearchSelector =
+        ".control-panel:not(.control-panel--expanded) .control-panel__search:not(:has(.search-feedback:not([hidden])))";
+      const hiddenInnerSelector =
+        ".control-panel:not(.control-panel--expanded) .control-panel__search .search-box > :not(.search-feedback)";
+
+      // Without feedback, the collapsed hide selector matches the search container.
+      expect(document.querySelector(hiddenSearchSelector)).toBe(
+        panel.searchContainer,
+      );
+
+      // With active feedback, the search container stays visible and only non-feedback children are hidden.
+      search.setFeedback("No mapped station within a 15 min walk of Heathrow.");
+      expect(document.querySelector(hiddenSearchSelector)).toBeNull();
+
+      const hiddenChildren = Array.from(
+        document.querySelectorAll(hiddenInnerSelector),
+      ).map((el) => el.className);
+      expect(hiddenChildren).toEqual(["search-input-wrap", "search-results"]);
+      expect(
+        container.querySelector(".search-feedback:not([hidden])")?.textContent,
+      ).toBe("No mapped station within a 15 min walk of Heathrow.");
+    } finally {
+      search.dispose();
     }
   });
 });

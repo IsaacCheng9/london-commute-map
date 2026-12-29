@@ -1340,8 +1340,22 @@ select:focus-visible {
     padding: 0 14px 10px;
   }
 
-  .control-panel:not(.control-panel--expanded) .control-panel__search,
+  .control-panel:not(.control-panel--expanded)
+    .control-panel__search:not(:has(.search-feedback:not([hidden]))),
   .control-panel:not(.control-panel--expanded) .control-panel__body {
+    display: none;
+  }
+
+  .control-panel:not(.control-panel--expanded) .control-panel__search {
+    padding: 0 14px 10px;
+    border-bottom: none;
+    background: transparent;
+  }
+
+  .control-panel:not(.control-panel--expanded)
+    .control-panel__search
+    .search-box
+    > :not(.search-feedback) {
     display: none;
   }
 
