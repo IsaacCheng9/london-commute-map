@@ -202,10 +202,137 @@ describe("application routing and map interactions", () => {
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {
-    expect(addLayer).toHaveBeenCalledTimes(9);
+    expect(addLayer).toHaveBeenCalledTimes(8);
     expect(features()[0]?.properties.h3Index).toBe(h3Index);
     listeners.get("load")?.({});
-    expect(addLayer).toHaveBeenCalledTimes(9);
+    expect(addLayer).toHaveBeenCalledTimes(8);
+  });
+
+  it("hovers hexes without filter updates, caches tooltip layout, and keeps click selection", () => {
+    const addedLayerIds = addLayer.mock.calls.map(
+      ([layer]) => (layer as { id?: string }).id,
+    );
+    expect(addedLayerIds).not.toContain("commute-hexes-hover");
+    expect(addedLayerIds).toContain("commute-hexes-selected");
+
+    setFilter.mockClear();
+
+    const mapEl = el("#map");
+    Object.defineProperty(mapEl, "clientWidth", {
+      configurable: true,
+      value: 800,
+    });
+
+    const tooltip = el(".map-tooltip");
+    const offsetWidthSpy = vi.fn(() => 180);
+    const offsetHeightSpy = vi.fn(() => 28);
+    Object.defineProperty(tooltip, "offsetWidth", {
+      configurable: true,
+      get: offsetWidthSpy,
+    });
+    Object.defineProperty(tooltip, "offsetHeight", {
+      configurable: true,
+      get: offsetHeightSpy,
+    });
+
+    const firstProps = {
+      h3Index,
+      bestStationName: "Hatfield",
+      walkMins: 6,
+      accessMode: "walk",
+      activeMins: 28,
+      medianRentGbp: 1850,
+      medianPriceKGbp: 450,
+    };
+    const secondProps = {
+      h3Index: secondH3Index,
+      bestStationName: "Stratford",
+      walkMins: 4,
+      accessMode: "walk",
+      activeMins: 19,
+      medianRentGbp: 2200,
+      medianPriceKGbp: 520,
+    };
+
+    listeners.get("mousemove")!({
+      point: { x: 100, y: 200 },
+      features: [{ properties: firstProps }],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+    expect(tooltip.textContent).toBe(
+      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
+    );
+    expect(tooltip.style.transform).toMatch(/^translate3d\(114px, 164px, 0(px)?\)$/);
+    expect(offsetWidthSpy).toHaveBeenCalledTimes(1);
+    expect(offsetHeightSpy).toHaveBeenCalledTimes(1);
+
+    // Moving within the same hex updates position without re-measuring layout.
+    listeners.get("mousemove")!({
+      point: { x: 112, y: 215 },
+      features: [{ properties: firstProps }],
+    });
+    expect(tooltip.style.transform).toMatch(/^translate3d\(126px, 179px, 0(px)?\)$/);
+    expect(offsetWidthSpy).toHaveBeenCalledTimes(1);
+    expect(offsetHeightSpy).toHaveBeenCalledTimes(1);
+
+    // Moving onto a different hex updates the tooltip text and refreshes cached size.
+    listeners.get("mousemove")!({
+      point: { x: 140, y: 240 },
+      features: [{ properties: secondProps }],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe(
+      "Stratford (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
+    );
+    expect(offsetWidthSpy).toHaveBeenCalledTimes(2);
+    expect(offsetHeightSpy).toHaveBeenCalledTimes(2);
+
+    // Leaving the hex layer hides the tooltip and resets cached text.
+    listeners.get("mouseleave")!({});
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Re-entering the last hovered hex re-displays and re-measures cleanly.
+    listeners.get("mousemove")!({
+      point: { x: 150, y: 250 },
+      features: [{ properties: secondProps }],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+    expect(offsetWidthSpy).toHaveBeenCalledTimes(3);
+    expect(offsetHeightSpy).toHaveBeenCalledTimes(3);
+
+    // Updating hex data while hovering hides the tooltip and resets the cursor.
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Hovering again then entering pin-drop mode hides the tooltip and shows crosshair.
+    listeners.get("mousemove")!({
+      point: { x: 150, y: 250 },
+      features: [{ properties: secondProps }],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+    el(".pin-drop-btn").click();
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("crosshair");
+
+    // Exit pin-drop mode so click selection runs in inspect mode and cursor resets.
+    el(".pin-drop-btn").click();
+    expect(document.body.style.cursor).toBe("");
+    expect(setFilter).not.toHaveBeenCalled();
+
+    // Clicking a hex still filters the selected outline layer.
+    clickMap();
+    expect(setFilter).toHaveBeenCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      h3Index,
+    ]);
   });
 
   it("applies pending data on style load and wires the overlay and mobile sheet", () => {
