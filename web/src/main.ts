@@ -727,8 +727,7 @@ function bootstrap(): void {
         includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
-      const hadRoutingError = state.routingError !== undefined;
-      setState({ explanation, routingError: undefined });
+      setState({ explanation });
       mapController.setRouteOverlay(explanation);
       inspectorCard.render(
         explanation,
@@ -749,11 +748,7 @@ function bootstrap(): void {
         activeEl === null ||
         activeEl === document.body ||
         shortlistEl.contains(activeEl);
-      if (hadRoutingError) {
-        refreshControlPanel();
-      } else {
-        refreshShortlistPanel();
-      }
+      refreshShortlistPanel();
       if (
         options?.focusInspectorOnNarrow &&
         focusEligible &&

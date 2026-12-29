@@ -3628,7 +3628,7 @@ describe("routerWorker message handler", () => {
         p50_mins: [32, 18],
         p90_mins: [40, 25],
       })),
-      explain_hex_with_access: vi.fn((id: number) => ({
+      explain_hex_with_access: vi.fn((id: number, ..._rest: unknown[]) => ({
         hex_index: BigInt(id),
         h3_index: BigInt(`0x${second}`),
         best_station_name: "Canary Wharf",
@@ -3854,6 +3854,34 @@ describe("routerWorker message handler", () => {
         busOnlyHex,
       );
     }
+
+    const railExplainCallsBefore =
+      railRouter.explain_hex_with_access.mock.calls.length;
+    const busExplainCallsBefore =
+      busRouter.explain_hex_with_access.mock.calls.length;
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 6,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCross,
+      pinB: null,
+      includeBuses: false,
+    });
+    expect(railRouter.explain_hex_with_access.mock.calls.length).toBe(
+      railExplainCallsBefore + 1,
+    );
+    expect(railRouter.explain_hex_with_access.mock.calls[0]?.[5]).toBe(50);
+    expect(busRouter.explain_hex_with_access.mock.calls.length).toBe(
+      busExplainCallsBefore,
+    );
+    const railExplain = messages.at(-1);
+    expect(railExplain?.type).toBe("EXPLAIN_RESULT");
+    if (railExplain?.type === "EXPLAIN_RESULT") {
+      expect(railExplain.explanation.bestStationName).toBe("Canary Wharf");
+      expect(railExplain.explanation.legs[0]?.mode).toBe("tube");
+    }
   });
 
   it("emits BUSES_READY(false) without disturbing railEngine when background bus load fails", async () => {
@@ -4025,6 +4053,17 @@ describe("routerWorker message handler", () => {
 
   it("queries both nearest rail and closer bus stops for non-hub pins without regressing rail commutes", () => {
     const busOnlyHex = "89194e699d7ffff";
+    const busFasterHex = "89194ada0cfffff";
+    const walkTieBreakHex = "89194ad2387ffff";
+    const scheduledTieBreakHex = "89194ad11c7ffff";
+    const hexes = [
+      first,
+      second,
+      busOnlyHex,
+      busFasterHex,
+      walkTieBreakHex,
+      scheduledTieBreakHex,
+    ];
     const baseBundle = makeMockBundle();
     // On `first`, rail stop 0 ("Canary Wharf") is an 8m walk while bus stop 2
     // ("Westferry Road (Bus)") is a 2m walk.
@@ -4036,11 +4075,11 @@ describe("routerWorker message handler", () => {
           magic: "LCMW",
           version: 1,
           flags: 0,
-          numHexes: 3,
+          numHexes: hexes.length,
           numStations: 3,
           numEdges: 5,
         },
-        hexH3Indices: [first, second, busOnlyHex],
+        hexH3Indices: hexes,
         stationEdgeOffsets: new Uint32Array([0, 2, 3, 5]),
         edgeHexIds: new Uint16Array([0, 1, 1, 0, 2]),
         edgeWalkMins: new Uint8Array([8, 4, 7, 2, 3]),
@@ -4054,46 +4093,52 @@ describe("routerWorker message handler", () => {
     ];
     const router = {
       num_stops: () => 3,
-      num_hexes: () => 3,
+      num_hexes: () => hexes.length,
       stop_name: (id: number) => stopNames[id],
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
-        BigUint64Array.from([
-          BigInt(`0x${first}`),
-          BigInt(`0x${second}`),
-          BigInt(`0x${busOnlyHex}`),
-        ]),
+        BigUint64Array.from(hexes.map((h3) => BigInt(`0x${h3}`))),
       ),
       query_isochrone_with_access: vi.fn((stop: number) => {
         if (stop === 0) {
-          // Rail target (snapWalkMins = 8): fast to `second` (12+8=20, 14+8=22, 18+8=26), unreachable to `busOnlyHex`.
+          // Rail target (snapWalkMins = 8):
+          // - `second`: faster than bus (12+8=20, 14+8=22, 18+8=26)
+          // - `busOnlyHex`: unreachable
+          // - `busFasterHex`: reachable but slower than bus (24+8=32, 28+8=36, 32+8=40)
+          // - `walkTieBreakHex`: ties bus on both p90 (26+8=34) and scheduled (22+8=30)
+          // - `scheduledTieBreakHex`: ties bus on p90 (26+8=34), faster scheduled (20+8=28)
           return {
-            num_hexes: 3,
-            scheduled_mins: [10, 12, 65535],
-            p50_mins: [10, 14, 65535],
-            p90_mins: [10, 18, 65535],
+            num_hexes: hexes.length,
+            scheduled_mins: [10, 12, 65535, 24, 22, 20],
+            p50_mins: [10, 14, 65535, 28, 24, 24],
+            p90_mins: [10, 18, 65535, 32, 26, 26],
           };
         }
         if (stop === 2) {
-          // Bus target (snapWalkMins = 2): slower to `second` (30+2=32, 33+2=35, 40+2=42), reaches `busOnlyHex` (20+2=22, 22+2=24, 28+2=30).
+          // Bus target (snapWalkMins = 2):
+          // - `second`: slower than rail (30+2=32, 33+2=35, 40+2=42)
+          // - `busOnlyHex`: reachable (20+2=22, 22+2=24, 28+2=30)
+          // - `busFasterHex`: faster than rail (17+2=19, 20+2=22, 23+2=25)
+          // - `walkTieBreakHex`: ties rail on p90 (32+2=34) and scheduled (28+2=30), shorter office walk
+          // - `scheduledTieBreakHex`: ties rail on p90 (32+2=34), slower scheduled (28+2=30)
           return {
-            num_hexes: 3,
-            scheduled_mins: [5, 30, 20],
-            p50_mins: [5, 33, 22],
-            p90_mins: [5, 40, 28],
+            num_hexes: hexes.length,
+            scheduled_mins: [5, 30, 20, 17, 28, 28],
+            p50_mins: [5, 33, 22, 20, 30, 30],
+            p90_mins: [5, 40, 28, 23, 32, 32],
           };
         }
         // Preset hub stop 1 ("King's Cross St. Pancras", snapWalkMins = 0).
         return {
-          num_hexes: 3,
-          scheduled_mins: [18, 16, 25],
-          p50_mins: [20, 18, 28],
-          p90_mins: [24, 21, 34],
+          num_hexes: hexes.length,
+          scheduled_mins: [18, 16, 25, 26, 27, 29],
+          p50_mins: [20, 18, 28, 29, 30, 31],
+          p90_mins: [24, 21, 34, 35, 36, 37],
         };
       }),
       explain_hex_with_access: vi.fn((hexId: number, stop: number) => {
-        const h3 = [first, second, busOnlyHex][hexId]!;
+        const h3 = hexes[hexId]!;
         if (stop === 0) {
           if (hexId === 1) {
             return {
@@ -4116,6 +4161,58 @@ describe("routerWorker message handler", () => {
                   to_stop_name: "Canary Wharf",
                   duration_mins: 8,
                   p_cancel_bps: 30,
+                  p90_delay_s: 120,
+                },
+              ],
+            };
+          }
+          if (hexId === 3) {
+            return {
+              hex_index: BigInt(hexId),
+              h3_index: BigInt(`0x${h3}`),
+              best_station_name: "Hammersmith",
+              walk_mins: 5,
+              scheduled_mins: 24,
+              p50_mins: 28,
+              p90_mins: 32,
+              dominant_risk: { summary: "Slower rail risk" },
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "District Line",
+                  mode: "Tube" as const,
+                  from_stop_id: 1,
+                  from_stop_name: "Hammersmith",
+                  to_stop_id: 0,
+                  to_stop_name: "Canary Wharf",
+                  duration_mins: 19,
+                  p_cancel_bps: 40,
+                  p90_delay_s: 180,
+                },
+              ],
+            };
+          }
+          if (hexId === 4 || hexId === 5) {
+            return {
+              hex_index: BigInt(hexId),
+              h3_index: BigInt(`0x${h3}`),
+              best_station_name: "Greenwich",
+              walk_mins: 5,
+              scheduled_mins: hexId === 4 ? 22 : 20,
+              p50_mins: 24,
+              p90_mins: 26,
+              dominant_risk: { summary: "Tie-break rail risk" },
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "DLR",
+                  mode: "Dlr" as const,
+                  from_stop_id: 1,
+                  from_stop_name: "Greenwich",
+                  to_stop_id: 0,
+                  to_stop_name: "Canary Wharf",
+                  duration_mins: 15,
+                  p_cancel_bps: 35,
                   p90_delay_s: 120,
                 },
               ],
@@ -4153,6 +4250,58 @@ describe("routerWorker message handler", () => {
                   duration_mins: 25,
                   p_cancel_bps: 200,
                   p90_delay_s: 360,
+                },
+              ],
+            };
+          }
+          if (hexId === 3) {
+            return {
+              hex_index: BigInt(hexId),
+              h3_index: BigInt(`0x${h3}`),
+              best_station_name: "Limehouse (Bus)",
+              walk_mins: 3,
+              scheduled_mins: 17,
+              p50_mins: 20,
+              p90_mins: 23,
+              dominant_risk: { summary: "Faster bus risk" },
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "Bus D3",
+                  mode: "Bus" as const,
+                  from_stop_id: 2,
+                  from_stop_name: "Limehouse (Bus)",
+                  to_stop_id: 2,
+                  to_stop_name: "Westferry Road (Bus)",
+                  duration_mins: 14,
+                  p_cancel_bps: 120,
+                  p90_delay_s: 180,
+                },
+              ],
+            };
+          }
+          if (hexId === 4 || hexId === 5) {
+            return {
+              hex_index: BigInt(hexId),
+              h3_index: BigInt(`0x${h3}`),
+              best_station_name: "Isle of Dogs (Bus)",
+              walk_mins: 3,
+              scheduled_mins: 28,
+              p50_mins: 30,
+              p90_mins: 32,
+              dominant_risk: { summary: "Tie-break bus risk" },
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "Bus D6",
+                  mode: "Bus" as const,
+                  from_stop_id: 2,
+                  from_stop_name: "Isle of Dogs (Bus)",
+                  to_stop_id: 2,
+                  to_stop_name: "Westferry Road (Bus)",
+                  duration_mins: 25,
+                  p_cancel_bps: 140,
+                  p90_delay_s: 240,
                 },
               ],
             };
@@ -4258,6 +4407,26 @@ describe("routerWorker message handler", () => {
       p90Mins: 30,
       satLateMins: 22,
     });
+    // `busFasterHex` is reachable via both targets and picks the faster bus time (25m vs 40m p90).
+    expect(byH3.get(busFasterHex)).toMatchObject({
+      scheduledMins: 19,
+      p50Mins: 22,
+      p90Mins: 25,
+      satLateMins: 19,
+    });
+    // Equal-time hexes keep the minimum across targets.
+    expect(byH3.get(walkTieBreakHex)).toMatchObject({
+      scheduledMins: 30,
+      p50Mins: 32,
+      p90Mins: 34,
+      satLateMins: 30,
+    });
+    expect(byH3.get(scheduledTieBreakHex)).toMatchObject({
+      scheduledMins: 28,
+      p50Mins: 32,
+      p90Mins: 34,
+      satLateMins: 28,
+    });
 
     // explainHex selects the matching faster route per hex.
     const railExp = wasmEngine.explainHex(
@@ -4291,6 +4460,57 @@ describe("routerWorker message handler", () => {
       degradationDriver: "Bus congestion risk",
     });
     expect(busExp.legs[0]?.mode).toBe("bus");
+
+    // When both rail and bus are reachable and bus is faster, explainHex picks the bus office target.
+    const busFasterExp = wasmEngine.explainHex(
+      busFasterHex,
+      "p90",
+      "morning",
+      customPin,
+      null,
+    );
+    expect(busFasterExp).toMatchObject({
+      bestStationName: "Limehouse (Bus)",
+      pinAOfficeStationName: "Westferry Road (Bus)",
+      pinAOfficeWalkMins: 2,
+      p90Mins: 25,
+      degradationDriver: "Faster bus risk",
+    });
+    expect(busFasterExp.legs[0]?.mode).toBe("bus");
+
+    // On an equal p90 and scheduled time tie, explainHex prefers the shorter office walk (bus 2m vs rail 8m).
+    const walkTieExp = wasmEngine.explainHex(
+      walkTieBreakHex,
+      "p90",
+      "morning",
+      customPin,
+      null,
+    );
+    expect(walkTieExp).toMatchObject({
+      bestStationName: "Isle of Dogs (Bus)",
+      pinAOfficeStationName: "Westferry Road (Bus)",
+      pinAOfficeWalkMins: 2,
+      p90Mins: 34,
+      degradationDriver: "Tie-break bus risk",
+    });
+    expect(walkTieExp.legs[0]?.mode).toBe("bus");
+
+    // On an equal p90 tie with a faster scheduled rail commute, explainHex keeps rail despite the longer office walk.
+    const scheduledTieExp = wasmEngine.explainHex(
+      scheduledTieBreakHex,
+      "p90",
+      "morning",
+      customPin,
+      null,
+    );
+    expect(scheduledTieExp).toMatchObject({
+      bestStationName: "Greenwich",
+      pinAOfficeStationName: "Canary Wharf",
+      pinAOfficeWalkMins: 8,
+      p90Mins: 34,
+      degradationDriver: "Tie-break rail risk",
+    });
+    expect(scheduledTieExp.legs[0]?.mode).toBe("dlr");
 
     // Couple mode with non-hub pinA (2 targets) + preset hub pinB (1 target).
     router.query_isochrone_with_access.mockClear();
