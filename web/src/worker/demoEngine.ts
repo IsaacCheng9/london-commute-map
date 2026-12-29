@@ -2115,8 +2115,7 @@ export class LondonDemoEngine {
       resolvedA.lng,
       resolvedA.lat,
     ];
-    const priceSample =
-      hex.medianPriceKGbp > 0 ? this.demoPriceSample(hex.h3Index) : {};
+    const priceSample = this.demoPriceSample(hex.h3Index);
 
     if (!pinB) {
       const driver = this.buildDegradationDriver(

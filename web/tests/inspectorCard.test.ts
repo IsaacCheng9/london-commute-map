@@ -280,7 +280,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
   });
 
-  it("omits .housing-metric__meta when sample metadata is absent or medianPriceKGbp is 0", () => {
+  it("omits .housing-metric__meta when sample metadata is absent or medianPriceKGbp is 0 or non-finite", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
@@ -297,6 +297,20 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     card.render(
       makeExplanation({
         medianPriceKGbp: 0,
+        priceSalesCount: 14,
+        lastSoldDays: oct14Days,
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".housing-metric__meta")).toBeNull();
+
+    card.render(
+      makeExplanation({
+        medianPriceKGbp: Number.POSITIVE_INFINITY,
         priceSalesCount: 14,
         lastSoldDays: oct14Days,
       }),
