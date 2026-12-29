@@ -1355,11 +1355,6 @@ def build_snapshot(
         elif cycles_bin_path is not None:
             shutil.copyfile(cycles_bin_path, staged_cycles)
             cycles_table = read_walks_bin(staged_cycles)
-            if cycles_table.num_stations > timetable_header.num_stops:
-                raise ValueError(
-                    f"Pre-built cycles station count ({cycles_table.num_stations}) "
-                    f"exceeds timetable stop count ({timetable_header.num_stops})"
-                )
 
         # 4. Build, copy, or emit 0-hex rents.bin.
         if postcodes_path is not None:
