@@ -397,9 +397,7 @@ function bootstrap(): void {
 
   function refreshCoverageBadge(): void {
     const suppressed =
-      state.interactionMode !== "inspect" ||
-      state.selectedHexId !== null ||
-      (inspectorEl !== null && !inspectorEl.hidden);
+      state.interactionMode !== "inspect" || state.selectedHexId !== null;
     coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
   }
 
@@ -575,7 +573,6 @@ function bootstrap(): void {
         },
         state.rentBedrooms,
       );
-      refreshCoverageBadge();
     } catch (error) {
       if (
         current !== revision ||

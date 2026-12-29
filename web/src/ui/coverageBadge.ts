@@ -150,26 +150,22 @@ export class CoverageBadge {
   private readonly detailEl: HTMLParagraphElement;
   private popoverOpen = false;
   private dismissed = false;
-  private disposed = false;
 
   private readonly handleToggleClick = (): void => {
-    if (this.disposed || this.root.hidden) {
+    if (this.root.hidden) {
       return;
     }
     this.setPopoverOpen(!this.popoverOpen);
   };
 
   private readonly handleDismissClick = (): void => {
-    if (this.disposed) {
-      return;
-    }
     this.dismissed = true;
     this.setPopoverOpen(false);
     this.root.hidden = true;
   };
 
   private readonly handleOutsideClick = (event: MouseEvent): void => {
-    if (this.disposed || !this.popoverOpen || !this.root.isConnected) {
+    if (!this.popoverOpen) {
       return;
     }
     const target = event.target;
@@ -180,12 +176,7 @@ export class CoverageBadge {
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    if (
-      this.disposed ||
-      !this.popoverOpen ||
-      !this.root.isConnected ||
-      event.key !== "Escape"
-    ) {
+    if (!this.popoverOpen || event.key !== "Escape") {
       return;
     }
     const focusWasInside =
@@ -266,9 +257,6 @@ export class CoverageBadge {
     snapshotModes?: readonly string[],
     suppressed = false,
   ): void {
-    if (this.disposed) {
-      return;
-    }
     if (this.dismissed || suppressed) {
       this.setPopoverOpen(false);
       this.root.hidden = true;
@@ -287,10 +275,6 @@ export class CoverageBadge {
 
   /** Remove DOM elements and global event listeners. */
   public dispose(): void {
-    if (this.disposed) {
-      return;
-    }
-    this.disposed = true;
     this.popoverOpen = false;
     this.toggleBtn.removeEventListener("click", this.handleToggleClick);
     this.dismissBtn.removeEventListener("click", this.handleDismissClick);

@@ -1284,7 +1284,7 @@ select:focus-visible {
 .coverage-badge {
   position: absolute;
   top: 14px;
-  left: calc(50% + 170px);
+  left: calc(50% + 174px);
   transform: translateX(-50%);
   z-index: 9;
   display: flex;
@@ -1303,7 +1303,7 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  max-width: calc(100vw - 420px);
+  max-width: calc(100vw - 448px);
   padding: 2px 3px 2px 4px;
   border-radius: 999px;
   background: var(--bg-surface);
