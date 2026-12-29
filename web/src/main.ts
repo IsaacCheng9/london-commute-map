@@ -23,6 +23,7 @@ import {
 } from "./ui/search";
 import {
   hubToPinInput,
+  type AccessMode,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -41,6 +42,8 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "eveningDepartMins",
   "satLateDepartMins",
   "maxCutoffMins",
+  "accessMode",
+  "maxAccessMins",
   "maxRentGbp",
   "rentBedrooms",
   "overlayMode",
@@ -176,6 +179,22 @@ function bootstrap(): void {
       setState({ maxCutoffMins });
       refreshVisualLayers();
     },
+    onAccessModeChange: (accessMode: AccessMode) => {
+      const effectiveMode: AccessMode =
+        !state.hasCycles && accessMode !== "walk" ? "walk" : accessMode;
+      if (effectiveMode === state.accessMode) {
+        return;
+      }
+      setState({ accessMode: effectiveMode });
+      void recomputeIsochrone();
+    },
+    onMaxAccessMinsChange: (maxAccessMins: number) => {
+      if (maxAccessMins === state.maxAccessMins) {
+        return;
+      }
+      setState({ maxAccessMins });
+      void recomputeIsochrone();
+    },
     onMaxRentChange: (maxRentGbp: number) => {
       setState({ maxRentGbp });
       refreshVisualLayers();
@@ -247,6 +266,8 @@ function bootstrap(): void {
         eveningDepartMins: defaults.eveningDepartMins,
         satLateDepartMins: defaults.satLateDepartMins,
         maxCutoffMins: defaults.maxCutoffMins,
+        accessMode: defaults.accessMode,
+        maxAccessMins: defaults.maxAccessMins,
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
         overlayMode: defaults.overlayMode,
@@ -312,8 +333,14 @@ function bootstrap(): void {
       const h3Index = latLngToCell(place.lat, place.lng, 9);
       const hasCell = state.cells.some((cell) => cell.h3Index === h3Index);
       if (!hasCell) {
+        const accessPhrase =
+          state.accessMode === "cycle"
+            ? `a ${state.maxAccessMins}-minute cycle`
+            : state.accessMode === "both"
+              ? `${state.maxAccessMins} minutes (walk or cycle)`
+              : `a ${state.maxAccessMins}-minute walk`;
         locationSearch.setFeedback(
-          `No mapped station within a 20-minute walk of ${place.label}.`,
+          `No mapped station within ${accessPhrase} of ${place.label}.`,
         );
         refreshControlPanel();
         return;
@@ -477,13 +504,20 @@ function bootstrap(): void {
         morningArriveMins: state.morningArriveMins,
         eveningDepartMins: state.eveningDepartMins,
         satLateDepartMins: state.satLateDepartMins,
+        accessMode: state.accessMode,
+        maxAccessMins: state.maxAccessMins,
       });
 
       if (current !== revision) return;
+      const hasCycles = result.hasCycles ?? state.hasCycles;
+      const coercedAccessMode: AccessMode =
+        !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
         engineSource: result.engineSource,
+        hasCycles,
+        accessMode: coercedAccessMode,
         resolvedPinA: result.pinA,
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
@@ -528,6 +562,8 @@ function bootstrap(): void {
       morningArriveMins,
       eveningDepartMins,
       satLateDepartMins,
+      accessMode,
+      maxAccessMins,
       pinA,
       pinB,
       coupleMode,
@@ -555,6 +591,8 @@ function bootstrap(): void {
         morningArriveMins,
         eveningDepartMins,
         satLateDepartMins,
+        accessMode,
+        maxAccessMins,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       setState({ explanation });
@@ -600,9 +638,14 @@ function bootstrap(): void {
         wasmUrl: import.meta.env.VITE_WASM_URL,
       });
       routingReady = true;
+      const hasCycles = ack.hasCycles ?? state.hasCycles;
+      const coercedAccessMode: AccessMode =
+        !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
       setState({
         engineSource: ack.engineSource,
         snapshotNotice: ack.notice,
+        hasCycles,
+        accessMode: coercedAccessMode,
       });
       await recomputeIsochrone();
     } catch (error) {

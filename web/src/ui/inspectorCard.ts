@@ -18,6 +18,7 @@ import {
   type HexExplanation,
   type ReliabilityMode,
   type RentBedroomBand,
+  type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
@@ -131,10 +132,12 @@ export class HexInspectorCard {
             explanation.walkMins === explanation.pinBWalkMins))
       : pinADirectWalkOnly;
 
+    const headerAccessMode: ResolvedAccessMode =
+      explanation.accessMode ?? "walk";
     const walkTag = document.createElement("span");
     walkTag.textContent = headerDirectWalkOnly
       ? `${explanation.walkMins} min direct walk${homebound ? " home" : ""}`
-      : `${explanation.walkMins} min walk ${homebound ? "home" : "to station"}`;
+      : `${explanation.walkMins} min ${headerAccessMode === "cycle" ? "cycle" : "walk"} ${homebound ? "home" : "to station"}`;
 
     const h3Tag = document.createElement("code");
     h3Tag.className = "h3-chip";
@@ -257,6 +260,9 @@ export class HexInspectorCard {
     driverSection.append(driverTitle, driverBody);
 
     // Route Breakdown for Pin A
+    const pinAAccessMode: ResolvedAccessMode = pinB
+      ? (explanation.pinAAccessMode ?? "walk")
+      : (explanation.pinAAccessMode ?? explanation.accessMode ?? "walk");
     const legsSection = document.createElement("section");
     legsSection.className = "inspector-section";
     const legsTitle = document.createElement("h3");
@@ -273,6 +279,7 @@ export class HexInspectorCard {
         pinAStation,
         pinAWalkMins,
         explanation.directWalkMins,
+        pinAAccessMode,
       ),
     );
     const pinAAlternative = this.renderWalkAlternative(
@@ -293,6 +300,8 @@ export class HexInspectorCard {
 
     // Optional Pin B Route Breakdown in Couple Overlap Mode
     if (pinB && explanation.pinBLegs) {
+      const pinBAccessMode: ResolvedAccessMode =
+        explanation.pinBAccessMode ?? "walk";
       const legsBSection = document.createElement("section");
       legsBSection.className = "inspector-section";
       const legsBTitle = document.createElement("h3");
@@ -307,6 +316,7 @@ export class HexInspectorCard {
           explanation.pinBStationName,
           explanation.pinBWalkMins,
           explanation.pinBDirectWalkMins,
+          pinBAccessMode,
         ),
       );
       const pinBAlternative = this.renderWalkAlternative(
@@ -338,6 +348,7 @@ export class HexInspectorCard {
     stationName: string | undefined,
     walkMins: number | undefined,
     directWalkMins: number | undefined,
+    accessMode: ResolvedAccessMode = "walk",
   ): HTMLOListElement {
     const list = document.createElement("ol");
     list.className = "leg-list";
@@ -361,10 +372,15 @@ export class HexInspectorCard {
       return list;
     }
 
-    const homeWalk = this.walkItem(
-      homebound ? `Walk home from ${stationName}` : `Walk to ${stationName}`,
-      walkMins,
-    );
+    const homeAccessLabel =
+      accessMode === "cycle"
+        ? homebound
+          ? `Cycle ${walkMins} min from ${stationName}`
+          : `Cycle ${walkMins} min to ${stationName}`
+        : homebound
+          ? `Walk home from ${stationName}`
+          : `Walk to ${stationName}`;
+    const homeWalk = this.walkItem(homeAccessLabel, walkMins);
     const officeWalk = this.walkItem(
       homebound ? `Walk to ${pin.snappedStationName}` : `Walk to ${pin.label}`,
       pin.snapWalkMins,

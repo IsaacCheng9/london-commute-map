@@ -12,8 +12,11 @@ import {
 import type { MapInteractionMode } from "../map/mapController";
 import { createInitialAppState, type AppState } from "../state/appState";
 import {
+  ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
+  MAX_ACCESS_MINS,
+  MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
@@ -25,6 +28,7 @@ import {
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
   formatWeekdayTripLabel,
+  type AccessMode,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -59,12 +63,51 @@ interface SheetDragState {
   horizontalAborted: boolean;
 }
 
+function formatAccessModeLabel(mode: AccessMode): string {
+  switch (mode) {
+    case "walk":
+      return "Walk";
+    case "cycle":
+      return "Cycle";
+    case "both":
+      return "Walk or Cycle";
+  }
+}
+
+function formatMaxAccessLabel(mode: AccessMode): string {
+  switch (mode) {
+    case "walk":
+      return "Max Walk to Station";
+    case "cycle":
+      return "Max Cycle to Station";
+    case "both":
+      return "Max Access to Station";
+  }
+}
+
 function formatMobileSummary(state: AppState): string {
   const workplace = state.coupleMode
     ? "2 workplaces"
     : state.pinA.label.trim() || "Workplace";
   const horizon = formatReliabilityLabel(state.mode, state);
-  return `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
+  const base = `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
+  const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
+  const maxAccessChanged =
+    state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins;
+  if (!accessChanged && !maxAccessChanged) {
+    return base;
+  }
+  if (maxAccessChanged) {
+    const unit =
+      state.accessMode === "cycle"
+        ? "cycle"
+        : state.accessMode === "both"
+          ? "walk/cycle"
+          : "walk";
+    return `${base} \u00b7 <=${state.maxAccessMins}m ${unit}`;
+  }
+  const modeLabel = state.accessMode === "cycle" ? "Cycle" : "Walk/Cycle";
+  return `${base} \u00b7 ${modeLabel}`;
 }
 
 function findTouchById(
@@ -93,6 +136,8 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.eveningDepartMins !== DEFAULT_APP_STATE.eveningDepartMins ||
     state.satLateDepartMins !== DEFAULT_APP_STATE.satLateDepartMins ||
     state.maxCutoffMins !== DEFAULT_APP_STATE.maxCutoffMins ||
+    state.accessMode !== DEFAULT_APP_STATE.accessMode ||
+    state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins ||
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
@@ -124,6 +169,8 @@ export interface ControlPanelHandlers {
   readonly onEveningDepartChange: (mins: number) => void;
   readonly onSatLateDepartChange: (mins: number) => void;
   readonly onCutoffChange: (mins: number) => void;
+  readonly onAccessModeChange: (mode: AccessMode) => void;
+  readonly onMaxAccessMinsChange: (mins: number) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
@@ -186,6 +233,11 @@ export class ControlPanel {
 
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
+
+  private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
+  private readonly maxAccessLabelEl: HTMLLabelElement;
+  private readonly maxAccessSlider: HTMLInputElement;
+  private readonly maxAccessValueEl: HTMLElement;
 
   private readonly rentBedroomsButtons = new Map<
     RentBedroomBand,
@@ -543,6 +595,49 @@ export class ControlPanel {
       this.handlers.onCutoffChange(Number(this.cutoffSlider.value));
     });
 
+    const accessModeLabel = document.createElement("span");
+    accessModeLabel.className = "slider-row__label";
+    accessModeLabel.textContent = "Station Access";
+
+    const accessModeGroup = document.createElement("div");
+    accessModeGroup.className = "segmented-control segmented-control--access";
+    accessModeGroup.setAttribute("role", "group");
+    accessModeGroup.setAttribute("aria-label", "Station Access");
+    for (const mode of ACCESS_MODES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "segmented-control__btn";
+      btn.dataset.accessMode = mode;
+      btn.textContent = formatAccessModeLabel(mode);
+      btn.addEventListener("click", () =>
+        this.handlers.onAccessModeChange(mode),
+      );
+      this.accessModeButtons.set(mode, btn);
+      accessModeGroup.appendChild(btn);
+    }
+
+    const maxAccessRow = document.createElement("div");
+    maxAccessRow.className = "slider-row";
+    this.maxAccessLabelEl = document.createElement("label");
+    this.maxAccessLabelEl.htmlFor = "max-access-slider";
+    this.maxAccessLabelEl.textContent = formatMaxAccessLabel(
+      DEFAULT_APP_STATE.accessMode,
+    );
+    this.maxAccessValueEl = document.createElement("span");
+    this.maxAccessValueEl.className = "slider-value";
+    maxAccessRow.append(this.maxAccessLabelEl, this.maxAccessValueEl);
+
+    this.maxAccessSlider = document.createElement("input");
+    this.maxAccessSlider.id = "max-access-slider";
+    this.maxAccessSlider.type = "range";
+    this.maxAccessSlider.min = String(MIN_ACCESS_MINS);
+    this.maxAccessSlider.max = String(MAX_ACCESS_MINS);
+    this.maxAccessSlider.step = "5";
+    this.maxAccessSlider.className = "range-input";
+    this.maxAccessSlider.addEventListener("input", () => {
+      this.handlers.onMaxAccessMinsChange(Number(this.maxAccessSlider.value));
+    });
+
     const rentBedroomsGroup = document.createElement("div");
     rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
     rentBedroomsGroup.setAttribute("role", "group");
@@ -605,6 +700,10 @@ export class ControlPanel {
       filterHeading,
       cutoffRow,
       this.cutoffSlider,
+      accessModeLabel,
+      accessModeGroup,
+      maxAccessRow,
+      this.maxAccessSlider,
       rentBedroomsGroup,
       rentRow,
       this.rentSlider,
@@ -846,6 +945,18 @@ export class ControlPanel {
 
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;
+
+    for (const [mode, btn] of this.accessModeButtons.entries()) {
+      const active = mode === state.accessMode;
+      const disabled = mode !== "walk" && !state.hasCycles;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.disabled = disabled;
+      btn.title = disabled ? "Cycling data unavailable in this snapshot" : "";
+    }
+    this.maxAccessLabelEl.textContent = formatMaxAccessLabel(state.accessMode);
+    this.maxAccessSlider.value = String(state.maxAccessMins);
+    this.maxAccessValueEl.textContent = `${state.maxAccessMins} min`;
 
     for (const [band, btn] of this.rentBedroomsButtons.entries()) {
       const active = band === state.rentBedrooms;
