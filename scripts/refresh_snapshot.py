@@ -312,9 +312,6 @@ def inspect_tfl_archive_services(archive_path: Path) -> list[ArchiveService]:
                 seen_xml.add(raw_xml)
                 unique_profiles.append(profile)
 
-        if not unique_profiles and service_profile is not None:
-            unique_profiles.append(service_profile)
-
         services.append(
             ArchiveService(
                 service_code=service_code,
@@ -985,6 +982,12 @@ def refresh_snapshot(
         dry_run=dry_run,
         require_r2=rents_r2_key is not None,
     )
+    if (
+        rents_r2_key is not None
+        and active_store is not None
+        and not _r2_key_exists(active_store, rents_r2_key)
+    ):
+        raise ValueError(f"Rents binary not found in R2: {rents_r2_key}")
 
     with tempfile.TemporaryDirectory(prefix="snapshot-refresh-") as tmp_name:
         staging_dir = Path(tmp_name)

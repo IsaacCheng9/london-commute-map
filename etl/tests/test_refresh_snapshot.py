@@ -69,6 +69,11 @@ _DLR_STOPS = (
     ("9400ZZDLSHA1", "Shadwell DLR Station", 535100, 181000),
     ("9400ZZDLCAN1", "Canary Wharf DLR Station", 537600, 180300),
 )
+_WNC_STOPS = (
+    ("9400ZZLUWLO1", "Waterloo Underground Station", 531200, 179800),
+    ("9400ZZLUBNK1", "Bank Underground Station", 532700, 181100),
+    ("9400ZZLUWLO2", "Waterloo Underground Station", 531200, 179800),
+)
 
 
 class FakeS3Client:
@@ -149,6 +154,7 @@ def _txc_document(
     end: str = "2027-03-31",
     departure: str = "08:00:00",
     journey_code: str = "VJ1",
+    include_journey: bool = True,
 ) -> str:
     """Build a minimal valid TransXChange XML document."""
     points = "".join(
@@ -159,6 +165,13 @@ def _txc_document(
         for stop, name, x, y in stops
     )
     a, b, c = (stop[0] for stop in stops)
+    journeys = (
+        f"<VehicleJourney><VehicleJourneyCode>{journey_code}</VehicleJourneyCode>"
+        f"<JourneyPatternRef>JP_{code}</JourneyPatternRef>"
+        f"<DepartureTime>{departure}</DepartureTime></VehicleJourney>"
+        if include_journey
+        else ""
+    )
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <TransXChange xmlns="http://www.transxchange.org.uk/">
 <StopPoints>{points}</StopPoints>
@@ -176,11 +189,7 @@ def _txc_document(
 <StandardService><JourneyPattern id="JP_{code}">
 <JourneyPatternSectionRefs>S1</JourneyPatternSectionRefs></JourneyPattern>
 </StandardService></Service></Services>
-<VehicleJourneys><VehicleJourney>
-<VehicleJourneyCode>{journey_code}</VehicleJourneyCode>
-<JourneyPatternRef>JP_{code}</JourneyPatternRef>
-<DepartureTime>{departure}</DepartureTime>
-</VehicleJourney></VehicleJourneys>
+<VehicleJourneys>{journeys}</VehicleJourneys>
 </TransXChange>"""
 
 
@@ -474,6 +483,99 @@ def test_select_target_dates_avoids_single_line_engineering_closure(
     weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2027, 1, 9)
+
+
+def test_select_target_dates_partial_coverage_saturday_with_weekday_only_line(
+    tmp_path: Path,
+) -> None:
+    """Maximise Saturday-active lines when a Mon-Fri line caps coverage."""
+    wnc = _txc_document(
+        code="1-WNC",
+        line="Waterloo &amp; City",
+        stops=_WNC_STOPS,
+        profile=_WEEKDAYS_ONLY,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    dlr_closed_jan2 = (
+        f"{_ALL_WEEK}"
+        "<SpecialDaysOperation><DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation></SpecialDaysOperation>"
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        profile=dlr_closed_jan2,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-WNC-_-y05-1.xml", wnc),
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    # 3 total lines, with Waterloo & City closed on Saturday (max 2 active).
+    # 2027-01-02 has 1 active line (Victoria); 2027-01-09 has 2 (Vic + DLR).
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 9)
+
+
+def test_inspect_tfl_archive_ignores_zero_journey_service_documents(
+    tmp_path: Path,
+) -> None:
+    """Treat zero-journey Service docs as inactive, matching ETL parsing."""
+    zero_journey_vic = _txc_document(
+        code="1-VIC-EMPTY",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+        include_journey=False,
+    )
+    active_vic = _txc_document(
+        code="1-VIC-ACTIVE",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", zero_journey_vic),
+            ("tfl_1-VIC-_-y05-2.xml", active_vic),
+        ],
+    )
+    services = rs.inspect_tfl_archive_services(archive)
+    by_code = {svc.service_code: svc for svc in services}
+    assert by_code["1-VIC-EMPTY"].profiles == ()
+    assert len(by_code["1-VIC-ACTIVE"].profiles) == 1
+
+    # Zero-journey document must not cause a same-line conflict on 2026-12-29.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 2)
+
+    # An archive with only zero-journey services has no active dates.
+    empty_only = _write_tfl_archive(
+        tmp_path / "empty_only.zip",
+        [("tfl_1-VIC-_-y05-1.xml", zero_journey_vic)],
+    )
+    with pytest.raises(ValueError, match="No valid weekday"):
+        rs.select_target_dates(empty_only, today=date(2026, 12, 27))
 
 
 def test_select_target_dates_caps_far_future_end_dates(
@@ -1592,6 +1694,43 @@ def test_refresh_snapshot_validates_inputs_fail_fast_before_downloads(
 
     assert requested_urls == []
     assert s3_client.list_prefixes == []
+
+
+def test_refresh_snapshot_fails_fast_on_missing_explicit_r2_rents_key(
+    tmp_path: Path,
+) -> None:
+    """Fail upfront on a missing explicit R2 rents key with zero downloads."""
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    store, s3_client = _make_store()
+    with httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client:
+        for spec, expected_key in (
+            ("r2://snapshots/typo/rents.bin", "snapshots/typo/rents.bin"),
+            ("r2", "snapshots/latest/rents.bin"),
+        ):
+            with pytest.raises(
+                ValueError,
+                match=f"Rents binary not found in R2: {expected_key}",
+            ):
+                rs.refresh_snapshot(
+                    out_dir=tmp_path / "out",
+                    tfl_archive_url="https://example.test/timetables.zip",
+                    osm_url="https://example.test/london.osm.pbf",
+                    rents_bin=spec,
+                    dry_run=True,
+                    store=store,
+                    client=client,
+                )
+
+    assert requested_urls == []
+    assert s3_client.list_prefixes == [
+        "snapshots/typo/rents.bin",
+        "snapshots/latest/rents.bin",
+    ]
 
 
 def test_orchestration_with_mocked_build_and_publish_and_cli_summary(
