@@ -17,9 +17,8 @@ export interface ShortlistArea {
   readonly stationId: string;
   readonly stationName: string;
   readonly activeMins: number;
-  readonly walkMins: number;
+  readonly walkMins: number | null;
   readonly rentGbp: number;
-  readonly medianPriceKGbp: number;
   readonly lat: number;
   readonly lon: number;
 }
@@ -56,10 +55,9 @@ interface CandidateArea {
   readonly stationId: string;
   readonly stationName: string;
   readonly activeMins: number;
-  readonly walkMins: number;
+  readonly walkMins: number | null;
   readonly walkSort: number;
   readonly rentGbp: number;
-  readonly medianPriceKGbp: number;
 }
 
 const DEFAULT_LIMIT = 8;
@@ -162,10 +160,9 @@ export function buildTopAreasShortlist(
       stationId,
       stationName,
       activeMins,
-      walkMins: cell.walkMins ?? 0,
+      walkMins: cell.walkMins ?? null,
       walkSort: cell.walkMins ?? Number.POSITIVE_INFINITY,
       rentGbp,
-      medianPriceKGbp: cell.medianPriceKGbp,
     };
 
     const existing = bestByStation.get(stationId);
@@ -187,7 +184,6 @@ export function buildTopAreasShortlist(
       activeMins: item.activeMins,
       walkMins: item.walkMins,
       rentGbp: item.rentGbp,
-      medianPriceKGbp: item.medianPriceKGbp,
       lat,
       lon,
     };
@@ -215,7 +211,6 @@ export class ShortlistPanel {
   private expanded = false;
   private sortBy: ShortlistSortBy = "rent";
   private view: ShortlistPanelViewState | null = null;
-  private items: ShortlistArea[] = [];
 
   private readonly onRootKeyDown: (event: KeyboardEvent) => void;
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
@@ -373,7 +368,7 @@ export class ShortlistPanel {
     this.expanded = false;
     this.syncExpandedState();
     this.handlers.onExpandChange?.(false);
-    if (restoreFocus) {
+    if (restoreFocus && !this.root.hidden) {
       this.toggleBtn.focus();
     }
   }
@@ -393,10 +388,6 @@ export class ShortlistPanel {
 
   public getSortBy(): ShortlistSortBy {
     return this.sortBy;
-  }
-
-  public getItems(): readonly ShortlistArea[] {
-    return this.items;
   }
 
   public dispose(): void {
@@ -433,7 +424,7 @@ export class ShortlistPanel {
       return;
     }
 
-    this.items = buildTopAreasShortlist(this.view.cells, {
+    const items = buildTopAreasShortlist(this.view.cells, {
       mode: this.view.mode,
       maxCutoffMins: this.view.maxCutoffMins,
       maxRentGbp: this.view.maxRentGbp,
@@ -442,9 +433,9 @@ export class ShortlistPanel {
     });
 
     this.toggleLabelEl.textContent =
-      this.view.loading && this.items.length === 0
+      this.view.loading && items.length === 0
         ? "Top areas"
-        : `Top areas (${this.items.length})`;
+        : `Top areas (${items.length})`;
 
     const parts: string[] = [
       formatRentBedroomShortLabel(this.view.rentBedrooms),
@@ -460,7 +451,7 @@ export class ShortlistPanel {
 
     this.listEl.replaceChildren();
 
-    if (this.items.length === 0) {
+    if (items.length === 0) {
       this.listEl.hidden = true;
       this.emptyEl.hidden = false;
       this.emptyEl.textContent = this.view.loading
@@ -473,7 +464,7 @@ export class ShortlistPanel {
     this.emptyEl.hidden = true;
 
     const fragment = document.createDocumentFragment();
-    this.items.forEach((area, index) => {
+    items.forEach((area, index) => {
       const itemEl = document.createElement("li");
       itemEl.className = "shortlist-item";
 
@@ -505,14 +496,17 @@ export class ShortlistPanel {
           : "shortlist-row__commute";
       commuteEl.textContent = `${area.activeMins}m`;
 
-      const sepEl = document.createElement("span");
-      sepEl.textContent = " \u00b7 ";
+      metaEl.append(commuteEl);
+      if (area.walkMins !== null) {
+        const sepEl = document.createElement("span");
+        sepEl.textContent = " \u00b7 ";
 
-      const walkEl = document.createElement("span");
-      walkEl.className = "shortlist-row__walk";
-      walkEl.textContent = `${area.walkMins}m walk`;
+        const walkEl = document.createElement("span");
+        walkEl.className = "shortlist-row__walk";
+        walkEl.textContent = `${area.walkMins}m walk`;
 
-      metaEl.append(commuteEl, sepEl, walkEl);
+        metaEl.append(sepEl, walkEl);
+      }
       mainEl.append(nameEl, metaEl);
 
       const rentEl = document.createElement("span");
@@ -526,7 +520,7 @@ export class ShortlistPanel {
 
       rowBtn.append(rankEl, mainEl, rentEl);
       rowBtn.addEventListener("click", () => {
-        this.collapse(false);
+        this.collapse(true);
         this.handlers.onSelectArea(area);
       });
 

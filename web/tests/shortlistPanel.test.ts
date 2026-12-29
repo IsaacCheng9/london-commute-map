@@ -372,6 +372,36 @@ describe("buildTopAreasShortlist", () => {
       }),
     ).toEqual([]);
   });
+
+  it("preserves null walkMins when missing while keeping explicit zero walkMins", () => {
+    const missingWalk = makeCell(51.539, 0.081, {
+      bestStationId: "barking",
+      bestStationName: "Barking",
+      p90Mins: 40,
+      medianRent1BedGbp: 1400,
+      walkMins: undefined,
+    });
+    const zeroWalk = makeCell(51.559, 0.07, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 36,
+      medianRent1BedGbp: 1500,
+      walkMins: 0,
+    });
+
+    const result = buildTopAreasShortlist([missingWalk, zeroWalk], {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+
+    expect(result).toHaveLength(2);
+    expect(result[0]!.stationName).toBe("Barking");
+    expect(result[0]!.walkMins).toBeNull();
+    expect(result[1]!.stationName).toBe("Ilford");
+    expect(result[1]!.walkMins).toBe(0);
+  });
 });
 
 describe("ShortlistPanel", () => {
@@ -517,7 +547,7 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("collapses and invokes onSelectArea with coordinates when a station row is clicked", () => {
+  it("collapses, restores focus to toggle, and invokes onSelectArea with coordinates when a station row is clicked", () => {
     const selected: ShortlistArea[] = [];
     const panel = new ShortlistPanel(host, {
       onSelectArea: (area) => selected.push(area),
@@ -526,10 +556,14 @@ describe("ShortlistPanel", () => {
     panel.update(makeViewState({ cells, rentBedrooms: "1bed" }));
     panel.expand();
 
+    const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
     const firstRow = host.querySelector<HTMLButtonElement>(".shortlist-row")!;
+    firstRow.focus();
+    expect(document.activeElement).toBe(firstRow);
     firstRow.click();
 
     expect(panel.isExpanded()).toBe(false);
+    expect(document.activeElement).toBe(toggle);
     expect(selected).toHaveLength(1);
     expect(selected[0]!.stationId).toBe("barking");
     expect(selected[0]!.hexId).toBe(cells[0]!.h3Index);
@@ -537,6 +571,49 @@ describe("ShortlistPanel", () => {
     expect(selected[0]!.activeMins).toBe(44);
     expect(Number.isFinite(selected[0]!.lat)).toBe(true);
     expect(Number.isFinite(selected[0]!.lon)).toBe(true);
+
+    panel.dispose();
+  });
+
+  it("omits the walk subtitle fragment when walkMins is missing and renders 0m walk when zero", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    panel.update(
+      makeViewState({
+        cells: [
+          makeCell(51.539, 0.081, {
+            bestStationId: "barking",
+            bestStationName: "Barking",
+            p90Mins: 41,
+            walkMins: undefined,
+            medianRent1BedGbp: 1400,
+          }),
+          makeCell(51.559, 0.07, {
+            bestStationId: "ilford",
+            bestStationName: "Ilford",
+            p90Mins: 35,
+            walkMins: 0,
+            medianRent1BedGbp: 1550,
+          }),
+        ],
+      }),
+    );
+    panel.expand();
+
+    const rows = [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
+      "41m",
+    );
+    expect(rows[0]!.querySelector(".shortlist-row__walk")).toBeNull();
+
+    expect(rows[1]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
+      "35m \u00b7 0m walk",
+    );
+    expect(rows[1]!.querySelector(".shortlist-row__walk")!.textContent).toBe(
+      "0m walk",
+    );
 
     panel.dispose();
   });
