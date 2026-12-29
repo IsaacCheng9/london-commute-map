@@ -212,9 +212,8 @@ export interface OfficeHub {
 }
 
 /**
- * Preset London office areas, with the same IDs as the ETL hub definitions.
- * They run from the most nearby office jobs to the fewest, except where the
- * numbers are too close to call.
+ * Core London employment hubs offered as quick-pick workplace presets, using
+ * the same IDs as the ETL hub definitions.
  */
 export const OFFICE_HUBS: readonly OfficeHub[] = [
   {
@@ -245,15 +244,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     timetableStation: "Oxford Circus",
   },
   {
-    id: "farringdon",
-    name: "Farringdon",
-    shortName: "Farringdon",
-    lng: -0.1053,
-    lat: 51.5203,
-    primaryStationId: "farringdon",
-    timetableStation: "Farringdon",
-  },
-  {
     id: "canary_wharf",
     name: "Canary Wharf",
     shortName: "Canary Wharf",
@@ -261,6 +251,15 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     lat: 51.5035,
     primaryStationId: "canary_wharf",
     timetableStation: "Canary Wharf",
+  },
+  {
+    id: "kings_cross",
+    name: "King's Cross",
+    shortName: "King's Cross",
+    lng: -0.1238,
+    lat: 51.5308,
+    primaryStationId: "kings_cross",
+    timetableStation: "King's Cross St. Pancras",
   },
   {
     id: "london_bridge",
@@ -279,42 +278,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     lat: 51.4965,
     primaryStationId: "victoria",
     timetableStation: "Victoria",
-  },
-  {
-    id: "old_street",
-    name: "Old Street",
-    shortName: "Old Street",
-    lng: -0.0873,
-    lat: 51.5263,
-    primaryStationId: "old_street",
-    timetableStation: "Old Street",
-  },
-  {
-    id: "kings_cross",
-    name: "King's Cross",
-    shortName: "King's Cross",
-    lng: -0.1238,
-    lat: 51.5308,
-    primaryStationId: "kings_cross",
-    timetableStation: "King's Cross St. Pancras",
-  },
-  {
-    id: "paddington",
-    name: "Paddington",
-    shortName: "Paddington",
-    lng: -0.1759,
-    lat: 51.5154,
-    primaryStationId: "paddington",
-    timetableStation: "Paddington",
-  },
-  {
-    id: "stratford",
-    name: "Stratford",
-    shortName: "Stratford",
-    lng: -0.0042,
-    lat: 51.5416,
-    primaryStationId: "stratford",
-    timetableStation: "Stratford",
   },
 ] as const;
 

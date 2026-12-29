@@ -50,19 +50,15 @@ describe("LondonDemoEngine", () => {
   it("lists the preset offices in order and opens on King's Cross and Canary Wharf", () => {
     // Real routing fails if a station name differs from TfL's timetable.
     expect(
-      OFFICE_HUBS.map((hub) => [hub.name, hub.timetableStation]),
+      OFFICE_HUBS.map((hub) => [hub.id, hub.name, hub.timetableStation]),
     ).toEqual([
-      ["Bank", "Bank"],
-      ["Liverpool Street", "Liverpool Street"],
-      ["Soho / Mayfair", "Oxford Circus"],
-      ["Farringdon", "Farringdon"],
-      ["Canary Wharf", "Canary Wharf"],
-      ["London Bridge", "London Bridge"],
-      ["Victoria", "Victoria"],
-      ["Old Street", "Old Street"],
-      ["King's Cross", "King's Cross St. Pancras"],
-      ["Paddington", "Paddington"],
-      ["Stratford", "Stratford"],
+      ["bank_monument", "Bank", "Bank"],
+      ["liverpool_street", "Liverpool Street", "Liverpool Street"],
+      ["soho_mayfair", "Soho / Mayfair", "Oxford Circus"],
+      ["canary_wharf", "Canary Wharf", "Canary Wharf"],
+      ["kings_cross", "King's Cross", "King's Cross St. Pancras"],
+      ["london_bridge", "London Bridge", "London Bridge"],
+      ["victoria", "Victoria", "Victoria"],
     ]);
     const state = createInitialAppState();
     expect(state.pinA.label).toBe("King's Cross");
@@ -386,8 +382,11 @@ describe("LondonDemoEngine", () => {
       lat: 51.459,
       label: "Far West Office",
     };
-    const stratford = OFFICE_HUBS.find((h) => h.id === "stratford")!;
-    const stratfordPin = hubToPinInput(stratford);
+    const stratfordPin = {
+      lng: -0.0042,
+      lat: 51.5416,
+      label: "Stratford",
+    };
 
     const isoA = engine.computeIsochrone({
       requestId: 1,
@@ -694,7 +693,11 @@ describe("LondonDemoEngine", () => {
     // 2. Couple-mode governing Pin B direct walk: header renders "min direct walk"
     // and Pin B renders a single direct-walk leg row without a walk-only alternative note.
     const oldStreetHex = engine.getStationHex("old_street")!;
-    const oldStreetPin = hubToPinInput(getOfficeHub("old_street"));
+    const oldStreetPin = {
+      lng: -0.0873,
+      lat: 51.5263,
+      label: "Old Street",
+    };
     const resolvedOldStreet = engine.resolvePin(oldStreetPin);
 
     const pinBGovernsWalk = engine.explainHex(

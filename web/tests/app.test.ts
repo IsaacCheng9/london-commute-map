@@ -681,7 +681,7 @@ describe("application routing and map interactions", () => {
     window.history.replaceState(
       null,
       "",
-      `/?mode=scheduled&trip=evening&a=bank&couple=1&b=farringdon&cutoff=45&overlay=rent&hex=${h3Index}`,
+      `/?mode=scheduled&trip=evening&a=bank&couple=1&b=london_bridge&cutoff=45&overlay=rent&hex=${h3Index}`,
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
@@ -696,7 +696,7 @@ describe("application routing and map interactions", () => {
       trip: "evening",
       maxCutoffMins: 45,
       pinA: { hubId: "bank_monument", label: "Bank" },
-      pinB: { hubId: "farringdon", label: "Farringdon" },
+      pinB: { hubId: "london_bridge", label: "London Bridge" },
     });
 
     const result = engine.computeIsochrone(computeReq.payload);
@@ -750,6 +750,41 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el("#inspector-card").hidden).toBe(false);
+  });
+
+  it("hydrates legacy hub URL slugs into custom pins without activating any of the 7 preset buttons", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(null, "", "/?a=farringdon&couple=1&b=stratford");
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+
+    const computeReq = next("COMPUTE_ISOCHRONE");
+    expect(computeReq.payload.pinA).toEqual({
+      lat: 51.5203,
+      lng: -0.1053,
+      label: "Farringdon",
+    });
+    expect(computeReq.payload.pinA.hubId).toBeUndefined();
+    expect(computeReq.payload.pinB).toEqual({
+      lat: 51.5416,
+      lng: -0.0042,
+      label: "Stratford",
+    });
+    expect(computeReq.payload.pinB?.hubId).toBeUndefined();
+
+    const hubGrids = document.querySelectorAll("#control-panel .hub-grid");
+    expect(hubGrids).toHaveLength(2);
+    expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(7);
+    expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(7);
+    expect(
+      document.querySelectorAll("#control-panel .hub-chip.is-active"),
+    ).toHaveLength(0);
   });
 
   it("syncs control changes to window.location.search via replaceState", async () => {
@@ -2275,7 +2310,7 @@ describe("hasNonDefaultState", () => {
       hasNonDefaultState({
         ...createInitialAppState(),
         coupleMode: false,
-        pinB: hubToPinInput(getOfficeHub("farringdon")),
+        pinB: hubToPinInput(getOfficeHub("london_bridge")),
       }),
     ).toBe(false);
     expect(

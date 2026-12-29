@@ -167,12 +167,47 @@ function parseBooleanFlag(raw: string | null): boolean | null {
   return null;
 }
 
+/**
+ * Retired workplace preset slugs preserved so legacy shared URLs (e.g.
+ * ?a=farringdon or ?b=stratford) still resolve cleanly as custom pins.
+ */
+export const LEGACY_OFFICE_HUBS: Readonly<Record<string, PinInput>> = {
+  farringdon: {
+    lng: -0.1053,
+    lat: 51.5203,
+    label: "Farringdon",
+  },
+  old_street: {
+    lng: -0.0873,
+    lat: 51.5263,
+    label: "Old Street",
+  },
+  paddington: {
+    lng: -0.1759,
+    lat: 51.5154,
+    label: "Paddington",
+  },
+  stratford: {
+    lng: -0.0042,
+    lat: 51.5416,
+    label: "Stratford",
+  },
+};
+
 function findOfficeHub(raw: string): OfficeHub | undefined {
   // Match canonical hub IDs first, then primary station IDs (e.g. "bank").
   return (
     OFFICE_HUBS.find((hub) => hub.id === raw) ??
     OFFICE_HUBS.find((hub) => hub.primaryStationId === raw)
   );
+}
+
+function findLegacyOfficeHub(raw: string): PinInput | undefined {
+  if (!Object.prototype.hasOwnProperty.call(LEGACY_OFFICE_HUBS, raw)) {
+    return undefined;
+  }
+  const pin = LEGACY_OFFICE_HUBS[raw];
+  return pin ? { ...pin } : undefined;
 }
 
 function isWithinUkBounds(lat: number, lng: number): boolean {
@@ -215,6 +250,10 @@ function parsePin(
   const hub = findOfficeHub(trimmed);
   if (hub) {
     return hubToPinInput(hub);
+  }
+  const legacyHub = findLegacyOfficeHub(trimmed);
+  if (legacyHub) {
+    return legacyHub;
   }
 
   const parts = trimmed.split(",");

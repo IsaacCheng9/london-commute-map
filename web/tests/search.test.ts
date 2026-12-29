@@ -45,6 +45,43 @@ describe("searchPlaces", () => {
       label: "King's Cross",
       hubId: "kings_cross",
     });
+
+    // Only the 7 core employment hubs are built as hub presets; retired hubs
+    // are still searchable as stations once cells load.
+    const hubIds = localPlaces
+      .filter((place) => place.source === "hub")
+      .map((place) => place.hubId);
+    expect(hubIds).toEqual([
+      "bank_monument",
+      "liverpool_street",
+      "soho_mayfair",
+      "canary_wharf",
+      "kings_cross",
+      "london_bridge",
+      "victoria",
+    ]);
+
+    const withStations = buildLocalPlaces([
+      {
+        h3Index: latLngToCell(51.5203, -0.1053, 9),
+        scheduledMins: 15,
+        p50Mins: 16,
+        p90Mins: 19,
+        satLateMins: 22,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        bestStationId: "farringdon",
+        bestStationName: "Farringdon",
+        walkMins: 1,
+      },
+    ]);
+    const farringdon = matchLocalPlaces("Farringdon", withStations);
+    expect(farringdon[0]).toMatchObject({
+      id: "station:farringdon",
+      label: "Farringdon",
+      source: "station",
+    });
+    expect(farringdon[0]?.hubId).toBeUndefined();
   });
 
   it("resolves a full UK postcode via postcodes.io", async () => {
