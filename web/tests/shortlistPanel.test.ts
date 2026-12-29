@@ -402,6 +402,48 @@ describe("buildTopAreasShortlist", () => {
     expect(result[1]!.stationName).toBe("Ilford");
     expect(result[1]!.walkMins).toBe(0);
   });
+
+  it("falls back to nearestStation as approximate with null walkMins and omits walkMins exceeding activeMins", () => {
+    const wasmNearestOnly = makeCell(51.539, 0.081, {
+      bestStationId: undefined,
+      bestStationName: undefined,
+      nearestStationId: "0",
+      nearestStationName: "Slow Local",
+      walkMins: undefined,
+      p90Mins: 30,
+      medianRent1BedGbp: 1400,
+    });
+    const directWalkCapped = makeCell(51.53, -0.123, {
+      bestStationId: "kings_cross",
+      bestStationName: "King's Cross",
+      walkMins: 10,
+      p90Mins: 2,
+      medianRent1BedGbp: 1500,
+    });
+
+    const result = buildTopAreasShortlist([wasmNearestOnly, directWalkCapped], {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+
+    expect(result).toHaveLength(2);
+    expect(result[0]).toMatchObject({
+      stationId: "0",
+      stationName: "Slow Local",
+      isApproximateStation: true,
+      activeMins: 30,
+      walkMins: null,
+    });
+    expect(result[1]).toMatchObject({
+      stationId: "kings_cross",
+      stationName: "King's Cross",
+      isApproximateStation: false,
+      activeMins: 2,
+      walkMins: null,
+    });
+  });
 });
 
 describe("ShortlistPanel", () => {
@@ -643,6 +685,56 @@ describe("ShortlistPanel", () => {
     expect(rows[1]!.querySelector(".shortlist-row__walk")!.textContent).toBe(
       "0m walk",
     );
+
+    panel.dispose();
+  });
+
+  it("renders Near <station> without walk suffix for approximate cells and omits walk suffix when walkMins > activeMins", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    panel.update(
+      makeViewState({
+        cells: [
+          makeCell(51.539, 0.081, {
+            bestStationId: undefined,
+            bestStationName: undefined,
+            nearestStationId: "0",
+            nearestStationName: "Slow Local",
+            walkMins: undefined,
+            p90Mins: 30,
+            medianRent1BedGbp: 1400,
+          }),
+          makeCell(51.53, -0.123, {
+            bestStationId: "kings_cross",
+            bestStationName: "King's Cross",
+            p90Mins: 2,
+            walkMins: 10,
+            medianRent1BedGbp: 1500,
+          }),
+        ],
+      }),
+    );
+    panel.expand();
+
+    const rows = [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")];
+    expect(rows).toHaveLength(2);
+
+    expect(rows[0]!.querySelector(".shortlist-row__station")!.textContent).toBe(
+      "Near Slow Local",
+    );
+    expect(rows[0]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
+      "30m",
+    );
+    expect(rows[0]!.querySelector(".shortlist-row__walk")).toBeNull();
+
+    expect(rows[1]!.querySelector(".shortlist-row__station")!.textContent).toBe(
+      "King's Cross",
+    );
+    expect(rows[1]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
+      "2m",
+    );
+    expect(rows[1]!.querySelector(".shortlist-row__walk")).toBeNull();
 
     panel.dispose();
   });

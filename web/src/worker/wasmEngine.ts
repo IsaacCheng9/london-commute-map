@@ -438,18 +438,16 @@ export class WasmEngine {
   }
 
   private nearestStation(id: number): {
-    bestStationId?: string;
-    bestStationName?: string;
-    walkMins?: number;
+    nearestStationId?: string;
+    nearestStationName?: string;
   } {
     const nearest = this.nearest.get(id);
     if (!nearest) return {};
     const stationName = this.stopNames.get(nearest.stop)?.trim();
     if (!stationName) return {};
     return {
-      bestStationId: String(nearest.stop),
-      bestStationName: stationName,
-      walkMins: nearest.walk,
+      nearestStationId: String(nearest.stop),
+      nearestStationName: stationName,
     };
   }
 

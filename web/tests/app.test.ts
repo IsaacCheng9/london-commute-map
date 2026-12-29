@@ -2434,6 +2434,32 @@ describe("application routing and map interactions", () => {
     expect(badge.hidden).toBe(false);
   });
 
+  it("collapses an expanded mobile control sheet when opening the coverage popover", async () => {
+    el(".hub-chip:first-child").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+
+    const mobileToggle = el(
+      ".control-panel__mobile-toggle",
+    ) as HTMLButtonElement;
+    const controlPanel = el("#control-panel");
+    const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const covPopover = el(".coverage-badge__popover");
+
+    mobileToggle.click();
+    expect(controlPanel.classList.contains("control-panel--expanded")).toBe(
+      true,
+    );
+    expect(mobileToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(covPopover.hidden).toBe(true);
+
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    expect(controlPanel.classList.contains("control-panel--expanded")).toBe(
+      false,
+    );
+    expect(mobileToggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("throws when #shortlist-panel mount node is missing", async () => {
     vi.resetModules();
     document.body.innerHTML =

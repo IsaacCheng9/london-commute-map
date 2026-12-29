@@ -16,6 +16,7 @@ export interface ShortlistArea {
   readonly hexId: string;
   readonly stationId: string;
   readonly stationName: string;
+  readonly isApproximateStation: boolean;
   readonly activeMins: number;
   readonly walkMins: number | null;
   readonly rentGbp: number;
@@ -54,6 +55,7 @@ interface CandidateArea {
   readonly hexId: string;
   readonly stationId: string;
   readonly stationName: string;
+  readonly isApproximateStation: boolean;
   readonly activeMins: number;
   readonly walkMins: number | null;
   readonly walkSort: number;
@@ -66,11 +68,13 @@ function effectiveRent(rentGbp: number): number {
   return rentGbp > 0 ? rentGbp : Number.POSITIVE_INFINITY;
 }
 
-function compareEffectiveRent(aRentGbp: number, bRentGbp: number): number {
-  const a = effectiveRent(aRentGbp);
-  const b = effectiveRent(bRentGbp);
+function compareNumberAsc(a: number, b: number): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
+}
+
+function compareEffectiveRent(aRentGbp: number, bRentGbp: number): number {
+  return compareNumberAsc(effectiveRent(aRentGbp), effectiveRent(bRentGbp));
 }
 
 function compareWithinStation(
@@ -82,14 +86,14 @@ function compareWithinStation(
     return (
       a.activeMins - b.activeMins ||
       compareEffectiveRent(a.rentGbp, b.rentGbp) ||
-      a.walkSort - b.walkSort ||
+      compareNumberAsc(a.walkSort, b.walkSort) ||
       a.hexId.localeCompare(b.hexId)
     );
   }
   return (
     compareEffectiveRent(a.rentGbp, b.rentGbp) ||
     a.activeMins - b.activeMins ||
-    a.walkSort - b.walkSort ||
+    compareNumberAsc(a.walkSort, b.walkSort) ||
     a.hexId.localeCompare(b.hexId)
   );
 }
@@ -104,7 +108,7 @@ function compareAcrossStations(
       a.activeMins - b.activeMins ||
       compareEffectiveRent(a.rentGbp, b.rentGbp) ||
       a.stationName.localeCompare(b.stationName) ||
-      a.walkSort - b.walkSort ||
+      compareNumberAsc(a.walkSort, b.walkSort) ||
       a.stationId.localeCompare(b.stationId)
     );
   }
@@ -112,7 +116,7 @@ function compareAcrossStations(
     compareEffectiveRent(a.rentGbp, b.rentGbp) ||
     a.activeMins - b.activeMins ||
     a.stationName.localeCompare(b.stationName) ||
-    a.walkSort - b.walkSort ||
+    compareNumberAsc(a.walkSort, b.walkSort) ||
     a.stationId.localeCompare(b.stationId)
   );
 }
@@ -120,8 +124,9 @@ function compareAcrossStations(
 /**
  * Aggregate reachable cells by station and rank the best matching areas.
  *
- * Groups cells by bestStationId so adjacent hexes around one station do not
- * duplicate entries, then ranks unique stations by rent or commute duration.
+ * Groups cells by routed bestStationId when available, falling back to
+ * nearestStationId for approximate station labels when routing only resolves
+ * the station per inspected hex.
  */
 export function buildTopAreasShortlist(
   cells: readonly HexCommuteCell[],
@@ -144,24 +149,42 @@ export function buildTopAreasShortlist(
       continue;
     }
 
-    const stationId = cell.bestStationId?.trim();
-    const stationName = cell.bestStationName?.trim();
-    if (!stationId || !stationName) {
+    const routedId = cell.bestStationId?.trim();
+    const routedName = cell.bestStationName?.trim();
+    const hasRoutedStation = Boolean(routedId && routedName);
+
+    const nearestId = cell.nearestStationId?.trim();
+    const nearestName = cell.nearestStationName?.trim();
+    const hasNearestStation = Boolean(nearestId && nearestName);
+
+    if (!hasRoutedStation && !hasNearestStation) {
       continue;
     }
+
+    const stationId = hasRoutedStation ? routedId! : nearestId!;
+    const stationName = hasRoutedStation ? routedName! : nearestName!;
+    const isApproximateStation = !hasRoutedStation;
 
     const rentGbp = getRentForBand(cell, rentBedrooms);
     if (maxRentGbp !== null && (rentGbp <= 0 || rentGbp > maxRentGbp)) {
       continue;
     }
 
+    const walkMins =
+      !isApproximateStation &&
+      cell.walkMins !== undefined &&
+      cell.walkMins <= activeMins
+        ? cell.walkMins
+        : null;
+
     const candidate: CandidateArea = {
       hexId: cell.h3Index,
       stationId,
       stationName,
+      isApproximateStation,
       activeMins,
-      walkMins: cell.walkMins ?? null,
-      walkSort: cell.walkMins ?? Number.POSITIVE_INFINITY,
+      walkMins,
+      walkSort: walkMins ?? Number.POSITIVE_INFINITY,
       rentGbp,
     };
 
@@ -181,6 +204,7 @@ export function buildTopAreasShortlist(
       hexId: item.hexId,
       stationId: item.stationId,
       stationName: item.stationName,
+      isApproximateStation: item.isApproximateStation,
       activeMins: item.activeMins,
       walkMins: item.walkMins,
       rentGbp: item.rentGbp,
@@ -484,7 +508,9 @@ export class ShortlistPanel {
 
       const nameEl = document.createElement("span");
       nameEl.className = "shortlist-row__station";
-      nameEl.textContent = area.stationName;
+      nameEl.textContent = area.isApproximateStation
+        ? `Near ${area.stationName}`
+        : area.stationName;
 
       const metaEl = document.createElement("span");
       metaEl.className = "shortlist-row__meta";

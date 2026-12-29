@@ -344,6 +344,8 @@ export interface HexCommuteCell {
   readonly medianPriceKGbp: number;
   readonly bestStationId?: string;
   readonly bestStationName?: string;
+  readonly nearestStationId?: string;
+  readonly nearestStationName?: string;
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
   readonly pinAMins?: number | null;

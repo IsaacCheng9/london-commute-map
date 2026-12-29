@@ -236,9 +236,8 @@ describe("routerWorker message handler", () => {
             medianRentGbp: 0,
             p90Mins: null,
             satLateMins: null,
-            bestStationId: "0",
-            bestStationName: "Canary Wharf",
-            walkMins: 4,
+            nearestStationId: "0",
+            nearestStationName: "Canary Wharf",
           },
           {
             h3Index: second,
@@ -248,13 +247,19 @@ describe("routerWorker message handler", () => {
             p50Mins: 18,
             p90Mins: 25,
             satLateMins: 40,
-            bestStationId: "0",
-            bestStationName: "Canary Wharf",
-            walkMins: 4,
+            nearestStationId: "0",
+            nearestStationName: "Canary Wharf",
           },
         ],
       },
     });
+    if (messages[1]?.type === "ISOCHRONE_RESULT") {
+      for (const cell of messages[1].payload.cells) {
+        expect(cell.bestStationId).toBeUndefined();
+        expect(cell.bestStationName).toBeUndefined();
+        expect(cell.walkMins).toBeUndefined();
+      }
+    }
     await handler({
       type: "EXPLAIN_HEX",
       ...query,
@@ -2717,29 +2722,29 @@ describe("routerWorker message handler", () => {
     expect(response.engineSource).toBe("wasm");
     expect(response.cells[0]).toMatchObject({
       h3Index: first,
-      bestStationId: "0",
-      bestStationName: "Barking",
-      walkMins: 6,
+      nearestStationId: "0",
+      nearestStationName: "Barking",
     });
     expect(response.cells[1]).toMatchObject({
       h3Index: second,
-      bestStationId: "0",
-      bestStationName: "Barking",
-      walkMins: 3,
+      nearestStationId: "0",
+      nearestStationName: "Barking",
     });
     expect(response.cells[2]).toMatchObject({
       h3Index: farringdonHex,
-      bestStationId: "1",
-      bestStationName: "King's Cross St. Pancras",
-      walkMins: 5,
+      nearestStationId: "1",
+      nearestStationName: "King's Cross St. Pancras",
     });
-    // Blank stop name and unmapped hex omit station metadata cleanly.
-    expect(response.cells[3]!.bestStationId).toBeUndefined();
-    expect(response.cells[3]!.bestStationName).toBeUndefined();
-    expect(response.cells[3]!.walkMins).toBeUndefined();
-    expect(response.cells[4]!.bestStationId).toBeUndefined();
-    expect(response.cells[4]!.bestStationName).toBeUndefined();
-    expect(response.cells[4]!.walkMins).toBeUndefined();
+    for (const cell of response.cells) {
+      expect(cell.bestStationId).toBeUndefined();
+      expect(cell.bestStationName).toBeUndefined();
+      expect(cell.walkMins).toBeUndefined();
+    }
+    // Blank stop name and unmapped hex omit nearest station metadata cleanly.
+    expect(response.cells[3]!.nearestStationId).toBeUndefined();
+    expect(response.cells[3]!.nearestStationName).toBeUndefined();
+    expect(response.cells[4]!.nearestStationId).toBeUndefined();
+    expect(response.cells[4]!.nearestStationName).toBeUndefined();
 
     // Feed real WasmEngine cells directly into buildTopAreasShortlist.
     const shortlist = buildTopAreasShortlist(response.cells, {
@@ -2755,17 +2760,132 @@ describe("routerWorker message handler", () => {
       hexId: second,
       stationId: "0",
       stationName: "Barking",
+      isApproximateStation: true,
       activeMins: 38,
-      walkMins: 3,
+      walkMins: null,
       rentGbp: 1400,
     });
     expect(shortlist[1]).toMatchObject({
       hexId: farringdonHex,
       stationId: "1",
       stationName: "King's Cross St. Pancras",
+      isApproximateStation: true,
       activeMins: 20,
-      walkMins: 5,
+      walkMins: null,
       rentGbp: 1950,
+    });
+  });
+
+  it("sets only nearestStation metadata when a WASM hex has a slower nearer station than its routed station", () => {
+    const base = makeMockBundle();
+    // Single hex served by two stations:
+    // - Stop 0 ("Slow Local"): 2 min walk (nearest on foot, slower commute)
+    // - Stop 1 ("Fast Express"): 7 min walk (farther on foot, faster routed commute)
+    // - Stop 2 ("King's Cross St. Pancras"): destination hub
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 3 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 1,
+          numStations: 3,
+          numEdges: 2,
+        },
+        hexH3Indices: [second],
+        stationEdgeOffsets: new Uint32Array([0, 1, 2, 2]),
+        edgeHexIds: new Uint16Array([0, 0]),
+        edgeWalkMins: new Uint8Array([2, 7]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 1 },
+        hexH3Indices: [second],
+        medianRentGbp: new Uint16Array([1900]),
+        medianRent1BedGbp: new Uint16Array([1550]),
+        medianRent2BedGbp: new Uint16Array([2100]),
+        medianRent3BedGbp: new Uint16Array([2700]),
+        medianPriceKGbp: new Uint16Array([450]),
+      },
+    };
+
+    const stopNames = ["Slow Local", "Fast Express", "King's Cross St. Pancras"];
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 1,
+      stop_name: (id: number) => stopNames[id],
+      query_isochrone: vi.fn(() => ({
+        num_hexes: 1,
+        scheduled_mins: [22],
+        p50_mins: [25],
+        p90_mins: [30],
+      })),
+      explain_hex: vi.fn((hexId: number) => ({
+        hex_index: BigInt(hexId),
+        h3_index: BigInt("0x" + second),
+        best_station_name: "Fast Express",
+        walk_mins: 7,
+        scheduled_mins: 22,
+        p50_mins: 25,
+        p90_mins: 30,
+        dominant_risk: { summary: "Fast Express is faster despite longer walk" },
+        legs: [],
+      })),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const response = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    const [cell] = response.cells;
+    expect(cell).toMatchObject({
+      h3Index: second,
+      nearestStationId: "0",
+      nearestStationName: "Slow Local",
+    });
+    expect(cell!.bestStationId).toBeUndefined();
+    expect(cell!.bestStationName).toBeUndefined();
+    expect(cell!.walkMins).toBeUndefined();
+
+    // Inspector still resolves the actual faster routed station.
+    const explanation = wasmEngine.explainHex(
+      second,
+      "p90",
+      "morning",
+      kingsCrossPin,
+      null,
+    );
+    expect(explanation.bestStationName).toBe("Fast Express");
+    expect(explanation.walkMins).toBe(7);
+
+    // Shortlist marks the WASM cell as approximate and omits walkMins.
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+    expect(shortlist).toHaveLength(1);
+    expect(shortlist[0]).toMatchObject({
+      hexId: second,
+      stationId: "0",
+      stationName: "Slow Local",
+      isApproximateStation: true,
+      activeMins: 30,
+      walkMins: null,
+      rentGbp: 1550,
     });
   });
 });

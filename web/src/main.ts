@@ -393,6 +393,10 @@ function bootstrap(): void {
     onPopoverOpenChange: (open: boolean) => {
       if (open) {
         shortlistPanel.collapse();
+        if (state.mobileSheetExpanded) {
+          setState({ mobileSheetExpanded: false });
+          refreshControlPanel();
+        }
       }
     },
   });
