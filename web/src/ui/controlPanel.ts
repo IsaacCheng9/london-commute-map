@@ -51,9 +51,9 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
+    // Omit pinB: it is only active when coupleMode is enabled (default false).
     state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
     !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA) ||
-    (state.coupleMode && !isSamePinInput(state.pinB, DEFAULT_APP_STATE.pinB)) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId
   );
 }

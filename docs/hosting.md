@@ -20,7 +20,7 @@ npx wrangler r2 bucket cors list <BUCKET_NAME>
 
 Notes on CORS rules:
 
-- **Custom Pages domain:** Add your custom site origin (for example `https://commute.example.com`) to `rules[0].allowed.origins` in [infra/r2-cors.json](../infra/r2-cors.json) and re-run the command above.
+- **Custom Pages domain or project name:** Add your custom site origin (for example `https://commute.example.com`) to `rules[0].allowed.origins` in [infra/r2-cors.json](../infra/r2-cors.json) and re-run the command above. If you deploy under a different Cloudflare Pages project name (`CLOUDFLARE_PAGES_PROJECT`), replace both `london-commute-map.pages.dev` entries with your project's `.pages.dev` origins.
 - **Localhost ports:** Cloudflare R2 rejects port wildcards such as `http://localhost:*`. The policy lists Vite's default dev (`5173`) and preview (`4173`) ports on `localhost` and `127.0.0.1`; add extra ports individually if needed.
 - **Dashboard JSON format:** If you paste CORS rules into the Cloudflare dashboard JSON editor instead of using Wrangler, the dashboard expects a flat array with PascalCase keys (`AllowedOrigins`, `AllowedMethods`, `AllowedHeaders`, `ExposeHeaders`, `MaxAgeSeconds`) rather than Wrangler's `{ "rules": [...] }` schema.
 - **Cache purge:** If your custom R2 domain has already served objects before CORS was configured, purge the cache for that hostname so cached responses pick up the `Access-Control-*` headers.

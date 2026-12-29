@@ -2092,14 +2092,6 @@ describe("hasNonDefaultState", () => {
     ["coupleMode", { coupleMode: true }],
     ["pinA (different hub)", { pinA: hubToPinInput(getOfficeHub("bank_monument")) }],
     ["pinA (custom pin)", { pinA: { lng: -0.12, lat: 51.53, label: "Custom A" } }],
-    [
-      "pinB (different hub with coupleMode)",
-      { coupleMode: true, pinB: hubToPinInput(getOfficeHub("farringdon")) },
-    ],
-    [
-      "pinB (custom pin with coupleMode)",
-      { coupleMode: true, pinB: { lng: -0.02, lat: 51.5, label: "Custom B" } },
-    ],
     ["selectedHexId", { selectedHexId: h3Index }],
   ];
 
