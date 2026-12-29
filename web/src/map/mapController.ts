@@ -935,8 +935,11 @@ export class CommuteMapController {
     const rentText = formatHousing(rent, "/mo");
     const priceText = formatHousing(Number(props.medianPriceKGbp), "k");
 
+    const accessUnit = props.accessMode === "cycle" ? "cycle" : "walk";
     const prefix =
-      station && walkMins >= 0 ? `${station} (${walkMins}m walk) \u00b7 ` : "";
+      station && walkMins >= 0
+        ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `
+        : "";
     this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}`;
     this.tooltipEl.hidden = false;
 

@@ -2007,6 +2007,7 @@ export class LondonDemoEngine {
           bestStationId: evalA.bestStationId,
           bestStationName: evalA.bestStationName,
           walkMins: evalA.walkMins,
+          ...(evalA.accessMode ? { accessMode: evalA.accessMode } : {}),
           pinAMins: activePinA,
           pinBMins: null,
         });
@@ -2042,6 +2043,9 @@ export class LondonDemoEngine {
           bestStationId: primaryEval.bestStationId,
           bestStationName: primaryEval.bestStationName,
           walkMins: primaryEval.walkMins,
+          ...(primaryEval.accessMode
+            ? { accessMode: primaryEval.accessMode }
+            : {}),
           pinAMins,
           pinBMins,
         });

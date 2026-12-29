@@ -2401,21 +2401,40 @@ describe("station access mode and max access time app wiring", () => {
     await route();
     listeners.get("style.load")?.({});
 
+    // Default Walk mode tooltip labels station access in walk minutes.
+    const walkFeatureProps = features()[0]!.properties;
+    expect(walkFeatureProps.accessMode).toBe("walk");
+    listeners.get("mousemove")!({
+      point: { x: 200, y: 300 },
+      features: [{ properties: walkFeatureProps }],
+    });
+    expect(el(".map-tooltip").textContent).toContain(
+      `(${walkFeatureProps.walkMins}m walk)`,
+    );
+
     // Select Cycle mode.
     el('button[data-access-mode="cycle"]').click();
     const cycleIso = next("COMPUTE_ISOCHRONE");
     expect(cycleIso.payload.accessMode).toBe("cycle");
     expect(cycleIso.payload.maxAccessMins).toBe(30);
     expect(window.location.search).toBe("?access=cycle");
+    const cycleResult = engine.computeIsochrone(cycleIso.payload);
     await reply({
       type: "ISOCHRONE_RESULT",
       payload: {
-        ...engine.computeIsochrone(cycleIso.payload),
-        cells: engine
-          .computeIsochrone(cycleIso.payload)
-          .cells.filter((cell) => cell.h3Index === h3Index),
+        ...cycleResult,
+        cells: cycleResult.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
+    const cycleFeatureProps = features()[0]!.properties;
+    expect(cycleFeatureProps.accessMode).toBe("cycle");
+    listeners.get("mousemove")!({
+      point: { x: 200, y: 300 },
+      features: [{ properties: cycleFeatureProps }],
+    });
+    expect(el(".map-tooltip").textContent).toContain(
+      `(${cycleFeatureProps.walkMins}m cycle)`,
+    );
 
     // Scrub max access slider to 15 min.
     const slider = el("#max-access-slider") as HTMLInputElement;

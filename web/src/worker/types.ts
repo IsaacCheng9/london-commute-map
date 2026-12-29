@@ -345,6 +345,7 @@ export interface HexCommuteCell {
   readonly bestStationId?: string;
   readonly bestStationName?: string;
   readonly walkMins?: number;
+  readonly accessMode?: ResolvedAccessMode;
   readonly pinAMins?: number | null;
   readonly pinBMins?: number | null;
 }

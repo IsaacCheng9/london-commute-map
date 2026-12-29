@@ -7,6 +7,7 @@ import {
   type HexCommuteCell,
   type ReliabilityMode,
   type RentBedroomBand,
+  type ResolvedAccessMode,
 } from "../worker/types";
 
 export type MapOverlayMode = "commute" | "rent";
@@ -43,6 +44,7 @@ export interface HexFeatureProperties {
   readonly medianPriceKGbp: number;
   readonly bestStationName?: string;
   readonly walkMins?: number;
+  readonly accessMode?: ResolvedAccessMode;
   readonly pinAMins?: number;
   readonly pinBMins?: number;
 }
@@ -138,6 +140,7 @@ export function buildHexGeoJson(
         medianPriceKGbp: cell.medianPriceKGbp,
         bestStationName: cell.bestStationName,
         walkMins: cell.walkMins,
+        ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
         pinAMins: cell.pinAMins ?? -1,
         pinBMins: cell.pinBMins ?? -1,
       },

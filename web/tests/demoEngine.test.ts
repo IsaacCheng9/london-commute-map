@@ -977,6 +977,13 @@ describe("LondonDemoEngine", () => {
 
     // Right at Hatfield station: walking (1 min) beats cycling (3 min with lock overhead).
     const stationHex = engine.getStationHex("hatfield")!;
+    const walkStationCell = walk10.cells.find((c) => c.h3Index === stationHex);
+    const cycleStationCell = cycle10.cells.find((c) => c.h3Index === stationHex);
+    const bothStationCell = both10.cells.find((c) => c.h3Index === stationHex);
+    expect(walkStationCell?.accessMode).toBe("walk");
+    expect(cycleStationCell?.accessMode).toBe("cycle");
+    expect(bothStationCell?.accessMode).toBe("walk");
+
     const bothAtStation = engine.explainHex(
       stationHex,
       "p90",
@@ -996,6 +1003,22 @@ describe("LondonDemoEngine", () => {
       const c = cycleMap.get(cell.h3Index)!.p90Mins;
       return c !== null && (w === null || c < w);
     })!;
+    expect(cycleFasterCell.accessMode).toBe("cycle");
+
+    const coupleCycleIso = engine.computeIsochrone({
+      requestId: 6,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: hubToPinInput(canaryWharf),
+      maxCutoffMins: 60,
+      accessMode: "cycle",
+      maxAccessMins: 10,
+    });
+    expect(
+      coupleCycleIso.cells.find((c) => c.h3Index === cycleFasterCell.h3Index)
+        ?.accessMode,
+    ).toBe("cycle");
     const bothOuter = engine.explainHex(
       cycleFasterCell.h3Index,
       "p90",
