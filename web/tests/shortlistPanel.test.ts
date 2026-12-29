@@ -7,7 +7,12 @@ import {
   type ShortlistArea,
   type ShortlistPanelViewState,
 } from "../src/ui/shortlistPanel";
-import type { HexCommuteCell } from "../src/worker/types";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  type HexCommuteCell,
+} from "../src/worker/types";
 
 function makeCell(
   lat: number,
@@ -444,6 +449,80 @@ describe("buildTopAreasShortlist", () => {
       walkMins: null,
     });
   });
+
+  it("includes direct-walk workplace areas from real LondonDemoEngine output", () => {
+    const engine = new LondonDemoEngine();
+
+    // King's Cross under Fastest ("commute") should place King's Cross at the top
+    // rather than skipping direct-walk cells near the workplace.
+    const kingsCrossResp = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("kings_cross")),
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    const fastestKingsCross = buildTopAreasShortlist(kingsCrossResp.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "commute",
+    });
+    expect(fastestKingsCross.length).toBeGreaterThan(0);
+    expect(fastestKingsCross[0]).toMatchObject({
+      stationId: "kings_cross",
+      stationName: "King's Cross St Pancras",
+      isApproximateStation: true,
+      walkMins: null,
+    });
+    expect(fastestKingsCross[0]!.activeMins).toBeLessThanOrEqual(5);
+
+    // Bank at a tight 15-minute cutoff should return non-empty areas (direct-walk
+    // cells around Bank / central London) under both Cheapest and Fastest.
+    const bankResp = engine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("bank_monument")),
+      pinB: null,
+      maxCutoffMins: 15,
+    });
+    for (const sortBy of ["rent", "commute"] as const) {
+      const bankShortlist = buildTopAreasShortlist(bankResp.cells, {
+        mode: "p90",
+        maxCutoffMins: 15,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy,
+      });
+      expect(bankShortlist.length).toBeGreaterThan(0);
+      expect(bankShortlist.some((area) => area.stationId === "bank")).toBe(
+        true,
+      );
+      expect(bankShortlist.every((area) => area.activeMins <= 15)).toBe(true);
+    }
+
+    // Liverpool Street at a 15-minute cutoff also remains populated.
+    const livStResp = engine.computeIsochrone({
+      requestId: 3,
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("liverpool_street")),
+      pinB: null,
+      maxCutoffMins: 15,
+    });
+    const livStShortlist = buildTopAreasShortlist(livStResp.cells, {
+      mode: "p90",
+      maxCutoffMins: 15,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "commute",
+    });
+    expect(livStShortlist.length).toBeGreaterThan(0);
+    expect(livStShortlist[0]!.stationId).toBe("liverpool_street");
+  });
 });
 
 describe("ShortlistPanel", () => {
@@ -497,9 +576,14 @@ describe("ShortlistPanel", () => {
 
     const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
     const drawer = host.querySelector<HTMLElement>(".shortlist-drawer")!;
+    const title = host.querySelector<HTMLElement>(".shortlist-drawer__title")!;
     const closeBtn = host.querySelector<HTMLButtonElement>(
       ".shortlist-drawer__close",
     )!;
+
+    expect(title.textContent).toBe("Top areas");
+    expect(drawer.getAttribute("aria-label")).toBe("Top areas");
+    expect(closeBtn.getAttribute("aria-label")).toBe("Close top areas");
 
     expect(panel.isExpanded()).toBe(false);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -939,5 +1023,43 @@ describe("ShortlistPanel", () => {
       window.removeEventListener("keydown", unrelatedEscape);
       panel.dispose();
     }
+  });
+
+  it("renders direct-walk Bank areas at a 15-minute cutoff instead of the empty state", () => {
+    const engine = new LondonDemoEngine();
+    const bankResp = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("bank_monument")),
+      pinB: null,
+      maxCutoffMins: 15,
+    });
+
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    panel.update(
+      makeViewState({
+        cells: bankResp.cells,
+        mode: "p90",
+        maxCutoffMins: 15,
+      }),
+    );
+    panel.expand();
+
+    const emptyEl = host.querySelector<HTMLElement>(".shortlist-empty")!;
+    const rows = [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")];
+    expect(emptyEl.hidden).toBe(true);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(
+      rows.some((row) =>
+        row
+          .querySelector(".shortlist-row__station")!
+          .textContent?.includes("Bank / Monument"),
+      ),
+    ).toBe(true);
+
+    panel.dispose();
   });
 });

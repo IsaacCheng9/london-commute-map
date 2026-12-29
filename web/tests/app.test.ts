@@ -2144,6 +2144,11 @@ describe("application routing and map interactions", () => {
 
     toggle.click();
     expect(drawer.hidden).toBe(false);
+    expect(el(".shortlist-drawer__title").textContent).toBe("Top areas");
+    expect(drawer.getAttribute("aria-label")).toBe("Top areas");
+    expect(
+      el(".shortlist-drawer__close").getAttribute("aria-label"),
+    ).toBe("Close top areas");
     const row = el(".shortlist-row");
     expect(row.textContent).toContain("Hatfield");
 

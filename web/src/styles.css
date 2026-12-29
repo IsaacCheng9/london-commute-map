@@ -1160,7 +1160,7 @@ body {
   color: var(--ink-subtle);
 }
 
-/* Floating Best Value Areas Shortlist Drawer */
+/* Floating Top Areas Shortlist Drawer */
 .shortlist-panel {
   position: absolute;
   bottom: 72px;

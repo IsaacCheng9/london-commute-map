@@ -3094,4 +3094,113 @@ describe("routerWorker message handler", () => {
       "Stratford",
     ]);
   });
+
+  it("falls back to the unconstrained nearest walk station for direct-walk WASM cells beyond maxAccessMins", () => {
+    const base = makeMockBundle();
+    // farringdonHex is ~30 min walk from King's Cross (within DIRECT_WALK_CAP_MINS);
+    // first is ~68 min walk from King's Cross (beyond DIRECT_WALK_CAP_MINS).
+    const sortedHexes = [first, farringdonHex].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const firstIdx = sortedHexes.indexOf(first);
+    const farringdonIdx = sortedHexes.indexOf(farringdonHex);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 2 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 2,
+          numStations: 2,
+          numEdges: 2,
+        },
+        hexH3Indices: sortedHexes,
+        stationEdgeOffsets: new Uint32Array([0, 2, 2]),
+        edgeHexIds: new Uint16Array([firstIdx, farringdonIdx]),
+        // Both walk edges exceed maxAccessMins=5.
+        edgeWalkMins: new Uint8Array([12, 10]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 2 },
+        hexH3Indices: sortedHexes,
+        medianRentGbp: new Uint16Array([1800, 2400]),
+        medianRent1BedGbp: new Uint16Array([1500, 1950]),
+        medianRent2BedGbp: new Uint16Array([2000, 2600]),
+        medianRent3BedGbp: new Uint16Array([2500, 3200]),
+        medianPriceKGbp: new Uint16Array([400, 620]),
+      },
+    };
+
+    const stopNames = ["Farringdon", "King's Cross St. Pancras"];
+    // Router returns unreachable (65535) for all cells because both walk edges exceed maxAccessMins=5.
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(sortedHexes.map((h) => BigInt(`0x${h}`))),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [65535, 65535],
+        p50_mins: [65535, 65535],
+        p90_mins: [65535, 65535],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const response = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+
+    const byH3 = new Map(response.cells.map((c) => [c.h3Index, c]));
+    const farringdonCell = byH3.get(farringdonHex)!;
+    const distantCell = byH3.get(first)!;
+
+    // Direct walk rescues farringdonHex even though its 10m station walk exceeds maxAccessMins=5,
+    // so it falls back to its unconstrained nearest walk station ("Farringdon").
+    expect(farringdonCell.p90Mins).toBeLessThanOrEqual(30);
+    expect(farringdonCell.nearestStationId).toBe("0");
+    expect(farringdonCell.nearestStationName).toBe("Farringdon");
+
+    // Distant unreachable cell stays unreachable and omits nearest station metadata.
+    expect(distantCell.p90Mins).toBeNull();
+    expect(distantCell.nearestStationId).toBeUndefined();
+    expect(distantCell.nearestStationName).toBeUndefined();
+
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "commute",
+    });
+    expect(shortlist).toHaveLength(1);
+    expect(shortlist[0]).toMatchObject({
+      hexId: farringdonHex,
+      stationId: "0",
+      stationName: "Farringdon",
+      isApproximateStation: true,
+      walkMins: null,
+      rentGbp: 1950,
+    });
+  });
 });

@@ -1,5 +1,6 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import {
+  DIRECT_WALK_CAP_MINS,
   capWithDirectWalk,
   estimateDirectWalkMins,
   formatDirectWalkDriver,
@@ -472,6 +473,21 @@ export class WasmEngine {
     };
   }
 
+  private formatNearestStation(
+    edge: { stop: number; mins: number } | undefined,
+  ): {
+    nearestStationId?: string;
+    nearestStationName?: string;
+  } {
+    if (!edge) return {};
+    const stationName = this.stopNames.get(edge.stop)?.trim();
+    if (!stationName) return {};
+    return {
+      nearestStationId: String(edge.stop),
+      nearestStationName: stationName,
+    };
+  }
+
   private nearestStation(
     h3Index: string,
     accessMode: AccessMode,
@@ -497,13 +513,7 @@ export class WasmEngine {
           ? validWalk
           : validCycle
         : (validWalk ?? validCycle);
-    if (!chosen) return {};
-    const stationName = this.stopNames.get(chosen.stop)?.trim();
-    if (!stationName) return {};
-    return {
-      nearestStationId: String(chosen.stop),
-      nearestStationName: stationName,
-    };
+    return this.formatNearestStation(chosen);
   }
 
   private directWalkMinsFor(
@@ -654,12 +664,30 @@ export class WasmEngine {
       accessMode,
       maxAccessMins,
     );
-    const cells = table.indices.map((h3Index, id) => ({
-      h3Index,
-      ...lookup(id),
-      ...this.housing(h3Index),
-      ...this.nearestStation(h3Index, accessMode, maxAccessMins),
-    }));
+    const cells = table.indices.map((h3Index, id) => {
+      const horizons = lookup(id);
+      let station = this.nearestStation(h3Index, accessMode, maxAccessMins);
+      const reachable =
+        horizons.scheduledMins !== null ||
+        horizons.p50Mins !== null ||
+        horizons.p90Mins !== null ||
+        horizons.satLateMins !== null;
+      if (
+        !station.nearestStationId &&
+        reachable &&
+        this.directWalkMinsFor(id, pinA, table) <= DIRECT_WALK_CAP_MINS &&
+        (pinB === null ||
+          this.directWalkMinsFor(id, pinB, table) <= DIRECT_WALK_CAP_MINS)
+      ) {
+        station = this.formatNearestStation(this.nearestWalk.get(h3Index));
+      }
+      return {
+        h3Index,
+        ...horizons,
+        ...this.housing(h3Index),
+        ...station,
+      };
+    });
     return {
       requestId: request.requestId,
       mode: request.mode,

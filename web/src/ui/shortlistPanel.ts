@@ -129,7 +129,7 @@ function compareAcrossStations(
  *
  * Groups cells by routed bestStationId when available, falling back to
  * nearestStationId for approximate station labels when routing only resolves
- * the station per inspected hex.
+ * the station per inspected hex or when a cell walks directly to work.
  */
 export function buildTopAreasShortlist(
   cells: readonly HexCommuteCell[],
@@ -283,7 +283,7 @@ export class ShortlistPanel {
     this.drawerEl = document.createElement("section");
     this.drawerEl.id = "shortlist-drawer";
     this.drawerEl.className = "shortlist-drawer";
-    this.drawerEl.setAttribute("aria-label", "Best value areas");
+    this.drawerEl.setAttribute("aria-label", "Top areas");
     this.drawerEl.hidden = true;
 
     const header = document.createElement("header");
@@ -294,7 +294,7 @@ export class ShortlistPanel {
 
     const title = document.createElement("h2");
     title.className = "shortlist-drawer__title";
-    title.textContent = "Best value areas";
+    title.textContent = "Top areas";
 
     this.subtitleEl = document.createElement("p");
     this.subtitleEl.className = "shortlist-drawer__subtitle";
@@ -304,7 +304,7 @@ export class ShortlistPanel {
     this.closeBtn = document.createElement("button");
     this.closeBtn.type = "button";
     this.closeBtn.className = "shortlist-drawer__close";
-    this.closeBtn.setAttribute("aria-label", "Close best value areas");
+    this.closeBtn.setAttribute("aria-label", "Close top areas");
     this.closeBtn.textContent = "\u00d7";
     this.closeBtn.addEventListener("click", () => {
       this.collapse(true);

@@ -2006,6 +2006,12 @@ export class LondonDemoEngine {
           medianPriceKGbp: hex.medianPriceKGbp,
           bestStationId: evalA.bestStationId,
           bestStationName: evalA.bestStationName,
+          ...(evalA.nearestStationId && evalA.nearestStationName
+            ? {
+                nearestStationId: evalA.nearestStationId,
+                nearestStationName: evalA.nearestStationName,
+              }
+            : {}),
           walkMins: evalA.walkMins,
           ...(evalA.accessMode ? { accessMode: evalA.accessMode } : {}),
           pinAMins: activePinA,
@@ -2042,6 +2048,12 @@ export class LondonDemoEngine {
           medianPriceKGbp: hex.medianPriceKGbp,
           bestStationId: primaryEval.bestStationId,
           bestStationName: primaryEval.bestStationName,
+          ...(primaryEval.nearestStationId && primaryEval.nearestStationName
+            ? {
+                nearestStationId: primaryEval.nearestStationId,
+                nearestStationName: primaryEval.nearestStationName,
+              }
+            : {}),
           walkMins: primaryEval.walkMins,
           ...(primaryEval.accessMode
             ? { accessMode: primaryEval.accessMode }
@@ -2523,6 +2535,8 @@ export class LondonDemoEngine {
     satLateMins: number | null;
     bestStationId?: string;
     bestStationName?: string;
+    nearestStationId?: string;
+    nearestStationName?: string;
     walkMins?: number;
     accessMode?: ResolvedAccessMode;
     directWalkMins?: number;
@@ -2602,12 +2616,18 @@ export class LondonDemoEngine {
     const directWalkAlternative = getDirectWalkAlternative(directWalk);
 
     if (isDirectWalkBetterOrEqual(rawActive, directWalk)) {
+      const nearestWalk = hex.walks[0];
+      const nearestStation = nearestWalk
+        ? this.stationMap.get(nearestWalk.stationId)
+        : undefined;
       return {
         scheduledMins,
         p50Mins,
         p90Mins,
         satLateMins,
         bestStationName: pin.label,
+        nearestStationId: nearestStation?.id ?? pin.snappedStationId,
+        nearestStationName: nearestStation?.name ?? pin.snappedStationName,
         walkMins: directWalk,
         accessMode: "walk",
         directWalkMins: directWalkAlternative,
