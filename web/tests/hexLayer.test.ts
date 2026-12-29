@@ -346,6 +346,19 @@ describe("hexLayer", () => {
       expect(dist(beyond, unreachable)).toBeGreaterThan(40);
       expect(dist(beyond, excluded)).toBeGreaterThan(60);
     }
+
+    // Sample every whole pound across the continuous rent ramp plus missing-rent
+    // so beyond-cutoff cells stay distinct from rent-excluded and vivid fills.
+    const rentSamples = [0];
+    for (let rentGbp = 1250; rentGbp <= 3350; rentGbp += 1) {
+      rentSamples.push(rentGbp);
+    }
+    for (const rentGbp of rentSamples) {
+      const vivid = shown(paint("rent", feature(30, rentGbp)));
+      const beyond = shown(paint("rent", feature(75, rentGbp)));
+      expect(dist(beyond, excluded)).toBeGreaterThan(25);
+      expect(dist(vivid, beyond)).toBeGreaterThan(35);
+    }
   });
 
   it("aligns COMMUTE_LEGEND_STOPS 1:1 with the commute fill ramp and separates 15m, 30m, and 45m", () => {
