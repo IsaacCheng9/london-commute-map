@@ -552,8 +552,8 @@ def _parse_bus_xml_bytes(
 
     try:
         root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
-        return None
+    except ET.ParseError as exc:
+        raise ValueError(f"Invalid TransXChange XML in {filename}: {exc}") from exc
 
     service = root.find("t:Services/t:Service", _TXC_NS)
     if service is None:

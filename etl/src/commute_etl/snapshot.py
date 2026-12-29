@@ -804,9 +804,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     """Validate all required and optional artefacts in a snapshot directory.
 
     Checks file presence, parses and validates `timetable.bin` (LCMT v1),
-    `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin` (LCMR v1/v2/v3),
-    `manifest.json` (Schema v1), and optional `h3_cycles.bin` (LCMW v1), and
-    verifies cross-file consistency:
+    `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin`
+    (LCMR v1/v2/v3), `manifest.json` (Schema v1), optional `h3_cycles.bin`
+    (LCMW v1), and optional `timetable_buses.bin` (LCMT v1) +
+    `h3_walks_buses.bin` (LCMW v1), and verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
       - `manifest.hexes == len(walks.hex_h3_indices)`
@@ -815,6 +816,11 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
       - `h3_cycles.bin` presence matches `manifest.has_cycles` and, when
         present, `cycles.num_stations <= timetable.num_stops` and
         `cycles.num_stations == walks.num_stations`
+      - `timetable_buses.bin` and `h3_walks_buses.bin` are both present when
+        `manifest.has_buses` (`hasBuses`) is true and both absent otherwise;
+        when present, every `trip_delay_profile_id` exists in `delays.bin`,
+        `buses_timetable.num_stops >= walks.num_stations`, and
+        `walks.num_stations <= buses_walks.num_stations <= buses_timetable.num_stops`
 
     Args:
         snapshot_dir: Directory containing the snapshot files.
@@ -1155,7 +1161,8 @@ def build_snapshot(
     """Orchestrate building a complete self-contained v1 snapshot directory.
 
     Stages all intermediate files and final artefacts (`timetable.bin`,
-    `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, `rents.bin`, and
+    `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional
+    `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin`, and
     `manifest.json`) in a temporary directory inside `out_dir`, validates the
     complete bundle, and atomically replaces the output files so partial builds
     never corrupt `out_dir`.
@@ -1947,7 +1954,8 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help="Build and publish complete routing snapshot bundles.",
         description=(
             "Build self-contained v1 snapshot directories (timetable.bin, "
-            "delays.bin, h3_walks.bin, optional h3_cycles.bin, rents.bin, "
+            "delays.bin, h3_walks.bin, optional h3_cycles.bin, optional "
+            "timetable_buses.bin and h3_walks_buses.bin, rents.bin, "
             "manifest.json) and publish them to Cloudflare R2."
         ),
     )
@@ -1961,8 +1969,9 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help="Build a complete v1 snapshot directory.",
         description=(
             "Build timetable.bin, delays.bin, h3_walks.bin, optional "
-            "h3_cycles.bin, rents.bin, and manifest.json in one validated "
-            "snapshot directory."
+            "h3_cycles.bin, optional timetable_buses.bin and "
+            "h3_walks_buses.bin, rents.bin, and manifest.json in one "
+            "validated snapshot directory."
         ),
     )
     build_parser.add_argument(

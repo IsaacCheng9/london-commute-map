@@ -581,12 +581,7 @@ def _build_rail_network(
         route = routes.get((line, stops))
         if route is None:
             mode_code = MODES[trip["mode"][0]]
-            if mode_code == 5:
-                name = line if line.startswith("Bus ") else f"Bus {line}"
-            elif line == "DLR" or mode_code in {2, 4}:
-                name = line
-            else:
-                name = f"{line} line"
+            name = line if line == "DLR" or mode_code in {2, 4} else f"{line} line"
             route = routes[line, stops] = Route(
                 name=f"{name} to {trip['station_name'][-1]}",
                 mode=mode_code,

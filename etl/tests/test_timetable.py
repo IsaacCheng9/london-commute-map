@@ -736,22 +736,10 @@ def test_end_to_end_delays_build_wired_into_timetable_build(
             assert parsed_delays.delay_quantiles_s[pid][6] > 0
 
 
-def test_build_supports_bus_mode_and_extra_entrance_slots(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Support TransitMode::Bus (mode 5) and shifted rail platform slots."""
+def test_build_supports_bus_mode_and_extra_entrance_slots() -> None:
+    """Expose TransitMode::Bus (mode 5) and shifted rail platform slots."""
     assert timetable.MODES["bus"] == 5
     assert timetable.MODES["Bus"] == 5
-
-    _, routes, _, _ = _capture(
-        monkeypatch,
-        _trip("B1", "38", [("S1", 480), ("S3", 490)], mode="bus"),
-        _trip("B2", "Bus 149", [("S1", 485), ("S3", 495)], mode="Bus"),
-    )
-    assert [(r.name, r.mode) for r in routes] == [
-        ("Bus 38 to C", 5),
-        ("Bus 149 to C", 5),
-    ]
 
     rail_net = timetable._build_rail_network(
         _trip("V1", "Victoria", [("S1", 480), ("S3", 490)]),

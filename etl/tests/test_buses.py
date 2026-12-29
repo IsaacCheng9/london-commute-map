@@ -710,6 +710,20 @@ def test_parse_tfl_bus_network_vj_timing_overrides_and_mid_route_waits(
     assert trips[1].departures == (500, 508, 516)
 
 
+def test_parse_tfl_bus_network_raises_on_malformed_xml(tmp_path: Path) -> None:
+    """Fail fast with ValueError naming the file when a bus XML is corrupt."""
+    xml_dir = tmp_path / "corrupt_xmls"
+    xml_dir.mkdir()
+    (xml_dir / "tfl_40-38-_-y05-bad.xml").write_text(
+        "<TransXChange><Broken>", encoding="utf-8"
+    )
+
+    with pytest.raises(
+        ValueError, match=r"Invalid TransXChange XML in tfl_40-38-_-y05-bad\.xml"
+    ):
+        parse_tfl_bus_network(xml_dir, weekday=WEEKDAY, saturday=SATURDAY)
+
+
 def test_parse_tfl_bus_network_parallel_matches_sequential(
     tmp_path: Path,
 ) -> None:
