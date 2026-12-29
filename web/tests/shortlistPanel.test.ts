@@ -575,6 +575,35 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
+  it("highlights the row matching selectedHexId with .is-selected and clears it when selection changes", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    const cells = sampleCells();
+    const barkingHex = cells[0]!.h3Index;
+    const finsburyHex = cells[1]!.h3Index;
+
+    const selectedStations = () =>
+      [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")]
+        .filter((row) => row.classList.contains("is-selected"))
+        .map((row) => row.querySelector(".shortlist-row__station")!.textContent);
+
+    panel.update(makeViewState({ cells, selectedHexId: null }));
+    panel.expand();
+    expect(selectedStations()).toEqual([]);
+
+    panel.update(makeViewState({ cells, selectedHexId: barkingHex }));
+    expect(selectedStations()).toEqual(["Barking"]);
+
+    panel.update(makeViewState({ cells, selectedHexId: finsburyHex }));
+    expect(selectedStations()).toEqual(["Finsbury Park"]);
+
+    panel.update(makeViewState({ cells, selectedHexId: null }));
+    expect(selectedStations()).toEqual([]);
+
+    panel.dispose();
+  });
+
   it("omits the walk subtitle fragment when walkMins is missing and renders 0m walk when zero", () => {
     const panel = new ShortlistPanel(host, {
       onSelectArea: vi.fn(),

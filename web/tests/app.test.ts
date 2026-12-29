@@ -2296,6 +2296,100 @@ describe("application routing and map interactions", () => {
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
     await route();
   });
+
+  it("moves focus to the inspector close button when a shortlist row opens the inspector on narrow viewports", async () => {
+    let narrowViewport = true;
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query === "(max-width: 1220px)" && narrowViewport,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    const toggle = el(".shortlist-toggle");
+
+    // 1. Narrow viewport: selecting a shortlist row moves focus to inspector close once rendered.
+    toggle.click();
+    const row = el(".shortlist-row");
+    row.focus();
+    row.click();
+    expect(document.activeElement).toBe(toggle);
+
+    const narrowExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: narrowExplain.requestId,
+      explanation: engine.explainHex(
+        narrowExplain.h3Index,
+        narrowExplain.mode,
+        narrowExplain.trip,
+        narrowExplain.pinA,
+        narrowExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // 2. Narrow viewport: do not steal focus if user moved focus elsewhere while loading.
+    el(".inspector-card__close").click();
+    toggle.click();
+    el(".shortlist-row").click();
+    const searchInput = el('input[aria-label="Search location"]');
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    const movedFocusExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: movedFocusExplain.requestId,
+      explanation: engine.explainHex(
+        movedFocusExplain.h3Index,
+        movedFocusExplain.mode,
+        movedFocusExplain.trip,
+        movedFocusExplain.pinA,
+        movedFocusExplain.pinB,
+      ),
+    });
+    expect(document.activeElement).toBe(searchInput);
+
+    // 3. Wide viewport: shortlist toggle stays visible and retains focus.
+    narrowViewport = false;
+    el(".inspector-card__close").click();
+    toggle.click();
+    el(".shortlist-row").click();
+    expect(document.activeElement).toBe(toggle);
+
+    const wideExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: wideExplain.requestId,
+      explanation: engine.explainHex(
+        wideExplain.h3Index,
+        wideExplain.mode,
+        wideExplain.trip,
+        wideExplain.pinA,
+        wideExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("throws when #shortlist-panel mount node is missing", async () => {
+    vi.resetModules();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+    await expect(import("../src/main")).rejects.toThrow(
+      "Required application mount nodes are missing.",
+    );
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {

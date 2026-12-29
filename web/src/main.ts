@@ -98,14 +98,57 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function bootstrap(): void {
-  const mapEl = document.getElementById("map");
-  const panelEl = document.getElementById("control-panel");
-  const inspectorEl = document.getElementById("inspector-card");
+const SHORTLIST_HIDE_ON_INSPECTOR_MEDIA = "(max-width: 1220px)";
 
-  if (!mapEl || !panelEl || !inspectorEl) {
+function isShortlistHiddenWithInspector(shortlistEl: HTMLElement): boolean {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(SHORTLIST_HIDE_ON_INSPECTOR_MEDIA).matches
+  ) {
+    return true;
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.getComputedStyle === "function"
+  ) {
+    return window.getComputedStyle(shortlistEl).display === "none";
+  }
+  return false;
+}
+
+function isElementFocusable(el: HTMLElement): boolean {
+  if (el.hidden || !el.isConnected) {
+    return false;
+  }
+  if (el instanceof HTMLButtonElement && el.disabled) {
+    return false;
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.getComputedStyle === "function"
+  ) {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function requireMountNode(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) {
     throw new Error("Required application mount nodes are missing.");
   }
+  return el;
+}
+
+function bootstrap(): void {
+  const mapEl = requireMountNode("map");
+  const panelEl = requireMountNode("control-panel");
+  const inspectorEl = requireMountNode("inspector-card");
+  const shortlistEl = requireMountNode("shortlist-panel");
 
   let state: AppState = parseUrlState(
     window.location.search,
@@ -312,19 +355,12 @@ function bootstrap(): void {
   });
 
   const bannerHost = mapEl.parentElement ?? document.body;
-  let shortlistEl = document.getElementById("shortlist-panel");
-  if (!shortlistEl) {
-    shortlistEl = document.createElement("aside");
-    shortlistEl.id = "shortlist-panel";
-    shortlistEl.setAttribute("aria-label", "Best Value Areas Shortlist");
-    bannerHost.appendChild(shortlistEl);
-  }
   const shortlistPanel = new ShortlistPanel(shortlistEl, {
     onSelectArea: (area: ShortlistArea) => {
       setState({ interactionMode: "inspect", mobileSheetExpanded: false });
       mapController.setInteractionMode("inspect");
       mapController.flyTo(area.lon, area.lat, 12);
-      void selectHex(area.hexId);
+      void selectHex(area.hexId, { focusInspectorOnNarrow: true });
     },
     onExpandChange: (expanded: boolean) => {
       if (expanded && state.mobileSheetExpanded) {
@@ -615,7 +651,10 @@ function bootstrap(): void {
     }
   }
 
-  async function selectHex(h3Index: string): Promise<void> {
+  async function selectHex(
+    h3Index: string,
+    options?: { focusInspectorOnNarrow?: boolean },
+  ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
     const current = revision;
@@ -675,7 +714,25 @@ function bootstrap(): void {
         },
         state.rentBedrooms,
       );
+      const activeEl = document.activeElement;
+      const focusEligible =
+        activeEl === null ||
+        activeEl === document.body ||
+        shortlistEl.contains(activeEl);
       refreshShortlistPanel();
+      if (
+        options?.focusInspectorOnNarrow &&
+        focusEligible &&
+        isShortlistHiddenWithInspector(shortlistEl) &&
+        isElementFocusable(inspectorEl)
+      ) {
+        const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
+          ".inspector-card__close",
+        );
+        if (closeBtn && isElementFocusable(closeBtn)) {
+          closeBtn.focus();
+        }
+      }
     } catch (error) {
       if (
         current !== revision ||
