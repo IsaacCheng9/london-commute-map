@@ -1609,3 +1609,323 @@ class TestMultiOsmExtracts:
 
         # Input file contents remained untouched across all collision attempts.
         assert osm_b.read_bytes() == osm_b_bytes
+
+
+class TestCycleMode:
+    """Tests for OSM bicycle-network extraction, one-way handling, and timing."""
+
+    @pytest.mark.parametrize(
+        "tags",
+        [
+            {"highway": "cycleway"},
+            {"highway": "residential"},
+            {"highway": "living_street"},
+            {"highway": "unclassified"},
+            {"highway": "tertiary"},
+            {"highway": "tertiary_link"},
+            {"highway": "secondary"},
+            {"highway": "secondary_link"},
+            {"highway": "primary"},
+            {"highway": "primary_link"},
+            {"highway": "trunk"},
+            {"highway": "trunk_link"},
+            {"highway": "service"},
+            {"highway": "track"},
+            {"highway": "bridleway"},
+            {"highway": "path", "bicycle": "yes"},
+            {"highway": "footway", "bicycle": "designated"},
+            {"highway": "pedestrian", "bicycle": "permissive"},
+            {"highway": "footway", "segregated": "yes"},
+            {"highway": "path", "segregated": "yes"},
+            {"highway": "service", "access": "private", "bicycle": "permissive"},
+            {"highway": "cycleway", "access": "no", "bicycle": "yes"},
+        ],
+    )
+    def test_cyclable_ways_included(self, tags: dict[str, str]) -> None:
+        """Accept bicycle-routable highway tag combinations."""
+        assert walks.is_cyclable_way(tags) is True
+
+    @pytest.mark.parametrize(
+        "tags",
+        [
+            {},
+            {"building": "yes"},
+            {"highway": "motorway"},
+            {"highway": "motorway_link"},
+            {"highway": "motorway", "bicycle": "yes"},
+            {"highway": "steps"},
+            {"highway": "steps", "bicycle": "yes"},
+            {"highway": "bus_guideway"},
+            {"highway": "raceway"},
+            {"highway": "proposed"},
+            {"highway": "construction"},
+            {"highway": "corridor"},
+            {"highway": "footway"},
+            {"highway": "path"},
+            {"highway": "pedestrian"},
+            {"highway": "residential", "bicycle": "no"},
+            {"highway": "cycleway", "bicycle": "private"},
+            {"highway": "footway", "bicycle": "dismount"},
+            {"highway": "footway", "bicycle": "dismount", "segregated": "yes"},
+            {"highway": "service", "access": "private"},
+            {"highway": "track", "access": "no"},
+            {"highway": "footway", "access": "private", "segregated": "yes"},
+        ],
+    )
+    def test_non_cyclable_ways_excluded(self, tags: dict[str, str]) -> None:
+        """Reject motorways, steps, private, dismount, and bare footways."""
+        assert walks.is_cyclable_way(tags) is False
+
+    def test_cycle_oneway_reverse_dijkstra_directionality(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Model home->station travel via reversed edges on one-way streets."""
+        base_lat, base_lon = 51.5308, -0.1238
+        # Four isolated pairs separated by ~5 km so stations never cross-snap.
+        p1_a = (base_lat, base_lon)
+        p1_b = (_offset_lat_m(base_lat, 500.0), base_lon)
+
+        p2_lat = _offset_lat_m(base_lat, 5000.0)
+        p2_a = (p2_lat, base_lon)
+        p2_b = (_offset_lat_m(p2_lat, 500.0), base_lon)
+
+        p3_lon = _offset_lon_m(base_lat, base_lon, 5000.0)
+        p3_a = (base_lat, p3_lon)
+        p3_b = (_offset_lat_m(base_lat, 500.0), p3_lon)
+
+        p4_a = (p2_lat, p3_lon)
+        p4_b = (_offset_lat_m(p2_lat, 500.0), p3_lon)
+
+        p5_lat = _offset_lat_m(base_lat, 10000.0)
+        p5_a = (p5_lat, base_lon)
+        p5_b = (_offset_lat_m(p5_lat, 500.0), base_lon)
+
+        osm_path = _write_osm_xml(
+            tmp_path / "oneway_cycle.osm",
+            f"""
+            <!-- Pair 1: oneway=yes (1 -> 2), home 1 to station 2. -->
+            <node id="1" lat="{p1_a[0]:.7f}" lon="{p1_a[1]:.7f}"/>
+            <node id="2" lat="{p1_b[0]:.7f}" lon="{p1_b[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/><nd ref="2"/>
+              <tag k="highway" v="residential"/>
+              <tag k="oneway" v="yes"/>
+            </way>
+
+            <!-- Pair 2: oneway=-1 (4 -> 3), home 4 to station 3. -->
+            <node id="3" lat="{p2_a[0]:.7f}" lon="{p2_a[1]:.7f}"/>
+            <node id="4" lat="{p2_b[0]:.7f}" lon="{p2_b[1]:.7f}"/>
+            <way id="20">
+              <nd ref="3"/><nd ref="4"/>
+              <tag k="highway" v="residential"/>
+              <tag k="oneway" v="-1"/>
+            </way>
+
+            <!-- Pair 3: oneway=yes with oneway:bicycle=no (two-way for bikes). -->
+            <node id="5" lat="{p3_a[0]:.7f}" lon="{p3_a[1]:.7f}"/>
+            <node id="6" lat="{p3_b[0]:.7f}" lon="{p3_b[1]:.7f}"/>
+            <way id="30">
+              <nd ref="5"/><nd ref="6"/>
+              <tag k="highway" v="residential"/>
+              <tag k="oneway" v="yes"/>
+              <tag k="oneway:bicycle" v="no"/>
+            </way>
+
+            <!-- Pair 4: oneway=yes with contraflow cycleway:left=opposite_lane. -->
+            <node id="7" lat="{p4_a[0]:.7f}" lon="{p4_a[1]:.7f}"/>
+            <node id="8" lat="{p4_b[0]:.7f}" lon="{p4_b[1]:.7f}"/>
+            <way id="40">
+              <nd ref="7"/><nd ref="8"/>
+              <tag k="highway" v="tertiary"/>
+              <tag k="oneway" v="1"/>
+              <tag k="cycleway:left" v="opposite_lane"/>
+            </way>
+
+            <!-- Pair 5: oneway=true with contraflow cycleway=opposite. -->
+            <node id="9" lat="{p5_a[0]:.7f}" lon="{p5_a[1]:.7f}"/>
+            <node id="10" lat="{p5_b[0]:.7f}" lon="{p5_b[1]:.7f}"/>
+            <way id="50">
+              <nd ref="9"/><nd ref="10"/>
+              <tag k="highway" v="residential"/>
+              <tag k="oneway" v="true"/>
+              <tag k="cycleway" v="opposite"/>
+            </way>
+            """,
+        )
+
+        graph = walks.extract_walk_graph(osm_path, access_mode="cycle")
+        assert graph.ways_parsed == 5
+
+        # Reverse Dijkstra edges:
+        # Pair 1 (oneway=yes, 1->2): edge 2 -> 1 only.
+        assert [nbr for nbr, _ in graph.adj.get(2, ())] == [1]
+        assert graph.adj.get(1, []) == []
+
+        # Pair 2 (oneway=-1, 4->3): edge 3 -> 4 only.
+        assert [nbr for nbr, _ in graph.adj.get(3, ())] == [4]
+        assert graph.adj.get(4, []) == []
+
+        # Pairs 3, 4, 5: contraflow/exemption -> bidirectional edges.
+        for u, v in [(5, 6), (7, 8), (9, 10)]:
+            assert [nbr for nbr, _ in graph.adj[u]] == [v]
+            assert [nbr for nbr, _ in graph.adj[v]] == [u]
+
+        # End-to-end check on Pair 1: station at node 2 reaches home 1, but
+        # station at node 1 cannot reach node 2.
+        h3_1 = h3.str_to_int(h3.latlng_to_cell(*p1_a, 9))
+        h3_2 = h3.str_to_int(h3.latlng_to_cell(*p1_b, 9))
+        h3_3 = h3.str_to_int(h3.latlng_to_cell(*p2_a, 9))
+        h3_4 = h3.str_to_int(h3.latlng_to_cell(*p2_b, 9))
+        h3_5 = h3.str_to_int(h3.latlng_to_cell(*p3_a, 9))
+        h3_6 = h3.str_to_int(h3.latlng_to_cell(*p3_b, 9))
+
+        stations = [
+            walks.Station(0, *p1_b, "StationAt2"),
+            walks.Station(1, *p1_a, "StationAt1"),
+            walks.Station(2, *p2_a, "StationAt3"),
+            walks.Station(3, *p2_b, "StationAt4"),
+            walks.Station(4, *p3_a, "StationAt5"),
+            walks.Station(5, *p3_b, "StationAt6"),
+        ]
+        res = walks.compute_walks_table(graph, stations, access_mode="cycle")
+
+        # 500 m at 15 km/h = 2 min ride + 2 min default lock overhead = 4 min.
+        assert dict(res.table.station_edges(0)) == {h3_2: 0, h3_1: 4}
+        assert dict(res.table.station_edges(1)) == {h3_1: 0}
+        assert dict(res.table.station_edges(2)) == {h3_3: 0, h3_4: 4}
+        assert dict(res.table.station_edges(3)) == {h3_4: 0}
+        assert dict(res.table.station_edges(4)) == {h3_5: 0, h3_6: 4}
+        assert dict(res.table.station_edges(5)) == {h3_6: 0, h3_5: 4}
+
+    def test_build_walks_cycle_mode_timing_overhead_filtering_and_lcmw_roundtrip(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Verify 15 km/h timing, 2m lock overhead, tag filtering, and LCMW v1."""
+        base_lat, base_lon = 51.5308, -0.1238
+        n_500m = (_offset_lat_m(base_lat, 500.0), base_lon)  # 2m ride + 2m = 4m.
+        n_1000m = (base_lat, _offset_lon_m(base_lat, base_lon, 1000.0))  # 4m + 2m = 6m.
+        n_7500m = (
+            _offset_lat_m(base_lat, -7500.0),
+            base_lon,
+        )  # 30m + 2m = 32m -> pruned.
+        n_steps = (base_lat, _offset_lon_m(base_lat, base_lon, -500.0))  # excluded.
+        n_foot_only = (
+            _offset_lat_m(base_lat, 500.0),
+            _offset_lon_m(base_lat, base_lon, 500.0),
+        )
+        n_foot_bike = (
+            _offset_lat_m(base_lat, -500.0),
+            _offset_lon_m(base_lat, base_lon, 500.0),
+        )
+
+        osm_path = _write_osm_xml(
+            tmp_path / "cycle_e2e.osm",
+            f"""
+            <node id="1" lat="{base_lat:.7f}" lon="{base_lon:.7f}"/>
+            <node id="2" lat="{n_500m[0]:.7f}" lon="{n_500m[1]:.7f}"/>
+            <node id="3" lat="{n_1000m[0]:.7f}" lon="{n_1000m[1]:.7f}"/>
+            <node id="4" lat="{n_7500m[0]:.7f}" lon="{n_7500m[1]:.7f}"/>
+            <node id="5" lat="{n_steps[0]:.7f}" lon="{n_steps[1]:.7f}"/>
+            <node id="6" lat="{n_foot_only[0]:.7f}" lon="{n_foot_only[1]:.7f}"/>
+            <node id="7" lat="{n_foot_bike[0]:.7f}" lon="{n_foot_bike[1]:.7f}"/>
+
+            <way id="100">
+              <nd ref="1"/><nd ref="2"/>
+              <tag k="highway" v="cycleway"/>
+            </way>
+            <way id="101">
+              <nd ref="1"/><nd ref="3"/>
+              <tag k="highway" v="residential"/>
+            </way>
+            <way id="102">
+              <nd ref="1"/><nd ref="4"/>
+              <tag k="highway" v="secondary"/>
+            </way>
+            <way id="103">
+              <nd ref="1"/><nd ref="5"/>
+              <tag k="highway" v="steps"/>
+            </way>
+            <way id="104">
+              <nd ref="1"/><nd ref="6"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="105">
+              <nd ref="1"/><nd ref="7"/>
+              <tag k="highway" v="footway"/>
+              <tag k="bicycle" v="yes"/>
+            </way>
+            """,
+        )
+        stations_path = tmp_path / "stations.csv"
+        stations_path.write_text(
+            f"station_id,lat,lon\n0,{base_lat:.7f},{base_lon:.7f}\n",
+            encoding="utf-8",
+        )
+        out_bin = tmp_path / "h3_cycles.bin"
+
+        result = walks.build_walks(
+            osm_path=osm_path,
+            stations_path=stations_path,
+            out_path=out_bin,
+            access_mode="cycle",
+        )
+
+        # Only cycleway, residential, secondary, and footway+bicycle=yes parsed.
+        assert result.graph_ways == 4
+        raw = out_bin.read_bytes()
+        magic, version, flags = struct.unpack_from("<4sHH", raw, 0)
+        assert (magic, version, flags) == (b"LCMW", 1, 0)
+        decoded = walks.read_walks_bin(out_bin)
+        assert decoded == result.table
+
+        h3_origin = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
+        h3_500m = h3.str_to_int(h3.latlng_to_cell(*n_500m, 9))
+        h3_1000m = h3.str_to_int(h3.latlng_to_cell(*n_1000m, 9))
+        h3_7500m = h3.str_to_int(h3.latlng_to_cell(*n_7500m, 9))
+        h3_steps = h3.str_to_int(h3.latlng_to_cell(*n_steps, 9))
+        h3_foot_only = h3.str_to_int(h3.latlng_to_cell(*n_foot_only, 9))
+        h3_foot_bike = h3.str_to_int(h3.latlng_to_cell(*n_foot_bike, 9))
+
+        edges = dict(decoded.station_edges(0))
+        assert edges[h3_origin] == 0
+        assert edges[h3_500m] == 4
+        assert edges[h3_1000m] == 6
+        assert h3_foot_bike in edges
+        assert h3_7500m not in edges
+        assert h3_steps not in edges
+        assert h3_foot_only not in edges
+
+        # Zero overhead reaches the 7500 m node at exactly 30 minutes.
+        zero_oh_bin = tmp_path / "h3_cycles_zero_oh.bin"
+        res_zero = walks.build_walks(
+            osm_path=osm_path,
+            stations_path=stations_path,
+            out_path=zero_oh_bin,
+            access_mode="cycle",
+            access_overhead_mins=0.0,
+        )
+        edges_zero = dict(res_zero.table.station_edges(0))
+        assert edges_zero[h3_500m] == 2
+        assert edges_zero[h3_1000m] == 4
+        assert edges_zero[h3_7500m] == 30
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"access_mode": "drive"}, "access_mode"),
+            ({"access_overhead_mins": -0.5}, "access_overhead_mins"),
+            ({"access_overhead_mins": math.nan}, "access_overhead_mins"),
+            ({"access_overhead_mins": math.inf}, "access_overhead_mins"),
+            ({"access_overhead_mins": True}, "access_overhead_mins"),
+        ],
+    )
+    def test_validate_parameters_rejects_invalid_access_mode_and_overhead(
+        self,
+        kwargs: dict[str, object],
+        match: str,
+    ) -> None:
+        """Reject unsupported access_mode and invalid access_overhead_mins."""
+        with pytest.raises(ValueError, match=match):
+            walks._validate_parameters(**kwargs)  # type: ignore[arg-type]

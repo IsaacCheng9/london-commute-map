@@ -1,4 +1,4 @@
-"""OSM footpath graph extraction and H3 Resolution-9 walking-shed ETL."""
+"""OSM footpath/cycleway graph extraction and H3 Resolution-9 access-shed ETL."""
 
 import argparse
 import heapq
@@ -10,11 +10,13 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import h3
 import osmium
 import polars as pl
+
+AccessMode = Literal["walk", "cycle"]
 
 WALKS_MAGIC = b"LCMW"
 WALKS_VERSION = 1
@@ -29,8 +31,12 @@ _MAX_U32 = 0xFFFF_FFFF
 _MAX_U64 = 0xFFFF_FFFF_FFFF_FFFF
 _EARTH_RADIUS_M = 6_371_008.8
 
+DEFAULT_ACCESS_MODE: AccessMode = "walk"
 DEFAULT_MAX_WALK_MINS = 30
 DEFAULT_WALK_SPEED_KMH = 4.8
+DEFAULT_CYCLE_SPEED_KMH = 15.0
+DEFAULT_WALK_OVERHEAD_MINS = 0.0
+DEFAULT_CYCLE_OVERHEAD_MINS = 2.0
 DEFAULT_STEPS_PENALTY = 1.25
 DEFAULT_MAX_SNAP_M = 300.0
 
@@ -66,12 +72,52 @@ RESTRICTED_HIGHWAYS: frozenset[str] = frozenset(
     }
 )
 
+CYCLABLE_HIGHWAYS: frozenset[str] = frozenset(
+    {
+        "cycleway",
+        "residential",
+        "living_street",
+        "unclassified",
+        "tertiary",
+        "tertiary_link",
+        "secondary",
+        "secondary_link",
+        "primary",
+        "primary_link",
+        "trunk",
+        "trunk_link",
+        "service",
+        "track",
+        "bridleway",
+    }
+)
+
+CONDITIONAL_CYCLE_HIGHWAYS: frozenset[str] = frozenset(
+    {
+        "path",
+        "footway",
+        "pedestrian",
+    }
+)
+
 _FORBIDDEN_ACCESS_VALUES: frozenset[str] = frozenset({"no", "private"})
 _PERMITTED_FOOT_VALUES: frozenset[str] = frozenset({"yes", "designated", "permissive"})
 _RESTRICTED_FOOT_ALLOW_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "sidewalk"}
 )
 _WALKABLE_SIDEWALK_VALUES: frozenset[str] = frozenset({"yes", "both", "left", "right"})
+_FORBIDDEN_BICYCLE_VALUES: frozenset[str] = frozenset({"no", "private", "dismount"})
+_PERMITTED_BICYCLE_VALUES: frozenset[str] = frozenset(
+    {"yes", "designated", "permissive"}
+)
+_ONEWAY_FORWARD_VALUES: frozenset[str] = frozenset({"yes", "1", "true"})
+_ONEWAY_REVERSE_VALUES: frozenset[str] = frozenset({"-1", "reverse"})
+_CONTRAFLOW_CYCLEWAY_KEYS: tuple[str, ...] = (
+    "cycleway",
+    "cycleway:left",
+    "cycleway:right",
+    "cycleway:both",
+)
 
 WALKS_PARQUET_SCHEMA: dict[str, pl.DataType] = {
     "station_id": pl.UInt16(),
@@ -214,24 +260,54 @@ class WalksBuildResult:
     unsnapped_stations: int
 
 
+def _resolve_speed_kmh(
+    access_mode: AccessMode,
+    walk_speed_kmh: float | None,
+) -> float:
+    """Resolve effective travel speed in km/h for the chosen access mode."""
+    if walk_speed_kmh is not None:
+        return walk_speed_kmh
+    return DEFAULT_CYCLE_SPEED_KMH if access_mode == "cycle" else DEFAULT_WALK_SPEED_KMH
+
+
+def _resolve_overhead_mins(
+    access_mode: AccessMode,
+    access_overhead_mins: float | None,
+) -> float:
+    """Resolve fixed station access overhead in minutes for the chosen mode."""
+    if access_overhead_mins is not None:
+        return access_overhead_mins
+    return (
+        DEFAULT_CYCLE_OVERHEAD_MINS
+        if access_mode == "cycle"
+        else DEFAULT_WALK_OVERHEAD_MINS
+    )
+
+
 def _validate_parameters(
     *,
     max_walk_mins: int = DEFAULT_MAX_WALK_MINS,
     walk_speed_kmh: float = DEFAULT_WALK_SPEED_KMH,
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
+    access_mode: AccessMode = DEFAULT_ACCESS_MODE,
+    access_overhead_mins: float = DEFAULT_WALK_OVERHEAD_MINS,
 ) -> None:
-    """Validate walking-shed build parameters before parsing OSM data.
+    """Validate access-shed build parameters before parsing OSM data.
 
     Args:
-        max_walk_mins: Maximum walking cutoff in minutes (0..=30).
-        walk_speed_kmh: Pedestrian walking speed in km/h (> 0).
+        max_walk_mins: Maximum access cutoff in minutes (0..=30).
+        walk_speed_kmh: Travel speed in km/h (> 0).
         max_snap_m: Maximum station-to-graph snap radius in metres (>= 0).
         steps_penalty: Multiplicative cost penalty on highway=steps (>= 1).
+        access_mode: Access mode, either 'walk' or 'cycle'.
+        access_overhead_mins: Fixed station overhead in minutes (>= 0).
 
     Raises:
         ValueError: If any parameter is out of its valid domain.
     """
+    if access_mode not in ("walk", "cycle"):
+        raise ValueError(f"access_mode must be 'walk' or 'cycle', got {access_mode!r}")
     if (
         isinstance(max_walk_mins, bool)
         or not isinstance(max_walk_mins, int)
@@ -253,6 +329,15 @@ def _validate_parameters(
     if not math.isfinite(steps_penalty) or steps_penalty < 1.0:
         raise ValueError(
             f"steps_penalty must be a finite number >= 1.0, got {steps_penalty!r}"
+        )
+    if (
+        isinstance(access_overhead_mins, bool)
+        or not math.isfinite(access_overhead_mins)
+        or access_overhead_mins < 0.0
+    ):
+        raise ValueError(
+            "access_overhead_mins must be a non-negative finite number, "
+            f"got {access_overhead_mins!r}"
         )
 
 
@@ -316,75 +401,140 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
     return highway in WALKABLE_HIGHWAYS
 
 
+def is_cyclable_way(tags: Mapping[str, str] | Any) -> bool:
+    """Return True if OSM way tags describe a bicycle-routable way.
+
+    Excludes motorways, steps, bus_guideway, raceway, proposed, construction,
+    ways with bicycle=no/private/dismount, and ways with access=no/private
+    unless bicycle=yes/designated/permissive. Includes path, footway, and
+    pedestrian ways only when bicycle is explicitly permitted or
+    segregated=yes.
+
+    Args:
+        tags: Mapping or osmium TagList supporting .get(key).
+
+    Returns:
+        True when cyclists may ride along the way, False otherwise.
+    """
+    highway = tags.get("highway")
+    if highway is None:
+        return False
+
+    bicycle = tags.get("bicycle")
+    if bicycle in _FORBIDDEN_BICYCLE_VALUES:
+        return False
+
+    access = tags.get("access")
+    if access in _FORBIDDEN_ACCESS_VALUES and bicycle not in _PERMITTED_BICYCLE_VALUES:
+        return False
+
+    if highway in CYCLABLE_HIGHWAYS:
+        return True
+
+    if highway in CONDITIONAL_CYCLE_HIGHWAYS:
+        return bicycle in _PERMITTED_BICYCLE_VALUES or tags.get("segregated") == "yes"
+
+    return False
+
+
+def _has_contraflow_cycleway(tags: Mapping[str, str] | Any) -> bool:
+    """Return True when any cycleway tag grants contraflow cycling."""
+    for key in _CONTRAFLOW_CYCLEWAY_KEYS:
+        value = tags.get(key)
+        if value is not None and value.startswith("opposite"):
+            return True
+    return False
+
+
+def _cycle_way_directions(tags: Mapping[str, str] | Any) -> tuple[bool, bool]:
+    """Return (allow_forward, allow_backward) cyclist travel along a way.
+
+    Forward follows the way's node order (A -> B); backward runs against node
+    order (B -> A). Respects oneway:bicycle overrides and contraflow cycleway
+    tags (cycleway=opposite*, cycleway:left=opposite*, cycleway:right=opposite*).
+
+    Args:
+        tags: Mapping or osmium TagList supporting .get(key).
+
+    Returns:
+        Tuple of booleans (allow_forward, allow_backward).
+    """
+    oneway_bicycle = tags.get("oneway:bicycle")
+    if oneway_bicycle == "no":
+        return True, True
+    if oneway_bicycle in _ONEWAY_FORWARD_VALUES:
+        return True, False
+    if oneway_bicycle in _ONEWAY_REVERSE_VALUES:
+        return False, True
+
+    if _has_contraflow_cycleway(tags):
+        return True, True
+
+    oneway = tags.get("oneway")
+    if oneway in _ONEWAY_FORWARD_VALUES:
+        return True, False
+    if oneway in _ONEWAY_REVERSE_VALUES:
+        return False, True
+    return True, True
+
+
 class _WalkGraphHandler(osmium.SimpleHandler):
-    """Extract undirected pedestrian graph edges from one or more OSM files."""
+    """Extract pedestrian or bicycle routing edges from one or more OSM files."""
 
     def __init__(
         self,
         walk_speed_mps: float,
         steps_penalty: float,
         *,
+        access_mode: AccessMode = DEFAULT_ACCESS_MODE,
         deduplicate_ways: bool = False,
     ) -> None:
         super().__init__()
         self._walk_speed_mps = walk_speed_mps
         self._steps_penalty = steps_penalty
+        self._access_mode = access_mode
         self._seen_way_ids: set[int] | None = set() if deduplicate_ways else None
         self.coords: dict[int, tuple[float, float]] = {}
         self.adj: dict[int, list[tuple[int, float]]] = {}
         self.ways_parsed = 0
 
-    def _add_edge(self, u: int, v: int, walk_s: float) -> bool:
-        """Insert or improve undirected edge (u, v) without duplicating it.
+    def _add_directed_edge(self, u: int, v: int, edge_s: float) -> bool:
+        """Insert or improve directed edge u -> v without duplicating it.
 
         Returns True when a new edge is inserted or an existing edge's weight
         is strictly reduced, and False when an equal or faster edge already
         exists.
         """
         adj_u = self.adj.get(u)
-        adj_v = self.adj.get(v)
         if adj_u is None:
-            self.adj[u] = [(v, walk_s)]
-            if adj_v is None:
-                self.adj[v] = [(u, walk_s)]
-            else:
-                adj_v.append((u, walk_s))
-            return True
-        if adj_v is None:
-            adj_u.append((v, walk_s))
-            self.adj[v] = [(u, walk_s)]
+            self.adj[u] = [(v, edge_s)]
             return True
 
-        # Both endpoints already exist; scan the shorter adjacency list to
-        # deduplicate overlapping extracts or parallel ways with zero extra
-        # edge-set memory overhead.
-        if len(adj_u) <= len(adj_v):
-            short_adj, target_nbr, other_adj, other_nbr = adj_u, v, adj_v, u
-        else:
-            short_adj, target_nbr, other_adj, other_nbr = adj_v, u, adj_u, v
-
-        for idx, (nbr, existing_s) in enumerate(short_adj):
-            if nbr == target_nbr:
-                if walk_s < existing_s:
-                    short_adj[idx] = (target_nbr, walk_s)
-                    for other_idx, (o_nbr, _) in enumerate(other_adj):
-                        if o_nbr == other_nbr:
-                            other_adj[other_idx] = (other_nbr, walk_s)
-                            break
+        for idx, (nbr, existing_s) in enumerate(adj_u):
+            if nbr == v:
+                if edge_s < existing_s:
+                    adj_u[idx] = (v, edge_s)
                     return True
                 return False
 
-        adj_u.append((v, walk_s))
-        adj_v.append((u, walk_s))
+        adj_u.append((v, edge_s))
         return True
 
     def way(self, w: Any) -> None:
-        """Process one OSM way and add walkable consecutive node edges."""
-        if not is_walkable_way(w.tags):
-            return
+        """Process one OSM way and add routable consecutive node edges."""
+        if self._access_mode == "cycle":
+            if not is_cyclable_way(w.tags):
+                return
+            allow_forward, allow_backward = _cycle_way_directions(w.tags)
+            multiplier = 1.0
+        else:
+            if not is_walkable_way(w.tags):
+                return
+            allow_forward, allow_backward = True, True
+            multiplier = (
+                self._steps_penalty if w.tags.get("highway") == "steps" else 1.0
+            )
 
-        highway = w.tags.get("highway")
-        multiplier = self._steps_penalty if highway == "steps" else 1.0
         has_segment = False
 
         prev_ref: int | None = None
@@ -401,8 +551,19 @@ class _WalkGraphHandler(osmium.SimpleHandler):
             if prev_ref is not None and ref != prev_ref:
                 has_segment = True
                 dist_m = haversine_m(prev_lat, prev_lon, lat, lon)
-                walk_s = (dist_m / self._walk_speed_mps) * multiplier
-                if self._add_edge(prev_ref, ref, walk_s):
+                edge_s = (dist_m / self._walk_speed_mps) * multiplier
+                added = False
+                # Dijkstra runs outward from each station to nearby H3 hexes,
+                # representing travel from home to the station. Forward travel
+                # along a one-way street (prev_ref -> ref) therefore maps to
+                # the reversed edge (ref -> prev_ref) in reverse Dijkstra, and
+                # reverse travel (ref -> prev_ref, e.g. oneway=-1) maps to
+                # (prev_ref -> ref).
+                if allow_forward:
+                    added = self._add_directed_edge(ref, prev_ref, edge_s) or added
+                if allow_backward:
+                    added = self._add_directed_edge(prev_ref, ref, edge_s) or added
+                if added:
                     if prev_ref not in self.coords:
                         self.coords[prev_ref] = (prev_lat, prev_lon)
                     if ref not in self.coords:
@@ -474,43 +635,50 @@ def _normalize_osm_paths(osm_path: Path | Sequence[Path]) -> tuple[Path, ...]:
 def extract_walk_graph(
     osm_path: Path | Sequence[Path],
     *,
-    walk_speed_kmh: float = DEFAULT_WALK_SPEED_KMH,
+    walk_speed_kmh: float | None = None,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
+    access_mode: AccessMode = DEFAULT_ACCESS_MODE,
 ) -> WalkGraph:
-    """Extract a pedestrian routing graph from one or more OSM files.
+    """Extract a pedestrian or bicycle routing graph from one or more OSM files.
 
     When multiple extracts are provided, duplicate references to the same
     underlying file are collapsed in first-seen order, OSM nodes are
-    deduplicated by node ID, and undirected edges across overlapping extract
-    borders are deduplicated while retaining the minimum walk time.
-    Multi-extract inputs should preserve complete border-crossing ways (such as
-    Geofabrik regional PBFs) so ways stitch across extract boundaries.
+    deduplicated by node ID, and edges across overlapping extract borders are
+    deduplicated while retaining the minimum travel time. In 'cycle' mode,
+    one-way ways are stored in reverse-Dijkstra direction so searching outward
+    from a station yields home-to-station cycling times.
 
     Args:
         osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
             sequence of paths to merge into one graph.
-        walk_speed_kmh: Walking speed in km/h (default 4.8).
-        steps_penalty: Time multiplier applied to highway=steps ways.
+        walk_speed_kmh: Travel speed in km/h (defaults to 4.8 in 'walk' mode
+            and 15.0 in 'cycle' mode).
+        steps_penalty: Time multiplier applied to highway=steps ways in 'walk'
+            mode.
+        access_mode: Routing network mode, either 'walk' or 'cycle'.
 
     Returns:
-        Undirected WalkGraph with node coordinates and weighted edge lists.
+        WalkGraph with node coordinates and weighted adjacency lists.
 
     Raises:
         TypeError: If osm_path is not a Path or sequence of Paths.
         FileNotFoundError: If any OSM file does not exist.
         ValueError: If osm_path is empty, contains a directory or non-regular
-            file, or walk_speed_kmh/steps_penalty is invalid.
+            file, or routing parameters are invalid.
     """
+    resolved_speed_kmh = _resolve_speed_kmh(access_mode, walk_speed_kmh)
     _validate_parameters(
-        walk_speed_kmh=walk_speed_kmh,
+        walk_speed_kmh=resolved_speed_kmh,
         steps_penalty=steps_penalty,
+        access_mode=access_mode,
     )
     osm_paths = _normalize_osm_paths(osm_path)
 
-    walk_speed_mps = walk_speed_kmh * (1000.0 / 3600.0)
+    speed_mps = resolved_speed_kmh * (1000.0 / 3600.0)
     handler = _WalkGraphHandler(
-        walk_speed_mps=walk_speed_mps,
+        walk_speed_mps=speed_mps,
         steps_penalty=steps_penalty,
+        access_mode=access_mode,
         deduplicate_ways=len(osm_paths) > 1,
     )
     for path in osm_paths:
@@ -730,23 +898,30 @@ def compute_walks_table(
     stations: Sequence[Station],
     *,
     max_walk_mins: int = DEFAULT_MAX_WALK_MINS,
-    walk_speed_kmh: float = DEFAULT_WALK_SPEED_KMH,
+    walk_speed_kmh: float | None = None,
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
+    access_mode: AccessMode = DEFAULT_ACCESS_MODE,
+    access_overhead_mins: float | None = None,
 ) -> WalksComputeResult:
-    """Compute bounded H3 Resolution-9 walking sheds for all stations.
+    """Compute bounded H3 Resolution-9 access sheds for all stations.
 
     Snaps each station to the nearest node in graph within max_snap_m, runs
-    bounded Dijkstra up to max_walk_mins including the initial snap walk time,
-    projects reached nodes onto H3 Resolution-9 cells keeping the minimum walk
-    time per (station, hex), and always includes each station's own H3 cell at
-    0 minutes.
+    bounded Dijkstra up to max_walk_mins including snap time and any fixed
+    access overhead (e.g. bike locking/unlocking), projects reached nodes onto
+    H3 Resolution-9 cells keeping the minimum access time per (station, hex),
+    and always includes each station's own H3 cell at 0 minutes.
 
     Args:
-        graph: Undirected pedestrian WalkGraph.
+        graph: Pedestrian or bicycle WalkGraph.
         stations: Sequence of stations with contiguous station_id 0..N-1.
-        max_walk_mins: Inclusive walking-time cutoff in minutes (0..=30).
-        walk_speed_kmh: Walking speed in km/h used for snap distance timing.
+        max_walk_mins: Inclusive access-time cutoff in minutes (0..=30).
+        walk_speed_kmh: Travel speed in km/h used for snap distance timing
+            (defaults to 4.8 in 'walk' mode and 15.0 in 'cycle' mode).
         max_snap_m: Maximum station-to-graph snap distance in metres.
+        access_mode: Access mode, either 'walk' or 'cycle'.
+        access_overhead_mins: Fixed station overhead in minutes added to
+            network travel times (defaults to 0.0 in 'walk' mode and 2.0 in
+            'cycle' mode).
 
     Returns:
         WalksComputeResult containing the validated WalksTable and snap stats.
@@ -755,10 +930,14 @@ def compute_walks_table(
         ValueError: If parameters, station ordering, or H3 hex count limits are
             violated.
     """
+    resolved_speed_kmh = _resolve_speed_kmh(access_mode, walk_speed_kmh)
+    resolved_overhead_mins = _resolve_overhead_mins(access_mode, access_overhead_mins)
     _validate_parameters(
         max_walk_mins=max_walk_mins,
-        walk_speed_kmh=walk_speed_kmh,
+        walk_speed_kmh=resolved_speed_kmh,
         max_snap_m=max_snap_m,
+        access_mode=access_mode,
+        access_overhead_mins=resolved_overhead_mins,
     )
 
     ordered_stations = sorted(stations, key=lambda s: s.station_id)
@@ -773,7 +952,8 @@ def compute_walks_table(
                 f"station_id {station.station_id} exceeds u16 limit ({MAX_STATION_ID})"
             )
 
-    walk_speed_mps = walk_speed_kmh * (1000.0 / 3600.0)
+    speed_mps = resolved_speed_kmh * (1000.0 / 3600.0)
+    overhead_secs = resolved_overhead_mins * 60.0
     max_walk_secs = max_walk_mins * 60.0
     grid = _SpatialGridIndex(graph.coords, max_snap_m)
 
@@ -796,11 +976,11 @@ def compute_walks_table(
         else:
             snapped_stations += 1
             snap_node, snap_dist_m = snapped
-            snap_secs = snap_dist_m / walk_speed_mps
+            initial_secs = (snap_dist_m / speed_mps) + overhead_secs
             reached = _dijkstra_bounded(
                 graph.adj,
                 snap_node,
-                snap_secs,
+                initial_secs,
                 max_walk_secs,
             )
             for node_id, secs in reached.items():
@@ -1178,11 +1358,13 @@ def build_walks(
     *,
     parquet_out: Path | None = None,
     max_walk_mins: int = DEFAULT_MAX_WALK_MINS,
-    walk_speed_kmh: float = DEFAULT_WALK_SPEED_KMH,
+    walk_speed_kmh: float | None = None,
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
+    access_mode: AccessMode = DEFAULT_ACCESS_MODE,
+    access_overhead_mins: float | None = None,
 ) -> WalksBuildResult:
-    """Build an LCMW v1 walking-shed snapshot from OSM and station inputs.
+    """Build an LCMW v1 walking or cycling access-shed snapshot from OSM inputs.
 
     Duplicate references to the same OSM file are collapsed in first-seen
     order, and overlapping extracts are merged without duplicating graph edges.
@@ -1193,14 +1375,19 @@ def build_walks(
         osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
             sequence of paths to merge.
         stations_path: Path to a stations CSV or Parquet file.
-        out_path: Destination path for h3_walks.bin.
+        out_path: Destination path for h3_walks.bin or h3_cycles.bin.
         parquet_out: Optional path for a (station_id, hex_h3, walk_mins) ZSTD
             Parquet export.
-        max_walk_mins: Maximum walking cutoff in minutes (default 30, max 30).
-        walk_speed_kmh: Walking speed in km/h (default 4.8).
+        max_walk_mins: Maximum access cutoff in minutes (default 30, max 30).
+        walk_speed_kmh: Travel speed in km/h (defaults to 4.8 in 'walk' mode
+            and 15.0 in 'cycle' mode).
         max_snap_m: Maximum station-to-graph snap radius in metres (default
             300.0).
-        steps_penalty: Multiplicative penalty for highway=steps (default 1.25).
+        steps_penalty: Multiplicative penalty for highway=steps in 'walk' mode
+            (default 1.25).
+        access_mode: Access mode, either 'walk' or 'cycle' (default 'walk').
+        access_overhead_mins: Fixed station overhead in minutes (defaults to
+            0.0 in 'walk' mode and 2.0 in 'cycle' mode).
 
     Returns:
         WalksBuildResult summarising the generated snapshot and statistics.
@@ -1211,11 +1398,15 @@ def build_walks(
         ValueError: If parameters, inputs, output collisions, or output bounds
             are invalid.
     """
+    resolved_speed_kmh = _resolve_speed_kmh(access_mode, walk_speed_kmh)
+    resolved_overhead_mins = _resolve_overhead_mins(access_mode, access_overhead_mins)
     _validate_parameters(
         max_walk_mins=max_walk_mins,
-        walk_speed_kmh=walk_speed_kmh,
+        walk_speed_kmh=resolved_speed_kmh,
         max_snap_m=max_snap_m,
         steps_penalty=steps_penalty,
+        access_mode=access_mode,
+        access_overhead_mins=resolved_overhead_mins,
     )
     osm_paths = _normalize_osm_paths(osm_path)
     _validate_build_outputs(
@@ -1227,15 +1418,18 @@ def build_walks(
     stations = load_stations(stations_path)
     graph = extract_walk_graph(
         osm_paths,
-        walk_speed_kmh=walk_speed_kmh,
+        walk_speed_kmh=resolved_speed_kmh,
         steps_penalty=steps_penalty,
+        access_mode=access_mode,
     )
     computed = compute_walks_table(
         graph,
         stations,
         max_walk_mins=max_walk_mins,
-        walk_speed_kmh=walk_speed_kmh,
+        walk_speed_kmh=resolved_speed_kmh,
         max_snap_m=max_snap_m,
+        access_mode=access_mode,
+        access_overhead_mins=resolved_overhead_mins,
     )
     bytes_written = write_walks_bin(computed.table, out_path)
     if parquet_out is not None:
@@ -1277,13 +1471,16 @@ def _run_walks_build_command(args: argparse.Namespace) -> int:
             max_walk_mins=args.max_walk_mins,
             walk_speed_kmh=args.walk_speed_kmh,
             max_snap_m=args.max_snap_m,
+            access_mode=args.mode,
+            access_overhead_mins=args.access_overhead_mins,
         )
     except (ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    label = "cycles" if args.mode == "cycle" else "walks"
     summary = (
-        f"Built walks snapshot {result.out_path} ({result.bytes_written} bytes): "
+        f"Built {label} snapshot {result.out_path} ({result.bytes_written} bytes): "
         f"{result.table.num_stations} stations "
         f"({result.snapped_stations} snapped, {result.unsnapped_stations} unsnapped), "
         f"{result.table.num_hexes} unique H3 hexes, "
@@ -1303,19 +1500,21 @@ def register_walks_commands(subparsers: Any) -> None:
     """
     walks_parser = subparsers.add_parser(
         "walks",
-        help="Build OSM footpath H3 Resolution-9 walking-shed snapshots.",
-        description="Build LCMW v1 H3 Resolution-9 walking-shed binary snapshots.",
+        help="Build OSM footpath or cycleway H3 Resolution-9 access-shed snapshots.",
+        description=(
+            "Build LCMW v1 H3 Resolution-9 walking or cycling binary snapshots."
+        ),
     )
     walks_parser.set_defaults(handler=lambda _args: _print_subparser_help(walks_parser))
     walks_subparsers = walks_parser.add_subparsers(dest="walks_command")
 
     build_parser = walks_subparsers.add_parser(
         "build",
-        help="Extract OSM footpaths and build an h3_walks.bin (LCMW v1) file.",
+        help="Extract OSM footpaths/cycleways and build an LCMW v1 binary file.",
         description=(
             "Parse one or more OSM PBF or XML files, compute bounded "
-            "multi-source walking sheds from stations onto H3 Resolution-9 "
-            "cells, and write an LCMW v1 binary snapshot."
+            "multi-source walking or cycling sheds from stations onto H3 "
+            "Resolution-9 cells, and write an LCMW v1 binary snapshot."
         ),
     )
     build_parser.add_argument(
@@ -1339,7 +1538,7 @@ def register_walks_commands(subparsers: Any) -> None:
         "--out",
         type=Path,
         required=True,
-        help="Output path for the LCMW v1 h3_walks.bin snapshot.",
+        help="Output path for the LCMW v1 h3_walks.bin or h3_cycles.bin snapshot.",
     )
     build_parser.add_argument(
         "--parquet-out",
@@ -1351,26 +1550,50 @@ def register_walks_commands(subparsers: Any) -> None:
         ),
     )
     build_parser.add_argument(
+        "--mode",
+        choices=("walk", "cycle"),
+        default=DEFAULT_ACCESS_MODE,
+        help=(
+            "Station access network mode: 'walk' or 'cycle' "
+            f"(default: {DEFAULT_ACCESS_MODE})."
+        ),
+    )
+    build_parser.add_argument(
         "--max-walk-mins",
         type=int,
         default=DEFAULT_MAX_WALK_MINS,
         help=(
-            f"Maximum walking cutoff in minutes, up to {MAX_WALK_MINS_LIMIT} "
+            f"Maximum access cutoff in minutes, up to {MAX_WALK_MINS_LIMIT} "
             f"(default: {DEFAULT_MAX_WALK_MINS})."
         ),
     )
     build_parser.add_argument(
         "--walk-speed-kmh",
+        "--speed-kmh",
+        dest="walk_speed_kmh",
         type=float,
-        default=DEFAULT_WALK_SPEED_KMH,
-        help=f"Pedestrian walking speed in km/h (default: {DEFAULT_WALK_SPEED_KMH}).",
+        default=None,
+        help=(
+            f"Travel speed in km/h (default: {DEFAULT_WALK_SPEED_KMH} for "
+            f"walk, {DEFAULT_CYCLE_SPEED_KMH} for cycle)."
+        ),
+    )
+    build_parser.add_argument(
+        "--access-overhead-mins",
+        type=float,
+        default=None,
+        help=(
+            "Fixed station overhead in minutes added to network travel times "
+            f"(default: {DEFAULT_WALK_OVERHEAD_MINS} for walk, "
+            f"{DEFAULT_CYCLE_OVERHEAD_MINS} for cycle)."
+        ),
     )
     build_parser.add_argument(
         "--max-snap-m",
         type=float,
         default=DEFAULT_MAX_SNAP_M,
         help=(
-            "Maximum station-to-footpath snap radius in metres "
+            "Maximum station-to-network snap radius in metres "
             f"(default: {DEFAULT_MAX_SNAP_M})."
         ),
     )
