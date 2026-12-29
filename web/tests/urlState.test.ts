@@ -179,7 +179,7 @@ describe("urlState", () => {
       },
       {
         slug: "stratford",
-        expected: { lat: 51.5416, lng: -0.0042, label: "Stratford" },
+        expected: { lat: 51.5427, lng: -0.0013, label: "Stratford" },
         encodedLabel: "Stratford",
       },
     ] as const;
@@ -205,13 +205,13 @@ describe("urlState", () => {
     });
     expect(coupleLegacy.pinA.hubId).toBeUndefined();
     expect(coupleLegacy.pinB).toEqual({
-      lat: 51.5416,
-      lng: -0.0042,
+      lat: 51.5427,
+      lng: -0.0013,
       label: "Stratford",
     });
     expect(coupleLegacy.pinB.hubId).toBeUndefined();
     expect(serializeUrlState(coupleLegacy)).toBe(
-      "?a=51.5203,-0.1053&al=Farringdon&couple=1&b=51.5416,-0.0042&bl=Stratford",
+      "?a=51.5203,-0.1053&al=Farringdon&couple=1&b=51.5427,-0.0013&bl=Stratford",
     );
 
     // Prototype keys must not resolve as legacy hubs.

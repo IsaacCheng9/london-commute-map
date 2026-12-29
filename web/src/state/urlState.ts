@@ -188,8 +188,10 @@ export const LEGACY_OFFICE_HUBS: Readonly<Record<string, PinInput>> = {
     label: "Paddington",
   },
   stratford: {
-    lng: -0.0042,
-    lat: 51.5416,
+    // Place inside H3 cell 89194e699d7ffff so the live WASM snapshot snaps to
+    // Stratford (0-minute walk) instead of Stratford DLR.
+    lng: -0.0013,
+    lat: 51.5427,
     label: "Stratford",
   },
 };

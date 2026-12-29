@@ -772,8 +772,8 @@ describe("application routing and map interactions", () => {
     });
     expect(computeReq.payload.pinA.hubId).toBeUndefined();
     expect(computeReq.payload.pinB).toEqual({
-      lat: 51.5416,
-      lng: -0.0042,
+      lat: 51.5427,
+      lng: -0.0013,
       label: "Stratford",
     });
     expect(computeReq.payload.pinB?.hubId).toBeUndefined();
