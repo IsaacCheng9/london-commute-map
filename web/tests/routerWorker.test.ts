@@ -4269,6 +4269,8 @@ describe("routerWorker message handler", () => {
     );
     expect(railExp).toMatchObject({
       bestStationName: "Stratford",
+      pinAOfficeStationName: "Canary Wharf",
+      pinAOfficeWalkMins: 8,
       p90Mins: 26,
       degradationDriver: "Rail risk",
     });
@@ -4283,6 +4285,8 @@ describe("routerWorker message handler", () => {
     );
     expect(busExp).toMatchObject({
       bestStationName: "Poplar (Bus)",
+      pinAOfficeStationName: "Westferry Road (Bus)",
+      pinAOfficeWalkMins: 2,
       p90Mins: 30,
       degradationDriver: "Bus congestion risk",
     });
@@ -4321,8 +4325,30 @@ describe("routerWorker message handler", () => {
     expect(coupleExp).toMatchObject({
       bestStationName: "Stratford",
       pinAStationName: "Stratford",
+      pinAOfficeStationName: "Canary Wharf",
+      pinAOfficeWalkMins: 8,
       pinBStationName: "Victoria",
+      pinBOfficeStationName: "King's Cross St. Pancras",
+      pinBOfficeWalkMins: 0,
       p90Mins: 26,
+    });
+
+    const coupleBusExp = wasmEngine.explainHex(
+      busOnlyHex,
+      "p90",
+      "morning",
+      kingsCrossPin,
+      customPin,
+    );
+    expect(coupleBusExp).toMatchObject({
+      bestStationName: "Poplar (Bus)",
+      pinAStationName: "Victoria",
+      pinAOfficeStationName: "King's Cross St. Pancras",
+      pinAOfficeWalkMins: 0,
+      pinBStationName: "Poplar (Bus)",
+      pinBOfficeStationName: "Westferry Road (Bus)",
+      pinBOfficeWalkMins: 2,
+      p90Mins: 34,
     });
   });
 

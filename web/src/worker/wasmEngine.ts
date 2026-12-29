@@ -877,6 +877,7 @@ export class WasmEngine {
         ? `No reachable station within your ${resolvedMaxAccessMins}-minute ${modeLabel} limit.`
         : "No dominant risk reported.";
       return {
+        target,
         stationName: walkOnly ? target.label : exp.best_station_name,
         walkMins: walkOnly ? directWalk : exp.walk_mins,
         accessMode: resolvedAccessMode,
@@ -934,10 +935,18 @@ export class WasmEngine {
       pinAStationName: left.stationName,
       pinAWalkMins: left.walkMins,
       ...(left.accessMode ? { pinAAccessMode: left.accessMode } : {}),
+      pinAOfficeStationName: left.target.snappedStationName,
+      pinAOfficeWalkMins: left.target.snapWalkMins,
       legs: left.legs,
       pinBStationName: right?.stationName,
       pinBWalkMins: right?.walkMins,
       ...(right?.accessMode ? { pinBAccessMode: right.accessMode } : {}),
+      ...(right
+        ? {
+            pinBOfficeStationName: right.target.snappedStationName,
+            pinBOfficeWalkMins: right.target.snapWalkMins,
+          }
+        : {}),
       ...(right?.directWalkAlt !== undefined
         ? { pinBDirectWalkMins: right.directWalkAlt }
         : {}),

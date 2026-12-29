@@ -397,9 +397,13 @@ export interface HexExplanation {
   readonly pinAStationName?: string;
   readonly pinAWalkMins?: number;
   readonly pinAAccessMode?: ResolvedAccessMode;
+  readonly pinAOfficeStationName?: string;
+  readonly pinAOfficeWalkMins?: number;
   readonly pinBStationName?: string;
   readonly pinBWalkMins?: number;
   readonly pinBAccessMode?: ResolvedAccessMode;
+  readonly pinBOfficeStationName?: string;
+  readonly pinBOfficeWalkMins?: number;
   readonly pinBDirectWalkMins?: number;
   readonly pinBLegs?: readonly RouteLeg[];
   readonly degradationDriver: string;

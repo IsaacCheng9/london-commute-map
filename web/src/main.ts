@@ -632,6 +632,7 @@ function bootstrap(): void {
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
         loading: false,
+        routingError: undefined,
       });
       locationSearch.updateContext({
         coupleMode: state.coupleMode,
@@ -657,9 +658,10 @@ function bootstrap(): void {
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
+      const preserveSelectedHex = state.busesLoading && state.includeBuses;
       setState({
         loading: false,
-        selectedHexId: null,
+        ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
         routingError:
           error instanceof Error ? error.message : "Routing failed.",
@@ -725,7 +727,8 @@ function bootstrap(): void {
         includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
-      setState({ explanation });
+      const hadRoutingError = state.routingError !== undefined;
+      setState({ explanation, routingError: undefined });
       mapController.setRouteOverlay(explanation);
       inspectorCard.render(
         explanation,
@@ -746,7 +749,11 @@ function bootstrap(): void {
         activeEl === null ||
         activeEl === document.body ||
         shortlistEl.contains(activeEl);
-      refreshShortlistPanel();
+      if (hadRoutingError) {
+        refreshControlPanel();
+      } else {
+        refreshShortlistPanel();
+      }
       if (
         options?.focusInspectorOnNarrow &&
         focusEligible &&

@@ -4055,4 +4055,149 @@ describe("station access mode and max access time app wiring", () => {
       "",
     ]);
   });
+
+  it("clears prior rail routingError and restores bus-only ?hex when silent bus refresh succeeds", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+    });
+
+    // Rail-only lookup fails for a bus-only workplace while buses are still loading.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: railIsoReq.payload.requestId,
+      message: "No station in the snapshot for Bus Office.",
+    });
+    listeners.get("style.load")?.({});
+
+    expect(el('[role="alert"]').hidden).toBe(false);
+    expect(el('[role="alert"]').textContent).toBe(
+      "No station in the snapshot for Bus Office.",
+    );
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
+    expect(features()).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // BUSES_READY(true) triggers a silent refresh that succeeds and recovers cleanly.
+    setFilter.mockClear();
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(el('[role="alert"]').textContent).toBe("");
+    expect(el(".pill--status").hidden).toBe(true);
+    expect(features().map((f) => f.properties.h3Index)).toEqual(
+      expect.arrayContaining([h3Index, secondH3Index]),
+    );
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
+    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      secondH3Index,
+    ]);
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(el('[role="alert"]').textContent).toBe("");
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
+  });
+
+  it("clears a preserved ?hex after rail ERROR when BUSES_READY(false) arrives", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+    });
+
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: railIsoReq.payload.requestId,
+      message: "No station in the snapshot for Bus Office.",
+    });
+    listeners.get("style.load")?.({});
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
+
+    await reply({ type: "BUSES_READY", available: false });
+    expect(window.location.search).toBe("");
+    expect(el(".bus-toggle").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      "",
+    ]);
+  });
 });
