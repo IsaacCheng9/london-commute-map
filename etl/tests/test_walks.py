@@ -2251,6 +2251,35 @@ class TestCycleMode:
         assert edges_zero[h3_1000m] == 4
         assert edges_zero[h3_7500m] == 30
 
+    def test_cycle_overhead_exceeding_max_walk_mins_emits_only_origin_hex(
+        self,
+    ) -> None:
+        """Emit only {station_h3: 0} when cycle overhead exceeds cutoff."""
+        base_lat, base_lon = 51.5308, -0.1238
+        n_near = (_offset_lat_m(base_lat, 500.0), base_lon)
+        station_h3 = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
+        near_h3 = h3.str_to_int(h3.latlng_to_cell(*n_near, 9))
+        assert station_h3 != near_h3
+
+        # 30 s edge would be reachable within max_walk_mins=1 without overhead.
+        graph = walks.WalkGraph(
+            coords={1: (base_lat, base_lon), 2: n_near},
+            adj={1: [(2, 30.0)], 2: [(1, 30.0)]},
+            ways_parsed=1,
+        )
+        stations = [walks.Station(0, base_lat, base_lon, "Station")]
+
+        # Default cycle access_overhead_mins is 2.0 > max_walk_mins=1.
+        res = walks.compute_walks_table(
+            graph,
+            stations,
+            max_walk_mins=1,
+            access_mode="cycle",
+        )
+        assert res.snapped_stations == 1
+        assert res.unsnapped_stations == 0
+        assert dict(res.table.station_edges(0)) == {station_h3: 0}
+
     @pytest.mark.parametrize(
         ("kwargs", "match"),
         [

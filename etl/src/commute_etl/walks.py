@@ -138,13 +138,14 @@ class Station:
 
 @dataclass(frozen=True, slots=True)
 class WalkGraph:
-    """Undirected pedestrian graph extracted from OSM ways.
+    """Pedestrian or bicycle routing graph extracted from OSM ways.
 
     Attributes:
         coords: Mapping of OSM node ID to (lat, lon) in WGS84 degrees.
-        adj: Undirected adjacency list mapping OSM node ID to a list of
-            (neighbor_node_id, walk_seconds) pairs.
-        ways_parsed: Count of walkable OSM ways contributing edges.
+        adj: Outward-search adjacency list mapping OSM node ID to a list of
+            (neighbor_node_id, travel_seconds) pairs (symmetric in walk mode;
+            directed and reversed from direction of travel in cycle mode).
+        ways_parsed: Count of routable OSM ways contributing edges.
     """
 
     coords: dict[int, tuple[float, float]]
@@ -960,14 +961,16 @@ def _dijkstra_bounded(
     """Run single-source Dijkstra pruned strictly at max_walk_secs.
 
     Args:
-        adj: Undirected graph adjacency list with edge weights in seconds.
+        adj: Outward-search adjacency list with edge weights in seconds
+            (symmetric in walk mode; directed and reversed from direction of
+            travel in cycle mode).
         start_node: Starting OSM node ID.
-        initial_secs: Initial walking seconds to reach start_node from the
-            station.
-        max_walk_secs: Inclusive maximum walking duration in seconds.
+        initial_secs: Initial access seconds (snap time plus any fixed
+            overhead) to reach start_node from the station.
+        max_walk_secs: Inclusive maximum access duration in seconds.
 
     Returns:
-        Mapping of reached node_id to minimum total walking seconds.
+        Mapping of reached node_id to minimum total access seconds.
     """
     if initial_secs > max_walk_secs:
         return {}
