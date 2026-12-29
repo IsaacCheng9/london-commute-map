@@ -1812,6 +1812,26 @@ select:focus-visible {
   }
 }
 
+/* Keep demo status pills and header actions on one row on 360px phones. */
+@media (max-width: 380px) {
+  .header-meta-row {
+    gap: 6px 4px;
+  }
+
+  .status-pills,
+  .header-actions {
+    gap: 4px;
+  }
+
+  .pill {
+    padding: 2px 6px;
+  }
+
+  .header-action-btn {
+    padding: 4px 7px;
+  }
+}
+
 /* Floating Transit Coverage Badge */
 .coverage-badge {
   position: absolute;
