@@ -1,6 +1,8 @@
-"""Rail Data Marketplace HSP serviceMetrics probe."""
+"""Rail Data Marketplace HSP serviceMetrics probe and backfill."""
 
 import argparse
+import csv
+import json
 import math
 import os
 import re
@@ -9,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,119 @@ DEFAULT_TIMEOUT_S = 60.0
 
 VALID_DAYS: tuple[str, ...] = ("WEEKDAY", "SATURDAY", "SUNDAY")
 MAX_TOLERANCES = 3
+_AUTH_ERROR_STATUS_CODES: frozenset[int] = frozenset({401, 403})
+
+
+@dataclass(frozen=True, slots=True)
+class HspCommuteWindow:
+    """Time window, day filter, and direction for an HSP backfill window.
+
+    Attributes:
+        name: Canonical window identifier matching project commute windows.
+        from_time: Inclusive start time in 24-hour HHMM format.
+        to_time: Inclusive end time in 24-hour HHMM format.
+        days: HSP day-type filter (WEEKDAY, SATURDAY, or SUNDAY).
+        reverse_corridor: When True, swap (from_loc, to_loc) so outbound
+            return commutes from London termini are queried.
+    """
+
+    name: str
+    from_time: str
+    to_time: str
+    days: str
+    reverse_corridor: bool = False
+
+
+COMMUTE_WINDOWS: Mapping[str, HspCommuteWindow] = {
+    "weekday_am": HspCommuteWindow(
+        name="weekday_am",
+        from_time="0730",
+        to_time="0930",
+        days="WEEKDAY",
+        reverse_corridor=False,
+    ),
+    "weekday_pm": HspCommuteWindow(
+        name="weekday_pm",
+        from_time="1630",
+        to_time="1930",
+        days="WEEKDAY",
+        reverse_corridor=True,
+    ),
+    "saturday_late": HspCommuteWindow(
+        name="saturday_late",
+        from_time="2200",
+        to_time="2359",
+        days="SATURDAY",
+        reverse_corridor=True,
+    ),
+}
+DEFAULT_BACKFILL_WINDOWS: tuple[str, ...] = (
+    "weekday_am",
+    "weekday_pm",
+    "saturday_late",
+)
+
+# Curated inbound commuter-belt corridors into major London rail termini.
+# Outbound evening (weekday_pm) and Saturday night (saturday_late) windows
+# automatically reverse each (from_loc, to_loc) pair during backfill.
+DEFAULT_LONDON_CORRIDORS: tuple[tuple[str, str], ...] = (
+    # Great Northern / Thameslink / LNER / EMR -> KGX / STP
+    ("HAT", "KGX"),  # Hatfield -> London King's Cross
+    ("WGC", "KGX"),  # Welwyn Garden City -> London King's Cross
+    ("SVG", "KGX"),  # Stevenage -> London King's Cross
+    ("HIT", "KGX"),  # Hitchin -> London King's Cross
+    ("CBG", "KGX"),  # Cambridge -> London King's Cross
+    ("PBO", "KGX"),  # Peterborough -> London King's Cross
+    ("SAC", "STP"),  # St Albans City -> London St Pancras
+    ("LTN", "STP"),  # Luton Airport Parkway -> London St Pancras
+    ("BDM", "STP"),  # Bedford -> London St Pancras
+    # Great Western Railway / Elizabeth -> PAD
+    ("RDG", "PAD"),  # Reading -> London Paddington
+    ("MAI", "PAD"),  # Maidenhead -> London Paddington
+    ("SLO", "PAD"),  # Slough -> London Paddington
+    ("OXF", "PAD"),  # Oxford -> London Paddington
+    ("DID", "PAD"),  # Didcot Parkway -> London Paddington
+    # South Western Railway -> WAT
+    ("GLD", "WAT"),  # Guildford -> London Waterloo
+    ("WOK", "WAT"),  # Woking -> London Waterloo
+    ("SUR", "WAT"),  # Surbiton -> London Waterloo
+    ("CLJ", "WAT"),  # Clapham Junction -> London Waterloo
+    ("BSK", "WAT"),  # Basingstoke -> London Waterloo
+    ("WIM", "WAT"),  # Wimbledon -> London Waterloo
+    # Southeastern -> LBG / CHX / CST / VIC / STP (HS1)
+    ("SEV", "LBG"),  # Sevenoaks -> London Bridge
+    ("SEV", "CHX"),  # Sevenoaks -> London Charing Cross
+    ("TON", "CHX"),  # Tonbridge -> London Charing Cross
+    ("ORP", "LBG"),  # Orpington -> London Bridge
+    ("ORP", "CST"),  # Orpington -> London Cannon Street
+    ("DFD", "CST"),  # Dartford -> London Cannon Street
+    ("BMS", "VIC"),  # Bromley South -> London Victoria
+    ("EBD", "STP"),  # Ebbsfleet International -> London St Pancras (HS1)
+    # Southern / Gatwick Express / Thameslink -> VIC / LBG
+    ("BTN", "VIC"),  # Brighton -> London Victoria
+    ("BTN", "LBG"),  # Brighton -> London Bridge
+    ("GTW", "VIC"),  # Gatwick Airport -> London Victoria
+    ("GTW", "LBG"),  # Gatwick Airport -> London Bridge
+    ("ECR", "VIC"),  # East Croydon -> London Victoria
+    ("ECR", "LBG"),  # East Croydon -> London Bridge
+    ("RDH", "LBG"),  # Redhill -> London Bridge
+    # Greater Anglia / Elizabeth / c2c -> LST / FST
+    ("CHM", "LST"),  # Chelmsford -> London Liverpool Street
+    ("SNF", "LST"),  # Shenfield -> London Liverpool Street
+    ("COL", "LST"),  # Colchester -> London Liverpool Street
+    ("BIS", "LST"),  # Bishop's Stortford -> London Liverpool Street
+    ("CBG", "LST"),  # Cambridge -> London Liverpool Street
+    ("SOC", "FST"),  # Southend Central -> London Fenchurch Street
+    ("UPM", "FST"),  # Upminster -> London Fenchurch Street
+    # London Northwestern / Avanti / Overground -> EUS
+    ("WFJ", "EUS"),  # Watford Junction -> London Euston
+    ("MKC", "EUS"),  # Milton Keynes Central -> London Euston
+    ("HML", "EUS"),  # Hemel Hempstead -> London Euston
+    # Chiltern -> MYB
+    ("HWY", "MYB"),  # High Wycombe -> London Marylebone
+    ("GER", "MYB"),  # Gerrards Cross -> London Marylebone
+    ("AYS", "MYB"),  # Aylesbury -> London Marylebone
+)
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 type _ServiceKey = tuple[str | None, str | None, str | None, str | None, str | None]
@@ -127,6 +242,66 @@ class HspProbeResult:
     fetched_chunks: int
     resumed_chunks: int
     checkpoint_paths: tuple[Path, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class HspBackfillError:
+    """Recorded failure for one corridor-window query during backfill.
+
+    Attributes:
+        from_loc: Origin CRS code queried (reversed for outbound windows).
+        to_loc: Destination CRS code queried (reversed for outbound windows).
+        window: Canonical commute window name.
+        message: Error message describing the failure.
+    """
+
+    from_loc: str
+    to_loc: str
+    window: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class HspBackfillResult:
+    """Summary returned by a batched HSP serviceMetrics backfill.
+
+    Attributes:
+        corridors_processed: Number of corridors completed across all windows.
+        windows: Ordered tuple of window names queried.
+        queries_completed: Number of corridor-window queries completed cleanly.
+        queries_total: Total number of corridor-window queries scheduled.
+        fetched_chunks: Total date chunks fetched via HTTP across all queries.
+        resumed_chunks: Total date chunks loaded from existing checkpoints.
+        total_rows: Total serviceMetrics rows across fetched/resumed chunks.
+        stopped_early: True when halted because max_requests was exhausted.
+        checkpoint_paths: Ordered tuple of Parquet checkpoints read or written.
+        errors: Tuple of per-query errors when continue_on_error is enabled.
+    """
+
+    corridors_processed: int
+    windows: tuple[str, ...]
+    queries_completed: int
+    queries_total: int
+    fetched_chunks: int
+    resumed_chunks: int
+    total_rows: int
+    stopped_early: bool
+    checkpoint_paths: tuple[Path, ...]
+    errors: tuple[HspBackfillError, ...] = ()
+
+
+@dataclass(slots=True)
+class _RequestTracker:
+    """Shared HTTP budget and polite-delay state across probe calls."""
+
+    max_requests: int | None = None
+    requests_used: int = 0
+    sent_http_request: bool = False
+    stopped_early: bool = False
+    fetched_chunks: int = 0
+    resumed_chunks: int = 0
+    total_rows: int = 0
+    checkpoint_paths: list[Path] = field(default_factory=list)
 
 
 def _validate_crs(value: str, field_name: str) -> str:
@@ -718,6 +893,183 @@ def _write_parquet_atomic(df: pl.DataFrame, target: Path) -> None:
         raise
 
 
+def _validate_corridors(
+    corridors: Sequence[tuple[str, str]],
+) -> tuple[tuple[str, str], ...]:
+    """Validate, normalise, and deduplicate (from_loc, to_loc) CRS pairs.
+
+    Args:
+        corridors: Sequence of (from_loc, to_loc) station code pairs.
+
+    Returns:
+        Deduplicated tuple of validated uppercase CRS code pairs.
+
+    Raises:
+        ValueError: If the sequence is empty, any pair has invalid CRS codes,
+            or from_loc equals to_loc.
+    """
+    if not corridors:
+        raise ValueError("corridors must contain at least one (from_loc, to_loc) pair")
+
+    seen: dict[tuple[str, str], None] = {}
+    for idx, pair in enumerate(corridors):
+        if (
+            isinstance(pair, (str, bytes))
+            or not isinstance(pair, Sequence)
+            or len(pair) != 2
+        ):
+            raise ValueError(
+                f"corridor entry {idx} must be a 2-element (from_loc, to_loc) "
+                f"pair, got {pair!r}"
+            )
+        raw_from, raw_to = pair
+        if not isinstance(raw_from, str) or not isinstance(raw_to, str):
+            raise ValueError(
+                f"corridor entry {idx} CRS codes must be strings, got {pair!r}"
+            )
+        from_loc = _validate_crs(raw_from, f"corridors[{idx}].from_loc")
+        to_loc = _validate_crs(raw_to, f"corridors[{idx}].to_loc")
+        if from_loc == to_loc:
+            raise ValueError(
+                f"corridor entry {idx} has identical origin and destination: "
+                f"{from_loc!r}"
+            )
+        seen[(from_loc, to_loc)] = None
+
+    return tuple(seen)
+
+
+def load_corridors(path: Path) -> tuple[tuple[str, str], ...]:
+    """Load and validate HSP station corridors from a CSV or JSON file.
+
+    Supported formats:
+      - CSV with header columns ``from_loc`` and ``to_loc``.
+      - JSON array of 2-element lists (``[["HAT", "KGX"], ...]``) or objects
+        (``[{"from_loc": "HAT", "to_loc": "KGX"}, ...]``).
+
+    Args:
+        path: Path to a ``.csv`` or ``.json`` corridors file.
+
+    Returns:
+        Deduplicated tuple of validated uppercase ``(from_loc, to_loc)`` pairs.
+
+    Raises:
+        ValueError: If the file does not exist, cannot be parsed, has an
+            unsupported extension, or contains invalid or empty corridors.
+    """
+    if not path.exists():
+        raise ValueError(f"Corridors file does not exist: {path}")
+    if path.is_dir():
+        raise ValueError(f"Corridors path is a directory: {path}")
+
+    suffix = path.suffix.lower()
+    raw_pairs: list[tuple[str, str]] = []
+
+    if suffix == ".csv":
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(f"Could not read corridors CSV {path}: {exc}") from exc
+        reader = csv.DictReader(text.splitlines())
+        if reader.fieldnames is None:
+            raise ValueError(f"Corridors CSV {path} is empty")
+        header_map = {
+            name.strip().lower(): name for name in reader.fieldnames if name is not None
+        }
+        from_col = header_map.get("from_loc")
+        to_col = header_map.get("to_loc")
+        if from_col is None or to_col is None:
+            raise ValueError(
+                f"Corridors CSV {path} must contain 'from_loc' and 'to_loc' "
+                f"columns, got {reader.fieldnames}"
+            )
+        for row_idx, row in enumerate(reader):
+            raw_from = row.get(from_col)
+            raw_to = row.get(to_col)
+            if raw_from is None or raw_to is None:
+                raise ValueError(
+                    f"Corridors CSV {path} row {row_idx} is missing "
+                    "'from_loc' or 'to_loc'"
+                )
+            raw_pairs.append((raw_from, raw_to))
+    elif suffix == ".json":
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Could not read corridors JSON {path}: {exc}") from exc
+        if not isinstance(payload, list):
+            raise ValueError(f"Corridors JSON {path} must be a list of corridor pairs")
+        for idx, item in enumerate(payload):
+            if isinstance(item, Mapping):
+                if "from_loc" not in item or "to_loc" not in item:
+                    raise ValueError(
+                        f"Corridors JSON {path} entry {idx} must contain "
+                        "'from_loc' and 'to_loc'"
+                    )
+                raw_from = item["from_loc"]
+                raw_to = item["to_loc"]
+                if not isinstance(raw_from, str) or not isinstance(raw_to, str):
+                    raise ValueError(
+                        f"Corridors JSON {path} entry {idx} CRS codes must be "
+                        f"strings, got {item!r}"
+                    )
+                raw_pairs.append((raw_from, raw_to))
+            elif (
+                isinstance(item, list)
+                and len(item) == 2
+                and isinstance(item[0], str)
+                and isinstance(item[1], str)
+            ):
+                raw_pairs.append((item[0], item[1]))
+            else:
+                raise ValueError(
+                    f"Corridors JSON {path} entry {idx} must be a 2-string "
+                    f"list or {{from_loc, to_loc}} object, got {item!r}"
+                )
+    else:
+        raise ValueError(
+            f"Unsupported corridors format {path.suffix!r}: expected .csv or .json"
+        )
+
+    return _validate_corridors(raw_pairs)
+
+
+def _validate_windows(windows: Sequence[str]) -> tuple[HspCommuteWindow, ...]:
+    """Validate and deduplicate requested backfill commute window names.
+
+    Args:
+        windows: Sequence of window names (e.g. 'weekday_am').
+
+    Returns:
+        Deduplicated tuple of HspCommuteWindow specs preserving order.
+
+    Raises:
+        ValueError: If windows is empty or contains an unknown window name.
+    """
+    if not windows:
+        raise ValueError("windows must contain at least one commute window")
+    resolved: dict[str, HspCommuteWindow] = {}
+    allowed = ", ".join(COMMUTE_WINDOWS)
+    for raw in windows:
+        name = raw.strip().lower()
+        spec = COMMUTE_WINDOWS.get(name)
+        if spec is None:
+            raise ValueError(f"window must be one of {allowed}, got {raw!r}")
+        resolved[name] = spec
+    return tuple(resolved.values())
+
+
+def _validate_max_requests(max_requests: int | None) -> int | None:
+    """Validate an optional positive HTTP request budget cap."""
+    if max_requests is None:
+        return None
+    if isinstance(max_requests, bool) or not isinstance(max_requests, int):
+        raise ValueError(f"max_requests must be an integer, got {max_requests!r}")
+    if max_requests < 1:
+        raise ValueError(f"max_requests must be at least 1, got {max_requests}")
+    return max_requests
+
+
 def probe_service_metrics(
     query: HspQuery,
     *,
@@ -734,6 +1086,7 @@ def probe_service_metrics(
     client: httpx.Client | None = None,
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[float], float] | None = None,
+    _tracker: _RequestTracker | None = None,
 ) -> HspProbeResult:
     """Execute a chunked, checkpointed HSP serviceMetrics probe.
 
@@ -756,6 +1109,7 @@ def probe_service_metrics(
         client: Optional caller-managed httpx.Client (used for tests).
         sleep: Sleep callable used for inter-request delays and retries.
         jitter: Optional jitter callable forwarded to request_with_retry.
+        _tracker: Internal shared HTTP budget and delay tracker for backfill.
 
     Returns:
         HspProbeResult containing the combined DataFrame and chunk stats.
@@ -777,11 +1131,11 @@ def probe_service_metrics(
         "Accept": "application/json",
     }
 
+    tracker = _tracker if _tracker is not None else _RequestTracker()
     frames: list[pl.DataFrame] = []
     checkpoint_paths: list[Path] = []
     fetched_chunks = 0
     resumed_chunks = 0
-    sent_http_request = False
 
     client_ctx = (
         nullcontext(client) if client is not None else httpx.Client(timeout=timeout_s)
@@ -791,14 +1145,25 @@ def probe_service_metrics(
             checkpoint_path = checkpoint_path_for_chunk(
                 out_dir, query, chunk_from, chunk_to
             )
-            checkpoint_paths.append(checkpoint_path)
 
             if not force and checkpoint_path.is_file():
-                frames.append(pl.read_parquet(checkpoint_path))
+                cached_df = pl.read_parquet(checkpoint_path)
+                frames.append(cached_df)
+                checkpoint_paths.append(checkpoint_path)
                 resumed_chunks += 1
+                tracker.resumed_chunks += 1
+                tracker.total_rows += cached_df.height
+                tracker.checkpoint_paths.append(checkpoint_path)
                 continue
 
-            if sent_http_request and delay_s > 0:
+            if (
+                tracker.max_requests is not None
+                and tracker.requests_used >= tracker.max_requests
+            ):
+                tracker.stopped_early = True
+                break
+
+            if tracker.sent_http_request and delay_s > 0:
                 sleep(delay_s)
 
             payload = build_request_payload(query, chunk_from, chunk_to)
@@ -813,13 +1178,14 @@ def probe_service_metrics(
             if jitter is not None:
                 retry_kwargs["jitter"] = jitter
 
+            tracker.requests_used += 1
+            tracker.sent_http_request = True
             response = request_with_retry(
                 active_client,
                 "POST",
                 resolved_url,
                 **retry_kwargs,
             )
-            sent_http_request = True
 
             chunk_df = parse_service_metrics_response(
                 response.json(),
@@ -828,8 +1194,12 @@ def probe_service_metrics(
                 chunk_to,
             )
             _write_parquet_atomic(chunk_df, checkpoint_path)
+            checkpoint_paths.append(checkpoint_path)
             frames.append(chunk_df)
             fetched_chunks += 1
+            tracker.fetched_chunks += 1
+            tracker.total_rows += chunk_df.height
+            tracker.checkpoint_paths.append(checkpoint_path)
 
     combined = (
         pl.concat(frames, how="vertical")
@@ -843,6 +1213,231 @@ def probe_service_metrics(
         resumed_chunks=resumed_chunks,
         checkpoint_paths=tuple(checkpoint_paths),
     )
+
+
+def backfill_service_metrics(
+    *,
+    from_date: date | str,
+    to_date: date | str,
+    corridors: Sequence[tuple[str, str]] = DEFAULT_LONDON_CORRIDORS,
+    windows: Sequence[str] = DEFAULT_BACKFILL_WINDOWS,
+    toc_filter: Sequence[str] | None = None,
+    tolerance: Sequence[int] | None = DEFAULT_TOLERANCE,
+    out_dir: Path = DEFAULT_OUT_DIR,
+    chunk_days: int = DEFAULT_CHUNK_DAYS,
+    delay_s: float = DEFAULT_DELAY_S,
+    max_requests: int | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    force: bool = False,
+    continue_on_error: bool = False,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    base_backoff_s: float = DEFAULT_BASE_BACKOFF_S,
+    max_backoff_s: float = DEFAULT_MAX_BACKOFF_S,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    client: httpx.Client | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    jitter: Callable[[float], float] | None = None,
+) -> HspBackfillResult:
+    """Backfill HSP serviceMetrics across multiple corridors and windows.
+
+    Shares one httpx.Client and polite inter-request delay across all
+    corridors, windows, and date chunks. Already-checkpointed chunks are
+    resumed with zero sleep and do not count against max_requests. Evening
+    (weekday_pm) and Saturday night (saturday_late) windows query the reverse
+    (to_loc -> from_loc) outbound direction automatically.
+
+    Args:
+        from_date: Inclusive start date (date or YYYY-MM-DD string).
+        to_date: Inclusive end date (date or YYYY-MM-DD string).
+        corridors: Sequence of inbound (from_loc, to_loc) CRS pairs.
+        windows: Sequence of commute window names to backfill.
+        toc_filter: Optional sequence of 2-character TOC codes.
+        tolerance: Optional sequence of up to 3 minute thresholds.
+        out_dir: Directory for per-chunk ZSTD Parquet checkpoints.
+        chunk_days: Maximum inclusive days per HTTP request chunk.
+        delay_s: Polite delay in seconds between consecutive HTTP calls.
+        max_requests: Optional cap on live HTTP requests before stopping
+            cleanly for later checkpoint resume.
+        base_url: Optional endpoint URL override.
+        api_key: Optional API key override (defaults to RDM_HSP_API_KEY).
+        force: Re-fetch chunks even when checkpoint files already exist.
+        continue_on_error: Record non-auth query errors and continue to
+            remaining corridors/windows instead of aborting. Auth failures
+            (HTTP 401/403) always fail fast.
+        max_retries: Maximum retries forwarded to request_with_retry.
+        base_backoff_s: Base retry backoff in seconds.
+        max_backoff_s: Maximum retry backoff in seconds.
+        timeout_s: HTTP client timeout in seconds when creating a client.
+        client: Optional caller-managed httpx.Client (used for tests).
+        sleep: Sleep callable used for inter-request delays and retries.
+        jitter: Optional jitter callable forwarded to request_with_retry.
+
+    Returns:
+        HspBackfillResult summarising chunks, rows, errors, and budget state.
+
+    Raises:
+        ValueError: If corridors, windows, dates, credentials, or options are
+            invalid.
+        httpx.HTTPError: On 401/403 auth failures or any HTTP failure when
+            continue_on_error is False.
+    """
+    validated_corridors = _validate_corridors(corridors)
+    validated_windows = _validate_windows(windows)
+    parsed_from = _parse_iso_date(from_date, "from_date")
+    parsed_to = _parse_iso_date(to_date, "to_date")
+    iter_date_chunks(parsed_from, parsed_to, chunk_days=chunk_days)
+    if isinstance(delay_s, bool) or not math.isfinite(delay_s) or delay_s < 0:
+        raise ValueError(f"delay_s must be a non-negative finite number, got {delay_s}")
+    validated_max_requests = _validate_max_requests(max_requests)
+    resolved_key = resolve_api_key(api_key)
+    resolved_url = resolve_base_url(base_url)
+
+    # Pre-validate toc_filter and tolerance before opening any HTTP client.
+    sample_from, sample_to = validated_corridors[0]
+    build_query(
+        from_loc=sample_from,
+        to_loc=sample_to,
+        from_date=parsed_from,
+        to_date=parsed_to,
+        from_time=validated_windows[0].from_time,
+        to_time=validated_windows[0].to_time,
+        days=validated_windows[0].days,
+        toc_filter=toc_filter,
+        tolerance=tolerance,
+    )
+
+    tracker = _RequestTracker(max_requests=validated_max_requests)
+    errors: list[HspBackfillError] = []
+    queries_completed = 0
+    corridors_processed = 0
+    queries_total = len(validated_corridors) * len(validated_windows)
+
+    client_ctx = (
+        nullcontext(client) if client is not None else httpx.Client(timeout=timeout_s)
+    )
+    with client_ctx as active_client:
+        for inbound_from, inbound_to in validated_corridors:
+            for window_spec in validated_windows:
+                q_from, q_to = (
+                    (inbound_to, inbound_from)
+                    if window_spec.reverse_corridor
+                    else (inbound_from, inbound_to)
+                )
+                query = build_query(
+                    from_loc=q_from,
+                    to_loc=q_to,
+                    from_date=parsed_from,
+                    to_date=parsed_to,
+                    from_time=window_spec.from_time,
+                    to_time=window_spec.to_time,
+                    days=window_spec.days,
+                    toc_filter=toc_filter,
+                    tolerance=tolerance,
+                )
+                try:
+                    probe_service_metrics(
+                        query,
+                        out_dir=out_dir,
+                        chunk_days=chunk_days,
+                        delay_s=delay_s,
+                        base_url=resolved_url,
+                        api_key=resolved_key,
+                        force=force,
+                        max_retries=max_retries,
+                        base_backoff_s=base_backoff_s,
+                        max_backoff_s=max_backoff_s,
+                        timeout_s=timeout_s,
+                        client=active_client,
+                        sleep=sleep,
+                        jitter=jitter,
+                        _tracker=tracker,
+                    )
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code in _AUTH_ERROR_STATUS_CODES:
+                        raise
+                    if not continue_on_error:
+                        raise
+                    errors.append(
+                        HspBackfillError(
+                            from_loc=q_from,
+                            to_loc=q_to,
+                            window=window_spec.name,
+                            message=str(exc),
+                        )
+                    )
+                    continue
+                except (httpx.HTTPError, ValueError) as exc:
+                    if not continue_on_error:
+                        raise
+                    errors.append(
+                        HspBackfillError(
+                            from_loc=q_from,
+                            to_loc=q_to,
+                            window=window_spec.name,
+                            message=str(exc),
+                        )
+                    )
+                    continue
+
+                if tracker.stopped_early:
+                    break
+                queries_completed += 1
+
+            if tracker.stopped_early:
+                break
+            corridors_processed += 1
+
+    return HspBackfillResult(
+        corridors_processed=corridors_processed,
+        windows=tuple(w.name for w in validated_windows),
+        queries_completed=queries_completed,
+        queries_total=queries_total,
+        fetched_chunks=tracker.fetched_chunks,
+        resumed_chunks=tracker.resumed_chunks,
+        total_rows=tracker.total_rows,
+        stopped_early=tracker.stopped_early,
+        checkpoint_paths=tuple(tracker.checkpoint_paths),
+        errors=tuple(errors),
+    )
+
+
+def format_backfill_summary(result: HspBackfillResult) -> str:
+    """Format a concise plain-text progress summary for an HSP backfill run.
+
+    Args:
+        result: Completed or budget-capped HspBackfillResult.
+
+    Returns:
+        Multi-line summary string reporting corridors, chunks, rows, and any
+        early-stop or error status.
+    """
+    total_chunks = result.fetched_chunks + result.resumed_chunks
+    lines = [
+        (
+            "HSP Backfill Summary: "
+            f"{result.corridors_processed} corridors processed "
+            f"({result.queries_completed}/{result.queries_total} queries "
+            f"completed across {', '.join(result.windows)})"
+        ),
+        (
+            f"Chunks: {total_chunks} total "
+            f"({result.fetched_chunks} fetched, {result.resumed_chunks} resumed) | "
+            f"Rows: {result.total_rows}"
+        ),
+    ]
+    if result.stopped_early:
+        lines.append(
+            "Stopped early: reached --max-requests budget "
+            "(re-run to resume from checkpoints)."
+        )
+    if result.errors:
+        lines.append(f"Errors: {len(result.errors)}")
+        for err in result.errors:
+            lines.append(
+                f"  - {err.from_loc} -> {err.to_loc} ({err.window}): {err.message}"
+            )
+    return "\n".join(lines)
 
 
 def _compute_weighted_punctuality(
@@ -1056,6 +1651,48 @@ def _run_probe_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_backfill_command(args: argparse.Namespace) -> int:
+    """Handle the `commute-etl hsp backfill` CLI subcommand.
+
+    Args:
+        args: Parsed argparse namespace for the backfill command.
+
+    Returns:
+        Process exit status code (0 on success, 2 on validation error, 1 on
+        HTTP failure).
+    """
+    try:
+        corridors = (
+            load_corridors(args.corridors)
+            if args.corridors is not None
+            else DEFAULT_LONDON_CORRIDORS
+        )
+        result = backfill_service_metrics(
+            from_date=args.from_date,
+            to_date=args.to_date,
+            corridors=corridors,
+            windows=args.windows,
+            toc_filter=args.toc_filter,
+            tolerance=args.tolerance,
+            out_dir=args.out_dir,
+            chunk_days=args.chunk_days,
+            delay_s=args.delay_s,
+            max_requests=args.max_requests,
+            base_url=args.base_url,
+            force=args.force,
+            continue_on_error=args.continue_on_error,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except httpx.HTTPError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(format_backfill_summary(result))
+    return 0
+
+
 def _print_subparser_help(parser: argparse.ArgumentParser) -> int:
     """Print help for a subcommand group invoked without an action."""
     parser.print_help()
@@ -1168,3 +1805,107 @@ def register_hsp_commands(subparsers: Any) -> None:
         help="Re-fetch chunks even if Parquet checkpoints already exist.",
     )
     probe_parser.set_defaults(handler=_run_probe_command)
+
+    backfill_parser = hsp_subparsers.add_parser(
+        "backfill",
+        help="Backfill HSP serviceMetrics across London corridors and windows.",
+        description=(
+            "Batch-query Rail Data Marketplace HSP serviceMetrics across "
+            "commuter corridors and standard commute windows with resumable "
+            "Parquet checkpoints and optional HTTP request budgets."
+        ),
+    )
+    backfill_parser.add_argument(
+        "--corridors",
+        type=Path,
+        default=None,
+        help=(
+            "Optional CSV or JSON file of (from_loc, to_loc) CRS pairs "
+            "(default: curated London commuter corridors)."
+        ),
+    )
+    backfill_parser.add_argument(
+        "--windows",
+        nargs="+",
+        choices=DEFAULT_BACKFILL_WINDOWS,
+        default=list(DEFAULT_BACKFILL_WINDOWS),
+        help=(
+            "Commute windows to backfill "
+            f"(default: {' '.join(DEFAULT_BACKFILL_WINDOWS)})."
+        ),
+    )
+    backfill_parser.add_argument(
+        "--from-date",
+        required=True,
+        help="Inclusive start date in YYYY-MM-DD format.",
+    )
+    backfill_parser.add_argument(
+        "--to-date",
+        required=True,
+        help="Inclusive end date in YYYY-MM-DD format.",
+    )
+    backfill_parser.add_argument(
+        "--chunk-days",
+        type=int,
+        default=DEFAULT_CHUNK_DAYS,
+        help=f"Inclusive days per API request chunk (default: {DEFAULT_CHUNK_DAYS}).",
+    )
+    backfill_parser.add_argument(
+        "--delay-s",
+        type=float,
+        default=DEFAULT_DELAY_S,
+        help=(
+            "Polite delay in seconds between consecutive HTTP requests "
+            f"(default: {DEFAULT_DELAY_S})."
+        ),
+    )
+    backfill_parser.add_argument(
+        "--tolerance",
+        nargs="+",
+        type=int,
+        default=list(DEFAULT_TOLERANCE),
+        help="Up to 3 non-negative minute thresholds (default: 3 5 10).",
+    )
+    backfill_parser.add_argument(
+        "--toc-filter",
+        "--toc",
+        dest="toc_filter",
+        action="extend",
+        nargs="+",
+        default=None,
+        help="Optional 2-character TOC code filter (repeatable or space-separated).",
+    )
+    backfill_parser.add_argument(
+        "--max-requests",
+        type=int,
+        default=None,
+        help=(
+            "Maximum live HTTP requests to send before stopping cleanly for "
+            "later checkpoint resume."
+        ),
+    )
+    backfill_parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=DEFAULT_OUT_DIR,
+        help=f"Checkpoint output directory (default: {DEFAULT_OUT_DIR}).",
+    )
+    backfill_parser.add_argument(
+        "--base-url",
+        default=None,
+        help="Override RDM_HSP_BASE_URL / default HSP serviceMetrics endpoint.",
+    )
+    backfill_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-fetch chunks even if Parquet checkpoints already exist.",
+    )
+    backfill_parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help=(
+            "Record non-auth corridor/window errors and continue instead of "
+            "aborting (HTTP 401/403 always fail fast)."
+        ),
+    )
+    backfill_parser.set_defaults(handler=_run_backfill_command)
