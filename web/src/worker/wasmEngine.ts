@@ -200,6 +200,16 @@ function stripPlatformSuffix(name: string): string | null {
   return match[1]?.trim() ?? null;
 }
 
+function isBusStopName(name: string | undefined): boolean {
+  return name !== undefined && name.endsWith(" (Bus)");
+}
+
+function minNullable(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
+}
+
 function accessModeCode(mode: AccessMode): number {
   switch (mode) {
     case "walk":
@@ -252,6 +262,10 @@ export class WasmEngine {
   >();
   private readonly rentIds = new Map<string, number>();
   private readonly nearestWalk = new Map<
+    string,
+    { stop: number; mins: number }
+  >();
+  private readonly nearestRailWalk = new Map<
     string,
     { stop: number; mins: number }
   >();
@@ -317,6 +331,7 @@ export class WasmEngine {
     // Derive each entrance station's approximate coordinate from its closest
     // mapped hex so route overlays work without changing snapshot formats.
     for (let stop = 0; stop < walks.header.numStations; stop++) {
+      const isBusStop = isBusStopName(this.stopNames.get(stop));
       let bestHexId: number | undefined;
       let bestWalk = Infinity;
       for (
@@ -329,6 +344,13 @@ export class WasmEngine {
         const h3 = walks.hexH3Indices[id];
         if (h3 && walk < (this.nearestWalk.get(h3)?.mins ?? Infinity)) {
           this.nearestWalk.set(h3, { stop, mins: walk });
+        }
+        if (
+          h3 &&
+          !isBusStop &&
+          walk < (this.nearestRailWalk.get(h3)?.mins ?? Infinity)
+        ) {
+          this.nearestRailWalk.set(h3, { stop, mins: walk });
         }
         if (walk < bestWalk) {
           bestWalk = walk;
@@ -456,23 +478,57 @@ export class WasmEngine {
     return table;
   }
 
-  private resolve(pin: PinInput): Target {
+  private resolveTargets(pin: PinInput): readonly Target[] {
     const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
-    const edge = this.nearestWalk.get(latLngToCell(pin.lat, pin.lng, 9));
-    const stop = hub ? this.stops.get(hub.timetableStation) : edge?.stop;
-    const name = stop === undefined ? undefined : this.router.stop_name(stop);
-    if (stop === undefined || !name) {
+    if (hub) {
+      const stop = this.stops.get(hub.timetableStation);
+      const name = stop === undefined ? undefined : this.router.stop_name(stop);
+      if (stop === undefined || !name) {
+        throw new Error(
+          `No station in the snapshot for ${pin.label}. Choose a supported hub or drop a pin inside a mapped cell.`,
+        );
+      }
+      return [
+        {
+          ...pin,
+          stop,
+          snappedStationId: String(stop),
+          snappedStationName: name,
+          snapWalkMins: 0,
+        },
+      ];
+    }
+
+    const cell = latLngToCell(pin.lat, pin.lng, 9);
+    const walkEdge = this.nearestWalk.get(cell);
+    const railEdge = this.nearestRailWalk.get(cell);
+    const targets: Target[] = [];
+    const pushTarget = (edge: { stop: number; mins: number } | undefined) => {
+      if (!edge) return;
+      const name = this.router.stop_name(edge.stop);
+      if (!name) return;
+      targets.push({
+        ...pin,
+        stop: edge.stop,
+        snappedStationId: String(edge.stop),
+        snappedStationName: name,
+        snapWalkMins: edge.mins,
+      });
+    };
+
+    // Keep the nearest rail stop alongside a closer bus stop so bus-inclusive
+    // snapshots never degrade rail commutes for non-hub workplace pins.
+    pushTarget(railEdge);
+    if (walkEdge && walkEdge.stop !== railEdge?.stop) {
+      pushTarget(walkEdge);
+    }
+
+    if (targets.length === 0) {
       throw new Error(
         `No station in the snapshot for ${pin.label}. Choose a supported hub or drop a pin inside a mapped cell.`,
       );
     }
-    return {
-      ...pin,
-      stop,
-      snappedStationId: String(stop),
-      snappedStationName: name,
-      snapWalkMins: hub ? 0 : edge!.mins,
-    };
+    return targets;
   }
 
   private housing(h3: string) {
@@ -555,74 +611,82 @@ export class WasmEngine {
   }
 
   private queryPin(
-    target: Target,
+    targets: readonly Target[],
     trip: WeekdayTrip | "saturday",
     targetTimeMins: number,
     accessMode: AccessMode,
     maxAccessMins: number,
   ): TripLookup {
     const table = this.getCellTable(accessMode);
-    const args = queryArgs(
-      trip,
-      target.snapWalkMins,
-      targetTimeMins,
-      this.numDraws,
-    );
-    const result = this.router.query_isochrone_with_access(
-      target.stop,
-      ...args,
-      accessModeCode(accessMode),
-      maxAccessMins,
-    );
-
     const n = table.indices.length;
-    if (
-      result.num_hexes !== n ||
-      result.scheduled_mins.length !== n ||
-      result.p50_mins.length !== n ||
-      result.p90_mins.length !== n
-    ) {
-      throw new Error("Router result does not match the walk table.");
-    }
+    const results = targets.map((target) => {
+      const args = queryArgs(
+        trip,
+        target.snapWalkMins,
+        targetTimeMins,
+        this.numDraws,
+      );
+      const result = this.router.query_isochrone_with_access(
+        target.stop,
+        ...args,
+        accessModeCode(accessMode),
+        maxAccessMins,
+      );
+      if (
+        result.num_hexes !== n ||
+        result.scheduled_mins.length !== n ||
+        result.p50_mins.length !== n ||
+        result.p90_mins.length !== n
+      ) {
+        throw new Error("Router result does not match the walk table.");
+      }
+      return { target, result };
+    });
+    const primary = targets[0]!;
     return (id) => {
-      const directWalk = this.directWalkMinsFor(id, target, table);
-      return {
-        scheduledMins: capWithDirectWalk(
+      const directWalk = this.directWalkMinsFor(id, primary, table);
+      let scheduled: number | null = null;
+      let p50: number | null = null;
+      let p90: number | null = null;
+      for (const { target, result } of results) {
+        scheduled = minNullable(
+          scheduled,
           minutes(result.scheduled_mins[id]!, target.snapWalkMins),
-          directWalk,
-        ),
-        p50Mins: capWithDirectWalk(
+        );
+        p50 = minNullable(
+          p50,
           minutes(result.p50_mins[id]!, target.snapWalkMins),
-          directWalk,
-        ),
-        p90Mins: capWithDirectWalk(
+        );
+        p90 = minNullable(
+          p90,
           minutes(result.p90_mins[id]!, target.snapWalkMins),
-          directWalk,
-        ),
+        );
+      }
+      return {
+        scheduledMins: capWithDirectWalk(scheduled, directWalk),
+        p50Mins: capWithDirectWalk(p50, directWalk),
+        p90Mins: capWithDirectWalk(p90, directWalk),
       };
     };
   }
 
   private horizons(
-    a: Target,
-    b: Target | null,
+    a: readonly Target[],
+    b: readonly Target[] | null,
     trip: WeekdayTrip,
     times: CommuteTimes,
     accessMode: AccessMode,
     maxAccessMins: number,
   ): Lookup {
-    const key = [
-      a.stop,
-      a.snapWalkMins,
-      a.lat,
-      a.lng,
-      b?.stop,
-      b?.snapWalkMins,
-      b?.lat,
-      b?.lng,
-      accessMode,
-      maxAccessMins,
-    ].join("/");
+    const targetKey = (targets: readonly Target[] | null) =>
+      targets
+        ? targets
+            .map((t) => `${t.stop}:${t.snapWalkMins}:${t.lat}:${t.lng}`)
+            .join(",")
+        : "";
+    const key = [targetKey(a), targetKey(b), accessMode, maxAccessMins].join(
+      "/",
+    );
     const entry = this.cached?.key === key ? this.cached : { key, trips: {} };
     this.cached = entry;
 
@@ -684,15 +748,17 @@ export class WasmEngine {
 
   public computeIsochrone(request: IsochroneRequest): IsochroneResponse {
     const start = performance.now();
-    const pinA = this.resolve(request.pinA);
-    const pinB = request.pinB && this.resolve(request.pinB);
+    const targetsA = this.resolveTargets(request.pinA);
+    const targetsB = request.pinB && this.resolveTargets(request.pinB);
+    const pinA = targetsA[0]!;
+    const pinB = targetsB ? targetsB[0]! : null;
     const times = resolveCommuteTimes(request);
     const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
     const maxAccessMins = clampMaxAccessMins(request.maxAccessMins);
     const table = this.getCellTable(accessMode);
     const lookup = this.horizons(
-      pinA,
-      pinB,
+      targetsA,
+      targetsB,
       effectiveWeekdayTrip(request.mode, request.trip),
       times,
       accessMode,
@@ -745,12 +811,14 @@ export class WasmEngine {
     const id = table.hexIds.get(h3Index);
     if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const resolvedTimes = resolveCommuteTimes(times);
-    const a = this.resolve(pinA);
-    const b = pinB && this.resolve(pinB);
+    const targetsA = this.resolveTargets(pinA);
+    const targetsB = pinB && this.resolveTargets(pinB);
+    const primaryA = targetsA[0]!;
+    const primaryB = targetsB ? targetsB[0]! : null;
     const [homeLat, homeLng] = table.hexLatLngs[id]!;
     const homebound = isHomebound(mode, trip);
     const activeWindow = mode === "sat_late" ? "saturday" : trip;
-    const explain = (target: Target) => {
+    const explainTarget = (target: Target) => {
       const args = queryArgs(
         activeWindow,
         target.snapWalkMins,
@@ -776,6 +844,7 @@ export class WasmEngine {
             ? exp.p50_mins
             : exp.scheduled_mins;
       const transitTotal = minutes(active, target.snapWalkMins);
+      const scheduledTotal = minutes(exp.scheduled_mins, target.snapWalkMins);
       const directWalk = estimateDirectWalkMins(
         homeLat,
         homeLng,
@@ -784,6 +853,10 @@ export class WasmEngine {
       );
       const walkOnly = isDirectWalkBetterOrEqual(transitTotal, directWalk);
       const effectiveTotal = capWithDirectWalk(transitTotal, directWalk);
+      const effectiveScheduledTotal = capWithDirectWalk(
+        scheduledTotal,
+        directWalk,
+      );
       const resolvedAccessMode: ResolvedAccessMode | undefined = walkOnly
         ? "walk"
         : parseResolvedAccessMode(exp.access_mode);
@@ -806,17 +879,35 @@ export class WasmEngine {
           ? formatDirectWalkDriver(target.label, directWalk, homebound)
           : (exp.dominant_risk?.summary || fallbackDriver),
         total: effectiveTotal ?? Infinity,
+        scheduledTotal: effectiveScheduledTotal ?? Infinity,
+        snapWalkMins: target.snapWalkMins,
       };
     };
-    const left = explain(a);
-    const right = b && explain(b);
+    const explainPin = (targets: readonly Target[]) => {
+      let best = explainTarget(targets[0]!);
+      for (let i = 1; i < targets.length; i++) {
+        const candidate = explainTarget(targets[i]!);
+        if (
+          candidate.total < best.total ||
+          (candidate.total === best.total &&
+            (candidate.scheduledTotal < best.scheduledTotal ||
+              (candidate.scheduledTotal === best.scheduledTotal &&
+                candidate.snapWalkMins < best.snapWalkMins)))
+        ) {
+          best = candidate;
+        }
+      }
+      return best;
+    };
+    const left = explainPin(targetsA);
+    const right = targetsB && explainPin(targetsB);
     const useB = right && right.total > left.total;
     const primary = useB ? right : left;
     return {
       h3Index,
       ...this.horizons(
-        a,
-        b,
+        targetsA,
+        targetsB,
         effectiveWeekdayTrip(mode, trip),
         resolvedTimes,
         effectiveAccessMode,
@@ -825,8 +916,8 @@ export class WasmEngine {
       ...this.housing(h3Index),
       ...this.priceSample(h3Index),
       homeCoords: [homeLng, homeLat],
-      officeCoords: [a.lng, a.lat],
-      ...(b ? { pinBOfficeCoords: [b.lng, b.lat] as const } : {}),
+      officeCoords: [primaryA.lng, primaryA.lat],
+      ...(primaryB ? { pinBOfficeCoords: [primaryB.lng, primaryB.lat] as const } : {}),
       bestStationName: primary.stationName,
       walkMins: primary.walkMins,
       ...(primary.accessMode ? { accessMode: primary.accessMode } : {}),
@@ -844,8 +935,8 @@ export class WasmEngine {
         ? { pinBDirectWalkMins: right.directWalkAlt }
         : {}),
       pinBLegs: right?.legs,
-      degradationDriver: b
-        ? `Couple overlap is governed by ${useB ? b.label : a.label}. ${primary.driver}`
+      degradationDriver: primaryB
+        ? `Couple overlap is governed by ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
         : left.driver,
       reliabilityNotice:
         `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. Percentiles use ${this.numDraws} draws and may favour other stations. Saturday shows scheduled travel home.`,

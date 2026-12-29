@@ -677,6 +677,7 @@ function bootstrap(): void {
       resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
+    mapController.setSelectedHex(h3Index);
     if (!silent) {
       setState({
         selectedHexId: h3Index,
@@ -684,7 +685,6 @@ function bootstrap(): void {
         routingError: undefined,
       });
       inspectorCard.hide();
-      mapController.setSelectedHex(h3Index);
       mapController.setRouteOverlay(null);
       refreshControlPanel();
     }
@@ -768,6 +768,7 @@ function bootstrap(): void {
       return;
     }
     const missingSelected =
+      !state.loading &&
       state.selectedHexId !== null &&
       !state.cells.some((cell) => cell.h3Index === state.selectedHexId);
     setState({

@@ -4022,4 +4022,307 @@ describe("routerWorker message handler", () => {
     expect(messages.filter((m) => m.type === "BUSES_READY")).toHaveLength(0);
     expect(fromSnapshots).toHaveBeenCalledTimes(1);
   });
+
+  it("queries both nearest rail and closer bus stops for non-hub pins without regressing rail commutes", () => {
+    const busOnlyHex = "89194e699d7ffff";
+    const baseBundle = makeMockBundle();
+    // On `first`, rail stop 0 ("Canary Wharf") is an 8m walk while bus stop 2
+    // ("Westferry Road (Bus)") is a 2m walk.
+    const bundle: RemoteSnapshotBundle = {
+      ...baseBundle,
+      timetable: { ...baseBundle.timetable, numStops: 3 },
+      walks: {
+        header: {
+          magic: "LCMW",
+          version: 1,
+          flags: 0,
+          numHexes: 3,
+          numStations: 3,
+          numEdges: 5,
+        },
+        hexH3Indices: [first, second, busOnlyHex],
+        stationEdgeOffsets: new Uint32Array([0, 2, 3, 5]),
+        edgeHexIds: new Uint16Array([0, 1, 1, 0, 2]),
+        edgeWalkMins: new Uint8Array([8, 4, 7, 2, 3]),
+      },
+    };
+
+    const stopNames = [
+      "Canary Wharf",
+      "King's Cross St. Pancras",
+      "Westferry Road (Bus)",
+    ];
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 3,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([
+          BigInt(`0x${first}`),
+          BigInt(`0x${second}`),
+          BigInt(`0x${busOnlyHex}`),
+        ]),
+      ),
+      query_isochrone_with_access: vi.fn((stop: number) => {
+        if (stop === 0) {
+          // Rail target (snapWalkMins = 8): fast to `second` (12+8=20, 14+8=22, 18+8=26), unreachable to `busOnlyHex`.
+          return {
+            num_hexes: 3,
+            scheduled_mins: [10, 12, 65535],
+            p50_mins: [10, 14, 65535],
+            p90_mins: [10, 18, 65535],
+          };
+        }
+        if (stop === 2) {
+          // Bus target (snapWalkMins = 2): slower to `second` (30+2=32, 33+2=35, 40+2=42), reaches `busOnlyHex` (20+2=22, 22+2=24, 28+2=30).
+          return {
+            num_hexes: 3,
+            scheduled_mins: [5, 30, 20],
+            p50_mins: [5, 33, 22],
+            p90_mins: [5, 40, 28],
+          };
+        }
+        // Preset hub stop 1 ("King's Cross St. Pancras", snapWalkMins = 0).
+        return {
+          num_hexes: 3,
+          scheduled_mins: [18, 16, 25],
+          p50_mins: [20, 18, 28],
+          p90_mins: [24, 21, 34],
+        };
+      }),
+      explain_hex_with_access: vi.fn((hexId: number, stop: number) => {
+        const h3 = [first, second, busOnlyHex][hexId]!;
+        if (stop === 0) {
+          if (hexId === 1) {
+            return {
+              hex_index: BigInt(hexId),
+              h3_index: BigInt(`0x${h3}`),
+              best_station_name: "Stratford",
+              walk_mins: 4,
+              scheduled_mins: 12,
+              p50_mins: 14,
+              p90_mins: 18,
+              dominant_risk: { summary: "Rail risk" },
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "Jubilee Line",
+                  mode: "Tube" as const,
+                  from_stop_id: 1,
+                  from_stop_name: "Stratford",
+                  to_stop_id: 0,
+                  to_stop_name: "Canary Wharf",
+                  duration_mins: 8,
+                  p_cancel_bps: 30,
+                  p90_delay_s: 120,
+                },
+              ],
+            };
+          }
+          return {
+            hex_index: BigInt(hexId),
+            h3_index: BigInt(`0x${h3}`),
+            scheduled_mins: 65535,
+            p50_mins: 65535,
+            p90_mins: 65535,
+            legs: [],
+          };
+        }
+        if (stop === 2) {
+          if (hexId === 1) {
+            return {
+              hex_index: BigInt(hexId),
+              h3_index: BigInt(`0x${h3}`),
+              best_station_name: "Mile End (Bus)",
+              walk_mins: 3,
+              scheduled_mins: 30,
+              p50_mins: 33,
+              p90_mins: 40,
+              dominant_risk: { summary: "Bus risk" },
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "Bus D7",
+                  mode: "Bus" as const,
+                  from_stop_id: 2,
+                  from_stop_name: "Mile End (Bus)",
+                  to_stop_id: 2,
+                  to_stop_name: "Westferry Road (Bus)",
+                  duration_mins: 25,
+                  p_cancel_bps: 200,
+                  p90_delay_s: 360,
+                },
+              ],
+            };
+          }
+          return {
+            hex_index: BigInt(hexId),
+            h3_index: BigInt(`0x${h3}`),
+            best_station_name: "Poplar (Bus)",
+            walk_mins: 3,
+            scheduled_mins: 20,
+            p50_mins: 22,
+            p90_mins: 28,
+            dominant_risk: { summary: "Bus congestion risk" },
+            legs: [
+              {
+                kind: "Transit" as const,
+                route_name: "Bus 135",
+                mode: "Bus" as const,
+                from_stop_id: 2,
+                from_stop_name: "Poplar (Bus)",
+                to_stop_id: 2,
+                to_stop_name: "Westferry Road (Bus)",
+                duration_mins: 15,
+                p_cancel_bps: 150,
+                p90_delay_s: 240,
+              },
+            ],
+          };
+        }
+        return {
+          hex_index: BigInt(hexId),
+          h3_index: BigInt(`0x${h3}`),
+          best_station_name: "Victoria",
+          walk_mins: 5,
+          scheduled_mins: 16,
+          p50_mins: 18,
+          p90_mins: 21,
+          dominant_risk: { summary: "Hub rail risk" },
+          legs: [
+            {
+              kind: "Transit" as const,
+              route_name: "Victoria Line",
+              mode: "Tube" as const,
+              from_stop_id: 1,
+              from_stop_name: "Victoria",
+              to_stop_id: 1,
+              to_stop_name: "King's Cross St. Pancras",
+              duration_mins: 11,
+              p_cancel_bps: 25,
+              p90_delay_s: 90,
+            },
+          ],
+        };
+      }),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+      { numDraws: 25 },
+    );
+
+    const [pinLat, pinLng] = cellToLatLng(first);
+    const customPin = { label: "Custom Office", lat: pinLat, lng: pinLng };
+
+    const iso = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: customPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    // Primary resolved pin prefers the rail station when present.
+    expect(iso.pinA).toMatchObject({
+      snappedStationName: "Canary Wharf",
+      snapWalkMins: 8,
+    });
+    // Both rail (stop 0, 8m walk -> 532 / 1418) and bus (stop 2, 2m walk -> 538 / 1412) were queried.
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 532, 1, 25, 42n, 0, 30],
+      [2, 0, 538, 1, 25, 42n, 0, 30],
+      [0, 1, 1418, 2, 25, 42n, 0, 30],
+      [2, 1, 1412, 2, 25, 42n, 0, 30],
+    ]);
+
+    const byH3 = new Map(iso.cells.map((c) => [c.h3Index, c]));
+    // `second` keeps the faster rail commute instead of regressing to the slower bus stop.
+    expect(byH3.get(second)).toMatchObject({
+      scheduledMins: 20,
+      p50Mins: 22,
+      p90Mins: 26,
+      satLateMins: 20,
+    });
+    // `busOnlyHex` benefits from the closer bus stop where rail was unreachable.
+    expect(byH3.get(busOnlyHex)).toMatchObject({
+      scheduledMins: 22,
+      p50Mins: 24,
+      p90Mins: 30,
+      satLateMins: 22,
+    });
+
+    // explainHex selects the matching faster route per hex.
+    const railExp = wasmEngine.explainHex(
+      second,
+      "p90",
+      "morning",
+      customPin,
+      null,
+    );
+    expect(railExp).toMatchObject({
+      bestStationName: "Stratford",
+      p90Mins: 26,
+      degradationDriver: "Rail risk",
+    });
+    expect(railExp.legs[0]?.mode).toBe("tube");
+
+    const busExp = wasmEngine.explainHex(
+      busOnlyHex,
+      "p90",
+      "morning",
+      customPin,
+      null,
+    );
+    expect(busExp).toMatchObject({
+      bestStationName: "Poplar (Bus)",
+      p90Mins: 30,
+      degradationDriver: "Bus congestion risk",
+    });
+    expect(busExp.legs[0]?.mode).toBe("bus");
+
+    // Couple mode with non-hub pinA (2 targets) + preset hub pinB (1 target).
+    router.query_isochrone_with_access.mockClear();
+    router.explain_hex_with_access.mockClear();
+    const coupleIso = wasmEngine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: customPin,
+      pinB: kingsCrossPin,
+      maxCutoffMins: 60,
+    });
+    expect(coupleIso.pinA.snappedStationName).toBe("Canary Wharf");
+    expect(coupleIso.pinB?.snappedStationName).toBe("King's Cross St. Pancras");
+    // 2 stops for pinA + 1 stop for preset hub pinB, across weekday + Saturday = 6 queries.
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 532, 1, 25, 42n, 0, 30],
+      [2, 0, 538, 1, 25, 42n, 0, 30],
+      [1, 0, 540, 1, 25, 42n, 0, 30],
+      [0, 1, 1418, 2, 25, 42n, 0, 30],
+      [2, 1, 1412, 2, 25, 42n, 0, 30],
+      [1, 1, 1410, 2, 25, 42n, 0, 30],
+    ]);
+
+    const coupleExp = wasmEngine.explainHex(
+      second,
+      "p90",
+      "morning",
+      customPin,
+      kingsCrossPin,
+    );
+    expect(coupleExp).toMatchObject({
+      bestStationName: "Stratford",
+      pinAStationName: "Stratford",
+      pinBStationName: "Victoria",
+      p90Mins: 26,
+    });
+  });
 });

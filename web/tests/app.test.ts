@@ -3739,9 +3739,12 @@ describe("station access mode and max access time app wiring", () => {
         cells: railResult.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
+    listeners.get("style.load")?.({});
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
-    // Once BUSES_READY arrives and includes secondH3Index, the inspector opens automatically.
+    // Once BUSES_READY arrives and includes secondH3Index, the inspector opens automatically
+    // and the selected-hex map outline is restored even during silent refresh.
+    setFilter.mockClear();
     await reply({ type: "BUSES_READY", available: true });
     const busIsoReq = next("COMPUTE_ISOCHRONE");
     await reply({
@@ -3755,6 +3758,11 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
+    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      secondH3Index,
+    ]);
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(secondH3Index);
     await reply({
@@ -3769,5 +3777,67 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     expect(el("#inspector-card").hidden).toBe(false);
+  });
+
+  it("preserves a valid rail ?hex deep link when BUSES_READY(false) arrives while initial isochrone is loading", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    sourceSetData.clear();
+    window.history.replaceState(null, "", `/?hex=${h3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone is in flight (state.loading === true) when BUSES_READY(false) arrives.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    await reply({ type: "BUSES_READY", available: false });
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
+    expect(el(".bus-toggle").hidden).toBe(true);
+
+    // Once the initial rail isochrone resolves, EXPLAIN_HEX still runs for the preserved ?hex=.
+    const railResult = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railResult,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
   });
 });
