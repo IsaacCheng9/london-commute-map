@@ -201,8 +201,9 @@ export class ControlPanel {
   private suppressNextToggleClick = false;
   private suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly subtitle: HTMLElement;
-  private readonly engineBadge: HTMLSpanElement;
-  private readonly computeBadge: HTMLSpanElement;
+  private readonly statusRow: HTMLDivElement;
+  private readonly demoBadge: HTMLSpanElement;
+  private readonly statusBadge: HTMLSpanElement;
   private readonly shareBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly shareStatusEl: HTMLSpanElement;
@@ -314,13 +315,16 @@ export class ControlPanel {
     const metaRow = document.createElement("div");
     metaRow.className = "header-meta-row";
 
-    const statusRow = document.createElement("div");
-    statusRow.className = "status-pills";
-    this.engineBadge = document.createElement("span");
-    this.engineBadge.className = "pill pill--engine";
-    this.computeBadge = document.createElement("span");
-    this.computeBadge.className = "pill pill--metric";
-    statusRow.append(this.engineBadge, this.computeBadge);
+    this.statusRow = document.createElement("div");
+    this.statusRow.className = "status-pills";
+    this.statusRow.hidden = true;
+    this.demoBadge = document.createElement("span");
+    this.demoBadge.className = "pill pill--demo";
+    this.demoBadge.hidden = true;
+    this.statusBadge = document.createElement("span");
+    this.statusBadge.className = "pill pill--status";
+    this.statusBadge.hidden = true;
+    this.statusRow.append(this.demoBadge, this.statusBadge);
 
     const actionsRow = document.createElement("div");
     actionsRow.className = "header-actions";
@@ -350,7 +354,7 @@ export class ControlPanel {
     this.shareStatusEl.setAttribute("aria-live", "polite");
 
     actionsRow.append(this.shareBtn, this.resetBtn, this.shareStatusEl);
-    metaRow.append(statusRow, actionsRow);
+    metaRow.append(this.statusRow, actionsRow);
 
     this.errorEl = document.createElement("div");
     this.errorEl.setAttribute("role", "alert");
@@ -792,24 +796,24 @@ export class ControlPanel {
     );
     this.mobileSummaryEl.textContent = formatMobileSummary(state);
 
-    this.subtitle.textContent =
-      state.engineSource === "demo"
-        ? "Demo reliability and housing figures are illustrative."
-        : "Door-to-Door Reliability & Late-Night Isochrones";
-    this.engineBadge.textContent =
-      state.engineSource === "wasm" ? "WASM Engine" : "Demo Engine";
-    this.engineBadge.classList.toggle(
-      "pill--wasm",
-      state.engineSource === "wasm",
-    );
+    const isDemo = state.engineSource === "demo";
+    this.subtitle.textContent = isDemo
+      ? "Demo reliability and housing figures are illustrative."
+      : "Door-to-Door Reliability & Late-Night Isochrones";
+    this.demoBadge.hidden = !isDemo;
+    this.demoBadge.textContent = isDemo ? "Demo mode" : "";
     this.errorEl.hidden = !state.routingError;
     this.errorEl.textContent = state.routingError ?? "";
     const failed = Boolean(state.routingError && !state.cells.length);
-    this.computeBadge.textContent = state.loading
-      ? "Routing..."
+    const statusText = state.loading
+      ? "Updating..."
       : failed
         ? "Routing failed"
-        : `${state.computeMs.toFixed(1)} ms`;
+        : "";
+    this.statusBadge.hidden = !statusText;
+    this.statusBadge.textContent = statusText;
+    this.statusBadge.classList.toggle("pill--error", !state.loading && failed);
+    this.statusRow.hidden = !isDemo && !statusText;
 
     const canReset = hasNonDefaultState(state);
     this.resetBtn.disabled = !canReset;

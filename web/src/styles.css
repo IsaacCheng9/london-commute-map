@@ -121,11 +121,17 @@ body {
   min-width: 0;
 }
 
+.status-pills[hidden],
+.pill[hidden] {
+  display: none;
+}
+
 .header-actions {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .header-action-btn {
@@ -204,26 +210,25 @@ body {
   font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.pill--engine {
+.pill--demo {
   background: var(--bg-muted);
   color: var(--ink-secondary);
   border: 1px solid var(--border-hairline);
 }
 
-.pill--wasm {
-  background: var(--accent-primary-soft);
-  color: var(--accent-primary);
-  border-color: rgba(11, 110, 110, 0.3);
-}
-
-.pill--metric {
+.pill--status {
   background: transparent;
   color: var(--ink-subtle);
   border: 1px solid var(--border-hairline);
+}
+
+.pill--error {
+  background: var(--accent-warn-soft);
+  color: var(--accent-warn);
+  border-color: rgba(196, 69, 54, 0.3);
 }
 
 .routing-error {

@@ -108,6 +108,27 @@ function dispatchTouch(
   return ev;
 }
 
+async function readStylesCss(): Promise<string> {
+  const nodeFsModule = "node:fs";
+  const nodePathModule = "node:path";
+  const nodeUrlModule = "node:url";
+  const { readFileSync } = (await import(nodeFsModule)) as {
+    readFileSync(path: string, encoding: "utf8"): string;
+  };
+  const { dirname, resolve } = (await import(nodePathModule)) as {
+    dirname(path: string): string;
+    resolve(...segments: string[]): string;
+  };
+  const { fileURLToPath } = (await import(nodeUrlModule)) as {
+    fileURLToPath(url: string): string;
+  };
+  const stylesPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../src/styles.css",
+  );
+  return readFileSync(stylesPath, "utf8");
+}
+
 function extractMobileMediaBlocks(css: string): string {
   const normalised = css.replace(/\s+/g, " ");
   const marker = "@media (max-width: 768px) {";
@@ -673,24 +694,7 @@ describe("ControlPanel mobile bottom sheet", () => {
   });
 
   it("keeps search feedback selectable in a collapsed mobile sheet while targeting input and results to hide", async () => {
-    const nodeFsModule = "node:fs";
-    const nodePathModule = "node:path";
-    const nodeUrlModule = "node:url";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const { dirname, resolve } = (await import(nodePathModule)) as {
-      dirname(path: string): string;
-      resolve(...segments: string[]): string;
-    };
-    const { fileURLToPath } = (await import(nodeUrlModule)) as {
-      fileURLToPath(url: string): string;
-    };
-    const stylesPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../src/styles.css",
-    );
-    const stylesCss = readFileSync(stylesPath, "utf8");
+    const stylesCss = await readStylesCss();
     const mobileMediaCss = extractMobileMediaBlocks(stylesCss);
 
     const hiddenSearchSelector =
@@ -957,5 +961,159 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(bothBtn.disabled).toBe(true);
     expect(bothBtn.title).toBe("Cycling data unavailable in this snapshot");
     expect(resetBtn.disabled).toBe(true);
+  });
+
+  it("hides header status pills in live loaded state and removes WASM and ms badges", () => {
+    const { container } = createPanel({
+      engineSource: "wasm",
+      loading: false,
+      computeMs: 3.1,
+      routingError: undefined,
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+
+    expect(statusRow.hidden).toBe(true);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(true);
+    expect(container.textContent).not.toContain("WASM Engine");
+    expect(container.textContent).not.toContain("Demo mode");
+    expect(container.textContent).not.toMatch(/\bms\b/);
+  });
+
+  it("shows Demo mode without compute timing in demo state", () => {
+    const { container } = createPanel({
+      engineSource: "demo",
+      loading: false,
+      computeMs: 4.2,
+      routingError: undefined,
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+
+    expect(statusRow.hidden).toBe(false);
+    expect(demoPill.hidden).toBe(false);
+    expect(demoPill.textContent).toBe("Demo mode");
+    expect(statusPill.hidden).toBe(true);
+    expect(statusPill.textContent).toBe("");
+    expect(container.textContent).not.toContain("Demo Engine");
+    expect(container.textContent).not.toContain("WASM Engine");
+    expect(container.textContent).not.toMatch(/\bms\b/);
+  });
+
+  it("shows Updating... while loading and Routing failed on error without cells, hiding both once loaded", () => {
+    const { container, panel, state } = createPanel({
+      engineSource: "wasm",
+      loading: true,
+      computeMs: 2.8,
+      routingError: undefined,
+      cells: [],
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+
+    expect(statusRow.hidden).toBe(false);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(false);
+    expect(statusPill.textContent).toBe("Updating...");
+    expect(statusPill.classList.contains("pill--error")).toBe(false);
+
+    // Error without cells surfaces Routing failed.
+    panel.update(
+      {
+        ...state,
+        engineSource: "wasm",
+        loading: false,
+        routingError: "Outside coverage",
+        cells: [],
+      },
+      EMPTY_SUMMARY,
+    );
+    expect(statusRow.hidden).toBe(false);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(false);
+    expect(statusPill.textContent).toBe("Routing failed");
+    expect(statusPill.classList.contains("pill--error")).toBe(true);
+
+    // Once loaded without errors, both status pills and wrapper hide completely.
+    panel.update(
+      {
+        ...state,
+        engineSource: "wasm",
+        loading: false,
+        routingError: undefined,
+        computeMs: 3.4,
+      },
+      EMPTY_SUMMARY,
+    );
+    expect(statusRow.hidden).toBe(true);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(true);
+    expect(statusPill.textContent).toBe("");
+    expect(statusPill.classList.contains("pill--error")).toBe(false);
+    expect(container.textContent).not.toMatch(/\bms\b/);
+  });
+
+  it("keeps status pills hidden when a routing error occurs with existing cells", () => {
+    const { container, panel, state } = createPanel({
+      engineSource: "wasm",
+      loading: false,
+      routingError: undefined,
+      cells: [],
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+    const errorEl = container.querySelector<HTMLElement>(".routing-error")!;
+
+    panel.update(
+      {
+        ...state,
+        engineSource: "wasm",
+        loading: false,
+        routingError: "Temporary recompute failure",
+        cells: [
+          {
+            h3Index: "89194ad292fffff",
+            scheduledMins: 24,
+            p50Mins: 26,
+            p90Mins: 32,
+            satLateMins: 38,
+            medianRentGbp: 2100,
+            medianPriceKGbp: 550,
+          },
+        ],
+      },
+      EMPTY_SUMMARY,
+    );
+
+    expect(errorEl.hidden).toBe(false);
+    expect(errorEl.textContent).toBe("Temporary recompute failure");
+    expect(statusRow.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(true);
+    expect(statusPill.classList.contains("pill--error")).toBe(false);
+  });
+
+  it("pins header actions to the right and hides hidden status pills in CSS", async () => {
+    const stylesCss = await readStylesCss();
+    const headerActionsBlock = stylesCss.match(
+      /(?:^|\n)\.header-actions\s*\{([^}]*)\}/,
+    );
+    expect(headerActionsBlock).not.toBeNull();
+    expect(headerActionsBlock?.[1]).toMatch(/\bmargin-left\s*:\s*auto\b/);
+
+    for (const selector of [".status-pills[hidden]", ".pill[hidden]"]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const block = stylesCss.match(
+        new RegExp(`(?:^|\\n|,\\s*)${escaped}(?:\\s*,[^{}]*)?\\s*\\{([^}]*)\\}`),
+      );
+      expect(block?.[1]).toMatch(/\bdisplay\s*:\s*none\b/);
+    }
   });
 });

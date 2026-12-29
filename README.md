@@ -106,7 +106,7 @@ cd web
 VITE_SNAPSHOT_BASE_URL=http://localhost:8080 npm run dev
 ```
 
-The panel should now say 'WASM Engine' instead of 'Demo Engine'.
+The `Demo mode` pill should no longer appear in the panel header.
 
 ### 3. Real London Data
 

@@ -301,7 +301,9 @@ describe("application routing and map interactions", () => {
     expect(el('[role="alert"]').textContent).toBe("Outside coverage");
     expect(el(".reach-stat__value").textContent).toBe("\u2014");
     expect(el(".snap-caption").textContent).not.toContain("via ");
-    expect(el(".pill--metric").textContent).not.toContain("ms");
+    expect(el(".pill--status").hidden).toBe(false);
+    expect(el(".pill--status").textContent).toBe("Routing failed");
+    expect(el("#control-panel").textContent).not.toMatch(/\bms\b/);
     clickMap();
     expect(requests).toHaveLength(0);
     el(".hub-chip:first-child").click();
@@ -315,6 +317,8 @@ describe("application routing and map interactions", () => {
     });
     expect(features()).toHaveLength(1);
     expect(el('[role="alert"]').hidden).toBe(true);
+    expect(el(".pill--status").hidden).toBe(true);
+    expect(el(".pill--status").textContent).toBe("");
     expect(el(".snap-caption").textContent).toContain("via Liverpool Street");
   });
 
@@ -1759,7 +1763,12 @@ describe("application routing and map interactions", () => {
       pinA: { hubId: "kings_cross" },
       pinB: null,
     });
-    expect(el(".pill--engine").textContent).toBe("WASM Engine");
+    expect(el(".control-panel__subtitle").textContent).toBe(
+      "Door-to-Door Reliability & Late-Night Isochrones",
+    );
+    expect(el(".pill--demo").hidden).toBe(true);
+    expect(el(".pill--status").hidden).toBe(false);
+    expect(el(".pill--status").textContent).toBe("Updating...");
     expect(el(".panel-footnote").textContent).toBe(
       "Snapshot 2026-12-28 loaded.",
     );
@@ -1783,7 +1792,14 @@ describe("application routing and map interactions", () => {
         )[0]!
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(el(".pill--engine").textContent).toBe("WASM Engine");
+    expect(el(".control-panel__subtitle").textContent).toBe(
+      "Door-to-Door Reliability & Late-Night Isochrones",
+    );
+    expect(el(".status-pills").hidden).toBe(true);
+    expect(el(".pill--demo").hidden).toBe(true);
+    expect(el(".pill--status").hidden).toBe(true);
+    expect(el("#control-panel").textContent).not.toContain("WASM Engine");
+    expect(el("#control-panel").textContent).not.toMatch(/\bms\b/);
     expect(el(".panel-footnote").textContent).toBe(
       "Snapshot 2026-12-28 loaded.",
     );
@@ -1953,7 +1969,8 @@ describe("application routing and map interactions", () => {
     expect(alertEl.textContent).toBe(
       "Routing engine unavailable: WASM failed to load",
     );
-    expect(el(".pill--metric").textContent).toBe("Routing failed");
+    expect(el(".pill--status").hidden).toBe(false);
+    expect(el(".pill--status").textContent).toBe("Routing failed");
 
     resetBtn.click();
 
@@ -1965,7 +1982,8 @@ describe("application routing and map interactions", () => {
     expect(alertEl.textContent).toBe(
       "Routing engine unavailable: WASM failed to load",
     );
-    expect(el(".pill--metric").textContent).toBe("Routing failed");
+    expect(el(".pill--status").hidden).toBe(false);
+    expect(el(".pill--status").textContent).toBe("Routing failed");
   });
 
   it("shows the coverage badge for partial WASM snapshots and preserves snapshotModes across Reset", async () => {
