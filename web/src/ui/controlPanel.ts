@@ -35,6 +35,51 @@ import {
 
 const DEFAULT_APP_STATE = createInitialAppState();
 
+const DRAG_LOCK_PX = 6;
+const DRAG_TAP_MAX_PX = 10;
+const DRAG_COMMIT_PX = 36;
+const DRAG_FLICK_MIN_PX = 18;
+const DRAG_FLICK_VELOCITY_PX_PER_MS = 0.35;
+const COLLAPSED_DRAG_MIN_Y = -56;
+const COLLAPSED_DRAG_MAX_Y = 24;
+const EXPANDED_DRAG_MAX_Y = 96;
+const SUPPRESS_CLICK_TIMEOUT_MS = 400;
+const NON_DRAG_BODY_SELECTOR =
+  "input, select, textarea, button, a, label, [contenteditable='true']";
+
+interface SheetDragState {
+  readonly source: "toggle" | "body";
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startTime: number;
+  readonly expandedAtStart: boolean;
+  maxMove: number;
+  lockedVertical: boolean;
+  horizontalAborted: boolean;
+}
+
+function formatMobileSummary(state: AppState): string {
+  const workplace = state.coupleMode
+    ? "2 workplaces"
+    : state.pinA.label.trim() || "Workplace";
+  const horizon = formatReliabilityLabel(state.mode, state);
+  return `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
+}
+
+function findTouchById(
+  touches: TouchList,
+  identifier: number,
+): Touch | undefined {
+  for (let i = 0; i < touches.length; i += 1) {
+    const touch = touches.item(i);
+    if (touch && touch.identifier === identifier) {
+      return touch;
+    }
+  }
+  return undefined;
+}
+
 function isSamePinInput(a: PinInput, b: PinInput): boolean {
   return a.hubId !== undefined && a.hubId === b.hubId;
 }
@@ -101,7 +146,13 @@ export class ControlPanel {
   public readonly searchContainer: HTMLDivElement;
 
   private readonly sheetToggleBtn: HTMLButtonElement;
+  private readonly mobileSummaryEl: HTMLSpanElement;
   private readonly sheetBody: HTMLDivElement;
+  private readonly usePointerEvents: boolean;
+  private mobileSheetExpanded = false;
+  private activeDrag: SheetDragState | null = null;
+  private suppressNextToggleClick = false;
+  private suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly subtitle: HTMLElement;
   private readonly engineBadge: HTMLSpanElement;
   private readonly computeBadge: HTMLSpanElement;
@@ -159,16 +210,43 @@ export class ControlPanel {
 
     this.root.className = "control-panel";
 
-    // Mobile handle and header
+    this.usePointerEvents = "PointerEvent" in window;
+
+    // Mobile handle and summary bar.
     this.sheetToggleBtn = document.createElement("button");
     this.sheetToggleBtn.type = "button";
     this.sheetToggleBtn.className = "control-panel__mobile-toggle";
     this.sheetToggleBtn.setAttribute("aria-expanded", "false");
-    this.sheetToggleBtn.innerHTML =
-      '<span class="mobile-handle"></span><span class="mobile-toggle-label">Commute Controls</span>';
-    this.sheetToggleBtn.addEventListener("click", () => {
-      this.handlers.onToggleMobileSheet();
-    });
+
+    const mobileHandle = document.createElement("span");
+    mobileHandle.className = "mobile-handle";
+    mobileHandle.setAttribute("aria-hidden", "true");
+
+    const mobileToggleRow = document.createElement("span");
+    mobileToggleRow.className = "mobile-toggle-row";
+
+    const mobileToggleCopy = document.createElement("span");
+    mobileToggleCopy.className = "mobile-toggle-copy";
+
+    const mobileToggleLabel = document.createElement("span");
+    mobileToggleLabel.className = "mobile-toggle-label";
+    mobileToggleLabel.textContent = "Commute Controls";
+
+    this.mobileSummaryEl = document.createElement("span");
+    this.mobileSummaryEl.className = "mobile-toggle-summary";
+    this.mobileSummaryEl.textContent = formatMobileSummary(DEFAULT_APP_STATE);
+
+    mobileToggleCopy.append(mobileToggleLabel, this.mobileSummaryEl);
+
+    const mobileChevron = document.createElement("span");
+    mobileChevron.className = "mobile-toggle-chevron";
+    mobileChevron.setAttribute("aria-hidden", "true");
+    mobileChevron.innerHTML =
+      '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10L8 5.5L12.5 10"/></svg>';
+
+    mobileToggleRow.append(mobileToggleCopy, mobileChevron);
+    this.sheetToggleBtn.append(mobileHandle, mobileToggleRow);
+    this.sheetToggleBtn.addEventListener("click", this.handleToggleClick);
 
     const header = document.createElement("header");
     header.className = "control-panel__header";
@@ -569,9 +647,42 @@ export class ControlPanel {
       this.searchContainer,
       this.sheetBody,
     );
+
+    if (this.usePointerEvents) {
+      this.sheetToggleBtn.addEventListener(
+        "pointerdown",
+        this.handleTogglePointerDown,
+      );
+      this.sheetBody.addEventListener(
+        "pointerdown",
+        this.handleBodyPointerDown,
+      );
+      // Prevent iOS/Android overscroll from cancelling a downward collapse drag.
+      this.sheetBody.addEventListener(
+        "touchmove",
+        this.handleBodyTouchMoveGuard,
+        { passive: false },
+      );
+    } else {
+      this.sheetToggleBtn.addEventListener(
+        "touchstart",
+        this.handleToggleTouchStart,
+        { passive: true },
+      );
+      this.sheetBody.addEventListener("touchstart", this.handleBodyTouchStart, {
+        passive: true,
+      });
+    }
   }
 
   public update(state: AppState, summary: ReachabilitySummary): void {
+    this.mobileSheetExpanded = state.mobileSheetExpanded;
+    if (
+      this.activeDrag !== null &&
+      state.mobileSheetExpanded !== this.activeDrag.expandedAtStart
+    ) {
+      this.clearDragState();
+    }
     this.root.classList.toggle(
       "control-panel--expanded",
       state.mobileSheetExpanded,
@@ -580,6 +691,7 @@ export class ControlPanel {
       "aria-expanded",
       String(state.mobileSheetExpanded),
     );
+    this.mobileSummaryEl.textContent = formatMobileSummary(state);
 
     this.subtitle.textContent =
       state.engineSource === "demo"
@@ -771,6 +883,359 @@ export class ControlPanel {
   public dispose(): void {
     this.shareFeedbackSeq += 1;
     this.clearShareFeedbackTimer();
+    this.clearDragState();
+    this.clearSuppressNextToggleClick();
+    this.sheetToggleBtn.removeEventListener("click", this.handleToggleClick);
+    if (this.usePointerEvents) {
+      this.sheetToggleBtn.removeEventListener(
+        "pointerdown",
+        this.handleTogglePointerDown,
+      );
+      this.sheetBody.removeEventListener(
+        "pointerdown",
+        this.handleBodyPointerDown,
+      );
+      this.sheetBody.removeEventListener(
+        "touchmove",
+        this.handleBodyTouchMoveGuard,
+      );
+    } else {
+      this.sheetToggleBtn.removeEventListener(
+        "touchstart",
+        this.handleToggleTouchStart,
+      );
+      this.sheetBody.removeEventListener(
+        "touchstart",
+        this.handleBodyTouchStart,
+      );
+    }
+  }
+
+  private isMobileSheetActive(): boolean {
+    return window.getComputedStyle(this.sheetToggleBtn).display !== "none";
+  }
+
+  private isNonDragBodyTarget(target: EventTarget | null): boolean {
+    const element =
+      target instanceof Element
+        ? target
+        : target instanceof Node
+          ? target.parentElement
+          : null;
+    return element !== null && element.closest(NON_DRAG_BODY_SELECTOR) !== null;
+  }
+
+  private readonly handleToggleClick = (): void => {
+    if (this.suppressNextToggleClick) {
+      this.clearSuppressNextToggleClick();
+      return;
+    }
+    this.handlers.onToggleMobileSheet();
+  };
+
+  private armSuppressNextToggleClick(): void {
+    this.clearSuppressNextToggleClick();
+    this.suppressNextToggleClick = true;
+    this.suppressClickTimer = setTimeout(() => {
+      this.suppressNextToggleClick = false;
+      this.suppressClickTimer = null;
+    }, SUPPRESS_CLICK_TIMEOUT_MS);
+  }
+
+  private clearSuppressNextToggleClick(): void {
+    this.suppressNextToggleClick = false;
+    if (this.suppressClickTimer !== null) {
+      clearTimeout(this.suppressClickTimer);
+      this.suppressClickTimer = null;
+    }
+  }
+
+  private readonly handleTogglePointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    this.startDrag("toggle", event.pointerId, event.clientX, event.clientY);
+  };
+
+  private readonly handleBodyPointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    if (this.isNonDragBodyTarget(event.target)) {
+      return;
+    }
+    this.startDrag("body", event.pointerId, event.clientX, event.clientY);
+  };
+
+  private readonly handleToggleTouchStart = (event: TouchEvent): void => {
+    if (event.touches.length !== 1) {
+      return;
+    }
+    const touch = event.touches.item(0);
+    if (!touch) {
+      return;
+    }
+    this.startDrag("toggle", touch.identifier, touch.clientX, touch.clientY);
+  };
+
+  private readonly handleBodyTouchStart = (event: TouchEvent): void => {
+    if (event.touches.length !== 1 || this.isNonDragBodyTarget(event.target)) {
+      return;
+    }
+    const touch = event.touches.item(0);
+    if (!touch) {
+      return;
+    }
+    this.startDrag("body", touch.identifier, touch.clientX, touch.clientY);
+  };
+
+  private startDrag(
+    source: "toggle" | "body",
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+  ): void {
+    this.clearSuppressNextToggleClick();
+    if (!this.isMobileSheetActive() || this.activeDrag !== null) {
+      return;
+    }
+    if (
+      source === "body" &&
+      (!this.mobileSheetExpanded || this.sheetBody.scrollTop > 0)
+    ) {
+      return;
+    }
+    this.activeDrag = {
+      source,
+      pointerId,
+      startX: clientX,
+      startY: clientY,
+      startTime: performance.now(),
+      expandedAtStart: this.mobileSheetExpanded,
+      maxMove: 0,
+      lockedVertical: false,
+      horizontalAborted: false,
+    };
+    this.attachDragWindowListeners();
+  }
+
+  private attachDragWindowListeners(): void {
+    if (this.usePointerEvents) {
+      window.addEventListener("pointermove", this.handleWindowPointerMove);
+      window.addEventListener("pointerup", this.handleWindowPointerUp);
+      window.addEventListener("pointercancel", this.handleWindowPointerCancel);
+    } else {
+      window.addEventListener("touchmove", this.handleWindowTouchMove, {
+        passive: false,
+      });
+      window.addEventListener("touchend", this.handleWindowTouchEnd);
+      window.addEventListener("touchcancel", this.handleWindowTouchCancel);
+    }
+  }
+
+  private detachDragWindowListeners(): void {
+    window.removeEventListener("pointermove", this.handleWindowPointerMove);
+    window.removeEventListener("pointerup", this.handleWindowPointerUp);
+    window.removeEventListener("pointercancel", this.handleWindowPointerCancel);
+    window.removeEventListener("touchmove", this.handleWindowTouchMove);
+    window.removeEventListener("touchend", this.handleWindowTouchEnd);
+    window.removeEventListener("touchcancel", this.handleWindowTouchCancel);
+  }
+
+  private clearDragState(): void {
+    this.activeDrag = null;
+    this.detachDragWindowListeners();
+    this.root.classList.remove("is-dragging");
+    this.root.style.transform = "";
+  }
+
+  private shouldGuardBodyOverscroll(
+    drag: SheetDragState,
+    clientX: number,
+    clientY: number,
+  ): boolean {
+    if (drag.source !== "body" || drag.horizontalAborted) {
+      return false;
+    }
+    const dx = clientX - drag.startX;
+    const dy = clientY - drag.startY;
+    return (
+      dy > 0 && Math.abs(dy) >= Math.abs(dx) && this.sheetBody.scrollTop <= 0
+    );
+  }
+
+  private readonly handleBodyTouchMoveGuard = (event: TouchEvent): void => {
+    const drag = this.activeDrag;
+    if (!drag || !event.cancelable || event.touches.length !== 1) {
+      return;
+    }
+    const touch = event.touches.item(0);
+    if (
+      touch &&
+      this.shouldGuardBodyOverscroll(drag, touch.clientX, touch.clientY)
+    ) {
+      event.preventDefault();
+    }
+  };
+
+  private readonly handleWindowPointerMove = (event: PointerEvent): void => {
+    this.updateDrag(event.pointerId, event.clientX, event.clientY);
+  };
+
+  private readonly handleWindowPointerUp = (event: PointerEvent): void => {
+    this.finishDrag(event.pointerId, event.clientY, false);
+  };
+
+  private readonly handleWindowPointerCancel = (event: PointerEvent): void => {
+    this.finishDrag(event.pointerId, event.clientY, true);
+  };
+
+  private readonly handleWindowTouchMove = (event: TouchEvent): void => {
+    const drag = this.activeDrag;
+    if (!drag) {
+      return;
+    }
+    const touch = findTouchById(event.touches, drag.pointerId);
+    if (!touch) {
+      return;
+    }
+    const guardOverscroll = this.shouldGuardBodyOverscroll(
+      drag,
+      touch.clientX,
+      touch.clientY,
+    );
+    const locked = this.updateDrag(
+      touch.identifier,
+      touch.clientX,
+      touch.clientY,
+    );
+    if ((locked || guardOverscroll) && event.cancelable) {
+      event.preventDefault();
+    }
+  };
+
+  private readonly handleWindowTouchEnd = (event: TouchEvent): void => {
+    const drag = this.activeDrag;
+    if (!drag) {
+      return;
+    }
+    const touch = findTouchById(event.changedTouches, drag.pointerId);
+    if (!touch) {
+      return;
+    }
+    this.finishDrag(touch.identifier, touch.clientY, false);
+  };
+
+  private readonly handleWindowTouchCancel = (event: TouchEvent): void => {
+    const drag = this.activeDrag;
+    if (!drag) {
+      return;
+    }
+    const touch = findTouchById(event.changedTouches, drag.pointerId);
+    if (!touch) {
+      return;
+    }
+    this.finishDrag(touch.identifier, touch.clientY, true);
+  };
+
+  private updateDrag(
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+  ): boolean {
+    const drag = this.activeDrag;
+    if (!drag || drag.pointerId !== pointerId || drag.horizontalAborted) {
+      return false;
+    }
+    const dx = clientX - drag.startX;
+    const dy = clientY - drag.startY;
+    const distance = Math.hypot(dx, dy);
+    if (distance > drag.maxMove) {
+      drag.maxMove = distance;
+    }
+
+    if (!drag.lockedVertical) {
+      if (Math.abs(dx) >= DRAG_TAP_MAX_PX && Math.abs(dx) > Math.abs(dy)) {
+        drag.horizontalAborted = true;
+        this.root.classList.remove("is-dragging");
+        this.root.style.transform = "";
+        return false;
+      }
+      if (
+        drag.source === "body" &&
+        (dy < 0 || this.sheetBody.scrollTop > 0)
+      ) {
+        this.clearDragState();
+        return false;
+      }
+      if (Math.abs(dy) >= DRAG_LOCK_PX) {
+        drag.lockedVertical = true;
+        this.root.classList.add("is-dragging");
+      }
+    }
+
+    if (!drag.lockedVertical) {
+      return false;
+    }
+
+    if (drag.source === "body" && (dy <= 0 || this.sheetBody.scrollTop > 0)) {
+      this.clearDragState();
+      return false;
+    }
+
+    const offsetY = drag.expandedAtStart
+      ? dy > 0
+        ? Math.min(EXPANDED_DRAG_MAX_Y, dy)
+        : 0
+      : dy < 0
+        ? Math.max(COLLAPSED_DRAG_MIN_Y, dy)
+        : Math.min(COLLAPSED_DRAG_MAX_Y, Math.round(dy * 0.4));
+    this.root.style.transform = `translateY(${offsetY}px)`;
+    return true;
+  }
+
+  private finishDrag(
+    pointerId: number,
+    clientY: number,
+    cancelled: boolean,
+  ): void {
+    const drag = this.activeDrag;
+    if (!drag || drag.pointerId !== pointerId) {
+      return;
+    }
+    const dy = clientY - drag.startY;
+    const elapsedMs = performance.now() - drag.startTime;
+    const velocity = elapsedMs > 0 ? Math.abs(dy) / elapsedMs : 0;
+    const wasDrag =
+      drag.maxMove >= DRAG_TAP_MAX_PX || Math.abs(dy) >= DRAG_TAP_MAX_PX;
+
+    this.clearDragState();
+    if (drag.horizontalAborted) {
+      if (drag.source === "toggle") {
+        this.armSuppressNextToggleClick();
+      }
+      return;
+    }
+    if (cancelled) {
+      if (drag.source === "toggle" && wasDrag) {
+        this.armSuppressNextToggleClick();
+      }
+      return;
+    }
+
+    const shouldToggle = drag.expandedAtStart
+      ? dy >= DRAG_COMMIT_PX ||
+        (dy >= DRAG_FLICK_MIN_PX && velocity >= DRAG_FLICK_VELOCITY_PX_PER_MS)
+      : dy <= -DRAG_COMMIT_PX ||
+        (dy <= -DRAG_FLICK_MIN_PX &&
+          velocity >= DRAG_FLICK_VELOCITY_PX_PER_MS);
+
+    if (drag.source === "toggle" && (shouldToggle || wasDrag)) {
+      this.armSuppressNextToggleClick();
+    }
+    if (shouldToggle) {
+      this.handlers.onToggleMobileSheet();
+    }
   }
 
   private clearShareFeedbackTimer(): void {
