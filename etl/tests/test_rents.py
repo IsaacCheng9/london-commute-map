@@ -2040,7 +2040,7 @@ def test_ppd_winning_level_is_atomic_and_never_mixes_fallback_date(
 def test_ppd_without_date_column_and_pre_epoch_dates_zero_last_sold_days(
     tmp_path: Path,
 ) -> None:
-    """Zero last_sold_days when date_of_transfer is absent or <= 1970-01-01."""
+    """Handle absent, pre-epoch, and far-future PPD transfer dates."""
     (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
 
     postcodes_csv = tmp_path / "postcodes.csv"
@@ -2103,6 +2103,30 @@ def test_ppd_without_date_column_and_pre_epoch_dates_zero_last_sold_days(
     }
     assert by_hex_epoch[h0] == (450, 2, 0)
     assert by_hex_epoch[h1] == (450, 2, 1)
+
+    # 3. PPD dates past 2149-06-06 clamp last_sold_days to U16_MAX (65535).
+    ppd_future = tmp_path / "ppd_future.csv"
+    ppd_future.write_text(
+        "price,postcode,date_of_transfer\n"
+        "400000,SW1A 1AA,2149-06-06\n"
+        "500000,SW1A 1AA,2150-01-01\n",
+        encoding="utf-8",
+    )
+    table_future = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_future,
+        min_ppd_sales=2,
+    )
+    by_hex_future = {
+        row["hex_h3"]: (
+            row["median_price_k_gbp"],
+            row["price_sales_count"],
+            row["last_sold_days"],
+        )
+        for row in table_future.to_dicts()
+    }
+    assert by_hex_future[h0] == (450, 2, rents.U16_MAX)
+    assert by_hex_future[h1] == (0, 0, 0)
 
 
 def test_ppd_sales_count_clamps_above_u16_max(tmp_path: Path) -> None:
