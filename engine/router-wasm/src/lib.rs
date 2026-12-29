@@ -752,9 +752,37 @@ mod tests {
                     .unwrap_err()
                     .contains("cycling table not loaded")
             );
+            assert!(
+                router
+                    .compute_hex_explanation_with_access(
+                        hat_walk_hex_idx as u32,
+                        kgx,
+                        0,
+                        540,
+                        WINDOW_WEEKDAY_AM,
+                        10,
+                        42,
+                        bad_mode,
+                        15
+                    )
+                    .unwrap_err()
+                    .contains("cycling table not loaded")
+            );
         }
 
         // Invalid access_mode and max_access_mins > 30 are rejected.
+        assert!(
+            router
+                .compute_num_hexes_for_access(3)
+                .unwrap_err()
+                .contains("invalid access_mode")
+        );
+        assert!(
+            router
+                .compute_hex_h3_indices_for_access(3)
+                .unwrap_err()
+                .contains("invalid access_mode")
+        );
         assert!(
             router
                 .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 3, 15)
@@ -764,6 +792,38 @@ mod tests {
         assert!(
             router
                 .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 0, 31)
+                .unwrap_err()
+                .contains("max_access_mins")
+        );
+        assert!(
+            router
+                .compute_hex_explanation_with_access(
+                    hat_walk_hex_idx as u32,
+                    kgx,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    10,
+                    42,
+                    3,
+                    15
+                )
+                .unwrap_err()
+                .contains("invalid access_mode")
+        );
+        assert!(
+            router
+                .compute_hex_explanation_with_access(
+                    hat_walk_hex_idx as u32,
+                    kgx,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    10,
+                    42,
+                    0,
+                    31
+                )
                 .unwrap_err()
                 .contains("max_access_mins")
         );
@@ -792,6 +852,27 @@ mod tests {
             .compute_isochrone(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
             .unwrap();
         assert_eq!(walk_30, legacy);
+        let walk_30_exp = router
+            .compute_hex_explanation_with_access(
+                hat_walk_hex_idx as u32,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                0,
+                30,
+            )
+            .unwrap();
+        assert_eq!(walk_30_exp.access_mode.as_deref(), Some("walk"));
+        assert_eq!(walk_30_exp.walk_mins, Some(5));
+        assert_eq!(
+            walk_30_exp.scheduled_mins,
+            walk_30.scheduled_mins[hat_walk_hex_idx]
+        );
+        assert_eq!(walk_30_exp.p50_mins, walk_30.p50_mins[hat_walk_hex_idx]);
+        assert_eq!(walk_30_exp.p90_mins, walk_30.p90_mins[hat_walk_hex_idx]);
 
         let walk_4 = router
             .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 4)
@@ -907,6 +988,23 @@ mod tests {
             cycle_exp.scheduled_mins,
             cycle_iso.scheduled_mins[usize::from(hat_c_id)]
         );
+        // Unreachable Cycle hex (outer_h3 has 8m cycle edge, pruned at max 5m) clears access_mode.
+        let cycle_unreach_exp = router
+            .compute_hex_explanation_with_access(
+                u32::from(outer_c_id),
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                1,
+                5,
+            )
+            .unwrap();
+        assert_eq!(cycle_unreach_exp.best_station_id, None);
+        assert_eq!(cycle_unreach_exp.scheduled_mins, UNREACHABLE);
+        assert_eq!(cycle_unreach_exp.access_mode, None);
 
         // WalkOrCycle mode (2) picks cycle where faster, walk where faster, and reaches outer_h3.
         let union_iso = router
