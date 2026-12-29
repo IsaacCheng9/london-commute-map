@@ -243,13 +243,13 @@ export interface HexFillStyle {
 }
 
 const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
-const REACHABLE_OPACITY = { commute: 0.74, rent: 0.72 } as const;
+const REACHABLE_OPACITY = { commute: 0.74, rent: 0.8 } as const;
 
 /**
  * Reduce fill opacity for routable cells beyond the active commute cutoff so
  * the isochrone boundary stays clear while preserving the colour ramp.
  */
-export const BEYOND_CUTOFF_OPACITY = { commute: 0.42, rent: 0.34 } as const;
+export const BEYOND_CUTOFF_OPACITY = { commute: 0.42, rent: 0.44 } as const;
 
 /**
  * Style cells without a route. The dark outline separates them from the ramps
@@ -264,7 +264,7 @@ export const UNREACHABLE_FILL: HexFillStyle = {
 /** Style routable cells that the rent filter excludes. */
 export const RENT_EXCLUDED_FILL: HexFillStyle = {
   color: "#64748b",
-  opacity: 0.2,
+  opacity: 0.16,
   outline: LIGHT_OUTLINE,
 };
 
