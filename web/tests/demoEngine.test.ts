@@ -821,6 +821,58 @@ describe("LondonDemoEngine", () => {
       centralExp.medianRent3BedGbp!,
     );
 
+    const pinB = hubToPinInput(canaryWharf);
+    const coupleIso = engine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB,
+      maxCutoffMins: 60,
+    });
+    const singleCentralCell = iso.cells.find(
+      (cell) => cell.h3Index === centralHex,
+    );
+    const coupleCentralCell = coupleIso.cells.find(
+      (cell) => cell.h3Index === centralHex,
+    );
+    expect(singleCentralCell).toBeDefined();
+    expect(coupleCentralCell).toBeDefined();
+    expect(coupleCentralCell!.medianRentGbp).toBe(
+      singleCentralCell!.medianRentGbp,
+    );
+    expect(coupleCentralCell!.medianRent1BedGbp).toBe(
+      singleCentralCell!.medianRent1BedGbp,
+    );
+    expect(coupleCentralCell!.medianRent2BedGbp).toBe(
+      singleCentralCell!.medianRent2BedGbp,
+    );
+    expect(coupleCentralCell!.medianRent3BedGbp).toBe(
+      singleCentralCell!.medianRent3BedGbp,
+    );
+    expect(coupleCentralCell!.medianRent1BedGbp!).toBeLessThan(
+      coupleCentralCell!.medianRentGbp,
+    );
+    expect(coupleCentralCell!.medianRentGbp).toBeLessThanOrEqual(
+      coupleCentralCell!.medianRent2BedGbp!,
+    );
+    expect(coupleCentralCell!.medianRent2BedGbp!).toBeLessThan(
+      coupleCentralCell!.medianRent3BedGbp!,
+    );
+
+    const coupleExp = engine.explainHex(centralHex, "p90", "morning", pin, pinB);
+    expect(coupleExp.medianRentGbp).toBe(centralExp.medianRentGbp);
+    expect(coupleExp.medianRent1BedGbp).toBe(centralExp.medianRent1BedGbp);
+    expect(coupleExp.medianRent2BedGbp).toBe(centralExp.medianRent2BedGbp);
+    expect(coupleExp.medianRent3BedGbp).toBe(centralExp.medianRent3BedGbp);
+    expect(coupleExp.medianRent1BedGbp!).toBeLessThan(coupleExp.medianRentGbp);
+    expect(coupleExp.medianRentGbp).toBeLessThanOrEqual(
+      coupleExp.medianRent2BedGbp!,
+    );
+    expect(coupleExp.medianRent2BedGbp!).toBeLessThan(
+      coupleExp.medianRent3BedGbp!,
+    );
+
     // Verify inspector labels across bedroom bands for both demo and wasm engines.
     const resolved = engine.resolvePin(pin);
     const container = document.createElement("aside");
