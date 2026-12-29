@@ -53,7 +53,7 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
     state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
     !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA) ||
-    !isSamePinInput(state.pinB, DEFAULT_APP_STATE.pinB) ||
+    (state.coupleMode && !isSamePinInput(state.pinB, DEFAULT_APP_STATE.pinB)) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId
   );
 }

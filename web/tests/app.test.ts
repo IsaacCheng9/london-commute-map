@@ -1798,6 +1798,28 @@ describe("application routing and map interactions", () => {
     expect(startupResetBtn.disabled).toBe(true);
   });
 
+  it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    const coupleToggle = el(".couple-toggle input") as HTMLInputElement;
+    expect(resetBtn.disabled).toBe(true);
+
+    // Enable couple mode and pick a non-default Workplace B (Bank / Monument).
+    coupleToggle.click();
+    await route();
+    expect(resetBtn.disabled).toBe(false);
+
+    el(".pin-b-section .hub-chip:first-child").click();
+    await route();
+    expect(window.location.search).toBe("?couple=1&b=bank_monument");
+    expect(resetBtn.disabled).toBe(false);
+
+    // Turning couple mode back off hides Workplace B and returns URL/visible controls to defaults.
+    coupleToggle.click();
+    await route();
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+  });
+
   it("handles Reset clicked on a non-default URL before INIT_READY without throwing or duplicating COMPUTE_ISOCHRONE", async () => {
     vi.resetModules();
     requests.length = 0;
@@ -2052,8 +2074,14 @@ describe("hasNonDefaultState", () => {
     ["coupleMode", { coupleMode: true }],
     ["pinA (different hub)", { pinA: hubToPinInput(getOfficeHub("bank_monument")) }],
     ["pinA (custom pin)", { pinA: { lng: -0.12, lat: 51.53, label: "Custom A" } }],
-    ["pinB (different hub)", { pinB: hubToPinInput(getOfficeHub("farringdon")) }],
-    ["pinB (custom pin)", { pinB: { lng: -0.02, lat: 51.5, label: "Custom B" } }],
+    [
+      "pinB (different hub with coupleMode)",
+      { coupleMode: true, pinB: hubToPinInput(getOfficeHub("farringdon")) },
+    ],
+    [
+      "pinB (custom pin with coupleMode)",
+      { coupleMode: true, pinB: { lng: -0.02, lat: 51.5, label: "Custom B" } },
+    ],
     ["selectedHexId", { selectedHexId: h3Index }],
   ];
 
@@ -2064,4 +2092,21 @@ describe("hasNonDefaultState", () => {
       expect(hasNonDefaultState(mutated)).toBe(true);
     },
   );
+
+  it("ignores a non-default remembered pinB when coupleMode is false", () => {
+    expect(
+      hasNonDefaultState({
+        ...createInitialAppState(),
+        coupleMode: false,
+        pinB: hubToPinInput(getOfficeHub("farringdon")),
+      }),
+    ).toBe(false);
+    expect(
+      hasNonDefaultState({
+        ...createInitialAppState(),
+        coupleMode: false,
+        pinB: { lng: -0.02, lat: 51.5, label: "Custom B" },
+      }),
+    ).toBe(false);
+  });
 });
