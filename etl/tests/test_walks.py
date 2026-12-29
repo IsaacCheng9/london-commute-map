@@ -512,6 +512,26 @@ class TestBinaryFormat:
         decoded = walks.read_walks_bin(bin_path)
         assert decoded == table
 
+    def test_lcmw_v1_matches_rust_shared_golden_file(self) -> None:
+        """Verify Python LCMW v1 encode/decode matches the Rust golden file."""
+        golden = (
+            Path(__file__).parents[2] / "engine/router-core/tests/golden/walks_v1.bin"
+        )
+        golden_bytes = golden.read_bytes()
+        expected = walks.WalksTable(
+            hex_h3_indices=(
+                0x0891_94AD_1683_FFFF,
+                0x0891_94AD_229B_FFFF,
+                0x0891_95DA_4D8F_FFFF,
+            ),
+            station_edge_offsets=(0, 2, 2, 3),
+            edge_hex_ids=(0, 2, 1),
+            edge_walk_mins=(0, 12, 20),
+        )
+
+        assert walks.deserialize_walks_bin(golden_bytes) == expected
+        assert walks.serialize_walks_bin(expected) == golden_bytes
+
     def test_empty_table_binary_roundtrip(self, tmp_path: Path) -> None:
         """Round-trip an empty 0-station table (24 bytes total)."""
         empty = walks.WalksTable(
