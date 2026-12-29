@@ -9,7 +9,7 @@ from typing import Any
 import polars as pl
 import pytest
 
-from commute_etl import cli, delays
+from commute_etl import cli, delays, hsp
 from commute_etl.delays import (
     DELAYS_HEADER_SIZE,
     DELAYS_MAGIC,
@@ -1920,3 +1920,297 @@ def test_tfl_service_status_skips_extreme_intervals_without_overflow(
     # Direct date.max spans also terminate without OverflowError.
     max_slices = delays._build_window_slices([(date(9999, 12, 30), date(9999, 12, 31))])
     assert len(max_slices[WINDOW_WEEKDAY_AM]) == 2
+
+
+def _make_hsp_rows(
+    *,
+    from_loc: str = "HAT",
+    to_loc: str = "KGX",
+    from_time: str = "0730",
+    to_time: str = "0930",
+    days: str = "WEEKDAY",
+    toc_code: str = "GN",
+    matched_services: int = 40,
+    tolerances: list[tuple[int, int, int, float]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build HSP_METRICS_SCHEMA rows for one operator and commute window."""
+    specs = (
+        tolerances
+        if tolerances is not None
+        else [
+            (3, 30, 10, 75.0),
+            (5, 34, 6, 85.0),
+            (10, 38, 2, 95.0),
+        ]
+    )
+    return [
+        {
+            "from_loc": from_loc,
+            "to_loc": to_loc,
+            "chunk_from_date": date(2026, 1, 5),
+            "chunk_to_date": date(2026, 1, 11),
+            "from_time": from_time,
+            "to_time": to_time,
+            "days": days,
+            "origin_location": from_loc,
+            "destination_location": to_loc,
+            "gbtt_ptd": from_time,
+            "gbtt_pta": to_time,
+            "toc_code": toc_code,
+            "matched_services": matched_services,
+            "rids": [
+                f"{toc_code}-{days}-{from_time}-{i}" for i in range(matched_services)
+            ],
+            "tolerance_value": tol_val,
+            "num_tolerance": num_tol,
+            "num_not_tolerance": num_not_tol,
+            "percent_tolerance": pct,
+            "global_tolerance": False,
+        }
+        for tol_val, num_tol, num_not_tol, pct in specs
+    ]
+
+
+def _write_hsp_parquet(path: Path, rows: list[dict[str, Any]]) -> Path:
+    """Write HSP serviceMetrics rows to a Parquet file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(rows, schema=hsp.HSP_METRICS_SCHEMA).write_parquet(path)
+    return path
+
+
+def test_build_tfl_delays_hsp_alone_and_directory_tree(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Build delays.bin from --hsp alone (file or directory) with CLI output."""
+    hsp_dir = tmp_path / "hsp_data"
+    _write_hsp_parquet(
+        hsp_dir / "HAT_KGX" / "chunk1.parquet",
+        _make_hsp_rows(toc_code="GN", matched_services=40),
+    )
+    _write_hsp_parquet(
+        hsp_dir / "SAC_STP" / "chunk2.pq",
+        _make_hsp_rows(
+            from_loc="SAC",
+            to_loc="STP",
+            from_time="1630",
+            to_time="1930",
+            toc_code="TL",
+            matched_services=35,
+        ),
+    )
+    # Low-sample operator excluded by min_hsp_services=30.
+    _write_hsp_parquet(
+        hsp_dir / "LOW" / "chunk3.parquet",
+        _make_hsp_rows(
+            from_loc="RDG",
+            to_loc="PAD",
+            toc_code="GW",
+            matched_services=10,
+        ),
+    )
+
+    out_bin = tmp_path / "delays.bin"
+    profiles_out = tmp_path / "profiles.parquet"
+    result = build_tfl_delays(
+        out_path=out_bin,
+        hsp_path=hsp_dir,
+        profiles_out_path=profiles_out,
+    )
+
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+    assert set(by_key) == {
+        ("Great Northern", WINDOW_WEEKDAY_AM),
+        ("Thameslink", WINDOW_WEEKDAY_PM),
+    }
+    assert all(p.source == "hsp" for p in result.profiles)
+    parsed = parse_delays_binary(out_bin.read_bytes())
+    assert parsed.num_profiles == 2
+    assert load_delay_profiles(profiles_out) == {
+        ("Great Northern", WINDOW_WEEKDAY_AM): 0,
+        ("Thameslink", WINDOW_WEEKDAY_PM): 1,
+    }
+
+    # Lowering --min-hsp-services via CLI admits Great Western Railway too.
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli_out = tmp_path / "cli_delays.bin"
+    exit_code = cli.main(
+        [
+            "delays",
+            "build",
+            "--hsp",
+            str(hsp_dir),
+            "--min-hsp-services",
+            "10",
+            "--out",
+            str(cli_out),
+        ]
+    )
+    assert exit_code == 0
+    stdout = capsys.readouterr().out
+    assert "3 profiles" in stdout
+    assert "3 hsp" in stdout
+    assert parse_delays_binary(cli_out.read_bytes()).num_profiles == 3
+
+
+def test_build_tfl_delays_hsp_precedence_with_tfl_sources_and_live_polls(
+    tmp_path: Path,
+) -> None:
+    """Keep live polls above HSP and preserve TfL and National Rail profiles."""
+    # Historical TfL service status covers Victoria (AM+PM) and Elizabeth (AM+PM).
+    status_csv = tmp_path / "service_status.csv"
+    status_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Victoria,05/01/2026 07:00:00,05/01/2026 08:00:00,Minor Delays\n"
+        "Elizabeth,05/01/2026 07:00:00,05/01/2026 08:00:00,Minor Delays\n"
+        "Elizabeth,05/01/2026 17:00:00,05/01/2026 18:00:00,Minor Delays\n",
+        encoding="utf-8",
+    )
+    operated_csv = tmp_path / "operated.csv"
+    operated_csv.write_text(
+        "Line,Service Operated %\nVictoria,96.0%\nDLR,98.5%\n",
+        encoding="utf-8",
+    )
+    # HSP covers Great Northern (AM) plus Elizabeth (AM and PM via TOC 'XR').
+    hsp_pq = _write_hsp_parquet(
+        tmp_path / "hsp.parquet",
+        [
+            *_make_hsp_rows(toc_code="GN", matched_services=40),
+            *_make_hsp_rows(
+                from_loc="RDG",
+                to_loc="PAD",
+                from_time="0730",
+                to_time="0930",
+                toc_code="XR",
+                matched_services=40,
+            ),
+            *_make_hsp_rows(
+                from_loc="PAD",
+                to_loc="RDG",
+                from_time="1630",
+                to_time="1930",
+                toc_code="XR",
+                matched_services=40,
+            ),
+        ],
+    )
+    # Live TfL polls cover Elizabeth weekday AM (>= 50 samples).
+    live_statuses_pq = tmp_path / "live_statuses.parquet"
+    _make_status_frame(
+        line_id="elizabeth",
+        line_name="Elizabeth line",
+        start_utc=datetime(2026, 1, 5, 7, 0, tzinfo=UTC),
+        severities=[10] * 45 + [6] * 10,
+    ).write_parquet(live_statuses_pq)
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        tfl_service_status_path=status_csv,
+        tfl_operated_path=operated_csv,
+        tfl_statuses_path=live_statuses_pq,
+        hsp_path=hsp_pq,
+        min_live_samples=50,
+    )
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+
+    # Live poll beats HSP on overlapping (Elizabeth, WINDOW_WEEKDAY_AM).
+    assert by_key["Elizabeth", WINDOW_WEEKDAY_AM].source == "live"
+    # HSP supplies non-live-poll (Elizabeth, WINDOW_WEEKDAY_PM) and National Rail.
+    assert by_key["Elizabeth", WINDOW_WEEKDAY_PM].source == "hsp"
+    assert by_key["Great Northern", WINDOW_WEEKDAY_AM].source == "hsp"
+    # Existing TfL sources remain intact with operated-% floor on Victoria.
+    assert by_key["Victoria", WINDOW_WEEKDAY_AM].source == "tfl_service_status"
+    assert by_key["Victoria", WINDOW_WEEKDAY_AM].p_cancel_bps == 400
+    assert by_key["DLR", WINDOW_ALL].source == "tfl_operated"
+
+
+def test_build_tfl_delays_hsp_validation_and_collision_guards(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject invalid min_hsp_services, bad --hsp paths, and overwrites."""
+    hsp_pq = _write_hsp_parquet(
+        tmp_path / "hsp.parquet",
+        _make_hsp_rows(toc_code="GN", matched_services=40),
+    )
+
+    for bad_min in (0, -5, True, False):
+        with pytest.raises(ValueError, match="min_hsp_services"):
+            build_tfl_delays(
+                out_path=tmp_path / "delays.bin",
+                hsp_path=hsp_pq,
+                min_hsp_services=bad_min,
+            )
+
+    with pytest.raises(ValueError, match="HSP path does not exist"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            hsp_path=tmp_path / "missing.parquet",
+        )
+
+    bad_ext = tmp_path / "hsp.csv"
+    bad_ext.write_text("col\n1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported HSP file format"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            hsp_path=bad_ext,
+        )
+
+    empty_dir = tmp_path / "empty_hsp"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="No Parquet files found under HSP"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            hsp_path=empty_dir,
+        )
+
+    # Collision with --profiles-out or --out on a file inside an --hsp dir.
+    with pytest.raises(ValueError, match="overwrite an input file"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            hsp_path=hsp_pq,
+            profiles_out_path=hsp_pq,
+        )
+    with pytest.raises(ValueError, match="overwrite an input file"):
+        build_tfl_delays(
+            out_path=hsp_pq,
+            hsp_path=hsp_pq,
+        )
+    hsp_dir = tmp_path / "hsp_dir_collide"
+    nested_pq = _write_hsp_parquet(
+        hsp_dir / "nested.parquet",
+        _make_hsp_rows(toc_code="GN", matched_services=40),
+    )
+    with pytest.raises(ValueError, match="overwrite an input file"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            hsp_path=hsp_dir,
+            profiles_out_path=nested_pq,
+        )
+
+    # All HSP rows filtered below min_hsp_services raises cleanly.
+    with pytest.raises(ValueError, match="No delay profiles produced"):
+        build_tfl_delays(
+            out_path=tmp_path / "delays.bin",
+            hsp_path=hsp_pq,
+            min_hsp_services=100,
+        )
+
+    # CLI returns exit code 2 on invalid --min-hsp-services.
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    code = cli.main(
+        [
+            "delays",
+            "build",
+            "--hsp",
+            str(hsp_pq),
+            "--min-hsp-services",
+            "0",
+            "--out",
+            str(tmp_path / "bad.bin"),
+        ]
+    )
+    assert code == 2
+    assert "min_hsp_services" in capsys.readouterr().err

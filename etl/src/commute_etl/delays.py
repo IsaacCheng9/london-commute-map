@@ -35,6 +35,7 @@ NO_DELAY_PROFILE = 0xFFFF
 # 0xFFFF is reserved as NO_DELAY_PROFILE in timetable.bin.
 MAX_DELAY_PROFILES = NO_DELAY_PROFILE
 DEFAULT_MIN_LIVE_SAMPLES = 50
+DEFAULT_MIN_HSP_SERVICES = 30
 DEFAULT_RECENT_EJT_PERIODS = 13
 
 # Window bitmasks matching engine/router-core/src/snapshot.rs and timetable.py.
@@ -2186,23 +2187,28 @@ def build_tfl_delays(
     tfl_operated_path: Path | None = None,
     tfl_statuses_path: Path | Sequence[Path] | None = None,
     tfl_arrivals_path: Path | Sequence[Path] | None = None,
+    hsp_path: Path | None = None,
     profiles_out_path: Path | None = None,
     min_live_samples: int = DEFAULT_MIN_LIVE_SAMPLES,
+    min_hsp_services: int = DEFAULT_MIN_HSP_SERVICES,
     recent_ejt_periods: int = DEFAULT_RECENT_EJT_PERIODS,
 ) -> DelaysBuildResult:
-    """Build `delays.bin` (LCMD v1) from TfL performance and live datasets.
+    """Build `delays.bin` (LCMD v1) from TfL and National Rail HSP datasets.
 
     Precedence per `(line, window_mask)` from highest empirical fidelity to
     coarsest prior:
       1. Live `tfl poll` statuses/arrivals (`source='live'`), when sample count
          reaches `min_live_samples`.
-      2. Historical `--tfl-service-status` (`source='tfl_service_status'`), per
+      2. National Rail HSP `serviceMetrics` (`source='hsp'`), per
+         `(operator_line, window_mask)` when distinct matched services reach
+         `min_hsp_services`.
+      3. Historical `--tfl-service-status` (`source='tfl_service_status'`), per
          `(line, window_mask)`. When `--tfl-operated` also supplies an operated
          percentage for the same line, `p_cancel_bps` is floored at
          `max(status_cancel_bps, operated_cancel_bps)`.
-      3. `--ejt` (`source='ejt'`), emitted as a line-wide `window_mask=0`
+      4. `--ejt` (`source='ejt'`), emitted as a line-wide `window_mask=0`
          profile.
-      4. `--tfl-operated` alone (`source='tfl_operated'`), emitted as a
+      5. `--tfl-operated` alone (`source='tfl_operated'`), emitted as a
          line-wide `window_mask=0` profile only for lines lacking both EJT and
          historical service-status profiles (e.g. DLR).
 
@@ -2215,9 +2221,12 @@ def build_tfl_delays(
             Operated % table.
         tfl_statuses_path: Optional live `tfl poll` statuses Parquet file/dir.
         tfl_arrivals_path: Optional live `tfl poll` arrivals Parquet file/dir.
+        hsp_path: Optional HSP `serviceMetrics` Parquet file or directory tree.
         profiles_out_path: Optional `.parquet` or `.json` profile mapping path.
         min_live_samples: Minimum observations per `(line, window)` required
             before emitting a live profile.
+        min_hsp_services: Minimum distinct matched services per
+            `(operator, window)` required before emitting an HSP profile.
         recent_ejt_periods: Maximum recent periods to aggregate per line in
             multi-period EJT and Service Operated % tables.
 
@@ -2234,13 +2243,26 @@ def build_tfl_delays(
         and tfl_operated_path is None
         and tfl_statuses_path is None
         and tfl_arrivals_path is None
+        and hsp_path is None
     ):
         raise ValueError(
             "Provide at least one of --ejt, --tfl-service-status, "
-            "--tfl-operated, --tfl-statuses, or --tfl-arrivals"
+            "--tfl-operated, --tfl-statuses, --tfl-arrivals, or --hsp"
         )
-    if min_live_samples < 1:
+    if (
+        isinstance(min_live_samples, bool)
+        or not isinstance(min_live_samples, int)
+        or min_live_samples < 1
+    ):
         raise ValueError(f"min_live_samples must be >= 1, got {min_live_samples}")
+    if (
+        isinstance(min_hsp_services, bool)
+        or not isinstance(min_hsp_services, int)
+        or min_hsp_services < 1
+    ):
+        raise ValueError(
+            f"min_hsp_services must be an integer >= 1, got {min_hsp_services!r}"
+        )
 
     input_paths: list[Path] = []
     if ejt_path is not None:
@@ -2268,6 +2290,12 @@ def build_tfl_delays(
         )
         input_paths.extend(arrival_files)
 
+    if hsp_path is not None:
+        # Import lazily to avoid a circular import because hsp_delays imports delays.
+        from commute_etl.hsp_delays import _resolve_hsp_parquet_files
+
+        input_paths.extend(_resolve_hsp_parquet_files(hsp_path))
+
     _validate_output_paths(
         out_path=out_path,
         profiles_out_path=profiles_out_path,
@@ -2293,6 +2321,15 @@ def build_tfl_delays(
         if service_status_files
         else {}
     )
+    hsp_profiles: dict[tuple[str, int], DelayProfile] = {}
+    if hsp_path is not None:
+        # Import lazily to avoid a circular import because hsp_delays imports delays.
+        from commute_etl.hsp_delays import load_hsp_delay_profiles
+
+        hsp_profiles = load_hsp_delay_profiles(
+            hsp_path,
+            min_matched_services=min_hsp_services,
+        )
     status_stats = _load_live_status_stats(status_files) if status_files else {}
     arrival_stats = (
         _load_live_arrival_stats(arrival_files, min_live_samples=min_live_samples)
@@ -2303,17 +2340,17 @@ def build_tfl_delays(
     service_status_lines = {line for line, _ in service_status_profiles}
     combined: dict[tuple[str, int], DelayProfile] = {}
 
-    # 4. Coarsest prior: Service Operated % alone for lines without EJT or
+    # 5. Coarsest prior: Service Operated % alone for lines without EJT or
     # historical service-status data (e.g. DLR).
     for line, operated_pct in operated_pct_by_line.items():
         if line not in ejt_profiles and line not in service_status_lines:
             combined[line, WINDOW_ALL] = _build_operated_profile(line, operated_pct)
 
-    # 3. EJT line-wide priors.
+    # 4. EJT line-wide priors.
     for line, profile in ejt_profiles.items():
         combined[line, WINDOW_ALL] = profile
 
-    # 2. Historical TfL Service Status Messages per (line, window_mask),
+    # 3. Historical TfL Service Status Messages per (line, window_mask),
     # flooring cancellation probability with Service Operated % when available.
     calibrated_status_profiles: dict[tuple[str, int], DelayProfile] = {}
     for (line, window_mask), profile in service_status_profiles.items():
@@ -2328,6 +2365,11 @@ def build_tfl_delays(
                 source=profile.source,
             )
         calibrated_status_profiles[line, window_mask] = profile
+        combined[line, window_mask] = profile
+
+    # 2. National Rail HSP serviceMetrics profiles per (operator, window_mask).
+    # Supplies all National Rail TOC profiles and any non-live-poll overlaps.
+    for (line, window_mask), profile in hsp_profiles.items():
         combined[line, window_mask] = profile
 
     # 1. Live `tfl poll` statuses and arrivals override when >= min_live_samples.
@@ -2353,10 +2395,13 @@ def build_tfl_delays(
         else:
             assert a_stat is not None
             hist_status = calibrated_status_profiles.get((line, window_mask))
+            hsp_fallback = hsp_profiles.get((line, window_mask))
             ejt_fallback = ejt_profiles.get(line)
             op_fallback = operated_cancel_bps.get(line)
             if hist_status is not None:
                 p_cancel_bps = hist_status.p_cancel_bps
+            elif hsp_fallback is not None:
+                p_cancel_bps = hsp_fallback.p_cancel_bps
             elif ejt_fallback is not None:
                 p_cancel_bps = ejt_fallback.p_cancel_bps
             elif op_fallback is not None:
@@ -2380,8 +2425,9 @@ def build_tfl_delays(
     )
     if not ordered:
         raise ValueError(
-            "No delay profiles produced (no historical profiles and no live "
-            f"(line, window) reached min_live_samples={min_live_samples})"
+            "No delay profiles produced (no historical/HSP profiles reached "
+            f"minimum thresholds and no live (line, window) reached "
+            f"min_live_samples={min_live_samples})"
         )
 
     payload = serialize_delays(ordered)
@@ -2428,8 +2474,10 @@ def _run_delays_build(args: argparse.Namespace) -> int:
             tfl_operated_path=args.tfl_operated,
             tfl_statuses_path=args.tfl_statuses,
             tfl_arrivals_path=args.tfl_arrivals,
+            hsp_path=args.hsp,
             profiles_out_path=args.profiles_out,
             min_live_samples=args.min_live_samples,
+            min_hsp_services=args.min_hsp_services,
         )
     except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -2440,7 +2488,8 @@ def _run_delays_build(args: argparse.Namespace) -> int:
     ejt_count = counts.get("ejt", 0)
     status_count = counts.get("tfl_service_status", 0)
     operated_count = counts.get("tfl_operated", 0)
-    if status_count == 0 and operated_count == 0:
+    hsp_count = counts.get("hsp", 0)
+    if status_count == 0 and operated_count == 0 and hsp_count == 0:
         breakdown = f"{ejt_count} ejt, {live_count} live"
     else:
         parts: list[str] = []
@@ -2450,6 +2499,8 @@ def _run_delays_build(args: argparse.Namespace) -> int:
             parts.append(f"{status_count} tfl_service_status")
         if operated_count:
             parts.append(f"{operated_count} tfl_operated")
+        if hsp_count:
+            parts.append(f"{hsp_count} hsp")
         parts.append(f"{live_count} live")
         breakdown = ", ".join(parts)
 
@@ -2471,11 +2522,12 @@ def register_delays_commands(subparsers: Any) -> None:
     """
     delays_parser = subparsers.add_parser(
         "delays",
-        help="Build the delays.bin reliability snapshot from TfL data.",
+        help="Build the delays.bin reliability snapshot from TfL and HSP data.",
         description=(
             "Build the LCMD v1 delays.bin snapshot from TfL performance "
-            "datasets (Service Status Messages, Service Operated %, EJT) and "
-            "optional live `tfl poll` Parquet archives."
+            "datasets (Service Status Messages, Service Operated %, EJT), "
+            "National Rail HSP serviceMetrics, and optional live `tfl poll` "
+            "Parquet archives."
         ),
     )
     delays_parser.set_defaults(
@@ -2488,8 +2540,9 @@ def register_delays_commands(subparsers: Any) -> None:
         help="Build delays.bin (LCMD v1) and optional profile mapping table.",
         description=(
             "Build LCMD v1 delays.bin from TfL performance datasets "
-            "(Service Status Messages, Service Operated %, EJT) and/or live "
-            "`tfl poll` statuses and arrivals Parquet."
+            "(Service Status Messages, Service Operated %, EJT), National "
+            "Rail HSP serviceMetrics, and/or live `tfl poll` statuses and "
+            "arrivals Parquet."
         ),
     )
     build_parser.add_argument(
@@ -2526,12 +2579,30 @@ def register_delays_commands(subparsers: Any) -> None:
         help="Optional Parquet file or directory from `tfl poll` arrivals.",
     )
     build_parser.add_argument(
+        "--hsp",
+        type=Path,
+        default=None,
+        help=(
+            "Optional HSP serviceMetrics Parquet file or directory for "
+            "National Rail delay profiles."
+        ),
+    )
+    build_parser.add_argument(
         "--min-live-samples",
         type=int,
         default=DEFAULT_MIN_LIVE_SAMPLES,
         help=(
             "Minimum live observations per (line, window) before overriding "
             f"historical priors (default: {DEFAULT_MIN_LIVE_SAMPLES})."
+        ),
+    )
+    build_parser.add_argument(
+        "--min-hsp-services",
+        type=int,
+        default=DEFAULT_MIN_HSP_SERVICES,
+        help=(
+            "Minimum distinct matched services per (operator, window) for "
+            f"HSP profiles (default: {DEFAULT_MIN_HSP_SERVICES})."
         ),
     )
     build_parser.add_argument(
