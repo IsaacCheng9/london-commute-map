@@ -15,8 +15,8 @@ use router_core::raptor::{
 };
 use router_core::snapshot::{
     DelayTable, HexRentRecord, MAGIC_RENTS, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE,
-    RENTS_VERSION_V1, RENTS_VERSION_V2, RentTable, SnapshotError, Timetable, TransitMode,
-    WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
+    RENTS_VERSION_V1, RENTS_VERSION_V2, RENTS_VERSION_V3, RentTable, SnapshotError, Timetable,
+    TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
 };
 
 #[test]
@@ -33,21 +33,27 @@ fn snapshot_binary_round_trips_all_four_formats() {
     assert_eq!(walks_decoded, fx.walks);
 
     let rent_bytes = fx.rents.to_bytes().expect("encode rents");
-    assert_eq!(rent_bytes.len(), 12 + 18 * fx.rents.num_hexes());
+    assert_eq!(rent_bytes.len(), 12 + 22 * fx.rents.num_hexes());
     assert_eq!(
         u16::from_le_bytes([rent_bytes[4], rent_bytes[5]]),
-        RENTS_VERSION_V2
+        RENTS_VERSION_V3
     );
     let rents_decoded = RentTable::from_bytes(&rent_bytes).expect("decode rents");
     assert_eq!(rents_decoded, fx.rents);
 
-    // Verify fixture bedroom bands satisfy 1-bed < all <= 2-bed < 3-bed.
+    // Verify fixture bedroom bands satisfy 1-bed < all <= 2-bed < 3-bed
+    // and sold-price sample metadata round-trips through lookup_bands.
     for i in 0..fx.rents.num_hexes() {
         let r_all = fx.rents.median_rent_gbp[i];
         let r_1 = fx.rents.median_rent_1bed_gbp[i];
         let r_2 = fx.rents.median_rent_2bed_gbp[i];
         let r_3 = fx.rents.median_rent_3bed_gbp[i];
         assert!(r_1 > 0 && r_1 < r_all && r_all <= r_2 && r_2 < r_3);
+        let rec = rents_decoded
+            .lookup_bands(fx.rents.hex_h3_indices[i])
+            .expect("lookup fixture hex");
+        assert_eq!(rec.price_sales_count, Some(fx.rents.price_sales_count[i]));
+        assert_eq!(rec.last_sold_days, Some(fx.rents.last_sold_days[i]));
     }
 
     let delay_bytes = fx.delays.to_bytes().expect("encode delays");
@@ -180,6 +186,8 @@ fn rent_table_decodes_legacy_v1_with_zero_bedroom_bands() {
     assert_eq!(decoded.median_rent_2bed_gbp, vec![0, 0]);
     assert_eq!(decoded.median_rent_3bed_gbp, vec![0, 0]);
     assert_eq!(decoded.median_price_k_gbp, vec![650, 500]);
+    assert_eq!(decoded.price_sales_count, vec![0, 0]);
+    assert_eq!(decoded.last_sold_days, vec![0, 0]);
 
     assert_eq!(decoded.lookup_h3(h0), Some((Some(2400), Some(650))));
     assert_eq!(
@@ -190,14 +198,212 @@ fn rent_table_decodes_legacy_v1_with_zero_bedroom_bands() {
             median_rent_2bed_gbp: None,
             median_rent_3bed_gbp: None,
             median_price_k_gbp: Some(650),
+            price_sales_count: None,
+            last_sold_days: None,
         })
     );
     assert_eq!(decoded.lookup_h3(h1), Some((None, Some(500))));
 
-    // Re-encoding upgrades to canonical LCMR v2.
-    let v2_bytes = decoded.to_bytes().expect("re-encode as v2");
-    assert_eq!(v2_bytes.len(), 12 + 18 * 2);
-    assert_eq!(RentTable::from_bytes(&v2_bytes).unwrap(), decoded);
+    // Re-encoding upgrades to canonical LCMR v3.
+    let v3_bytes = decoded.to_bytes().expect("re-encode as v3");
+    assert_eq!(v3_bytes.len(), 12 + 22 * 2);
+    assert_eq!(
+        u16::from_le_bytes([v3_bytes[4], v3_bytes[5]]),
+        RENTS_VERSION_V3
+    );
+    assert_eq!(RentTable::from_bytes(&v3_bytes).unwrap(), decoded);
+}
+
+#[test]
+fn rent_table_decodes_legacy_v2_with_zero_sales_metadata() {
+    let h0 = 0x0891_94ad_1683_ffffu64;
+    let h1 = 0x0891_94ad_229b_ffffu64;
+
+    let mut v2_bytes = Vec::with_capacity(12 + 18 * 2);
+    v2_bytes.extend_from_slice(&MAGIC_RENTS);
+    v2_bytes.extend_from_slice(&RENTS_VERSION_V2.to_le_bytes());
+    v2_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&2u32.to_le_bytes());
+    v2_bytes.extend_from_slice(&h0.to_le_bytes());
+    v2_bytes.extend_from_slice(&h1.to_le_bytes());
+    v2_bytes.extend_from_slice(&2400u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&1850u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&2500u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&3200u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&650u16.to_le_bytes());
+    v2_bytes.extend_from_slice(&500u16.to_le_bytes());
+
+    let decoded = RentTable::from_bytes(&v2_bytes).expect("decode legacy LCMR v2");
+    assert_eq!(decoded.flags, 0);
+    assert_eq!(decoded.hex_h3_indices, vec![h0, h1]);
+    assert_eq!(decoded.median_rent_gbp, vec![2400, 0]);
+    assert_eq!(decoded.median_rent_1bed_gbp, vec![1850, 0]);
+    assert_eq!(decoded.median_rent_2bed_gbp, vec![2500, 0]);
+    assert_eq!(decoded.median_rent_3bed_gbp, vec![3200, 0]);
+    assert_eq!(decoded.median_price_k_gbp, vec![650, 500]);
+    assert_eq!(decoded.price_sales_count, vec![0, 0]);
+    assert_eq!(decoded.last_sold_days, vec![0, 0]);
+
+    assert_eq!(
+        decoded.lookup_bands(h0),
+        Some(HexRentRecord {
+            median_rent_gbp: Some(2400),
+            median_rent_1bed_gbp: Some(1850),
+            median_rent_2bed_gbp: Some(2500),
+            median_rent_3bed_gbp: Some(3200),
+            median_price_k_gbp: Some(650),
+            price_sales_count: None,
+            last_sold_days: None,
+        })
+    );
+    assert_eq!(
+        decoded.lookup_bands(h1),
+        Some(HexRentRecord {
+            median_rent_gbp: None,
+            median_rent_1bed_gbp: None,
+            median_rent_2bed_gbp: None,
+            median_rent_3bed_gbp: None,
+            median_price_k_gbp: Some(500),
+            price_sales_count: None,
+            last_sold_days: None,
+        })
+    );
+
+    // Re-encoding upgrades to canonical LCMR v3.
+    let v3_bytes = decoded.to_bytes().expect("re-encode as v3");
+    assert_eq!(v3_bytes.len(), 12 + 22 * 2);
+    assert_eq!(
+        u16::from_le_bytes([v3_bytes[4], v3_bytes[5]]),
+        RENTS_VERSION_V3
+    );
+    assert_eq!(RentTable::from_bytes(&v3_bytes).unwrap(), decoded);
+}
+
+#[test]
+fn rent_table_v3_round_trips_sales_metadata_and_decodes_zero_as_none() {
+    let h0 = 0x0891_94ad_1683_ffffu64;
+    let h1 = 0x0891_94ad_229b_ffffu64;
+    let rents = RentTable {
+        flags: 0,
+        hex_h3_indices: vec![h0, h1],
+        median_rent_gbp: vec![2400, 1800],
+        median_rent_1bed_gbp: vec![1850, 0],
+        median_rent_2bed_gbp: vec![2500, 0],
+        median_rent_3bed_gbp: vec![3200, 0],
+        median_price_k_gbp: vec![650, 0],
+        price_sales_count: vec![27, 0],
+        last_sold_days: vec![20_150, 0],
+    };
+
+    let n = rents.num_hexes();
+    let mut expected_bytes = Vec::with_capacity(12 + 22 * n);
+    // 12-byte header: magic, version = 3, flags = 0, num_hexes = 2.
+    expected_bytes.extend_from_slice(&MAGIC_RENTS);
+    expected_bytes.extend_from_slice(&RENTS_VERSION_V3.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&(n as u32).to_le_bytes());
+    // Exact little-endian wire layout for LCMR v3 body arrays.
+    expected_bytes.extend_from_slice(&h0.to_le_bytes());
+    expected_bytes.extend_from_slice(&h1.to_le_bytes());
+    expected_bytes.extend_from_slice(&2400u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&1800u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&1850u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&2500u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&3200u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&650u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&27u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&20_150u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+
+    let bytes = rents.to_bytes().expect("encode v3");
+    assert_eq!(bytes.len(), 12 + 22 * n);
+    assert_eq!(&bytes[0..4], &MAGIC_RENTS);
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), RENTS_VERSION_V3);
+    assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 0);
+    assert_eq!(
+        u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+        n as u32
+    );
+    assert_eq!(
+        &bytes[12..12 + 8 * n],
+        [h0.to_le_bytes(), h1.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 8 * n..12 + 10 * n],
+        [2400u16.to_le_bytes(), 1800u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 10 * n..12 + 12 * n],
+        [1850u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 12 * n..12 + 14 * n],
+        [2500u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 14 * n..12 + 16 * n],
+        [3200u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 16 * n..12 + 18 * n],
+        [650u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 18 * n..12 + 20 * n],
+        [27u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 20 * n..12 + 22 * n],
+        [20_150u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(bytes, expected_bytes);
+
+    let decoded = RentTable::from_bytes(&expected_bytes).expect("decode v3");
+    assert_eq!(decoded, rents);
+    assert_eq!(
+        decoded.lookup_bands(h0),
+        Some(HexRentRecord {
+            median_rent_gbp: Some(2400),
+            median_rent_1bed_gbp: Some(1850),
+            median_rent_2bed_gbp: Some(2500),
+            median_rent_3bed_gbp: Some(3200),
+            median_price_k_gbp: Some(650),
+            price_sales_count: Some(27),
+            last_sold_days: Some(20_150),
+        })
+    );
+    assert_eq!(
+        decoded.lookup_bands(h1),
+        Some(HexRentRecord {
+            median_rent_gbp: Some(1800),
+            median_rent_1bed_gbp: None,
+            median_rent_2bed_gbp: None,
+            median_rent_3bed_gbp: None,
+            median_price_k_gbp: None,
+            price_sales_count: None,
+            last_sold_days: None,
+        })
+    );
+
+    // Unsupported version v4 returns expected = RENTS_VERSION_V3.
+    let mut bad_ver = bytes.clone();
+    bad_ver[4..6].copy_from_slice(&4u16.to_le_bytes());
+    assert_eq!(
+        RentTable::from_bytes(&bad_ver),
+        Err(SnapshotError::UnsupportedVersion {
+            expected: RENTS_VERSION_V3,
+            actual: 4,
+        })
+    );
 }
 
 #[test]
@@ -586,6 +792,14 @@ fn hex_projection_dual_pin_and_explainability() {
     assert_eq!(explanation.median_rent_2bed_gbp, Some(1520));
     assert_eq!(explanation.median_rent_3bed_gbp, Some(1960));
     assert_eq!(explanation.median_price_k_gbp, Some(410));
+    assert_eq!(
+        explanation.price_sales_count,
+        Some(fx.rents.price_sales_count[hat_hex])
+    );
+    assert_eq!(
+        explanation.last_sold_days,
+        Some(fx.rents.last_sold_days[hat_hex])
+    );
     assert_eq!(explanation.legs.len(), 1);
     let risk = explanation
         .dominant_risk
@@ -1325,6 +1539,26 @@ fn snapshot_validation_rejects_csr_eof_count_length_and_cross_table_errors() {
         bad_3bed_len.validate(),
         Err(SnapshotError::InvalidArrayLength {
             field: "median_rent_3bed_gbp",
+            ..
+        })
+    ));
+
+    let mut bad_sales_count_len = fx.rents.clone();
+    bad_sales_count_len.price_sales_count.pop();
+    assert!(matches!(
+        bad_sales_count_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "price_sales_count",
+            ..
+        })
+    ));
+
+    let mut bad_last_sold_len = fx.rents.clone();
+    bad_last_sold_len.last_sold_days.pop();
+    assert!(matches!(
+        bad_last_sold_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "last_sold_days",
             ..
         })
     ));
