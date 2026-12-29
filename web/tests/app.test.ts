@@ -259,6 +259,7 @@ describe("application routing and map interactions", () => {
       features: [{ properties: firstProps }],
     });
     expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
     expect(tooltip.textContent).toBe(
       "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
@@ -298,11 +299,31 @@ describe("application routing and map interactions", () => {
       features: [{ properties: secondProps }],
     });
     expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
     expect(offsetWidthSpy).toHaveBeenCalledTimes(3);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(3);
 
-    listeners.get("mouseleave")!({});
+    // Updating hex data while hovering hides the tooltip and resets the cursor.
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
     expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Hovering again then entering pin-drop mode hides the tooltip and shows crosshair.
+    listeners.get("mousemove")!({
+      point: { x: 150, y: 250 },
+      features: [{ properties: secondProps }],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+    el(".pin-drop-btn").click();
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("crosshair");
+
+    // Exit pin-drop mode so click selection runs in inspect mode and cursor resets.
+    el(".pin-drop-btn").click();
+    expect(document.body.style.cursor).toBe("");
     expect(setFilter).not.toHaveBeenCalled();
 
     // Clicking a hex still filters the selected outline layer.

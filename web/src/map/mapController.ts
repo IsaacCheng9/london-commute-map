@@ -927,13 +927,10 @@ export class CommuteMapController {
         : "";
     const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}`;
 
-    const wasHidden = this.tooltipEl.hidden;
-    if (wasHidden || nextText !== this.lastTooltipText) {
+    if (nextText !== this.lastTooltipText) {
       this.tooltipEl.textContent = nextText;
       this.lastTooltipText = nextText;
-      if (wasHidden) {
-        this.tooltipEl.hidden = false;
-      }
+      this.tooltipEl.hidden = false;
       this.tooltipWidth = this.tooltipEl.offsetWidth;
       this.tooltipHeight = this.tooltipEl.offsetHeight;
     }
