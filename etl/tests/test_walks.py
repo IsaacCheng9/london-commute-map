@@ -1771,8 +1771,26 @@ class TestCycleMode:
             assert [nbr for nbr, _ in graph.adj[u]] == [v]
             assert [nbr for nbr, _ in graph.adj[v]] == [u]
 
-        # End-to-end check on Pair 1: station at node 2 reaches home 1, but
-        # station at node 1 cannot reach node 2.
+        # End-to-end check on Pairs 1-3: link the six test nodes through a
+        # distant hub (15 km south, > 60 min at 15 km/h) so all six sit in the
+        # largest SCC and snap cleanly without creating a <30 min detour.
+        hub_coord = (_offset_lat_m(base_lat, -15000.0), base_lon)
+        hub_id = 999
+        scc_coords = {**graph.coords, hub_id: hub_coord}
+        scc_adj = {nid: list(edges) for nid, edges in graph.adj.items()}
+        scc_adj[hub_id] = []
+        for nid in (1, 2, 3, 4, 5, 6):
+            dist_s = walks.haversine_m(*scc_coords[nid], *hub_coord) / (
+                walks.DEFAULT_CYCLE_SPEED_KMH * 1000.0 / 3600.0
+            )
+            scc_adj.setdefault(nid, []).append((hub_id, dist_s))
+            scc_adj[hub_id].append((nid, dist_s))
+        scc_graph = walks.WalkGraph(
+            coords=scc_coords,
+            adj=scc_adj,
+            ways_parsed=graph.ways_parsed,
+        )
+
         h3_1 = h3.str_to_int(h3.latlng_to_cell(*p1_a, 9))
         h3_2 = h3.str_to_int(h3.latlng_to_cell(*p1_b, 9))
         h3_3 = h3.str_to_int(h3.latlng_to_cell(*p2_a, 9))
@@ -1788,7 +1806,9 @@ class TestCycleMode:
             walks.Station(4, *p3_a, "StationAt5"),
             walks.Station(5, *p3_b, "StationAt6"),
         ]
-        res = walks.compute_walks_table(graph, stations, access_mode="cycle")
+        res = walks.compute_walks_table(scc_graph, stations, access_mode="cycle")
+        assert res.snapped_stations == 6
+        assert res.unsnapped_stations == 0
 
         # 500 m at 15 km/h = 2 min ride + 2 min default lock overhead = 4 min.
         assert dict(res.table.station_edges(0)) == {h3_2: 0, h3_1: 4}
@@ -1797,6 +1817,326 @@ class TestCycleMode:
         assert dict(res.table.station_edges(3)) == {h3_4: 0}
         assert dict(res.table.station_edges(4)) == {h3_5: 0, h3_6: 4}
         assert dict(res.table.station_edges(5)) == {h3_6: 0, h3_5: 4}
+
+    @pytest.mark.parametrize(
+        ("tags", "expected"),
+        [
+            ({"highway": "residential"}, (True, True)),
+            ({"highway": "residential", "oneway": "yes"}, (True, False)),
+            ({"highway": "residential", "oneway": "1"}, (True, False)),
+            ({"highway": "residential", "oneway": "true"}, (True, False)),
+            ({"highway": "residential", "oneway": "-1"}, (False, True)),
+            ({"highway": "residential", "oneway": "reverse"}, (False, True)),
+            (
+                {"highway": "residential", "oneway": "yes", "oneway:bicycle": "no"},
+                (True, True),
+            ),
+            (
+                {"highway": "residential", "oneway": "yes", "cycleway": "opposite"},
+                (True, True),
+            ),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "1",
+                    "cycleway:left": "opposite_lane",
+                },
+                (True, True),
+            ),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "yes",
+                    "cycleway:right": "opposite_track",
+                },
+                (True, True),
+            ),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "yes",
+                    "cycleway:both": "opposite",
+                },
+                (True, True),
+            ),
+            ({"highway": "cycleway", "oneway:bicycle": "yes"}, (True, False)),
+            ({"highway": "cycleway", "oneway:bicycle": "1"}, (True, False)),
+            ({"highway": "cycleway", "oneway:bicycle": "true"}, (True, False)),
+            ({"highway": "cycleway", "oneway:bicycle": "-1"}, (False, True)),
+            ({"highway": "cycleway", "oneway:bicycle": "reverse"}, (False, True)),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "yes",
+                    "cycleway": "opposite",
+                    "oneway:bicycle": "yes",
+                },
+                (True, False),
+            ),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "-1",
+                    "oneway:bicycle": "yes",
+                },
+                (True, False),
+            ),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "yes",
+                    "oneway:bicycle": "-1",
+                },
+                (False, True),
+            ),
+            (
+                {
+                    "highway": "residential",
+                    "oneway": "yes",
+                    "cycleway": "opposite",
+                    "oneway:bicycle": "reverse",
+                },
+                (False, True),
+            ),
+        ],
+    )
+    def test_cycle_way_directions_oneway_bicycle_overrides(
+        self,
+        tags: dict[str, str],
+        expected: tuple[bool, bool],
+    ) -> None:
+        """Resolve oneway:bicycle forward/reverse flags and tag precedence."""
+        assert walks._cycle_way_directions(tags) == expected
+
+    @pytest.mark.parametrize(
+        ("extra_tags", "allow_forward", "allow_backward"),
+        [
+            ({"oneway:bicycle": "yes"}, True, False),
+            ({"oneway:bicycle": "1"}, True, False),
+            ({"oneway:bicycle": "true"}, True, False),
+            (
+                {"oneway": "yes", "cycleway": "opposite", "oneway:bicycle": "yes"},
+                True,
+                False,
+            ),
+            ({"oneway": "-1", "oneway:bicycle": "yes"}, True, False),
+            ({"oneway:bicycle": "-1"}, False, True),
+            ({"oneway:bicycle": "reverse"}, False, True),
+            ({"oneway": "yes", "oneway:bicycle": "-1"}, False, True),
+            (
+                {
+                    "oneway": "yes",
+                    "cycleway": "opposite",
+                    "oneway:bicycle": "reverse",
+                },
+                False,
+                True,
+            ),
+        ],
+    )
+    def test_oneway_bicycle_end_to_end_reverse_dijkstra_orientation(
+        self,
+        tmp_path: Path,
+        extra_tags: dict[str, str],
+        allow_forward: bool,
+        allow_backward: bool,
+    ) -> None:
+        """Verify reverse-Dijkstra edges and sheds for oneway:bicycle tags."""
+        base_lat, base_lon = 51.5308, -0.1238
+        n1 = (base_lat, base_lon)
+        n2 = (_offset_lat_m(base_lat, 500.0), base_lon)
+        # Distant hub 8 km east (> 30 min at 15 km/h) keeps {1, 2, 3} in one
+        # SCC without adding a reachable shortcut within the 30-minute cutoff.
+        n3 = (base_lat, _offset_lon_m(base_lat, base_lon, 8000.0))
+        tag_xml = "\n".join(
+            f'<tag k="{k}" v="{v}"/>'
+            for k, v in {"highway": "residential", **extra_tags}.items()
+        )
+
+        # First verify exact reverse-Dijkstra adjacency on the bare way 1 -> 2.
+        bare_osm = _write_osm_xml(
+            tmp_path / "bare.osm",
+            f"""
+            <node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>
+            <node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/><nd ref="2"/>
+              {tag_xml}
+            </way>
+            """,
+        )
+        bare_graph = walks.extract_walk_graph(bare_osm, access_mode="cycle")
+        assert bare_graph.ways_parsed == 1
+        assert [nbr for nbr, _ in bare_graph.adj.get(2, ())] == (
+            [1] if allow_forward else []
+        )
+        assert [nbr for nbr, _ in bare_graph.adj.get(1, ())] == (
+            [2] if allow_backward else []
+        )
+
+        # Now verify end-to-end compute_walks_table orientation in cycle mode.
+        scc_osm = _write_osm_xml(
+            tmp_path / "scc.osm",
+            f"""
+            <node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>
+            <node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>
+            <node id="3" lat="{n3[0]:.7f}" lon="{n3[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/><nd ref="2"/>
+              {tag_xml}
+            </way>
+            <way id="11">
+              <nd ref="2"/><nd ref="3"/><nd ref="1"/>
+              <tag k="highway" v="residential"/>
+            </way>
+            """,
+        )
+        scc_graph = walks.extract_walk_graph(scc_osm, access_mode="cycle")
+        stations = [
+            walks.Station(0, *n2, "StationAt2"),
+            walks.Station(1, *n1, "StationAt1"),
+        ]
+        res = walks.compute_walks_table(scc_graph, stations, access_mode="cycle")
+        assert res.snapped_stations == 2
+        assert res.unsnapped_stations == 0
+
+        h3_1 = h3.str_to_int(h3.latlng_to_cell(*n1, 9))
+        h3_2 = h3.str_to_int(h3.latlng_to_cell(*n2, 9))
+        assert dict(res.table.station_edges(0)) == (
+            {h3_2: 0, h3_1: 4} if allow_forward else {h3_2: 0}
+        )
+        assert dict(res.table.station_edges(1)) == (
+            {h3_1: 0, h3_2: 4} if allow_backward else {h3_1: 0}
+        )
+
+    def test_cycle_snaps_to_largest_scc_skipping_isolated_island(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Skip a nearer 2-node island in cycle mode and snap to the main SCC."""
+        base_lat, base_lon = 51.5308, -0.1238
+        # Isolated 2-node island 10 m north of the station.
+        isl_1 = (_offset_lat_m(base_lat, 10.0), base_lon)
+        isl_2 = (_offset_lat_m(base_lat, 20.0), base_lon)
+        # Main 4-node SCC loop starting 40 m south of the station.
+        main_1 = (_offset_lat_m(base_lat, -40.0), base_lon)
+        main_2 = (_offset_lat_m(base_lat, -540.0), base_lon)
+        main_3 = (
+            _offset_lat_m(base_lat, -540.0),
+            _offset_lon_m(base_lat, base_lon, 500.0),
+        )
+        main_4 = (base_lat, _offset_lon_m(base_lat, base_lon, 500.0))
+
+        osm_path = _write_osm_xml(
+            tmp_path / "island_vs_main.osm",
+            f"""
+            <node id="10" lat="{isl_1[0]:.7f}" lon="{isl_1[1]:.7f}"/>
+            <node id="11" lat="{isl_2[0]:.7f}" lon="{isl_2[1]:.7f}"/>
+            <node id="1" lat="{main_1[0]:.7f}" lon="{main_1[1]:.7f}"/>
+            <node id="2" lat="{main_2[0]:.7f}" lon="{main_2[1]:.7f}"/>
+            <node id="3" lat="{main_3[0]:.7f}" lon="{main_3[1]:.7f}"/>
+            <node id="4" lat="{main_4[0]:.7f}" lon="{main_4[1]:.7f}"/>
+            <way id="100">
+              <nd ref="10"/><nd ref="11"/>
+              <tag k="highway" v="cycleway"/>
+            </way>
+            <way id="200">
+              <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+              <tag k="highway" v="residential"/>
+            </way>
+            """,
+        )
+
+        stations = [walks.Station(0, base_lat, base_lon, "Station")]
+        h3_2 = h3.str_to_int(h3.latlng_to_cell(*main_2, 9))
+        h3_3 = h3.str_to_int(h3.latlng_to_cell(*main_3, 9))
+        h3_4 = h3.str_to_int(h3.latlng_to_cell(*main_4, 9))
+
+        cycle_graph = walks.extract_walk_graph(osm_path, access_mode="cycle")
+        assert walks._largest_scc_nodes(cycle_graph) == {1, 2, 3, 4}
+        cycle_res = walks.compute_walks_table(
+            cycle_graph, stations, access_mode="cycle"
+        )
+        assert cycle_res.snapped_stations == 1
+        assert cycle_res.unsnapped_stations == 0
+        cycle_edges = dict(cycle_res.table.station_edges(0))
+        assert {h3_2, h3_3, h3_4}.issubset(cycle_edges)
+
+        # Walk mode remains unchanged and snaps to the nearer island node 10.
+        walk_graph = walks.extract_walk_graph(osm_path, access_mode="walk")
+        walk_res = walks.compute_walks_table(walk_graph, stations, access_mode="walk")
+        walk_edges = dict(walk_res.table.station_edges(0))
+        assert h3_2 not in walk_edges
+        assert h3_3 not in walk_edges
+        assert h3_4 not in walk_edges
+
+    def test_cycle_snaps_to_largest_scc_skipping_oneway_dead_end(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Skip a nearer one-way dead end and snap to the main cycling SCC."""
+        base_lat, base_lon = 51.5308, -0.1238
+        # Exit-only node 10 sits 10 m north of the station; oneway=yes leads
+        # from 10 -> 1 so reverse Dijkstra has no outgoing edges from 10.
+        dead_end = (_offset_lat_m(base_lat, 10.0), base_lon)
+        main_1 = (_offset_lat_m(base_lat, -40.0), base_lon)
+        main_2 = (_offset_lat_m(base_lat, -540.0), base_lon)
+        main_3 = (base_lat, _offset_lon_m(base_lat, base_lon, 500.0))
+
+        osm_path = _write_osm_xml(
+            tmp_path / "dead_end_vs_main.osm",
+            f"""
+            <node id="10" lat="{dead_end[0]:.7f}" lon="{dead_end[1]:.7f}"/>
+            <node id="1" lat="{main_1[0]:.7f}" lon="{main_1[1]:.7f}"/>
+            <node id="2" lat="{main_2[0]:.7f}" lon="{main_2[1]:.7f}"/>
+            <node id="3" lat="{main_3[0]:.7f}" lon="{main_3[1]:.7f}"/>
+            <way id="100">
+              <nd ref="10"/><nd ref="1"/>
+              <tag k="highway" v="residential"/>
+              <tag k="oneway" v="yes"/>
+            </way>
+            <way id="200">
+              <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/>
+              <tag k="highway" v="residential"/>
+            </way>
+            """,
+        )
+
+        graph = walks.extract_walk_graph(osm_path, access_mode="cycle")
+        # Confirm node 10 is a reverse-Dijkstra dead end excluded from the SCC.
+        assert graph.adj.get(10, []) == []
+        assert walks._largest_scc_nodes(graph) == {1, 2, 3}
+
+        stations = [walks.Station(0, base_lat, base_lon, "Station")]
+        res = walks.compute_walks_table(graph, stations, access_mode="cycle")
+        assert res.snapped_stations == 1
+        assert res.unsnapped_stations == 0
+
+        h3_2 = h3.str_to_int(h3.latlng_to_cell(*main_2, 9))
+        h3_3 = h3.str_to_int(h3.latlng_to_cell(*main_3, 9))
+        edges = dict(res.table.station_edges(0))
+        assert h3_2 in edges
+        assert h3_3 in edges
+
+    def test_largest_scc_nodes_handles_deep_cycle_without_recursion(self) -> None:
+        """Traverse graphs deeper than Python's recursion limit iteratively."""
+        n = 2500
+        coords = {i: (51.5, -0.1) for i in range(n)}
+        adj: dict[int, list[tuple[int, float]]] = {
+            i: [((i + 1) % n, 1.0)] for i in range(n)
+        }
+        # Add a disconnected 2-node island to confirm only the main SCC wins.
+        coords[10_000] = (51.5, -0.1)
+        coords[10_001] = (51.5, -0.1)
+        adj[10_000] = [(10_001, 1.0)]
+        adj[10_001] = [(10_000, 1.0)]
+
+        graph = walks.WalkGraph(coords=coords, adj=adj, ways_parsed=2)
+        assert walks._largest_scc_nodes(graph) == set(range(n))
+        assert (
+            walks._largest_scc_nodes(walks.WalkGraph(coords={}, adj={}, ways_parsed=0))
+            == set()
+        )
 
     def test_build_walks_cycle_mode_timing_overhead_filtering_and_lcmw_roundtrip(
         self,

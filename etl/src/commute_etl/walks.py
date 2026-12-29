@@ -858,6 +858,99 @@ class _SpatialGridIndex:
         return best_node, best_dist
 
 
+def _largest_scc_nodes(graph: WalkGraph) -> set[int]:
+    """Return the node IDs in the largest strongly connected component.
+
+    Uses an iterative implementation of Tarjan's algorithm so deep OSM road
+    graphs never hit Python's recursion limit. Ties on component size are
+    broken deterministically by smallest minimum node ID.
+
+    Args:
+        graph: Directed or undirected WalkGraph.
+
+    Returns:
+        Set of OSM node IDs belonging to the largest strongly connected
+        component, or an empty set when graph.coords is empty.
+    """
+    if not graph.coords:
+        return set()
+
+    adj_get = graph.adj.get
+    empty_edges: list[tuple[int, float]] = []
+
+    index: dict[int, int] = {}
+    lowlink: dict[int, int] = {}
+    on_stack: set[int] = set()
+    tarjan_stack: list[int] = []
+    next_index = 0
+
+    largest: list[int] = []
+    largest_min = 0
+
+    for start in graph.coords:
+        if start in index:
+            continue
+
+        index[start] = lowlink[start] = next_index
+        next_index += 1
+        tarjan_stack.append(start)
+        on_stack.add(start)
+
+        call_nodes = [start]
+        call_edges = [adj_get(start, empty_edges)]
+        call_pos = [0]
+
+        while call_nodes:
+            v = call_nodes[-1]
+            edges = call_edges[-1]
+            pos = call_pos[-1]
+
+            if pos < len(edges):
+                w = edges[pos][0]
+                call_pos[-1] = pos + 1
+                if w not in index:
+                    index[w] = lowlink[w] = next_index
+                    next_index += 1
+                    tarjan_stack.append(w)
+                    on_stack.add(w)
+                    call_nodes.append(w)
+                    call_edges.append(adj_get(w, empty_edges))
+                    call_pos.append(0)
+                elif w in on_stack:
+                    w_idx = index[w]
+                    if w_idx < lowlink[v]:
+                        lowlink[v] = w_idx
+            else:
+                call_nodes.pop()
+                call_edges.pop()
+                call_pos.pop()
+                if lowlink[v] == index[v]:
+                    scc: list[int] = []
+                    while True:
+                        member = tarjan_stack.pop()
+                        on_stack.remove(member)
+                        scc.append(member)
+                        if member == v:
+                            break
+                    scc_len = len(scc)
+                    largest_len = len(largest)
+                    if scc_len > largest_len:
+                        largest = scc
+                        largest_min = min(scc)
+                    elif scc_len == largest_len:
+                        scc_min = min(scc)
+                        if scc_min < largest_min:
+                            largest = scc
+                            largest_min = scc_min
+                if call_nodes:
+                    parent = call_nodes[-1]
+                    v_low = lowlink[v]
+                    if v_low < lowlink[parent]:
+                        lowlink[parent] = v_low
+
+    return set(largest)
+
+
 def _dijkstra_bounded(
     adj: Mapping[int, list[tuple[int, float]]],
     start_node: int,
@@ -905,7 +998,9 @@ def compute_walks_table(
 ) -> WalksComputeResult:
     """Compute bounded H3 Resolution-9 access sheds for all stations.
 
-    Snaps each station to the nearest node in graph within max_snap_m, runs
+    Snaps each station to the nearest node in graph within max_snap_m (in
+    'cycle' mode, restricted to the largest strongly connected component so
+    stations do not snap to isolated islands or one-way dead ends), runs
     bounded Dijkstra up to max_walk_mins including snap time and any fixed
     access overhead (e.g. bike locking/unlocking), projects reached nodes onto
     H3 Resolution-9 cells keeping the minimum access time per (station, hex),
@@ -955,7 +1050,22 @@ def compute_walks_table(
     speed_mps = resolved_speed_kmh * (1000.0 / 3600.0)
     overhead_secs = resolved_overhead_mins * 60.0
     max_walk_secs = max_walk_mins * 60.0
-    grid = _SpatialGridIndex(graph.coords, max_snap_m)
+    if access_mode == "cycle" and graph.coords:
+        scc_nodes = _largest_scc_nodes(graph)
+        snap_coords = (
+            {
+                node_id: coord
+                for node_id, coord in graph.coords.items()
+                if node_id in scc_nodes
+            }
+            if scc_nodes
+            else graph.coords
+        )
+        if not snap_coords:
+            snap_coords = graph.coords
+    else:
+        snap_coords = graph.coords
+    grid = _SpatialGridIndex(snap_coords, max_snap_m)
 
     # Cache node_id -> H3 int across stations with overlapping sheds.
     node_h3_cache: dict[int, int] = {}
