@@ -1896,3 +1896,294 @@ def test_main_returns_exit_code_2_on_conflicting_flags(
     )
     assert code == 2
     assert "Cannot specify both --osm and --walks-bin" in capsys.readouterr().err
+
+
+def test_resolve_delay_source_local_url_and_r2(tmp_path: Path) -> None:
+    """Resolve local file/dir, HTTP(S) URL, and R2 object/prefix sources."""
+    local_dir = tmp_path / "status_dir"
+    local_dir.mkdir()
+    local_csv = local_dir / "status.csv"
+    local_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Victoria,05/01/2026 07:00,05/01/2026 08:00,Minor Delays\n",
+        encoding="utf-8",
+    )
+
+    p_dir, src_dir = rs.resolve_delay_source(
+        spec=str(local_dir),
+        label="--tfl-service-status",
+        default_filename="tfl_service_status.csv",
+        staging_subdir="ss",
+        staging_dir=tmp_path / "stage1",
+        store=None,
+        allow_dir=True,
+    )
+    assert p_dir == local_dir
+    assert src_dir == "local:status_dir"
+
+    # Directory is rejected when allow_dir=False.
+    with pytest.raises(ValueError, match="--tfl-operated file does not exist"):
+        rs.resolve_delay_source(
+            spec=str(local_dir),
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="op",
+            staging_dir=tmp_path / "stage2",
+            store=None,
+            allow_dir=False,
+        )
+
+    # Unsupported extension is rejected when allow_dir=False.
+    bad_local = tmp_path / "operated.xlsx"
+    bad_local.write_bytes(b"not-a-csv")
+    with pytest.raises(ValueError, match="Unsupported input format"):
+        rs.resolve_delay_source(
+            spec=str(bad_local),
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="op",
+            staging_dir=tmp_path / "stage2b",
+            store=None,
+            allow_dir=False,
+        )
+
+    # HTTP(S) URL download preserves extension or uses fallback filename.
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"Line,Service Operated %\nDLR,98.0%\n")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        p_url, src_url = rs.resolve_delay_source(
+            spec="https://example.test/download?id=1",
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="op",
+            staging_dir=tmp_path / "stage_url",
+            store=None,
+            allow_dir=False,
+            client=client,
+        )
+    assert p_url is not None and p_url.name == "tfl_operated.csv"
+    assert src_url == "url:tfl_operated.csv"
+    assert b"DLR,98.0%" in p_url.read_bytes()
+
+    # R2 single object and prefix directory.
+    store, _ = _make_store(
+        {
+            "tfl/perf/operated.csv": b"Line,Service Operated %\nDLR,98.0%\n",
+            "tfl/perf/status/2025.csv": local_csv.read_bytes(),
+            "tfl/perf/status/2026.csv": local_csv.read_bytes(),
+        }
+    )
+    p_r2_file, src_r2_file = rs.resolve_delay_source(
+        spec="r2://tfl/perf/operated.csv",
+        label="--tfl-operated",
+        default_filename="tfl_operated.csv",
+        staging_subdir="op",
+        staging_dir=tmp_path / "stage_r2",
+        store=store,
+        allow_dir=False,
+    )
+    assert p_r2_file is not None and p_r2_file.is_file()
+    assert src_r2_file == "r2:tfl/perf/operated.csv"
+
+    p_r2_dir, src_r2_dir = rs.resolve_delay_source(
+        spec="r2://tfl/perf/status",
+        label="--tfl-service-status",
+        default_filename="tfl_service_status.csv",
+        staging_subdir="ss",
+        staging_dir=tmp_path / "stage_r2",
+        store=store,
+        allow_dir=True,
+    )
+    assert p_r2_dir is not None and p_r2_dir.is_dir()
+    assert len(list(p_r2_dir.glob("*.csv"))) == 2
+    assert src_r2_dir == "r2:tfl/perf/status"
+
+    # Reject bare 'r2', empty 'r2://', missing creds, and missing R2 key.
+    for bad in ("r2", "r2://"):
+        with pytest.raises(ValueError, match="Invalid R2 specifier"):
+            rs.resolve_delay_source(
+                spec=bad,
+                label="--tfl-operated",
+                default_filename="tfl_operated.csv",
+                staging_subdir="op",
+                staging_dir=tmp_path / "stage_err",
+                store=store,
+            )
+    with pytest.raises(ValueError, match="requires R2 credentials"):
+        rs.resolve_delay_source(
+            spec="r2://tfl/perf/operated.csv",
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="op",
+            staging_dir=tmp_path / "stage_err",
+            store=None,
+        )
+    with pytest.raises(ValueError, match="not found in R2"):
+        rs.resolve_delay_source(
+            spec="r2://tfl/perf/missing.csv",
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="op",
+            staging_dir=tmp_path / "stage_err",
+            store=store,
+        )
+
+
+def test_refresh_snapshot_wires_tfl_service_status_and_operated_end_to_end(
+    tmp_path: Path,
+) -> None:
+    """Wire R2 service status + HTTP operated % through refresh_snapshot."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+            (
+                "tfl_25-DLR-_-y05-1.xml",
+                _txc_document(
+                    code="25-DLR",
+                    line="DLR",
+                    stops=_DLR_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="23:00:00",
+                    journey_code="VJ_DLR",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    status_csv_bytes = (
+        b"Line,Start Date/Time,End Date/Time,Service Status\n"
+        b"Victoria,05/01/2026 07:00:00,05/01/2026 08:00:00,Minor Delays\n"
+    )
+    operated_csv_bytes = b"Line,Service Operated %\nVictoria,96.0%\nDLR,98.0%\n"
+
+    # Include sparse live samples (< 50) to verify historical profiles still emit.
+    day_key = date(2026, 12, 26)
+    store, _ = _make_store(
+        {
+            "tfl/perf/service_status.csv": status_csv_bytes,
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                _sample_status_df(day_key, count=2)
+            ),
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://example.test/operated.csv"
+        return httpx.Response(200, content=operated_csv_bytes)
+
+    out_dir = tmp_path / "out_perf"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            tfl_service_status="r2://tfl/perf/service_status.csv",
+            tfl_operated="https://example.test/operated.csv",
+            lookback_days=28,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store,
+            client=client,
+        )
+
+    assert result.tfl_service_status_source == "r2:tfl/perf/service_status.csv"
+    assert result.tfl_operated_source == "url:operated.csv"
+    assert result.publish_result.snapshot.delays_num_profiles == 3
+
+    manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest_json["sources"]["tfl_service_status"] == (
+        "r2:tfl/perf/service_status.csv"
+    )
+    assert manifest_json["sources"]["tfl_operated"] == "url:operated.csv"
+
+
+def test_refresh_snapshot_fails_fast_on_invalid_performance_sources(
+    tmp_path: Path,
+) -> None:
+    """Fail upfront on missing local/R2 performance sources before downloads."""
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    bad_operated = tmp_path / "operated.xlsx"
+    bad_operated.write_bytes(b"not-a-csv")
+
+    store, _ = _make_store()
+    with httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client:
+        for kwargs, match in (
+            (
+                {"tfl_service_status": str(tmp_path / "missing.csv")},
+                "--tfl-service-status path does not exist",
+            ),
+            (
+                {"tfl_operated": str(tmp_path / "missing_op.csv")},
+                "--tfl-operated file does not exist",
+            ),
+            (
+                {"tfl_operated": str(bad_operated)},
+                "Unsupported input format",
+            ),
+            (
+                {"tfl_service_status": "r2://missing/status.csv"},
+                "--tfl-service-status not found in R2",
+            ),
+            (
+                {"tfl_operated": "r2://missing/operated.csv"},
+                "--tfl-operated not found in R2",
+            ),
+        ):
+            with pytest.raises(ValueError, match=match):
+                rs.refresh_snapshot(
+                    out_dir=tmp_path / "out",
+                    tfl_archive_url="https://example.test/timetables.zip",
+                    osm_url="https://example.test/london.osm.pbf",
+                    dry_run=True,
+                    store=store,
+                    client=client,
+                    **kwargs,
+                )
+
+    assert requested_urls == []
+
+
+def test_cli_wires_tfl_service_status_and_operated_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pass --tfl-service-status and --tfl-operated from CLI to refresh_snapshot."""
+    captured: dict[str, Any] = {}
+
+    def fake_refresh(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        raise ValueError("stop-early")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
+    code = rs.main(
+        [
+            "--tfl-service-status",
+            "r2://perf/status.csv",
+            "--tfl-operated",
+            "https://example.test/operated.csv",
+            "--dry-run",
+        ]
+    )
+    assert code == 2
+    assert captured["tfl_service_status"] == "r2://perf/status.csv"
+    assert captured["tfl_operated"] == "https://example.test/operated.csv"

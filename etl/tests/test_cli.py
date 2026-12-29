@@ -989,6 +989,8 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "weekday": None,
         "saturday": None,
         "ejt_path": ejt,
+        "tfl_service_status_path": None,
+        "tfl_operated_path": None,
         "tfl_statuses_path": None,
         "tfl_arrivals_path": None,
         "osm_path": osm,

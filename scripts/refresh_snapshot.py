@@ -28,6 +28,7 @@ import httpx
 import polars as pl
 
 from commute_etl.cli import _parse_iso_date
+from commute_etl.delays import _TABULAR_SUFFIXES, _resolve_tabular_files
 from commute_etl.env import load_dotenv
 from commute_etl.housing_prep import (
     DEFAULT_DOWNLOAD_TIMEOUT_S,
@@ -100,6 +101,7 @@ __all__ = [
     "main",
     "pull_tfl_daily_parquets",
     "refresh_snapshot",
+    "resolve_delay_source",
     "resolve_rents_input",
     "resolve_tfl_archive",
     "resolve_walks_input",
@@ -142,6 +144,8 @@ class RefreshResult:
     tfl_archive_source: str
     walks_source: str
     rents_source: str | None
+    tfl_service_status_source: str | None = None
+    tfl_operated_source: str | None = None
 
 
 def _parse_non_negative_int(value: str) -> int:
@@ -806,6 +810,129 @@ def resolve_rents_input(
     return None, None
 
 
+def _parse_explicit_r2_spec(spec: str, *, label: str) -> str | None:
+    """Parse an explicit `r2://<key>` specifier without a bare `'r2'` alias.
+
+    Args:
+        spec: Raw CLI argument value.
+        label: Flag label for error messages.
+
+    Returns:
+        Target R2 key/prefix, or None if spec is not an R2 specifier.
+
+    Raises:
+        ValueError: If spec is bare `'r2'` or `'r2://'` without a key.
+    """
+    if spec == "r2":
+        raise ValueError(f"Invalid R2 specifier {spec!r} for {label}: use 'r2://<key>'")
+    if spec.startswith("r2://"):
+        key = spec[len("r2://") :].strip("/")
+        if not key:
+            raise ValueError(f"Invalid R2 specifier {spec!r} for {label}: missing key")
+        return key
+    return None
+
+
+def _is_http_url(spec: str) -> bool:
+    """Return True when spec is an HTTP or HTTPS URL."""
+    return urlparse(spec).scheme.lower() in {"http", "https"}
+
+
+def _r2_delay_source_keys(
+    store: R2Store,
+    r2_key: str,
+    *,
+    allow_dir: bool,
+) -> list[str]:
+    """List exact or prefix-matched tabular R2 keys for a delay source."""
+    if _r2_key_exists(store, r2_key):
+        return [r2_key]
+    if allow_dir:
+        prefix = f"{r2_key}/"
+        matched = sorted(
+            key
+            for key in store.list_keys(prefix)
+            if Path(key).suffix.lower() in _TABULAR_SUFFIXES
+        )
+        if matched:
+            return matched
+    return []
+
+
+def resolve_delay_source(
+    *,
+    spec: str | None,
+    label: str,
+    default_filename: str,
+    staging_subdir: str,
+    staging_dir: Path,
+    store: R2Store | None,
+    allow_dir: bool = False,
+    client: httpx.Client | None = None,
+) -> tuple[Path | None, str | None]:
+    """Resolve an optional TfL performance dataset from local, HTTP(S), or R2.
+
+    Args:
+        spec: Optional local path, `http(s)://` URL, or `r2://<key>` string.
+        label: CLI flag name for error messages (e.g. `'--tfl-operated'`).
+        default_filename: Fallback filename when a URL omits a tabular suffix.
+        staging_subdir: Subdirectory under `staging_dir` for staged downloads.
+        staging_dir: Temporary staging directory for downloaded files.
+        store: Optional R2Store instance for `r2://` specifiers.
+        allow_dir: Whether local directories and R2 prefixes are accepted.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Tuple of `(resolved_local_path, source_label)`, or `(None, None)` when
+        `spec` is None or blank.
+
+    Raises:
+        ValueError: On invalid specifiers, missing R2 credentials, missing
+            objects/files, or unsupported directory inputs.
+    """
+    if spec is None or not spec.strip():
+        return None, None
+    cleaned = spec.strip()
+
+    r2_key = _parse_explicit_r2_spec(cleaned, label=label)
+    if r2_key is not None:
+        if store is None:
+            raise ValueError(f"{label} {cleaned!r} requires R2 credentials")
+        matched_keys = _r2_delay_source_keys(store, r2_key, allow_dir=allow_dir)
+        if not matched_keys:
+            raise ValueError(f"{label} not found in R2: {r2_key}")
+        dest_root = staging_dir / staging_subdir
+        dest_root.mkdir(parents=True, exist_ok=True)
+        if len(matched_keys) == 1 and matched_keys[0] == r2_key:
+            filename = Path(r2_key).name or default_filename
+            if Path(filename).suffix.lower() not in _TABULAR_SUFFIXES:
+                filename = default_filename
+            target = dest_root / filename
+            store.download_file(r2_key, target)
+            return target, f"r2:{r2_key}"
+        for idx, key in enumerate(matched_keys):
+            target = dest_root / f"{idx:04d}_{Path(key).name}"
+            store.download_file(key, target)
+        return dest_root, f"r2:{r2_key}"
+
+    if _is_http_url(cleaned):
+        name = _url_basename(cleaned, default_filename)
+        if Path(name).suffix.lower() not in _TABULAR_SUFFIXES:
+            name = default_filename
+        target = staging_dir / staging_subdir / name
+        download_file(cleaned, target, client=client)
+        return target, f"url:{name}"
+
+    local_path = Path(cleaned)
+    if allow_dir:
+        _resolve_tabular_files(local_path, label=label)
+        return local_path, f"local:{local_path.name}"
+    if not local_path.is_file():
+        raise ValueError(f"{label} file does not exist: {local_path}")
+    _resolve_tabular_files(local_path, label=label)
+    return local_path, f"local:{local_path.name}"
+
+
 def _resolve_optional_r2_store(
     *,
     store: R2Store | None,
@@ -840,6 +967,8 @@ def _build_manifest_sources(
     live_delays: LiveDelayInputs,
     live_below_threshold: bool,
     ejt_path: Path | None,
+    tfl_service_status_source: str | None = None,
+    tfl_operated_source: str | None = None,
     resolved_osm: Path | None,
     walks_source: str,
     rents_source: str | None,
@@ -863,6 +992,10 @@ def _build_manifest_sources(
         sources["tfl_live_days"] = "0d"
     if ejt_path is not None:
         sources["tfl_ejt"] = ejt_path.name
+    if tfl_service_status_source is not None:
+        sources["tfl_service_status"] = tfl_service_status_source
+    if tfl_operated_source is not None:
+        sources["tfl_operated"] = tfl_operated_source
     if resolved_osm is not None:
         sources["osm"] = walks_source
     else:
@@ -883,6 +1016,8 @@ def refresh_snapshot(
     tfl_archive_url: str = DEFAULT_TFL_ARCHIVE_URL,
     lookback_days: int = DEFAULT_LOOKBACK_DAYS,
     ejt_path: Path | None = None,
+    tfl_service_status: str | None = None,
+    tfl_operated: str | None = None,
     osm_path: Path | None = None,
     osm_cache: Path | None = None,
     osm_url: str = DEFAULT_OSM_URL,
@@ -909,6 +1044,10 @@ def refresh_snapshot(
         tfl_archive_url: URL for downloading TfL's timetable zip.
         lookback_days: Days of compacted TfL R2 Parquet data to include.
         ejt_path: Optional TfL EJT CSV/Parquet file for delay priors.
+        tfl_service_status: Optional local path, `http(s)://` URL, or
+            `r2://<key>` for TfL Trains Service Status Messages.
+        tfl_operated: Optional local path, `http(s)://` URL, or `r2://<key>`
+            for TfL Service Operated % data.
         osm_path: Optional local OSM PBF/XML file.
         osm_cache: Optional cache path for downloaded Geofabrik OSM PBF.
         osm_url: URL for downloading Geofabrik OSM PBF.
@@ -967,6 +1106,38 @@ def refresh_snapshot(
         if not local_walks.is_file():
             raise ValueError(f"Walks binary does not exist: {local_walks}")
 
+    service_status_spec = (
+        tfl_service_status.strip() if tfl_service_status is not None else ""
+    ) or None
+    operated_spec = (tfl_operated.strip() if tfl_operated is not None else "") or None
+
+    service_status_r2_key = (
+        _parse_explicit_r2_spec(service_status_spec, label="--tfl-service-status")
+        if service_status_spec is not None
+        else None
+    )
+    if (
+        service_status_spec is not None
+        and service_status_r2_key is None
+        and not _is_http_url(service_status_spec)
+    ):
+        _resolve_tabular_files(Path(service_status_spec), label="--tfl-service-status")
+
+    operated_r2_key = (
+        _parse_explicit_r2_spec(operated_spec, label="--tfl-operated")
+        if operated_spec is not None
+        else None
+    )
+    if (
+        operated_spec is not None
+        and operated_r2_key is None
+        and not _is_http_url(operated_spec)
+    ):
+        local_operated = Path(operated_spec)
+        if not local_operated.is_file():
+            raise ValueError(f"--tfl-operated file does not exist: {local_operated}")
+        _resolve_tabular_files(local_operated, label="--tfl-operated")
+
     rents_r2_key = (
         _parse_r2_spec(rents_bin, default_key=f"{clean_prefix}/latest/rents.bin")
         if rents_bin is not None
@@ -980,7 +1151,11 @@ def refresh_snapshot(
     active_store = _resolve_optional_r2_store(
         store=store,
         dry_run=dry_run,
-        require_r2=rents_r2_key is not None,
+        require_r2=(
+            rents_r2_key is not None
+            or service_status_r2_key is not None
+            or operated_r2_key is not None
+        ),
     )
     if (
         rents_r2_key is not None
@@ -988,6 +1163,22 @@ def refresh_snapshot(
         and not _r2_key_exists(active_store, rents_r2_key)
     ):
         raise ValueError(f"Rents binary not found in R2: {rents_r2_key}")
+    if (
+        service_status_r2_key is not None
+        and active_store is not None
+        and not _r2_delay_source_keys(
+            active_store, service_status_r2_key, allow_dir=True
+        )
+    ):
+        raise ValueError(
+            f"--tfl-service-status not found in R2: {service_status_r2_key}"
+        )
+    if (
+        operated_r2_key is not None
+        and active_store is not None
+        and not _r2_delay_source_keys(active_store, operated_r2_key, allow_dir=False)
+    ):
+        raise ValueError(f"--tfl-operated not found in R2: {operated_r2_key}")
 
     with tempfile.TemporaryDirectory(prefix="snapshot-refresh-") as tmp_name:
         staging_dir = Path(tmp_name)
@@ -1025,6 +1216,27 @@ def refresh_snapshot(
                 dates=(),
             )
 
+        resolved_service_status, service_status_source = resolve_delay_source(
+            spec=service_status_spec,
+            label="--tfl-service-status",
+            default_filename="tfl_service_status.csv",
+            staging_subdir="tfl_service_status",
+            staging_dir=staging_dir,
+            store=active_store,
+            allow_dir=True,
+            client=client,
+        )
+        resolved_operated, operated_source = resolve_delay_source(
+            spec=operated_spec,
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="tfl_operated",
+            staging_dir=staging_dir,
+            store=active_store,
+            allow_dir=False,
+            client=client,
+        )
+
         resolved_osm, resolved_walks_bin, walks_source = resolve_walks_input(
             osm_path=osm_path,
             osm_cache_path=osm_cache,
@@ -1046,6 +1258,10 @@ def refresh_snapshot(
             live_delays.statuses_path is not None
             or live_delays.arrivals_path is not None
         )
+        has_historical_delays = any(
+            p is not None
+            for p in (ejt_path, resolved_service_status, resolved_operated)
+        )
         sources = _build_manifest_sources(
             tfl_archive_source=tfl_archive_source,
             chosen_weekday=chosen_weekday,
@@ -1053,6 +1269,8 @@ def refresh_snapshot(
             live_delays=live_delays,
             live_below_threshold=False,
             ejt_path=ejt_path,
+            tfl_service_status_source=service_status_source,
+            tfl_operated_source=operated_source,
             resolved_osm=resolved_osm,
             walks_source=walks_source,
             rents_source=rents_source,
@@ -1065,6 +1283,8 @@ def refresh_snapshot(
                 weekday=chosen_weekday,
                 saturday=chosen_saturday,
                 ejt_path=ejt_path,
+                tfl_service_status_path=resolved_service_status,
+                tfl_operated_path=resolved_operated,
                 tfl_statuses_path=live_delays.statuses_path,
                 tfl_arrivals_path=live_delays.arrivals_path,
                 osm_path=resolved_osm,
@@ -1076,7 +1296,7 @@ def refresh_snapshot(
             )
         except ValueError as exc:
             if (
-                ejt_path is not None
+                has_historical_delays
                 or not has_live_inputs
                 or "No delay profiles produced" not in str(exc)
             ):
@@ -1093,6 +1313,8 @@ def refresh_snapshot(
                 live_delays=live_delays,
                 live_below_threshold=True,
                 ejt_path=None,
+                tfl_service_status_source=None,
+                tfl_operated_source=None,
                 resolved_osm=resolved_osm,
                 walks_source=walks_source,
                 rents_source=rents_source,
@@ -1103,6 +1325,8 @@ def refresh_snapshot(
                 weekday=chosen_weekday,
                 saturday=chosen_saturday,
                 ejt_path=None,
+                tfl_service_status_path=None,
+                tfl_operated_path=None,
                 tfl_statuses_path=None,
                 tfl_arrivals_path=None,
                 osm_path=resolved_osm,
@@ -1129,6 +1353,8 @@ def refresh_snapshot(
         tfl_archive_source=tfl_archive_source,
         walks_source=walks_source,
         rents_source=rents_source,
+        tfl_service_status_source=service_status_source,
+        tfl_operated_source=operated_source,
     )
 
 
@@ -1284,6 +1510,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional TfL EJT CSV/Parquet file for delay priors.",
     )
     parser.add_argument(
+        "--tfl-service-status",
+        type=str,
+        default=None,
+        help=(
+            "Optional TfL Trains Service Status Messages CSV/Parquet: local "
+            "path/dir, 'http(s)://' URL, or 'r2://<key>'."
+        ),
+    )
+    parser.add_argument(
+        "--tfl-operated",
+        type=str,
+        default=None,
+        help=(
+            "Optional TfL Service Operated %% CSV/Parquet: local path, "
+            "'http(s)://' URL, or 'r2://<key>'."
+        ),
+    )
+    parser.add_argument(
         "--osm",
         type=Path,
         default=None,
@@ -1374,6 +1618,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     snapshot_id = args.snapshot_id.strip() if args.snapshot_id else None
+    tfl_service_status = (
+        args.tfl_service_status.strip() if args.tfl_service_status else None
+    )
+    tfl_operated = args.tfl_operated.strip() if args.tfl_operated else None
     try:
         result = refresh_snapshot(
             out_dir=args.out_dir,
@@ -1385,6 +1633,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             tfl_archive_url=args.tfl_archive_url,
             lookback_days=args.lookback_days,
             ejt_path=args.ejt,
+            tfl_service_status=tfl_service_status or None,
+            tfl_operated=tfl_operated or None,
             osm_path=args.osm,
             osm_cache=args.osm_cache,
             osm_url=args.osm_url,

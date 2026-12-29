@@ -19,6 +19,7 @@ from typing import Any
 import polars as pl
 
 from commute_etl.delays import (
+    _resolve_tabular_files,
     build_tfl_delays,
     parse_delays_binary,
     serialize_delays,
@@ -922,6 +923,8 @@ def build_snapshot(
     weekday: date | None = None,
     saturday: date | None = None,
     ejt_path: Path | None = None,
+    tfl_service_status_path: Path | None = None,
+    tfl_operated_path: Path | None = None,
     tfl_statuses_path: Path | None = None,
     tfl_arrivals_path: Path | None = None,
     osm_path: Path | None = None,
@@ -959,6 +962,10 @@ def build_snapshot(
         weekday: Ordinary weekday date for `tfl_archive_path`.
         saturday: Ordinary Saturday date for `tfl_archive_path`.
         ejt_path: Optional TfL EJT CSV/Parquet table for `delays.bin`.
+        tfl_service_status_path: Optional TfL Trains Service Status Messages
+            CSV/Parquet file or directory for `delays.bin`.
+        tfl_operated_path: Optional TfL Service Operated % CSV/Parquet table
+            for `delays.bin`.
         tfl_statuses_path: Optional live TfL statuses Parquet file or dir.
         tfl_arrivals_path: Optional live TfL arrivals Parquet file or dir.
         osm_path: OSM PBF/XML file for building `h3_walks.bin` (mutually
@@ -1042,6 +1049,7 @@ def build_snapshot(
         ("--stop-times", stop_times_path),
         ("--tfl-archive", tfl_archive_path),
         ("--ejt", ejt_path),
+        ("--tfl-operated", tfl_operated_path),
         ("--osm", osm_path),
         ("--walks-bin", walks_bin_path),
         ("--postcodes", postcodes_path),
@@ -1052,6 +1060,14 @@ def build_snapshot(
         if path is not None:
             _require_input_file(path, label)
             single_file_inputs.append((label, path))
+
+    if tfl_service_status_path is not None:
+        resolved_status_files = _resolve_tabular_files(
+            tfl_service_status_path, label="--tfl-service-status"
+        )
+        single_file_inputs.extend(
+            ("--tfl-service-status", path) for path in resolved_status_files
+        )
 
     for target in target_outputs:
         for _, input_path in single_file_inputs:
@@ -1074,13 +1090,22 @@ def build_snapshot(
 
         # 1. Build or emit 0-profile delays.bin.
         has_delay_inputs = any(
-            p is not None for p in (ejt_path, tfl_statuses_path, tfl_arrivals_path)
+            p is not None
+            for p in (
+                ejt_path,
+                tfl_service_status_path,
+                tfl_operated_path,
+                tfl_statuses_path,
+                tfl_arrivals_path,
+            )
         )
         delay_profile_map: dict[tuple[str, int], int] | None = None
         if has_delay_inputs:
             delays_result = build_tfl_delays(
                 out_path=staged_delays,
                 ejt_path=ejt_path,
+                tfl_service_status_path=tfl_service_status_path,
+                tfl_operated_path=tfl_operated_path,
                 tfl_statuses_path=tfl_statuses_path,
                 tfl_arrivals_path=tfl_arrivals_path,
             )
@@ -1347,6 +1372,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             weekday=args.weekday,
             saturday=args.saturday,
             ejt_path=args.ejt,
+            tfl_service_status_path=args.tfl_service_status,
+            tfl_operated_path=args.tfl_operated,
             tfl_statuses_path=args.tfl_statuses,
             tfl_arrivals_path=args.tfl_arrivals,
             osm_path=args.osm,
@@ -1472,6 +1499,21 @@ def register_snapshot_commands(subparsers: Any) -> None:
         type=Path,
         default=None,
         help="Optional TfL EJT CSV/Parquet table for delays.bin.",
+    )
+    build_parser.add_argument(
+        "--tfl-service-status",
+        type=Path,
+        default=None,
+        help=(
+            "Optional TfL Trains Service Status Messages CSV/Parquet file or "
+            "directory for delays.bin."
+        ),
+    )
+    build_parser.add_argument(
+        "--tfl-operated",
+        type=Path,
+        default=None,
+        help="Optional TfL Service Operated %% CSV/Parquet table for delays.bin.",
     )
     build_parser.add_argument(
         "--tfl-statuses",
