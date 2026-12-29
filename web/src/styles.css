@@ -131,6 +131,7 @@ body {
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .header-action-btn {
