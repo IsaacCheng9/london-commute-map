@@ -2192,10 +2192,23 @@ def test_cli_wires_tfl_service_status_and_operated_flags(
     assert captured["build_cycles"] is False
 
 
+@pytest.mark.parametrize(
+    ("lookback_days", "expected_live_source"),
+    [
+        pytest.param(0, "0d", id="primary"),
+        pytest.param(
+            28,
+            "1d (2026-12-26..2026-12-26) [below min samples]",
+            id="sparse-fallback",
+        ),
+    ],
+)
 def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     tmp_path: Path,
+    lookback_days: int,
+    expected_live_source: str,
 ) -> None:
-    """Build and publish h3_cycles.bin and include cycle metrics in summary."""
+    """Build and publish h3_cycles.bin across primary and fallback paths."""
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
         [
@@ -2224,7 +2237,8 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
         "</osm>\n",
         encoding="utf-8",
     )
-    # Include sparse live samples (< min threshold) to verify fallback keeps cycles.
+    # Seed sparse live samples (< min threshold): lookback_days=0 exercises the
+    # primary build_snapshot call, while lookback_days=28 triggers the fallback.
     day_key = date(2026, 12, 26)
     store, s3_client = _make_store(
         {
@@ -2240,7 +2254,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
         tfl_archive_path=archive_path,
         osm_path=osm_path,
         build_cycles=True,
-        lookback_days=28,
+        lookback_days=lookback_days,
         prefix="snapshots",
         update_latest=True,
         dry_run=False,
@@ -2250,6 +2264,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     )
 
     snap = result.publish_result.snapshot
+    assert snap.manifest.sources["tfl_live_days"] == expected_live_source
     assert snap.manifest.has_cycles is True
     assert snap.cycles_num_hexes > 0
     assert snap.cycles_num_edges > 0
