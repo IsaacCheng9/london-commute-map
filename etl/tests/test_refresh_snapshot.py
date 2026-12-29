@@ -1,0 +1,1898 @@
+"""Unit and integration tests for scripts/refresh_snapshot.py."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import io
+import json
+import sys
+import zipfile
+from collections.abc import Iterator, Mapping, Sequence
+from datetime import UTC, date, datetime
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+from xml.etree import ElementTree as ET
+
+import h3
+import httpx
+import polars as pl
+import pytest
+
+from commute_etl.housing_prep import DownloadResult
+from commute_etl.r2 import R2Config, R2Store
+from commute_etl.rents import RENTS_SCHEMA, write_rents_bin
+from commute_etl.snapshot import (
+    SNAPSHOT_FILES,
+    PlannedUpload,
+    SnapshotFileInfo,
+    SnapshotManifest,
+    SnapshotPublishResult,
+    TimetableHeader,
+    ValidatedSnapshot,
+)
+from commute_etl.tfl import ARRIVAL_SCHEMA, STATUS_SCHEMA
+from commute_etl.walks import WalksTable, write_walks_bin
+
+_SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "refresh_snapshot.py"
+
+
+def _load_refresh_module() -> ModuleType:
+    """Load scripts/refresh_snapshot.py as a module for testing."""
+    module_name = "refresh_snapshot"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, _SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+rs: Any = _load_refresh_module()
+
+_ALL_WEEK = (
+    "<RegularDayType><DaysOfWeek><MondayToSunday/></DaysOfWeek></RegularDayType>"
+)
+_WEEKDAYS_ONLY = (
+    "<RegularDayType><DaysOfWeek><MondayToFriday/></DaysOfWeek></RegularDayType>"
+)
+_VICTORIA_STOPS = (
+    ("9400ZZLUKSX5", "King's Cross St. Pancras Underground Station", 530300, 183000),
+    ("9400ZZLUEUS3", "Euston Underground Station", 529600, 182700),
+    ("9400ZZLUVIC4", "Victoria Underground Station", 528900, 179100),
+)
+_DLR_STOPS = (
+    ("9400ZZDLBNK1", "Bank DLR Station", 532800, 181100),
+    ("9400ZZDLSHA1", "Shadwell DLR Station", 535100, 181000),
+    ("9400ZZDLCAN1", "Canary Wharf DLR Station", 537600, 180300),
+)
+_WNC_STOPS = (
+    ("9400ZZLUWLO1", "Waterloo Underground Station", 531200, 179800),
+    ("9400ZZLUBNK1", "Bank Underground Station", 532700, 181100),
+    ("9400ZZLUWLO2", "Waterloo Underground Station", 531200, 179800),
+)
+
+
+class FakeS3Client:
+    """In-memory S3 client double for listing, uploads, and downloads."""
+
+    def __init__(self, initial: Mapping[str, bytes] | None = None) -> None:
+        self.objects: dict[tuple[str, str], bytes] = {}
+        self.upload_log: list[tuple[str, dict[str, Any] | None]] = []
+        self.list_prefixes: list[str] = []
+        if initial:
+            for key, payload in initial.items():
+                self.objects[("test-bucket", key)] = payload
+
+    def upload_file(
+        self,
+        Filename: str,
+        Bucket: str,
+        Key: str,
+        ExtraArgs: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Record uploaded object bytes and metadata."""
+        self.objects[(Bucket, Key)] = Path(Filename).read_bytes()
+        self.upload_log.append(
+            (Key, dict(ExtraArgs) if ExtraArgs is not None else None)
+        )
+
+    def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
+        """Write stored bytes to Filename."""
+        Path(Filename).write_bytes(self.objects[(Bucket, Key)])
+
+    def list_objects_v2(self, **kwargs: Any) -> Mapping[str, Any]:
+        """Return all stored keys matching Bucket and Prefix."""
+        bucket = kwargs["Bucket"]
+        prefix = kwargs.get("Prefix", "")
+        self.list_prefixes.append(prefix)
+        matching = sorted(
+            key
+            for (obj_bucket, key) in self.objects
+            if obj_bucket == bucket and key.startswith(prefix)
+        )
+        return {
+            "Contents": [{"Key": key} for key in matching],
+            "IsTruncated": False,
+        }
+
+    def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
+        """Return stored object byte length."""
+        return {"ContentLength": len(self.objects[(Bucket, Key)])}
+
+    def delete_objects(
+        self, *, Bucket: str, Delete: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """No-op delete."""
+        return {}
+
+
+def _make_store(
+    initial: Mapping[str, bytes] | None = None,
+) -> tuple[R2Store, FakeS3Client]:
+    """Create an R2Store backed by an in-memory FakeS3Client."""
+    client = FakeS3Client(initial=initial)
+    config = R2Config(
+        endpoint_url="https://example.r2.cloudflarestorage.com",
+        bucket="test-bucket",
+        access_key_id="key",
+        secret_access_key="secret",
+    )
+    return R2Store(config, client=client), client
+
+
+def _txc_document(
+    *,
+    code: str = "1-VIC",
+    line: str = "Victoria",
+    stops: tuple[tuple[str, str, int, int], ...] = _VICTORIA_STOPS,
+    profile: str = _ALL_WEEK,
+    start: str = "2026-12-01",
+    end: str = "2027-03-31",
+    departure: str = "08:00:00",
+    journey_code: str = "VJ1",
+    include_journey: bool = True,
+) -> str:
+    """Build a minimal valid TransXChange XML document."""
+    points = "".join(
+        f"<StopPoint><AtcoCode>{stop}</AtcoCode>"
+        f"<Descriptor><CommonName>{name}</CommonName></Descriptor>"
+        f"<Place><Location><Easting>{x}</Easting>"
+        f"<Northing>{y}</Northing></Location></Place></StopPoint>"
+        for stop, name, x, y in stops
+    )
+    a, b, c = (stop[0] for stop in stops)
+    journeys = (
+        f"<VehicleJourney><VehicleJourneyCode>{journey_code}</VehicleJourneyCode>"
+        f"<JourneyPatternRef>JP_{code}</JourneyPatternRef>"
+        f"<DepartureTime>{departure}</DepartureTime></VehicleJourney>"
+        if include_journey
+        else ""
+    )
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<TransXChange xmlns="http://www.transxchange.org.uk/">
+<StopPoints>{points}</StopPoints>
+<JourneyPatternSections><JourneyPatternSection id="S1">
+<JourneyPatternTimingLink><From><StopPointRef>{a}</StopPointRef></From>
+<To><StopPointRef>{b}</StopPointRef></To><RunTime>PT2M</RunTime>
+</JourneyPatternTimingLink>
+<JourneyPatternTimingLink><From><StopPointRef>{b}</StopPointRef></From>
+<To><StopPointRef>{c}</StopPointRef></To><RunTime>PT3M</RunTime>
+</JourneyPatternTimingLink></JourneyPatternSection></JourneyPatternSections>
+<Services><Service><ServiceCode>{code}</ServiceCode>
+<Lines><Line><LineName>{line}</LineName></Line></Lines>
+<OperatingPeriod><StartDate>{start}</StartDate><EndDate>{end}</EndDate>
+</OperatingPeriod><OperatingProfile>{profile}</OperatingProfile>
+<StandardService><JourneyPattern id="JP_{code}">
+<JourneyPatternSectionRefs>S1</JourneyPatternSectionRefs></JourneyPattern>
+</StandardService></Service></Services>
+<VehicleJourneys>{journeys}</VehicleJourneys>
+</TransXChange>"""
+
+
+def _write_tfl_archive(
+    path: Path,
+    documents: Sequence[tuple[str, str]],
+) -> Path:
+    """Write a nested TfL-layout timetable zip containing named XML docs."""
+    rail_buf = io.BytesIO()
+    with zipfile.ZipFile(rail_buf, "w") as inner:
+        for filename, xml_text in documents:
+            inner.writestr(filename, xml_text)
+        inner.writestr("tfl_63-TRM-_-y05-1.xml", "<ignored/>")
+    with zipfile.ZipFile(path, "w") as outer:
+        outer.writestr("BUS FULL.zip", b"ignored")
+        outer.writestr("LULDLRTRAMRIVERCABLE FULL 27122026.zip", rail_buf.getvalue())
+    return path
+
+
+def _write_sample_osm(path: Path) -> Path:
+    """Write a small OSM XML with footways near sample Victoria/DLR stops."""
+    path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5315" lon="-0.1235"/>\n'
+        '  <node id="2" lat="51.5325" lon="-0.1235"/>\n'
+        '  <node id="3" lat="51.5285" lon="-0.1335"/>\n'
+        '  <node id="4" lat="51.5295" lon="-0.1335"/>\n'
+        '  <node id="5" lat="51.4965" lon="-0.1445"/>\n'
+        '  <node id="6" lat="51.4975" lon="-0.1445"/>\n'
+        '  <node id="7" lat="51.5133" lon="-0.0886"/>\n'
+        '  <node id="8" lat="51.5143" lon="-0.0886"/>\n'
+        '  <way id="10"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        '  <way id="11"><nd ref="3"/><nd ref="4"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        '  <way id="12"><nd ref="5"/><nd ref="6"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        '  <way id="13"><nd ref="7"/><nd ref="8"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _parquet_bytes(df: pl.DataFrame) -> bytes:
+    """Serialise a Polars DataFrame to Parquet bytes in memory."""
+    buf = io.BytesIO()
+    df.write_parquet(buf, compression="zstd")
+    return buf.getvalue()
+
+
+def _sample_status_df(
+    day: date,
+    *,
+    extra_col: bool = False,
+    count: int = 1,
+) -> pl.DataFrame:
+    """Build a small TfL line status DataFrame for one UTC day."""
+    rows = [
+        {
+            "polled_at_utc": datetime(
+                day.year, day.month, day.day, 8, idx % 60, idx // 60, tzinfo=UTC
+            ),
+            "line_id": "victoria",
+            "line_name": "Victoria",
+            "mode_name": "tube",
+            "severity_code": 10 if idx % 10 != 0 else 9,
+            "severity_desc": "Good Service" if idx % 10 != 0 else "Minor Delays",
+            "reason": None,
+        }
+        for idx in range(count)
+    ]
+    df = pl.DataFrame(rows, schema=STATUS_SCHEMA)
+    if extra_col:
+        return df.with_columns(pl.lit("v2").alias("schema_note"))
+    return df
+
+
+def _sample_arrival_df(day: date) -> pl.DataFrame:
+    """Build a small TfL arrivals DataFrame for one UTC day."""
+    ts = datetime(day.year, day.month, day.day, 8, 15, tzinfo=UTC)
+    eta = datetime(day.year, day.month, day.day, 8, 18, tzinfo=UTC)
+    return pl.DataFrame(
+        [
+            {
+                "polled_at_utc": ts,
+                "hub_key": "kings_cross",
+                "stop_point_id": "940GZZLUKSX",
+                "line_id": "victoria",
+                "mode_name": "tube",
+                "direction": "southbound",
+                "destination_naptan_id": "940GZZLUVIC",
+                "destination_name": "Victoria",
+                "platform_name": "Southbound - Platform 1",
+                "vehicle_id": "201",
+                "expected_arrival_utc": eta,
+                "time_to_station_s": 180,
+            }
+        ],
+        schema=ARRIVAL_SCHEMA,
+    )
+
+
+def _sample_rents_bin_bytes(tmp_path: Path) -> bytes:
+    """Create a valid 1-hex LCMR v1 rents.bin payload."""
+    hex_id = int(h3.latlng_to_cell(51.5315, -0.1235, 9), 16)
+    df = pl.DataFrame(
+        [
+            {
+                "hex_h3": hex_id,
+                "median_rent_gbp": 2400,
+                "median_price_k_gbp": 650,
+            }
+        ],
+        schema=RENTS_SCHEMA,
+    )
+    path = tmp_path / "fixture_rents.bin"
+    write_rents_bin(df, path)
+    return path.read_bytes()
+
+
+def _sample_walks_bin_bytes(tmp_path: Path, num_stations: int = 3) -> bytes:
+    """Create a valid minimal LCMW v1 h3_walks.bin payload."""
+    hex_id = int(h3.latlng_to_cell(51.5315, -0.1235, 9), 16)
+    table = WalksTable(
+        hex_h3_indices=(hex_id,),
+        station_edge_offsets=(0, 1, *([1] * (num_stations - 1))),
+        edge_hex_ids=(0,),
+        edge_walk_mins=(4,),
+    )
+    path = tmp_path / "fixture_walks.bin"
+    write_walks_bin(table, path)
+    return path.read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# Date selection tests
+# ---------------------------------------------------------------------------
+
+
+def test_select_target_dates_picks_upcoming_tuesday_and_saturday(
+    tmp_path: Path,
+) -> None:
+    """Pick upcoming Tuesday and Saturday inside the archive window."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2027-03-31"),
+            )
+        ],
+    )
+    # Sunday 2026-12-27 -> Tuesday 2026-12-29, Saturday 2027-01-02.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 2)
+
+
+def test_select_target_dates_falls_back_to_most_recent_when_window_ends(
+    tmp_path: Path,
+) -> None:
+    """Fall back to most recent Tuesday/Saturday when window ends early."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2026-12-31"),
+            )
+        ],
+    )
+    # Wednesday 2026-12-30: upcoming Tue/Sat are in Jan 2027 (outside window).
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 30))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2026, 12, 26)
+
+
+def test_select_target_dates_picks_future_window_start(tmp_path: Path) -> None:
+    """Pick the first valid Tuesday/Saturday when archive starts in future."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2027-01-10", end="2027-02-28"),
+            )
+        ],
+    )
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 28))
+    assert weekday == date(2027, 1, 12)
+    assert saturday == date(2027, 1, 16)
+
+
+def test_select_target_dates_skips_temporary_timetable_conflict(
+    tmp_path: Path,
+) -> None:
+    """Skip dates where two ServiceCodes cover the same line."""
+    regular = _txc_document(
+        code="1-VIC-REG",
+        line="Victoria",
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    temp_overlap = _txc_document(
+        code="1-VIC-TMP",
+        line="Victoria",
+        start="2026-12-29",
+        end="2026-12-29",
+        journey_code="VJ_TMP",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", regular),
+            ("tfl_1-VIC-_-y05-2.xml", temp_overlap),
+        ],
+    )
+    # 2026-12-29 conflicts; should advance to Tuesday 2027-01-05.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2027, 1, 5)
+    assert saturday == date(2027, 1, 2)
+
+
+def test_select_target_dates_maximises_active_lines_staggered_periods(
+    tmp_path: Path,
+) -> None:
+    """Prefer a recent date where all lines run over partial future coverage."""
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        start="2026-12-01",
+        end="2027-01-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    # On 2027-02-01, February only has Victoria; January has both Victoria and DLR.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2027, 2, 1))
+    assert weekday == date(2027, 1, 26)
+    assert saturday == date(2027, 1, 30)
+
+
+def test_select_target_dates_avoids_single_line_engineering_closure(
+    tmp_path: Path,
+) -> None:
+    """Skip an upcoming Saturday where one line has DaysOfNonOperation."""
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    dlr_closed_jan2 = (
+        f"{_ALL_WEEK}"
+        "<SpecialDaysOperation><DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation></SpecialDaysOperation>"
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        profile=dlr_closed_jan2,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    # Saturday 2027-01-02 closes DLR; advance to 2027-01-09 where both lines run.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 9)
+
+
+def test_select_target_dates_partial_coverage_saturday_with_weekday_only_line(
+    tmp_path: Path,
+) -> None:
+    """Maximise Saturday-active lines when a Mon-Fri line caps coverage."""
+    wnc = _txc_document(
+        code="1-WNC",
+        line="Waterloo &amp; City",
+        stops=_WNC_STOPS,
+        profile=_WEEKDAYS_ONLY,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    dlr_closed_jan2 = (
+        f"{_ALL_WEEK}"
+        "<SpecialDaysOperation><DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation></SpecialDaysOperation>"
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        profile=dlr_closed_jan2,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-WNC-_-y05-1.xml", wnc),
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    # 3 total lines, with Waterloo & City closed on Saturday (max 2 active).
+    # 2027-01-02 has 1 active line (Victoria); 2027-01-09 has 2 (Vic + DLR).
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 9)
+
+
+def test_inspect_tfl_archive_ignores_zero_journey_service_documents(
+    tmp_path: Path,
+) -> None:
+    """Treat zero-journey Service docs as inactive, matching ETL parsing."""
+    zero_journey_vic = _txc_document(
+        code="1-VIC-EMPTY",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+        include_journey=False,
+    )
+    active_vic = _txc_document(
+        code="1-VIC-ACTIVE",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", zero_journey_vic),
+            ("tfl_1-VIC-_-y05-2.xml", active_vic),
+        ],
+    )
+    services = rs.inspect_tfl_archive_services(archive)
+    by_code = {svc.service_code: svc for svc in services}
+    assert by_code["1-VIC-EMPTY"].profiles == ()
+    assert len(by_code["1-VIC-ACTIVE"].profiles) == 1
+
+    # Zero-journey document must not cause a same-line conflict on 2026-12-29.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 2)
+
+    # An archive with only zero-journey services has no active dates.
+    empty_only = _write_tfl_archive(
+        tmp_path / "empty_only.zip",
+        [("tfl_1-VIC-_-y05-1.xml", zero_journey_vic)],
+    )
+    with pytest.raises(ValueError, match="No valid weekday"):
+        rs.select_target_dates(empty_only, today=date(2026, 12, 27))
+
+
+def test_select_target_dates_caps_far_future_end_dates(
+    tmp_path: Path,
+) -> None:
+    """Bound candidate search when a service advertises a far-future EndDate."""
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2099-12-31",
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        start="2026-12-01",
+        end="2027-01-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    weekday, saturday = rs.select_target_dates(archive, today=date(2027, 2, 1))
+    assert weekday == date(2027, 1, 26)
+    assert saturday == date(2027, 1, 30)
+
+
+def test_select_target_dates_honours_and_validates_overrides(
+    tmp_path: Path,
+) -> None:
+    """Honour explicit CLI date overrides and reject wrong weekdays."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2027-03-31"),
+            )
+        ],
+    )
+    weekday, saturday = rs.select_target_dates(
+        archive,
+        today=date(2026, 12, 27),
+        weekday_override=date(2027, 1, 13),
+        saturday_override=date(2027, 1, 16),
+    )
+    assert weekday == date(2027, 1, 13)
+    assert saturday == date(2027, 1, 16)
+
+    with pytest.raises(ValueError, match="Monday to Friday"):
+        rs.select_target_dates(archive, weekday_override=date(2027, 1, 2))
+    with pytest.raises(ValueError, match="not a Saturday"):
+        rs.select_target_dates(archive, saturday_override=date(2027, 1, 3))
+
+
+def test_select_target_dates_errors_when_no_saturday_in_archive(
+    tmp_path: Path,
+) -> None:
+    """Raise ValueError when the archive has no Saturday service."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    start="2026-12-01",
+                    end="2026-12-31",
+                    profile=_WEEKDAYS_ONLY,
+                ),
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="No valid Saturday"):
+        rs.select_target_dates(archive, today=date(2026, 12, 27))
+
+
+def test_profile_runs_on_special_days_and_unknown_tag() -> None:
+    """Verify SpecialDaysOperation precedence and unknown DaysOfWeek errors."""
+    ns = "http://www.transxchange.org.uk/"
+
+    # DaysOfNonOperation excludes a date that RegularDayType would include.
+    closed_profile = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        f"{_ALL_WEEK}"
+        "<SpecialDaysOperation><DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation></SpecialDaysOperation>"
+        "</OperatingProfile>"
+    )
+    assert rs._profile_runs_on(closed_profile, date(2027, 1, 2)) is False
+    assert rs._profile_runs_on(closed_profile, date(2027, 1, 9)) is True
+
+    # DaysOfOperation enables a date outside RegularDayType.
+    special_open = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        f"{_WEEKDAYS_ONLY}"
+        "<SpecialDaysOperation><DaysOfOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfOperation></SpecialDaysOperation>"
+        "</OperatingProfile>"
+    )
+    assert rs._profile_runs_on(special_open, date(2027, 1, 2)) is True
+    assert rs._profile_runs_on(special_open, date(2027, 1, 9)) is False
+
+    # DaysOfNonOperation takes precedence over DaysOfOperation on the same date.
+    conflicting_special = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        f"{_WEEKDAYS_ONLY}"
+        "<SpecialDaysOperation>"
+        "<DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation>"
+        "<DaysOfOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfOperation>"
+        "</SpecialDaysOperation>"
+        "</OperatingProfile>"
+    )
+    assert rs._profile_runs_on(conflicting_special, date(2027, 1, 2)) is False
+
+    # Unknown DaysOfWeek tags raise ValueError matching transxchange._runs_on.
+    unknown_tag = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        "<RegularDayType><DaysOfWeek><NotARealDay/></DaysOfWeek></RegularDayType>"
+        "</OperatingProfile>"
+    )
+    with pytest.raises(ValueError, match="Unsupported TransXChange day type"):
+        rs._profile_runs_on(unknown_tag, date(2027, 1, 5))
+
+
+# ---------------------------------------------------------------------------
+# Download & caching tests
+# ---------------------------------------------------------------------------
+
+
+def test_download_file_streams_retries_and_writes_atomically(
+    tmp_path: Path,
+) -> None:
+    """Retry on 503 and 429 with Retry-After using a browser User-Agent."""
+    seen_headers: list[str] = []
+    attempts = 0
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        seen_headers.append(request.headers.get("User-Agent", ""))
+        if attempts == 1:
+            return httpx.Response(503, content=b"unavailable")
+        if attempts == 2:
+            return httpx.Response(429, headers={"Retry-After": "2"}, content=b"slow")
+        return httpx.Response(200, content=b"zip-payload-bytes")
+
+    dest = tmp_path / "downloads" / "timetables.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = rs.download_file(
+            "https://example.test/timetables.zip",
+            dest,
+            client=client,
+            base_backoff_s=0.5,
+            sleep=sleeps.append,
+            jitter=lambda d: d,
+        )
+
+    assert result == dest
+    assert dest.read_bytes() == b"zip-payload-bytes"
+    assert attempts == 3
+    assert sleeps == [0.5, 2.0]
+    assert all("Mozilla/5.0" in ua for ua in seen_headers)
+    # Atomic rename leaves no stray temp files behind.
+    assert list(dest.parent.iterdir()) == [dest]
+
+
+def test_download_file_retries_transport_error_and_cleans_partial_temp(
+    tmp_path: Path,
+) -> None:
+    """Clean up temp files on mid-stream TransportError and retry."""
+
+    class FlakyStream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"partial"
+            raise httpx.ReadError("connection dropped")
+
+    attempts = 0
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(200, stream=FlakyStream())
+        return httpx.Response(200, content=b"complete-payload")
+
+    dest = tmp_path / "archive.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        rs.download_file(
+            "https://example.test/archive.zip",
+            dest,
+            client=client,
+            base_backoff_s=0.25,
+            sleep=sleeps.append,
+            jitter=lambda d: d,
+        )
+
+    assert dest.read_bytes() == b"complete-payload"
+    assert attempts == 2
+    assert sleeps == [0.25]
+    assert list(tmp_path.iterdir()) == [dest]
+
+
+def test_download_file_fails_immediately_on_404_and_rejects_empty(
+    tmp_path: Path,
+) -> None:
+    """Fail immediately on 404 and reject 0-byte response bodies."""
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if request.url.path == "/missing":
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            rs.download_file(
+                "https://example.test/missing",
+                tmp_path / "missing.zip",
+                client=client,
+                sleep=lambda _: None,
+            )
+        assert calls == 1
+
+        with pytest.raises(RuntimeError, match="empty response"):
+            rs.download_file(
+                "https://example.test/empty",
+                tmp_path / "empty.zip",
+                client=client,
+                sleep=lambda _: None,
+            )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_file_http_date_retry_after_and_retry_exhaustion(
+    tmp_path: Path,
+) -> None:
+    """Honour HTTP-date Retry-After and raise after exhausting retries."""
+    fixed_now = datetime(2026, 12, 28, 0, 0, 0, tzinfo=UTC)
+    http_date = "Mon, 28 Dec 2026 00:00:05 GMT"
+
+    # 1. HTTP-date Retry-After sleeps for the parsed delta.
+    date_attempts = 0
+    date_sleeps: list[float] = []
+
+    def http_date_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal date_attempts
+        date_attempts += 1
+        if date_attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": http_date})
+        return httpx.Response(200, content=b"ok-after-date")
+
+    dest_date = tmp_path / "date_retry.bin"
+    with httpx.Client(transport=httpx.MockTransport(http_date_handler)) as client:
+        rs.download_file(
+            "https://example.test/date-retry",
+            dest_date,
+            client=client,
+            sleep=date_sleeps.append,
+            jitter=lambda d: d,
+            now=lambda: fixed_now,
+        )
+    assert dest_date.read_bytes() == b"ok-after-date"
+    assert date_sleeps == [5.0]
+
+    # 2. Retryable HTTP status exhaustion raises HTTPStatusError after max_retries.
+    status_attempts = 0
+    status_sleeps: list[float] = []
+
+    def always_503(_request: httpx.Request) -> httpx.Response:
+        nonlocal status_attempts
+        status_attempts += 1
+        return httpx.Response(503, content=b"down")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(always_503)) as client,
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        rs.download_file(
+            "https://example.test/always-503",
+            tmp_path / "exhausted_status.bin",
+            client=client,
+            max_retries=2,
+            base_backoff_s=0.5,
+            sleep=status_sleeps.append,
+            jitter=lambda d: d,
+        )
+    assert status_attempts == 3
+    assert status_sleeps == [0.5, 1.0]
+    assert not (tmp_path / "exhausted_status.bin").exists()
+
+    # 3. TransportError exhaustion raises after max_retries and leaves no files.
+    transport_attempts = 0
+    transport_sleeps: list[float] = []
+
+    def always_disconnect(_request: httpx.Request) -> httpx.Response:
+        nonlocal transport_attempts
+        transport_attempts += 1
+        raise httpx.ConnectError("network reset")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(always_disconnect)) as client,
+        pytest.raises(httpx.ConnectError),
+    ):
+        rs.download_file(
+            "https://example.test/disconnect",
+            tmp_path / "exhausted_transport.bin",
+            client=client,
+            max_retries=2,
+            base_backoff_s=0.25,
+            sleep=transport_sleeps.append,
+            jitter=lambda d: d,
+        )
+    assert transport_attempts == 3
+    assert transport_sleeps == [0.25, 0.5]
+    assert not (tmp_path / "exhausted_transport.bin").exists()
+
+
+def test_download_file_delegates_to_housing_prep(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Delegate streaming download to commute_etl.housing_prep.download_file."""
+    recorded: dict[str, Any] = {}
+
+    def fake_housing_download(
+        url: str,
+        dest: Path,
+        **kwargs: Any,
+    ) -> DownloadResult:
+        recorded["url"] = url
+        recorded["dest"] = dest
+        recorded["kwargs"] = kwargs
+        dest.write_bytes(b"delegated")
+        return DownloadResult(
+            url=url,
+            path=dest,
+            bytes_written=len(b"delegated"),
+            skipped=False,
+        )
+
+    monkeypatch.setattr(rs, "_housing_download_file", fake_housing_download)
+    dest = tmp_path / "delegated.bin"
+    result = rs.download_file("https://example.test/file.bin", dest, max_retries=1)
+    assert result == dest
+    assert recorded["url"] == "https://example.test/file.bin"
+    assert recorded["dest"] == dest
+    assert recorded["kwargs"]["force"] is True
+    assert recorded["kwargs"]["max_retries"] == 1
+
+
+def test_resolve_tfl_archive_caching_and_local_modes(tmp_path: Path) -> None:
+    """Verify local file, cache hit, cache miss, and staging download."""
+    local_file = tmp_path / "local.zip"
+    local_file.write_bytes(b"local-zip")
+    resolved, label = rs.resolve_tfl_archive(
+        archive_path=local_file,
+        archive_cache_path=None,
+        archive_url="https://example.test/tfl.zip",
+        staging_dir=tmp_path / "stage",
+    )
+    assert resolved == local_file
+    assert label == "local:local.zip"
+
+    downloads = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal downloads
+        downloads += 1
+        return httpx.Response(200, content=b"remote-zip-data")
+
+    cache_file = tmp_path / "cache" / "tfl.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        # First call: cache miss downloads into cache_file.
+        p1, l1 = rs.resolve_tfl_archive(
+            archive_path=None,
+            archive_cache_path=cache_file,
+            archive_url="https://example.test/tfl.zip",
+            staging_dir=tmp_path / "stage",
+            client=client,
+        )
+        assert p1 == cache_file
+        assert l1 == "url:tfl.zip"
+        assert downloads == 1
+
+        # Second call: cache hit avoids network.
+        p2, l2 = rs.resolve_tfl_archive(
+            archive_path=None,
+            archive_cache_path=cache_file,
+            archive_url="https://example.test/tfl.zip",
+            staging_dir=tmp_path / "stage",
+            client=client,
+        )
+        assert p2 == cache_file
+        assert l2 == "cached:tfl.zip"
+        assert downloads == 1
+
+
+# ---------------------------------------------------------------------------
+# R2 daily Parquet pull & concatenation tests
+# ---------------------------------------------------------------------------
+
+
+def test_pull_tfl_daily_parquets_filters_window_and_concatenates(
+    tmp_path: Path,
+) -> None:
+    """Pull in-window daily Parquets and merge with diagonal_relaxed."""
+    old_day = date(2026, 11, 1)
+    day1 = date(2026, 12, 20)
+    day2 = date(2026, 12, 26)
+    future_day = date(2027, 1, 5)
+
+    initial = {
+        f"tfl/daily/statuses/dt={old_day.isoformat()}/data.parquet": _parquet_bytes(
+            _sample_status_df(old_day)
+        ),
+        f"tfl/daily/statuses/dt={day1.isoformat()}/data.parquet": _parquet_bytes(
+            _sample_status_df(day1)
+        ),
+        f"tfl/daily/statuses/dt={day2.isoformat()}/data.parquet": _parquet_bytes(
+            _sample_status_df(day2, extra_col=True)
+        ),
+        f"tfl/daily/statuses/dt={future_day.isoformat()}/data.parquet": _parquet_bytes(
+            _sample_status_df(future_day)
+        ),
+        "tfl/daily/statuses/not-a-date/data.parquet": b"ignored",
+        f"tfl/daily/arrivals/dt={day2.isoformat()}/data.parquet": _parquet_bytes(
+            _sample_arrival_df(day2)
+        ),
+    }
+    store, client = _make_store(initial)
+
+    result = rs.pull_tfl_daily_parquets(
+        store,
+        staging_dir=tmp_path,
+        reference_date=date(2026, 12, 27),
+        lookback_days=28,
+    )
+
+    assert client.list_prefixes == ["tfl/daily/statuses/", "tfl/daily/arrivals/"]
+    assert result.status_files == 2
+    assert result.status_rows == 2
+    assert result.arrival_files == 1
+    assert result.arrival_rows == 1
+    assert result.dates == (day1, day2)
+    assert result.statuses_path is not None and result.statuses_path.is_file()
+    assert result.arrivals_path is not None and result.arrivals_path.is_file()
+
+    merged_statuses = pl.read_parquet(result.statuses_path)
+    assert merged_statuses.height == 2
+    assert "schema_note" in merged_statuses.columns
+    assert merged_statuses["schema_note"].to_list() == [None, "v2"]
+
+
+def test_pull_tfl_daily_parquets_skips_gracefully_when_empty_or_zero_lookback(
+    tmp_path: Path,
+) -> None:
+    """Handle day-1 empty R2 buckets and lookback_days=0 gracefully."""
+    store, client = _make_store()
+    empty_res = rs.pull_tfl_daily_parquets(
+        store,
+        staging_dir=tmp_path,
+        reference_date=date(2026, 12, 27),
+        lookback_days=28,
+    )
+    assert empty_res.statuses_path is None
+    assert empty_res.arrivals_path is None
+    assert empty_res.dates == ()
+    assert len(client.list_prefixes) == 2
+
+    client.list_prefixes.clear()
+    zero_res = rs.pull_tfl_daily_parquets(
+        store,
+        staging_dir=tmp_path,
+        reference_date=date(2026, 12, 27),
+        lookback_days=0,
+    )
+    assert zero_res.statuses_path is None
+    assert client.list_prefixes == []
+
+
+# ---------------------------------------------------------------------------
+# Walks & rents resolution tests
+# ---------------------------------------------------------------------------
+
+
+def test_parse_r2_spec_variants() -> None:
+    """Parse 'r2', 'r2://<key>', empty 'r2://', and local path specifiers."""
+    assert rs._parse_r2_spec("r2", default_key="snapshots/latest/rents.bin") == (
+        "snapshots/latest/rents.bin"
+    )
+    assert (
+        rs._parse_r2_spec(
+            "r2://custom/path/rents.bin",
+            default_key="snapshots/latest/rents.bin",
+        )
+        == "custom/path/rents.bin"
+    )
+    assert (
+        rs._parse_r2_spec(
+            "r2:///trimmed/rents.bin/",
+            default_key="snapshots/latest/rents.bin",
+        )
+        == "trimmed/rents.bin"
+    )
+    assert (
+        rs._parse_r2_spec(
+            "/tmp/local_rents.bin",
+            default_key="snapshots/latest/rents.bin",
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="missing key"):
+        rs._parse_r2_spec("r2://", default_key="snapshots/latest/rents.bin")
+    with pytest.raises(ValueError, match="missing key"):
+        rs._parse_r2_spec("r2:///", default_key="snapshots/latest/rents.bin")
+
+
+def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
+    tmp_path: Path,
+) -> None:
+    """Reject R2 walks reuse while supporting local walks file and OSM."""
+    for bad_spec in ("r2", "r2://snapshots/latest/h3_walks.bin", "r2://"):
+        with pytest.raises(ValueError, match="disallowed"):
+            rs.resolve_walks_input(
+                osm_path=None,
+                osm_cache_path=None,
+                osm_url="https://example.test/london.osm.pbf",
+                walks_bin=bad_spec,
+                staging_dir=tmp_path / "s_bad",
+            )
+
+    local_walks = tmp_path / "local_walks.bin"
+    local_walks.write_bytes(_sample_walks_bin_bytes(tmp_path))
+    osm_p, walks_p, walks_src = rs.resolve_walks_input(
+        osm_path=None,
+        osm_cache_path=None,
+        osm_url="https://example.test/london.osm.pbf",
+        walks_bin=str(local_walks),
+        staging_dir=tmp_path / "s_local",
+    )
+    assert osm_p is None
+    assert walks_p == local_walks
+    assert walks_src == "local:local_walks.bin"
+
+    with pytest.raises(ValueError, match="Walks binary does not exist"):
+        rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=None,
+            osm_url="https://example.test/london.osm.pbf",
+            walks_bin=str(tmp_path / "missing_walks.bin"),
+            staging_dir=tmp_path / "s_missing",
+        )
+
+    osm_cache = tmp_path / "cached.osm.pbf"
+    osm_cache.write_bytes(b"fake-pbf")
+    osm_p2, walks_p2, walks_src2 = rs.resolve_walks_input(
+        osm_path=None,
+        osm_cache_path=osm_cache,
+        osm_url="https://example.test/london.osm.pbf",
+        walks_bin=None,
+        staging_dir=tmp_path / "s_osm",
+    )
+    assert osm_p2 == osm_cache
+    assert walks_p2 is None
+    assert walks_src2 == "cached:cached.osm.pbf"
+
+    # Removed CLI flags must no longer be accepted by the parser.
+    parser = rs.build_parser()
+    for removed_flag in ("--reuse-r2-walks", "--rebuild-walks"):
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args([removed_flag])
+        assert exc_info.value.code == 2
+
+
+def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
+    tmp_path: Path,
+) -> None:
+    """Cover explicit local OSM, cache miss/hit, and staging downloads."""
+    local_osm = tmp_path / "local.osm"
+    local_osm.write_bytes(b"local-osm")
+    osm_p, walks_p, src = rs.resolve_walks_input(
+        osm_path=local_osm,
+        osm_cache_path=None,
+        osm_url="https://example.test/greater-london-latest.osm.pbf",
+        walks_bin=None,
+        staging_dir=tmp_path / "s_local_osm",
+    )
+    assert osm_p == local_osm
+    assert walks_p is None
+    assert src == "local:local.osm"
+
+    with pytest.raises(ValueError, match="OSM file does not exist"):
+        rs.resolve_walks_input(
+            osm_path=tmp_path / "missing.osm",
+            osm_cache_path=None,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=tmp_path / "s_missing_osm",
+        )
+
+    downloads = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal downloads
+        downloads += 1
+        return httpx.Response(200, content=b"osm-pbf-bytes")
+
+    cache_file = tmp_path / "cache" / "london.osm.pbf"
+    staging_dir = tmp_path / "stage_osm"
+    staging_dir.mkdir()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        # 1. Cache miss downloads into osm_cache_path.
+        p1, w1, s1 = rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=cache_file,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=staging_dir,
+            client=client,
+        )
+        assert p1 == cache_file
+        assert w1 is None
+        assert s1 == "url:greater-london-latest.osm.pbf"
+        assert cache_file.read_bytes() == b"osm-pbf-bytes"
+        assert downloads == 1
+
+        # 2. Cache hit avoids HTTP.
+        p2, w2, s2 = rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=cache_file,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=staging_dir,
+            client=client,
+        )
+        assert p2 == cache_file
+        assert w2 is None
+        assert s2 == "cached:london.osm.pbf"
+        assert downloads == 1
+
+        # 3. No cache path downloads into staging_dir.
+        p3, w3, s3 = rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=None,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=staging_dir,
+            client=client,
+        )
+        assert p3 == staging_dir / "greater-london-latest.osm.pbf"
+        assert w3 is None
+        assert s3 == "url:greater-london-latest.osm.pbf"
+        assert p3.read_bytes() == b"osm-pbf-bytes"
+        assert downloads == 2
+
+
+def test_resolve_rents_input_explicit_r2_local_and_no_reuse(
+    tmp_path: Path,
+) -> None:
+    """Cover explicit local, 'r2', 'r2://<key>', errors, and no-reuse mode."""
+    rents_bytes = _sample_rents_bin_bytes(tmp_path)
+    custom_bytes = b"custom-rents-payload"
+    store, _ = _make_store(
+        {
+            "snapshots/latest/rents.bin": rents_bytes,
+            "custom/rents.bin": custom_bytes,
+        }
+    )
+
+    # 1. Default reuse preserves snapshots/latest/rents.bin.
+    rents_p, rents_src = rs.resolve_rents_input(
+        rents_bin=None,
+        reuse_r2_rents=True,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_default",
+        store=store,
+    )
+    assert rents_p is not None and rents_p.read_bytes() == rents_bytes
+    assert rents_src == "r2:snapshots/latest/rents.bin"
+
+    # 2. reuse_r2_rents=False skips R2 lookup even when latest rents exist.
+    no_reuse_p, no_reuse_src = rs.resolve_rents_input(
+        rents_bin=None,
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_no_reuse",
+        store=store,
+    )
+    assert no_reuse_p is None
+    assert no_reuse_src is None
+
+    # 3. Absent rents in R2 falls back cleanly to None.
+    empty_store, _ = _make_store()
+    rents_none, rents_none_src = rs.resolve_rents_input(
+        rents_bin=None,
+        reuse_r2_rents=True,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_empty",
+        store=empty_store,
+    )
+    assert rents_none is None
+    assert rents_none_src is None
+
+    # 4. Explicit 'r2' downloads <prefix>/latest/rents.bin.
+    r2_default_p, r2_default_src = rs.resolve_rents_input(
+        rents_bin="r2",
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_r2",
+        store=store,
+    )
+    assert r2_default_p is not None and r2_default_p.read_bytes() == rents_bytes
+    assert r2_default_src == "r2:snapshots/latest/rents.bin"
+
+    # 5. Explicit 'r2://custom/rents.bin' downloads custom key.
+    r2_custom_p, r2_custom_src = rs.resolve_rents_input(
+        rents_bin="r2://custom/rents.bin",
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_r2_custom",
+        store=store,
+    )
+    assert r2_custom_p is not None and r2_custom_p.read_bytes() == custom_bytes
+    assert r2_custom_src == "r2:custom/rents.bin"
+
+    # 6. Explicit local file succeeds; missing local file fails.
+    local_rents = tmp_path / "local_rents.bin"
+    local_rents.write_bytes(rents_bytes)
+    local_p, local_src = rs.resolve_rents_input(
+        rents_bin=str(local_rents),
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_local",
+        store=None,
+    )
+    assert local_p == local_rents
+    assert local_src == "local:local_rents.bin"
+
+    with pytest.raises(ValueError, match="Rents binary does not exist"):
+        rs.resolve_rents_input(
+            rents_bin=str(tmp_path / "missing_rents.bin"),
+            reuse_r2_rents=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s_missing_local",
+            store=None,
+        )
+
+    # 7. Explicit R2 specifier without credentials or missing key fails.
+    with pytest.raises(ValueError, match="requires R2 credentials"):
+        rs.resolve_rents_input(
+            rents_bin="r2://custom/rents.bin",
+            reuse_r2_rents=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s_no_creds",
+            store=None,
+        )
+    with pytest.raises(ValueError, match="Rents binary not found in R2"):
+        rs.resolve_rents_input(
+            rents_bin="r2://does/not/exist.bin",
+            reuse_r2_rents=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s_missing_key",
+            store=store,
+        )
+
+
+def test_cli_no_reuse_r2_rents_flag_disables_r2_rents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify --no-reuse-r2-rents passes reuse_r2_rents=False to refresh."""
+    captured: dict[str, Any] = {}
+
+    def fake_refresh(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        raise ValueError("stop-early")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
+    code = rs.main(["--no-reuse-r2-rents", "--dry-run"])
+    assert code == 2
+    assert captured["reuse_r2_rents"] is False
+
+
+def test_parse_non_negative_int_and_cli_lookback_validation() -> None:
+    """Validate --lookback-days accepts 0 and positives and rejects negatives."""
+    assert rs._parse_non_negative_int("0") == 0
+    assert rs._parse_non_negative_int("28") == 28
+
+    with pytest.raises(argparse.ArgumentTypeError, match="non-negative"):
+        rs._parse_non_negative_int("-1")
+    with pytest.raises(argparse.ArgumentTypeError, match="Invalid integer"):
+        rs._parse_non_negative_int("abc")
+
+    parser = rs.build_parser()
+    assert parser.parse_args(["--lookback-days", "0"]).lookback_days == 0
+    for bad in ("-1", "abc"):
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(["--lookback-days", bad])
+        assert exc_info.value.code == 2
+
+
+def test_refresh_snapshot_fails_fast_without_r2_creds_before_downloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fail fast on missing R2 credentials for non-dry-run before downloading."""
+    for var in ("R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client,
+        pytest.raises(ValueError, match="R2_"),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            tfl_archive_url="https://example.test/timetables.zip",
+            osm_url="https://example.test/london.osm.pbf",
+            dry_run=False,
+            client=client,
+        )
+
+    assert requested_urls == []
+
+
+def test_main_returns_exit_code_1_on_runtime_or_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return CLI exit code 1 on RuntimeError or httpx.HTTPError."""
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+
+    def raise_runtime(**_kwargs: Any) -> Any:
+        raise RuntimeError("downloaded empty response")
+
+    monkeypatch.setattr(rs, "refresh_snapshot", raise_runtime)
+    assert rs.main(["--dry-run"]) == 1
+    assert "downloaded empty response" in capsys.readouterr().err
+
+    def raise_http(**_kwargs: Any) -> Any:
+        raise httpx.ConnectError("upstream unreachable")
+
+    monkeypatch.setattr(rs, "refresh_snapshot", raise_http)
+    assert rs.main(["--dry-run"]) == 1
+    assert "upstream unreachable" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# End-to-end & mocked orchestration tests
+# ---------------------------------------------------------------------------
+
+
+def test_refresh_snapshot_end_to_end_preserves_rents_and_publishes(
+    tmp_path: Path,
+) -> None:
+    """Run full refresh with synthetic archive, OSM XML, and fake R2."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+            (
+                "tfl_25-DLR-_-y05-1.xml",
+                _txc_document(
+                    code="25-DLR",
+                    line="DLR",
+                    stops=_DLR_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="23:00:00",
+                    journey_code="VJ_DLR",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    rents_bytes = _sample_rents_bin_bytes(tmp_path)
+
+    # Use a weekday with >= 50 AM samples so build_tfl_delays emits a profile.
+    day_key = date(2026, 12, 22)
+    store, s3_client = _make_store(
+        {
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                _sample_status_df(day_key, count=55)
+            ),
+            f"tfl/daily/arrivals/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                _sample_arrival_df(day_key)
+            ),
+            "snapshots/latest/rents.bin": rents_bytes,
+        }
+    )
+
+    out_dir = tmp_path / "out_snapshot"
+    result = rs.refresh_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=archive_path,
+        osm_path=osm_path,
+        lookback_days=28,
+        prefix="snapshots",
+        update_latest=True,
+        dry_run=False,
+        today=date(2026, 12, 27),
+        built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+        store=store,
+    )
+
+    assert result.weekday == date(2026, 12, 29)
+    assert result.saturday == date(2027, 1, 2)
+    assert result.rents_source == "r2:snapshots/latest/rents.bin"
+    assert result.publish_result.dry_run is False
+
+    snapshot = result.publish_result.snapshot
+    assert snapshot.manifest.snapshot_id == "2026-12-27"
+    assert snapshot.delays_num_profiles >= 1
+    assert snapshot.rents_num_hexes == 1
+    assert snapshot.walks_num_stations > 0
+    assert snapshot.walks_num_hexes > 0
+
+    manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest_json["sources"]["tfl_live_days"] == "1d (2026-12-22..2026-12-22)"
+    assert manifest_json["sources"]["rents"] == "r2:snapshots/latest/rents.bin"
+    assert "weekday=2026-12-29" in manifest_json["sources"]["tfl_timetable"]
+
+    # Binaries must upload before manifest.json for both versioned and latest.
+    uploaded_keys = [key for key, _ in s3_client.upload_log]
+    assert uploaded_keys == [
+        *[f"snapshots/2026-12-27/{f}" for f in SNAPSHOT_FILES],
+        *[f"snapshots/latest/{f}" for f in SNAPSHOT_FILES],
+    ]
+
+    summary = rs.format_markdown_summary(result)
+    assert "`2026-12-27`" in summary
+    assert "`timetable.bin`" in summary
+    assert "`snapshots/latest/manifest.json`" in summary
+
+
+def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
+    tmp_path: Path,
+) -> None:
+    """Fall back to 0-profile delays.bin when live samples are too sparse."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    day_key = date(2026, 12, 26)
+    store, _ = _make_store(
+        {
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                _sample_status_df(day_key, count=2)
+            ),
+        }
+    )
+
+    out_dir = tmp_path / "out_sparse"
+    result = rs.refresh_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=archive_path,
+        osm_path=osm_path,
+        lookback_days=28,
+        dry_run=True,
+        today=date(2026, 12, 27),
+        built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+        store=store,
+    )
+
+    assert result.publish_result.snapshot.delays_num_profiles == 0
+    assert result.publish_result.snapshot.rents_num_hexes == 0
+    manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert "[below min samples]" in manifest_json["sources"]["tfl_live_days"]
+
+
+def test_refresh_snapshot_propagates_corrupt_schema_value_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Propagate non-threshold ValueErrors from build_snapshot without retry."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2027-03-31"),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    day_key = date(2026, 12, 26)
+    corrupt_df = pl.DataFrame({"unexpected_col": [1, 2, 3]})
+    store, _ = _make_store(
+        {
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                corrupt_df
+            ),
+        }
+    )
+
+    # Real corrupt Parquet schema raises ValueError and must not fall back.
+    with pytest.raises(ValueError, match="missing required column"):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out_corrupt_real",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            lookback_days=28,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+        )
+
+    # Also assert build_snapshot is called only once on unrelated ValueError.
+    calls = 0
+
+    def failing_build(**_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise ValueError("corrupt parquet schema")
+
+    monkeypatch.setattr(rs, "build_snapshot", failing_build)
+    with pytest.raises(ValueError, match="corrupt parquet schema"):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out_corrupt_mock",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            lookback_days=28,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+        )
+    assert calls == 1
+
+
+def test_refresh_snapshot_validates_inputs_fail_fast_before_downloads(
+    tmp_path: Path,
+) -> None:
+    """Validate overrides, R2 syntax, dirs, and local paths before downloading."""
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    store, s3_client = _make_store()
+    existing_dir = tmp_path / "a_dir"
+    existing_dir.mkdir()
+    missing_file = tmp_path / "does_not_exist"
+
+    invalid_cases: list[tuple[dict[str, Any], str]] = [
+        ({"weekday": date(2027, 1, 2)}, "Monday to Friday"),
+        ({"saturday": date(2027, 1, 3)}, "not a Saturday"),
+        ({"rents_bin": "r2://"}, "missing key"),
+        ({"tfl_archive_cache": existing_dir}, "is a directory"),
+        ({"osm_cache": existing_dir}, "is a directory"),
+        ({"tfl_archive_path": missing_file}, "TfL archive file does not exist"),
+        ({"osm_path": missing_file}, "OSM file does not exist"),
+        ({"walks_bin": str(missing_file)}, "Walks binary does not exist"),
+        ({"rents_bin": str(missing_file)}, "Rents binary does not exist"),
+        ({"ejt_path": missing_file}, "EJT file does not exist"),
+    ]
+
+    with httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client:
+        for kwargs, expected_msg in invalid_cases:
+            with pytest.raises(ValueError, match=expected_msg):
+                rs.refresh_snapshot(
+                    out_dir=tmp_path / "out",
+                    tfl_archive_url="https://example.test/timetables.zip",
+                    osm_url="https://example.test/london.osm.pbf",
+                    dry_run=True,
+                    store=store,
+                    client=client,
+                    **kwargs,
+                )
+
+    assert requested_urls == []
+    assert s3_client.list_prefixes == []
+
+
+def test_refresh_snapshot_fails_fast_on_missing_explicit_r2_rents_key(
+    tmp_path: Path,
+) -> None:
+    """Fail upfront on a missing explicit R2 rents key with zero downloads."""
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    store, s3_client = _make_store()
+    with httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client:
+        for spec, expected_key in (
+            ("r2://snapshots/typo/rents.bin", "snapshots/typo/rents.bin"),
+            ("r2", "snapshots/latest/rents.bin"),
+        ):
+            with pytest.raises(
+                ValueError,
+                match=f"Rents binary not found in R2: {expected_key}",
+            ):
+                rs.refresh_snapshot(
+                    out_dir=tmp_path / "out",
+                    tfl_archive_url="https://example.test/timetables.zip",
+                    osm_url="https://example.test/london.osm.pbf",
+                    rents_bin=spec,
+                    dry_run=True,
+                    store=store,
+                    client=client,
+                )
+
+    assert requested_urls == []
+    assert s3_client.list_prefixes == [
+        "snapshots/typo/rents.bin",
+        "snapshots/latest/rents.bin",
+    ]
+
+
+def test_orchestration_with_mocked_build_and_publish_and_cli_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify main() wires flags to build/publish and writes summary."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2027-03-31"),
+            )
+        ],
+    )
+    osm_path = tmp_path / "london.osm.pbf"
+    osm_path.write_bytes(b"osm-stub")
+    out_dir = tmp_path / "out"
+    summary_file = tmp_path / "step_summary.md"
+
+    build_calls: list[dict[str, Any]] = []
+    publish_calls: list[dict[str, Any]] = []
+
+    def _make_validated(
+        snapshot_dir: Path,
+        snapshot_id: str,
+        sources: Mapping[str, str],
+    ) -> ValidatedSnapshot:
+        return ValidatedSnapshot(
+            snapshot_dir=snapshot_dir,
+            manifest=SnapshotManifest(
+                schema_version=1,
+                snapshot_id=snapshot_id,
+                built_at_utc="2026-12-27T03:30:00Z",
+                modes=("Tube", "DLR"),
+                coverage_note="Tube & DLR timetables",
+                stations=12,
+                hexes=340,
+                delay_profiles=6,
+                sources=dict(sources),
+            ),
+            timetable=TimetableHeader(
+                num_stops=24,
+                num_routes=4,
+                num_trips=20,
+                num_route_stops=12,
+                num_stop_times=60,
+                num_transfers=4,
+                num_stop_routes=8,
+                route_modes=(0, 3),
+            ),
+            walks_num_stations=12,
+            walks_num_hexes=340,
+            walks_num_edges=500,
+            delays_num_profiles=6,
+            rents_num_hexes=0,
+            files={
+                name: SnapshotFileInfo(
+                    filename=name,
+                    path=snapshot_dir / name,
+                    size_bytes=1024,
+                    sha256="a" * 64,
+                )
+                for name in SNAPSHOT_FILES
+            },
+        )
+
+    def fake_build_snapshot(**kwargs: Any) -> ValidatedSnapshot:
+        build_calls.append(kwargs)
+        return _make_validated(
+            kwargs["out_dir"],
+            kwargs["snapshot_id"],
+            kwargs["sources"],
+        )
+
+    def fake_publish_snapshot(**kwargs: Any) -> SnapshotPublishResult:
+        publish_calls.append(kwargs)
+        validated = _make_validated(
+            kwargs["snapshot_dir"],
+            "2026-12-27",
+            {"tfl_timetable": "mock"},
+        )
+        return SnapshotPublishResult(
+            snapshot=validated,
+            uploads=tuple(
+                PlannedUpload(
+                    filename=name,
+                    local_path=kwargs["snapshot_dir"] / name,
+                    key=f"{kwargs['prefix']}/2026-12-27/{name}",
+                    size_bytes=1024,
+                    sha256="a" * 64,
+                    content_type="application/octet-stream",
+                    cache_control="public, max-age=31536000, immutable",
+                )
+                for name in SNAPSHOT_FILES
+            ),
+            dry_run=kwargs["dry_run"],
+        )
+
+    monkeypatch.setattr(rs, "build_snapshot", fake_build_snapshot)
+    monkeypatch.setattr(rs, "publish_snapshot", fake_publish_snapshot)
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    for var in ("R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    exit_code = rs.main(
+        [
+            "--out-dir",
+            str(out_dir),
+            "--snapshot-id",
+            "2026-12-27",
+            "--weekday",
+            "2026-12-29",
+            "--saturday",
+            "2027-01-02",
+            "--tfl-archive",
+            str(archive_path),
+            "--osm",
+            str(osm_path),
+            "--prefix",
+            "staging/snapshots",
+            "--update-latest",
+            "--dry-run",
+            "--summary-file",
+            str(summary_file),
+        ]
+    )
+
+    assert exit_code == 0
+    assert len(build_calls) == 1
+    assert build_calls[0]["snapshot_id"] == "2026-12-27"
+    assert build_calls[0]["weekday"] == date(2026, 12, 29)
+    assert build_calls[0]["saturday"] == date(2027, 1, 2)
+    assert build_calls[0]["osm_path"] == osm_path
+    assert build_calls[0]["tfl_statuses_path"] is None
+
+    assert len(publish_calls) == 1
+    assert publish_calls[0]["prefix"] == "staging/snapshots"
+    assert publish_calls[0]["update_latest"] is True
+    assert publish_calls[0]["dry_run"] is True
+
+    stdout = capsys.readouterr().out
+    assert "## Snapshot Refresh (Dry Run): `2026-12-27`" in stdout
+    assert summary_file.read_text(encoding="utf-8") == stdout
+
+
+def test_main_returns_exit_code_2_on_conflicting_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return CLI exit code 2 on conflicting --osm and --walks-bin flags."""
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    osm_file = tmp_path / "a.osm"
+    osm_file.write_bytes(b"osm")
+    walks_file = tmp_path / "walks.bin"
+    walks_file.write_bytes(b"walks")
+
+    code = rs.main(
+        ["--osm", str(osm_file), "--walks-bin", str(walks_file), "--dry-run"]
+    )
+    assert code == 2
+    assert "Cannot specify both --osm and --walks-bin" in capsys.readouterr().err

@@ -1,0 +1,124 @@
+name: Snapshot Refresh
+
+on:
+  schedule:
+    # Weekly refresh on Sunday at 03:30 UTC (after nightly compaction at 00:25 UTC).
+    - cron: "30 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate and print R2 upload plan without uploading"
+        required: false
+        type: boolean
+        default: true
+      update_latest:
+        description: "Also publish snapshot under <prefix>/latest/"
+        required: false
+        type: boolean
+        default: true
+      snapshot_id:
+        description: "Optional snapshot ID (defaults to today UTC YYYY-MM-DD)"
+        required: false
+        type: string
+        default: ""
+      lookback_days:
+        description: "Days of compacted TfL daily Parquet files to pull from R2"
+        required: false
+        type: string
+        default: "28"
+      prefix:
+        description: "R2 key prefix for published snapshots"
+        required: false
+        type: string
+        default: "snapshots"
+
+permissions:
+  contents: read
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+concurrency:
+  group: snapshot-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Build and publish routing snapshot
+    runs-on: ubuntu-latest
+    # Gate scheduled runs behind vars.ENABLE_SNAPSHOT_REFRESH so weekly builds
+    # do not burn Actions minutes or touch R2 until opted in; manual runs always execute.
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_SNAPSHOT_REFRESH == 'true' }}
+    defaults:
+      run:
+        working-directory: etl
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python 3.15
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.15"
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Compute monthly OSM cache key
+        id: osm_cache
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Geofabrik Greater London OSM PBF
+        uses: actions/cache@v4
+        with:
+          path: .cache/greater-london-latest.osm.pbf
+          key: osm-greater-london-${{ steps.osm_cache.outputs.month }}
+
+      - name: Build and publish routing snapshot
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_UPDATE_LATEST: ${{ inputs.update_latest }}
+          SNAPSHOT_ID: ${{ inputs.snapshot_id }}
+          LOOKBACK_DAYS: ${{ inputs.lookback_days || '28' }}
+          SNAPSHOT_PREFIX: ${{ inputs.prefix || 'snapshots' }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+
+          args=(
+            --out-dir ../build/snapshot
+            --osm-cache ../.cache/greater-london-latest.osm.pbf
+            --lookback-days "$LOOKBACK_DAYS"
+            --prefix "$SNAPSHOT_PREFIX"
+          )
+
+          if [ -n "$SNAPSHOT_ID" ]; then
+            args+=(--snapshot-id "$SNAPSHOT_ID")
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            dry_run="$INPUT_DRY_RUN"
+            update_latest="$INPUT_UPDATE_LATEST"
+          else
+            dry_run="false"
+            update_latest="true"
+          fi
+
+          if [ "$dry_run" = "true" ]; then
+            args+=(--dry-run)
+          fi
+
+          if [ "$update_latest" = "true" ]; then
+            args+=(--update-latest)
+          fi
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            args+=(--summary-file "$GITHUB_STEP_SUMMARY")
+          fi
+
+          uv run python ../scripts/refresh_snapshot.py "${args[@]}"
