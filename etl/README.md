@@ -165,7 +165,7 @@ uv run commute-etl rents prep \
 - `--out-dir` writes `postcodes.parquet`, `ons_rents.parquet` and `ppd.parquet` (or override individual paths with `--onspd-out`, `--ons-out` and `--ppd-out`).
 - `--ons-sheet` and `--rent-column` override workbook detection when needed; `--bbox` sets the ONSPD WGS84 bounding box (default `51.0,-1.0,52.0,0.7`); `--since-date`, `--postcodes` and `--postcode-prefix` filter PPD rows.
 
-Then aggregate them onto H3 resolution-9 hexagons (`LCMR` v2 with `1-bed`, `2-bed`, `3-bed` and all-property rents):
+Then aggregate them onto H3 resolution-9 hexagons (`LCMR` v3 with `1-bed`, `2-bed`, `3-bed` and all-property rents plus sold-price sample counts and latest sale dates):
 
 ```bash
 uv run commute-etl rents build \
@@ -184,7 +184,7 @@ Where a small area has no rent, or fewer sales than `--min-ppd-sales`, the figur
 <details>
 <summary>Input file requirements</summary>
 
-At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1 or v2) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
+At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1, v2 or v3) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
 
 All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be a directory or the same file as an input or the other output. If either output cannot be written, neither existing file is replaced.
 
@@ -204,7 +204,7 @@ All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suff
 | Column | Accepted aliases, in order | Use |
 | --- | --- | --- |
 | `median_rent_gbp` | | Required, in pounds per month; thousands separators are allowed |
-| `median_rent_1bed_gbp`, `median_rent_2bed_gbp`, `median_rent_3bed_gbp` | Short forms such as `rent_1bed_gbp`, `one_bedroom`, `1_bed`, `1bed` (and `2`/`3` equivalents) | Optional, in pounds per month; encoded alongside overall rent in `LCMR` v2 (`0` when missing) |
+| `median_rent_1bed_gbp`, `median_rent_2bed_gbp`, `median_rent_3bed_gbp` | Short forms such as `rent_1bed_gbp`, `one_bedroom`, `1_bed`, `1bed` (and `2`/`3` equivalents) | Optional, in pounds per month; encoded alongside overall rent in `LCMR` v3 (`0` when missing) |
 | `area_code` | | LSOA, MSOA or LAD code; takes precedence over the columns below |
 | LSOA, MSOA or LAD code | As for `--postcodes` | At least one is required without `area_code`; each row uses its first non-blank code in LSOA, MSOA, LAD order |
 
@@ -216,9 +216,11 @@ Area codes must match those in the postcode lookup, including the LSOA and MSOA 
 | --- | --- | --- |
 | `Price` | | Required, in pounds |
 | `Postcode` | | Required for the postcode lookup |
-| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date, excludes blank dates and rejects others that are not `YYYY-MM-DD`, with or without a time |
+| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date, excludes blank dates and rejects others that are not `YYYY-MM-DD`, with or without a time; when present, also populates each hex's latest sale date (`last_sold_days`, days since `1970-01-01` UTC) in `LCMR` v3 |
 | `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
 | `Record Status` | `record_status` | Exclude deletions (D) when present |
+
+Each hex records its winning sold-price sample size (`price_sales_count`, clamped to `65535`) and latest sale date (`last_sold_days`, days since `1970-01-01` UTC, clamped to `65535`) from the same geography level that supplied `median_price_k_gbp` (`0` when no price qualifies or no valid transfer date is present).
 
 </details>
 
