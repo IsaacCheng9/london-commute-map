@@ -103,12 +103,14 @@ uv run commute-etl rail timetable \
 
 ## Walking Times
 
-Download the streets of Greater London (about 130 MB), then work out how far you can walk from each station:
+Download the streets of Greater London (about 130 MB) and any surrounding counties you need (such as Hertfordshire), then work out how far you can walk from each station:
 
 ```bash
 mkdir -p ../data/osm
 curl -Lo ../data/osm/greater-london-latest.osm.pbf \
   https://download.geofabrik.de/europe/united-kingdom/england/greater-london-latest.osm.pbf
+curl -Lo ../data/osm/hertfordshire-latest.osm.pbf \
+  https://download.geofabrik.de/europe/united-kingdom/england/hertfordshire-latest.osm.pbf
 uv run commute-etl walks build \
   --osm ../data/osm/greater-london-latest.osm.pbf \
   --osm ../data/osm/hertfordshire-latest.osm.pbf \

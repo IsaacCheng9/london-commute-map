@@ -9,7 +9,7 @@ from typing import Any
 import polars as pl
 import pytest
 
-from commute_etl import cli, delays, hsp
+from commute_etl import cli, delays, hsp, hsp_delays
 from commute_etl.delays import (
     DELAYS_HEADER_SIZE,
     DELAYS_MAGIC,
@@ -2123,6 +2123,128 @@ def test_build_tfl_delays_hsp_precedence_with_tfl_sources_and_live_polls(
     assert by_key["Victoria", WINDOW_WEEKDAY_AM].source == "tfl_service_status"
     assert by_key["Victoria", WINDOW_WEEKDAY_AM].p_cancel_bps == 400
     assert by_key["DLR", WINDOW_ALL].source == "tfl_operated"
+
+
+def test_build_tfl_delays_live_arrivals_only_inherits_hsp_over_service_status(
+    tmp_path: Path,
+) -> None:
+    """Prefer HSP over --tfl-service-status for p_cancel_bps on live arrivals."""
+    am_start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+
+    # Live arrivals meet min_live_samples=50 with no live statuses.
+    arrivals_pq = tmp_path / "elizabeth_arrivals.parquet"
+    _make_arrivals_frame(
+        line_id="elizabeth",
+        stop_point_id="910GPADTLL",
+        platform_name="Eastbound",
+        start_utc=am_start,
+        headway_batches=[[60, 180, 360] for _ in range(50)],
+    ).write_parquet(arrivals_pq)
+
+    # Historical TfL service status for Elizabeth AM: 60m Severe in 240m = 375 bps.
+    status_csv = tmp_path / "service_status.csv"
+    status_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Elizabeth,05/01/2026 07:00:00,05/01/2026 08:00:00,Severe Delays\n",
+        encoding="utf-8",
+    )
+
+    # Window-specific HSP for Elizabeth AM (TOC 'XR') with 4/40 cancelled = 1000 bps.
+    hsp_pq = _write_hsp_parquet(
+        tmp_path / "hsp_am.parquet",
+        _make_hsp_rows(
+            from_loc="RDG",
+            to_loc="PAD",
+            from_time="0730",
+            to_time="0930",
+            days="WEEKDAY",
+            toc_code="XR",
+            matched_services=40,
+            tolerances=[
+                (3, 28, 8, 70.0),
+                (5, 32, 4, 80.0),
+                (10, 34, 2, 85.0),
+            ],
+        ),
+    )
+
+    hsp_expected = hsp_delays.load_hsp_delay_profiles(hsp_pq)[
+        "Elizabeth", WINDOW_WEEKDAY_AM
+    ]
+    status_expected = load_tfl_service_status_profiles(status_csv)[
+        "Elizabeth", WINDOW_WEEKDAY_AM
+    ]
+    assert hsp_expected.p_cancel_bps != status_expected.p_cancel_bps
+    expected_quantiles = delays._load_live_arrival_stats(
+        [arrivals_pq], min_live_samples=50
+    )["Elizabeth", WINDOW_WEEKDAY_AM].quantiles_s
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        tfl_service_status_path=status_csv,
+        tfl_arrivals_path=arrivals_pq,
+        hsp_path=hsp_pq,
+        min_live_samples=50,
+    )
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+    liz_am = by_key["Elizabeth", WINDOW_WEEKDAY_AM]
+    assert liz_am.source == "live"
+    assert liz_am.p_cancel_bps == hsp_expected.p_cancel_bps
+    assert liz_am.delay_quantiles_s == expected_quantiles
+
+
+def test_build_tfl_delays_live_arrivals_only_falls_back_to_window_all_hsp(
+    tmp_path: Path,
+) -> None:
+    """Inherit p_cancel_bps from line-wide WINDOW_ALL HSP on live arrivals."""
+    am_start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+
+    arrivals_pq = tmp_path / "elizabeth_arrivals.parquet"
+    _make_arrivals_frame(
+        line_id="elizabeth",
+        stop_point_id="910GPADTLL",
+        platform_name="Eastbound",
+        start_utc=am_start,
+        headway_batches=[[60, 180, 360] for _ in range(50)],
+    ).write_parquet(arrivals_pq)
+
+    # All-day HSP query (0000-2359) classifies as WINDOW_ALL.
+    hsp_pq = _write_hsp_parquet(
+        tmp_path / "hsp_all.parquet",
+        _make_hsp_rows(
+            from_loc="RDG",
+            to_loc="PAD",
+            from_time="0000",
+            to_time="2359",
+            days="WEEKDAY",
+            toc_code="XR",
+            matched_services=40,
+            tolerances=[
+                (3, 28, 8, 70.0),
+                (5, 32, 4, 80.0),
+                (10, 34, 2, 85.0),
+            ],
+        ),
+    )
+
+    hsp_all = hsp_delays.load_hsp_delay_profiles(hsp_pq)["Elizabeth", WINDOW_ALL]
+    assert hsp_all.p_cancel_bps > 0
+    expected_quantiles = delays._load_live_arrival_stats(
+        [arrivals_pq], min_live_samples=50
+    )["Elizabeth", WINDOW_WEEKDAY_AM].quantiles_s
+
+    result = build_tfl_delays(
+        out_path=tmp_path / "delays.bin",
+        tfl_arrivals_path=arrivals_pq,
+        hsp_path=hsp_pq,
+        min_live_samples=50,
+    )
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+    liz_am = by_key["Elizabeth", WINDOW_WEEKDAY_AM]
+    assert liz_am.source == "live"
+    assert liz_am.p_cancel_bps == hsp_all.p_cancel_bps
+    assert liz_am.delay_quantiles_s == expected_quantiles
+    assert by_key["Elizabeth", WINDOW_ALL].source == "hsp"
 
 
 def test_build_tfl_delays_hsp_validation_and_collision_guards(

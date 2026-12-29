@@ -2394,14 +2394,16 @@ def build_tfl_delays(
             quantiles_s = s_stat.quantiles_s
         else:
             assert a_stat is not None
+            hsp_fallback = hsp_profiles.get((line, window_mask)) or hsp_profiles.get(
+                (line, WINDOW_ALL)
+            )
             hist_status = calibrated_status_profiles.get((line, window_mask))
-            hsp_fallback = hsp_profiles.get((line, window_mask))
             ejt_fallback = ejt_profiles.get(line)
             op_fallback = operated_cancel_bps.get(line)
-            if hist_status is not None:
-                p_cancel_bps = hist_status.p_cancel_bps
-            elif hsp_fallback is not None:
+            if hsp_fallback is not None:
                 p_cancel_bps = hsp_fallback.p_cancel_bps
+            elif hist_status is not None:
+                p_cancel_bps = hist_status.p_cancel_bps
             elif ejt_fallback is not None:
                 p_cancel_bps = ejt_fallback.p_cancel_bps
             elif op_fallback is not None:

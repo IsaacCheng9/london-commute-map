@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import struct
 import zipfile
 from collections.abc import Mapping
@@ -1575,8 +1576,15 @@ def _write_sample_cif_zip(
     return path
 
 
-def _write_sample_hsp_parquet(path: Path, *, toc_code: str = "GN") -> Path:
+def _write_sample_hsp_parquet(
+    path: Path, *, toc_code: str = "GN", matched_services: int = 40
+) -> Path:
     """Write a minimal HSP serviceMetrics Parquet covering weekday AM."""
+    specs = (
+        (3, int(matched_services * 0.75)),
+        (5, int(matched_services * 0.85)),
+        (10, int(matched_services * 0.95)),
+    )
     rows = [
         {
             "from_loc": "HAT",
@@ -1591,19 +1599,15 @@ def _write_sample_hsp_parquet(path: Path, *, toc_code: str = "GN") -> Path:
             "gbtt_ptd": "0800",
             "gbtt_pta": "0825",
             "toc_code": toc_code,
-            "matched_services": 40,
-            "rids": [f"{toc_code}-{i}" for i in range(40)],
+            "matched_services": matched_services,
+            "rids": [f"{toc_code}-{i}" for i in range(matched_services)],
             "tolerance_value": tol,
             "num_tolerance": n_in,
-            "num_not_tolerance": n_out,
-            "percent_tolerance": pct,
+            "num_not_tolerance": matched_services - n_in,
+            "percent_tolerance": (n_in / matched_services) * 100.0,
             "global_tolerance": False,
         }
-        for tol, n_in, n_out, pct in (
-            (3, 30, 10, 75.0),
-            (5, 34, 6, 85.0),
-            (10, 38, 2, 95.0),
-        )
+        for tol, n_in in specs
     ]
     pl.DataFrame(rows, schema=hsp.HSP_METRICS_SCHEMA).write_parquet(path)
     return path
@@ -1687,12 +1691,38 @@ def test_build_snapshot_cif_archive_alone_with_hsp_and_no_cif_bbox(
     assert res_nobbox.manifest.modes == ("National Rail",)
     assert res_nobbox.manifest.stations == 4
 
-    # Loose .MCA + explicit --cif-msn + --no-cif-bbox + --hsp via CLI.
-    mca_path = tmp_path / "loose.MCA"
-    msn_path = tmp_path / "custom.MSN"
+    # Loose .MCA in its own directory + explicit --cif-msn in a separate
+    # directory (preventing sibling auto-discovery) + 20-service HSP fixture
+    # (below default 30, requiring min_hsp_services=10 forwarding) via CLI.
+    mca_dir = tmp_path / "loose_mca"
+    msn_dir = tmp_path / "explicit_msn"
+    mca_dir.mkdir()
+    msn_dir.mkdir()
+    mca_path = mca_dir / "loose.MCA"
+    msn_path = msn_dir / "custom.MSN"
     with zipfile.ZipFile(cif_zip) as zf:
         mca_path.write_bytes(zf.read("ttisf001.MCA"))
         msn_path.write_bytes(zf.read("ttisf001.MSN"))
+    hsp_low = _write_sample_hsp_parquet(
+        tmp_path / "hsp_20.parquet", toc_code="GN", matched_services=20
+    )
+
+    # Confirm direct API forwards both cif_msn_path and min_hsp_services.
+    direct_out = tmp_path / "snap_cif_direct_low"
+    direct_res = build_snapshot(
+        out_dir=direct_out,
+        cif_archive_path=mca_path,
+        cif_msn_path=msn_path,
+        cif_bbox=None,
+        weekday=weekday,
+        saturday=saturday,
+        hsp_path=hsp_low,
+        min_hsp_services=10,
+        osm_path=osm,
+        snapshot_id="cif-direct-v1",
+    )
+    assert direct_res.manifest.stations == 4
+    assert direct_res.delays_num_profiles == 1
 
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     cli_out = tmp_path / "snap_cif_cli"
@@ -1710,9 +1740,9 @@ def test_build_snapshot_cif_archive_alone_with_hsp_and_no_cif_bbox(
             "--saturday",
             "2027-01-23",
             "--hsp",
-            str(hsp_pq),
+            str(hsp_low),
             "--min-hsp-services",
-            "25",
+            "10",
             "--osm",
             str(osm),
             "--out-dir",
@@ -2006,3 +2036,20 @@ def test_build_snapshot_cif_and_hsp_validation_and_collision_guards(
 
     # Confirm default cif_bbox matches cif.DEFAULT_BBOX.
     assert snapshot.DEFAULT_CIF_BBOX == DEFAULT_CIF_BBOX
+
+    # Non-regular file (FIFO) is rejected for both regular inputs and --osm.
+    if hasattr(os, "mkfifo"):
+        fifo_path = tmp_path / "input.fifo"
+        os.mkfifo(fifo_path)
+        with pytest.raises(ValueError, match="not a regular file"):
+            build_snapshot(
+                out_dir=tmp_path / "fifo_st",
+                stop_times_path=fifo_path,
+                osm_path=osm,
+            )
+        with pytest.raises(ValueError, match="not a regular file"):
+            build_snapshot(
+                out_dir=tmp_path / "fifo_osm",
+                stop_times_path=stop_times,
+                osm_path=fifo_path,
+            )
