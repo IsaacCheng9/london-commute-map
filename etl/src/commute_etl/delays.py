@@ -182,6 +182,19 @@ _STATUS_SEVERITY_ALIASES: tuple[str, ...] = ("severity_code", "status_severity")
 _LINE_SUFFIX_RE = re.compile(r"(?:^|\s+)lines?$", re.IGNORECASE)
 _SPACE_RE = re.compile(r"\s+")
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
+_PERIOD_BEFORE_YEAR_PREFIX_RE = re.compile(
+    r"^(?:period|p)\s*[-_.]?\s*(\d{1,2})\s*[\s/_,-]+\s*\(?(\d{2,4})"
+    r"(?:\s*([/\-])\s*(\d{2,4}))?\)?$",
+    re.IGNORECASE,
+)
+_BARE_PERIOD_BEFORE_FY_RE = re.compile(
+    r"^(\d{1,2})([\s_-]+)(\d{2,4})\s*([/\-])\s*(\d{2,4})$"
+)
+_FY_BEFORE_PERIOD_RE = re.compile(
+    r"^(\d{2,4})\s*([/\-])\s*(\d{2,4})([\s/_,-]+)"
+    r"(?:(period|p)\s*[-_.]?\s*)?(\d{1,2})$",
+    re.IGNORECASE,
+)
 _TABULAR_SUFFIXES: frozenset[str] = frozenset({".csv", ".parquet", ".pq"})
 _KNOWN_TFL_LINES: frozenset[str] = frozenset(_LINE_ALIASES.values())
 _COMBINED_CIRCLE_HC_LINES: tuple[str, str] = ("Circle", "Hammersmith & City")
@@ -730,6 +743,104 @@ def _natural_sort_key(value: Any) -> tuple[tuple[int, int | str], ...]:
     return tuple(parts)
 
 
+def _normalize_financial_year(raw_start: str, raw_end: str) -> tuple[int, int] | None:
+    """Normalise a financial year pair like '2025/26' or '25/26' to 4 digits."""
+    if len(raw_start) == 2 and len(raw_end) == 4:
+        return None
+    if len(raw_start) not in {2, 4} or len(raw_end) not in {2, 4}:
+        return None
+    start = int(raw_start)
+    if len(raw_start) == 2:
+        start += 2000
+    end = int(raw_end)
+    if len(raw_end) == 2:
+        century = (start // 100) * 100
+        end = century + end
+        if end < start:
+            end += 100
+    if end != start + 1:
+        return None
+    return start, end
+
+
+def _period_sort_key(value: Any) -> tuple[tuple[int, int | str], ...]:
+    """Build a chronological sort key for period and financial-year labels.
+
+    Detects period-before-year formats (e.g. 'P01 2025/26', '01 2025/26',
+    '01_25/26', 'P1 2025-26', 'Period 1 2025/26') and year-before-period
+    formats (e.g. '2025/26 P01', '25/26 P01') so the 4-digit financial year
+    sorts before the period number, while delegating other labels (e.g.
+    '2026-01-15', 'P1'..'P13') to `_natural_sort_key`.
+    """
+    if value is None:
+        return ()
+    text = str(value).strip()
+    if not text:
+        return ()
+
+    match = _PERIOD_BEFORE_YEAR_PREFIX_RE.match(text)
+    if match is not None:
+        period_num = int(match.group(1))
+        raw_start, raw_end = match.group(2), match.group(4)
+        if raw_end is None:
+            if len(raw_start) == 4:
+                year = int(raw_start)
+                return ((0, year), (0, year), (0, period_num))
+        else:
+            fy = _normalize_financial_year(raw_start, raw_end)
+            if fy is not None:
+                return ((0, fy[0]), (0, fy[1]), (0, period_num))
+
+    match = _BARE_PERIOD_BEFORE_FY_RE.match(text)
+    if match is not None:
+        period_num = int(match.group(1))
+        sep, raw_start, fy_sep, raw_end = (
+            match.group(2),
+            match.group(3),
+            match.group(4),
+            match.group(5),
+        )
+        # Avoid mistaking hyphenated DD-MM-YY dates (e.g. '01-02-03') for FYs.
+        if not (len(raw_start) == 2 and sep == "-" and fy_sep == "-"):
+            fy = _normalize_financial_year(raw_start, raw_end)
+            if fy is not None:
+                return ((0, fy[0]), (0, fy[1]), (0, period_num))
+
+    match = _FY_BEFORE_PERIOD_RE.match(text)
+    if match is not None:
+        raw_start, fy_sep, raw_end, sep, prefix, raw_period = match.groups()
+        # Avoid mistaking hyphenated YY-MM-DD dates for FY-before-period.
+        if not (
+            prefix is None and len(raw_start) == 2 and sep == "-" and fy_sep == "-"
+        ):
+            fy = _normalize_financial_year(raw_start, raw_end)
+            if fy is not None:
+                return ((0, fy[0]), (0, fy[1]), (0, int(raw_period)))
+
+    return _natural_sort_key(text)
+
+
+def _build_period_order_key(
+    row: Mapping[str, Any],
+    *,
+    year_col: str | None,
+    period_col: str | None,
+    row_idx: int,
+) -> tuple[Any, ...]:
+    """Build a deterministic chronological sort key for one period row."""
+    order_key: list[Any] = []
+    if year_col is not None:
+        order_key.append(_natural_sort_key(row[year_col]))
+    if period_col is not None:
+        order_key.append(
+            _natural_sort_key(row[period_col])
+            if year_col is not None
+            else _period_sort_key(row[period_col])
+        )
+    order_key.append(row_idx)
+    return tuple(order_key)
+
+
 def _read_csv_tabular(path: Path) -> pl.DataFrame:
     """Read a CSV file, skipping BOM, empty header columns, and blank rows.
 
@@ -883,13 +994,10 @@ def load_ejt_profiles(
                         f"out of [0, 100]: {operated_pct}"
                     )
 
-        order_key: list[Any] = []
-        if year_col is not None:
-            order_key.append(_natural_sort_key(row[year_col]))
-        if period_col is not None:
-            order_key.append(_natural_sort_key(row[period_col]))
-        order_key.append(row_idx)
-        records_by_line[line].append((tuple(order_key), ejt_mins, operated_pct))
+        key_tuple = _build_period_order_key(
+            row, year_col=year_col, period_col=period_col, row_idx=row_idx
+        )
+        records_by_line[line].append((key_tuple, ejt_mins, operated_pct))
 
     has_period_cols = year_col is not None or period_col is not None
     profiles: dict[str, DelayProfile] = {}
@@ -1020,74 +1128,96 @@ def _parse_service_status_impact(raw: Any) -> tuple[float, int] | str | None:
     return _STATUS_TEXT_IMPACTS.get(normalised)
 
 
+def _interval_local_dates(start_ts: float, end_ts: float) -> tuple[date, date]:
+    """Return inclusive Europe/London (start_date, end_date) for an interval.
+
+    Intervals starting in Sunday 00:00-03:00 local time belong to Saturday's
+    late-night commute window, so their start date shifts back to Saturday.
+    """
+    start_local = datetime.fromtimestamp(start_ts, tz=UTC).astimezone(_LONDON_TZ)
+    # Subtract 1 us so an interval ending at 00:00:00 stays on the prior day.
+    end_local = datetime.fromtimestamp(max(start_ts, end_ts - 1e-6), tz=UTC).astimezone(
+        _LONDON_TZ
+    )
+    start_day = start_local.date()
+    if start_local.weekday() == 6 and start_local.hour < 3:
+        start_day -= timedelta(days=1)
+    end_day = end_local.date()
+    return start_day, max(start_day, end_day)
+
+
+def _merge_date_spans(
+    spans: Sequence[tuple[date, date]],
+) -> list[tuple[date, date]]:
+    """Merge overlapping or adjacent inclusive (start, end) date spans."""
+    if not spans:
+        return []
+    ordered = sorted(spans)
+    merged: list[tuple[date, date]] = [ordered[0]]
+    for start_d, end_d in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start_d <= prev_end + timedelta(days=1):
+            merged[-1] = (prev_start, max(prev_end, end_d))
+        else:
+            merged.append((start_d, end_d))
+    return merged
+
+
 def _build_window_slices(
-    min_start_ts: float,
-    max_end_ts: float,
-) -> dict[int, list[tuple[float, float]]]:
-    """Build exact UTC (start, end) slices for commute windows in a date span.
+    date_spans: Sequence[tuple[date, date]],
+) -> dict[int, list[tuple[date, float, float]]]:
+    """Build exact UTC (day, start, end) slices for commute windows over spans.
 
     Computes weekday AM (06:00-10:00), weekday PM (16:00-21:00), and Saturday
     late (Sat 22:30-Sun 03:00) boundaries in Europe/London time before
     converting to UTC so spring-forward and fall-back DST nights have exact
     elapsed durations.
     """
-    min_local = datetime.fromtimestamp(min_start_ts, tz=UTC).astimezone(_LONDON_TZ)
-    # Subtract 1 us so an interval ending at 00:00:00 stays on the prior day.
-    max_local = datetime.fromtimestamp(
-        max(min_start_ts, max_end_ts - 1e-6), tz=UTC
-    ).astimezone(_LONDON_TZ)
-    start_day = min_local.date()
-    end_day = max_local.date()
-
-    slices: dict[int, list[tuple[float, float]]] = {
+    slices: dict[int, list[tuple[date, float, float]]] = {
         WINDOW_WEEKDAY_AM: [],
         WINDOW_WEEKDAY_PM: [],
         WINDOW_SATURDAY_LATE: [],
     }
-
-    # Include the Saturday-late window when data starts in Sunday 00:00-03:00.
-    if start_day.weekday() == 6 and min_local.hour < 3:
-        sat = start_day - timedelta(days=1)
-        sat_start = datetime(
-            sat.year, sat.month, sat.day, 22, 30, tzinfo=_LONDON_TZ
-        ).astimezone(UTC)
-        sat_end = datetime(
-            start_day.year, start_day.month, start_day.day, 3, 0, tzinfo=_LONDON_TZ
-        ).astimezone(UTC)
-        slices[WINDOW_SATURDAY_LATE].append(
-            (sat_start.timestamp(), sat_end.timestamp())
-        )
-
-    day: date = start_day
-    while day <= end_day:
-        wd = day.weekday()
-        if wd < 5:
-            am_start = datetime(
-                day.year, day.month, day.day, 6, 0, tzinfo=_LONDON_TZ
-            ).astimezone(UTC)
-            am_end = datetime(
-                day.year, day.month, day.day, 10, 0, tzinfo=_LONDON_TZ
-            ).astimezone(UTC)
-            pm_start = datetime(
-                day.year, day.month, day.day, 16, 0, tzinfo=_LONDON_TZ
-            ).astimezone(UTC)
-            pm_end = datetime(
-                day.year, day.month, day.day, 21, 0, tzinfo=_LONDON_TZ
-            ).astimezone(UTC)
-            slices[WINDOW_WEEKDAY_AM].append((am_start.timestamp(), am_end.timestamp()))
-            slices[WINDOW_WEEKDAY_PM].append((pm_start.timestamp(), pm_end.timestamp()))
-        elif wd == 5:
-            next_day = day + timedelta(days=1)
-            sat_start = datetime(
-                day.year, day.month, day.day, 22, 30, tzinfo=_LONDON_TZ
-            ).astimezone(UTC)
-            sat_end = datetime(
-                next_day.year, next_day.month, next_day.day, 3, 0, tzinfo=_LONDON_TZ
-            ).astimezone(UTC)
-            slices[WINDOW_SATURDAY_LATE].append(
-                (sat_start.timestamp(), sat_end.timestamp())
-            )
-        day += timedelta(days=1)
+    for span_start, span_end in _merge_date_spans(date_spans):
+        day: date = span_start
+        while day <= span_end:
+            wd = day.weekday()
+            if wd < 5:
+                am_start = datetime(
+                    day.year, day.month, day.day, 6, 0, tzinfo=_LONDON_TZ
+                ).astimezone(UTC)
+                am_end = datetime(
+                    day.year, day.month, day.day, 10, 0, tzinfo=_LONDON_TZ
+                ).astimezone(UTC)
+                pm_start = datetime(
+                    day.year, day.month, day.day, 16, 0, tzinfo=_LONDON_TZ
+                ).astimezone(UTC)
+                pm_end = datetime(
+                    day.year, day.month, day.day, 21, 0, tzinfo=_LONDON_TZ
+                ).astimezone(UTC)
+                slices[WINDOW_WEEKDAY_AM].append(
+                    (day, am_start.timestamp(), am_end.timestamp())
+                )
+                slices[WINDOW_WEEKDAY_PM].append(
+                    (day, pm_start.timestamp(), pm_end.timestamp())
+                )
+            elif wd == 5:
+                next_day = day + timedelta(days=1)
+                sat_start = datetime(
+                    day.year, day.month, day.day, 22, 30, tzinfo=_LONDON_TZ
+                ).astimezone(UTC)
+                sat_end = datetime(
+                    next_day.year,
+                    next_day.month,
+                    next_day.day,
+                    3,
+                    0,
+                    tzinfo=_LONDON_TZ,
+                ).astimezone(UTC)
+                slices[WINDOW_SATURDAY_LATE].append(
+                    (day, sat_start.timestamp(), sat_end.timestamp())
+                )
+            day += timedelta(days=1)
 
     return slices
 
@@ -1249,9 +1379,8 @@ def load_tfl_service_status_profiles(
         str, list[tuple[float, float, tuple[float, int]]]
     ] = defaultdict(list)
     closed_by_line: defaultdict[str, list[tuple[float, float]]] = defaultdict(list)
-    seen_lines: set[str] = set()
-    min_start_ts: float | None = None
-    max_end_ts: float | None = None
+    file_spans: list[tuple[date, date]] = []
+    line_date_spans: dict[str, tuple[date, date]] = {}
     valid_intervals = 0
 
     for path in files:
@@ -1273,6 +1402,9 @@ def load_tfl_service_status_profiles(
                 f"TfL service status table {path} is missing required columns "
                 f"(need line, start, end, and service_status; got {df.columns})"
             )
+
+        file_min_date: date | None = None
+        file_max_date: date | None = None
 
         for row in df.iter_rows(named=True):
             raw_line = row[line_col]
@@ -1313,27 +1445,36 @@ def load_tfl_service_status_profiles(
 
             assert isinstance(impact, tuple)
             valid_intervals += 1
-            if min_start_ts is None or start_ts < min_start_ts:
-                min_start_ts = start_ts
-            if max_end_ts is None or end_ts > max_end_ts:
-                max_end_ts = end_ts
+            start_day, end_day = _interval_local_dates(start_ts, end_ts)
+            if file_min_date is None or start_day < file_min_date:
+                file_min_date = start_day
+            if file_max_date is None or end_day > file_max_date:
+                file_max_date = end_day
             for line in lines:
-                seen_lines.add(line)
+                prev_span = line_date_spans.get(line)
+                if prev_span is None:
+                    line_date_spans[line] = (start_day, end_day)
+                else:
+                    line_date_spans[line] = (
+                        min(prev_span[0], start_day),
+                        max(prev_span[1], end_day),
+                    )
                 if impact != (0.0, 0):
                     disruptions_by_line[line].append((start_ts, end_ts, impact))
 
-    if valid_intervals == 0 or min_start_ts is None or max_end_ts is None:
+        if file_min_date is not None and file_max_date is not None:
+            file_spans.append((file_min_date, file_max_date))
+
+    if valid_intervals == 0 or not file_spans:
         raise ValueError(
             "TfL service status input contains zero valid operating intervals"
         )
 
-    window_slices = _build_window_slices(min_start_ts, max_end_ts)
-    window_ends_by_mask = {
-        mask: [end for _, end in slices] for mask, slices in window_slices.items()
-    }
+    all_window_slices = _build_window_slices(file_spans)
 
     profiles: dict[tuple[str, int], DelayProfile] = {}
-    for line in sorted(seen_lines):
+    for line in sorted(line_date_spans):
+        line_min_date, line_max_date = line_date_spans[line]
         line_disruptions = disruptions_by_line.get(line, ())
         line_closed = closed_by_line.get(line, ())
         for window_mask in (
@@ -1341,9 +1482,17 @@ def load_tfl_service_status_profiles(
             WINDOW_SATURDAY_LATE,
             WINDOW_WEEKDAY_PM,
         ):
+            line_slices = [
+                (start_ts, end_ts)
+                for day, start_ts, end_ts in all_window_slices[window_mask]
+                if line_min_date <= day <= line_max_date
+            ]
+            if not line_slices:
+                continue
+            line_ends = [end_ts for _, end_ts in line_slices]
             agg = _aggregate_window_intervals(
-                window_slices=window_slices[window_mask],
-                window_ends=window_ends_by_mask[window_mask],
+                window_slices=line_slices,
+                window_ends=line_ends,
                 disruptions=line_disruptions,
                 closed_intervals=line_closed,
             )
@@ -1430,13 +1579,9 @@ def load_tfl_operated_pct(
             if operated_pct is None:
                 continue
 
-            order_key: list[Any] = []
-            if year_col is not None:
-                order_key.append(_natural_sort_key(row[year_col]))
-            if period_col is not None:
-                order_key.append(_natural_sort_key(row[period_col]))
-            order_key.append(row_idx)
-            key_tuple = tuple(order_key)
+            key_tuple = _build_period_order_key(
+                row, year_col=year_col, period_col=period_col, row_idx=row_idx
+            )
             for line in _expand_line_names(raw_line_str):
                 records_by_line[line].append((key_tuple, operated_pct))
     else:
@@ -1461,13 +1606,9 @@ def load_tfl_operated_pct(
             )
 
         for row_idx, row in enumerate(df.iter_rows(named=True)):
-            order_key = []
-            if year_col is not None:
-                order_key.append(_natural_sort_key(row[year_col]))
-            if period_col is not None:
-                order_key.append(_natural_sort_key(row[period_col]))
-            order_key.append(row_idx)
-            key_tuple = tuple(order_key)
+            key_tuple = _build_period_order_key(
+                row, year_col=year_col, period_col=period_col, row_idx=row_idx
+            )
 
             for col, lines in wide_line_cols:
                 operated_pct = _parse_optional_operated_pct(
