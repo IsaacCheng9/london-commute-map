@@ -32,7 +32,7 @@ Most commute maps assume every train runs on time. This one also models what hap
 - **Journey breakdown, route overlay and direct walks** – click a neighbourhood to highlight its train legs and interchanges on the map, inspect each walk, ride and delay risk, and see a direct-walk alternative when the office is within 35 minutes on foot (direct walks up to 30 minutes cap the commute time)
 - **Two workplaces** – enable a second workplace to find areas that suit both commuters, colouring each neighbourhood by the longer of the two journeys
 - **Rents by bedroom count** – switch between `1-bed`, `2-bed`, `3-bed` and `All` monthly rents, colour the map by rent band, or fade out areas over your budget
-- **Any workplace and location search** – pick one of 11 London office areas, search by UK postcode, station or neighbourhood, or drop your own pin on the map
+- **Any workplace and location search** – pick one of 7 London office areas, search by UK postcode, station or neighbourhood, or drop your own pin on the map
 - **Shareable links and reset** – the URL stays in sync with your current filters and selected area, with `Share link` to copy the link and `Reset` to return to defaults
 
 ## Screenshots

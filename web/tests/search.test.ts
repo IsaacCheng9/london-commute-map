@@ -46,8 +46,10 @@ describe("searchPlaces", () => {
       hubId: "kings_cross",
     });
 
-    // Only the 7 core employment hubs are built as hub presets; retired hubs
-    // are still searchable as stations once cells load.
+    // Only the 7 core employment hubs are built as hub presets; local station
+    // search still matches retired hubs when cells carry bestStationId and
+    // bestStationName (such as in the demo engine; live WASM cells rely on
+    // Photon geocoding).
     const hubIds = localPlaces
       .filter((place) => place.source === "hub")
       .map((place) => place.hubId);
