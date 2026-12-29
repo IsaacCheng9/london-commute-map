@@ -4,9 +4,11 @@ import {
   buildHexGeoJson,
   COMMUTE_LEGEND_STOPS,
   computeReachabilitySummary,
+  CRIME_LEGEND_STOPS,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
+  NO_CRIME_FILL,
   NO_RENT_FILL,
   RENT_EXCLUDED_FILL,
   UNREACHABLE_FILL,
@@ -533,5 +535,92 @@ describe("hexLayer", () => {
     expect(geojson.features[0]?.properties.accessMode).toBe("walk");
     expect(geojson.features[1]?.properties.accessMode).toBe("cycle");
     expect(geojson.features[2]?.properties.accessMode).toBeUndefined();
+  });
+
+  it("renders crime overlay ramp, NO_CRIME_FILL, beyond-cutoff dimming, and perceptual separation", () => {
+    const base = isochrone.cells[0]!;
+    const feature = (
+      p90Mins: number | null,
+      crimeRatePer1k: number | undefined,
+      rentGbp = 1500,
+      cap = 4000,
+    ) =>
+      buildHexGeoJson(
+        [
+          {
+            ...base,
+            p90Mins,
+            medianRentGbp: rentGbp,
+            medianRent1BedGbp: rentGbp,
+            crimeRatePer1k,
+          },
+        ],
+        {
+          mode: "p90",
+          maxCutoffMins: 60,
+          maxRentGbp: cap,
+        },
+      ).features[0]!.properties;
+    const paint = (props: HexFeatureProperties) => ({
+      color: evaluate(getHexFillColorExpression("crime"), props),
+      opacity: evaluate(getHexFillOpacityExpression("crime"), props),
+      outline: evaluate(getHexOutlineColorExpression(), props),
+    });
+
+    // Missing crime rate maps to 0 on feature properties and NO_CRIME_FILL on map.
+    expect(feature(30, undefined).crimeRatePer1k).toBe(0);
+    expect(paint(feature(30, 0))).toEqual(NO_CRIME_FILL);
+    expect(paint(feature(75, 0))).toEqual({
+      color: NO_CRIME_FILL.color,
+      opacity: BEYOND_CUTOFF_OPACITY.crime,
+      outline: NO_CRIME_FILL.outline,
+    });
+
+    // Unreachable and rent-excluded cells keep their shared muted states.
+    expect(paint(feature(null, 80))).toEqual(UNREACHABLE_FILL);
+    expect(paint(feature(null, 0))).toEqual(UNREACHABLE_FILL);
+    expect(paint(feature(30, 80, 3000, 1900))).toEqual(RENT_EXCLUDED_FILL);
+    expect(paint(feature(30, 0, 3000, 1900))).toEqual(RENT_EXCLUDED_FILL);
+
+    // Legend stops align 1:1 with the fill colour expression.
+    const legendRates = [
+      { label: "25", rate: 25 },
+      { label: "50", rate: 50 },
+      { label: "80", rate: 80 },
+      { label: "115", rate: 115 },
+      { label: "160+", rate: 160 },
+    ] as const;
+    expect(CRIME_LEGEND_STOPS.map((s) => s.label)).toEqual(
+      legendRates.map((m) => m.label),
+    );
+    for (const { label, rate } of legendRates) {
+      const stop = CRIME_LEGEND_STOPS.find((s) => s.label === label)!;
+      expect(paint(feature(30, rate)).color).toBe(stop.color);
+    }
+
+    // Continuous ramp + NO_CRIME_FILL separation over muted OSM basemap.
+    const basemap = [213, 212, 208];
+    const shown = (fill: { color: unknown; opacity: unknown }) =>
+      rgb(String(fill.color)).map(
+        (v, i) =>
+          v * Number(fill.opacity) + basemap[i]! * (1 - Number(fill.opacity)),
+      );
+    const dist = (a: readonly number[], b: readonly number[]) =>
+      Math.hypot(...a.map((v, i) => v - b[i]!));
+    const unreachable = shown(UNREACHABLE_FILL);
+    const excluded = shown(RENT_EXCLUDED_FILL);
+
+    const samples = [0];
+    for (let rate = 25; rate <= 160; rate += 1) {
+      samples.push(rate);
+    }
+    for (const rate of samples) {
+      const vivid = shown(paint(feature(30, rate)));
+      const beyond = shown(paint(feature(75, rate)));
+      expect(dist(vivid, unreachable)).toBeGreaterThan(25);
+      expect(dist(vivid, excluded)).toBeGreaterThan(25);
+      expect(dist(vivid, beyond)).toBeGreaterThan(35);
+      expect(dist(beyond, excluded)).toBeGreaterThan(25);
+    }
   });
 });

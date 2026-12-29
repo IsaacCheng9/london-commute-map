@@ -1272,4 +1272,73 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(busInput.checked).toBe(false);
     expect(resetBtn.disabled).toBe(false);
   });
+
+  it("renders 3-way Colour by toggle (Commute | Rent | Crime), Crime legend, and disables Crime when hasCrime is false", async () => {
+    const { container, handlers, panel, state } = createPanel();
+    const buttons = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".segmented-control--overlay button",
+      ),
+    ];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Commute",
+      "Rent",
+      "Crime",
+    ]);
+
+    const commuteBtn = buttons[0]!;
+    const rentBtn = buttons[1]!;
+    const crimeBtn = buttons[2]!;
+    expect(commuteBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(crimeBtn.disabled).toBe(false);
+    expect(crimeBtn.title).toBe("");
+
+    crimeBtn.click();
+    expect(handlers.onOverlayModeChange).toHaveBeenCalledWith("crime");
+
+    panel.update({ ...state, overlayMode: "crime" }, EMPTY_SUMMARY);
+    expect(crimeBtn.classList.contains("is-active")).toBe(true);
+    expect(crimeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(commuteBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(rentBtn.getAttribute("aria-pressed")).toBe("false");
+
+    const legendTitle = container.querySelector<HTMLElement>(
+      ".panel-section--legend .panel-section__title",
+    )!;
+    const legendLabels = [
+      ...container.querySelectorAll<HTMLElement>(".legend-labels span"),
+    ].map((el) => el.textContent);
+    const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
+    expect(legendTitle.textContent).toBe("Residential Crime Rate (per 1k / yr)");
+    expect(legendLabels).toEqual(["25", "50", "80", "115", "160+"]);
+    expect(legendKeys.textContent).toBe("UnreachableNo Crime Data");
+
+    // Rent filter adds Excluded by Rent Filter key alongside No Crime Data.
+    panel.update(
+      { ...state, overlayMode: "crime", maxRentGbp: 2000 },
+      EMPTY_SUMMARY,
+    );
+    expect(legendKeys.textContent).toBe(
+      "UnreachableNo Crime DataExcluded by Rent Filter",
+    );
+
+    // When hasCrime is false, Crime button is disabled with clear tooltip.
+    panel.update(
+      { ...state, hasCrime: false, overlayMode: "commute" },
+      EMPTY_SUMMARY,
+    );
+    expect(crimeBtn.disabled).toBe(true);
+    expect(crimeBtn.title).toBe("Crime data unavailable in this snapshot");
+    expect(commuteBtn.disabled).toBe(false);
+    expect(rentBtn.disabled).toBe(false);
+
+    // Overlay segmented control stays single-row (3 columns) in CSS.
+    const stylesCss = await readStylesCss();
+    const overlayBlock = stylesCss.match(
+      /(?:^|\n)\.segmented-control--overlay\s*\{([^}]*)\}/,
+    );
+    expect(overlayBlock?.[1]).toMatch(
+      /\bgrid-template-columns\s*:\s*repeat\(\s*3\s*,/,
+    );
+  });
 });

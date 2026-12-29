@@ -370,7 +370,7 @@ describe("application routing and map interactions", () => {
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);
-    el(".segmented-control--overlay button:last-child").click();
+    el('.segmented-control--overlay button[data-overlay-mode="rent"]').click();
     expect(setPaintProperty).toHaveBeenCalledWith(
       "commute-hexes-fill",
       "fill-color",
@@ -854,7 +854,7 @@ describe("application routing and map interactions", () => {
     expect(el(".pin-b-section").hidden).toBe(false);
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
     expect(
-      el(".segmented-control--overlay button:last-child").classList.contains(
+      el('.segmented-control--overlay button[data-overlay-mode="rent"]').classList.contains(
         "is-active",
       ),
     ).toBe(true);
@@ -1475,7 +1475,9 @@ describe("application routing and map interactions", () => {
         .textContent;
     const legendTitle = () =>
       el(".panel-section--legend .panel-section__title").textContent;
-    const overlayRentBtn = el(".segmented-control--overlay button:last-child");
+    const overlayRentBtn = el(
+      '.segmented-control--overlay button[data-overlay-mode="rent"]',
+    );
 
     // Default state: 1-bed selected, no beds= param in URL.
     expect(bedButtons().map((btn) => btn.textContent)).toEqual([
@@ -1824,7 +1826,7 @@ describe("application routing and map interactions", () => {
         '[aria-label="Property size for monthly rent"] button',
       )[2]!
       .click();
-    el(".segmented-control--overlay button:last-child").click();
+    el('.segmented-control--overlay button[data-overlay-mode="rent"]').click();
     el(".couple-toggle input").click();
     await route("wasm");
 
@@ -4199,5 +4201,145 @@ describe("station access mode and max access time app wiring", () => {
       ["get", "h3Index"],
       "",
     ]);
+  });
+
+  it("switches to Crime overlay, updates map paint and hover tooltip, and syncs ?overlay=crime", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    setPaintProperty.mockClear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCycles: true,
+      hasBuses: false,
+      hasCrime: true,
+    });
+    await route();
+    listeners.get("style.load")?.({});
+
+    const crimeBtn = el(
+      '.segmented-control--overlay button[data-overlay-mode="crime"]',
+    ) as HTMLButtonElement;
+    expect(crimeBtn.disabled).toBe(false);
+
+    crimeBtn.click();
+    expect(window.location.search).toBe("?overlay=crime");
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      "commute-hexes-fill",
+      "fill-color",
+      getHexFillColorExpression("crime"),
+    );
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      "commute-hexes-fill",
+      "fill-opacity",
+      getHexFillOpacityExpression("crime"),
+    );
+    expect(el(".legend-keys").textContent).toBe("UnreachableNo Crime Data");
+
+    const tooltip = el(".map-tooltip");
+    listeners.get("mousemove")!({
+      point: { x: 100, y: 200 },
+      features: [
+        {
+          properties: {
+            h3Index,
+            bestStationName: "Hatfield",
+            walkMins: 6,
+            accessMode: "walk",
+            activeMins: 28,
+            medianRentGbp: 1850,
+            medianPriceKGbp: 450,
+            crimeRatePer1k: 54.2,
+          },
+        },
+      ],
+    });
+    expect(tooltip.textContent).toBe(
+      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime 54.2/1k",
+    );
+
+    listeners.get("mousemove")!({
+      point: { x: 120, y: 210 },
+      features: [
+        {
+          properties: {
+            h3Index,
+            bestStationName: "Hatfield",
+            walkMins: 6,
+            accessMode: "walk",
+            activeMins: 28,
+            medianRentGbp: 1850,
+            medianPriceKGbp: 450,
+            crimeRatePer1k: 0,
+          },
+        },
+      ],
+    });
+    expect(tooltip.textContent).toBe(
+      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime No data",
+    );
+  });
+
+  it("falls back overlayMode from crime to commute and disables Crime button when INIT_READY reports hasCrime: false", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    setPaintProperty.mockClear();
+    window.history.replaceState(null, "", "/?overlay=crime");
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: false,
+      hasCrime: false,
+    });
+
+    expect(window.location.search).toBe("");
+    const crimeBtn = el(
+      '.segmented-control--overlay button[data-overlay-mode="crime"]',
+    ) as HTMLButtonElement;
+    const commuteBtn = el(
+      '.segmented-control--overlay button[data-overlay-mode="commute"]',
+    ) as HTMLButtonElement;
+    expect(crimeBtn.disabled).toBe(true);
+    expect(crimeBtn.title).toBe("Crime data unavailable in this snapshot");
+    expect(commuteBtn.classList.contains("is-active")).toBe(true);
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      "commute-hexes-fill",
+      "fill-color",
+      getHexFillColorExpression("commute"),
+    );
   });
 });

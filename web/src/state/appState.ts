@@ -29,6 +29,7 @@ export interface AppState {
   readonly maxAccessMins: number;
   readonly hasCycles: boolean;
   readonly hasBuses: boolean;
+  readonly hasCrime: boolean;
   readonly busesReady: boolean;
   readonly busesLoading: boolean;
   readonly includeBuses: boolean;
@@ -65,6 +66,7 @@ export function createInitialAppState(): AppState {
     maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
     hasCycles: true,
     hasBuses: false,
+    hasCrime: true,
     busesReady: false,
     busesLoading: false,
     includeBuses: true,

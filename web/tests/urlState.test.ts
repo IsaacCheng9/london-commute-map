@@ -259,7 +259,7 @@ describe("urlState", () => {
     expect(clampedHigh.maxRentGbp).toBe(4000);
 
     const malformed = parseUrlState(
-      "?mode=turbo&trip=midnight&cutoff=NaN&rent=lots&overlay=crime&couple=maybe&a=atlantis&b=99.9,99.9&hex=zzzzzzzzzzzzzzz&unknown=1",
+      "?mode=turbo&trip=midnight&cutoff=NaN&rent=lots&overlay=schools&couple=maybe&a=atlantis&b=99.9,99.9&hex=zzzzzzzzzzzzzzz&unknown=1",
       base,
     );
     expect(malformed).toEqual(base);
@@ -608,5 +608,12 @@ describe("urlState", () => {
 
     // Invalid values fall back to base state.
     expect(parseUrlState("?buses=maybe", base)).toEqual(base);
+  });
+
+  it("round-trips overlay=crime in URL state", () => {
+    const base = createInitialAppState();
+    const crimeState = withPatch({ overlayMode: "crime" });
+    expect(serializeUrlState(crimeState)).toBe("?overlay=crime");
+    expect(parseUrlState("?overlay=crime", base)).toEqual(crimeState);
   });
 });

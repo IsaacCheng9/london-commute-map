@@ -10,7 +10,7 @@ import {
   type ResolvedAccessMode,
 } from "../worker/types";
 
-export type MapOverlayMode = "commute" | "rent";
+export type MapOverlayMode = "commute" | "rent" | "crime";
 
 /**
  * Average area of an H3 Resolution-9 hexagon in square kilometres.
@@ -42,6 +42,7 @@ export interface HexFeatureProperties {
   readonly medianRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly medianPriceKGbp: number;
+  readonly crimeRatePer1k: number;
   readonly bestStationName?: string;
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
@@ -138,6 +139,7 @@ export function buildHexGeoJson(
         medianRentGbp: activeRentGbp,
         rentBedrooms,
         medianPriceKGbp: cell.medianPriceKGbp,
+        crimeRatePer1k: cell.crimeRatePer1k ?? 0,
         bestStationName: cell.bestStationName,
         walkMins: cell.walkMins,
         ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
@@ -243,13 +245,17 @@ export interface HexFillStyle {
 }
 
 const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
-const REACHABLE_OPACITY = { commute: 0.74, rent: 0.8 } as const;
+const REACHABLE_OPACITY = { commute: 0.74, rent: 0.8, crime: 0.78 } as const;
 
 /**
  * Reduce fill opacity for routable cells beyond the active commute cutoff so
  * the isochrone boundary stays clear while preserving the colour ramp.
  */
-export const BEYOND_CUTOFF_OPACITY = { commute: 0.42, rent: 0.44 } as const;
+export const BEYOND_CUTOFF_OPACITY = {
+  commute: 0.42,
+  rent: 0.44,
+  crime: 0.44,
+} as const;
 
 /**
  * Style cells without a route. The dark outline separates them from the ramps
@@ -275,6 +281,13 @@ export const NO_RENT_FILL: HexFillStyle = {
   outline: LIGHT_OUTLINE,
 };
 
+/** Style routable cells without crime data in the crime overlay. */
+export const NO_CRIME_FILL: HexFillStyle = {
+  color: "#796590",
+  opacity: REACHABLE_OPACITY.crime,
+  outline: LIGHT_OUTLINE,
+};
+
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
@@ -286,6 +299,28 @@ export const RENT_LEGEND_STOPS: readonly {
   { label: "\u00a33.3k+", color: "#8c2345" },
 ];
 
+interface CrimeRampStop {
+  readonly ratePer1k: number;
+  readonly color: string;
+  readonly legendLabel: string;
+}
+
+const CRIME_RAMP_STOPS: readonly CrimeRampStop[] = [
+  { ratePer1k: 25, color: "#2b83ba", legendLabel: "25" },
+  { ratePer1k: 50, color: "#4ba39a", legendLabel: "50" },
+  { ratePer1k: 80, color: "#f3a94c", legendLabel: "80" },
+  { ratePer1k: 115, color: "#d73027", legendLabel: "115" },
+  { ratePer1k: 160, color: "#7a0177", legendLabel: "160+" },
+];
+
+export const CRIME_LEGEND_STOPS: readonly {
+  readonly label: string;
+  readonly color: string;
+}[] = CRIME_RAMP_STOPS.map((stop) => ({
+  label: stop.legendLabel,
+  color: stop.color,
+}));
+
 const IS_UNREACHABLE: ExpressionSpecification = [
   "<",
   ["get", "activeMins"],
@@ -294,26 +329,47 @@ const IS_UNREACHABLE: ExpressionSpecification = [
 
 interface HexStateValues {
   readonly unreachable: ExpressionSpecification | string | number;
-  readonly noRent: ExpressionSpecification | string | number;
+  readonly noData: ExpressionSpecification | string | number;
   readonly rentExcluded: ExpressionSpecification | string | number;
   readonly routable: ExpressionSpecification | string | number;
 }
 
 /**
  * Pick a value per cell state. Genuinely unreachable cells (activeMins < 0)
- * take precedence so they look the same in both overlays whatever their rent.
+ * take precedence so they look the same across all overlays.
  */
 function matchHexState(
   overlayMode: MapOverlayMode,
   values: HexStateValues,
 ): ExpressionSpecification {
+  if (overlayMode === "rent") {
+    return [
+      "case",
+      IS_UNREACHABLE,
+      values.unreachable,
+      ["==", ["get", "medianRentGbp"], 0],
+      values.noData,
+      ["!", ["get", "withinBudget"]],
+      values.rentExcluded,
+      values.routable,
+    ] as ExpressionSpecification;
+  }
+  if (overlayMode === "crime") {
+    return [
+      "case",
+      IS_UNREACHABLE,
+      values.unreachable,
+      ["!", ["get", "withinBudget"]],
+      values.rentExcluded,
+      ["==", ["get", "crimeRatePer1k"], 0],
+      values.noData,
+      values.routable,
+    ] as ExpressionSpecification;
+  }
   return [
     "case",
     IS_UNREACHABLE,
     values.unreachable,
-    ...(overlayMode === "rent"
-      ? [["==", ["get", "medianRentGbp"], 0], values.noRent]
-      : []),
     ["!", ["get", "withinBudget"]],
     values.rentExcluded,
     values.routable,
@@ -321,7 +377,8 @@ function matchHexState(
 }
 
 /**
- * Build the MapLibre fill-color expression for either Commute Time or Rent Band.
+ * Build the MapLibre fill-color expression for Commute Time, Rent Band, or
+ * Residential Crime Rate.
  */
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
@@ -343,15 +400,23 @@ export function getHexFillColorExpression(
           3350,
           "#8c2345",
         ]
-      : ([
-          "interpolate",
-          ["linear"],
-          ["get", "activeMins"],
-          ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
-        ] as ExpressionSpecification);
+      : overlayMode === "crime"
+        ? ([
+            "interpolate",
+            ["linear"],
+            ["get", "crimeRatePer1k"],
+            ...CRIME_RAMP_STOPS.flatMap((stop) => [stop.ratePer1k, stop.color]),
+          ] as ExpressionSpecification)
+        : ([
+            "interpolate",
+            ["linear"],
+            ["get", "activeMins"],
+            ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
+          ] as ExpressionSpecification);
   return matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
-    noRent: NO_RENT_FILL.color,
+    noData:
+      overlayMode === "crime" ? NO_CRIME_FILL.color : NO_RENT_FILL.color,
     rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });
@@ -373,7 +438,7 @@ export function getHexFillOpacityExpression(
   ];
   return matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,
-    noRent: routableOpacity,
+    noData: routableOpacity,
     rentExcluded: RENT_EXCLUDED_FILL.opacity,
     routable: routableOpacity,
   });
