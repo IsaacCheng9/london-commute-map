@@ -1,4 +1,5 @@
 import type {
+  AccessMode,
   EngineSource,
   HexExplanation,
   IsochroneRequest,
@@ -108,6 +109,7 @@ export interface WorkerPortLike {
 
 export interface InitAck {
   readonly engineSource: EngineSource;
+  readonly hasCycles?: boolean;
   readonly notice?: string;
 }
 
@@ -187,6 +189,8 @@ export class RouterWorkerClient {
     readonly morningArriveMins?: number;
     readonly eveningDepartMins?: number;
     readonly satLateDepartMins?: number;
+    readonly accessMode?: AccessMode;
+    readonly maxAccessMins?: number;
   }): Promise<HexExplanation> {
     const requestId = this.allocateId();
     const promise = this.explainSeq.enqueue(requestId);
@@ -226,6 +230,9 @@ export class RouterWorkerClient {
           this.initPending.delete(message.requestId);
           pending.resolve({
             engineSource: message.engineSource,
+            ...(message.hasCycles !== undefined
+              ? { hasCycles: message.hasCycles }
+              : {}),
             notice: message.notice,
           });
         }

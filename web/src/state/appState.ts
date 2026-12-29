@@ -1,10 +1,13 @@
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import {
+  DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
+  DEFAULT_MAX_ACCESS_MINS,
   DEFAULT_RENT_BEDROOM_BAND,
   getOfficeHub,
   hubToPinInput,
+  type AccessMode,
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
@@ -22,6 +25,9 @@ export interface AppState {
   readonly eveningDepartMins: number;
   readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
+  readonly accessMode: AccessMode;
+  readonly maxAccessMins: number;
+  readonly hasCycles: boolean;
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly overlayMode: MapOverlayMode;
@@ -51,6 +57,9 @@ export function createInitialAppState(): AppState {
     eveningDepartMins: DEFAULT_COMMUTE_TIMES.eveningDepartMins,
     satLateDepartMins: DEFAULT_COMMUTE_TIMES.satLateDepartMins,
     maxCutoffMins: 60,
+    accessMode: DEFAULT_ACCESS_MODE,
+    maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
+    hasCycles: true,
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     overlayMode: "commute",

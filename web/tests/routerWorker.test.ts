@@ -536,6 +536,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 20,
       engineSource: "demo",
+      hasCycles: true,
       notice:
         "Remote WASM snapshots unavailable (HTTP 503 from R2); running built-in London demo engine.",
     });
@@ -583,6 +584,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 30,
       engineSource: "demo",
+      hasCycles: true,
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
@@ -1802,5 +1804,353 @@ describe("routerWorker message handler", () => {
       noManifest[1]?.type === "ISOCHRONE_RESULT" &&
         "snapshotModes" in noManifest[1].payload,
     ).toBe(false);
+  });
+
+  it("loads h3_cycles.bin, queries with access modes, clamps maxAccessMins, and exposes accessMode fields", async () => {
+    const cycleOnlyHex = "89194ad1687ffff";
+    const unionHexes = [first, cycleOnlyHex, second].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const cycleHexes = [cycleOnlyHex, second].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const cyclesBytes = new Uint8Array([76, 67, 77, 87]);
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes,
+      cycles: {
+        header: {
+          magic: "LCMW",
+          version: 1,
+          flags: 0,
+          numHexes: cycleHexes.length,
+          numStations: 2,
+          numEdges: 2,
+        },
+        hexH3Indices: cycleHexes,
+        stationEdgeOffsets: new Uint32Array([0, 1, 2]),
+        edgeHexIds: new Uint16Array([0, 1]),
+        edgeWalkMins: new Uint8Array([5, 6]),
+      },
+    };
+
+    let cyclesLoaded = false;
+    const hexIndicesByMode = (mode: number) => {
+      const list =
+        mode === 1 ? cycleHexes : mode === 2 ? unionHexes : [first, second];
+      return BigUint64Array.from(list.map((h) => BigInt(`0x${h}`)));
+    };
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn((bytes: Uint8Array) => {
+        expect(bytes).toBe(cyclesBytes);
+        cyclesLoaded = true;
+      }),
+      has_cycles: vi.fn(() => cyclesLoaded),
+      hex_h3_indices_for_access: vi.fn((mode: number) =>
+        hexIndicesByMode(mode),
+      ),
+      query_isochrone: vi.fn(),
+      query_isochrone_with_access: vi.fn(
+        (
+          _stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          accessMode: number,
+          maxAccessMins: number,
+        ) => {
+          const n = hexIndicesByMode(accessMode).length;
+          const base = maxAccessMins <= 10 ? 35 : 22;
+          return {
+            num_hexes: n,
+            scheduled_mins: Array.from({ length: n }, () => base),
+            p50_mins: Array.from({ length: n }, () => base + 3),
+            p90_mins: Array.from({ length: n }, () => base + 7),
+          };
+        },
+      ),
+      explain_hex: vi.fn(),
+      explain_hex_with_access: vi.fn(
+        (
+          hexIndex: number,
+          stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          accessMode: number,
+        ) => {
+          const list =
+            accessMode === 1
+              ? cycleHexes
+              : accessMode === 2
+                ? unionHexes
+                : [first, second];
+          const resolvedMode =
+            accessMode === 1
+              ? "cycle"
+              : accessMode === 2
+                ? stop === 1
+                  ? "cycle"
+                  : "walk"
+                : "walk";
+          return {
+            hex_index: BigInt(hexIndex),
+            h3_index: BigInt(`0x${list[hexIndex]!}`),
+            best_station_name: stop === 1 ? "Victoria" : "Bank",
+            walk_mins: resolvedMode === "cycle" ? 6 : 11,
+            access_mode: resolvedMode,
+            scheduled_mins: stop === 1 ? 24 : 20,
+            p50_mins: stop === 1 ? 27 : 22,
+            p90_mins: stop === 1 ? 31 : 25,
+            dominant_risk: { summary: "Low delay risk" },
+            legs: [
+              {
+                kind: "Transit" as const,
+                route_name: "Victoria Line",
+                mode: "Tube" as const,
+                from_stop_name: "Victoria",
+                to_stop_name: "King's Cross St. Pancras",
+                duration_mins: 12,
+                p_cancel_bps: 20,
+                p90_delay_s: 90,
+              },
+            ],
+          };
+        },
+      ),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(router.load_cycles).toHaveBeenCalledWith(cyclesBytes);
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      engineSource: "wasm",
+      hasCycles: true,
+    });
+
+    // Query with cycle mode and out-of-range maxAccessMins=300 -> clamped to 30.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode: "cycle",
+        maxAccessMins: 300,
+      },
+    });
+    expect(router.query_isochrone).not.toHaveBeenCalled();
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      1,
+      30,
+    );
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+        hasCycles: true,
+      },
+    });
+    if (messages[1]?.type === "ISOCHRONE_RESULT") {
+      expect(messages[1].payload.cells.map((c) => c.h3Index)).toEqual(
+        cycleHexes,
+      );
+    }
+
+    // Query with combined "both" mode and negative maxAccessMins -> clamped to 0.
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: canaryWharfPin,
+        maxCutoffMins: 60,
+        accessMode: "both",
+        maxAccessMins: -5,
+      },
+    });
+    expect(router.hex_h3_indices_for_access).toHaveBeenCalledWith(2);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      2,
+      0,
+    );
+
+    // Explain union hex in couple mode: Pin A resolves "cycle", Pin B resolves "walk".
+    const targetHex = second;
+    const expectedUnionId = unionHexes.indexOf(targetHex);
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 4,
+      h3Index: targetHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+      accessMode: "both",
+      maxAccessMins: 15,
+    });
+    expect(router.explain_hex_with_access).toHaveBeenCalledWith(
+      expectedUnionId,
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      2,
+      15,
+    );
+    expect(messages[3]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      requestId: 4,
+      explanation: {
+        accessMode: "cycle",
+        pinAAccessMode: "cycle",
+        pinBAccessMode: "walk",
+      },
+    });
+  });
+
+  it("falls back to walk mode when cycles are unavailable and marks direct-walk cells as walk", async () => {
+    const bundle = makeMockBundle();
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      has_cycles: () => false,
+      query_isochrone: vi.fn(),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [65535, 50],
+        p50_mins: [65535, 55],
+        p90_mins: [65535, 60],
+      })),
+      explain_hex: vi.fn(),
+      explain_hex_with_access: vi.fn((hexIndex: number) => ({
+        hex_index: BigInt(hexIndex),
+        h3_index: BigInt(`0x${[first, second][hexIndex]!}`),
+        best_station_name: "Victoria",
+        walk_mins: 6,
+        access_mode: "cycle",
+        scheduled_mins: 50,
+        p50_mins: 55,
+        p90_mins: 60,
+        legs: [],
+      })),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      hasCycles: false,
+    });
+
+    // Requesting "cycle" when hasCycles is false falls back cleanly to walk (code 0).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode: "cycle",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      0,
+      15,
+    );
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        hasCycles: false,
+      },
+    });
+
+    // Direct walk-only route forces accessMode to "walk".
+    const [secondLat, secondLng] = cellToLatLng(second);
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 3,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: { lat: secondLat, lng: secondLng, label: "Nearby Office" },
+      pinB: null,
+      accessMode: "cycle",
+      maxAccessMins: 15,
+    });
+    expect(messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        accessMode: "walk",
+        pinAAccessMode: "walk",
+        legs: [],
+      },
+    });
   });
 });

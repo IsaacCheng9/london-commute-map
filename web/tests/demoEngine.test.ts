@@ -890,4 +890,139 @@ describe("LondonDemoEngine", () => {
       ]);
     }
   });
+
+  it("filters by maxAccessMins, expands reach with cycle mode, and takes the minimum in both mode", () => {
+    const pin = hubToPinInput(kingsCross);
+    const walk30 = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 30,
+    });
+    const walk5 = engine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+    const cycle10 = engine.computeIsochrone({
+      requestId: 3,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "cycle",
+      maxAccessMins: 10,
+    });
+    const walk10 = engine.computeIsochrone({
+      requestId: 4,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 10,
+    });
+    const both10 = engine.computeIsochrone({
+      requestId: 5,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "both",
+      maxAccessMins: 10,
+    });
+
+    expect(walk30.hasCycles).toBe(true);
+
+    const reachableCount = (cells: typeof walk30.cells) =>
+      cells.filter((cell) => cell.p90Mins !== null).length;
+
+    expect(reachableCount(walk5.cells)).toBeLessThan(
+      reachableCount(walk30.cells),
+    );
+    expect(reachableCount(cycle10.cells)).toBeGreaterThan(
+      reachableCount(walk10.cells),
+    );
+
+    const walkMap = new Map(walk10.cells.map((c) => [c.h3Index, c]));
+    const cycleMap = new Map(cycle10.cells.map((c) => [c.h3Index, c]));
+    let sawWalkFaster = false;
+    let sawCycleFaster = false;
+
+    for (const cell of both10.cells) {
+      const w = walkMap.get(cell.h3Index)!.p90Mins;
+      const c = cycleMap.get(cell.h3Index)!.p90Mins;
+      const expected =
+        w === null ? c : c === null ? w : Math.min(w, c);
+      expect(cell.p90Mins).toBe(expected);
+      if (w !== null && c !== null && w < c) {
+        sawWalkFaster = true;
+      }
+      if (c !== null && (w === null || c < w)) {
+        sawCycleFaster = true;
+      }
+    }
+    expect(sawWalkFaster).toBe(true);
+    expect(sawCycleFaster).toBe(true);
+
+    // Right at Hatfield station: walking (1 min) beats cycling (3 min with lock overhead).
+    const stationHex = engine.getStationHex("hatfield")!;
+    const bothAtStation = engine.explainHex(
+      stationHex,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "both",
+      30,
+    );
+    expect(bothAtStation.accessMode).toBe("walk");
+    expect(bothAtStation.pinAAccessMode).toBe("walk");
+
+    // Outer hex where cycling is strictly faster than walking.
+    const cycleFasterCell = both10.cells.find((cell) => {
+      const w = walkMap.get(cell.h3Index)!.p90Mins;
+      const c = cycleMap.get(cell.h3Index)!.p90Mins;
+      return c !== null && (w === null || c < w);
+    })!;
+    const bothOuter = engine.explainHex(
+      cycleFasterCell.h3Index,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "both",
+      10,
+    );
+    expect(bothOuter.accessMode).toBe("cycle");
+    expect(bothOuter.pinAAccessMode).toBe("cycle");
+
+    const coupleCycle = engine.explainHex(
+      cycleFasterCell.h3Index,
+      "p90",
+      "morning",
+      pin,
+      hubToPinInput(canaryWharf),
+      undefined,
+      "cycle",
+      10,
+    );
+    expect(coupleCycle.accessMode).toBe("cycle");
+    expect(coupleCycle.pinAAccessMode).toBe("cycle");
+    expect(coupleCycle.pinBAccessMode).toBe("cycle");
+  });
 });

@@ -105,6 +105,7 @@ export function createRouterWorkerHandler(
             type: "INIT_READY",
             requestId: message.requestId,
             engineSource: activeSource,
+            hasCycles: wasmEngine ? wasmEngine.hasCycles : true,
             notice: snapshotNotice,
           });
           return;
@@ -119,6 +120,8 @@ export function createRouterWorkerHandler(
             payload: {
               ...result,
               requestId: message.payload.requestId,
+              hasCycles:
+                result.hasCycles ?? (wasmEngine ? wasmEngine.hasCycles : true),
               snapshotNotice,
               ...(snapshotModes ? { snapshotModes } : {}),
             },
@@ -138,6 +141,8 @@ export function createRouterWorkerHandler(
               eveningDepartMins: message.eveningDepartMins,
               satLateDepartMins: message.satLateDepartMins,
             },
+            message.accessMode,
+            message.maxAccessMins,
           );
           deps.postMessage({
             type: "EXPLAIN_RESULT",

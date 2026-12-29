@@ -7,12 +7,16 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import {
+  DEFAULT_ACCESS_MODE,
+  DEFAULT_MAX_ACCESS_MINS,
+  MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   formatClockMins,
   formatReliabilityLabel,
   isHomebound,
   resolveCommuteTimes,
+  type AccessMode,
   type CommuteTimes,
   type HexCommuteCell,
   type HexExplanation,
@@ -20,6 +24,7 @@ import {
   type IsochroneResponse,
   type PinInput,
   type ReliabilityMode,
+  type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
@@ -63,6 +68,7 @@ interface EdgeDef {
 interface CandidateWalk {
   readonly stationId: string;
   readonly walkMins: number;
+  readonly cycleMins: number;
 }
 
 interface HexGeometryMeta {
@@ -89,6 +95,16 @@ const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
 const WALK_SPEED_M_PER_MIN = 75;
 const STREET_DETOUR_FACTOR = 1.25;
+const CYCLE_DETOUR_FACTOR = 1.3;
+const CYCLE_SPEED_KM_PER_HOUR = 15;
+const CYCLE_OVERHEAD_MINS = 2;
+
+function clampMaxAccessMins(value?: number): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return DEFAULT_MAX_ACCESS_MINS;
+  }
+  return Math.min(MAX_ACCESS_MINS, Math.max(0, Math.round(value)));
+}
 
 const LINES: Readonly<Record<string, LineProfile>> = {
   great_northern: {
@@ -1844,15 +1860,23 @@ export class LondonDemoEngine {
         continue;
       }
 
-      const walks: CandidateWalk[] = top.map((entry) => ({
-        stationId: entry.station.id,
-        walkMins: Math.max(
-          1,
-          Math.round(
-            (entry.distM * STREET_DETOUR_FACTOR) / WALK_SPEED_M_PER_MIN,
+      const walks: CandidateWalk[] = top.map((entry) => {
+        const distKm = entry.distM / 1000;
+        return {
+          stationId: entry.station.id,
+          walkMins: Math.max(
+            1,
+            Math.round(
+              (entry.distM * STREET_DETOUR_FACTOR) / WALK_SPEED_M_PER_MIN,
+            ),
           ),
-        ),
-      }));
+          cycleMins: Math.max(
+            1,
+            Math.ceil(((distKm * CYCLE_DETOUR_FACTOR) / CYCLE_SPEED_KM_PER_HOUR) * 60) +
+              CYCLE_OVERHEAD_MINS,
+          ),
+        };
+      });
 
       const proximityFactor = 1.03 - Math.min(primary.distM / 1800, 1) * 0.08;
       const noise = deterministicUnitNoise(h3Index) * 0.04;
@@ -1953,6 +1977,8 @@ export class LondonDemoEngine {
     const start = performance.now();
     const resolvedA = this.resolvePin(request.pinA);
     const resolvedB = request.pinB ? this.resolvePin(request.pinB) : null;
+    const accessMode: AccessMode = request.accessMode ?? DEFAULT_ACCESS_MODE;
+    const maxAccessMins = clampMaxAccessMins(request.maxAccessMins);
 
     const tablesA = this.getTablesForTarget(
       resolvedA.snappedStationId,
@@ -1970,6 +1996,8 @@ export class LondonDemoEngine {
         resolvedA,
         tablesA,
         request.mode,
+        accessMode,
+        maxAccessMins,
       );
       if (!resolvedB || !tablesB) {
         const activePinA = this.pickMode(evalA, request.mode);
@@ -1996,6 +2024,8 @@ export class LondonDemoEngine {
           resolvedB,
           tablesB,
           request.mode,
+          accessMode,
+          maxAccessMins,
         );
         const pinAMins = this.pickMode(evalA, request.mode);
         const pinBMins = this.pickMode(evalB, request.mode);
@@ -2033,6 +2063,7 @@ export class LondonDemoEngine {
       cells,
       computeMs,
       engineSource: "demo",
+      hasCycles: true,
       pinA: resolvedA,
       pinB: resolvedB,
     };
@@ -2045,8 +2076,12 @@ export class LondonDemoEngine {
     pinA: PinInput,
     pinB: PinInput | null,
     times?: Partial<CommuteTimes>,
+    accessMode?: AccessMode,
+    maxAccessMins?: number,
   ): HexExplanation {
     const resolvedTimes = resolveCommuteTimes(times);
+    const effectiveAccessMode: AccessMode = accessMode ?? DEFAULT_ACCESS_MODE;
+    const resolvedMaxAccessMins = clampMaxAccessMins(maxAccessMins);
     const hex = this.hexById.get(h3Index);
     if (!hex) {
       throw new Error(`Unknown H3 cell: ${h3Index}`);
@@ -2057,7 +2092,14 @@ export class LondonDemoEngine {
       resolvedA.snappedStationId,
       trip,
     );
-    const evalA = this.evaluateHexForPin(hex, resolvedA, tablesA, mode);
+    const evalA = this.evaluateHexForPin(
+      hex,
+      resolvedA,
+      tablesA,
+      mode,
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
+    );
     const aMode = this.pickMode(evalA, mode);
 
     const homeCoords: readonly [number, number] = [hex.lng, hex.lat];
@@ -2082,6 +2124,9 @@ export class LondonDemoEngine {
         h3Index: hex.h3Index,
         bestStationName: evalA.bestStationName,
         walkMins: evalA.walkMins,
+        ...(evalA.accessMode
+          ? { accessMode: evalA.accessMode, pinAAccessMode: evalA.accessMode }
+          : {}),
         ...(evalA.directWalkMins !== undefined
           ? { directWalkMins: evalA.directWalkMins }
           : {}),
@@ -2107,7 +2152,14 @@ export class LondonDemoEngine {
       resolvedB.snappedStationId,
       trip,
     );
-    const evalB = this.evaluateHexForPin(hex, resolvedB, tablesB, mode);
+    const evalB = this.evaluateHexForPin(
+      hex,
+      resolvedB,
+      tablesB,
+      mode,
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
+    );
 
     const bMode = this.pickMode(evalB, mode);
     const bindingIsA = aMode === null || (bMode !== null && aMode >= bMode);
@@ -2133,6 +2185,9 @@ export class LondonDemoEngine {
       h3Index: hex.h3Index,
       bestStationName: bindingEval.bestStationName,
       walkMins: bindingEval.walkMins,
+      ...(bindingEval.accessMode
+        ? { accessMode: bindingEval.accessMode }
+        : {}),
       ...(evalA.directWalkMins !== undefined
         ? { directWalkMins: evalA.directWalkMins }
         : {}),
@@ -2154,8 +2209,10 @@ export class LondonDemoEngine {
       legs: evalA.legs,
       pinAStationName: evalA.bestStationName,
       pinAWalkMins: evalA.walkMins,
+      ...(evalA.accessMode ? { pinAAccessMode: evalA.accessMode } : {}),
       pinBStationName: evalB.bestStationName,
       pinBWalkMins: evalB.walkMins,
+      ...(evalB.accessMode ? { pinBAccessMode: evalB.accessMode } : {}),
       ...(evalB.directWalkMins !== undefined
         ? { pinBDirectWalkMins: evalB.directWalkMins }
         : {}),
@@ -2456,6 +2513,8 @@ export class LondonDemoEngine {
     pin: ResolvedPin,
     tables: Record<ReliabilityMode, ModeRouteTable>,
     mode: ReliabilityMode,
+    accessMode: AccessMode,
+    maxAccessMins: number,
   ): {
     scheduledMins: number | null;
     p50Mins: number | null;
@@ -2464,13 +2523,42 @@ export class LondonDemoEngine {
     bestStationId?: string;
     bestStationName?: string;
     walkMins?: number;
+    accessMode?: ResolvedAccessMode;
     directWalkMins?: number;
     legs: readonly RouteLeg[];
   } {
-    const sched = this.extractLegs(hex, pin, tables, "scheduled");
-    const p50 = this.extractLegs(hex, pin, tables, "p50");
-    const p90 = this.extractLegs(hex, pin, tables, "p90");
-    const sat = this.extractLegs(hex, pin, tables, "sat_late");
+    const sched = this.extractLegs(
+      hex,
+      pin,
+      tables,
+      "scheduled",
+      accessMode,
+      maxAccessMins,
+    );
+    const p50 = this.extractLegs(
+      hex,
+      pin,
+      tables,
+      "p50",
+      accessMode,
+      maxAccessMins,
+    );
+    const p90 = this.extractLegs(
+      hex,
+      pin,
+      tables,
+      "p90",
+      accessMode,
+      maxAccessMins,
+    );
+    const sat = this.extractLegs(
+      hex,
+      pin,
+      tables,
+      "sat_late",
+      accessMode,
+      maxAccessMins,
+    );
 
     // Preserve strict monotonicity across integer rounding boundaries before capping.
     const rawScheduled = sched.total;
@@ -2520,6 +2608,7 @@ export class LondonDemoEngine {
         satLateMins,
         bestStationName: pin.label,
         walkMins: directWalk,
+        accessMode: "walk",
         directWalkMins: directWalkAlternative,
         legs: [],
       };
@@ -2533,6 +2622,7 @@ export class LondonDemoEngine {
       bestStationId: active.stationId,
       bestStationName: active.stationName,
       walkMins: active.walkMins,
+      accessMode: active.accessMode,
       directWalkMins: directWalkAlternative,
       legs: active.legs,
     };
@@ -2543,40 +2633,66 @@ export class LondonDemoEngine {
     pin: ResolvedPin,
     tables: Record<ReliabilityMode, ModeRouteTable>,
     mode: ReliabilityMode,
+    accessMode: AccessMode,
+    maxAccessMins: number,
   ): {
     total: number | null;
     stationId?: string;
     stationName?: string;
     walkMins?: number;
+    accessMode?: ResolvedAccessMode;
     legs: readonly RouteLeg[];
   } {
     const table = tables[mode];
     let bestTotal = Number.POSITIVE_INFINITY;
-    let bestWalk: CandidateWalk | undefined;
+    let bestStationId: string | undefined;
+    let bestAccessMins: number | undefined;
+    let bestAccessMode: ResolvedAccessMode | undefined;
     let bestPath: TransitPathResult | undefined;
+
+    const consider = (
+      stationId: string,
+      candidateAccessMode: ResolvedAccessMode,
+      accessMins: number,
+      path: TransitPathResult,
+    ) => {
+      if (accessMins > maxAccessMins) {
+        return;
+      }
+      const total = accessMins + path.totalMins + pin.snapWalkMins;
+      if (total <= MAX_ROUTABLE_MINS && total < bestTotal) {
+        bestTotal = total;
+        bestStationId = stationId;
+        bestAccessMins = accessMins;
+        bestAccessMode = candidateAccessMode;
+        bestPath = path;
+      }
+    };
 
     for (const walk of hex.walks) {
       const path = table.pathByStation.get(walk.stationId);
       if (!path) {
         continue;
       }
-      const total = walk.walkMins + path.totalMins + pin.snapWalkMins;
-      if (total <= MAX_ROUTABLE_MINS && total < bestTotal) {
-        bestTotal = total;
-        bestWalk = walk;
-        bestPath = path;
+      // Check walk before cycle so ties break in favour of walking.
+      if (accessMode === "walk" || accessMode === "both") {
+        consider(walk.stationId, "walk", walk.walkMins, path);
+      }
+      if (accessMode === "cycle" || accessMode === "both") {
+        consider(walk.stationId, "cycle", walk.cycleMins, path);
       }
     }
 
-    if (!bestPath || !bestWalk) {
+    if (!bestPath || !bestStationId || bestAccessMins === undefined) {
       return { total: null, legs: [] };
     }
 
     return {
       total: Math.round(bestTotal),
-      stationId: bestWalk.stationId,
-      stationName: this.stationMap.get(bestWalk.stationId)?.name,
-      walkMins: bestWalk.walkMins,
+      stationId: bestStationId,
+      stationName: this.stationMap.get(bestStationId)?.name,
+      walkMins: bestAccessMins,
+      accessMode: bestAccessMode,
       legs: bestPath.legs,
     };
   }
