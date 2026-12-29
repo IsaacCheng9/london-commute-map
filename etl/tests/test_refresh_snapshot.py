@@ -6,6 +6,7 @@ import argparse
 import importlib.util
 import io
 import json
+import logging
 import sys
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
@@ -1553,6 +1554,7 @@ def test_refresh_snapshot_end_to_end_preserves_rents_and_publishes(
 
 def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Fall back to 0-profile delays.bin when live samples are too sparse."""
     archive_path = _write_tfl_archive(
@@ -1583,19 +1585,21 @@ def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
     )
 
     out_dir = tmp_path / "out_sparse"
-    result = rs.refresh_snapshot(
-        out_dir=out_dir,
-        tfl_archive_path=archive_path,
-        osm_path=osm_path,
-        lookback_days=28,
-        dry_run=True,
-        today=date(2026, 12, 27),
-        built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
-        store=store,
-    )
+    with caplog.at_level(logging.WARNING, logger="refresh_snapshot"):
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            lookback_days=28,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store,
+        )
 
     assert result.publish_result.snapshot.delays_num_profiles == 0
     assert result.publish_result.snapshot.rents_num_hexes == 0
+    assert "falling back to 0-profile delays.bin" in caplog.text
     manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert "[below min samples]" in manifest_json["sources"]["tfl_live_days"]
 
@@ -2361,6 +2365,7 @@ def _write_tfl_archive_with_buses(
 )
 def test_refresh_snapshot_build_buses_end_to_end_and_summary(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
     lookback_days: int,
     expected_live_source: str,
 ) -> None:
@@ -2437,19 +2442,24 @@ def test_refresh_snapshot_build_buses_end_to_end_and_summary(
     )
 
     out_dir = tmp_path / "out_buses"
-    result = rs.refresh_snapshot(
-        out_dir=out_dir,
-        tfl_archive_path=archive_path,
-        osm_path=osm_path,
-        build_buses=True,
-        lookback_days=lookback_days,
-        prefix="snapshots",
-        update_latest=True,
-        dry_run=False,
-        today=date(2026, 12, 27),
-        built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
-        store=store,
-    )
+    with caplog.at_level(logging.WARNING, logger="refresh_snapshot"):
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_buses=True,
+            lookback_days=lookback_days,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store,
+        )
+
+    if lookback_days > 0:
+        assert "falling back to calibrated bus-only delays.bin" in caplog.text
+        assert "0-profile delays.bin" not in caplog.text
 
     snap = result.publish_result.snapshot
     assert snap.manifest.sources["tfl_live_days"] == expected_live_source

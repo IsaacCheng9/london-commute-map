@@ -45,7 +45,6 @@ from commute_etl.transxchange import (
     _NS as _TXC_NS,
 )
 from commute_etl.transxchange import (
-    _in_date_ranges,
     _parse_duration_s,
 )
 from commute_etl.walks import (
@@ -85,7 +84,7 @@ _PARALLEL_XML_THRESHOLD = 16
 _XML_CHUNK_SIZE = 8
 
 type _DateRange = tuple[date, date]
-type _ServicedOrgMap = dict[str, tuple[tuple[_DateRange, ...], tuple[_DateRange, ...]]]
+type _ServicedOrgMap = dict[str, tuple[_DateRange, ...]]
 _TChunk = TypeVar("_TChunk")
 
 _BUS_DAY_TAGS: dict[str, frozenset[int]] = {
@@ -219,15 +218,13 @@ def _parse_date_ranges(element: ET.Element, path: str) -> tuple[_DateRange, ...]
 
 
 def _extract_serviced_organisations(root: ET.Element) -> _ServicedOrgMap:
-    """Parse `<ServicedOrganisations>` into `code -> (working_days, holidays)`."""
+    """Parse `<ServicedOrganisations>` into `code -> holiday_ranges`."""
     orgs: _ServicedOrgMap = {}
     for org in root.iterfind("t:ServicedOrganisations/t:ServicedOrganisation", _TXC_NS):
         code = _clean_text(org.findtext("t:OrganisationCode", namespaces=_TXC_NS))
         if not code:
             continue
-        working_days = _parse_date_ranges(org, "t:WorkingDays")
-        holidays = _parse_date_ranges(org, "t:Holidays")
-        orgs[code] = (working_days, holidays)
+        orgs[code] = _parse_date_ranges(org, "t:Holidays")
     return orgs
 
 
@@ -239,8 +236,7 @@ def _day_in_date_ranges(day: date, ranges: Sequence[_DateRange]) -> bool:
 def _bus_profile_runs_on(
     profile: ET.Element,
     day: date,
-    serviced_orgs: Mapping[str, tuple[tuple[_DateRange, ...], tuple[_DateRange, ...]]]
-    | None = None,
+    serviced_orgs: Mapping[str, tuple[_DateRange, ...]] | None = None,
 ) -> bool:
     """Check whether a bus OperatingProfile runs on an ordinary calendar date.
 
@@ -252,14 +248,18 @@ def _bus_profile_runs_on(
         profile: TransXChange OperatingProfile element.
         day: Target calendar date.
         serviced_orgs: Optional mapping from `OrganisationCode` to
-            `(working_day_ranges, holiday_ranges)`.
+            `holiday_ranges`.
 
     Returns:
         True if the profile operates on `day`.
     """
-    if _in_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfNonOperation", day):
+    if _day_in_date_ranges(
+        day, _parse_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfNonOperation")
+    ):
         return False
-    if _in_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfOperation", day):
+    if _day_in_date_ranges(
+        day, _parse_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfOperation")
+    ):
         return True
 
     runs_regular = False
@@ -281,14 +281,8 @@ def _bus_profile_runs_on(
     for ref_elem in so_day_type.iterfind(
         "t:DaysOfNonOperation/t:Holidays/t:ServicedOrganisationRef", _TXC_NS
     ):
-        org_ranges = orgs.get(_clean_text(ref_elem.text))
-        if org_ranges is not None and _day_in_date_ranges(day, org_ranges[1]):
-            return False
-    for ref_elem in so_day_type.iterfind(
-        "t:DaysOfNonOperation/t:WorkingDays/t:ServicedOrganisationRef", _TXC_NS
-    ):
-        org_ranges = orgs.get(_clean_text(ref_elem.text))
-        if org_ranges is not None and _day_in_date_ranges(day, org_ranges[0]):
+        holiday_ranges = orgs.get(_clean_text(ref_elem.text))
+        if holiday_ranges is not None and _day_in_date_ranges(day, holiday_ranges):
             return False
 
     op_holiday_refs = [
@@ -298,25 +292,13 @@ def _bus_profile_runs_on(
         )
         if (code := _clean_text(el.text))
     ]
-    op_working_refs = [
-        code
-        for el in so_day_type.iterfind(
-            "t:DaysOfOperation/t:WorkingDays/t:ServicedOrganisationRef", _TXC_NS
-        )
-        if (code := _clean_text(el.text))
-    ]
-    if op_holiday_refs or op_working_refs:
+    if op_holiday_refs:
         matched_holiday = any(
-            (org_ranges := orgs.get(code)) is not None
-            and _day_in_date_ranges(day, org_ranges[1])
+            (holiday_ranges := orgs.get(code)) is not None
+            and _day_in_date_ranges(day, holiday_ranges)
             for code in op_holiday_refs
         )
-        matched_working = any(
-            (org_ranges := orgs.get(code)) is not None
-            and _day_in_date_ranges(day, org_ranges[0])
-            for code in op_working_refs
-        )
-        if not (matched_holiday or matched_working):
+        if not matched_holiday:
             return False
 
     return True
@@ -391,8 +373,6 @@ class _TimingLinkSpec:
     run_s: int
     from_wait_s: int
     to_wait_s: int
-    from_pass: bool
-    to_pass: bool
 
 
 def _build_pattern_link_specs(
@@ -423,8 +403,6 @@ def _build_pattern_link_specs(
             to_wait_s = _parse_optional_duration_s(
                 link.findtext("t:To/t:WaitTime", namespaces=_TXC_NS)
             )
-            from_pass = link.findtext("t:From/t:Activity", namespaces=_TXC_NS) == "pass"
-            to_pass = link.findtext("t:To/t:Activity", namespaces=_TXC_NS) == "pass"
             specs.append(
                 _TimingLinkSpec(
                     link_id=link.attrib.get("id", ""),
@@ -433,8 +411,6 @@ def _build_pattern_link_specs(
                     run_s=run_s,
                     from_wait_s=from_wait_s,
                     to_wait_s=to_wait_s,
-                    from_pass=from_pass,
-                    to_pass=to_pass,
                 )
             )
         sections[sec_id] = specs
@@ -476,22 +452,18 @@ def _compute_relative_calls(
                 to_wait_s = ov_to_wait
 
         if idx == 0:
-            if not link.from_pass:
-                elapsed_s += from_wait_s
-                calls.append((link.from_ref, 0, elapsed_s))
-            else:
-                elapsed_s += from_wait_s
+            elapsed_s += from_wait_s
+            calls.append((link.from_ref, 0, elapsed_s))
         elif from_wait_s > 0:
             elapsed_s += from_wait_s
-            if calls and calls[-1][0] == link.from_ref:
+            if calls[-1][0] == link.from_ref:
                 prev_ref, prev_arr_s, _ = calls[-1]
                 calls[-1] = (prev_ref, prev_arr_s, elapsed_s)
 
         elapsed_s += run_s
         arrival_s = elapsed_s
         elapsed_s += to_wait_s
-        if not link.to_pass:
-            calls.append((link.to_ref, arrival_s, elapsed_s))
+        calls.append((link.to_ref, arrival_s, elapsed_s))
 
     return tuple(calls)
 

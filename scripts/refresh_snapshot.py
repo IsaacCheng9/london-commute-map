@@ -1315,10 +1315,15 @@ def refresh_snapshot(
                 or "No delay profiles produced" not in str(exc)
             ):
                 raise
+            fallback_desc = (
+                "calibrated bus-only delays.bin"
+                if build_buses
+                else "0-profile delays.bin"
+            )
             logger.warning(
                 "Live TfL Parquet files have not yet reached minimum sample "
-                "thresholds for any (line, window); falling back to 0-profile "
-                "delays.bin."
+                "thresholds for any (line, window); falling back to %s.",
+                fallback_desc,
             )
             fallback_sources = _build_manifest_sources(
                 tfl_archive_source=tfl_archive_source,

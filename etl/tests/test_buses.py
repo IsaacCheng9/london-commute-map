@@ -54,6 +54,9 @@ _ALL_WEEK = (
 _WEEKDAYS = (
     "<RegularDayType><DaysOfWeek><MondayToFriday/></DaysOfWeek></RegularDayType>"
 )
+_MON_TO_SAT = (
+    "<RegularDayType><DaysOfWeek><MondayToSaturday/></DaysOfWeek></RegularDayType>"
+)
 _SUNDAY_ONLY = "<RegularDayType><DaysOfWeek><Sunday/></DaysOfWeek></RegularDayType>"
 _SATURDAY_ONLY = "<RegularDayType><DaysOfWeek><Saturday/></DaysOfWeek></RegularDayType>"
 
@@ -340,6 +343,20 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
         "<DepartureTime>01:30:00</DepartureTime>"
         "<DepartureDayShift>1</DepartureDayShift></VehicleJourney>"
+        # MondayToSaturday journeys: run on target weekday (09:00) and
+        # Saturday (23:00), and do NOT run on Sunday (00:30).
+        f"<VehicleJourney><OperatingProfile>{_MON_TO_SAT}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_M2S_AM</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>09:00:00</DepartureTime></VehicleJourney>"
+        f"<VehicleJourney><OperatingProfile>{_MON_TO_SAT}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_M2S_SAT</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>23:00:00</DepartureTime></VehicleJourney>"
+        f"<VehicleJourney><OperatingProfile>{_MON_TO_SAT}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_M2S_SUN_EXCL</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>00:30:00</DepartureTime></VehicleJourney>"
     )
     archive = _write_nested_tfl_archive(
         tmp_path / "journey-planner-timetables.zip",
@@ -362,13 +379,16 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
     )
     assert all(c.name.endswith(" (Bus)") for c in net.clusters)
 
-    # 5 surviving trips: AM (480), PM (1050), Sat 23:15 (1395),
-    # Sun 00:45 shifted (1485), Sat shifted 01:30 (1530).
+    # 7 surviving trips: AM (480), MondayToSaturday AM (540), PM (1050),
+    # MondayToSaturday Sat 23:00 (1380), Sat 23:15 (1395), Sun 00:45 shifted
+    # (1485), Sat shifted 01:30 (1530).
     trip_summaries = sorted(
         (t.window_mask, t.arrivals[0], t.departures[0]) for t in net.trips
     )
     assert trip_summaries == [
         (WINDOW_WEEKDAY_AM, 480, 483),
+        (WINDOW_WEEKDAY_AM, 540, 543),
+        (WINDOW_SATURDAY_LATE, 1380, 1383),
         (WINDOW_SATURDAY_LATE, 1395, 1398),
         (WINDOW_SATURDAY_LATE, 1485, 1488),
         (WINDOW_SATURDAY_LATE, 1530, 1533),
@@ -376,7 +396,11 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
     ]
     # Consecutive calls in the same H3 hex kept first arrival (480) and last
     # departure (480 + 3 = 483)!
-    am_trip = next(t for t in net.trips if t.window_mask == WINDOW_WEEKDAY_AM)
+    am_trip = next(
+        t
+        for t in net.trips
+        if t.window_mask == WINDOW_WEEKDAY_AM and t.arrivals[0] == 480
+    )
     assert am_trip.arrivals == (480, 486, 489)
     assert am_trip.departures == (483, 486, 489)
 
@@ -767,6 +791,52 @@ def test_parse_tfl_bus_network_respects_serviced_organisation_day_type(
         8 * 60 + 15,
         8 * 60 + 30,
     ]
+
+
+def test_parse_tfl_bus_network_special_days_without_end_date(
+    tmp_path: Path,
+) -> None:
+    """Treat SpecialDaysOperation DateRange without EndDate as a single day."""
+    non_op_single_day = (
+        f"{_WEEKDAYS}"
+        "<SpecialDaysOperation><DaysOfNonOperation>"
+        "<DateRange><StartDate>2027-01-19</StartDate></DateRange>"
+        "</DaysOfNonOperation></SpecialDaysOperation>"
+    )
+    op_single_day = (
+        f"{_SUNDAY_ONLY}"
+        "<SpecialDaysOperation><DaysOfOperation>"
+        "<DateRange><StartDate>2027-01-19</StartDate></DateRange>"
+        "</DaysOfOperation></SpecialDaysOperation>"
+    )
+    journeys = (
+        f"<VehicleJourney><OperatingProfile>{non_op_single_day}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_NON_OP</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>08:00:00</DepartureTime></VehicleJourney>"
+        f"<VehicleJourney><OperatingProfile>{op_single_day}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_OP</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>08:30:00</DepartureTime></VehicleJourney>"
+    )
+    xml_dir = tmp_path / "single_day_special_xmls"
+    xml_dir.mkdir()
+    (xml_dir / "tfl_40-38-_-y05-1.xml").write_text(
+        _bus_xml(line="38", journeys=journeys),
+        encoding="utf-8",
+    )
+
+    # On 2027-01-19: DaysOfNonOperation drops 08:00; DaysOfOperation adds 08:30.
+    on_day = parse_tfl_bus_network(
+        xml_dir, weekday=date(2027, 1, 19), saturday=SATURDAY
+    )
+    assert [t.arrivals[0] for t in on_day.trips] == [8 * 60 + 30]
+
+    # On 2027-01-20: single-day ranges no longer match, so 08:00 runs alone.
+    next_day = parse_tfl_bus_network(
+        xml_dir, weekday=date(2027, 1, 20), saturday=SATURDAY
+    )
+    assert [t.arrivals[0] for t in next_day.trips] == [8 * 60]
 
 
 def test_parse_tfl_bus_network_vj_timing_overrides_and_mid_route_waits(
