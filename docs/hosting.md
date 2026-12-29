@@ -2,8 +2,8 @@
 
 This repository runs at £0/month on Cloudflare's free tiers:
 
-- **Cloudflare Pages** serves the static Vite bundle from `web/dist` alongside the caching and security rules in [web/public/_headers](../web/public/_headers).
-- **Cloudflare R2** hosts the precomputed binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`), the compiled `router-wasm` assets (`router_wasm.js`, `router_wasm_bg.wasm`), and the Greater London Protomaps `.pmtiles` basemap.
+- **Cloudflare Pages** serves the static Vite bundle from `web/dist` alongside the compiled `router-wasm` assets (`router_wasm.js`, `router_wasm_bg.wasm`) under `/wasm/` (built and bundled automatically by [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml)) and the caching and security rules in [web/public/_headers](../web/public/_headers).
+- **Cloudflare R2** hosts the precomputed binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`) and the Greater London Protomaps `.pmtiles` basemap. You only need to upload `router-wasm` to R2 if you explicitly override `VITE_WASM_URL`.
 
 Everything below assumes you already have a Cloudflare account and an R2 bucket (the same bucket used by `etl/` works, or you can use a dedicated public assets bucket).
 
@@ -11,7 +11,7 @@ Everything below assumes you already have a Cloudflare account and an R2 bucket 
 
 1. In the Cloudflare dashboard, open **R2 Object Storage**, select your bucket, and open **Settings**.
 2. Under **Public Access**, connect a **Custom Domain** (for example `assets.example.com`) rather than relying on the `r2.dev` development URL. Custom domains enable Cloudflare edge caching and avoid `r2.dev` rate limits.
-3. Apply [infra/r2-cors.json](../infra/r2-cors.json) with Wrangler so browsers can issue cross-origin `Range` requests for PMTiles and fetch binary snapshots and WASM modules:
+3. Apply [infra/r2-cors.json](../infra/r2-cors.json) with Wrangler so browsers can issue cross-origin `Range` requests for PMTiles and fetch binary snapshots (plus WASM modules if you override `VITE_WASM_URL`):
 
 ```bash
 npx wrangler r2 bucket cors set <BUCKET_NAME> --file infra/r2-cors.json
@@ -85,11 +85,13 @@ npx wrangler pages project create london-commute-map --production-branch=main
 | `CLOUDFLARE_PAGES_PROJECT` | Yes | `london-commute-map` |
 | `VITE_PMTILES_URL` | Optional | `https://assets.example.com/basemap/london.pmtiles` |
 | `VITE_SNAPSHOT_BASE_URL` | Optional | `https://assets.example.com/v1/latest` |
-| `VITE_WASM_URL` | Optional | Defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
+| `VITE_WASM_URL` | Optional | Defaults to `/wasm/router_wasm.js` in Pages deploys (override to load WASM from R2 or another URL) |
 
 See [web/.env.example](../web/.env.example) for local development equivalents.
 
-Pushes to `main` touching `web/**` stay skipped in [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml) until `CLOUDFLARE_PAGES_PROJECT` is set, so CI stays green before hosting is activated. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/`.
+During deployment, [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml) compiles `router-wasm` for `wasm32-unknown-unknown`, runs `wasm-bindgen --target web`, and bundles `router_wasm.js` and `router_wasm_bg.wasm` into `web/dist/wasm/`. Because `VITE_WASM_URL` defaults to `/wasm/router_wasm.js`, R2 only needs binary snapshots and `.pmtiles` unless you explicitly override `VITE_WASM_URL`.
+
+Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, or `.github/workflows/pages-deploy.yml` stay skipped until `CLOUDFLARE_PAGES_PROJECT` is set, so CI stays green before hosting is activated. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
 
 ## 4. Verify Range requests, CORS, and WASM loading
 
@@ -131,13 +133,13 @@ Confirm `access-control-allow-methods` includes `GET` and `access-control-allow-
 ### Check WASM MIME type, snapshots, and Pages headers
 
 ```bash
-curl -sS -I -H "Origin: <ORIGIN>" "<SNAPSHOT_BASE_URL>/router_wasm_bg.wasm"
+curl -sS -I "<PAGES_URL>/wasm/router_wasm_bg.wasm"
 curl -sS -I -H "Origin: <ORIGIN>" "<SNAPSHOT_BASE_URL>/timetable.bin"
 curl -sS -I "<PAGES_URL>/"
 ```
 
 Confirm:
 
-- `router_wasm_bg.wasm` returns `content-type: application/wasm` and `access-control-allow-origin: <ORIGIN>` so `WebAssembly.instantiateStreaming` succeeds in the worker.
+- `<PAGES_URL>/wasm/router_wasm_bg.wasm` returns `content-type: application/wasm` and `cache-control: public, max-age=300` so `WebAssembly.instantiateStreaming` succeeds in the worker and redeploys propagate quickly (if overriding `VITE_WASM_URL` to R2, check `<SNAPSHOT_BASE_URL>/router_wasm_bg.wasm` with `Origin: <ORIGIN>` instead and confirm `access-control-allow-origin: <ORIGIN>`).
 - `timetable.bin` returns `200 OK` with `access-control-allow-origin: <ORIGIN>`.
 - `<PAGES_URL>/` returns `cache-control: public, max-age=300` alongside `x-content-type-options: nosniff`, `referrer-policy: strict-origin-when-cross-origin`, and `permissions-policy: geolocation=(), microphone=(), camera=()`.
