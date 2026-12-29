@@ -245,7 +245,7 @@ uv run commute-etl snapshot build \
 - Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`; when omitted, valid empty binaries are written.
 - `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
 
-`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache):
+`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). Publishing a snapshot without cycles also deletes any existing `h3_cycles.bin` under the target prefixes.
 
 ```bash
 uv run commute-etl snapshot publish \

@@ -1708,8 +1708,8 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help="Build and publish complete routing snapshot bundles.",
         description=(
             "Build self-contained v1 snapshot directories (timetable.bin, "
-            "delays.bin, h3_walks.bin, rents.bin, manifest.json) and publish "
-            "them to Cloudflare R2."
+            "delays.bin, h3_walks.bin, optional h3_cycles.bin, rents.bin, "
+            "manifest.json) and publish them to Cloudflare R2."
         ),
     )
     snapshot_parser.set_defaults(
@@ -1721,8 +1721,9 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "build",
         help="Build a complete v1 snapshot directory.",
         description=(
-            "Build timetable.bin, delays.bin, h3_walks.bin, rents.bin, and "
-            "manifest.json in one validated snapshot directory."
+            "Build timetable.bin, delays.bin, h3_walks.bin, optional "
+            "h3_cycles.bin, rents.bin, and manifest.json in one validated "
+            "snapshot directory."
         ),
     )
     build_parser.add_argument(

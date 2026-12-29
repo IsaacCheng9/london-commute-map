@@ -84,8 +84,6 @@ class FakeS3Client:
     def __init__(self, initial: Mapping[str, bytes] | None = None) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
         self.upload_log: list[tuple[str, dict[str, Any] | None]] = []
-        self.delete_log: list[list[str]] = []
-        self.events: list[tuple[str, str]] = []
         self.list_prefixes: list[str] = []
         if initial:
             for key, payload in initial.items():
@@ -103,7 +101,6 @@ class FakeS3Client:
         self.upload_log.append(
             (Key, dict(ExtraArgs) if ExtraArgs is not None else None)
         )
-        self.events.append(("upload", Key))
 
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
         """Write stored bytes to Filename."""
@@ -126,18 +123,15 @@ class FakeS3Client:
 
     def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
         """Return stored object byte length."""
-        self.events.append(("head", Key))
         return {"ContentLength": len(self.objects[(Bucket, Key)])}
 
     def delete_objects(
         self, *, Bucket: str, Delete: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        """Remove deleted keys from the fake bucket and record events."""
+        """Remove deleted keys from the fake bucket."""
         keys = [item["Key"] for item in Delete["Objects"]]
-        self.delete_log.append(keys)
         for key in keys:
             self.objects.pop((Bucket, key), None)
-            self.events.append(("delete", key))
         return {}
 
 
