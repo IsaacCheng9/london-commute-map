@@ -97,6 +97,7 @@ const STREET_DETOUR_FACTOR = 1.25;
 const CYCLE_DETOUR_FACTOR = 1.3;
 const CYCLE_SPEED_KM_PER_HOUR = 15;
 const CYCLE_OVERHEAD_MINS = 2;
+const DEMO_LAST_SOLD_BASE_DAYS = Date.UTC(2026, 8, 1) / 86_400_000;
 
 const LINES: Readonly<Record<string, LineProfile>> = {
   great_northern: {
@@ -2114,6 +2115,8 @@ export class LondonDemoEngine {
       resolvedA.lng,
       resolvedA.lat,
     ];
+    const priceSample =
+      hex.medianPriceKGbp > 0 ? this.demoPriceSample(hex.h3Index) : {};
 
     if (!pinB) {
       const driver = this.buildDegradationDriver(
@@ -2149,6 +2152,7 @@ export class LondonDemoEngine {
         medianRent2BedGbp: hex.medianRent2BedGbp,
         medianRent3BedGbp: hex.medianRent3BedGbp,
         medianPriceKGbp: hex.medianPriceKGbp,
+        ...priceSample,
         homeCoords,
         officeCoords,
         legs: evalA.legs,
@@ -2216,6 +2220,7 @@ export class LondonDemoEngine {
       medianRent2BedGbp: hex.medianRent2BedGbp,
       medianRent3BedGbp: hex.medianRent3BedGbp,
       medianPriceKGbp: hex.medianPriceKGbp,
+      ...priceSample,
       homeCoords,
       officeCoords,
       pinBOfficeCoords: [resolvedB.lng, resolvedB.lat],
@@ -2232,6 +2237,17 @@ export class LondonDemoEngine {
       pinBLegs: evalB.legs,
       degradationDriver: coupleDriver,
       reliabilityNotice: DEMO_NOTICE,
+    };
+  }
+
+  private demoPriceSample(
+    h3Index: string,
+  ): Pick<HexExplanation, "priceSalesCount" | "lastSoldDays"> {
+    const countUnit = deterministicUnitNoise(`${h3Index}:sales`) + 0.5;
+    const dateUnit = deterministicUnitNoise(`${h3Index}:last_sold`) + 0.5;
+    return {
+      priceSalesCount: 8 + Math.floor(countUnit * 35),
+      lastSoldDays: DEMO_LAST_SOLD_BASE_DAYS + Math.floor(dateUnit * 91),
     };
   }
 

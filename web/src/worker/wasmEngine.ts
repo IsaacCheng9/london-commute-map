@@ -463,6 +463,21 @@ export class WasmEngine {
     };
   }
 
+  private priceSample(
+    h3: string,
+  ): Pick<HexExplanation, "priceSalesCount" | "lastSoldDays"> {
+    const id = this.rentIds.get(h3);
+    if (id === undefined) return {};
+    const { rents } = this;
+    if (rents.medianPriceKGbp[id]! === 0) return {};
+    const priceSalesCount = rents.priceSalesCount[id]!;
+    const lastSoldDays = rents.lastSoldDays[id]!;
+    return {
+      ...(priceSalesCount > 0 ? { priceSalesCount } : {}),
+      ...(lastSoldDays > 0 ? { lastSoldDays } : {}),
+    };
+  }
+
   private formatNearestStation(
     edge: { stop: number; mins: number } | undefined,
   ): {
@@ -778,6 +793,7 @@ export class WasmEngine {
         resolvedMaxAccessMins,
       )(id),
       ...this.housing(h3Index),
+      ...this.priceSample(h3Index),
       homeCoords: [homeLng, homeLat],
       officeCoords: [a.lng, a.lat],
       ...(b ? { pinBOfficeCoords: [b.lng, b.lat] as const } : {}),

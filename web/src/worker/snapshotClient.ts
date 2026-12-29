@@ -3,6 +3,7 @@ export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR";
 export const SNAPSHOT_FORMAT_VERSION = 1;
 export const LCMR_VERSION_V1 = 1;
 export const LCMR_VERSION_V2 = 2;
+export const LCMR_VERSION_V3 = 3;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -64,6 +65,8 @@ export interface RentSnapshot {
   readonly medianRent2BedGbp: Uint16Array;
   readonly medianRent3BedGbp: Uint16Array;
   readonly medianPriceKGbp: Uint16Array;
+  readonly priceSalesCount: Uint16Array;
+  readonly lastSoldDays: Uint16Array;
 }
 
 export interface SnapshotManifest {
@@ -327,7 +330,7 @@ export function parseH3WalksBinary(
 }
 
 /**
- * Parse and validate an LCMR (rents.bin) v1 or v2 columnar binary snapshot.
+ * Parse and validate an LCMR (rents.bin) v1, v2, or v3 columnar binary snapshot.
  */
 export function parseRentsBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -337,11 +340,16 @@ export function parseRentsBinary(
     bytes,
     "LCMR",
     LCMR_HEADER_BYTES,
-    [LCMR_VERSION_V1, LCMR_VERSION_V2],
+    [LCMR_VERSION_V1, LCMR_VERSION_V2, LCMR_VERSION_V3],
   );
 
   const numHexes = view.getUint32(8, true);
-  const bytesPerHex = version === LCMR_VERSION_V2 ? 18 : 12;
+  const bytesPerHex =
+    version === LCMR_VERSION_V3
+      ? 22
+      : version === LCMR_VERSION_V2
+        ? 18
+        : 12;
   const expectedLength = LCMR_HEADER_BYTES + bytesPerHex * numHexes;
   if (bytes.byteLength !== expectedLength) {
     throw new Error(
@@ -369,7 +377,7 @@ export function parseRentsBinary(
   let medianRent1BedGbp: Uint16Array;
   let medianRent2BedGbp: Uint16Array;
   let medianRent3BedGbp: Uint16Array;
-  if (version === LCMR_VERSION_V2) {
+  if (version >= LCMR_VERSION_V2) {
     medianRent1BedGbp = readUint16Column(view, offset, numHexes);
     offset += 2 * numHexes;
     medianRent2BedGbp = readUint16Column(view, offset, numHexes);
@@ -383,6 +391,18 @@ export function parseRentsBinary(
   }
 
   const medianPriceKGbp = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+
+  let priceSalesCount: Uint16Array;
+  let lastSoldDays: Uint16Array;
+  if (version === LCMR_VERSION_V3) {
+    priceSalesCount = readUint16Column(view, offset, numHexes);
+    offset += 2 * numHexes;
+    lastSoldDays = readUint16Column(view, offset, numHexes);
+  } else {
+    priceSalesCount = new Uint16Array(numHexes);
+    lastSoldDays = new Uint16Array(numHexes);
+  }
 
   return {
     header: {
@@ -397,6 +417,8 @@ export function parseRentsBinary(
     medianRent2BedGbp,
     medianRent3BedGbp,
     medianPriceKGbp,
+    priceSalesCount,
+    lastSoldDays,
   };
 }
 
@@ -593,8 +615,8 @@ async function fetchOptionalCycles(
 
 /**
  * Load and validate the four binary snapshot files (v1 timetable/delays/walks,
- * v1 or v2 rents), optional manifest.json, and optional h3_cycles.bin from an
- * R2 base URL.
+ * v1, v2, or v3 rents), optional manifest.json, and optional h3_cycles.bin from
+ * an R2 base URL.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,
