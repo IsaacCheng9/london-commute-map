@@ -6,52 +6,55 @@
 
 **Find where you could live in London, based on how long the commute really takes – including on a bad day.**
 
-Most commute maps assume every train runs on time. This one also shows what happens when trains are late or cancelled, and how long it takes to get home late on a Saturday. Pick an office, and the map colours each neighbourhood by its door-to-door time, including walking and changes.
+Try the live map at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
-![Commute times to King's Cross on a bad day, with the journey from Peckham Rye broken down step by step](https://github.com/user-attachments/assets/1d9c487c-90ef-406d-b2ca-1c9ae9ea2abd)
+Most commute maps assume every train runs on time. This one also models what happens when trains are late or cancelled, and how long it takes to get home late on a Saturday. Pick an office, and the map colours each neighbourhood by its door-to-door time, including walking and changes.
+
+![Commute times to King's Cross on real Tube and DLR timetables, with the 41-minute journey from Cutty Sark for Maritime Greenwich shown on the map and broken down step by step](https://github.com/user-attachments/assets/1d2625ab-015c-400b-a32b-501797462f9c)
 
 > [!NOTE]
-> This is a work in progress. The map runs on built-in demo data, so its times, delays and rents are illustrative. See [Project Status](#project-status) for what uses real data.
+> The live site runs the Rust/WebAssembly routing engine on real Tube and DLR timetables, OpenStreetMap walking times, and ONS/HM Land Registry rents and sale prices. Overground, Elizabeth line, National Rail and empirical live delays are still in progress, so P50 and P90 currently match the scheduled timetable on the live site. Running `npm run dev` locally defaults to the built-in demo network for zero-setup startup. See [Project Status](#project-status) for details.
 
 **Contents:** [Features](#features) · [Screenshots](#screenshots) · [Run It Locally](#run-it-locally) · [How It Works](#how-it-works) · [Project Status](#project-status) · [Data Sources](#data-sources)
 
 ## Features
 
-- **Four views of the same commute** – switch between them and watch the reachable area shrink:
+- **Four views of the same commute** – switch between them to compare scheduled, typical, bad-day and late-night reach:
 
   | View | What it shows |
   | --- | --- |
   | Scheduled | On a weekday, if every train runs on time |
   | P50 | A typical day – half of journeys take this long or less |
   | P90 | A bad day – 9 in 10 journeys take this long or less |
-  | Sat 23:30 | Getting home when you leave at 23:30 on a Saturday |
+  | Sat 23:30 | Getting home late on a Saturday (default departure 23:30) |
 
-- **Morning and evening commutes** – switch weekday views between arriving by 09:00 and leaving the office at 17:30
-- **Journey breakdown** – click a neighbourhood to see each walk, train and change, and which part is most likely to go wrong
-- **Two offices** – find areas that work for both you and a partner
-- **Rents** – colour the map by monthly rent, or fade out areas over your budget
-- **Any workplace** – choose one of 11 office areas or drop your own pin
+- **Configurable commute times** – switch weekday views between arriving at work (`Arrive by` 07:30–10:00, default 09:00) and leaving the office (`Leave at` 16:30–19:30, default 17:30), or adjust late-Saturday departures (22:30–00:30, default 23:30)
+- **Journey breakdown, route overlay and direct walks** – click a neighbourhood to highlight its train legs and interchanges on the map, inspect each walk, ride and delay risk, and see a direct-walk alternative when the office is within 35 minutes on foot (direct walks up to 30 minutes cap the commute time)
+- **Two workplaces** – enable a second workplace to find areas that suit both commuters, colouring each neighbourhood by the longer of the two journeys
+- **Rents by bedroom count** – switch between `1-bed`, `2-bed`, `3-bed` and `All` monthly rents, colour the map by rent band, or fade out areas over your budget
+- **Any workplace and location search** – pick one of 11 London office areas, search by UK postcode, station or neighbourhood, or drop your own pin on the map
+- **Shareable links and reset** – the URL stays in sync with your current filters and selected area, with `Share link` to copy the link and `Reset` to return to defaults
 
 ## Screenshots
 
 <details>
-<summary>The same commute if every train runs on time</summary>
+<summary>Scheduled weekday morning commutes to King's Cross</summary>
 
-![Scheduled commute times to King's Cross](https://github.com/user-attachments/assets/ba507d11-e77b-4cc9-bbf5-580f2a516a53)
-
-</details>
-
-<details>
-<summary>Areas that suit two offices, even on a bad day</summary>
-
-![Commute times on a bad day that work for both King's Cross and Canary Wharf](https://github.com/user-attachments/assets/10786d72-a55b-48db-8e76-c14a105a97ca)
+![Scheduled weekday morning commute times to King's Cross across Greater London on real Tube and DLR timetables](https://github.com/user-attachments/assets/0bc3c9b5-538f-4ad0-bdd8-334256e85049)
 
 </details>
 
 <details>
-<summary>Areas you can reach on a bad day, coloured by monthly rent</summary>
+<summary>Areas that suit two workplaces (King's Cross and Canary Wharf)</summary>
 
-![Areas within reach of King's Cross on a bad day, coloured by monthly rent](https://github.com/user-attachments/assets/6d9f4541-0694-4c57-88fc-530a32d333b1)
+![Commute times that work for both King's Cross and Canary Wharf, showing the dual-workplace overlap across London](https://github.com/user-attachments/assets/30eda7f5-7261-4e4e-aaa7-7af4b863ff50)
+
+</details>
+
+<details>
+<summary>Areas within reach of King's Cross, coloured by 1-bed monthly rent</summary>
+
+![Areas within reach of King's Cross coloured by real ONS 1-bed monthly rent bands across London](https://github.com/user-attachments/assets/08aebb24-ce8b-4fdb-9b64-60d7a2e7dcfc)
 
 </details>
 
@@ -107,7 +110,7 @@ The panel should now say 'WASM Engine' instead of 'Demo Engine'.
 
 ### 3. Real London Data
 
-This builds real Tube and DLR timetables and walking times. You need [`uv`](https://docs.astral.sh/uv/), which also installs Python. The two downloads total about 320 MB, and no API keys are needed.
+This builds a complete Tube and DLR snapshot bundle (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin` and `manifest.json`). You need [`uv`](https://docs.astral.sh/uv/), which also installs Python. The timetable and street downloads total about 320 MB, and no API keys are needed.
 
 ```bash
 mkdir -p data/tfl data/osm
@@ -117,24 +120,19 @@ curl -Lo data/osm/greater-london-latest.osm.pbf \
   https://download.geofabrik.de/europe/united-kingdom/england/greater-london-latest.osm.pbf
 ```
 
-Choose an ordinary weekday and Saturday in the next few weeks, then run:
+Choose an ordinary weekday and Saturday in the next few weeks, then build a validated snapshot directory:
 
 ```bash
 cd etl
 uv sync
-uv run commute-etl tfl timetable \
-  --archive ../data/tfl/journey-planner-timetables.zip \
+uv run commute-etl snapshot build \
+  --tfl-archive ../data/tfl/journey-planner-timetables.zip \
   --weekday 2027-01-19 --saturday 2027-01-23 \
-  --out ../data/tfl/stop_times.parquet
-uv run commute-etl timetable build \
-  --stop-times ../data/tfl/stop_times.parquet \
-  --out ../data/timetable.bin --stations-out ../data/stations.parquet
-uv run commute-etl walks build \
   --osm ../data/osm/greater-london-latest.osm.pbf \
-  --stations ../data/stations.parquet --out ../data/h3_walks.bin
+  --out-dir ../data/snapshot
 ```
 
-The map isn't ready for these yet. It also needs rents and delay data, and nothing builds the delay data so far. The [data pipeline guide](etl/README.md) covers the other commands, including rents and live TfL data, and which ones need an API key.
+You can also run each stage separately (`tfl timetable`, `timetable build`, `walks build`, `delays build`, and `rents prep` / `rents build`) and pass delay or housing files into `snapshot build`. To test the resulting folder in the map locally, serve `data/snapshot` alongside the compiled WASM files from Step 2 (or point `VITE_WASM_URL` at them) and start `web/` with `VITE_SNAPSHOT_BASE_URL`. See the [data pipeline guide](etl/README.md) for all commands, housing and delay options, and which workflows need API keys.
 
 ### 4. Tests and Checks
 
@@ -168,13 +166,13 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 
 | Part | Status |
 | --- | --- |
-| Map | Works with demo data, including morning and evening switching (the demo uses the same times both ways) |
-| Routing engine | Works with sample data |
-| Tube and DLR timetables | Built from TfL data, for weekday mornings, weekday evenings and late Saturdays |
-| Walking times | Built from OpenStreetMap |
-| Rents and sale prices | Can be built, but the source files need preparing by hand |
-| Delays and cancellations | Live TfL data is being collected, but isn't used yet |
-| Overground, Elizabeth line and National Rail | Not started, as TfL's timetables don't include them |
+| Map | Live at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/) on Cloudflare Pages and R2, with configurable commute times, location search, route overlays, bedroom rent bands, dual workplaces, shareable links and reset |
+| Routing engine | Rust/WASM engine bundled with the Pages deploy and checked against a 150 KiB gzip size budget in CI; all four binary formats have shared cross-language golden tests |
+| Tube and DLR timetables | Built from TfL data for weekday mornings, weekday evenings and late Saturdays, with weekly automated snapshot refreshes via [`snapshot-refresh.yml`](.github/workflows/snapshot-refresh.yml) |
+| Walking times | Built from OpenStreetMap footpaths onto H3 resolution-9 cells |
+| Rents and sale prices | Automated via `rents prep` and `rents build`, writing `LCMR` v2 bedroom-band rents (`1-bed`, `2-bed`, `3-bed` and all) from ONS private rents (PIPR), ONS postcodes (ONSPD) and HM Land Registry Price Paid Data |
+| Delays and cancellations | `delays build` supports TfL Excess Journey Time (EJT) priors and live TfL recordings polled every 15 minutes and compacted nightly; empirical delay profiles are not yet enabled in the published snapshot |
+| Overground, Elizabeth line and National Rail | National Rail ATOC CIF parser (`rail timetable`) is ready and awaiting Rail Data Marketplace credentials; Overground and Elizabeth line timetables are not yet integrated |
 
 ## Data Sources
 

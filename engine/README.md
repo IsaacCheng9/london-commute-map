@@ -36,9 +36,11 @@ The engine reads four files. This section is the reference for all of them. Ever
 | File | Name | Header | Contents | Built by |
 | --- | --- | --- | --- | --- |
 | [`timetable.bin`](#timetablebin) | `LCMT` | 36 bytes | Stops, routes, trips and changes | [`timetable build`](../etl/README.md#tube-and-dlr-timetables) |
-| [`delays.bin`](#delaysbin) | `LCMD` | 12 bytes | Cancellation rates and delays | Nothing yet |
+| [`delays.bin`](#delaysbin) | `LCMD` | 12 bytes | Cancellation rates and delays | [`delays build`](../etl/README.md#delays-and-cancellations) |
 | [`h3_walks.bin`](#h3_walksbin) | `LCMW` | 20 bytes | Walking times from stations | [`walks build`](../etl/README.md#walking-times) |
 | [`rents.bin`](#rentsbin) | `LCMR` | 12 bytes | Median rents and sale prices | [`rents build`](../etl/README.md#rents-and-sale-prices) |
+
+All four formats have shared cross-language golden fixtures – [`timetable.bin`](router-core/tests/golden/timetable.bin), [`delays_v1.bin`](router-core/tests/golden/delays_v1.bin), [`walks_v1.bin`](router-core/tests/golden/walks_v1.bin) and [`rents_v2.bin`](router-core/tests/golden/rents_v2.bin) – tested across Rust (`router-core`), Python (`etl`) and TypeScript (`web`) to keep every writer and decoder on the same binary layout.
 
 Fields are listed below in file order. An `offsets` array has one more entry than the items it describes: item `i` owns the values from `offsets[i]` up to `offsets[i + 1]`.
 
@@ -59,8 +61,6 @@ The header continues with seven `u32` counts: stops, routes, trips, route stops,
 | `transfer_offsets`, `transfer_to_stop`, `transfer_walk_mins` | `u32`, `u16`, `u8` | Walks from each stop |
 | `stop_name_offsets`, `stop_names_utf8` | `u32`, `u8` | Stop names |
 | `route_name_offsets`, `route_names_utf8` | `u32`, `u8` | Route names |
-
-The Python writer and this decoder are both tested against [`timetable.bin`](router-core/tests/golden/timetable.bin), which keeps them on the same layout.
 
 ### `delays.bin`
 
@@ -99,7 +99,7 @@ Decoders also accept legacy `version = 1` files (12 bytes per hexagon, containin
 
 ## Development
 
-[`rust-toolchain.toml`](../rust-toolchain.toml) sets the Rust version, which `rustup` installs on first use. The main checks are in the [main README](../README.md#4-tests-and-checks). CI also checks the browser version:
+[`rust-toolchain.toml`](../rust-toolchain.toml) sets the Rust version, which `rustup` installs on first use. The main checks are in the [main README](../README.md#4-tests-and-checks). [`.github/workflows/rust-ci.yml`](../.github/workflows/rust-ci.yml) also checks the browser build, runs the Node binding test below, and enforces a 150 KiB (`153,600` bytes with `gzip -9`) size budget on the release `router_wasm_bg.wasm` binary:
 
 ```bash
 cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings

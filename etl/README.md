@@ -5,9 +5,14 @@ Python commands that turn public transport, street and housing data into the fil
 | Command | What it does | Needs a key |
 | --- | --- | --- |
 | [`tfl timetable`](#tube-and-dlr-timetables) | Reads TfL's published Tube and DLR timetables | No |
+| [`rail timetable`](#national-rail-timetables) | Reads National Rail ATOC CIF timetables | No (feed download needs a Rail Data Marketplace account) |
 | [`timetable build`](#tube-and-dlr-timetables) | Builds `timetable.bin` and the station list | No |
 | [`walks build`](#walking-times) | Builds `h3_walks.bin`, the walking times around each station | No |
+| [`delays build`](#delays-and-cancellations) | Builds `delays.bin` from TfL EJT priors and/or live recordings | No |
+| [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
+| [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
+| [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
 | [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
 | [`tfl compact`](#live-tfl-data) | Merges a day of recordings into one file | Cloudflare R2 |
 | [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance | Rail Data Marketplace |
@@ -64,7 +69,7 @@ uv run commute-etl timetable build \
   --stations-out ../data/stations.parquet
 ```
 
-Always build both together, because walking times refer to stations by their position in the list. Only trips running in one of these time windows are kept:
+Always build both together, because walking times refer to stations by their position in the list. Pass `--delay-profiles` (written by [`delays build`](#delays-and-cancellations)) to wire each trip to a delay profile, and optionally `--delays` to check every assigned profile ID is in bounds. Only trips running in one of these time windows are kept:
 
 | Window | Trips running between | Mask |
 | --- | --- | --- |
@@ -77,6 +82,23 @@ TfL's timetables don't say how long it takes to change trains, so these are esti
 - Changing lines at a station takes 4 minutes.
 - The Circle, District, Hammersmith & City and Metropolitan lines share platforms, so changing between them takes no extra time.
 - Stations up to 500 m apart are linked on foot. The walk assumes 4.8 km/h over 1.3 times the straight-line distance, plus the 4 minutes when changing trains.
+
+## National Rail Timetables
+
+Convert a National Rail ATOC CIF `.zip` archive or loose `.MCA` schedule file into `stop_times.parquet` with the same schema as `tfl timetable`:
+
+```bash
+uv run commute-etl rail timetable \
+  --archive ../data/rail/ttisf.zip \
+  --weekday 2027-01-19 \
+  --saturday 2027-01-23 \
+  --merge-with ../data/tfl/stop_times.parquet \
+  --out ../data/stop_times_all.parquet
+```
+
+- `--msn` points to an explicit Master Station Names (`.MSN`) file; if omitted, it is auto-discovered from the archive or sibling directory.
+- `--merge-with` concatenates the parsed National Rail stop times onto an existing `stop_times.parquet` (such as TfL Tube and DLR), ready for `timetable build`.
+- By default, stops are filtered to the London commuter-belt bounding box (`50.7` to `52.3` latitude, `-1.4` to `1.0` longitude). Pass `--no-bbox` to keep all Great Britain stations.
 
 ## Walking Times
 
@@ -97,16 +119,49 @@ uv run commute-etl walks build \
 - `--parquet-out` also writes a readable copy.
 - `--stations` accepts any CSV or Parquet file with `station_id`, `lat`, `lon` and, optionally, `name`. IDs must count up from 0 without gaps.
 
+## Delays and Cancellations
+
+Build `delays.bin` (`LCMD` v1) from TfL Excess Journey Time (EJT) / Lost Customer Hours priors and/or live `tfl poll` Parquet recordings:
+
+```bash
+uv run commute-etl delays build \
+  --ejt ../data/tfl/ejt.csv \
+  --tfl-statuses ../data/tfl/statuses \
+  --tfl-arrivals ../data/tfl/arrivals \
+  --out ../data/delays.bin \
+  --profiles-out ../data/delay_profiles.parquet
+```
+
+- `--ejt` accepts a CSV or Parquet table of TfL EJT priors per line; `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or a directory of files from `tfl poll` or compacted daily R2 extracts.
+- Live `(line, window)` metrics override EJT priors once they reach `--min-live-samples` observations (default `50`).
+- `--profiles-out` writes a `.parquet` or `.json` profile mapping table for `commute-etl timetable build --delay-profiles`.
+
 ## Rents and Sale Prices
 
-This combines rents from the Office for National Statistics (ONS) with sale prices from HM Land Registry. Unlike the timetables, the source files need preparing first, as described below.
+This combines rents from the Office for National Statistics (ONS) with sale prices from HM Land Registry. Use `rents prep` to download and tidy raw ONS workbooks or CSVs (such as ONS PIPR), ONSPD postcode archives and HM Land Registry Price Paid Data CSVs into ready-to-use Parquet tables:
+
+```bash
+uv run commute-etl rents prep \
+  --ons-url "https://www.ons.gov.uk/..." \
+  --onspd-raw ../data/raw/ONSPD.zip \
+  --ppd-raw ../data/raw/pp-2026.csv \
+  --since-date 2025-01-01 \
+  --raw-dir ../data/raw \
+  --out-dir ../data/housing
+```
+
+- Pass local files via `--ons-raw`, `--onspd-raw` and `--ppd-raw`, or download them with `--ons-url`, `--onspd-url` and `--ppd-url` (cached in `--raw-dir`, re-downloaded with `--force`).
+- `--out-dir` writes `postcodes.parquet`, `ons_rents.parquet` and `ppd.parquet` (or override individual paths with `--onspd-out`, `--ons-out` and `--ppd-out`).
+- `--ons-sheet` and `--rent-column` override workbook detection when needed; `--bbox` sets the ONSPD WGS84 bounding box (default `51.0,-1.0,52.0,0.7`); `--since-date`, `--postcodes` and `--postcode-prefix` filter PPD rows.
+
+Then aggregate them onto H3 resolution-9 hexagons (`LCMR` v2 with `1-bed`, `2-bed`, `3-bed` and all-property rents):
 
 ```bash
 uv run commute-etl rents build \
-  --postcodes ../data/onspd_london.parquet \
-  --ons-rents ../data/ons_private_rents.csv \
-  --ppd ../data/ppd_london.csv \
-  --since-date 2024-01-01 \
+  --postcodes ../data/housing/postcodes.parquet \
+  --ons-rents ../data/housing/ons_rents.parquet \
+  --ppd ../data/housing/ppd.parquet \
+  --since-date 2025-01-01 \
   --min-ppd-sales 3 \
   --hex-filter ../data/h3_walks.bin \
   --out ../data/rents.bin \
@@ -133,7 +188,7 @@ All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suff
 | MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
 | LAD code | `ladcd`, `lad`, `oslaua`, then the latest year of `ladYYcd` (such as `lad25cd`) | Optional; enables the LAD fallback |
 
-`--ons-rents` needs a tidy table with rents in columns, not the original ONS workbook.
+`--ons-rents` needs a tidy table with rents in columns (produced by `rents prep`), not the original ONS workbook.
 
 | Column | Accepted aliases, in order | Use |
 | --- | --- | --- |
@@ -155,6 +210,38 @@ Area codes must match those in the postcode lookup, including the LSOA and MSOA 
 | `Record Status` | `record_status` | Exclude deletions (D) when present |
 
 </details>
+
+## Packaging and Publishing Snapshots
+
+`snapshot build` assembles and cross-validates all five files (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin` and `manifest.json`) in one directory:
+
+```bash
+uv run commute-etl snapshot build \
+  --tfl-archive ../data/tfl/journey-planner-timetables.zip \
+  --weekday 2027-01-19 \
+  --saturday 2027-01-23 \
+  --osm ../data/osm/greater-london-latest.osm.pbf \
+  --rents-bin ../data/rents.bin \
+  --out-dir ../build/snapshot
+```
+
+- Pass either `--tfl-archive` (with `--weekday` and `--saturday`) or a pre-built `--stop-times` Parquet file, and either `--osm` or a pre-built `--walks-bin`.
+- Optional delay inputs (`--ejt`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`; when omitted, valid empty binaries are written.
+- `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
+
+`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache):
+
+```bash
+uv run commute-etl snapshot publish \
+  --snapshot-dir ../build/snapshot \
+  --prefix snapshots \
+  --update-latest \
+  --dry-run
+```
+
+Drop `--dry-run` to perform the upload (using the `R2_*` credentials below).
+
+For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), caches the Greater London OSM extract (`--osm-cache`), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch.
 
 ## Live TfL Data
 
