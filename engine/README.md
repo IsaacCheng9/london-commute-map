@@ -80,7 +80,9 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 | `hex_h3_indices` | `u64` | H3 cells in ascending order |
 | `station_edge_offsets` | `u32` | Where each station's walks start |
 | `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
-| `edge_walk_mins` | `u8` | Walking minutes, `0` to `30` |
+| `edge_walk_mins` | `u8` | Access minutes, `0` to `30` |
+
+An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`.
 
 ### `rents.bin`
 
@@ -111,4 +113,4 @@ To test the compiled JavaScript exports, build them as in [step 2 of the main RE
 node engine/router-wasm/tests/explain_hex.mjs target/pkg
 ```
 
-In JavaScript, `explain_hex` returns `h3_index` and `hex_index` as `BigInt`. Keep the H3 index as a `BigInt`, or use `h3_index.toString(16)`, because a plain number loses digits. Pass the hexagon's position in as an ordinary number.
+In JavaScript, `explain_hex` and `explain_hex_with_access` return `h3_index` and `hex_index` as `BigInt`. Keep the H3 index as a `BigInt`, or use `h3_index.toString(16)`, because a plain number loses digits. Pass the hexagon's position in as an ordinary number.

@@ -295,7 +295,9 @@ pub struct HexExplanation {
     pub h3_index: u64,
     pub best_station_id: Option<u16>,
     pub best_station_name: Option<String>,
+    /// Station access time in minutes (holds cycling minutes when `access_mode` is `"cycle"`).
     pub walk_mins: Option<u8>,
+    /// Selected access mode (`"walk"` or `"cycle"`) for access-aware queries, or `None` for legacy queries and unreachable hexes.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -1032,9 +1034,15 @@ pub fn explain_union_hex_from_results(
 
     // Prefer walking when walk and cycle achieve the exact same scheduled total.
     let (best_station, access_mode) = if cycle_best.scheduled_mins < walk_best.scheduled_mins {
-        (cycle_best.best_station, Some("cycle".to_owned()))
+        (
+            cycle_best.best_station,
+            Some(AccessMode::Cycle.as_str().to_owned()),
+        )
     } else if walk_best.best_station.is_some() {
-        (walk_best.best_station, Some("walk".to_owned()))
+        (
+            walk_best.best_station,
+            Some(AccessMode::Walk.as_str().to_owned()),
+        )
     } else {
         (None, None)
     };

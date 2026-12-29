@@ -1825,6 +1825,7 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
     assert_eq!(AccessMode::from_u8(3), None);
     assert_eq!(AccessMode::Walk.as_str(), "walk");
     assert_eq!(AccessMode::Cycle.as_str(), "cycle");
+    assert_eq!(AccessMode::WalkOrCycle.as_str(), "walk_or_cycle");
 
     // Three trips on st -> dst so scheduled (20m), P50 (30m), and P90 (40m)
     // all differ under the non-empty delay profile.

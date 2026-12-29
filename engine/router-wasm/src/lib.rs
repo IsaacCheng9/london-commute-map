@@ -12,6 +12,23 @@ use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryMode, RaptorQuery};
 use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
 use wasm_bindgen::prelude::*;
 
+struct CycleAccess {
+    table: WalkTable,
+    union_index: AccessUnionIndex,
+}
+
+enum ResolvedAccess<'a> {
+    Single {
+        mode: AccessMode,
+        table: &'a WalkTable,
+    },
+    Union {
+        walks: &'a WalkTable,
+        cycles: &'a WalkTable,
+        union_index: &'a AccessUnionIndex,
+    },
+}
+
 /// Stateful WebAssembly router holding decoded binary snapshots in linear memory.
 #[wasm_bindgen]
 pub struct WasmRouter {
@@ -19,8 +36,7 @@ pub struct WasmRouter {
     delays: DelayTable,
     walks: WalkTable,
     rents: RentTable,
-    cycles: Option<WalkTable>,
-    union_index: Option<AccessUnionIndex>,
+    cycles: Option<CycleAccess>,
 }
 
 impl WasmRouter {
@@ -49,70 +65,78 @@ impl WasmRouter {
             walks,
             rents,
             cycles: None,
-            union_index: None,
         })
     }
 
     /// Decode and validate an optional `h3_cycles.bin` table and precompute the
     /// walk-and-cycle H3 union index.
     pub fn load_cycles_slice(&mut self, cycles_bytes: &[u8]) -> Result<(), String> {
-        let cycles = WalkTable::from_bytes(cycles_bytes).map_err(|e| format!("cycles: {e}"))?;
-        cycles
+        let table = WalkTable::from_bytes(cycles_bytes).map_err(|e| format!("cycles: {e}"))?;
+        table
             .validate_against_timetable(&self.timetable)
             .map_err(|e| format!("cycles/timetable mismatch: {e}"))?;
-        let union_index = AccessUnionIndex::build(&self.walks, &cycles);
-        self.cycles = Some(cycles);
-        self.union_index = Some(union_index);
+        let union_index = AccessUnionIndex::build(&self.walks, &table);
+        self.cycles = Some(CycleAccess { table, union_index });
         Ok(())
     }
 
-    fn resolve_access_mode(&self, access_mode: u8) -> Result<AccessMode, String> {
+    fn resolve_access(&self, access_mode: u8) -> Result<ResolvedAccess<'_>, String> {
         let parsed = AccessMode::from_u8(access_mode).ok_or_else(|| {
             format!("invalid access_mode {access_mode} (expected 0=Walk, 1=Cycle, 2=WalkOrCycle)")
         })?;
-        if parsed != AccessMode::Walk && self.cycles.is_none() {
-            return Err("cycling table not loaded; call load_cycles() first".to_owned());
+        match parsed {
+            AccessMode::Walk => Ok(ResolvedAccess::Single {
+                mode: AccessMode::Walk,
+                table: &self.walks,
+            }),
+            AccessMode::Cycle => {
+                let cycles = self.cycles.as_ref().ok_or_else(|| {
+                    "cycling table not loaded; call load_cycles() first".to_owned()
+                })?;
+                Ok(ResolvedAccess::Single {
+                    mode: AccessMode::Cycle,
+                    table: &cycles.table,
+                })
+            }
+            AccessMode::WalkOrCycle => {
+                let cycles = self.cycles.as_ref().ok_or_else(|| {
+                    "cycling table not loaded; call load_cycles() first".to_owned()
+                })?;
+                Ok(ResolvedAccess::Union {
+                    walks: &self.walks,
+                    cycles: &cycles.table,
+                    union_index: &cycles.union_index,
+                })
+            }
         }
-        Ok(parsed)
     }
 
     fn resolve_access_and_max(
         &self,
         access_mode: u8,
         max_access_mins: u8,
-    ) -> Result<AccessMode, String> {
+    ) -> Result<ResolvedAccess<'_>, String> {
         if max_access_mins > MAX_WALK_MINS {
             return Err(format!(
                 "max_access_mins {max_access_mins} exceeds maximum {MAX_WALK_MINS}"
             ));
         }
-        self.resolve_access_mode(access_mode)
+        self.resolve_access(access_mode)
     }
 
     /// Return the number of H3 hexes for the requested access mode.
     pub fn compute_num_hexes_for_access(&self, access_mode: u8) -> Result<usize, String> {
-        match self.resolve_access_mode(access_mode)? {
-            AccessMode::Walk => Ok(self.walks.num_hexes()),
-            AccessMode::Cycle => Ok(self.cycles.as_ref().map_or(0, WalkTable::num_hexes)),
-            AccessMode::WalkOrCycle => Ok(self
-                .union_index
-                .as_ref()
-                .map_or(0, AccessUnionIndex::num_hexes)),
+        match self.resolve_access(access_mode)? {
+            ResolvedAccess::Single { table, .. } => Ok(table.num_hexes()),
+            ResolvedAccess::Union { union_index, .. } => Ok(union_index.num_hexes()),
         }
     }
 
     /// Return the sorted H3 cell indices for the requested access mode.
     pub fn compute_hex_h3_indices_for_access(&self, access_mode: u8) -> Result<Vec<u64>, String> {
-        match self.resolve_access_mode(access_mode)? {
-            AccessMode::Walk => Ok(self.walks.hex_h3_indices.clone()),
-            AccessMode::Cycle => Ok(self
-                .cycles
-                .as_ref()
-                .map_or_else(Vec::new, |c| c.hex_h3_indices.clone())),
-            AccessMode::WalkOrCycle => Ok(self
-                .union_index
-                .as_ref()
-                .map_or_else(Vec::new, |u| u.hex_h3_indices.clone())),
+        match self.resolve_access(access_mode)? {
+            ResolvedAccess::Single { table, .. } => Ok(table.hex_h3_indices.clone()),
+            ResolvedAccess::Union { union_index, .. } => Ok(union_index.hex_h3_indices.clone()),
         }
     }
 
@@ -143,40 +167,23 @@ impl WasmRouter {
                 .map_err(|e| e.to_string())?;
 
         match access {
-            AccessMode::Walk => Ok(project_monte_carlo_to_hexes_with_max_walk(
+            ResolvedAccess::Single { table, .. } => Ok(project_monte_carlo_to_hexes_with_max_walk(
                 &station_res,
-                &self.walks,
+                table,
                 max_access_mins,
             )),
-            AccessMode::Cycle => {
-                let cycles = self
-                    .cycles
-                    .as_ref()
-                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
-                Ok(project_monte_carlo_to_hexes_with_max_walk(
-                    &station_res,
-                    cycles,
-                    max_access_mins,
-                ))
-            }
-            AccessMode::WalkOrCycle => {
-                let cycles = self
-                    .cycles
-                    .as_ref()
-                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
-                let union_index = self
-                    .union_index
-                    .as_ref()
-                    .ok_or_else(|| "cycling union index not initialised".to_owned())?;
-                Ok(project_monte_carlo_to_union_hexes(
-                    &station_res,
-                    &self.walks,
-                    cycles,
-                    union_index,
-                    max_access_mins,
-                    max_access_mins,
-                ))
-            }
+            ResolvedAccess::Union {
+                walks,
+                cycles,
+                union_index,
+            } => Ok(project_monte_carlo_to_union_hexes(
+                &station_res,
+                walks,
+                cycles,
+                union_index,
+                max_access_mins,
+                max_access_mins,
+            )),
         }
     }
 
@@ -242,12 +249,12 @@ impl WasmRouter {
         };
 
         match access {
-            AccessMode::Walk => {
+            ResolvedAccess::Single { mode, table } => {
                 let mut exp = explain_hex_with_max_walk(
                     hex_index as usize,
                     &self.timetable,
                     &self.delays,
-                    &self.walks,
+                    table,
                     Some(&self.rents),
                     &query,
                     num_draws,
@@ -256,57 +263,29 @@ impl WasmRouter {
                 )
                 .map_err(|e| e.to_string())?;
                 if exp.best_station_id.is_some() {
-                    exp.access_mode = Some("walk".to_owned());
+                    exp.access_mode = Some(mode.as_str().to_owned());
                 }
                 Ok(exp)
             }
-            AccessMode::Cycle => {
-                let cycles = self
-                    .cycles
-                    .as_ref()
-                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
-                let mut exp = explain_hex_with_max_walk(
-                    hex_index as usize,
-                    &self.timetable,
-                    &self.delays,
-                    cycles,
-                    Some(&self.rents),
-                    &query,
-                    num_draws,
-                    seed,
-                    max_access_mins,
-                )
-                .map_err(|e| e.to_string())?;
-                if exp.best_station_id.is_some() {
-                    exp.access_mode = Some("cycle".to_owned());
-                }
-                Ok(exp)
-            }
-            AccessMode::WalkOrCycle => {
-                let cycles = self
-                    .cycles
-                    .as_ref()
-                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
-                let union_index = self
-                    .union_index
-                    .as_ref()
-                    .ok_or_else(|| "cycling union index not initialised".to_owned())?;
-                explain_union_hex(
-                    hex_index as usize,
-                    &self.timetable,
-                    &self.delays,
-                    &self.walks,
-                    cycles,
-                    union_index,
-                    Some(&self.rents),
-                    &query,
-                    num_draws,
-                    seed,
-                    max_access_mins,
-                    max_access_mins,
-                )
-                .map_err(|e| e.to_string())
-            }
+            ResolvedAccess::Union {
+                walks,
+                cycles,
+                union_index,
+            } => explain_union_hex(
+                hex_index as usize,
+                &self.timetable,
+                &self.delays,
+                walks,
+                cycles,
+                union_index,
+                Some(&self.rents),
+                &query,
+                num_draws,
+                seed,
+                max_access_mins,
+                max_access_mins,
+            )
+            .map_err(|e| e.to_string()),
         }
     }
 
