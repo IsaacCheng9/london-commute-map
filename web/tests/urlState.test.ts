@@ -18,7 +18,6 @@ import {
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
-  formatWeekdayTripLabel,
   getOfficeHub,
   getRentForBand,
   hubToPinInput,
@@ -466,12 +465,6 @@ describe("urlState", () => {
     expect(formatClockMins(1440)).toBe("00:00");
     expect(formatClockMins(1470)).toBe("00:30");
 
-    expect(
-      formatWeekdayTripLabel("morning", { morningArriveMins: 510 }),
-    ).toBe("To Work by 08:30");
-    expect(
-      formatWeekdayTripLabel("evening", { eveningDepartMins: 1080 }),
-    ).toBe("Home from 18:00");
     expect(
       formatReliabilityLabel("sat_late", { satLateDepartMins: 1440 }),
     ).toBe("Sat 00:00");

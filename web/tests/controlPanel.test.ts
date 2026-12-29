@@ -1141,7 +1141,12 @@ describe("ControlPanel mobile bottom sheet", () => {
     }
     const narrowBlock = stylesCss.slice(narrowStart, i);
 
-    expect(narrowBlock).toMatch(/\.header-meta-row\s*\{[^}]*gap\s*:\s*6px 4px/);
+    expect(narrowBlock).toMatch(
+      /\.header-meta-row\s*\{[^}]*flex-wrap\s*:\s*nowrap[^}]*gap\s*:\s*6px 4px[^}]*min-height\s*:\s*20px/,
+    );
+    expect(narrowBlock).toMatch(
+      /\.control-panel__subtitle\s*\{[^}]*white-space\s*:\s*nowrap[^}]*overflow\s*:\s*hidden[^}]*text-overflow\s*:\s*ellipsis/,
+    );
     expect(narrowBlock).toMatch(
       /\.status-pills,\s*\.header-actions\s*\{[^}]*gap\s*:\s*4px/,
     );
@@ -1149,6 +1154,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(narrowBlock).toMatch(
       /\.header-action-btn\s*\{[^}]*padding\s*:\s*4px 7px/,
     );
+    expect(narrowBlock).toMatch(/\.reach-strip\s*\{[^}]*flex-wrap\s*:\s*wrap/);
   });
 
   it("renders a compact inline trip selector alongside the time picker and disables it on Saturday", () => {

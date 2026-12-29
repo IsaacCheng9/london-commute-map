@@ -1921,14 +1921,23 @@ select:focus-visible {
   }
 }
 
-/* Keep demo status pills and header actions on one row on 360px phones. */
+/* Keep the header title row, status meta row, and reachability strip compact without overflow on 360px phones. */
 @media (max-width: 380px) {
   .control-panel__title {
     font-size: 1.02rem;
   }
 
   .header-meta-row {
+    flex-wrap: nowrap;
     gap: 6px 4px;
+    min-height: 20px;
+  }
+
+  .control-panel__subtitle {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .status-pills,
@@ -1942,6 +1951,12 @@ select:focus-visible {
 
   .header-action-btn {
     padding: 4px 7px;
+  }
+
+  .reach-strip {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    padding: 5px 7px;
   }
 }
 

@@ -178,17 +178,6 @@ export function formatClockMins(mins: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/** Format the weekday trip toggle label using the configured clock time. */
-export function formatWeekdayTripLabel(
-  trip: WeekdayTrip,
-  times?: Partial<CommuteTimes>,
-): string {
-  const resolved = resolveCommuteTimes(times);
-  return trip === "morning"
-    ? `To Work by ${formatClockMins(resolved.morningArriveMins)}`
-    : `Home from ${formatClockMins(resolved.eveningDepartMins)}`;
-}
-
 /** Format the reliability horizon label using the configured Saturday clock time. */
 export function formatReliabilityLabel(
   mode: ReliabilityMode,
