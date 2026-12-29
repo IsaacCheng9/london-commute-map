@@ -96,6 +96,140 @@ try {
         );
         assert.notDeepEqual(evening1800.result.scheduled_mins, baselineResult.scheduled_mins);
     }
+
+    // Exercise access-mode and max-access exports before and after load_cycles.
+    assert.equal(router.has_cycles(), false);
+    assert.equal(router.num_hexes_for_access(0), router.num_hexes());
+    const walkH3Indices = router.hex_h3_indices_for_access(0);
+    assert.ok(walkH3Indices instanceof BigUint64Array);
+    assert.equal(typeof walkH3Indices[index], 'bigint');
+    assert.deepEqual(Array.from(walkH3Indices), indices);
+
+    // Cycle modes throw cleanly before load_cycles is called.
+    for (const badMode of [1, 2]) {
+        assert.throws(() => router.num_hexes_for_access(badMode), /cycling table not loaded/);
+        assert.throws(() => router.hex_h3_indices_for_access(badMode), /cycling table not loaded/);
+        assert.throws(
+            () => router.query_isochrone_with_access(...query, badMode, 15),
+            /cycling table not loaded/,
+        );
+        assert.throws(
+            () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, badMode, 15),
+            /cycling table not loaded/,
+        );
+        assert.throws(
+            () => router.explain_hex_with_access(index, ...query, badMode, 15),
+            /cycling table not loaded/,
+        );
+    }
+
+    // Invalid access_mode and max_access_mins > 30 throw cleanly.
+    assert.throws(() => router.num_hexes_for_access(3), /invalid access_mode/);
+    assert.throws(() => router.hex_h3_indices_for_access(3), /invalid access_mode/);
+    assert.throws(() => router.query_isochrone_with_access(...query, 3, 15), /invalid access_mode/);
+    assert.throws(
+        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 3, 15),
+        /invalid access_mode/,
+    );
+    assert.throws(
+        () => router.explain_hex_with_access(index, ...query, 3, 15),
+        /invalid access_mode/,
+    );
+    assert.throws(() => router.query_isochrone_with_access(...query, 0, 31), /max_access_mins/);
+    assert.throws(
+        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 0, 31),
+        /max_access_mins/,
+    );
+    assert.throws(
+        () => router.explain_hex_with_access(index, ...query, 0, 31),
+        /max_access_mins/,
+    );
+
+    // Mode 0 with max_access_mins = 30 matches legacy single, dual, and explain methods.
+    const walkIso30 = router.query_isochrone_with_access(...query, 0, 30);
+    assert.deepEqual(walkIso30, iso);
+
+    const legacyDual = router.query_dual_isochrone(...pins, 0, 540, 1, 10, 42n);
+    const walkDual30 = router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 0, 30);
+    assert.deepEqual(walkDual30, legacyDual);
+
+    const walkDetail30 = router.explain_hex_with_access(index, ...query, 0, 30);
+    assert.equal(typeof walkDetail30.h3_index, 'bigint');
+    assert.equal(walkDetail30.h3_index, hatfield);
+    assert.equal(walkDetail30.hex_index, BigInt(index));
+    assert.equal(walkDetail30.access_mode, 'walk');
+    const { access_mode: _walkMode, ...walkDetailWithoutMode } = walkDetail30;
+    assert.deepEqual(walkDetailWithoutMode, explanation);
+
+    // Build a valid LCMW v1 cycles table by halving every edge duration in h3_walks.bin.
+    const numHexes = walks.readUInt32LE(8);
+    const numStations = walks.readUInt32LE(12);
+    const numEdges = walks.readUInt32LE(16);
+    const edgeWalkMinsOffset = 20 + 8 * numHexes + 4 * (numStations + 1) + 2 * numEdges;
+    assert.equal(edgeWalkMinsOffset + numEdges, walks.length);
+    const cycles = Buffer.from(walks);
+    for (let i = 0; i < numEdges; i += 1) {
+        cycles[edgeWalkMinsOffset + i] = Math.floor(walks[edgeWalkMinsOffset + i] / 2);
+    }
+
+    router.load_cycles(cycles);
+    assert.equal(router.has_cycles(), true);
+
+    // Verify all three access modes return consistent indices, isochrones, dual overlaps, and explanations.
+    const expectedModes = [
+        [0, 'walk', 5],
+        [1, 'cycle', 2],
+        [2, 'cycle', 2],
+    ];
+    for (const [accessMode, expectedModeName, expectedAccessMins] of expectedModes) {
+        assert.equal(router.num_hexes_for_access(accessMode), numHexes);
+        const h3Indices = router.hex_h3_indices_for_access(accessMode);
+        assert.ok(h3Indices instanceof BigUint64Array);
+        assert.equal(typeof h3Indices[index], 'bigint');
+        assert.deepEqual(Array.from(h3Indices), indices);
+
+        const accessIso = router.query_isochrone_with_access(...query, accessMode, 15);
+        assert.equal(accessIso.num_hexes, numHexes);
+        const accessDetail = router.explain_hex_with_access(index, ...query, accessMode, 15);
+        assert.equal(typeof accessDetail.h3_index, 'bigint');
+        assert.equal(accessDetail.h3_index, hatfield);
+        assert.equal(accessDetail.hex_index, BigInt(index));
+        assert.equal(accessDetail.best_station_name, 'Hatfield');
+        assert.equal(accessDetail.access_mode, expectedModeName);
+        assert.equal(accessDetail.walk_mins, expectedAccessMins);
+        assert.equal(accessDetail.scheduled_mins, accessIso.scheduled_mins[index]);
+        assert.equal(accessDetail.p50_mins, accessIso.p50_mins[index]);
+        assert.equal(accessDetail.p90_mins, accessIso.p90_mins[index]);
+
+        const [pinA, pinB] = pins.map(pin =>
+            router.query_isochrone_with_access(pin, 0, 540, 1, 10, 42n, accessMode, 15),
+        );
+        const accessDual = router.query_dual_isochrone_with_access(
+            ...pins,
+            0,
+            540,
+            1,
+            10,
+            42n,
+            accessMode,
+            15,
+        );
+        assert.equal(accessDual.num_hexes, numHexes);
+        for (const key of ['scheduled_mins', 'p50_mins', 'p90_mins']) {
+            const expected = pinA[key].map((mins, i) => Math.max(mins, pinB[key][i]));
+            assert.deepEqual(accessDual[key], expected);
+        }
+    }
+
+    // Verify cutoff pruning works per mode (Hatfield is 5m walk vs 2m cycle).
+    const walkCutoff4 = router.explain_hex_with_access(index, ...query, 0, 4);
+    assert.equal(walkCutoff4.scheduled_mins, unreachable);
+    assert.equal(walkCutoff4.access_mode, undefined);
+
+    const cycleCutoff4 = router.explain_hex_with_access(index, ...query, 1, 4);
+    assert.equal(cycleCutoff4.access_mode, 'cycle');
+    assert.equal(cycleCutoff4.walk_mins, 2);
+    assert.equal(cycleCutoff4.scheduled_mins, iso.scheduled_mins[index] - 3);
 } finally {
     router.free();
 }
