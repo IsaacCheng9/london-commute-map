@@ -3255,9 +3255,22 @@ def test_validate_snapshot_dir_buses_invariants(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Unexpected bus snapshot files"):
         validate_snapshot_dir(snap_dir)
 
-    # 5. Bus walks num_stations > timetable_buses.num_stops.
+    # 5. Bus walks num_stations < walks.num_stations.
     (snap_dir / "manifest.json").write_text(json.dumps(orig_manifest), encoding="utf-8")
     h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / SNAPSHOT_BUSES_WALKS_FILE,
+    )
+    with pytest.raises(ValueError, match="is less than baseline rail station count"):
+        validate_snapshot_dir(snap_dir)
+
+    # 6. Bus walks num_stations > timetable_buses.num_stops.
     write_walks_bin(
         WalksTable(
             hex_h3_indices=(h3_cell,),
@@ -3270,7 +3283,7 @@ def test_validate_snapshot_dir_buses_invariants(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="exceeds bus timetable stop count"):
         validate_snapshot_dir(snap_dir)
 
-    # 6. Rail timetable.bin must reject Bus mode (5).
+    # 7. Rail timetable.bin must reject Bus mode (5).
     (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).write_bytes(orig_bus_walks)
     (snap_dir / "timetable.bin").write_bytes(orig_bus_tt)
     with pytest.raises(ValueError, match="Invalid LCMT route_mode"):

@@ -22,7 +22,6 @@ import polars as pl
 from pyproj import Transformer
 
 from commute_etl.delays import (
-    WINDOW_ALL,
     WINDOW_SATURDAY_LATE,
     WINDOW_WEEKDAY_AM,
     WINDOW_WEEKDAY_PM,
@@ -204,7 +203,7 @@ def _parse_time_s(value: str) -> int:
 
 
 def _parse_date_ranges(element: ET.Element, path: str) -> tuple[_DateRange, ...]:
-    """Extract inclusive `(StartDate, EndDate)` pairs under `path/DateRange`."""
+    """Extract `(StartDate, EndDate)` pairs under `path/DateRange`."""
     ranges: list[_DateRange] = []
     for date_range in element.iterfind(f"{path}/t:DateRange", _TXC_NS):
         raw_start = _clean_text(date_range.findtext("t:StartDate", namespaces=_TXC_NS))
@@ -241,8 +240,9 @@ def _bus_profile_runs_on(
     """Check whether a bus OperatingProfile runs on an ordinary calendar date.
 
     Extends rail day-of-week matching with `MondayToSaturday`, ignores
-    bank-holiday-only regular profiles, and enforces `<ServicedOrganisationDayType>`
-    school-term / holiday operating rules when present.
+    bank-holiday-only regular profiles, and enforces
+    `<ServicedOrganisationDayType>` school-term / holiday operating rules when
+    present.
 
     Args:
         profile: TransXChange OperatingProfile element.
@@ -314,7 +314,7 @@ def _parse_optional_duration_s(value: str | None) -> int:
 def _extract_osgb_location(
     location: ET.Element | None,
 ) -> tuple[float, float] | None:
-    """Extract validated OSGB36 `(easting, northing)` from a Location element."""
+    """Extract validated OSGB36 `(easting, northing)` from `<Location>`."""
     if location is None:
         return None
     raw_e = location.findtext("t:Easting", namespaces=_TXC_NS)
@@ -339,7 +339,7 @@ def _extract_osgb_location(
 def _extract_stop_points(
     root: ET.Element, used_stop_refs: set[str]
 ) -> dict[str, _RawBusStop]:
-    """Extract OSGB36 stop names and coordinates for refs used by selected trips."""
+    """Extract OSGB36 stop names and coordinates for selected trip stops."""
     stops: dict[str, _RawBusStop] = {}
     if not used_stop_refs:
         return stops
@@ -762,7 +762,7 @@ def _is_skipped_archive_entry(name: str) -> bool:
 def _parse_bus_dir_chunk(
     chunk: tuple[Path, tuple[str, ...], date, date],
 ) -> list[_ParsedBusFile]:
-    """Stream-parse a chunk of XML files from a directory one file at a time."""
+    """Stream-parse a chunk of directory XML files one file at a time."""
     base_dir, rel_paths, weekday, saturday = chunk
     results: list[_ParsedBusFile] = []
     for rel in rel_paths:
@@ -1230,18 +1230,8 @@ def _lookup_bus_delay_profile_id(
     window_mask: int,
     profiles: Mapping[tuple[str, int], int],
 ) -> int:
-    """Resolve the calibrated `'Bus'` delay profile ID for a trip window."""
-    if not profiles:
-        return NO_DELAY_PROFILE
-    exact = profiles.get(("Bus", window_mask))
-    if exact is not None:
-        return exact
-    for bit in (WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WINDOW_SATURDAY_LATE):
-        if window_mask & bit:
-            matched = profiles.get(("Bus", bit))
-            if matched is not None:
-                return matched
-    return profiles.get(("Bus", WINDOW_ALL), NO_DELAY_PROFILE)
+    """Return exact `('Bus', window_mask)` delay profile ID or sentinel."""
+    return profiles.get(("Bus", window_mask), NO_DELAY_PROFILE)
 
 
 def _format_bus_route_name(line: str) -> str:

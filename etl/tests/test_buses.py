@@ -14,6 +14,7 @@ import h3
 import polars as pl
 import pytest
 
+from commute_etl import buses
 from commute_etl.buses import (
     BUS_BUS_MAX_NEIGHBOURS,
     BUS_BUS_TRANSFER_MIN_MINS,
@@ -893,6 +894,14 @@ def test_parse_tfl_bus_network_vj_timing_overrides_and_mid_route_waits(
     assert trips[1].departures == (500, 508, 516)
 
 
+def test_parse_tfl_bus_network_rejects_wrong_day_of_week(tmp_path: Path) -> None:
+    """Reject wrong weekday or Saturday dates in parse_tfl_bus_network."""
+    with pytest.raises(ValueError, match="is not a Monday to Friday"):
+        parse_tfl_bus_network(tmp_path, weekday=SATURDAY, saturday=SATURDAY)
+    with pytest.raises(ValueError, match="is not a Saturday"):
+        parse_tfl_bus_network(tmp_path, weekday=WEEKDAY, saturday=WEEKDAY)
+
+
 def test_parse_tfl_bus_network_raises_on_malformed_xml(tmp_path: Path) -> None:
     """Fail fast with ValueError naming the file when a bus XML is corrupt."""
     xml_dir = tmp_path / "corrupt_xmls"
@@ -1163,6 +1172,24 @@ def test_merge_bus_walks_table_preserves_rail_and_adds_bus_one_ring() -> None:
         merge_bus_walks_table(base_walks, (bus_hexes[1], bus_hexes[0]))
 
 
+def test_merge_bus_walks_table_rejects_exceeding_max_hexes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject merged bus walks whose hex union exceeds MAX_HEXES."""
+    rail_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    base_walks = WalksTable(
+        hex_h3_indices=(rail_hex,),
+        station_edge_offsets=(0, 1),
+        edge_hex_ids=(0,),
+        edge_walk_mins=(0,),
+    )
+    bus_hex = h3.str_to_int(h3.latlng_to_cell(51.5462, -0.0754, 9))
+    monkeypatch.setattr(buses, "MAX_HEXES", 4)
+
+    with pytest.raises(ValueError, match="exceeds u16 limit"):
+        merge_bus_walks_table(base_walks, (bus_hex,))
+
+
 def test_build_buses_snapshot_writes_validated_files(tmp_path: Path) -> None:
     """Build timetable_buses.bin and h3_walks_buses.bin end-to-end."""
     archive = _write_nested_tfl_archive(
@@ -1199,3 +1226,30 @@ def test_build_buses_snapshot_writes_validated_files(tmp_path: Path) -> None:
     header = parse_timetable_binary(tt_out.read_bytes())
     assert header.num_stops == 2 + 3 + 2
     assert header.route_modes == (0, BUS_MODE_CODE)
+
+
+def test_build_buses_snapshot_rejects_base_walks_station_count_mismatch(
+    tmp_path: Path,
+) -> None:
+    """Reject base_walks whose station count disagrees with rail entrances."""
+    archive = _write_nested_tfl_archive(
+        tmp_path / "tfl.zip",
+        {"tfl_40-38-_-y05-1.xml": _bus_xml(line="38")},
+    )
+    rail_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    # _sample_rail_stop_times has 2 rail entrances; supply only 1 station.
+    wrong_walks = WalksTable(
+        hex_h3_indices=(rail_hex,),
+        station_edge_offsets=(0, 1),
+        edge_hex_ids=(0,),
+        edge_walk_mins=(0,),
+    )
+
+    with pytest.raises(ValueError, match="does not match rail entrance count"):
+        build_buses_snapshot(
+            bus_archive_path=archive,
+            weekday=WEEKDAY,
+            saturday=SATURDAY,
+            rail_stop_times=_sample_rail_stop_times(),
+            base_walks=wrong_walks,
+        )

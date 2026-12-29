@@ -819,8 +819,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
       - `timetable_buses.bin` and `h3_walks_buses.bin` are both present when
         `manifest.has_buses` (`hasBuses`) is true and both absent otherwise;
         when present, every `trip_delay_profile_id` exists in `delays.bin`,
-        `buses_timetable.num_stops >= walks.num_stations`, and
-        `walks.num_stations <= buses_walks.num_stations <= buses_timetable.num_stops`
+        `walks.num_stations <= buses_walks.num_stations`, and
+        `buses_walks.num_stations <= buses_timetable.num_stops`
 
     Args:
         snapshot_dir: Directory containing the snapshot files.
@@ -967,12 +967,6 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             allowed_modes=_VALID_ROUTE_MODES,
         )
         buses_walks_table = deserialize_walks_bin(buses_walks_payload)
-        if buses_timetable_header.num_stops < walks_table.num_stations:
-            raise ValueError(
-                f"Bus timetable stop count ({buses_timetable_header.num_stops}) "
-                f"is less than baseline rail station count "
-                f"({walks_table.num_stations})"
-            )
         if buses_walks_table.num_stations < walks_table.num_stations:
             raise ValueError(
                 f"Bus walk table station count ({buses_walks_table.num_stations}) "
