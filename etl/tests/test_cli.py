@@ -876,7 +876,7 @@ def test_main_walks_build_validation_error_returns_exit_code_2(
             "--out",
             str(tmp_path / "h3_walks.bin"),
             "--max-walk-mins",
-            "25",
+            "31",
         ]
     )
 

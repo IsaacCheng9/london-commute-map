@@ -469,7 +469,7 @@ class TestDijkstraAndH3Projection:
         ),
         [
             (-1, 4.8, 300.0, 1.25, "max_walk_mins"),
-            (21, 4.8, 300.0, 1.25, "max_walk_mins"),
+            (31, 4.8, 300.0, 1.25, "max_walk_mins"),
             (True, 4.8, 300.0, 1.25, "max_walk_mins"),
             (20, 0.0, 300.0, 1.25, "walk_speed_kmh"),
             (20, -4.8, 300.0, 1.25, "walk_speed_kmh"),
@@ -500,6 +500,48 @@ class TestDijkstraAndH3Projection:
                 max_snap_m=max_snap_m,
                 steps_penalty=steps_penalty,
             )
+
+    def test_validate_parameters_accepts_walk_cutoff_bounds(self) -> None:
+        """Accept 0 and 30 as inclusive bounds and default to 30 minutes."""
+        assert walks.MAX_WALK_MINS_LIMIT == 30
+        assert walks.DEFAULT_MAX_WALK_MINS == 30
+        walks._validate_parameters(max_walk_mins=0)
+        walks._validate_parameters(max_walk_mins=30)
+
+    def test_default_cutoff_includes_30_min_walk_and_prunes_beyond(
+        self,
+    ) -> None:
+        """Include a 30-minute walk by default and prune walks beyond 30."""
+        base_lat, base_lon = 51.5308, -0.1238
+        n_30_lat = _offset_lat_m(base_lat, 2400.0)
+        n_35_lat = _offset_lat_m(base_lat, 2800.0)
+
+        graph = walks.WalkGraph(
+            coords={
+                1: (base_lat, base_lon),
+                2: (n_30_lat, base_lon),
+                3: (n_35_lat, base_lon),
+            },
+            adj={
+                1: [(2, 1800.0), (3, 2100.0)],
+                2: [(1, 1800.0)],
+                3: [(1, 2100.0)],
+            },
+            ways_parsed=2,
+        )
+        stations = [walks.Station(station_id=0, lat=base_lat, lon=base_lon)]
+
+        result = walks.compute_walks_table(graph, stations)
+
+        h3_base = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
+        h3_30 = h3.str_to_int(h3.latlng_to_cell(n_30_lat, base_lon, 9))
+        h3_35 = h3.str_to_int(h3.latlng_to_cell(n_35_lat, base_lon, 9))
+        assert len({h3_base, h3_30, h3_35}) == 3
+
+        edges = dict(result.table.station_edges(0))
+        assert edges[h3_base] == 0
+        assert edges[h3_30] == 30
+        assert h3_35 not in edges
 
     def test_dijkstra_bounded_returns_empty_when_initial_exceeds_cutoff(
         self,
@@ -578,7 +620,7 @@ class TestBinaryFormat:
             hex_h3_indices=tuple(h3_cells),
             station_edge_offsets=(0, 2, 2, 4),
             edge_hex_ids=(0, 2, 1, 2),
-            edge_walk_mins=(0, 7, 0, 20),
+            edge_walk_mins=(0, 7, 0, 30),
         )
 
         bin_path = tmp_path / "h3_walks.bin"
@@ -615,7 +657,7 @@ class TestBinaryFormat:
         pos += 8
 
         unpacked_edge_walk_mins = struct.unpack_from("<4B", raw, pos)
-        assert unpacked_edge_walk_mins == (0, 7, 0, 20)
+        assert unpacked_edge_walk_mins == (0, 7, 0, 30)
         assert pos + 4 == len(raw)
 
         # Round-trip via read_walks_bin.
@@ -788,14 +830,26 @@ class TestBinaryFormat:
         with pytest.raises(ValueError, match="strictly ascending"):
             walks.deserialize_walks_bin(unsorted_edges)
 
-        # Walk minutes exceeding 20.
+        # Walk minutes == 30 is accepted (inclusive limit).
+        max_mins = b"".join(
+            (
+                struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 1, 2),
+                struct.pack("<2Q", 100, 200),
+                struct.pack("<2I", 0, 2),
+                struct.pack("<2H", 0, 1),
+                bytes((0, 30)),
+            )
+        )
+        assert walks.deserialize_walks_bin(max_mins).edge_walk_mins == (0, 30)
+
+        # Walk minutes exceeding 30.
         bad_mins = b"".join(
             (
                 struct.pack("<4sHHIII", b"LCMW", 1, 0, 2, 1, 2),
                 struct.pack("<2Q", 100, 200),
                 struct.pack("<2I", 0, 2),
                 struct.pack("<2H", 0, 1),
-                bytes((0, 21)),
+                bytes((0, 31)),
             )
         )
         with pytest.raises(ValueError, match="edge_walk_mins"):

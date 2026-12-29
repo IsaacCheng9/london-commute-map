@@ -24,12 +24,12 @@ WALKS_HEADER_STRUCT = struct.Struct("<4sHHIII")
 H3_RESOLUTION = 9
 MAX_HEXES = 65535
 MAX_STATION_ID = 65535
-MAX_WALK_MINS_LIMIT = 20
+MAX_WALK_MINS_LIMIT = 30
 _MAX_U32 = 0xFFFF_FFFF
 _MAX_U64 = 0xFFFF_FFFF_FFFF_FFFF
 _EARTH_RADIUS_M = 6_371_008.8
 
-DEFAULT_MAX_WALK_MINS = 20
+DEFAULT_MAX_WALK_MINS = 30
 DEFAULT_WALK_SPEED_KMH = 4.8
 DEFAULT_STEPS_PENALTY = 1.25
 DEFAULT_MAX_SNAP_M = 300.0
@@ -117,7 +117,7 @@ class WalksTable:
             of length num_stations + 1, starting at 0 and ending at num_edges.
         edge_hex_ids: Dense u16 hex_id targets sorted ascending within each
             station's CSR slice.
-        edge_walk_mins: Whole walking minutes (0..=20) per edge.
+        edge_walk_mins: Whole walking minutes (0..=30) per edge.
     """
 
     hex_h3_indices: tuple[int, ...]
@@ -224,7 +224,7 @@ def _validate_parameters(
     """Validate walking-shed build parameters before parsing OSM data.
 
     Args:
-        max_walk_mins: Maximum walking cutoff in minutes (0..=20).
+        max_walk_mins: Maximum walking cutoff in minutes (0..=30).
         walk_speed_kmh: Pedestrian walking speed in km/h (> 0).
         max_snap_m: Maximum station-to-graph snap radius in metres (>= 0).
         steps_penalty: Multiplicative cost penalty on highway=steps (>= 1).
@@ -744,7 +744,7 @@ def compute_walks_table(
     Args:
         graph: Undirected pedestrian WalkGraph.
         stations: Sequence of stations with contiguous station_id 0..N-1.
-        max_walk_mins: Inclusive walking-time cutoff in minutes (0..=20).
+        max_walk_mins: Inclusive walking-time cutoff in minutes (0..=30).
         walk_speed_kmh: Walking speed in km/h used for snap distance timing.
         max_snap_m: Maximum station-to-graph snap distance in metres.
 
@@ -1196,7 +1196,7 @@ def build_walks(
         out_path: Destination path for h3_walks.bin.
         parquet_out: Optional path for a (station_id, hex_h3, walk_mins) ZSTD
             Parquet export.
-        max_walk_mins: Maximum walking cutoff in minutes (default 20, max 20).
+        max_walk_mins: Maximum walking cutoff in minutes (default 30, max 30).
         walk_speed_kmh: Walking speed in km/h (default 4.8).
         max_snap_m: Maximum station-to-graph snap radius in metres (default
             300.0).
@@ -1355,7 +1355,7 @@ def register_walks_commands(subparsers: Any) -> None:
         type=int,
         default=DEFAULT_MAX_WALK_MINS,
         help=(
-            "Maximum walking cutoff in minutes, up to 20 "
+            f"Maximum walking cutoff in minutes, up to {MAX_WALK_MINS_LIMIT} "
             f"(default: {DEFAULT_MAX_WALK_MINS})."
         ),
     )
