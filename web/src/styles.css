@@ -1542,6 +1542,7 @@ body {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   max-width: calc(100% - 28px);
   width: max-content;
+  will-change: transform;
 }
 
 /* Focus Accessibility */

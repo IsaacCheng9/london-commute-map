@@ -32,7 +32,6 @@ export interface MapControllerCallbacks {
 
 const HEX_SOURCE_ID = "commute-hexes";
 const HEX_FILL_LAYER_ID = "commute-hexes-fill";
-const HEX_HOVER_LAYER_ID = "commute-hexes-hover";
 const HEX_SELECTED_LAYER_ID = "commute-hexes-selected";
 const ROUTE_LINES_SOURCE_ID = "route-overlay-lines";
 const ROUTE_STOPS_SOURCE_ID = "route-overlay-stops";
@@ -479,7 +478,9 @@ export class CommuteMapController {
   private pendingGeoJson: HexFeatureCollection | null = null;
   private pendingRouteOverlay: HexExplanation | null = null;
   private selectedHexId: string | null = null;
-  private hoveredHexId: string | null = null;
+  private lastTooltipText = "";
+  private tooltipWidth = 0;
+  private tooltipHeight = 0;
   private pinAMarker: maplibregl.Marker | null = null;
   private pinBMarker: maplibregl.Marker | null = null;
   private pinALabelEl: HTMLSpanElement | null = null;
@@ -569,7 +570,7 @@ export class CommuteMapController {
     const canvas = this.map.getCanvas();
     if (mode === "drop_a" || mode === "drop_b") {
       canvas.style.cursor = "crosshair";
-      this.tooltipEl.hidden = true;
+      this.hideTooltip();
     } else {
       canvas.style.cursor = "";
     }
@@ -593,15 +594,14 @@ export class CommuteMapController {
   }
 
   public setHexData(geojson: HexFeatureCollection): void {
-    this.tooltipEl.hidden = true;
+    const wasVisible = !this.tooltipEl.hidden;
+    this.hideTooltip();
     if (!this.mapReady) {
       this.pendingGeoJson = geojson;
       return;
     }
-    if (this.hoveredHexId !== null) {
-      this.hoveredHexId = null;
-      this.map.setFilter(HEX_HOVER_LAYER_ID, ["==", ["get", "h3Index"], ""]);
-      this.setInteractionMode(this.interactionMode);
+    if (wasVisible && this.interactionMode === "inspect") {
+      this.map.getCanvas().style.cursor = "";
     }
     const source = this.map.getSource(HEX_SOURCE_ID) as
       GeoJSONSource | undefined;
@@ -718,17 +718,6 @@ export class CommuteMapController {
         "fill-outline-color": getHexOutlineColorExpression(),
         "fill-color-transition": { duration: 280, delay: 0 },
         "fill-opacity-transition": { duration: 240, delay: 0 },
-      },
-    });
-
-    this.map.addLayer({
-      id: HEX_HOVER_LAYER_ID,
-      type: "line",
-      source: HEX_SOURCE_ID,
-      filter: ["==", ["get", "h3Index"], ""],
-      paint: {
-        "line-color": "#1a222b",
-        "line-width": 1.8,
       },
     });
 
@@ -879,28 +868,24 @@ export class CommuteMapController {
       if (!feature || !feature.properties) {
         return;
       }
-      const props = feature.properties;
-      const h3Index = String(props.h3Index ?? "");
-      if (h3Index !== this.hoveredHexId) {
-        this.hoveredHexId = h3Index;
-        this.map.setFilter(HEX_HOVER_LAYER_ID, [
-          "==",
-          ["get", "h3Index"],
-          h3Index,
-        ]);
+      const canvas = this.map.getCanvas();
+      if (canvas.style.cursor !== "pointer") {
+        canvas.style.cursor = "pointer";
       }
-      this.map.getCanvas().style.cursor = "pointer";
-      this.renderTooltip(event.point.x, event.point.y, props);
+      this.renderTooltip(event.point.x, event.point.y, feature.properties);
     });
 
     this.map.on("mouseleave", HEX_FILL_LAYER_ID, () => {
-      this.hoveredHexId = null;
-      this.map.setFilter(HEX_HOVER_LAYER_ID, ["==", ["get", "h3Index"], ""]);
       if (this.interactionMode === "inspect") {
         this.map.getCanvas().style.cursor = "";
       }
-      this.tooltipEl.hidden = true;
+      this.hideTooltip();
     });
+  }
+
+  private hideTooltip(): void {
+    this.tooltipEl.hidden = true;
+    this.lastTooltipText = "";
   }
 
   private applySelectedFilter(): void {
@@ -940,16 +925,26 @@ export class CommuteMapController {
       station && walkMins >= 0
         ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `
         : "";
-    this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}`;
-    this.tooltipEl.hidden = false;
+    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}`;
+
+    const wasHidden = this.tooltipEl.hidden;
+    if (wasHidden || nextText !== this.lastTooltipText) {
+      this.tooltipEl.textContent = nextText;
+      this.lastTooltipText = nextText;
+      if (wasHidden) {
+        this.tooltipEl.hidden = false;
+      }
+      this.tooltipWidth = this.tooltipEl.offsetWidth;
+      this.tooltipHeight = this.tooltipEl.offsetHeight;
+    }
 
     const pad = 14;
     const maxX = Math.max(
       pad,
-      this.container.clientWidth - this.tooltipEl.offsetWidth - pad,
+      this.container.clientWidth - this.tooltipWidth - pad,
     );
     const clampedX = Math.min(x + pad, maxX);
-    const clampedY = Math.max(pad, y - this.tooltipEl.offsetHeight - 8);
-    this.tooltipEl.style.transform = `translate(${clampedX}px, ${clampedY}px)`;
+    const clampedY = Math.max(pad, y - this.tooltipHeight - 8);
+    this.tooltipEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
   }
 }
