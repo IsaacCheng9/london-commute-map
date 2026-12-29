@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import io
 import json
@@ -404,6 +405,105 @@ def test_select_target_dates_skips_temporary_timetable_conflict(
     assert saturday == date(2027, 1, 2)
 
 
+def test_select_target_dates_maximises_active_lines_staggered_periods(
+    tmp_path: Path,
+) -> None:
+    """Prefer a recent date where all lines run over partial future coverage."""
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        start="2026-12-01",
+        end="2027-01-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    # On 2027-02-01, February only has Victoria; January has both Victoria and DLR.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2027, 2, 1))
+    assert weekday == date(2027, 1, 26)
+    assert saturday == date(2027, 1, 30)
+
+
+def test_select_target_dates_avoids_single_line_engineering_closure(
+    tmp_path: Path,
+) -> None:
+    """Skip an upcoming Saturday where one line has DaysOfNonOperation."""
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    dlr_closed_jan2 = (
+        f"{_ALL_WEEK}"
+        "<SpecialDaysOperation><DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation></SpecialDaysOperation>"
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        profile=dlr_closed_jan2,
+        start="2026-12-01",
+        end="2027-03-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    # Saturday 2027-01-02 closes DLR; advance to 2027-01-09 where both lines run.
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday == date(2026, 12, 29)
+    assert saturday == date(2027, 1, 9)
+
+
+def test_select_target_dates_caps_far_future_end_dates(
+    tmp_path: Path,
+) -> None:
+    """Bound candidate search when a service advertises a far-future EndDate."""
+    victoria = _txc_document(
+        code="1-VIC",
+        line="Victoria",
+        stops=_VICTORIA_STOPS,
+        start="2026-12-01",
+        end="2099-12-31",
+    )
+    dlr = _txc_document(
+        code="25-DLR",
+        line="DLR",
+        stops=_DLR_STOPS,
+        start="2026-12-01",
+        end="2027-01-31",
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", victoria),
+            ("tfl_25-DLR-_-y05-1.xml", dlr),
+        ],
+    )
+    weekday, saturday = rs.select_target_dates(archive, today=date(2027, 2, 1))
+    assert weekday == date(2027, 1, 26)
+    assert saturday == date(2027, 1, 30)
+
+
 def test_select_target_dates_honours_and_validates_overrides(
     tmp_path: Path,
 ) -> None:
@@ -699,34 +799,74 @@ def test_pull_tfl_daily_parquets_skips_gracefully_when_empty_or_zero_lookback(
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_walks_and_rents_r2_reuse_and_fallbacks(tmp_path: Path) -> None:
-    """Verify R2 walks reuse, rebuild override, and R2 rents preservation."""
-    walks_bytes = _sample_walks_bin_bytes(tmp_path)
-    rents_bytes = _sample_rents_bin_bytes(tmp_path)
-    store, _ = _make_store(
-        {
-            "snapshots/latest/h3_walks.bin": walks_bytes,
-            "snapshots/latest/rents.bin": rents_bytes,
-        }
+def test_parse_r2_spec_variants() -> None:
+    """Parse 'r2', 'r2://<key>', empty 'r2://', and local path specifiers."""
+    assert rs._parse_r2_spec("r2", default_key="snapshots/latest/rents.bin") == (
+        "snapshots/latest/rents.bin"
     )
+    assert (
+        rs._parse_r2_spec(
+            "r2://custom/path/rents.bin",
+            default_key="snapshots/latest/rents.bin",
+        )
+        == "custom/path/rents.bin"
+    )
+    assert (
+        rs._parse_r2_spec(
+            "r2:///trimmed/rents.bin/",
+            default_key="snapshots/latest/rents.bin",
+        )
+        == "trimmed/rents.bin"
+    )
+    assert (
+        rs._parse_r2_spec(
+            "/tmp/local_rents.bin",
+            default_key="snapshots/latest/rents.bin",
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="missing key"):
+        rs._parse_r2_spec("r2://", default_key="snapshots/latest/rents.bin")
+    with pytest.raises(ValueError, match="missing key"):
+        rs._parse_r2_spec("r2:///", default_key="snapshots/latest/rents.bin")
 
-    # 1. Reuse R2 walks when opted in.
+
+def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
+    tmp_path: Path,
+) -> None:
+    """Reject R2 walks reuse while supporting local walks file and OSM."""
+    for bad_spec in ("r2", "r2://snapshots/latest/h3_walks.bin", "r2://"):
+        with pytest.raises(ValueError, match="disallowed"):
+            rs.resolve_walks_input(
+                osm_path=None,
+                osm_cache_path=None,
+                osm_url="https://example.test/london.osm.pbf",
+                walks_bin=bad_spec,
+                staging_dir=tmp_path / "s_bad",
+            )
+
+    local_walks = tmp_path / "local_walks.bin"
+    local_walks.write_bytes(_sample_walks_bin_bytes(tmp_path))
     osm_p, walks_p, walks_src = rs.resolve_walks_input(
         osm_path=None,
         osm_cache_path=None,
         osm_url="https://example.test/london.osm.pbf",
-        walks_bin=None,
-        reuse_r2_walks=True,
-        rebuild_walks=False,
-        prefix="snapshots",
-        staging_dir=tmp_path / "s1",
-        store=store,
+        walks_bin=str(local_walks),
+        staging_dir=tmp_path / "s_local",
     )
     assert osm_p is None
-    assert walks_p is not None and walks_p.read_bytes() == walks_bytes
-    assert walks_src == "r2:snapshots/latest/h3_walks.bin"
+    assert walks_p == local_walks
+    assert walks_src == "local:local_walks.bin"
 
-    # 2. --rebuild-walks forces OSM even when --reuse-r2-walks is True.
+    with pytest.raises(ValueError, match="Walks binary does not exist"):
+        rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=None,
+            osm_url="https://example.test/london.osm.pbf",
+            walks_bin=str(tmp_path / "missing_walks.bin"),
+            staging_dir=tmp_path / "s_missing",
+        )
+
     osm_cache = tmp_path / "cached.osm.pbf"
     osm_cache.write_bytes(b"fake-pbf")
     osm_p2, walks_p2, walks_src2 = rs.resolve_walks_input(
@@ -734,38 +874,215 @@ def test_resolve_walks_and_rents_r2_reuse_and_fallbacks(tmp_path: Path) -> None:
         osm_cache_path=osm_cache,
         osm_url="https://example.test/london.osm.pbf",
         walks_bin=None,
-        reuse_r2_walks=True,
-        rebuild_walks=True,
-        prefix="snapshots",
-        staging_dir=tmp_path / "s2",
-        store=store,
+        staging_dir=tmp_path / "s_osm",
     )
     assert osm_p2 == osm_cache
     assert walks_p2 is None
     assert walks_src2 == "cached:cached.osm.pbf"
 
-    # 3. Default rents reuse preserves snapshots/latest/rents.bin.
+    # Removed CLI flags must no longer be accepted by the parser.
+    parser = rs.build_parser()
+    for removed_flag in ("--reuse-r2-walks", "--rebuild-walks"):
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args([removed_flag])
+        assert exc_info.value.code == 2
+
+
+def test_resolve_rents_input_explicit_r2_local_and_no_reuse(
+    tmp_path: Path,
+) -> None:
+    """Cover explicit local, 'r2', 'r2://<key>', errors, and no-reuse mode."""
+    rents_bytes = _sample_rents_bin_bytes(tmp_path)
+    custom_bytes = b"custom-rents-payload"
+    store, _ = _make_store(
+        {
+            "snapshots/latest/rents.bin": rents_bytes,
+            "custom/rents.bin": custom_bytes,
+        }
+    )
+
+    # 1. Default reuse preserves snapshots/latest/rents.bin.
     rents_p, rents_src = rs.resolve_rents_input(
         rents_bin=None,
         reuse_r2_rents=True,
         prefix="snapshots",
-        staging_dir=tmp_path / "s3",
+        staging_dir=tmp_path / "s_default",
         store=store,
     )
     assert rents_p is not None and rents_p.read_bytes() == rents_bytes
     assert rents_src == "r2:snapshots/latest/rents.bin"
 
-    # 4. Absent rents in R2 falls back cleanly to None.
+    # 2. reuse_r2_rents=False skips R2 lookup even when latest rents exist.
+    no_reuse_p, no_reuse_src = rs.resolve_rents_input(
+        rents_bin=None,
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_no_reuse",
+        store=store,
+    )
+    assert no_reuse_p is None
+    assert no_reuse_src is None
+
+    # 3. Absent rents in R2 falls back cleanly to None.
     empty_store, _ = _make_store()
     rents_none, rents_none_src = rs.resolve_rents_input(
         rents_bin=None,
         reuse_r2_rents=True,
         prefix="snapshots",
-        staging_dir=tmp_path / "s4",
+        staging_dir=tmp_path / "s_empty",
         store=empty_store,
     )
     assert rents_none is None
     assert rents_none_src is None
+
+    # 4. Explicit 'r2' downloads <prefix>/latest/rents.bin.
+    r2_default_p, r2_default_src = rs.resolve_rents_input(
+        rents_bin="r2",
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_r2",
+        store=store,
+    )
+    assert r2_default_p is not None and r2_default_p.read_bytes() == rents_bytes
+    assert r2_default_src == "r2:snapshots/latest/rents.bin"
+
+    # 5. Explicit 'r2://custom/rents.bin' downloads custom key.
+    r2_custom_p, r2_custom_src = rs.resolve_rents_input(
+        rents_bin="r2://custom/rents.bin",
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_r2_custom",
+        store=store,
+    )
+    assert r2_custom_p is not None and r2_custom_p.read_bytes() == custom_bytes
+    assert r2_custom_src == "r2:custom/rents.bin"
+
+    # 6. Explicit local file succeeds; missing local file fails.
+    local_rents = tmp_path / "local_rents.bin"
+    local_rents.write_bytes(rents_bytes)
+    local_p, local_src = rs.resolve_rents_input(
+        rents_bin=str(local_rents),
+        reuse_r2_rents=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s_local",
+        store=None,
+    )
+    assert local_p == local_rents
+    assert local_src == "local:local_rents.bin"
+
+    with pytest.raises(ValueError, match="Rents binary does not exist"):
+        rs.resolve_rents_input(
+            rents_bin=str(tmp_path / "missing_rents.bin"),
+            reuse_r2_rents=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s_missing_local",
+            store=None,
+        )
+
+    # 7. Explicit R2 specifier without credentials or missing key fails.
+    with pytest.raises(ValueError, match="requires R2 credentials"):
+        rs.resolve_rents_input(
+            rents_bin="r2://custom/rents.bin",
+            reuse_r2_rents=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s_no_creds",
+            store=None,
+        )
+    with pytest.raises(ValueError, match="Rents binary not found in R2"):
+        rs.resolve_rents_input(
+            rents_bin="r2://does/not/exist.bin",
+            reuse_r2_rents=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s_missing_key",
+            store=store,
+        )
+
+
+def test_cli_no_reuse_r2_rents_flag_disables_r2_rents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify --no-reuse-r2-rents passes reuse_r2_rents=False to refresh."""
+    captured: dict[str, Any] = {}
+
+    def fake_refresh(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        raise ValueError("stop-early")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
+    code = rs.main(["--no-reuse-r2-rents", "--dry-run"])
+    assert code == 2
+    assert captured["reuse_r2_rents"] is False
+
+
+def test_parse_non_negative_int_and_cli_lookback_validation() -> None:
+    """Validate --lookback-days accepts 0 and positives and rejects negatives."""
+    assert rs._parse_non_negative_int("0") == 0
+    assert rs._parse_non_negative_int("28") == 28
+
+    with pytest.raises(argparse.ArgumentTypeError, match="non-negative"):
+        rs._parse_non_negative_int("-1")
+    with pytest.raises(argparse.ArgumentTypeError, match="Invalid integer"):
+        rs._parse_non_negative_int("abc")
+
+    parser = rs.build_parser()
+    assert parser.parse_args(["--lookback-days", "0"]).lookback_days == 0
+    for bad in ("-1", "abc"):
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(["--lookback-days", bad])
+        assert exc_info.value.code == 2
+
+
+def test_refresh_snapshot_fails_fast_without_r2_creds_before_downloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fail fast on missing R2 credentials for non-dry-run before downloading."""
+    for var in ("R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client,
+        pytest.raises(ValueError, match="R2_"),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            tfl_archive_url="https://example.test/timetables.zip",
+            osm_url="https://example.test/london.osm.pbf",
+            dry_run=False,
+            client=client,
+        )
+
+    assert requested_urls == []
+
+
+def test_main_returns_exit_code_1_on_runtime_or_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return CLI exit code 1 on RuntimeError or httpx.HTTPError."""
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+
+    def raise_runtime(**_kwargs: Any) -> Any:
+        raise RuntimeError("downloaded empty response")
+
+    monkeypatch.setattr(rs, "refresh_snapshot", raise_runtime)
+    assert rs.main(["--dry-run"]) == 1
+    assert "downloaded empty response" in capsys.readouterr().err
+
+    def raise_http(**_kwargs: Any) -> Any:
+        raise httpx.ConnectError("upstream unreachable")
+
+    monkeypatch.setattr(rs, "refresh_snapshot", raise_http)
+    assert rs.main(["--dry-run"]) == 1
+    assert "upstream unreachable" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------

@@ -88,6 +88,8 @@ _DAY_TAGS: dict[str, frozenset[int]] = {
 }
 # Prefer Tuesday, then mid-week days, when a narrow archive lacks a Tuesday.
 _WEEKDAY_FALLBACK_ORDER: tuple[int, ...] = (1, 2, 3, 0, 4)
+# Cap far-future EndDates so date selection stays bounded on open-ended feeds.
+_MAX_DATE_SEARCH_HORIZON_DAYS = 365
 
 
 @dataclass(frozen=True, slots=True)
@@ -533,15 +535,15 @@ def inspect_tfl_archive_services(archive_path: Path) -> list[ArchiveService]:
     return services
 
 
-def _is_valid_service_date(
+def _active_line_count(
     services: Sequence[ArchiveService],
     day: date,
-) -> bool:
-    """Return True if day has active services and no duplicate line timetables.
+) -> int | None:
+    """Count distinct active lines on day, or return None on conflicts.
 
-    Matches the validation rules enforced by `build_tfl_stop_times`: at least
-    one Tube or DLR service must run on day, and no line may be covered by two
-    distinct ServiceCodes on the same day.
+    Matches the validation rules enforced by `build_tfl_stop_times`: no line
+    may be covered by two distinct ServiceCodes on the same day. Returns 0
+    when no Tube or DLR services run on day.
     """
     active_by_line: dict[str, set[str]] = defaultdict(set)
     for svc in services:
@@ -550,8 +552,8 @@ def _is_valid_service_date(
         if any(_profile_runs_on(profile, day) for profile in svc.profiles):
             active_by_line[svc.line].add(svc.service_code)
             if len(active_by_line[svc.line]) > 1:
-                return False
-    return bool(active_by_line)
+                return None
+    return len(active_by_line)
 
 
 def _next_day_of_week(reference: date, target_weekday: int) -> date:
@@ -597,7 +599,12 @@ def _pick_valid_date(
     today: date,
     label: str,
 ) -> date:
-    """Select the best valid date in an archive's validity window.
+    """Select the conflict-free date with maximum active line coverage.
+
+    Evaluates candidates in a bounded window (capping far-future EndDates at
+    365 days past `max(today, window_start)`) and returns the first
+    conflict-free candidate in preferred-weekday, upcoming-then-recent order
+    that achieves the maximum active line count (> 0).
 
     Args:
         services: Parsed ArchiveService list from the TfL archive.
@@ -612,7 +619,15 @@ def _pick_valid_date(
         ValueError: If no conflict-free active date exists in the archive.
     """
     window_start = min(svc.start_date for svc in services)
-    window_end = max(svc.end_date for svc in services)
+    raw_window_end = max(svc.end_date for svc in services)
+    max_window_end = max(today, window_start) + timedelta(
+        days=_MAX_DATE_SEARCH_HORIZON_DAYS
+    )
+    window_end = min(raw_window_end, max_window_end)
+    total_lines = len({svc.line for svc in services})
+
+    best_date: date | None = None
+    best_count = 0
 
     for weekday_idx in preferred_weekdays:
         candidates = _candidate_dates_in_window(
@@ -622,8 +637,15 @@ def _pick_valid_date(
             today=today,
         )
         for candidate in candidates:
-            if _is_valid_service_date(services, candidate):
-                return candidate
+            active_count = _active_line_count(services, candidate)
+            if active_count is not None and active_count > best_count:
+                best_count = active_count
+                best_date = candidate
+                if best_count == total_lines:
+                    return best_date
+
+    if best_date is not None:
+        return best_date
 
     raise ValueError(
         f"No valid {label} found in TfL archive window "
@@ -854,33 +876,39 @@ def resolve_tfl_archive(
     return target, f"url:{target.name}"
 
 
+def _reject_r2_walks_spec(spec: str) -> None:
+    """Reject R2 specifiers for walks_bin because station IDs are positional."""
+    if spec == "r2" or spec.startswith("r2://"):
+        raise ValueError(
+            f"--walks-bin {spec!r} is disallowed: h3_walks.bin indexes "
+            "stations by positional ID and must be rebuilt from OSM against "
+            "the newly built timetable (only local file paths are accepted)"
+        )
+
+
 def resolve_walks_input(
     *,
     osm_path: Path | None,
     osm_cache_path: Path | None,
     osm_url: str,
     walks_bin: str | None,
-    reuse_r2_walks: bool,
-    rebuild_walks: bool,
-    prefix: str,
     staging_dir: Path,
-    store: R2Store | None,
     client: httpx.Client | None = None,
 ) -> tuple[Path | None, Path | None, str]:
-    """Resolve either an OSM PBF/XML file or a pre-built `h3_walks.bin`.
+    """Resolve either an OSM PBF/XML file or a local pre-built `h3_walks.bin`.
+
+    R2 reuse of `h3_walks.bin` is intentionally disallowed because walking
+    sheds index stations by dense positional ID (`0..num_stations-1`), which
+    can silently drift whenever a refreshed timetable adds, removes, or
+    reorders stations.
 
     Args:
         osm_path: Optional explicit local OSM PBF/XML file.
         osm_cache_path: Optional local cache path for downloaded OSM PBF.
         osm_url: Remote OSM PBF download URL.
-        walks_bin: Optional local path or `r2`/`r2://<key>` specifier for a
-            pre-built `h3_walks.bin`.
-        reuse_r2_walks: If True (and rebuild_walks is False), reuse
-            `<prefix>/latest/h3_walks.bin` from R2 when present.
-        rebuild_walks: If True, force rebuilding walks from OSM.
-        prefix: Normalised R2 snapshot prefix.
+        walks_bin: Optional local path to a pre-built `h3_walks.bin` for
+            explicit local testing.
         staging_dir: Local staging directory for downloaded files.
-        store: Optional R2Store for downloading pre-built walks from R2.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
@@ -889,43 +917,18 @@ def resolve_walks_input(
         non-None.
 
     Raises:
-        ValueError: On conflicting options, missing files, or missing R2
-            objects when explicitly requested.
+        ValueError: On conflicting options, R2 specifiers, or missing local
+            files.
     """
     if osm_path is not None and walks_bin is not None:
         raise ValueError("Cannot specify both --osm and --walks-bin")
-    if walks_bin is not None and rebuild_walks:
-        raise ValueError("Cannot combine --walks-bin with --rebuild-walks")
-
-    latest_walks_key = f"{prefix}/latest/h3_walks.bin"
 
     if walks_bin is not None:
-        r2_key = _parse_r2_spec(walks_bin, default_key=latest_walks_key)
-        if r2_key is not None:
-            if store is None:
-                raise ValueError(f"--walks-bin {walks_bin!r} requires R2 credentials")
-            if not _r2_key_exists(store, r2_key):
-                raise ValueError(f"Walks binary not found in R2: {r2_key}")
-            staged = staging_dir / "h3_walks.bin"
-            store.download_file(r2_key, staged)
-            return None, staged, f"r2:{r2_key}"
-
+        _reject_r2_walks_spec(walks_bin)
         local_walks = Path(walks_bin)
         if not local_walks.is_file():
             raise ValueError(f"Walks binary does not exist: {local_walks}")
         return None, local_walks, f"local:{local_walks.name}"
-
-    if (
-        reuse_r2_walks
-        and not rebuild_walks
-        and osm_path is None
-        and store is not None
-        and _r2_key_exists(store, latest_walks_key)
-    ):
-        staged = staging_dir / "h3_walks.bin"
-        store.download_file(latest_walks_key, staged)
-        logger.info("Reusing existing R2 walks binary %s", latest_walks_key)
-        return None, staged, f"r2:{latest_walks_key}"
 
     if osm_path is not None:
         if not osm_path.is_file():
@@ -1076,8 +1079,6 @@ def refresh_snapshot(
     osm_cache: Path | None = None,
     osm_url: str = DEFAULT_OSM_URL,
     walks_bin: str | None = None,
-    reuse_r2_walks: bool = False,
-    rebuild_walks: bool = False,
     rents_bin: str | None = None,
     reuse_r2_rents: bool = True,
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
@@ -1103,10 +1104,8 @@ def refresh_snapshot(
         osm_path: Optional local OSM PBF/XML file.
         osm_cache: Optional cache path for downloaded Geofabrik OSM PBF.
         osm_url: URL for downloading Geofabrik OSM PBF.
-        walks_bin: Optional local path or `r2`/`r2://<key>` for `h3_walks.bin`.
-        reuse_r2_walks: Reuse `<prefix>/latest/h3_walks.bin` from R2 if
-            present and rebuild_walks is False.
-        rebuild_walks: Force rebuilding `h3_walks.bin` from OSM.
+        walks_bin: Optional local path to a pre-built `h3_walks.bin` for
+            testing (R2 specifiers are rejected).
         rents_bin: Optional local path or `r2`/`r2://<key>` for `rents.bin`.
         reuse_r2_rents: Preserve `<prefix>/latest/rents.bin` from R2 when
             `rents_bin` is omitted.
@@ -1139,12 +1138,11 @@ def refresh_snapshot(
         raise ValueError(f"lookback_days must be non-negative, got {lookback_days}")
     if osm_path is not None and walks_bin is not None:
         raise ValueError("Cannot specify both --osm and --walks-bin")
-    if walks_bin is not None and rebuild_walks:
-        raise ValueError("Cannot combine --walks-bin with --rebuild-walks")
+    if walks_bin is not None:
+        _reject_r2_walks_spec(walks_bin)
 
-    explicit_r2_requested = any(
-        spec is not None and (spec == "r2" or spec.startswith("r2://"))
-        for spec in (walks_bin, rents_bin)
+    explicit_r2_requested = rents_bin is not None and (
+        rents_bin == "r2" or rents_bin.startswith("r2://")
     )
     active_store = _resolve_optional_r2_store(
         store=store,
@@ -1193,11 +1191,7 @@ def refresh_snapshot(
             osm_cache_path=osm_cache,
             osm_url=osm_url,
             walks_bin=walks_bin,
-            reuse_r2_walks=reuse_r2_walks,
-            rebuild_walks=rebuild_walks,
-            prefix=clean_prefix,
             staging_dir=staging_dir,
-            store=active_store,
             client=client,
         )
 
@@ -1467,22 +1461,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help=(
-            "Pre-built h3_walks.bin: local path, 'r2' (<prefix>/latest/h3_walks.bin), "
-            "or 'r2://<key>'."
+            "Local path to a pre-built h3_walks.bin for testing "
+            "(R2 reuse is disallowed because station IDs are positional)."
         ),
-    )
-    parser.add_argument(
-        "--reuse-r2-walks",
-        action="store_true",
-        help=(
-            "Reuse <prefix>/latest/h3_walks.bin from R2 if present, falling "
-            "back to OSM when absent."
-        ),
-    )
-    parser.add_argument(
-        "--rebuild-walks",
-        action="store_true",
-        help="Force rebuilding h3_walks.bin from OSM even if --reuse-r2-walks is set.",
     )
     parser.add_argument(
         "--rents-bin",
@@ -1563,8 +1544,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             osm_cache=args.osm_cache,
             osm_url=args.osm_url,
             walks_bin=args.walks_bin,
-            reuse_r2_walks=args.reuse_r2_walks,
-            rebuild_walks=args.rebuild_walks,
             rents_bin=args.rents_bin,
             reuse_r2_rents=not args.no_reuse_r2_rents,
             prefix=args.prefix,
