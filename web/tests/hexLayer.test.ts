@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHexGeoJson,
+  COMMUTE_LEGEND_STOPS,
   computeReachabilitySummary,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
@@ -13,7 +14,15 @@ import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
 
-/** Evaluate the subset of MapLibre expressions that selects a cell state. */
+const rgb = (hex: string) =>
+  [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
+const toHex = (channels: readonly number[]) =>
+  `#${channels
+    .map((v) => Math.round(v).toString(16).padStart(2, "0"))
+    .join("")}`;
+
+/** Evaluate the subset of MapLibre expressions used by hex layer paints. */
 function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (!Array.isArray(expr)) return expr;
   const [op, ...args] = expr;
@@ -21,15 +30,33 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (op === "get") return props[args[0] as keyof HexFeatureProperties];
   if (op === "!") return !value(args[0]);
   if (op === "==") return value(args[0]) === value(args[1]);
+  if (op === "interpolate") {
+    const [, inputExpr, ...stops] = args;
+    const x = Number(value(inputExpr));
+    if (stops.length < 2) return expr;
+    if (x <= Number(stops[0])) return stops[1];
+    for (let i = 0; i < stops.length - 2; i += 2) {
+      const s0 = Number(stops[i]);
+      const s1 = Number(stops[i + 2]);
+      if (x <= s1) {
+        const c0 = String(stops[i + 1]);
+        const c1 = String(stops[i + 3]);
+        if (x === s0) return c0;
+        if (x === s1) return c1;
+        const t = (x - s0) / (s1 - s0);
+        const a = rgb(c0);
+        const b = rgb(c1);
+        return toHex(a.map((v, idx) => v + (b[idx]! - v) * t));
+      }
+    }
+    return stops.at(-1);
+  }
   if (op !== "case") return expr;
   for (let i = 0; i < args.length - 1; i += 2) {
     if (value(args[i])) return value(args[i + 1]);
   }
   return value(args.at(-1));
 }
-
-const rgb = (hex: string) =>
-  [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
 /** Compute the WCAG contrast ratio of two sRGB colours. */
 function contrast(a: readonly number[], b: readonly number[]): number {
@@ -237,6 +264,56 @@ describe("hexLayer", () => {
         }
       }
     }
+  });
+
+  it("aligns COMMUTE_LEGEND_STOPS 1:1 with the commute fill ramp and separates 15m, 30m, and 45m", () => {
+    const base = isochrone.cells[0]!;
+    const colorExpr = getHexFillColorExpression("commute");
+    const opacityExpr = getHexFillOpacityExpression("commute");
+    const propsAt = (mins: number): HexFeatureProperties =>
+      buildHexGeoJson([{ ...base, p90Mins: mins }], {
+        mode: "p90",
+        maxCutoffMins: 90,
+        maxRentGbp: 4000,
+      }).features[0]!.properties;
+
+    const legendMarks = [
+      { label: "15m", mins: 15 },
+      { label: "30m", mins: 30 },
+      { label: "45m", mins: 45 },
+      { label: "60m", mins: 60 },
+      { label: "75m+", mins: 75 },
+    ] as const;
+
+    expect(COMMUTE_LEGEND_STOPS.map((s) => s.label)).toEqual(
+      legendMarks.map((m) => m.label),
+    );
+
+    const evaluatedAt = new Map<number, string>();
+    for (const { label, mins } of legendMarks) {
+      const legendStop = COMMUTE_LEGEND_STOPS.find((s) => s.label === label)!;
+      const evaluated = String(evaluate(colorExpr, propsAt(mins)));
+      expect(evaluated).toBe(legendStop.color);
+      evaluatedAt.set(mins, evaluated);
+    }
+
+    // Composite over the mean muted basemap colour at the commute fill opacity.
+    const basemap = [213, 212, 208];
+    const opacity = Number(evaluate(opacityExpr, propsAt(30)));
+    const composited = (hex: string) =>
+      rgb(hex).map((v, i) => v * opacity + basemap[i]! * (1 - opacity));
+    const dist = (aHex: string, bHex: string) => {
+      const a = composited(aHex);
+      const b = composited(bHex);
+      return Math.hypot(...a.map((v, i) => v - b[i]!));
+    };
+
+    expect(
+      dist(evaluatedAt.get(15)!, evaluatedAt.get(30)!),
+    ).toBeGreaterThanOrEqual(70);
+    expect(
+      dist(evaluatedAt.get(30)!, evaluatedAt.get(45)!),
+    ).toBeGreaterThanOrEqual(90);
   });
 
   it("treats maxRentGbp >= 4000 as uncapped so >\u00a34,000/mo hexes stay included", () => {

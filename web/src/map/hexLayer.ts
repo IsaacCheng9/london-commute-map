@@ -206,16 +206,32 @@ export function computeReachabilitySummary(
   };
 }
 
+interface CommuteRampStop {
+  readonly minutes: number;
+  readonly color: string;
+  readonly legendLabel?: string;
+}
+
+/**
+ * Shared commute colour ramp anchored on 15-minute intervals so map fills and
+ * legend ticks stay aligned 1:1.
+ */
+const COMMUTE_RAMP_STOPS: readonly CommuteRampStop[] = [
+  { minutes: 5, color: "#0c3c78" },
+  { minutes: 15, color: "#0f6ea8", legendLabel: "15m" },
+  { minutes: 30, color: "#3ab05b", legendLabel: "30m" },
+  { minutes: 45, color: "#eab932", legendLabel: "45m" },
+  { minutes: 60, color: "#e87030", legendLabel: "60m" },
+  { minutes: 75, color: "#c23232", legendLabel: "75m+" },
+  { minutes: 90, color: "#7c1d2e" },
+];
+
 export const COMMUTE_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
-}[] = [
-  { label: "15m", color: "#0b6e6e" },
-  { label: "30m", color: "#2b9d8f" },
-  { label: "45m", color: "#e5be5c" },
-  { label: "60m", color: "#ec8c54" },
-  { label: "75m+", color: "#c44536" },
-];
+}[] = COMMUTE_RAMP_STOPS.flatMap((stop) =>
+  stop.legendLabel ? [{ label: stop.legendLabel, color: stop.color }] : [],
+);
 
 export interface HexFillStyle {
   readonly color: string;
@@ -289,7 +305,7 @@ function matchHexState(
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
-  const ramp: ExpressionSpecification =
+  const ramp = (
     overlayMode === "rent"
       ? [
           "interpolate",
@@ -310,21 +326,9 @@ export function getHexFillColorExpression(
           "interpolate",
           ["linear"],
           ["get", "activeMins"],
-          10,
-          "#0b6e6e",
-          22,
-          "#1d8a82",
-          34,
-          "#49ab8a",
-          46,
-          "#e5be5c",
-          58,
-          "#ec8c54",
-          72,
-          "#c44536",
-          90,
-          "#8b2635",
-        ];
+          ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
+        ]
+  ) as ExpressionSpecification;
   return matchHexState(overlayMode, (style) => style.color, ramp);
 }
 
