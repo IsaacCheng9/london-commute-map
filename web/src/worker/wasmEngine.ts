@@ -131,6 +131,16 @@ function minutes(value: number, walk: number): number | null {
   return value === 65535 ? null : value + walk;
 }
 
+function transferLabel(leg: JourneyLeg): string {
+  if (stripPlatformSuffix(leg.to_stop_name) === leg.from_stop_name) {
+    return "Station entry";
+  }
+  if (stripPlatformSuffix(leg.from_stop_name) === leg.to_stop_name) {
+    return "Station exit";
+  }
+  return "Transfer";
+}
+
 function routeLeg(
   leg: JourneyLeg,
   fromCoords?: readonly [number, number],
@@ -138,7 +148,8 @@ function routeLeg(
 ): RouteLeg {
   return {
     routeName:
-      leg.route_name ?? (leg.kind === "Transfer" ? "Transfer" : "Transit"),
+      leg.route_name ||
+      (leg.kind === "Transfer" ? transferLabel(leg) : "Transit"),
     mode: leg.mode && modes[leg.mode],
     fromStop: leg.from_stop_name,
     toStop: leg.to_stop_name,
