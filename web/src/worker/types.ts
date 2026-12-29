@@ -178,17 +178,6 @@ export function formatClockMins(mins: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/** Format the weekday trip toggle label using the configured clock time. */
-export function formatWeekdayTripLabel(
-  trip: WeekdayTrip,
-  times?: Partial<CommuteTimes>,
-): string {
-  const resolved = resolveCommuteTimes(times);
-  return trip === "morning"
-    ? `To Work by ${formatClockMins(resolved.morningArriveMins)}`
-    : `Home from ${formatClockMins(resolved.eveningDepartMins)}`;
-}
-
 /** Format the reliability horizon label using the configured Saturday clock time. */
 export function formatReliabilityLabel(
   mode: ReliabilityMode,
@@ -286,15 +275,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     lat: 51.5308,
     primaryStationId: "kings_cross",
     timetableStation: "King's Cross St. Pancras",
-  },
-  {
-    id: "london_bridge",
-    name: "London Bridge",
-    shortName: "London Bridge",
-    lng: -0.0864,
-    lat: 51.5052,
-    primaryStationId: "london_bridge",
-    timetableStation: "London Bridge",
   },
   {
     id: "victoria",

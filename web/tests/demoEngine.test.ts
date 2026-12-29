@@ -57,7 +57,6 @@ describe("LondonDemoEngine", () => {
       ["soho_mayfair", "Soho / Mayfair", "Oxford Circus"],
       ["canary_wharf", "Canary Wharf", "Canary Wharf"],
       ["kings_cross", "King's Cross", "King's Cross St. Pancras"],
-      ["london_bridge", "London Bridge", "London Bridge"],
       ["victoria", "Victoria", "Victoria"],
     ]);
     const state = createInitialAppState();

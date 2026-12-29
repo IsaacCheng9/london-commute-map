@@ -370,7 +370,7 @@ describe("application routing and map interactions", () => {
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);
-    el(".segmented-control:last-child button:last-child").click();
+    el(".segmented-control--overlay button:last-child").click();
     expect(setPaintProperty).toHaveBeenCalledWith(
       "commute-hexes-fill",
       "fill-color",
@@ -450,17 +450,16 @@ describe("application routing and map interactions", () => {
   });
 
   it("shows weekday trips home and locks the switch on Saturday", async () => {
-    const [toWork, home] = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Weekday Trip"] button',
-      ),
-    ];
-    expect(toWork!.getAttribute("aria-pressed")).toBe("true");
+    const tripSelect = () =>
+      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
+    expect(tripSelect().value).toBe("morning");
+    expect(tripSelect().disabled).toBe(false);
     expect(el(".trip-note").hidden).toBe(true);
-    home!.click();
+    tripSelect().value = "evening";
+    tripSelect().dispatchEvent(new Event("change"));
     expect(requests[0]).toMatchObject({ payload: { trip: "evening" } });
     await route();
-    expect(home!.getAttribute("aria-pressed")).toBe("true");
+    expect(tripSelect().value).toBe("evening");
     expect(el(".trip-note").textContent).toContain("demo assumes");
     clickMap();
     const q = next("EXPLAIN_HEX");
@@ -477,29 +476,27 @@ describe("application routing and map interactions", () => {
 
     el(".horizon-pill:last-child").click();
     await route();
-    expect(toWork!.disabled && home!.disabled).toBe(true);
+    expect(tripSelect().disabled).toBe(true);
     expect(el(".trip-note").textContent).toContain("Saturday");
   });
 
   it("labels Saturday against the morning scheduled baseline and restores evening trip on P90", async () => {
-    const [toWork, home] = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Weekday Trip"] button',
-      ),
-    ];
+    const tripSelect = () =>
+      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
     const pills = [
       ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
     ];
     const p90Pill = pills[2]!;
     const satPill = pills[3]!;
 
-    home!.click();
+    tripSelect().value = "evening";
+    tripSelect().dispatchEvent(new Event("change"));
     await route();
     expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
 
     satPill.click();
     await route();
-    expect(toWork!.disabled && home!.disabled).toBe(true);
+    expect(tripSelect().disabled).toBe(true);
     expect(el(".reach-delta").textContent).toMatch(/% vs Morning Sched$/);
 
     clickMap();
@@ -525,9 +522,8 @@ describe("application routing and map interactions", () => {
       payload: { mode: "p90", trip: "evening" },
     });
     await route();
-    expect(toWork!.disabled || home!.disabled).toBe(false);
-    expect(home!.getAttribute("aria-pressed")).toBe("true");
-    expect(toWork!.getAttribute("aria-pressed")).toBe("false");
+    expect(tripSelect().disabled).toBe(false);
+    expect(tripSelect().value).toBe("evening");
     expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
 
     const p90Explain = next("EXPLAIN_HEX");
@@ -549,19 +545,17 @@ describe("application routing and map interactions", () => {
   });
 
   it("hides the evening trip note for the WASM engine and still shows the Saturday note", async () => {
-    const [, home] = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Weekday Trip"] button',
-      ),
-    ];
+    const tripSelect = () =>
+      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
     el(".hub-chip:first-child").click();
     await route("wasm");
     expect(el(".trip-note").hidden).toBe(true);
 
-    home!.click();
+    tripSelect().value = "evening";
+    tripSelect().dispatchEvent(new Event("change"));
     expect(el(".trip-note").hidden).toBe(true);
     await route("wasm");
-    expect(home!.getAttribute("aria-pressed")).toBe("true");
+    expect(tripSelect().value).toBe("evening");
     expect(el(".trip-note").hidden).toBe(true);
     expect(el(".trip-note").textContent).toBe("");
 
@@ -812,7 +806,7 @@ describe("application routing and map interactions", () => {
     window.history.replaceState(
       null,
       "",
-      `/?mode=scheduled&trip=evening&a=bank&couple=1&b=london_bridge&cutoff=45&overlay=rent&hex=${h3Index}`,
+      `/?mode=scheduled&trip=evening&a=bank&couple=1&b=victoria&cutoff=45&overlay=rent&hex=${h3Index}`,
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
@@ -827,7 +821,7 @@ describe("application routing and map interactions", () => {
       trip: "evening",
       maxCutoffMins: 45,
       pinA: { hubId: "bank_monument", label: "Bank" },
-      pinB: { hubId: "london_bridge", label: "London Bridge" },
+      pinB: { hubId: "victoria", label: "Victoria" },
     });
 
     const result = engine.computeIsochrone(computeReq.payload);
@@ -855,14 +849,12 @@ describe("application routing and map interactions", () => {
       "true",
     );
     expect(
-      el('[aria-label="Weekday Trip"] button:last-child').getAttribute(
-        "aria-pressed",
-      ),
-    ).toBe("true");
+      (el('select[aria-label="Weekday Trip"]') as HTMLSelectElement).value,
+    ).toBe("evening");
     expect(el(".pin-b-section").hidden).toBe(false);
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
     expect(
-      el(".segmented-control:last-child button:last-child").classList.contains(
+      el(".segmented-control--overlay button:last-child").classList.contains(
         "is-active",
       ),
     ).toBe(true);
@@ -883,11 +875,15 @@ describe("application routing and map interactions", () => {
     expect(el("#inspector-card").hidden).toBe(false);
   });
 
-  it("hydrates legacy hub URL slugs into custom pins without activating any of the 7 preset buttons", async () => {
+  it("hydrates legacy hub URL slugs into custom pins without activating any of the 6 preset buttons", async () => {
     vi.resetModules();
     requests.length = 0;
     port = new TestWorker();
-    window.history.replaceState(null, "", "/?a=farringdon&couple=1&b=stratford");
+    window.history.replaceState(
+      null,
+      "",
+      "/?a=farringdon&couple=1&b=london_bridge",
+    );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
@@ -903,16 +899,16 @@ describe("application routing and map interactions", () => {
     });
     expect(computeReq.payload.pinA.hubId).toBeUndefined();
     expect(computeReq.payload.pinB).toEqual({
-      lat: 51.5427,
-      lng: -0.0013,
-      label: "Stratford",
+      lat: 51.5052,
+      lng: -0.0864,
+      label: "London Bridge",
     });
     expect(computeReq.payload.pinB?.hubId).toBeUndefined();
 
     const hubGrids = document.querySelectorAll("#control-panel .hub-grid");
     expect(hubGrids).toHaveLength(2);
-    expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(7);
-    expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(7);
+    expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(6);
+    expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(6);
     expect(
       document.querySelectorAll("#control-panel .hub-chip.is-active"),
     ).toHaveLength(0);
@@ -974,7 +970,7 @@ describe("application routing and map interactions", () => {
     expect(el(".couple-toggle").textContent).toContain(
       "Add a second workplace",
     );
-    expect(el(".couple-toggle").textContent).toContain(
+    expect(el(".couple-toggle").title).toContain(
       "Shows the longer commute of the two",
     );
 
@@ -1230,27 +1226,23 @@ describe("application routing and map interactions", () => {
   });
 
   it("switches the inline time selector across morning, evening, and Saturday modes, syncs URL, and refreshes open inspector", async () => {
-    const timeLabel = () => el(".time-row__label").textContent;
+    const tripSelect = () =>
+      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
     const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
+    const timeLabel = () => timeSelect().getAttribute("aria-label");
     const optionLabels = () =>
       [...timeSelect().options].map((opt) => opt.textContent);
-    const [toWork, home] = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Weekday Trip"] button',
-      ),
-    ];
     const satPill = [
       ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
     ][3]!;
 
     // Default morning state: Arrive by 09:00, 11 options from 07:30 to 10:00.
     expect(timeLabel()).toBe("Arrive by");
+    expect(tripSelect().value).toBe("morning");
     expect(timeSelect().value).toBe("540");
     expect(optionLabels()[0]).toBe("07:30");
     expect(optionLabels().at(-1)).toBe("10:00");
     expect(optionLabels()).toHaveLength(11);
-    expect(toWork!.textContent).toBe("To Work by 09:00");
-    expect(home!.textContent).toBe("Home from 17:30");
     expect(satPill.textContent).toBe("Sat 23:30");
     expect(el(".trip-note").hidden).toBe(true);
 
@@ -1283,7 +1275,7 @@ describe("application routing and map interactions", () => {
       },
     });
     await route("demo");
-    expect(toWork!.textContent).toBe("To Work by 08:30");
+    expect(timeSelect().value).toBe("510");
     expect(el(".trip-note").hidden).toBe(false);
     expect(el(".trip-note").textContent).toContain("fixed synthetic times");
 
@@ -1311,7 +1303,8 @@ describe("application routing and map interactions", () => {
     );
 
     // Switch to evening: Leave at 17:30, 13 options from 16:30 to 19:30.
-    home!.click();
+    tripSelect().value = "evening";
+    tripSelect().dispatchEvent(new Event("change"));
     await route("wasm");
     const eveningExplain = next("EXPLAIN_HEX");
     await reply({
@@ -1347,7 +1340,7 @@ describe("application routing and map interactions", () => {
       },
     });
     await route("wasm");
-    expect(home!.textContent).toBe("Home from 18:00");
+    expect(timeSelect().value).toBe("1080");
     expect(el(".trip-note").hidden).toBe(true);
     const refreshedPmExplain = next("EXPLAIN_HEX");
     expect(refreshedPmExplain.eveningDepartMins).toBe(1080);
@@ -1382,6 +1375,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(timeLabel()).toBe("Leave at");
+    expect(tripSelect().disabled).toBe(true);
     expect(optionLabels()).toEqual(["22:30", "23:00", "23:30", "00:00", "00:30"]);
     expect(el(".trip-note").textContent).toBe(
       "Saturday shows the trip home, leaving the office at 23:30.",
@@ -1456,16 +1450,14 @@ describe("application routing and map interactions", () => {
       },
     });
 
-    const [toWork, home] = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Weekday Trip"] button',
-      ),
-    ];
+    const tripSelect = el(
+      'select[aria-label="Weekday Trip"]',
+    ) as HTMLSelectElement;
     const satPill = [
       ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
     ][3]!;
-    expect(toWork!.textContent).toBe("To Work by 08:30");
-    expect(home!.textContent).toBe("Home from 18:00");
+    expect(tripSelect.disabled).toBe(true);
+    expect(tripSelect.options[0]?.textContent).toBe("Home (Sat leave)");
     expect(satPill.textContent).toBe("Sat 00:00");
     expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("1440");
     expect(el(".trip-note").textContent).toContain("leaving the office at 00:00.");
@@ -1483,7 +1475,7 @@ describe("application routing and map interactions", () => {
         .textContent;
     const legendTitle = () =>
       el(".panel-section--legend .panel-section__title").textContent;
-    const overlayRentBtn = el(".segmented-control:last-child button:last-child");
+    const overlayRentBtn = el(".segmented-control--overlay button:last-child");
 
     // Default state: 1-bed selected, no beds= param in URL.
     expect(bedButtons().map((btn) => btn.textContent)).toEqual([
@@ -1832,7 +1824,7 @@ describe("application routing and map interactions", () => {
         '[aria-label="Property size for monthly rent"] button',
       )[2]!
       .click();
-    el(".segmented-control:last-child button:last-child").click();
+    el(".segmented-control--overlay button:last-child").click();
     el(".couple-toggle input").click();
     await route("wasm");
 
@@ -2923,7 +2915,7 @@ describe("hasNonDefaultState", () => {
       hasNonDefaultState({
         ...createInitialAppState(),
         coupleMode: false,
-        pinB: hubToPinInput(getOfficeHub("london_bridge")),
+        pinB: hubToPinInput(getOfficeHub("victoria")),
       }),
     ).toBe(false);
     expect(

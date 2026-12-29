@@ -27,7 +27,6 @@ import {
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
-  formatWeekdayTripLabel,
   type AccessMode,
   type OfficeHub,
   type PinInput,
@@ -70,11 +69,22 @@ function formatAccessModeLabel(mode: AccessMode): string {
     case "cycle":
       return "Cycle";
     case "both":
-      return "Walk or Cycle";
+      return "Both";
   }
 }
 
 function formatMaxAccessLabel(mode: AccessMode): string {
+  switch (mode) {
+    case "walk":
+      return "Max Walk";
+    case "cycle":
+      return "Max Cycle";
+    case "both":
+      return "Max Access";
+  }
+}
+
+function formatMaxAccessTitle(mode: AccessMode): string {
   switch (mode) {
     case "walk":
       return "Max Walk to Station";
@@ -83,6 +93,10 @@ function formatMaxAccessLabel(mode: AccessMode): string {
     case "both":
       return "Max Access to Station";
   }
+}
+
+function formatTripOptionLabel(trip: WeekdayTrip): string {
+  return trip === "morning" ? "To work (arrive)" : "Home (leave)";
 }
 
 function formatMobileSummary(state: AppState): string {
@@ -210,10 +224,9 @@ export class ControlPanel {
   private shareFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private shareFeedbackSeq = 0;
 
-  private readonly modeSlider: HTMLInputElement;
   private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
-  private readonly tripButtons = new Map<WeekdayTrip, HTMLButtonElement>();
-  private readonly timeLabelEl: HTMLLabelElement;
+  private readonly tripSelectEl: HTMLSelectElement;
+  private tripSelectMode: "weekday" | "sat_late" | null = null;
   private readonly timeSelectEl: HTMLSelectElement;
   private activeTimeWindow: "morning" | "evening" | "sat_late" | null = null;
   private readonly tripNoteEl: HTMLElement;
@@ -304,27 +317,11 @@ export class ControlPanel {
     const header = document.createElement("header");
     header.className = "control-panel__header";
 
-    const titleWrap = document.createElement("div");
+    const titleRow = document.createElement("div");
+    titleRow.className = "header-title-row";
     const title = document.createElement("h1");
     title.className = "control-panel__title";
     title.textContent = "London Commute Map";
-    this.subtitle = document.createElement("p");
-    this.subtitle.className = "control-panel__subtitle";
-    titleWrap.append(title, this.subtitle);
-
-    const metaRow = document.createElement("div");
-    metaRow.className = "header-meta-row";
-
-    this.statusRow = document.createElement("div");
-    this.statusRow.className = "status-pills";
-    this.statusRow.hidden = true;
-    this.demoBadge = document.createElement("span");
-    this.demoBadge.className = "pill pill--demo";
-    this.demoBadge.hidden = true;
-    this.statusBadge = document.createElement("span");
-    this.statusBadge.className = "pill pill--status";
-    this.statusBadge.hidden = true;
-    this.statusRow.append(this.demoBadge, this.statusBadge);
 
     const actionsRow = document.createElement("div");
     actionsRow.className = "header-actions";
@@ -354,12 +351,31 @@ export class ControlPanel {
     this.shareStatusEl.setAttribute("aria-live", "polite");
 
     actionsRow.append(this.shareBtn, this.resetBtn, this.shareStatusEl);
-    metaRow.append(this.statusRow, actionsRow);
+    titleRow.append(title, actionsRow);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "header-meta-row";
+
+    this.subtitle = document.createElement("p");
+    this.subtitle.className = "control-panel__subtitle";
+
+    this.statusRow = document.createElement("div");
+    this.statusRow.className = "status-pills";
+    this.statusRow.hidden = true;
+    this.demoBadge = document.createElement("span");
+    this.demoBadge.className = "pill pill--demo";
+    this.demoBadge.hidden = true;
+    this.statusBadge = document.createElement("span");
+    this.statusBadge.className = "pill pill--status";
+    this.statusBadge.hidden = true;
+    this.statusRow.append(this.demoBadge, this.statusBadge);
+
+    metaRow.append(this.subtitle, this.statusRow);
 
     this.errorEl = document.createElement("div");
     this.errorEl.setAttribute("role", "alert");
     this.errorEl.className = "routing-error";
-    header.append(titleWrap, metaRow, this.errorEl);
+    header.append(titleRow, metaRow, this.errorEl);
 
     this.searchContainer = document.createElement("div");
     this.searchContainer.className = "control-panel__search";
@@ -374,21 +390,6 @@ export class ControlPanel {
     relHeading.className = "panel-section__title";
     relHeading.textContent = "Reliability Horizon";
 
-    this.modeSlider = document.createElement("input");
-    this.modeSlider.type = "range";
-    this.modeSlider.min = "0";
-    this.modeSlider.max = String(RELIABILITY_MODES.length - 1);
-    this.modeSlider.step = "1";
-    this.modeSlider.className = "range-input range-input--horizon";
-    this.modeSlider.setAttribute("aria-label", "Reliability Horizon");
-    this.modeSlider.addEventListener("input", () => {
-      const idx = Number(this.modeSlider.value);
-      const next = RELIABILITY_MODES[idx];
-      if (next) {
-        this.handlers.onModeChange(next);
-      }
-    });
-
     const modePills = document.createElement("div");
     modePills.className = "horizon-pills";
     for (const mode of RELIABILITY_MODES) {
@@ -401,28 +402,23 @@ export class ControlPanel {
       modePills.appendChild(btn);
     }
 
-    const tripToggle = document.createElement("div");
-    tripToggle.className = "segmented-control";
-    tripToggle.setAttribute("role", "group");
-    tripToggle.setAttribute("aria-label", "Weekday Trip");
-    for (const trip of WEEKDAY_TRIPS) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "segmented-control__btn";
-      btn.textContent = formatWeekdayTripLabel(trip);
-      btn.addEventListener("click", () => this.handlers.onTripChange(trip));
-      this.tripButtons.set(trip, btn);
-      tripToggle.appendChild(btn);
-    }
-
     const timeRow = document.createElement("div");
     timeRow.className = "time-row";
-    this.timeLabelEl = document.createElement("label");
-    this.timeLabelEl.className = "time-row__label";
-    this.timeLabelEl.htmlFor = "commute-time-select";
+    this.tripSelectEl = document.createElement("select");
+    this.tripSelectEl.id = "weekday-trip-select";
+    this.tripSelectEl.className = "time-row__select time-row__trip-select";
+    this.tripSelectEl.setAttribute("aria-label", "Weekday Trip");
+    this.tripSelectEl.addEventListener("change", () => {
+      const next = this.tripSelectEl.value;
+      if (next === "morning" || next === "evening") {
+        this.handlers.onTripChange(next);
+      }
+    });
+
     this.timeSelectEl = document.createElement("select");
     this.timeSelectEl.id = "commute-time-select";
-    this.timeSelectEl.className = "time-row__select";
+    this.timeSelectEl.className = "time-row__select time-row__time-select";
+    this.timeSelectEl.setAttribute("aria-label", "Arrive by");
     this.timeSelectEl.addEventListener("change", () => {
       const mins = Number(this.timeSelectEl.value);
       if (!Number.isFinite(mins)) {
@@ -436,7 +432,7 @@ export class ControlPanel {
         this.handlers.onMorningArriveChange(mins);
       }
     });
-    timeRow.append(this.timeLabelEl, this.timeSelectEl);
+    timeRow.append(this.tripSelectEl, this.timeSelectEl);
 
     this.tripNoteEl = document.createElement("p");
     this.tripNoteEl.className = "trip-note";
@@ -446,21 +442,20 @@ export class ControlPanel {
 
     const countStat = document.createElement("div");
     countStat.className = "reach-stat";
+    countStat.title = "Reachable hexagons";
     this.reachableCountEl = document.createElement("strong");
     this.reachableCountEl.className = "reach-stat__value";
     const countLabel = document.createElement("span");
     countLabel.className = "reach-stat__label";
-    countLabel.textContent = "Reachable Hexes";
+    countLabel.textContent = "hexes";
     countStat.append(this.reachableCountEl, countLabel);
 
     const areaStat = document.createElement("div");
     areaStat.className = "reach-stat";
+    areaStat.title = "Approximate reachable area";
     this.reachableAreaEl = document.createElement("strong");
     this.reachableAreaEl.className = "reach-stat__value";
-    const areaLabel = document.createElement("span");
-    areaLabel.className = "reach-stat__label";
-    areaLabel.textContent = "Approx. Area";
-    areaStat.append(this.reachableAreaEl, areaLabel);
+    areaStat.append(this.reachableAreaEl);
 
     this.deltaBadgeEl = document.createElement("div");
     this.deltaBadgeEl.className = "reach-delta";
@@ -468,9 +463,7 @@ export class ControlPanel {
     statsStrip.append(countStat, areaStat, this.deltaBadgeEl);
     reliabilitySection.append(
       relHeading,
-      this.modeSlider,
       modePills,
-      tripToggle,
       timeRow,
       this.tripNoteEl,
       statsStrip,
@@ -526,7 +519,7 @@ export class ControlPanel {
     coupleText.textContent = "Add a second workplace";
     const coupleHint = document.createElement("span");
     coupleHint.className = "couple-toggle__hint";
-    coupleHint.textContent = "Shows the longer commute of the two";
+    coupleHint.textContent = "\u00b7 longer of two";
     coupleCopy.append(coupleText, coupleHint);
     coupleRow.append(this.coupleToggle, coupleCopy);
 
@@ -579,11 +572,17 @@ export class ControlPanel {
     filterHeading.className = "panel-section__title";
     filterHeading.textContent = "Commute & Rent Filters";
 
+    const sliderPair = document.createElement("div");
+    sliderPair.className = "slider-pair";
+
+    const cutoffField = document.createElement("div");
+    cutoffField.className = "slider-field";
     const cutoffRow = document.createElement("div");
     cutoffRow.className = "slider-row";
     const cutoffLabel = document.createElement("label");
     cutoffLabel.htmlFor = "cutoff-slider";
-    cutoffLabel.textContent = "Max Commute Cutoff";
+    cutoffLabel.textContent = "Max Commute";
+    cutoffLabel.title = "Max Commute Cutoff";
     this.cutoffValueEl = document.createElement("span");
     this.cutoffValueEl.className = "slider-value";
     cutoffRow.append(cutoffLabel, this.cutoffValueEl);
@@ -598,10 +597,43 @@ export class ControlPanel {
     this.cutoffSlider.addEventListener("input", () => {
       this.handlers.onCutoffChange(Number(this.cutoffSlider.value));
     });
+    cutoffField.append(cutoffRow, this.cutoffSlider);
 
+    const maxAccessField = document.createElement("div");
+    maxAccessField.className = "slider-field";
+    const maxAccessRow = document.createElement("div");
+    maxAccessRow.className = "slider-row";
+    this.maxAccessLabelEl = document.createElement("label");
+    this.maxAccessLabelEl.htmlFor = "max-access-slider";
+    this.maxAccessLabelEl.textContent = formatMaxAccessLabel(
+      DEFAULT_APP_STATE.accessMode,
+    );
+    this.maxAccessLabelEl.title = formatMaxAccessTitle(
+      DEFAULT_APP_STATE.accessMode,
+    );
+    this.maxAccessValueEl = document.createElement("span");
+    this.maxAccessValueEl.className = "slider-value";
+    maxAccessRow.append(this.maxAccessLabelEl, this.maxAccessValueEl);
+
+    this.maxAccessSlider = document.createElement("input");
+    this.maxAccessSlider.id = "max-access-slider";
+    this.maxAccessSlider.type = "range";
+    this.maxAccessSlider.min = String(MIN_ACCESS_MINS);
+    this.maxAccessSlider.max = String(MAX_ACCESS_MINS);
+    this.maxAccessSlider.step = "5";
+    this.maxAccessSlider.className = "range-input";
+    this.maxAccessSlider.addEventListener("input", () => {
+      this.handlers.onMaxAccessMinsChange(Number(this.maxAccessSlider.value));
+    });
+    maxAccessField.append(maxAccessRow, this.maxAccessSlider);
+
+    sliderPair.append(cutoffField, maxAccessField);
+
+    const accessRow = document.createElement("div");
+    accessRow.className = "inline-control-row";
     const accessModeLabel = document.createElement("span");
-    accessModeLabel.className = "slider-row__label";
-    accessModeLabel.textContent = "Station Access";
+    accessModeLabel.className = "inline-control-row__label";
+    accessModeLabel.textContent = "Access";
 
     const accessModeGroup = document.createElement("div");
     accessModeGroup.className = "segmented-control segmented-control--access";
@@ -619,28 +651,7 @@ export class ControlPanel {
       this.accessModeButtons.set(mode, btn);
       accessModeGroup.appendChild(btn);
     }
-
-    const maxAccessRow = document.createElement("div");
-    maxAccessRow.className = "slider-row";
-    this.maxAccessLabelEl = document.createElement("label");
-    this.maxAccessLabelEl.htmlFor = "max-access-slider";
-    this.maxAccessLabelEl.textContent = formatMaxAccessLabel(
-      DEFAULT_APP_STATE.accessMode,
-    );
-    this.maxAccessValueEl = document.createElement("span");
-    this.maxAccessValueEl.className = "slider-value";
-    maxAccessRow.append(this.maxAccessLabelEl, this.maxAccessValueEl);
-
-    this.maxAccessSlider = document.createElement("input");
-    this.maxAccessSlider.id = "max-access-slider";
-    this.maxAccessSlider.type = "range";
-    this.maxAccessSlider.min = String(MIN_ACCESS_MINS);
-    this.maxAccessSlider.max = String(MAX_ACCESS_MINS);
-    this.maxAccessSlider.step = "5";
-    this.maxAccessSlider.className = "range-input";
-    this.maxAccessSlider.addEventListener("input", () => {
-      this.handlers.onMaxAccessMinsChange(Number(this.maxAccessSlider.value));
-    });
+    accessRow.append(accessModeLabel, accessModeGroup);
 
     const rentBedroomsGroup = document.createElement("div");
     rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
@@ -661,6 +672,8 @@ export class ControlPanel {
       rentBedroomsGroup.appendChild(btn);
     }
 
+    const rentField = document.createElement("div");
+    rentField.className = "slider-field";
     const rentRow = document.createElement("div");
     rentRow.className = "slider-row";
     this.rentLabelEl = document.createElement("label");
@@ -680,13 +693,22 @@ export class ControlPanel {
     this.rentSlider.addEventListener("input", () => {
       this.handlers.onMaxRentChange(Number(this.rentSlider.value));
     });
+    rentField.append(rentRow, this.rentSlider);
+
+    const overlayRow = document.createElement("div");
+    overlayRow.className = "inline-control-row";
+    const overlayLabel = document.createElement("span");
+    overlayLabel.className = "inline-control-row__label";
+    overlayLabel.textContent = "Colour by";
 
     const overlayToggle = document.createElement("div");
-    overlayToggle.className = "segmented-control";
+    overlayToggle.className = "segmented-control segmented-control--overlay";
+    overlayToggle.setAttribute("role", "group");
+    overlayToggle.setAttribute("aria-label", "Colour map by");
     this.overlayCommuteBtn = document.createElement("button");
     this.overlayCommuteBtn.type = "button";
     this.overlayCommuteBtn.className = "segmented-control__btn";
-    this.overlayCommuteBtn.textContent = "Colour by Commute";
+    this.overlayCommuteBtn.textContent = "Commute";
     this.overlayCommuteBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("commute");
     });
@@ -694,24 +716,20 @@ export class ControlPanel {
     this.overlayRentBtn = document.createElement("button");
     this.overlayRentBtn.type = "button";
     this.overlayRentBtn.className = "segmented-control__btn";
-    this.overlayRentBtn.textContent = "Colour by Rent Band";
+    this.overlayRentBtn.textContent = "Rent";
     this.overlayRentBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("rent");
     });
     overlayToggle.append(this.overlayCommuteBtn, this.overlayRentBtn);
+    overlayRow.append(overlayLabel, overlayToggle);
 
     filterSection.append(
       filterHeading,
-      cutoffRow,
-      this.cutoffSlider,
-      accessModeLabel,
-      accessModeGroup,
-      maxAccessRow,
-      this.maxAccessSlider,
+      sliderPair,
+      accessRow,
       rentBedroomsGroup,
-      rentRow,
-      this.rentSlider,
-      overlayToggle,
+      rentField,
+      overlayRow,
     );
 
     // Legend & Snapshot Notice
@@ -821,8 +839,6 @@ export class ControlPanel {
       ? "Reset filters, workplaces, and selection to defaults"
       : "All filters are at defaults";
 
-    const modeIdx = RELIABILITY_MODES.indexOf(state.mode);
-    this.modeSlider.value = String(modeIdx >= 0 ? modeIdx : 0);
     for (const [mode, btn] of this.modeButtons.entries()) {
       btn.textContent = formatReliabilityLabel(mode, state);
       btn.classList.toggle("is-active", mode === state.mode);
@@ -830,19 +846,38 @@ export class ControlPanel {
     }
 
     const saturday = state.mode === "sat_late";
-    for (const [trip, btn] of this.tripButtons.entries()) {
-      const active = !saturday && trip === state.trip;
-      btn.textContent = formatWeekdayTripLabel(trip, state);
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", String(active));
-      btn.disabled = saturday;
+    const nextTripSelectMode = saturday ? "sat_late" : "weekday";
+    if (nextTripSelectMode !== this.tripSelectMode) {
+      this.tripSelectMode = nextTripSelectMode;
+      if (saturday) {
+        const satOpt = document.createElement("option");
+        satOpt.value = "sat_late";
+        satOpt.textContent = "Home (Sat leave)";
+        this.tripSelectEl.replaceChildren(satOpt);
+      } else {
+        this.tripSelectEl.replaceChildren(
+          ...WEEKDAY_TRIPS.map((trip) => {
+            const opt = document.createElement("option");
+            opt.value = trip;
+            opt.textContent = formatTripOptionLabel(trip);
+            return opt;
+          }),
+        );
+      }
     }
+    this.tripSelectEl.disabled = saturday;
+    this.tripSelectEl.value = saturday ? "sat_late" : state.trip;
+    this.tripSelectEl.title = saturday
+      ? "Saturday night always shows the trip home"
+      : "";
 
     const timeWindow = saturday ? "sat_late" : state.trip;
     if (timeWindow !== this.activeTimeWindow) {
       this.activeTimeWindow = timeWindow;
-      this.timeLabelEl.textContent =
-        timeWindow === "morning" ? "Arrive by" : "Leave at";
+      this.timeSelectEl.setAttribute(
+        "aria-label",
+        timeWindow === "morning" ? "Arrive by" : "Leave at",
+      );
       const options =
         timeWindow === "sat_late"
           ? SAT_LATE_DEPART_OPTIONS
@@ -956,9 +991,14 @@ export class ControlPanel {
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", String(active));
       btn.disabled = disabled;
-      btn.title = disabled ? "Cycling data unavailable in this snapshot" : "";
+      btn.title = disabled
+        ? "Cycling data unavailable in this snapshot"
+        : mode === "both"
+          ? "Walk or cycle to station"
+          : "";
     }
     this.maxAccessLabelEl.textContent = formatMaxAccessLabel(state.accessMode);
+    this.maxAccessLabelEl.title = formatMaxAccessTitle(state.accessMode);
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
 
@@ -979,9 +1019,17 @@ export class ControlPanel {
       "is-active",
       state.overlayMode === "commute",
     );
+    this.overlayCommuteBtn.setAttribute(
+      "aria-pressed",
+      String(state.overlayMode === "commute"),
+    );
     this.overlayRentBtn.classList.toggle(
       "is-active",
       state.overlayMode === "rent",
+    );
+    this.overlayRentBtn.setAttribute(
+      "aria-pressed",
+      String(state.overlayMode === "rent"),
     );
 
     this.renderLegend(
