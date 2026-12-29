@@ -43,11 +43,13 @@ from commute_etl.walks import WalksTable, read_walks_bin, write_walks_bin
 
 
 class RecordingS3Client:
-    """In-memory S3 client double recording upload order and ExtraArgs."""
+    """In-memory S3 client double recording uploads, heads, and deletions."""
 
     def __init__(self, *, head_overrides: dict[str, int] | None = None) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
         self.upload_log: list[tuple[str, dict[str, Any] | None]] = []
+        self.delete_log: list[list[str]] = []
+        self.events: list[tuple[str, str]] = []
         self.head_overrides = head_overrides or {}
 
     def upload_file(
@@ -62,6 +64,7 @@ class RecordingS3Client:
         self.upload_log.append(
             (Key, dict(ExtraArgs) if ExtraArgs is not None else None)
         )
+        self.events.append(("upload", Key))
 
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
         """Write stored bytes to Filename."""
@@ -73,6 +76,7 @@ class RecordingS3Client:
 
     def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
         """Return overridden or actual ContentLength."""
+        self.events.append(("head", Key))
         if Key in self.head_overrides:
             return {"ContentLength": self.head_overrides[Key]}
         return {"ContentLength": len(self.objects[(Bucket, Key)])}
@@ -80,7 +84,12 @@ class RecordingS3Client:
     def delete_objects(
         self, *, Bucket: str, Delete: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        """No-op delete."""
+        """Remove deleted keys from the fake bucket and record events."""
+        keys = [item["Key"] for item in Delete["Objects"]]
+        self.delete_log.append(keys)
+        for key in keys:
+            self.objects.pop((Bucket, key), None)
+            self.events.append(("delete", key))
         return {}
 
 
@@ -2526,3 +2535,241 @@ def test_manifest_and_validate_snapshot_dir_cycles_invariants(
     )
     with pytest.raises(ValueError, match="does not match h3_walks.bin num_stations"):
         validate_snapshot_dir(snap_dir)
+
+
+def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
+    tmp_path: Path,
+) -> None:
+    """Delete stale versioned and latest h3_cycles.bin after manifest upload."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    cycles_dir = tmp_path / "snap_with_cycles"
+    walk_dir = tmp_path / "snap_walk_only"
+    build_snapshot(
+        out_dir=cycles_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        snapshot_id="2026-12-28",
+    )
+    build_snapshot(
+        out_dir=walk_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=False,
+        snapshot_id="2026-12-28",
+    )
+
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+
+    publish_snapshot(
+        snapshot_dir=cycles_dir,
+        prefix="snapshots/",
+        update_latest=True,
+        store=store,
+    )
+    assert client.delete_log == []
+    versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
+    latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
+    assert (bucket, versioned_cycles) in client.objects
+    assert (bucket, latest_cycles) in client.objects
+
+    client.events.clear()
+    publish_snapshot(
+        snapshot_dir=walk_dir,
+        prefix="snapshots/",
+        update_latest=True,
+        store=store,
+    )
+
+    assert client.delete_log == [[versioned_cycles, latest_cycles]]
+    assert (bucket, versioned_cycles) not in client.objects
+    assert (bucket, latest_cycles) not in client.objects
+    assert (bucket, "snapshots/2026-12-28/manifest.json") in client.objects
+    assert (bucket, "snapshots/latest/manifest.json") in client.objects
+
+    # Deletions must occur strictly after both manifests are uploaded and verified.
+    versioned_manifest_head = client.events.index(
+        ("head", "snapshots/2026-12-28/manifest.json")
+    )
+    latest_manifest_head = client.events.index(
+        ("head", "snapshots/latest/manifest.json")
+    )
+    first_delete_idx = next(
+        idx for idx, (kind, _) in enumerate(client.events) if kind == "delete"
+    )
+    assert first_delete_idx > versioned_manifest_head
+    assert first_delete_idx > latest_manifest_head
+
+
+def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
+    tmp_path: Path,
+) -> None:
+    """Delete only versioned h3_cycles.bin when update_latest is False."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    cycles_dir = tmp_path / "snap_with_cycles"
+    walk_dir = tmp_path / "snap_walk_only"
+    build_snapshot(
+        out_dir=cycles_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        snapshot_id="2026-12-28",
+    )
+    build_snapshot(
+        out_dir=walk_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=False,
+        snapshot_id="2026-12-28",
+    )
+
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+
+    publish_snapshot(
+        snapshot_dir=cycles_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    publish_snapshot(
+        snapshot_dir=walk_dir,
+        prefix="snapshots",
+        update_latest=False,
+        store=store,
+    )
+
+    versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
+    latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
+    assert client.delete_log == [[versioned_cycles]]
+    assert (bucket, versioned_cycles) not in client.objects
+    assert (bucket, latest_cycles) in client.objects
+
+
+def test_publish_snapshot_skips_cycles_deletion_for_cycles_and_dry_run(
+    tmp_path: Path,
+) -> None:
+    """Never call delete_objects for cycles publish or walk-only dry run."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    cycles_dir = tmp_path / "snap_with_cycles"
+    walk_dir = tmp_path / "snap_walk_only"
+    build_snapshot(
+        out_dir=cycles_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        snapshot_id="2026-12-28",
+    )
+    build_snapshot(
+        out_dir=walk_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=False,
+        snapshot_id="2026-12-28",
+    )
+
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+
+    publish_snapshot(
+        snapshot_dir=cycles_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    assert client.delete_log == []
+
+    uploads_before = len(client.upload_log)
+    dry_result = publish_snapshot(
+        snapshot_dir=walk_dir,
+        prefix="snapshots",
+        update_latest=True,
+        dry_run=True,
+        store=store,
+    )
+    assert dry_result.dry_run is True
+    assert len(client.upload_log) == uploads_before
+    assert client.delete_log == []
+    assert (bucket, f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}") in client.objects
+    assert (bucket, f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}") in client.objects
+
+
+def test_publish_snapshot_failed_upload_preserves_stale_cycles(
+    tmp_path: Path,
+) -> None:
+    """Keep stale h3_cycles.bin intact if an upload fails before completion."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    cycles_dir = tmp_path / "snap_with_cycles"
+    walk_dir = tmp_path / "snap_walk_only"
+    build_snapshot(
+        out_dir=cycles_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        snapshot_id="2026-12-28",
+    )
+    build_snapshot(
+        out_dir=walk_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=False,
+        snapshot_id="2026-12-28",
+    )
+
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+    publish_snapshot(
+        snapshot_dir=cycles_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+
+    # Fail on an early binary upload (before manifest.json is uploaded).
+    client.head_overrides["snapshots/2026-12-28/timetable.bin"] = 1
+    with pytest.raises(RuntimeError, match="Uploaded size mismatch"):
+        publish_snapshot(
+            snapshot_dir=walk_dir,
+            prefix="snapshots",
+            update_latest=True,
+            store=store,
+        )
+    assert client.delete_log == []
+    assert (bucket, f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}") in client.objects
+    assert (bucket, f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}") in client.objects
+
+    # Fail on the final manifest verification so publish still skips deletion.
+    client.head_overrides.clear()
+    client.head_overrides["snapshots/latest/manifest.json"] = 1
+    with pytest.raises(RuntimeError, match="Uploaded size mismatch"):
+        publish_snapshot(
+            snapshot_dir=walk_dir,
+            prefix="snapshots",
+            update_latest=True,
+            store=store,
+        )
+
+    assert client.delete_log == []
+    assert (bucket, f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}") in client.objects
+    assert (bucket, f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}") in client.objects

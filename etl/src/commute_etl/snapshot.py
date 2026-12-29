@@ -1460,15 +1460,14 @@ def _content_type_for_file(filename: str) -> str:
     return BINARY_CONTENT_TYPE
 
 
-def _build_upload_plan(
-    validated: ValidatedSnapshot,
+def _target_prefixes(
     *,
     prefix: str,
+    snapshot_id: str,
     update_latest: bool,
-) -> tuple[PlannedUpload, ...]:
-    """Construct the ordered R2 upload plan (binaries before manifest.json)."""
+) -> tuple[tuple[str, str], ...]:
+    """Return ordered `(base_key, cache_control)` publish targets."""
     clean_prefix = _normalize_prefix(prefix)
-    snapshot_id = validated.manifest.snapshot_id
     if update_latest and snapshot_id == "latest":
         raise ValueError(
             "snapshotId cannot be 'latest' when --update-latest is enabled"
@@ -1479,6 +1478,21 @@ def _build_upload_plan(
     ]
     if update_latest:
         targets.append((f"{clean_prefix}/latest", LATEST_CACHE_CONTROL))
+    return tuple(targets)
+
+
+def _build_upload_plan(
+    validated: ValidatedSnapshot,
+    *,
+    prefix: str,
+    update_latest: bool,
+) -> tuple[PlannedUpload, ...]:
+    """Construct the ordered R2 upload plan (binaries before manifest.json)."""
+    targets = _target_prefixes(
+        prefix=prefix,
+        snapshot_id=validated.manifest.snapshot_id,
+        update_latest=update_latest,
+    )
 
     ordered_files = _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in validated.files)
     plan: list[PlannedUpload] = []
@@ -1512,6 +1526,9 @@ def publish_snapshot(
     Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
+    When publishing a walk-only snapshot (`has_cycles=False`), deletes any
+    stale `h3_cycles.bin` objects under the target prefix(es) after all uploads
+    and size checks complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -1528,7 +1545,7 @@ def publish_snapshot(
     Raises:
         ValueError: If validation, prefix, or R2 configuration fails.
         RuntimeError: If an uploaded object's remote size mismatches the local
-            file size.
+            file size or stale key deletion fails.
     """
     validated = validate_snapshot_dir(snapshot_dir)
     plan = _build_upload_plan(
@@ -1563,6 +1580,17 @@ def publish_snapshot(
                 f"Uploaded size mismatch for {item.key}: "
                 f"expected {expected_size} bytes, got {remote_size} bytes"
             )
+
+    if not validated.manifest.has_cycles:
+        stale_cycle_keys = [
+            f"{base_key}/{SNAPSHOT_CYCLES_FILE}"
+            for base_key, _ in _target_prefixes(
+                prefix=prefix,
+                snapshot_id=validated.manifest.snapshot_id,
+                update_latest=update_latest,
+            )
+        ]
+        active_store.delete_keys(stale_cycle_keys)
 
     return SnapshotPublishResult(
         snapshot=validated,
