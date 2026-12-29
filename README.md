@@ -170,7 +170,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 | Routing engine | Rust/WASM engine bundled with the Pages deploy and checked against a 150 KiB gzip size budget in CI; all four binary formats have shared cross-language golden tests |
 | Tube and DLR timetables | Built from TfL data for weekday mornings, weekday evenings and late Saturdays, with weekly automated snapshot refreshes via [`snapshot-refresh.yml`](.github/workflows/snapshot-refresh.yml) |
 | Walking times | Built from OpenStreetMap footpaths onto H3 resolution-9 cells |
-| Rents and sale prices | Automated via `rents prep` and `rents build`, writing `LCMR` v2 bedroom-band rents (`1-bed`, `2-bed`, `3-bed` and all) from ONS private rents (PIPR), ONS postcodes (ONSPD) and HM Land Registry Price Paid Data |
+| Rents and sale prices | Automated via `rents prep` and `rents build`, writing `LCMR` v3 bedroom-band rents (`1-bed`, `2-bed`, `3-bed` and all), sold prices, sales counts and latest sold dates from ONS private rents (PIPR), ONS postcodes (ONSPD) and HM Land Registry Price Paid Data |
 | Delays and cancellations | `delays build` supports TfL Excess Journey Time (EJT) priors and live TfL recordings polled every 15 minutes and compacted nightly; empirical delay profiles are not yet enabled in the published snapshot |
 | Overground, Elizabeth line and National Rail | National Rail ATOC CIF parser (`rail timetable`) is ready and awaiting Rail Data Marketplace credentials; Overground and Elizabeth line timetables are not yet integrated |
 

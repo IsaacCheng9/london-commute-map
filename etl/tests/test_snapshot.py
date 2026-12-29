@@ -246,6 +246,12 @@ def test_build_snapshot_minimal_emits_empty_delays_and_rents(tmp_path: Path) -> 
     assert result.rents_num_hexes == 0
     assert result.files["delays.bin"].size_bytes == 12
     assert result.files["rents.bin"].size_bytes == 12
+    assert struct.unpack_from("<4sHHI", (out_dir / "rents.bin").read_bytes(), 0) == (
+        b"LCMR",
+        3,
+        0,
+        0,
+    )
     assert parse_delays_binary((out_dir / "delays.bin").read_bytes()).num_profiles == 0
     assert read_rents_bin(out_dir / "rents.bin").height == 0
 
@@ -306,11 +312,19 @@ def test_build_snapshot_full_wires_delays_and_filters_rents(tmp_path: Path) -> N
     }
     assert "delay profiles and housing data" in result.manifest.coverage_note
 
-    # Verify rents.bin was filtered strictly to hexes present in h3_walks.bin.
+    # Verify rents.bin was filtered strictly to hexes present in h3_walks.bin
+    # and populated LCMR v3 sold-price metadata for the qualifying hex.
     walks_hexes = set(read_walks_bin(out_dir / "h3_walks.bin").hex_h3_indices)
     rents_df = read_rents_bin(out_dir / "rents.bin")
     assert rents_df.height == 2
     assert set(rents_df["hex_h3"].to_list()).issubset(walks_hexes)
+    kx_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    by_hex = {row["hex_h3"]: row for row in rents_df.to_dicts()}
+    assert by_hex[kx_hex]["median_price_k_gbp"] == 620
+    assert by_hex[kx_hex]["price_sales_count"] == 3
+    assert (
+        by_hex[kx_hex]["last_sold_days"] == (date(2026, 3, 20) - date(1970, 1, 1)).days
+    )
 
     # Verify timetable.bin trips actually received valid delay profile IDs.
     tt_bytes = (out_dir / "timetable.bin").read_bytes()
@@ -344,6 +358,8 @@ def test_build_snapshot_with_prebuilt_walks_and_rents(tmp_path: Path) -> None:
                 "median_rent_2bed_gbp": [2600],
                 "median_rent_3bed_gbp": [3300],
                 "median_price_k_gbp": [650],
+                "price_sales_count": [14],
+                "last_sold_days": [20500],
             },
             schema=RENTS_SCHEMA,
         ),
@@ -364,6 +380,62 @@ def test_build_snapshot_with_prebuilt_walks_and_rents(tmp_path: Path) -> None:
     assert result.rents_num_hexes == 1
     assert (out_dir / "h3_walks.bin").read_bytes() == walks_bin.read_bytes()
     assert (out_dir / "rents.bin").read_bytes() == rents_bin.read_bytes()
+
+
+@pytest.mark.parametrize("lcmr_version", [1, 2, 3])
+def test_build_and_validate_snapshot_accepts_lcmr_v1_v2_and_v3(
+    tmp_path: Path,
+    lcmr_version: int,
+) -> None:
+    """Accept pre-built LCMR v1, v2, and v3 rents.bin in build and validate."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    walks_bin = tmp_path / "walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_bin,
+    )
+
+    rents_bin = tmp_path / f"rents_v{lcmr_version}.bin"
+    if lcmr_version == 1:
+        payload = struct.pack("<4sHHIQHH", b"LCMR", 1, 0, 1, h3_cell, 2500, 650)
+    elif lcmr_version == 2:
+        payload = struct.pack(
+            "<4sHHIQ5H", b"LCMR", 2, 0, 1, h3_cell, 2500, 1950, 2600, 3300, 650
+        )
+    else:
+        payload = struct.pack(
+            "<4sHHIQ7H",
+            b"LCMR",
+            3,
+            0,
+            1,
+            h3_cell,
+            2500,
+            1950,
+            2600,
+            3300,
+            650,
+            14,
+            20500,
+        )
+    rents_bin.write_bytes(payload)
+
+    out_dir = tmp_path / f"snap_v{lcmr_version}"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        walks_bin_path=walks_bin,
+        rents_bin_path=rents_bin,
+        snapshot_id=f"lcmr-v{lcmr_version}",
+    )
+    assert result.rents_num_hexes == 1
+    assert validate_snapshot_dir(out_dir).rents_num_hexes == 1
 
 
 def test_build_snapshot_rejects_walks_bin_exceeding_timetable_stops(

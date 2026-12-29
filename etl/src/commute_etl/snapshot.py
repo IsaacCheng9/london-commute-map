@@ -763,7 +763,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     """Validate all required and optional artefacts in a snapshot directory.
 
     Checks file presence, parses and validates `timetable.bin` (LCMT v1),
-    `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin` (LCMR v1/v2),
+    `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin` (LCMR v1/v2/v3),
     `manifest.json` (Schema v1), and optional `h3_cycles.bin` (LCMW v1), and
     verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
@@ -1897,7 +1897,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--rents-bin",
         type=Path,
         default=None,
-        help="Pre-built rents.bin (LCMR v1/v2) to copy and validate.",
+        help="Pre-built rents.bin (LCMR v1/v2/v3) to copy and validate.",
     )
 
     build_parser.add_argument(
