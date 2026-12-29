@@ -1716,3 +1716,123 @@ def test_build_tfl_delays_live_arrivals_only_inherits_historical_cancel_fallback
     assert vic_am.source == "live"
     assert vic_am.p_cancel_bps == expected_cancel_bps
     assert vic_am.delay_quantiles_s == expected_arrival_quantiles
+
+
+def test_tfl_service_status_warns_on_unrecognised_status_labels(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Emit a stderr warning with count and up to 5 sample unknown labels."""
+    csv_path = tmp_path / "unknown_labels.csv"
+    csv_path.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Victoria,05/01/2026 07:00:00,05/01/2026 08:00:00,Minor Delays\n"
+        "Victoria,05/01/2026 08:00:00,05/01/2026 08:10:00,Mystery Label 1\n"
+        "Victoria,05/01/2026 08:10:00,05/01/2026 08:20:00,Mystery Label 1\n"
+        "Victoria,05/01/2026 08:20:00,05/01/2026 08:30:00,Mystery Label 2\n"
+        "Victoria,05/01/2026 08:30:00,05/01/2026 08:40:00,Mystery Label 3\n"
+        "Victoria,05/01/2026 08:40:00,05/01/2026 08:50:00,Mystery Label 4\n"
+        "Victoria,05/01/2026 08:50:00,05/01/2026 09:00:00,Mystery Label 5\n"
+        "Victoria,05/01/2026 09:00:00,05/01/2026 09:10:00,Mystery Label 6\n"
+        "Victoria,05/01/2026 09:10:00,05/01/2026 09:20:00,\n",
+        encoding="utf-8",
+    )
+
+    profiles = load_tfl_service_status_profiles(csv_path)
+    assert ("Victoria", WINDOW_WEEKDAY_AM) in profiles
+
+    stderr = capsys.readouterr().err
+    assert "warning: skipped 7" in stderr
+    assert "'Mystery Label 1'" in stderr
+    assert "'Mystery Label 5'" in stderr
+    assert "'Mystery Label 6'" not in stderr
+
+
+def test_tfl_operated_rejects_fractional_proportion_tables(tmp_path: Path) -> None:
+    """Reject CSV and Parquet Service Operated tables scaled to [0, 1]."""
+    csv_path = tmp_path / "fractional.csv"
+    csv_path.write_text(
+        "Line,Financial Year,Period,Service Operated %\n"
+        "Victoria,2025/26,P10,0.965\n"
+        "Central,2025/26,P10,0.942\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"0\.\.100"):
+        load_tfl_operated_pct(csv_path)
+
+    pq_path = tmp_path / "fractional.parquet"
+    pl.DataFrame(
+        {
+            "Period": ["2025/26 P10"],
+            "Victoria": [0.965],
+            "DLR": [0.985],
+        }
+    ).write_parquet(pq_path)
+    with pytest.raises(ValueError, match=r"0\.\.100"):
+        load_tfl_operated_pct(pq_path)
+
+
+def test_tfl_service_status_native_datetimes_and_numeric_severities(
+    tmp_path: Path,
+) -> None:
+    """Support native Polars Datetime (naive & UTC) and int/digit severities."""
+    # Summer weekday (Mon 2026-06-15, BST = UTC+1) so naive local timestamps
+    # and UTC timestamps differ by 1 hour.
+    naive_pq = tmp_path / "native_naive_int.parquet"
+    pl.DataFrame(
+        {
+            "line": ["Victoria", "Victoria"],
+            # Naive Europe/London: 06:00-08:00 BST Severe (6) = 120m;
+            # 08:00-10:00 BST Service Closed (20) = 120m excluded.
+            # Operating AM duration = 240 - 120 = 120m -> 100% Severe (1500 bps).
+            "start_time": [
+                datetime(2026, 6, 15, 6, 0),
+                datetime(2026, 6, 15, 8, 0),
+            ],
+            "end_time": [
+                datetime(2026, 6, 15, 8, 0),
+                datetime(2026, 6, 15, 10, 0),
+            ],
+            "severity": [6, 20],
+        },
+        schema={
+            "line": pl.String,
+            "start_time": pl.Datetime("us"),
+            "end_time": pl.Datetime("us"),
+            "severity": pl.Int64,
+        },
+    ).write_parquet(naive_pq)
+
+    naive_profiles = load_tfl_service_status_profiles(naive_pq)
+    vic_am = naive_profiles["Victoria", WINDOW_WEEKDAY_AM]
+    assert vic_am.p_cancel_bps == 1500
+    assert vic_am.delay_quantiles_s == (900,) * 9
+
+    utc_pq = tmp_path / "native_utc_str_codes.parquet"
+    pl.DataFrame(
+        {
+            "line": ["Central", "Central"],
+            # UTC 05:00-07:00 == 06:00-08:00 BST Minor Delays ("9") = 120m;
+            # UTC 07:00-09:00 == 08:00-10:00 BST Service Closed ("20") = 120m.
+            # Operating AM duration = 120m -> 100% Minor (300 bps, 300s).
+            "start_time": [
+                datetime(2026, 6, 15, 5, 0, tzinfo=UTC),
+                datetime(2026, 6, 15, 7, 0, tzinfo=UTC),
+            ],
+            "end_time": [
+                datetime(2026, 6, 15, 7, 0, tzinfo=UTC),
+                datetime(2026, 6, 15, 9, 0, tzinfo=UTC),
+            ],
+            "severity": ["9", "20"],
+        },
+        schema={
+            "line": pl.String,
+            "start_time": pl.Datetime("us", "UTC"),
+            "end_time": pl.Datetime("us", "UTC"),
+            "severity": pl.String,
+        },
+    ).write_parquet(utc_pq)
+
+    utc_profiles = load_tfl_service_status_profiles(utc_pq)
+    cen_am = utc_profiles["Central", WINDOW_WEEKDAY_AM]
+    assert cen_am.p_cancel_bps == 300
+    assert cen_am.delay_quantiles_s == (300,) * 9

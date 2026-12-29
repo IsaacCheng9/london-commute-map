@@ -911,10 +911,7 @@ def resolve_delay_source(
             store.download_file(r2_key, target)
             return target, f"r2:{r2_key}"
         for idx, key in enumerate(matched_keys):
-            suffix = Path(key).suffix.lower()
             target = dest_root / f"{idx:04d}_{Path(key).name}"
-            if target.suffix.lower() != suffix:
-                target = dest_root / f"{idx:04d}{suffix}"
             store.download_file(key, target)
         return dest_root, f"r2:{r2_key}"
 

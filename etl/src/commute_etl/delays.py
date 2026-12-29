@@ -3,7 +3,6 @@
 import argparse
 import bisect
 import contextlib
-import csv
 import json
 import math
 import re
@@ -841,56 +840,12 @@ def _build_period_order_key(
     return tuple(order_key)
 
 
-def _read_csv_tabular(path: Path) -> pl.DataFrame:
-    """Read a CSV file, skipping BOM, empty header columns, and blank rows.
-
-    Peeks only the first header row with `utf-8-sig` so Excel-exported TfL CSVs
-    with a UTF-8 BOM and thousands of trailing empty columns only project the
-    populated columns into Polars.
-
-    Args:
-        path: Path to a `.csv` file.
-
-    Returns:
-        Loaded Polars DataFrame with BOM-free column names and blank rows
-        removed.
-
-    Raises:
-        ValueError: If the CSV file is empty.
-    """
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        header = next(csv.reader(handle), None)
-    if header is None:
-        raise ValueError(f"Could not read {path}: empty CSV file")
-
-    non_empty_indices = [idx for idx, name in enumerate(header) if name.strip()]
-    if non_empty_indices:
-        df = pl.read_csv(path, columns=non_empty_indices, infer_schema_length=None)
-    else:
-        df = pl.read_csv(path, infer_schema_length=None)
-
-    bom_renames = {
-        col: col.lstrip("\ufeff") for col in df.columns if col.startswith("\ufeff")
-    }
-    if bom_renames:
-        df = df.rename(bom_renames)
-
-    if not df.is_empty():
-        blank_checks = [
-            (
-                pl.col(name).is_null() | (pl.col(name).str.strip_chars() == "")
-                if dtype == pl.String
-                else pl.col(name).is_null()
-            )
-            for name, dtype in df.schema.items()
-        ]
-        df = df.filter(~pl.all_horizontal(blank_checks))
-
-    return df
-
-
 def _read_tabular(path: Path) -> pl.DataFrame:
     """Read a CSV or Parquet table, raising ValueError on I/O or format errors.
+
+    For CSV inputs, drops empty/BOM-empty or `_duplicated_*` all-null columns
+    (such as Excel-exported TfL CSVs with thousands of trailing blank columns)
+    and removes all-null or whitespace-only rows.
 
     Args:
         path: Path to a `.csv`, `.parquet`, or `.pq` file.
@@ -911,8 +866,36 @@ def _read_tabular(path: Path) -> pl.DataFrame:
         if suffix in {".parquet", ".pq"}:
             return pl.read_parquet(path)
         if suffix == ".csv":
-            return _read_csv_tabular(path)
-    except (OSError, UnicodeError, csv.Error, pl.exceptions.PolarsError) as exc:
+            df = pl.read_csv(path, infer_schema_length=None)
+            keep_cols = [
+                col
+                for col in df.columns
+                if not (
+                    (not col.lstrip("\ufeff").strip() or col.startswith("_duplicated_"))
+                    and df.get_column(col).null_count() == df.height
+                )
+            ]
+            if len(keep_cols) != len(df.columns):
+                df = df.select(keep_cols)
+            bom_renames = {
+                col: col.lstrip("\ufeff")
+                for col in df.columns
+                if col.startswith("\ufeff")
+            }
+            if bom_renames:
+                df = df.rename(bom_renames)
+            if not df.is_empty():
+                blank_checks = [
+                    (
+                        pl.col(name).is_null() | (pl.col(name).str.strip_chars() == "")
+                        if dtype == pl.String
+                        else pl.col(name).is_null()
+                    )
+                    for name, dtype in df.schema.items()
+                ]
+                df = df.filter(~pl.all_horizontal(blank_checks))
+            return df
+    except (OSError, UnicodeError, pl.exceptions.PolarsError) as exc:
         raise ValueError(f"Could not read {path}: {exc}") from exc
 
     raise ValueError(f"Unsupported input format for {path}: expected .csv or .parquet")
@@ -1382,6 +1365,9 @@ def load_tfl_service_status_profiles(
     file_spans: list[tuple[date, date]] = []
     line_date_spans: dict[str, tuple[date, date]] = {}
     valid_intervals = 0
+    unknown_status_count = 0
+    unknown_status_samples: list[str] = []
+    unknown_status_seen: set[str] = set()
 
     for path in files:
         df = _read_tabular(path)
@@ -1414,8 +1400,19 @@ def load_tfl_service_status_profiles(
             if _is_summary_line_label(raw_line_str):
                 continue
 
-            impact = _parse_service_status_impact(row[status_col])
+            raw_status = row[status_col]
+            impact = _parse_service_status_impact(raw_status)
             if impact is None:
+                if raw_status is not None and not isinstance(raw_status, bool):
+                    label = str(raw_status).strip()
+                    if label:
+                        unknown_status_count += 1
+                        if (
+                            label not in unknown_status_seen
+                            and len(unknown_status_samples) < 5
+                        ):
+                            unknown_status_seen.add(label)
+                            unknown_status_samples.append(label)
                 continue
 
             start_parsed = _parse_london_timestamp(row[start_col])
@@ -1464,6 +1461,14 @@ def load_tfl_service_status_profiles(
 
         if file_min_date is not None and file_max_date is not None:
             file_spans.append((file_min_date, file_max_date))
+
+    if unknown_status_count > 0:
+        samples = ", ".join(repr(label) for label in unknown_status_samples)
+        print(
+            f"warning: skipped {unknown_status_count} TfL service status "
+            f"row(s) with unrecognised status labels (samples: {samples})",
+            file=sys.stderr,
+        )
 
     if valid_intervals == 0 or not file_spans:
         raise ValueError(
@@ -1623,6 +1628,15 @@ def load_tfl_operated_pct(
         raise ValueError(
             f"Service Operated table {operated_path} contains no valid "
             "percentage values"
+        )
+
+    positive_values = [
+        val for items in records_by_line.values() for _, val in items if val > 0.0
+    ]
+    if positive_values and all(val <= 1.0 for val in positive_values):
+        raise ValueError(
+            f"Service Operated table {operated_path} appears to use fractional "
+            "proportions in [0, 1] instead of percentages on a 0..100 scale"
         )
 
     has_period_cols = year_col is not None or period_col is not None

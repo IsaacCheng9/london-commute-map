@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
 import polars as pl
 
@@ -1354,13 +1354,6 @@ def _print_subparser_help(parser: argparse.ArgumentParser) -> int:
     return 0
 
 
-class _OptionalDelayPaths(TypedDict, total=False):
-    """Optional TfL performance delay inputs forwarded when set on CLI."""
-
-    tfl_service_status_path: Path
-    tfl_operated_path: Path
-
-
 def _run_snapshot_build(args: argparse.Namespace) -> int:
     """Execute the `commute-etl snapshot build` CLI subcommand.
 
@@ -1372,11 +1365,6 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
     """
     try:
         parsed_sources = _parse_source_pairs(args.source)
-        extra_delay_paths: _OptionalDelayPaths = {}
-        if args.tfl_service_status is not None:
-            extra_delay_paths["tfl_service_status_path"] = args.tfl_service_status
-        if args.tfl_operated is not None:
-            extra_delay_paths["tfl_operated_path"] = args.tfl_operated
         result = build_snapshot(
             out_dir=args.out_dir,
             stop_times_path=args.stop_times,
@@ -1384,6 +1372,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             weekday=args.weekday,
             saturday=args.saturday,
             ejt_path=args.ejt,
+            tfl_service_status_path=args.tfl_service_status,
+            tfl_operated_path=args.tfl_operated,
             tfl_statuses_path=args.tfl_statuses,
             tfl_arrivals_path=args.tfl_arrivals,
             osm_path=args.osm,
@@ -1396,7 +1386,6 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             modes=args.modes,
             coverage_note=args.coverage_note,
             sources=parsed_sources,
-            **extra_delay_paths,
         )
     except (ValueError, OSError, zipfile.BadZipFile, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
