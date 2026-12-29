@@ -261,9 +261,6 @@ struct ParentTables {
     bus_transit: Vec<TransitParent>,
     best_round: Vec<u8>,
     best_channel: Vec<ReachChannel>,
-    walk_or_seed_round: Vec<u8>,
-    rail_transit_round: Vec<u8>,
-    bus_transit_round: Vec<u8>,
     transit_source: Vec<TransitSource>,
 }
 
@@ -276,19 +273,7 @@ impl ParentTables {
             bus_transit: vec![TransitParent::None; slots],
             best_round: vec![0; num_stops],
             best_channel: vec![ReachChannel::WalkOrSeed; num_stops],
-            walk_or_seed_round: vec![0; num_stops],
-            rail_transit_round: vec![0; num_stops],
-            bus_transit_round: vec![0; num_stops],
             transit_source: vec![TransitSource::None; num_stops],
-        }
-    }
-
-    #[inline]
-    fn round_for_channel(&self, channel: ReachChannel, stop: usize) -> u8 {
-        match channel {
-            ReachChannel::WalkOrSeed => self.walk_or_seed_round[stop],
-            ReachChannel::RailTransit => self.rail_transit_round[stop],
-            ReachChannel::BusTransit => self.bus_transit_round[stop],
         }
     }
 }
@@ -596,7 +581,6 @@ impl Labels {
                 parents.walk_or_seed[stop] = WalkOrSeedParent::Seed;
                 parents.best_round[stop] = 0;
                 parents.best_channel[stop] = ReachChannel::WalkOrSeed;
-                parents.walk_or_seed_round[stop] = 0;
                 parents.transit_source[stop] = TransitSource::Seed;
             }
         }
@@ -648,11 +632,9 @@ impl Labels {
             let slot = usize::from(round) * self.best.len() + stop;
             let (reach_channel, transit_source) = if is_bus {
                 parents.bus_transit[slot] = parent();
-                parents.bus_transit_round[stop] = round;
                 (ReachChannel::BusTransit, TransitSource::Bus)
             } else {
                 parents.rail_transit[slot] = parent();
-                parents.rail_transit_round[stop] = round;
                 (ReachChannel::RailTransit, TransitSource::Rail)
             };
             if transit_improved {
@@ -708,7 +690,6 @@ impl Labels {
                         walk_mins,
                         peer_source,
                     };
-                    parents.walk_or_seed_round[stop] = round;
                     if best_improved {
                         parents.best_round[stop] = round;
                         parents.best_channel[stop] = ReachChannel::WalkOrSeed;
@@ -800,10 +781,11 @@ impl RaptorScratch {
     }
 
     /// Recompute buffered rail and bus connection limits for stops whose
-    /// channels changed in the current round, marking every stop whose
-    /// effective rail or bus limit improved for the next round.
-    fn commit_round_limits(&mut self, mode: QueryMode, mark_gen: u32) {
+    /// channels changed in `round`, marking every stop whose effective rail
+    /// or bus limit improved for the next round.
+    fn commit_round_limits(&mut self, mode: QueryMode, round: u8, mark_gen: u32) {
         self.next_marked.clear();
+        let track_parents = self.routing.parents.is_some();
         for &stop_id in &self.routing.channel_updates {
             let stop = usize::from(stop_id);
             let w = self.routing.walk_or_seed[stop];
@@ -838,20 +820,22 @@ impl RaptorScratch {
 
             let rail_improved = improves_reachable(mode, rail_lim, self.prev_rail_limit[stop]);
             let bus_improved = improves_reachable(mode, bus_lim, self.prev_bus_limit[stop]);
+            // Earlier channel values were already folded into prev_*_limit, so
+            // any strict improvement must come from a channel written in `round`.
             if rail_improved {
                 self.prev_rail_limit[stop] = rail_lim;
-                if let Some(parents) = &self.routing.parents {
+                if track_parents {
                     self.prev_rail_source[stop] = ConnectSource {
-                        round: parents.round_for_channel(rail_ch, stop),
+                        round,
                         channel: rail_ch,
                     };
                 }
             }
             if bus_improved {
                 self.prev_bus_limit[stop] = bus_lim;
-                if let Some(parents) = &self.routing.parents {
+                if track_parents {
                     self.prev_bus_source[stop] = ConnectSource {
-                        round: parents.round_for_channel(bus_ch, stop),
+                        round,
                         channel: bus_ch,
                     };
                 }
@@ -975,7 +959,7 @@ fn run_raptor_core(
         scratch.reported.relax_footpaths(timetable, query.mode, 0);
         scratch.reported.channel_updates.clear();
     }
-    scratch.commit_round_limits(query.mode, prev_mark_gen);
+    scratch.commit_round_limits(query.mode, 0, prev_mark_gen);
 
     // Transit rounds 1..=max_rounds.
     for round in 1..=query.max_rounds {
@@ -1180,7 +1164,7 @@ fn run_raptor_core(
         }
 
         let curr_mark_gen = scratch.next_generation();
-        scratch.commit_round_limits(query.mode, curr_mark_gen);
+        scratch.commit_round_limits(query.mode, round, curr_mark_gen);
         prev_mark_gen = curr_mark_gen;
     }
 
