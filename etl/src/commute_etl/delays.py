@@ -3,6 +3,7 @@
 import argparse
 import bisect
 import contextlib
+import csv
 import json
 import math
 import re
@@ -139,6 +140,9 @@ _EJT_VALUE_ALIASES: tuple[str, ...] = (
     "ejt",
 )
 _EJT_OPERATED_ALIASES: tuple[str, ...] = (
+    "service_operated_for_period_all_week",
+    "service_operated_for_period_weekday",
+    "service_operated_for_period_weekend",
     "service_operated_pct",
     "scheduled_operated_pct",
     "pct_scheduled_operated",
@@ -193,6 +197,7 @@ _SUMMARY_LINE_KEYS: frozenset[str] = frozenset(
         "network_total",
         "total",
         "lu_total",
+        "underground",
         "underground_total",
         "london_underground",
         "london_underground_total",
@@ -353,8 +358,9 @@ def _expand_line_names(raw: str) -> tuple[str, ...]:
     """Expand combined TfL line labels into canonical line names.
 
     TfL performance tables often report Circle and Hammersmith & City jointly
-    (e.g. 'C&H', 'Circle & Hammersmith', 'H&C / Circle', or 'Circle and
-    Hammersmith & City'). Single line labels resolve via `normalize_line_name`.
+    (e.g. 'C&H', 'Circle & Hammersmith', 'Circle Hammersmith & City',
+    'H&C / Circle', or 'Circle and Hammersmith & City'). Single line labels
+    resolve via `normalize_line_name`.
 
     Args:
         raw: Raw line label from a TfL table or column header.
@@ -724,6 +730,54 @@ def _natural_sort_key(value: Any) -> tuple[tuple[int, int | str], ...]:
     return tuple(parts)
 
 
+def _read_csv_tabular(path: Path) -> pl.DataFrame:
+    """Read a CSV file, skipping BOM, empty header columns, and blank rows.
+
+    Peeks only the first header row with `utf-8-sig` so Excel-exported TfL CSVs
+    with a UTF-8 BOM and thousands of trailing empty columns only project the
+    populated columns into Polars.
+
+    Args:
+        path: Path to a `.csv` file.
+
+    Returns:
+        Loaded Polars DataFrame with BOM-free column names and blank rows
+        removed.
+
+    Raises:
+        ValueError: If the CSV file is empty.
+    """
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        header = next(csv.reader(handle), None)
+    if header is None:
+        raise ValueError(f"Could not read {path}: empty CSV file")
+
+    non_empty_indices = [idx for idx, name in enumerate(header) if name.strip()]
+    if non_empty_indices:
+        df = pl.read_csv(path, columns=non_empty_indices, infer_schema_length=None)
+    else:
+        df = pl.read_csv(path, infer_schema_length=None)
+
+    bom_renames = {
+        col: col.lstrip("\ufeff") for col in df.columns if col.startswith("\ufeff")
+    }
+    if bom_renames:
+        df = df.rename(bom_renames)
+
+    if not df.is_empty():
+        blank_checks = [
+            (
+                pl.col(name).is_null() | (pl.col(name).str.strip_chars() == "")
+                if dtype == pl.String
+                else pl.col(name).is_null()
+            )
+            for name, dtype in df.schema.items()
+        ]
+        df = df.filter(~pl.all_horizontal(blank_checks))
+
+    return df
+
+
 def _read_tabular(path: Path) -> pl.DataFrame:
     """Read a CSV or Parquet table, raising ValueError on I/O or format errors.
 
@@ -746,8 +800,8 @@ def _read_tabular(path: Path) -> pl.DataFrame:
         if suffix in {".parquet", ".pq"}:
             return pl.read_parquet(path)
         if suffix == ".csv":
-            return pl.read_csv(path, infer_schema_length=None)
-    except (OSError, pl.exceptions.PolarsError) as exc:
+            return _read_csv_tabular(path)
+    except (OSError, UnicodeError, csv.Error, pl.exceptions.PolarsError) as exc:
         raise ValueError(f"Could not read {path}: {exc}") from exc
 
     raise ValueError(f"Unsupported input format for {path}: expected .csv or .parquet")

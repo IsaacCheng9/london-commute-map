@@ -1427,3 +1427,65 @@ def test_build_tfl_delays_precedence_live_status_ejt_operated(
     assert "tfl_service_status" in stdout
     assert "tfl_operated" in stdout
     assert parse_delays_binary(cli_out.read_bytes()).num_profiles == 5
+
+
+def test_tfl_operated_official_csv_bom_trailing_columns_combined_and_summary(
+    tmp_path: Path,
+) -> None:
+    """Ingest official TfL serviceoperated.csv quirks cleanly."""
+    trailing = "," * 64
+    rows = [
+        (
+            "Financial Year,Period,Line,"
+            "Service Operated for Period - Weekday,"
+            "Service Operated Year to Date - Weekday,"
+            "Service Operated for Period - Weekend,"
+            "Service Operated Year to Date - Weekend,"
+            "Service Operated for Period - All Week,"
+            "Service Operated Year to Date - All Week" + trailing
+        ),
+        "2024-25,1,Bakerloo,80.0%,80.0%,80.0%,80.0%,80.0%,80.0%" + trailing,
+        "2025-26,2,Bakerloo,95.0%,94.0%,93.0%,92.0%,94.5%,93.5%" + trailing,
+        "2025-26,10,Bakerloo,97.0%,96.0%,95.0%,94.0%,96.5%,95.5%" + trailing,
+        (
+            "2025-26,10,Circle Hammersmith & City,"
+            "91.0%,90.0%,89.0%,88.0%,90.4%,89.4%" + trailing
+        ),
+        "2025-26,10,Network,95.0%,95.0%,95.0%,95.0%,95.0%,95.0%" + trailing,
+        "2025-26,10,All Underground,95.0%,95.0%,95.0%,95.0%,95.0%,95.0%" + trailing,
+        "2025-26,10,All Lines,95.0%,95.0%,95.0%,95.0%,95.0%,95.0%" + trailing,
+        "2025-26,10,LU Total,95.0%,95.0%,95.0%,95.0%,95.0%,95.0%" + trailing,
+        "2025-26,10,Total,95.0%,95.0%,95.0%,95.0%,95.0%,95.0%" + trailing,
+        "2025-26,10,Underground,95.0%,95.0%,95.0%,95.0%,95.0%,95.0%" + trailing,
+        "," * (8 + 64),
+        " , , , , , , , , " + trailing,
+        "",
+    ]
+    official_csv = tmp_path / "serviceoperated.csv"
+    official_csv.write_bytes(("\ufeff" + "\n".join(rows) + "\n").encode("utf-8"))
+
+    result = load_tfl_operated_pct(official_csv, recent_periods=2)
+    assert sorted(result) == ["Bakerloo", "Circle", "Hammersmith & City"]
+    # Uses 'Service Operated for Period - All Week' (median of 94.5% and 96.5%).
+    assert result["Bakerloo"] == pytest.approx(95.5)
+    # Expands 'Circle Hammersmith & City' to both lines.
+    assert result["Circle"] == pytest.approx(90.4)
+    assert result["Hammersmith & City"] == pytest.approx(90.4)
+
+    # Falls back to Period - Weekday when All Week is absent.
+    weekday_only_csv = tmp_path / "serviceoperated_weekday.csv"
+    weekday_only_csv.write_text(
+        "Financial Year,Period,Line,Service Operated for Period - Weekday\n"
+        "2025-26,10,Victoria,98.2%\n",
+        encoding="utf-8",
+    )
+    assert load_tfl_operated_pct(weekday_only_csv) == {"Victoria": pytest.approx(98.2)}
+
+    # Falls back to Period - Weekend when All Week and Weekday are absent.
+    weekend_only_csv = tmp_path / "serviceoperated_weekend.csv"
+    weekend_only_csv.write_text(
+        "Financial Year,Period,Line,Service Operated for Period - Weekend\n"
+        "2025-26,10,Victoria,96.4%\n",
+        encoding="utf-8",
+    )
+    assert load_tfl_operated_pct(weekend_only_csv) == {"Victoria": pytest.approx(96.4)}
