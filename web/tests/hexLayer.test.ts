@@ -347,10 +347,10 @@ describe("hexLayer", () => {
       expect(dist(beyond, excluded)).toBeGreaterThan(60);
     }
 
-    // Sample the continuous rent ramp plus missing-rent so beyond-cutoff cells
-    // remain distinct from rent-excluded cells and from within-cutoff vivid fills.
+    // Sample every whole pound across the continuous rent ramp plus missing-rent
+    // so beyond-cutoff cells stay distinct from rent-excluded and vivid fills.
     const rentSamples = [0];
-    for (let rentGbp = 1250; rentGbp <= 3350; rentGbp += 50) {
+    for (let rentGbp = 1250; rentGbp <= 3350; rentGbp += 1) {
       rentSamples.push(rentGbp);
     }
     for (const rentGbp of rentSamples) {
