@@ -186,7 +186,6 @@ pub struct ReliabilityRisk {
 
 /// Access mode used to project per-station transit times onto H3 hexes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum AccessMode {
     /// Walk-only access using `h3_walks.bin`.
@@ -297,7 +296,8 @@ pub struct HexExplanation {
     pub best_station_name: Option<String>,
     /// Station access time in minutes (holds cycling minutes when `access_mode` is `"cycle"`).
     pub walk_mins: Option<u8>,
-    /// Selected access mode (`"walk"` or `"cycle"`) for access-aware queries, or `None` for legacy queries and unreachable hexes.
+    /// Selected access mode (`"walk"` or `"cycle"`) for access-aware queries,
+    /// or `None` for legacy queries and unreachable hexes.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
