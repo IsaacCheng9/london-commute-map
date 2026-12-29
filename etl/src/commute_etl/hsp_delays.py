@@ -23,6 +23,7 @@ from commute_etl.delays import (
     _clamp_quantile_s,
     _enforce_monotonic,
 )
+from commute_etl.hsp import _parse_optional_float, _parse_rids
 
 DEFAULT_MIN_MATCHED_SERVICES = 30
 
@@ -453,17 +454,6 @@ def _as_non_neg_int(value: Any) -> int | None:
     return parsed if parsed >= 0 else None
 
 
-def _as_finite_float(value: Any) -> float | None:
-    """Convert a numeric value to finite float, else None."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        parsed = float(value)
-    except TypeError, ValueError:
-        return None
-    return parsed if math.isfinite(parsed) else None
-
-
 def _parse_chunk_date(value: Any) -> date | None:
     """Convert a Parquet chunk date cell into a datetime.date if valid."""
     if isinstance(value, datetime):
@@ -476,24 +466,6 @@ def _parse_chunk_date(value: Any) -> date | None:
         except ValueError:
             return None
     return None
-
-
-def _extract_rids(value: Any) -> list[str]:
-    """Extract non-empty stripped RID strings from a Parquet rids cell."""
-    if value is None:
-        return []
-    if isinstance(value, str):
-        cleaned = value.strip()
-        return [cleaned] if cleaned else []
-    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
-        out: list[str] = []
-        for item in value:
-            if isinstance(item, str):
-                cleaned = item.strip()
-                if cleaned:
-                    out.append(cleaned)
-        return out
-    return []
 
 
 def _surviving_service_keys(
@@ -569,16 +541,23 @@ def load_hsp_delay_profiles(
 
     Reads a single Parquet file or recursively scans a directory tree emitted
     by ``commute-etl hsp probe`` or ``commute-etl hsp backfill``. Service
-    observations are deduplicated across tolerance rows and overlapping files
-    by ``(from_loc, to_loc, chunk_from_date, chunk_to_date, from_time,
-    to_time, days, origin_location, destination_location, gbtt_ptd, gbtt_pta,
-    toc_code)`` so ``matched_services`` is never double-counted.
+    observations are deduplicated across tolerance rows and duplicate files by
+    full observation key, then reduced per service identity
+    ``(from_loc, to_loc, days, origin_location, destination_location,
+    gbtt_ptd, gbtt_pta, toc_code)`` within each ``(operator_line,
+    window_mask)`` using greedy non-overlapping date-chunk selection (earliest
+    start, longest span first). This drops contained chunks, partially
+    overlapping staggered chunks, and overlapping time-window probes.
+    Minimum-sample gating counts distinct non-empty RIDs across surviving
+    observations (falling back to ``matched_services`` when RIDs are absent)
+    so trains observed on multiple corridors do not inflate sample counts.
 
     Args:
         hsp_path: Path to a single `.parquet`/`.pq` file or a directory tree
             of HSP checkpoint Parquet files.
-        min_matched_services: Minimum total deduplicated matched services per
-            ``(operator_line, window_mask)`` required to emit a profile.
+        min_matched_services: Minimum distinct-RID (or fallback matched
+            service) count per ``(operator_line, window_mask)`` required to
+            emit a profile.
 
     Returns:
         Mapping from ``(operator_line, window_mask)`` to fitted
@@ -680,7 +659,7 @@ def load_hsp_delay_profiles(
                 service_matched_by_lw[lw_key][svc_key] = matched
 
             if has_rids_col:
-                row_rids = _extract_rids(row["rids"])
+                row_rids = _parse_rids(row["rids"])
                 if row_rids:
                     service_rids_by_lw[lw_key][svc_key].update(row_rids)
 
@@ -700,7 +679,7 @@ def load_hsp_delay_profiles(
                 if prev_rep is None or reported > prev_rep:
                     service_reported_by_lw[lw_key][svc_key] = reported
             elif has_pct_col:
-                pct = _as_finite_float(row["percent_tolerance"])
+                pct = _parse_optional_float(row["percent_tolerance"])
                 if pct is not None:
                     tol_pcts_by_lw[lw_key][tol_min][svc_key] = (pct, matched)
 

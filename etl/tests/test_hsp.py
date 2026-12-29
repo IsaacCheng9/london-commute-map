@@ -1762,6 +1762,33 @@ def test_backfill_max_requests_stops_mid_run_and_resumes_cleanly(
             )
 
 
+def test_backfill_rejects_empty_and_unknown_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject empty windows or unknown window names before any HTTP request."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    corridors = (("HAT", "KGX"),)
+
+    with pytest.raises(ValueError, match="at least one commute window"):
+        hsp.backfill_service_metrics(
+            from_date="2026-01-05",
+            to_date="2026-01-11",
+            corridors=corridors,
+            windows=(),
+            out_dir=tmp_path,
+        )
+
+    with pytest.raises(ValueError, match="window must be one of"):
+        hsp.backfill_service_metrics(
+            from_date="2026-01-05",
+            to_date="2026-01-11",
+            corridors=corridors,
+            windows=("weekday_am", "sunday_midday"),
+            out_dir=tmp_path,
+        )
+
+
 @pytest.mark.parametrize("budget", [1, 2])
 def test_backfill_max_requests_caps_retry_attempts(
     budget: int,
