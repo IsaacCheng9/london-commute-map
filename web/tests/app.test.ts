@@ -13,8 +13,10 @@ import {
   type RouteLineFeatureCollection,
   type RouteStopFeatureCollection,
 } from "../src/map/mapController";
+import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   ControlPanel,
+  hasNonDefaultState,
   type ControlPanelHandlers,
 } from "../src/ui/controlPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
@@ -1751,6 +1753,61 @@ describe("application routing and map interactions", () => {
     expect(window.location.search).toBe("");
     expect(startupResetBtn.disabled).toBe(true);
   });
+
+  it("handles Reset clicked on a non-default URL before INIT_READY without throwing or duplicating COMPUTE_ISOCHRONE", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      "/?mode=scheduled&cutoff=45&overlay=rent&couple=1",
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    expect(requests).toHaveLength(0);
+
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+
+    // Click Reset before INIT_READY resolves; routingReady is false so no worker compute fires yet.
+    expect(() => resetBtn.click()).not.toThrow();
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
+    expect(el(".pin-b-section").hidden).toBe(true);
+
+    // Once INIT_READY resolves, a single default COMPUTE_ISOCHRONE is issued.
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    expect(requests).toHaveLength(1);
+    const computeReq = next("COMPUTE_ISOCHRONE");
+    expect(computeReq.payload).toMatchObject({
+      mode: "p90",
+      trip: "morning",
+      maxCutoffMins: 60,
+      pinA: { hubId: "kings_cross" },
+      pinB: null,
+    });
+    const result = engine.computeIsochrone(computeReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(requests).toHaveLength(0);
+    expect(resetBtn.disabled).toBe(true);
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {
@@ -1891,4 +1948,38 @@ describe("ControlPanel.dispose()", () => {
     expect(timerBtn.classList.contains("is-error")).toBe(false);
     expect(timerStatus.textContent).toBe("Link copied to clipboard.");
   });
+});
+
+describe("hasNonDefaultState", () => {
+  it("returns false for createInitialAppState()", () => {
+    expect(hasNonDefaultState(createInitialAppState())).toBe(false);
+  });
+
+  const nonDefaultCases: ReadonlyArray<
+    readonly [string, Partial<AppState>]
+  > = [
+    ["mode", { mode: "scheduled" }],
+    ["trip", { trip: "evening" }],
+    ["morningArriveMins", { morningArriveMins: 510 }],
+    ["eveningDepartMins", { eveningDepartMins: 1080 }],
+    ["satLateDepartMins", { satLateDepartMins: 1440 }],
+    ["maxCutoffMins", { maxCutoffMins: 45 }],
+    ["maxRentGbp", { maxRentGbp: 2200 }],
+    ["rentBedrooms", { rentBedrooms: "2bed" }],
+    ["overlayMode", { overlayMode: "rent" }],
+    ["coupleMode", { coupleMode: true }],
+    ["pinA (different hub)", { pinA: hubToPinInput(getOfficeHub("bank_monument")) }],
+    ["pinA (custom pin)", { pinA: { lng: -0.12, lat: 51.53, label: "Custom A" } }],
+    ["pinB (different hub)", { pinB: hubToPinInput(getOfficeHub("farringdon")) }],
+    ["pinB (custom pin)", { pinB: { lng: -0.02, lat: 51.5, label: "Custom B" } }],
+    ["selectedHexId", { selectedHexId: h3Index }],
+  ];
+
+  it.each(nonDefaultCases)(
+    "returns true when %s differs from initial defaults",
+    (_label, patch) => {
+      const mutated: AppState = { ...createInitialAppState(), ...patch };
+      expect(hasNonDefaultState(mutated)).toBe(true);
+    },
+  );
 });

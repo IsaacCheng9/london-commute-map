@@ -36,10 +36,7 @@ import {
 const DEFAULT_APP_STATE = createInitialAppState();
 
 function isSamePinInput(a: PinInput, b: PinInput): boolean {
-  if (a.hubId !== undefined || b.hubId !== undefined) {
-    return a.hubId === b.hubId;
-  }
-  return a.lat === b.lat && a.lng === b.lng && a.label === b.label;
+  return a.hubId !== undefined && a.hubId === b.hubId;
 }
 
 /** Return true when any URL-synced setting differs from initial defaults. */
