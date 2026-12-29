@@ -10,21 +10,16 @@ publishes the resulting v1 snapshot via `commute_etl.snapshot`.
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import logging
-import math
-import os
 import re
 import sys
 import tempfile
 import time
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
@@ -32,17 +27,38 @@ from xml.etree import ElementTree as ET
 import httpx
 import polars as pl
 
-from commute_etl.delays import build_tfl_delays
+from commute_etl.cli import _parse_iso_date
 from commute_etl.env import load_dotenv
-from commute_etl.http import RETRYABLE_STATUS_CODES
+from commute_etl.housing_prep import (
+    DEFAULT_DOWNLOAD_TIMEOUT_S,
+    DEFAULT_USER_AGENT,
+)
+from commute_etl.housing_prep import (
+    download_file as _housing_download_file,
+)
+from commute_etl.http import _default_jitter
 from commute_etl.r2 import R2Store
 from commute_etl.snapshot import (
     DEFAULT_SNAPSHOT_PREFIX,
     SNAPSHOT_FILES,
     SnapshotPublishResult,
+    _normalize_prefix,
     build_snapshot,
     publish_snapshot,
     validate_snapshot_id,
+)
+from commute_etl.tfl import _write_parquet_atomic
+from commute_etl.transxchange import (
+    _NS as _TXC_NS,
+)
+from commute_etl.transxchange import (
+    _iter_documents as _iter_tfl_rail_documents,
+)
+from commute_etl.transxchange import (
+    _runs_on as _profile_runs_on,
+)
+from commute_etl.transxchange import (
+    _text as _txc_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,40 +72,39 @@ DEFAULT_OSM_URL = (
 )
 DEFAULT_LOOKBACK_DAYS = 28
 DEFAULT_OUT_DIR = Path("build/snapshot")
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
-DEFAULT_DOWNLOAD_TIMEOUT_S = 120.0
 _DOWNLOAD_CHUNK_BYTES = 256 * 1024
 
-_TXC_NS = {"t": "http://www.transxchange.org.uk/"}
-_RAIL_ARCHIVE_PREFIX = "LULDLR"
-_TUBE_OR_DLR_FILE = re.compile(r"tfl_(?:1|25)-")
 _DAILY_KEY_RE = re.compile(
     r"^tfl/daily/(statuses|arrivals)/dt=(\d{4}-\d{2}-\d{2})/[^/]+\.parquet$"
 )
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-_WEEKDAYS = (
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-)
-_DAY_TAGS: dict[str, frozenset[int]] = {
-    **{name: frozenset({index}) for index, name in enumerate(_WEEKDAYS)},
-    "MondayToFriday": frozenset(range(5)),
-    "Weekend": frozenset({5, 6}),
-    "MondayToSunday": frozenset(range(7)),
-}
 # Prefer Tuesday, then mid-week days, when a narrow archive lacks a Tuesday.
 _WEEKDAY_FALLBACK_ORDER: tuple[int, ...] = (1, 2, 3, 0, 4)
 # Cap far-future EndDates so date selection stays bounded on open-ended feeds.
 _MAX_DATE_SEARCH_HORIZON_DAYS = 365
+
+__all__ = [
+    "DEFAULT_DOWNLOAD_TIMEOUT_S",
+    "DEFAULT_LOOKBACK_DAYS",
+    "DEFAULT_OSM_URL",
+    "DEFAULT_OUT_DIR",
+    "DEFAULT_TFL_ARCHIVE_URL",
+    "DEFAULT_USER_AGENT",
+    "ArchiveService",
+    "LiveDelayInputs",
+    "RefreshResult",
+    "build_parser",
+    "download_file",
+    "format_markdown_summary",
+    "inspect_tfl_archive_services",
+    "main",
+    "pull_tfl_daily_parquets",
+    "refresh_snapshot",
+    "resolve_rents_input",
+    "resolve_tfl_archive",
+    "resolve_walks_input",
+    "select_target_dates",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,28 +144,6 @@ class RefreshResult:
     rents_source: str | None
 
 
-def _parse_iso_date(value: str) -> date:
-    """Parse a strict YYYY-MM-DD date string for CLI arguments.
-
-    Args:
-        value: Raw CLI date string.
-
-    Returns:
-        Parsed date instance.
-
-    Raises:
-        argparse.ArgumentTypeError: If value is not a valid YYYY-MM-DD date.
-    """
-    if not _ISO_DATE_RE.fullmatch(value):
-        raise argparse.ArgumentTypeError(f"Invalid date {value!r}: expected YYYY-MM-DD")
-    try:
-        return date.fromisoformat(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"Invalid date {value!r}: expected YYYY-MM-DD"
-        ) from exc
-
-
 def _parse_non_negative_int(value: str) -> int:
     """Parse a non-negative integer CLI argument.
 
@@ -172,27 +165,6 @@ def _parse_non_negative_int(value: str) -> int:
     if parsed < 0:
         raise argparse.ArgumentTypeError(f"Value must be non-negative, got {parsed}")
     return parsed
-
-
-def _normalize_r2_prefix(prefix: str) -> str:
-    """Normalise and validate an R2 key prefix without leading/trailing slash.
-
-    Args:
-        prefix: Raw R2 key prefix string.
-
-    Returns:
-        Trimmed slash-joined prefix string.
-
-    Raises:
-        ValueError: If prefix is empty or contains invalid path segments.
-    """
-    trimmed = prefix.strip("/")
-    if not trimmed:
-        raise ValueError("R2 prefix must not be empty")
-    segments = trimmed.split("/")
-    for segment in segments:
-        validate_snapshot_id(segment)
-    return "/".join(segments)
 
 
 def _r2_key_exists(store: R2Store, key: str) -> bool:
@@ -237,246 +209,66 @@ def _parse_r2_spec(spec: str, *, default_key: str) -> str | None:
     return None
 
 
-def _parse_retry_after(
-    header_value: str | None,
-    now: Callable[[], datetime],
-) -> float | None:
-    """Parse an HTTP Retry-After header into a non-negative delay in seconds.
-
-    Args:
-        header_value: Raw Retry-After header value, if present.
-        now: Callable returning the current UTC datetime.
-
-    Returns:
-        Delay in seconds clamped to at least 0.0, or None if absent/invalid.
-    """
-    if header_value is None:
-        return None
-    stripped = header_value.strip()
-    if not stripped:
-        return None
-
-    try:
-        seconds = float(stripped)
-    except ValueError:
-        pass
-    else:
-        if math.isfinite(seconds):
-            return max(seconds, 0.0)
-        return None
-
-    try:
-        retry_at = parsedate_to_datetime(stripped)
-    except TypeError, ValueError, IndexError, OverflowError:
-        return None
-
-    if retry_at.tzinfo is None:
-        retry_at = retry_at.replace(tzinfo=UTC)
-    return max((retry_at - now()).total_seconds(), 0.0)
-
-
-def _write_parquet_atomic(df: pl.DataFrame, path: Path) -> None:
-    """Write a Polars DataFrame as ZSTD Parquet atomically via os.replace.
-
-    Args:
-        df: DataFrame to write.
-        path: Destination Parquet file path.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.stem}.",
-        suffix=".tmp",
-    )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    try:
-        df.write_parquet(tmp_path, compression="zstd")
-        os.replace(tmp_path, path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
 def download_file(
     url: str,
     dest_path: Path,
     *,
     client: httpx.Client | None = None,
-    user_agent: str = DEFAULT_USER_AGENT,
     max_retries: int = 3,
     base_backoff_s: float = 1.0,
     max_backoff_s: float = 30.0,
     timeout_s: float = DEFAULT_DOWNLOAD_TIMEOUT_S,
     sleep: Callable[[float], None] = time.sleep,
+    jitter: Callable[[float], float] = _default_jitter,
     now: Callable[[], datetime] | None = None,
 ) -> Path:
     """Download a URL with streaming I/O, retries, and atomic replacement.
 
-    Retries on HTTP 429, retryable 5xx statuses (500, 502, 503, 504), and
-    httpx.TransportError. Writes into a temporary file in dest_path's parent
-    directory and atomically replaces dest_path on completion.
+    Delegates HTTP streaming, Retry-After handling, exponential backoff, and
+    atomic temp-file replacement to `commute_etl.housing_prep.download_file`
+    with `force=True`, while rejecting 0-byte responses so empty feeds never
+    populate local caches.
 
     Args:
         url: Remote HTTP(S) URL to download.
         dest_path: Destination local file path.
         client: Optional pre-built httpx.Client for dependency injection.
-        user_agent: Browser User-Agent header value.
         max_retries: Maximum retry attempts after the initial try.
         base_backoff_s: Initial exponential backoff delay in seconds.
         max_backoff_s: Upper bound on retry sleep delay in seconds.
         timeout_s: HTTP timeout used when creating a default httpx.Client.
         sleep: Sleep callable between retry attempts.
+        jitter: Callable applying jitter to exponential backoff delays.
         now: Optional UTC clock callable used when parsing HTTP-date headers.
 
     Returns:
         Destination path after atomic replacement.
 
     Raises:
-        ValueError: If retry parameters are negative.
+        ValueError: If URL, destination, or retry parameters are invalid.
         RuntimeError: If the downloaded response body is empty.
         httpx.HTTPStatusError: On non-retryable HTTP errors or after
             exhausting retries.
         httpx.TransportError: After exhausting retries on transport errors.
     """
-    if max_retries < 0:
-        raise ValueError("max_retries must be non-negative")
-    if base_backoff_s < 0:
-        raise ValueError("base_backoff_s must be non-negative")
-    if max_backoff_s < 0:
-        raise ValueError("max_backoff_s must be non-negative")
-
-    clock = now if now is not None else lambda: datetime.now(UTC)
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    headers = {"User-Agent": user_agent}
-
-    client_cm = (
-        contextlib.nullcontext(client)
-        if client is not None
-        else httpx.Client(timeout=timeout_s, follow_redirects=True)
+    result = _housing_download_file(
+        url,
+        dest_path,
+        force=True,
+        timeout_s=timeout_s,
+        max_retries=max_retries,
+        base_backoff_s=base_backoff_s,
+        max_backoff_s=max_backoff_s,
+        chunk_size=_DOWNLOAD_CHUNK_BYTES,
+        client=client,
+        sleep=sleep,
+        jitter=jitter,
+        now=now,
     )
-    with client_cm as active_client:
-        for attempt in range(max_retries + 1):
-            tmp_path: Path | None = None
-            try:
-                with active_client.stream(
-                    "GET",
-                    url,
-                    headers=headers,
-                    follow_redirects=True,
-                ) as response:
-                    if response.status_code in RETRYABLE_STATUS_CODES:
-                        if attempt == max_retries:
-                            response.raise_for_status()
-                        retry_after = _parse_retry_after(
-                            response.headers.get("Retry-After"),
-                            clock,
-                        )
-                        delay = (
-                            min(retry_after, max_backoff_s)
-                            if retry_after is not None
-                            else min(base_backoff_s * (2**attempt), max_backoff_s)
-                        )
-                        sleep(delay)
-                        continue
-
-                    response.raise_for_status()
-
-                    fd, tmp_name = tempfile.mkstemp(
-                        dir=dest_path.parent,
-                        prefix=f".{dest_path.name}.",
-                        suffix=".tmp",
-                    )
-                    tmp_path = Path(tmp_name)
-                    bytes_written = 0
-                    with os.fdopen(fd, "wb") as handle:
-                        for chunk in response.iter_bytes(
-                            chunk_size=_DOWNLOAD_CHUNK_BYTES
-                        ):
-                            if chunk:
-                                handle.write(chunk)
-                                bytes_written += len(chunk)
-
-                    if bytes_written == 0:
-                        raise RuntimeError(f"Downloaded empty response from {url}")
-
-                    os.replace(tmp_path, dest_path)
-                    tmp_path = None
-                    return dest_path
-            except httpx.TransportError:
-                if tmp_path is not None:
-                    tmp_path.unlink(missing_ok=True)
-                if attempt == max_retries:
-                    raise
-                delay = min(base_backoff_s * (2**attempt), max_backoff_s)
-                sleep(delay)
-            except Exception:
-                if tmp_path is not None:
-                    tmp_path.unlink(missing_ok=True)
-                raise
-
-    raise RuntimeError(f"Download retry loop exited unexpectedly for {url}")
-
-
-def _txc_text(element: ET.Element, path: str) -> str:
-    """Extract required non-empty child text from a TransXChange element."""
-    value = element.findtext(path, namespaces=_TXC_NS)
-    if not value:
-        raise ValueError(f"TransXChange {element.tag} is missing {path}")
-    return value
-
-
-def _in_date_ranges(profile: ET.Element, path: str, day: date) -> bool:
-    """Return True if any DateRange element under path contains day."""
-    return any(
-        date.fromisoformat(_txc_text(dates, "t:StartDate"))
-        <= day
-        <= date.fromisoformat(_txc_text(dates, "t:EndDate"))
-        for dates in profile.iterfind(f"{path}/t:DateRange", _TXC_NS)
-    )
-
-
-def _profile_runs_on(profile: ET.Element, day: date) -> bool:
-    """Check whether a TransXChange OperatingProfile runs on day."""
-    if _in_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfNonOperation", day):
-        return False
-    if _in_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfOperation", day):
-        return True
-    for element in profile.iterfind("t:RegularDayType/t:DaysOfWeek/*", _TXC_NS):
-        tag = element.tag.rpartition("}")[2]
-        if tag in _DAY_TAGS and day.weekday() in _DAY_TAGS[tag]:
-            return True
-    return False
-
-
-def _iter_tfl_rail_documents(archive_path: Path) -> Iterator[ET.Element]:
-    """Yield parsed Tube and DLR TransXChange XML roots from a TfL archive.
-
-    Args:
-        archive_path: Path to TfL's journey-planner-timetables.zip or nested
-            LULDLR rail zip.
-
-    Yields:
-        ElementTree roots in sorted filename order.
-
-    Raises:
-        ValueError: If no Tube or DLR documents exist in archive_path.
-    """
-    with zipfile.ZipFile(archive_path) as outer:
-        nested = sorted(
-            name for name in outer.namelist() if name.startswith(_RAIL_ARCHIVE_PREFIX)
-        )
-        source: Path | io.BytesIO = (
-            io.BytesIO(outer.read(nested[0])) if nested else archive_path
-        )
-    with zipfile.ZipFile(source) as rail:
-        names = sorted(
-            name for name in rail.namelist() if _TUBE_OR_DLR_FILE.match(name)
-        )
-        if not names:
-            raise ValueError(f"No Tube or DLR timetables found in {archive_path}")
-        for name in names:
-            yield ET.fromstring(rail.read(name))
+    if result.bytes_written == 0:
+        dest_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Downloaded empty response from {url}")
+    return result.path
 
 
 def inspect_tfl_archive_services(archive_path: Path) -> list[ArchiveService]:
@@ -653,6 +445,21 @@ def _pick_valid_date(
     )
 
 
+def _validate_date_overrides(
+    weekday_override: date | None,
+    saturday_override: date | None,
+) -> None:
+    """Validate that explicit weekday and Saturday overrides match their days."""
+    if weekday_override is not None and weekday_override.weekday() >= 5:
+        raise ValueError(
+            f"--weekday {weekday_override.isoformat()} is not Monday to Friday"
+        )
+    if saturday_override is not None and saturday_override.weekday() != 5:
+        raise ValueError(
+            f"--saturday {saturday_override.isoformat()} is not a Saturday"
+        )
+
+
 def select_target_dates(
     archive_path: Path | None = None,
     *,
@@ -664,9 +471,9 @@ def select_target_dates(
 
     Picks the upcoming Tuesday (or most recent Tuesday within the TfL archive
     validity window) and upcoming Saturday (or most recent Saturday within the
-    validity window), skipping dates where temporary timetables overlap on the
-    same line. Explicit CLI overrides take precedence after day-of-week
-    validation.
+    validity window) that maximise active line coverage while skipping dates
+    where temporary timetables overlap on the same line. Explicit CLI overrides
+    take precedence after day-of-week validation.
 
     Args:
         archive_path: Optional path to the TfL TransXChange zip archive used
@@ -682,14 +489,7 @@ def select_target_dates(
         ValueError: If an override falls on the wrong day of the week, or if
             no valid date exists in the archive.
     """
-    if weekday_override is not None and weekday_override.weekday() >= 5:
-        raise ValueError(
-            f"--weekday {weekday_override.isoformat()} is not Monday to Friday"
-        )
-    if saturday_override is not None and saturday_override.weekday() != 5:
-        raise ValueError(
-            f"--saturday {saturday_override.isoformat()} is not a Saturday"
-        )
+    _validate_date_overrides(weekday_override, saturday_override)
     if weekday_override is not None and saturday_override is not None:
         return weekday_override, saturday_override
 
@@ -1009,35 +809,6 @@ def resolve_rents_input(
     return None, None
 
 
-def _live_delays_produce_profiles(
-    *,
-    statuses_path: Path | None,
-    arrivals_path: Path | None,
-    staging_dir: Path,
-) -> bool:
-    """Check whether staged live TfL Parquets meet min_live_samples.
-
-    Returns False when no `(line, window)` reaches `commute_etl.delays`'s
-    minimum sample threshold (e.g. during the first couple of days after
-    enabling polling), allowing a clean fallback to a 0-profile `delays.bin`.
-    Corrupt schemas or I/O errors still propagate.
-    """
-    probe_path = staging_dir / ".delays_probe.bin"
-    try:
-        build_tfl_delays(
-            out_path=probe_path,
-            tfl_statuses_path=statuses_path,
-            tfl_arrivals_path=arrivals_path,
-        )
-    except ValueError as exc:
-        if "No delay profiles produced" in str(exc):
-            return False
-        raise
-    finally:
-        probe_path.unlink(missing_ok=True)
-    return True
-
-
 def _resolve_optional_r2_store(
     *,
     store: R2Store | None,
@@ -1062,6 +833,46 @@ def _resolve_optional_r2_store(
             "live-delay or latest-artefact lookups."
         )
         return None
+
+
+def _build_manifest_sources(
+    *,
+    tfl_archive_source: str,
+    chosen_weekday: date,
+    chosen_saturday: date,
+    live_delays: LiveDelayInputs,
+    live_below_threshold: bool,
+    ejt_path: Path | None,
+    resolved_osm: Path | None,
+    walks_source: str,
+    rents_source: str | None,
+) -> dict[str, str]:
+    """Assemble the `manifest.json` sources provenance map."""
+    sources: dict[str, str] = {
+        "tfl_timetable": (
+            f"{tfl_archive_source} "
+            f"(weekday={chosen_weekday.isoformat()}, "
+            f"saturday={chosen_saturday.isoformat()})"
+        ),
+    }
+    if live_delays.dates:
+        suffix = " [below min samples]" if live_below_threshold else ""
+        sources["tfl_live_days"] = (
+            f"{len(live_delays.dates)}d "
+            f"({live_delays.dates[0].isoformat()}.."
+            f"{live_delays.dates[-1].isoformat()}){suffix}"
+        )
+    else:
+        sources["tfl_live_days"] = "0d"
+    if ejt_path is not None:
+        sources["tfl_ejt"] = ejt_path.name
+    if resolved_osm is not None:
+        sources["osm"] = walks_source
+    else:
+        sources["walks"] = walks_source
+    if rents_source is not None:
+        sources["rents"] = rents_source
+    return sources
 
 
 def refresh_snapshot(
@@ -1122,7 +933,7 @@ def refresh_snapshot(
         RefreshResult containing the publish result, chosen dates, live delay
         input stats, and source provenance labels.
     """
-    clean_prefix = _normalize_r2_prefix(prefix)
+    clean_prefix = _normalize_prefix(prefix)
     now_utc = (
         datetime.now(UTC) if built_at_utc is None else built_at_utc.astimezone(UTC)
     )
@@ -1136,18 +947,43 @@ def refresh_snapshot(
         )
     if lookback_days < 0:
         raise ValueError(f"lookback_days must be non-negative, got {lookback_days}")
+    _validate_date_overrides(weekday, saturday)
+    if out_dir.exists() and not out_dir.is_dir():
+        raise ValueError(f"--out-dir exists and is not a directory: {out_dir}")
+    if tfl_archive_cache is not None and tfl_archive_cache.is_dir():
+        raise ValueError(
+            f"--tfl-archive-cache is a directory, expected a file: {tfl_archive_cache}"
+        )
+    if osm_cache is not None and osm_cache.is_dir():
+        raise ValueError(f"--osm-cache is a directory, expected a file: {osm_cache}")
     if osm_path is not None and walks_bin is not None:
         raise ValueError("Cannot specify both --osm and --walks-bin")
+    if tfl_archive_path is not None and not tfl_archive_path.is_file():
+        raise ValueError(f"TfL archive file does not exist: {tfl_archive_path}")
+    if osm_path is not None and not osm_path.is_file():
+        raise ValueError(f"OSM file does not exist: {osm_path}")
+    if ejt_path is not None and not ejt_path.is_file():
+        raise ValueError(f"EJT file does not exist: {ejt_path}")
     if walks_bin is not None:
         _reject_r2_walks_spec(walks_bin)
+        local_walks = Path(walks_bin)
+        if not local_walks.is_file():
+            raise ValueError(f"Walks binary does not exist: {local_walks}")
 
-    explicit_r2_requested = rents_bin is not None and (
-        rents_bin == "r2" or rents_bin.startswith("r2://")
+    rents_r2_key = (
+        _parse_r2_spec(rents_bin, default_key=f"{clean_prefix}/latest/rents.bin")
+        if rents_bin is not None
+        else None
     )
+    if rents_bin is not None and rents_r2_key is None:
+        local_rents = Path(rents_bin)
+        if not local_rents.is_file():
+            raise ValueError(f"Rents binary does not exist: {local_rents}")
+
     active_store = _resolve_optional_r2_store(
         store=store,
         dry_run=dry_run,
-        require_r2=explicit_r2_requested,
+        require_r2=rents_r2_key is not None,
     )
 
     with tempfile.TemporaryDirectory(prefix="snapshot-refresh-") as tmp_name:
@@ -1203,70 +1039,76 @@ def refresh_snapshot(
             store=active_store,
         )
 
-        effective_statuses_path = live_delays.statuses_path
-        effective_arrivals_path = live_delays.arrivals_path
-        live_below_threshold = False
-        if (
-            ejt_path is None
-            and (
-                effective_statuses_path is not None
-                or effective_arrivals_path is not None
+        has_live_inputs = (
+            live_delays.statuses_path is not None
+            or live_delays.arrivals_path is not None
+        )
+        sources = _build_manifest_sources(
+            tfl_archive_source=tfl_archive_source,
+            chosen_weekday=chosen_weekday,
+            chosen_saturday=chosen_saturday,
+            live_delays=live_delays,
+            live_below_threshold=False,
+            ejt_path=ejt_path,
+            resolved_osm=resolved_osm,
+            walks_source=walks_source,
+            rents_source=rents_source,
+        )
+
+        try:
+            build_snapshot(
+                out_dir=out_dir,
+                tfl_archive_path=resolved_tfl_archive,
+                weekday=chosen_weekday,
+                saturday=chosen_saturday,
+                ejt_path=ejt_path,
+                tfl_statuses_path=live_delays.statuses_path,
+                tfl_arrivals_path=live_delays.arrivals_path,
+                osm_path=resolved_osm,
+                walks_bin_path=resolved_walks_bin,
+                rents_bin_path=resolved_rents_bin,
+                snapshot_id=resolved_snapshot_id,
+                sources=sources,
+                built_at_utc=now_utc,
             )
-            and not _live_delays_produce_profiles(
-                statuses_path=effective_statuses_path,
-                arrivals_path=effective_arrivals_path,
-                staging_dir=staging_dir,
-            )
-        ):
+        except ValueError as exc:
+            if (
+                ejt_path is not None
+                or not has_live_inputs
+                or "No delay profiles produced" not in str(exc)
+            ):
+                raise
             logger.warning(
                 "Live TfL Parquet files have not yet reached minimum sample "
                 "thresholds for any (line, window); falling back to 0-profile "
                 "delays.bin."
             )
-            effective_statuses_path = None
-            effective_arrivals_path = None
-            live_below_threshold = True
-
-        sources: dict[str, str] = {
-            "tfl_timetable": (
-                f"{tfl_archive_source} "
-                f"(weekday={chosen_weekday.isoformat()}, "
-                f"saturday={chosen_saturday.isoformat()})"
-            ),
-        }
-        if live_delays.dates:
-            suffix = " [below min samples]" if live_below_threshold else ""
-            sources["tfl_live_days"] = (
-                f"{len(live_delays.dates)}d "
-                f"({live_delays.dates[0].isoformat()}.."
-                f"{live_delays.dates[-1].isoformat()}){suffix}"
+            fallback_sources = _build_manifest_sources(
+                tfl_archive_source=tfl_archive_source,
+                chosen_weekday=chosen_weekday,
+                chosen_saturday=chosen_saturday,
+                live_delays=live_delays,
+                live_below_threshold=True,
+                ejt_path=None,
+                resolved_osm=resolved_osm,
+                walks_source=walks_source,
+                rents_source=rents_source,
             )
-        else:
-            sources["tfl_live_days"] = "0d"
-        if ejt_path is not None:
-            sources["tfl_ejt"] = ejt_path.name
-        if resolved_osm is not None:
-            sources["osm"] = walks_source
-        else:
-            sources["walks"] = walks_source
-        if rents_source is not None:
-            sources["rents"] = rents_source
-
-        build_snapshot(
-            out_dir=out_dir,
-            tfl_archive_path=resolved_tfl_archive,
-            weekday=chosen_weekday,
-            saturday=chosen_saturday,
-            ejt_path=ejt_path,
-            tfl_statuses_path=effective_statuses_path,
-            tfl_arrivals_path=effective_arrivals_path,
-            osm_path=resolved_osm,
-            walks_bin_path=resolved_walks_bin,
-            rents_bin_path=resolved_rents_bin,
-            snapshot_id=resolved_snapshot_id,
-            sources=sources,
-            built_at_utc=now_utc,
-        )
+            build_snapshot(
+                out_dir=out_dir,
+                tfl_archive_path=resolved_tfl_archive,
+                weekday=chosen_weekday,
+                saturday=chosen_saturday,
+                ejt_path=None,
+                tfl_statuses_path=None,
+                tfl_arrivals_path=None,
+                osm_path=resolved_osm,
+                walks_bin_path=resolved_walks_bin,
+                rents_bin_path=resolved_rents_bin,
+                snapshot_id=resolved_snapshot_id,
+                sources=fallback_sources,
+                built_at_utc=now_utc,
+            )
 
         publish_result = publish_snapshot(
             snapshot_dir=out_dir,

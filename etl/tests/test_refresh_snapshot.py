@@ -13,12 +13,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from xml.etree import ElementTree as ET
 
 import h3
 import httpx
 import polars as pl
 import pytest
 
+from commute_etl.housing_prep import DownloadResult
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, write_rents_bin
 from commute_etl.snapshot import (
@@ -553,6 +555,60 @@ def test_select_target_dates_errors_when_no_saturday_in_archive(
         rs.select_target_dates(archive, today=date(2026, 12, 27))
 
 
+def test_profile_runs_on_special_days_and_unknown_tag() -> None:
+    """Verify SpecialDaysOperation precedence and unknown DaysOfWeek errors."""
+    ns = "http://www.transxchange.org.uk/"
+
+    # DaysOfNonOperation excludes a date that RegularDayType would include.
+    closed_profile = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        f"{_ALL_WEEK}"
+        "<SpecialDaysOperation><DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation></SpecialDaysOperation>"
+        "</OperatingProfile>"
+    )
+    assert rs._profile_runs_on(closed_profile, date(2027, 1, 2)) is False
+    assert rs._profile_runs_on(closed_profile, date(2027, 1, 9)) is True
+
+    # DaysOfOperation enables a date outside RegularDayType.
+    special_open = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        f"{_WEEKDAYS_ONLY}"
+        "<SpecialDaysOperation><DaysOfOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfOperation></SpecialDaysOperation>"
+        "</OperatingProfile>"
+    )
+    assert rs._profile_runs_on(special_open, date(2027, 1, 2)) is True
+    assert rs._profile_runs_on(special_open, date(2027, 1, 9)) is False
+
+    # DaysOfNonOperation takes precedence over DaysOfOperation on the same date.
+    conflicting_special = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        f"{_WEEKDAYS_ONLY}"
+        "<SpecialDaysOperation>"
+        "<DaysOfNonOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfNonOperation>"
+        "<DaysOfOperation><DateRange>"
+        "<StartDate>2027-01-02</StartDate><EndDate>2027-01-02</EndDate>"
+        "</DateRange></DaysOfOperation>"
+        "</SpecialDaysOperation>"
+        "</OperatingProfile>"
+    )
+    assert rs._profile_runs_on(conflicting_special, date(2027, 1, 2)) is False
+
+    # Unknown DaysOfWeek tags raise ValueError matching transxchange._runs_on.
+    unknown_tag = ET.fromstring(
+        f'<OperatingProfile xmlns="{ns}">'
+        "<RegularDayType><DaysOfWeek><NotARealDay/></DaysOfWeek></RegularDayType>"
+        "</OperatingProfile>"
+    )
+    with pytest.raises(ValueError, match="Unsupported TransXChange day type"):
+        rs._profile_runs_on(unknown_tag, date(2027, 1, 5))
+
+
 # ---------------------------------------------------------------------------
 # Download & caching tests
 # ---------------------------------------------------------------------------
@@ -584,6 +640,7 @@ def test_download_file_streams_retries_and_writes_atomically(
             client=client,
             base_backoff_s=0.5,
             sleep=sleeps.append,
+            jitter=lambda d: d,
         )
 
     assert result == dest
@@ -623,6 +680,7 @@ def test_download_file_retries_transport_error_and_cleans_partial_temp(
             client=client,
             base_backoff_s=0.25,
             sleep=sleeps.append,
+            jitter=lambda d: d,
         )
 
     assert dest.read_bytes() == b"complete-payload"
@@ -662,6 +720,123 @@ def test_download_file_fails_immediately_on_404_and_rejects_empty(
                 sleep=lambda _: None,
             )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_download_file_http_date_retry_after_and_retry_exhaustion(
+    tmp_path: Path,
+) -> None:
+    """Honour HTTP-date Retry-After and raise after exhausting retries."""
+    fixed_now = datetime(2026, 12, 28, 0, 0, 0, tzinfo=UTC)
+    http_date = "Mon, 28 Dec 2026 00:00:05 GMT"
+
+    # 1. HTTP-date Retry-After sleeps for the parsed delta.
+    date_attempts = 0
+    date_sleeps: list[float] = []
+
+    def http_date_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal date_attempts
+        date_attempts += 1
+        if date_attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": http_date})
+        return httpx.Response(200, content=b"ok-after-date")
+
+    dest_date = tmp_path / "date_retry.bin"
+    with httpx.Client(transport=httpx.MockTransport(http_date_handler)) as client:
+        rs.download_file(
+            "https://example.test/date-retry",
+            dest_date,
+            client=client,
+            sleep=date_sleeps.append,
+            jitter=lambda d: d,
+            now=lambda: fixed_now,
+        )
+    assert dest_date.read_bytes() == b"ok-after-date"
+    assert date_sleeps == [5.0]
+
+    # 2. Retryable HTTP status exhaustion raises HTTPStatusError after max_retries.
+    status_attempts = 0
+    status_sleeps: list[float] = []
+
+    def always_503(_request: httpx.Request) -> httpx.Response:
+        nonlocal status_attempts
+        status_attempts += 1
+        return httpx.Response(503, content=b"down")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(always_503)) as client,
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        rs.download_file(
+            "https://example.test/always-503",
+            tmp_path / "exhausted_status.bin",
+            client=client,
+            max_retries=2,
+            base_backoff_s=0.5,
+            sleep=status_sleeps.append,
+            jitter=lambda d: d,
+        )
+    assert status_attempts == 3
+    assert status_sleeps == [0.5, 1.0]
+    assert not (tmp_path / "exhausted_status.bin").exists()
+
+    # 3. TransportError exhaustion raises after max_retries and leaves no files.
+    transport_attempts = 0
+    transport_sleeps: list[float] = []
+
+    def always_disconnect(_request: httpx.Request) -> httpx.Response:
+        nonlocal transport_attempts
+        transport_attempts += 1
+        raise httpx.ConnectError("network reset")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(always_disconnect)) as client,
+        pytest.raises(httpx.ConnectError),
+    ):
+        rs.download_file(
+            "https://example.test/disconnect",
+            tmp_path / "exhausted_transport.bin",
+            client=client,
+            max_retries=2,
+            base_backoff_s=0.25,
+            sleep=transport_sleeps.append,
+            jitter=lambda d: d,
+        )
+    assert transport_attempts == 3
+    assert transport_sleeps == [0.25, 0.5]
+    assert not (tmp_path / "exhausted_transport.bin").exists()
+
+
+def test_download_file_delegates_to_housing_prep(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Delegate streaming download to commute_etl.housing_prep.download_file."""
+    recorded: dict[str, Any] = {}
+
+    def fake_housing_download(
+        url: str,
+        dest: Path,
+        **kwargs: Any,
+    ) -> DownloadResult:
+        recorded["url"] = url
+        recorded["dest"] = dest
+        recorded["kwargs"] = kwargs
+        dest.write_bytes(b"delegated")
+        return DownloadResult(
+            url=url,
+            path=dest,
+            bytes_written=len(b"delegated"),
+            skipped=False,
+        )
+
+    monkeypatch.setattr(rs, "_housing_download_file", fake_housing_download)
+    dest = tmp_path / "delegated.bin"
+    result = rs.download_file("https://example.test/file.bin", dest, max_retries=1)
+    assert result == dest
+    assert recorded["url"] == "https://example.test/file.bin"
+    assert recorded["dest"] == dest
+    assert recorded["kwargs"]["force"] is True
+    assert recorded["kwargs"]["max_retries"] == 1
 
 
 def test_resolve_tfl_archive_caching_and_local_modes(tmp_path: Path) -> None:
@@ -886,6 +1061,88 @@ def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
         with pytest.raises(SystemExit) as exc_info:
             parser.parse_args([removed_flag])
         assert exc_info.value.code == 2
+
+
+def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
+    tmp_path: Path,
+) -> None:
+    """Cover explicit local OSM, cache miss/hit, and staging downloads."""
+    local_osm = tmp_path / "local.osm"
+    local_osm.write_bytes(b"local-osm")
+    osm_p, walks_p, src = rs.resolve_walks_input(
+        osm_path=local_osm,
+        osm_cache_path=None,
+        osm_url="https://example.test/greater-london-latest.osm.pbf",
+        walks_bin=None,
+        staging_dir=tmp_path / "s_local_osm",
+    )
+    assert osm_p == local_osm
+    assert walks_p is None
+    assert src == "local:local.osm"
+
+    with pytest.raises(ValueError, match="OSM file does not exist"):
+        rs.resolve_walks_input(
+            osm_path=tmp_path / "missing.osm",
+            osm_cache_path=None,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=tmp_path / "s_missing_osm",
+        )
+
+    downloads = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal downloads
+        downloads += 1
+        return httpx.Response(200, content=b"osm-pbf-bytes")
+
+    cache_file = tmp_path / "cache" / "london.osm.pbf"
+    staging_dir = tmp_path / "stage_osm"
+    staging_dir.mkdir()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        # 1. Cache miss downloads into osm_cache_path.
+        p1, w1, s1 = rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=cache_file,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=staging_dir,
+            client=client,
+        )
+        assert p1 == cache_file
+        assert w1 is None
+        assert s1 == "url:greater-london-latest.osm.pbf"
+        assert cache_file.read_bytes() == b"osm-pbf-bytes"
+        assert downloads == 1
+
+        # 2. Cache hit avoids HTTP.
+        p2, w2, s2 = rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=cache_file,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=staging_dir,
+            client=client,
+        )
+        assert p2 == cache_file
+        assert w2 is None
+        assert s2 == "cached:london.osm.pbf"
+        assert downloads == 1
+
+        # 3. No cache path downloads into staging_dir.
+        p3, w3, s3 = rs.resolve_walks_input(
+            osm_path=None,
+            osm_cache_path=None,
+            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            walks_bin=None,
+            staging_dir=staging_dir,
+            client=client,
+        )
+        assert p3 == staging_dir / "greater-london-latest.osm.pbf"
+        assert w3 is None
+        assert s3 == "url:greater-london-latest.osm.pbf"
+        assert p3.read_bytes() == b"osm-pbf-bytes"
+        assert downloads == 2
 
 
 def test_resolve_rents_input_explicit_r2_local_and_no_reuse(
@@ -1231,6 +1488,110 @@ def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
     assert result.publish_result.snapshot.rents_num_hexes == 0
     manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert "[below min samples]" in manifest_json["sources"]["tfl_live_days"]
+
+
+def test_refresh_snapshot_propagates_corrupt_schema_value_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Propagate non-threshold ValueErrors from build_snapshot without retry."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2027-03-31"),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    day_key = date(2026, 12, 26)
+    corrupt_df = pl.DataFrame({"unexpected_col": [1, 2, 3]})
+    store, _ = _make_store(
+        {
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                corrupt_df
+            ),
+        }
+    )
+
+    # Real corrupt Parquet schema raises ValueError and must not fall back.
+    with pytest.raises(ValueError, match="missing required column"):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out_corrupt_real",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            lookback_days=28,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+        )
+
+    # Also assert build_snapshot is called only once on unrelated ValueError.
+    calls = 0
+
+    def failing_build(**_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise ValueError("corrupt parquet schema")
+
+    monkeypatch.setattr(rs, "build_snapshot", failing_build)
+    with pytest.raises(ValueError, match="corrupt parquet schema"):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out_corrupt_mock",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            lookback_days=28,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+        )
+    assert calls == 1
+
+
+def test_refresh_snapshot_validates_inputs_fail_fast_before_downloads(
+    tmp_path: Path,
+) -> None:
+    """Validate overrides, R2 syntax, dirs, and local paths before downloading."""
+    requested_urls: list[str] = []
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    store, s3_client = _make_store()
+    existing_dir = tmp_path / "a_dir"
+    existing_dir.mkdir()
+    missing_file = tmp_path / "does_not_exist"
+
+    invalid_cases: list[tuple[dict[str, Any], str]] = [
+        ({"weekday": date(2027, 1, 2)}, "Monday to Friday"),
+        ({"saturday": date(2027, 1, 3)}, "not a Saturday"),
+        ({"rents_bin": "r2://"}, "missing key"),
+        ({"tfl_archive_cache": existing_dir}, "is a directory"),
+        ({"osm_cache": existing_dir}, "is a directory"),
+        ({"tfl_archive_path": missing_file}, "TfL archive file does not exist"),
+        ({"osm_path": missing_file}, "OSM file does not exist"),
+        ({"walks_bin": str(missing_file)}, "Walks binary does not exist"),
+        ({"rents_bin": str(missing_file)}, "Rents binary does not exist"),
+        ({"ejt_path": missing_file}, "EJT file does not exist"),
+    ]
+
+    with httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client:
+        for kwargs, expected_msg in invalid_cases:
+            with pytest.raises(ValueError, match=expected_msg):
+                rs.refresh_snapshot(
+                    out_dir=tmp_path / "out",
+                    tfl_archive_url="https://example.test/timetables.zip",
+                    osm_url="https://example.test/london.osm.pbf",
+                    dry_run=True,
+                    store=store,
+                    client=client,
+                    **kwargs,
+                )
+
+    assert requested_urls == []
+    assert s3_client.list_prefixes == []
 
 
 def test_orchestration_with_mocked_build_and_publish_and_cli_summary(
