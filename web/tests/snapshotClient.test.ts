@@ -391,7 +391,7 @@ describe("snapshotClient binary parsers", () => {
       h3Values: sortedBigInts,
       stationEdgeOffsets: [0, 2, 2, 4],
       edgeHexIds: [0, 1, 1, 2],
-      edgeWalkMins: [0, 6, 12, 20],
+      edgeWalkMins: [0, 6, 12, 30],
     });
     expect(multiWalks.byteLength).toBe(20 + 8 * 3 + 4 * 4 + 3 * 4);
     const parsed = parseH3WalksBinary(multiWalks);
@@ -406,7 +406,7 @@ describe("snapshotClient binary parsers", () => {
     expect(parsed.hexH3Indices).toEqual(sortedHexes);
     expect(Array.from(parsed.stationEdgeOffsets)).toEqual([0, 2, 2, 4]);
     expect(Array.from(parsed.edgeHexIds)).toEqual([0, 1, 1, 2]);
-    expect(Array.from(parsed.edgeWalkMins)).toEqual([0, 6, 12, 20]);
+    expect(Array.from(parsed.edgeWalkMins)).toEqual([0, 6, 12, 30]);
   });
 
   it("parses 36-byte LCMT headers and 12-byte + 20*N LCMD files", () => {
@@ -623,7 +623,7 @@ describe("snapshotClient binary parsers", () => {
       ),
     ).toThrow(/must equal num_edges/i);
 
-    // LCMW out-of-range edge_hex_ids and edge_walk_mins > 20
+    // LCMW out-of-range edge_hex_ids and edge_walk_mins > 30
     expect(() =>
       parseH3WalksBinary(
         buildRawLcmw({
@@ -640,7 +640,7 @@ describe("snapshotClient binary parsers", () => {
           h3Values: [sortedBigInts[0]!],
           stationEdgeOffsets: [0, 1],
           edgeHexIds: [0],
-          edgeWalkMins: [21],
+          edgeWalkMins: [31],
         }),
       ),
     ).toThrow(/edge_walk_mins/);

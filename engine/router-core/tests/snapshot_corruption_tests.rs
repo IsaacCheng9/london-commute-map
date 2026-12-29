@@ -2,7 +2,7 @@
 //!
 //! Each valid base table is tiny, so byte offsets below come straight from the
 //! documented v1 layout. Base values sit on their limits where one exists (walk
-//! 20 min, cancel 10000 bps, equal quantiles), so the valid decode also proves
+//! 30 min, cancel 10000 bps, equal quantiles), so the valid decode also proves
 //! that the limits are inclusive.
 
 #![forbid(unsafe_code)]
@@ -129,7 +129,7 @@ fn small_walks() -> WalkTable {
         hex_h3_indices: vec![H3_LOW, H3_HIGH],
         station_edge_offsets: vec![0, 2, 4],
         edge_hex_ids: vec![0, 1, 0, 1],
-        edge_walk_mins: vec![2, 3, 4, 20],
+        edge_walk_mins: vec![2, 3, 4, 30],
     }
 }
 
@@ -272,10 +272,10 @@ fn walk_bytes_report_exact_corruption() {
             ),
             (
                 58,
-                &[21],
+                &[31],
                 SnapshotError::WalkMinsOutOfRange {
                     edge_index: 2,
-                    value: 21,
+                    value: 31,
                 },
             ),
         ],

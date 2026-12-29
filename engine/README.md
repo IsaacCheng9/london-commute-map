@@ -80,7 +80,7 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 | `hex_h3_indices` | `u64` | H3 cells in ascending order |
 | `station_edge_offsets` | `u32` | Where each station's walks start |
 | `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
-| `edge_walk_mins` | `u8` | Walking minutes, `0` to `20` |
+| `edge_walk_mins` | `u8` | Walking minutes, `0` to `30` |
 
 ### `rents.bin`
 

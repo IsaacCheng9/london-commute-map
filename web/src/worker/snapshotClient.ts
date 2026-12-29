@@ -9,7 +9,7 @@ export const LCMD_HEADER_BYTES = 12;
 export const LCMD_PROFILE_BYTES = 20;
 export const LCMW_HEADER_BYTES = 20;
 export const LCMW_MAX_HEXES = 65535;
-export const LCMW_MAX_WALK_MINS = 20;
+export const LCMW_MAX_WALK_MINS = 30;
 export const LCMR_HEADER_BYTES = 12;
 
 export interface TimetableHeader {
