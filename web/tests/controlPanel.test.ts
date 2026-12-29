@@ -1060,6 +1060,46 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(container.textContent).not.toMatch(/\bms\b/);
   });
 
+  it("keeps status pills hidden when a routing error occurs with existing cells", () => {
+    const { container, panel, state } = createPanel({
+      engineSource: "wasm",
+      loading: false,
+      routingError: undefined,
+      cells: [],
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+    const errorEl = container.querySelector<HTMLElement>(".routing-error")!;
+
+    panel.update(
+      {
+        ...state,
+        engineSource: "wasm",
+        loading: false,
+        routingError: "Temporary recompute failure",
+        cells: [
+          {
+            h3Index: "89194ad292fffff",
+            scheduledMins: 24,
+            p50Mins: 26,
+            p90Mins: 32,
+            satLateMins: 38,
+            medianRentGbp: 2100,
+            medianPriceKGbp: 550,
+          },
+        ],
+      },
+      EMPTY_SUMMARY,
+    );
+
+    expect(errorEl.hidden).toBe(false);
+    expect(errorEl.textContent).toBe("Temporary recompute failure");
+    expect(statusRow.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(true);
+    expect(statusPill.classList.contains("pill--error")).toBe(false);
+  });
+
   it("pins header actions to the right when status pills are hidden", async () => {
     const stylesCss = await readStylesCss();
     const headerActionsBlock = stylesCss.match(
