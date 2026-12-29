@@ -26,6 +26,7 @@ from commute_etl.snapshot import (
     LATEST_CACHE_CONTROL,
     MANIFEST_CONTENT_TYPE,
     SNAPSHOT_BINARY_FILES,
+    SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     _derive_modes,
     _normalize_prefix,
@@ -2059,3 +2060,469 @@ def test_build_snapshot_cif_and_hsp_validation_and_collision_guards(
                 stop_times_path=stop_times,
                 osm_path=fifo_path,
             )
+
+
+def _write_sample_walk_and_cycle_osm(path: Path) -> Path:
+    """Write OSM XML with distinct walk-only and cycle-only branches."""
+    path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5345" lon="-0.1238"/>\n'
+        '  <node id="3" lat="51.5390" lon="-0.1238"/>\n'
+        '  <way id="10">\n'
+        '    <nd ref="1"/>\n'
+        '    <nd ref="2"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        '  <way id="11">\n'
+        '    <nd ref="1"/>\n'
+        '    <nd ref="3"/>\n'
+        '    <tag k="highway" v="cycleway"/>\n'
+        '    <tag k="foot" v="no"/>\n'
+        "  </way>\n"
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_build_snapshot_build_cycles_rent_union_and_publish(tmp_path: Path) -> None:
+    """Build h3_cycles.bin, filter rents by walk|cycle union, and publish."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+
+    station_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    walk_only_hex = h3.str_to_int(h3.latlng_to_cell(51.5345, -0.1238, 9))
+    cycle_only_hex = h3.str_to_int(h3.latlng_to_cell(51.5390, -0.1238, 9))
+    outside_hex = h3.str_to_int(h3.latlng_to_cell(51.5014, -0.1419, 9))
+    assert len({station_hex, walk_only_hex, cycle_only_hex, outside_hex}) == 4
+
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text(
+        "postcode,lat,lon,lsoa21cd\n"
+        "N1C 4AG,51.5308,-0.1238,E01000950\n"
+        "N1C 4BH,51.5345,-0.1238,E01000951\n"
+        "N1C 9XX,51.5390,-0.1238,E01000952\n"
+        "SW1A 1AA,51.5014,-0.1419,E01004736\n",
+        encoding="utf-8",
+    )
+    ons_rents = tmp_path / "ons_rents.csv"
+    ons_rents.write_text(
+        "area_code,median_rent_gbp\n"
+        "E01000950,2450\n"
+        "E01000951,2350\n"
+        "E01000952,2250\n"
+        "E01004736,3100\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "snap_cycles"
+    built_at = datetime(2026, 12, 28, 23, 0, 0, tzinfo=UTC)
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        postcodes_path=postcodes,
+        ons_rents_path=ons_rents,
+        snapshot_id="2026-12-28-cycles",
+        built_at_utc=built_at,
+    )
+
+    expected_files = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CYCLES_FILE, "manifest.json")
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(expected_files)
+    assert result.manifest.has_cycles is True
+    assert SNAPSHOT_CYCLES_FILE in result.files
+    assert result.cycles_num_hexes > 0
+    assert result.cycles_num_edges > 0
+
+    raw_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert raw_manifest["hasCycles"] is True
+
+    walks_table = read_walks_bin(out_dir / "h3_walks.bin")
+    cycles_table = read_walks_bin(out_dir / SNAPSHOT_CYCLES_FILE)
+    walks_hexes = set(walks_table.hex_h3_indices)
+    cycles_hexes = set(cycles_table.hex_h3_indices)
+    assert walk_only_hex in walks_hexes and walk_only_hex not in cycles_hexes
+    assert cycle_only_hex in cycles_hexes and cycle_only_hex not in walks_hexes
+
+    # Verify rents.bin covers both walk-only and cycle-only hexes, not outside.
+    rents_df = read_rents_bin(out_dir / "rents.bin")
+    rent_hexes = set(rents_df["hex_h3"].to_list())
+    assert rent_hexes == {station_hex, walk_only_hex, cycle_only_hex}
+    assert outside_hex not in rent_hexes
+
+    revalidated = validate_snapshot_dir(out_dir)
+    assert revalidated.manifest.has_cycles is True
+    assert revalidated.cycles_num_hexes == len(cycles_table.hex_h3_indices)
+    assert revalidated.cycles_num_edges == cycles_table.num_edges
+    assert revalidated.total_bytes == sum(
+        (out_dir / name).stat().st_size for name in expected_files
+    )
+
+    # Verify publish_snapshot uploads h3_cycles.bin before manifest.json.
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+    pub = publish_snapshot(
+        snapshot_dir=out_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    assert len(pub.uploads) == 12
+    expected_keys = [
+        *(f"snapshots/2026-12-28-cycles/{name}" for name in SNAPSHOT_BINARY_FILES),
+        f"snapshots/2026-12-28-cycles/{SNAPSHOT_CYCLES_FILE}",
+        "snapshots/2026-12-28-cycles/manifest.json",
+        *(f"snapshots/latest/{name}" for name in SNAPSHOT_BINARY_FILES),
+        f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}",
+        "snapshots/latest/manifest.json",
+    ]
+    assert [key for key, _ in client.upload_log] == expected_keys
+    assert client.upload_log[4][1] == {
+        "ContentType": BINARY_CONTENT_TYPE,
+        "CacheControl": IMMUTABLE_CACHE_CONTROL,
+    }
+    assert client.upload_log[10][1] == {
+        "ContentType": BINARY_CONTENT_TYPE,
+        "CacheControl": LATEST_CACHE_CONTROL,
+    }
+
+
+def test_build_snapshot_with_prebuilt_cycles_bin_and_rent_union(tmp_path: Path) -> None:
+    """Copy and validate pre-built h3_cycles.bin and union its hexes for rents."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    walk_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    cycle_hex = h3.str_to_int(h3.latlng_to_cell(51.5360, -0.1238, 9))
+    assert walk_hex != cycle_hex
+
+    walks_bin = tmp_path / "prebuilt_walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(walk_hex,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_bin,
+    )
+    cycles_bin = tmp_path / "prebuilt_cycles.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=tuple(sorted((walk_hex, cycle_hex))),
+            station_edge_offsets=(0, 2, 2, 2, 2),
+            edge_hex_ids=(0, 1),
+            edge_walk_mins=(0, 4),
+        ),
+        cycles_bin,
+    )
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text(
+        "postcode,lat,lon,lsoa21cd\n"
+        "N1C 4AG,51.5308,-0.1238,E01000950\n"
+        "N1C 9XX,51.5360,-0.1238,E01000952\n"
+        "SW1A 1AA,51.5014,-0.1419,E01004736\n",
+        encoding="utf-8",
+    )
+    ons_rents = tmp_path / "ons.csv"
+    ons_rents.write_text(
+        "area_code,median_rent_gbp\nE01000950,2450\nE01000952,2250\nE01004736,3100\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "out_prebuilt_cycles"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        walks_bin_path=walks_bin,
+        cycles_bin_path=cycles_bin,
+        postcodes_path=postcodes,
+        ons_rents_path=ons_rents,
+        snapshot_id="prebuilt-cycles-v1",
+    )
+
+    assert result.manifest.has_cycles is True
+    assert result.cycles_num_hexes == 2
+    assert result.cycles_num_edges == 2
+    assert (out_dir / SNAPSHOT_CYCLES_FILE).read_bytes() == cycles_bin.read_bytes()
+    rents_df = read_rents_bin(out_dir / "rents.bin")
+    assert set(rents_df["hex_h3"].to_list()) == {walk_hex, cycle_hex}
+
+
+def test_build_snapshot_cleans_stale_cycles_bin_only_after_valid_rebuild(
+    tmp_path: Path,
+) -> None:
+    """Remove stale h3_cycles.bin on clean rebuild without cycles, not on error."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    out_dir = tmp_path / "snap_reuse"
+
+    build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        snapshot_id="with-cycles-v1",
+    )
+    assert (out_dir / SNAPSHOT_CYCLES_FILE).is_file()
+    before_files = {p.name: p.read_bytes() for p in out_dir.iterdir()}
+
+    # Failed rebuild without cycles must preserve existing 6 files untouched.
+    bad_rents = tmp_path / "bad_rents.bin"
+    bad_rents.write_bytes(b"NOT_LCMR_DATA")
+    with pytest.raises(ValueError, match="Invalid rents.bin magic"):
+        build_snapshot(
+            out_dir=out_dir,
+            stop_times_path=stop_times,
+            osm_path=osm,
+            rents_bin_path=bad_rents,
+            snapshot_id="failed-v2",
+        )
+    assert {p.name: p.read_bytes() for p in out_dir.iterdir()} == before_files
+
+    # Valid rebuild without cycles atomically removes stale h3_cycles.bin.
+    rebuilt = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=False,
+        snapshot_id="without-cycles-v2",
+    )
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(SNAPSHOT_FILES)
+    assert not (out_dir / SNAPSHOT_CYCLES_FILE).exists()
+    assert rebuilt.manifest.has_cycles is False
+    assert rebuilt.cycles_num_hexes == 0
+    assert rebuilt.cycles_num_edges == 0
+    raw_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert "hasCycles" not in raw_manifest
+    assert validate_snapshot_dir(out_dir).manifest.has_cycles is False
+
+
+def test_build_snapshot_cycles_validation_and_collision_guards(
+    tmp_path: Path,
+) -> None:
+    """Reject conflicting, missing, mismatched, or colliding cycle inputs."""
+    stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+
+    walks_bin = tmp_path / "walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        walks_bin,
+    )
+    cycles_bin = tmp_path / "cycles.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        cycles_bin,
+    )
+
+    with pytest.raises(ValueError, match="--build-cycles cannot be combined"):
+        build_snapshot(
+            out_dir=tmp_path / "c1",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            cycles_bin_path=cycles_bin,
+            build_cycles=True,
+        )
+
+    with pytest.raises(ValueError, match="--build-cycles requires --osm"):
+        build_snapshot(
+            out_dir=tmp_path / "c2",
+            stop_times_path=stop_times,
+            walks_bin_path=walks_bin,
+            build_cycles=True,
+        )
+
+    with pytest.raises(ValueError, match="--cycles-bin does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "c3",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            cycles_bin_path=tmp_path / "missing_cycles.bin",
+        )
+
+    cycles_dir_input = tmp_path / "cycles_dir"
+    cycles_dir_input.mkdir()
+    with pytest.raises(ValueError, match="--cycles-bin is a directory"):
+        build_snapshot(
+            out_dir=tmp_path / "c4",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            cycles_bin_path=cycles_dir_input,
+        )
+
+    # Collision with out_dir/h3_cycles.bin.
+    collide_dir = tmp_path / "cycles_collide"
+    collide_dir.mkdir()
+    collide_cycles = collide_dir / SNAPSHOT_CYCLES_FILE
+    collide_cycles.write_bytes(cycles_bin.read_bytes())
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=collide_dir,
+            stop_times_path=stop_times,
+            osm_path=osm,
+            cycles_bin_path=collide_cycles,
+        )
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=collide_dir,
+            stop_times_path=stop_times,
+            walks_bin_path=collide_cycles,
+        )
+
+    # out_dir/h3_cycles.bin is a directory.
+    dir_out = tmp_path / "cycles_is_dir_out"
+    (dir_out / SNAPSHOT_CYCLES_FILE).mkdir(parents=True)
+    with pytest.raises(ValueError, match="Output path is a directory"):
+        build_snapshot(
+            out_dir=dir_out,
+            stop_times_path=stop_times,
+            osm_path=osm,
+        )
+
+    # Pre-built cycles station count exceeds timetable stops (8 stops).
+    too_many = tmp_path / "too_many_cycles.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0,) + (1,) * 20,
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        too_many,
+    )
+    with pytest.raises(ValueError, match="exceeds timetable stop count"):
+        build_snapshot(
+            out_dir=tmp_path / "c5",
+            stop_times_path=stop_times,
+            walks_bin_path=walks_bin,
+            cycles_bin_path=too_many,
+        )
+
+    # Pre-built cycles station count mismatches h3_walks.bin (3 != 4).
+    mismatch = tmp_path / "mismatch_cycles.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        mismatch,
+    )
+    with pytest.raises(ValueError, match="does not match h3_walks.bin num_stations"):
+        build_snapshot(
+            out_dir=tmp_path / "c6",
+            stop_times_path=stop_times,
+            walks_bin_path=walks_bin,
+            cycles_bin_path=mismatch,
+        )
+
+
+def test_manifest_and_validate_snapshot_dir_cycles_invariants(
+    tmp_path: Path,
+) -> None:
+    """Validate hasCycles parsing and h3_cycles.bin presence/count checks."""
+    base_manifest = {
+        "schemaVersion": 1,
+        "snapshotId": "2026-12-28",
+        "builtAtUtc": "2026-12-28T23:00:00Z",
+        "modes": ["Tube", "DLR"],
+        "coverageNote": "Tube & DLR",
+        "stations": 4,
+        "hexes": 10,
+        "delayProfiles": 0,
+    }
+    assert parse_snapshot_manifest(base_manifest).has_cycles is False
+    assert (
+        parse_snapshot_manifest({**base_manifest, "hasCycles": False}).has_cycles
+        is False
+    )
+    assert (
+        parse_snapshot_manifest({**base_manifest, "hasCycles": True}).has_cycles is True
+    )
+    for bad_val in (1, 0, "true", None, []):
+        with pytest.raises(ValueError, match="'hasCycles' must be a boolean"):
+            parse_snapshot_manifest({**base_manifest, "hasCycles": bad_val})
+
+    # Build a valid 6-file snapshot and exercise each failure mode.
+    stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    snap_dir = tmp_path / "snap_val"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_cycles=True,
+        snapshot_id="cycles-val",
+    )
+    orig_cycles = (snap_dir / SNAPSHOT_CYCLES_FILE).read_bytes()
+    orig_manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    # 1. Missing h3_cycles.bin when manifest hasCycles is True.
+    (snap_dir / SNAPSHOT_CYCLES_FILE).unlink()
+    with pytest.raises(ValueError, match="Missing required snapshot file"):
+        validate_snapshot_dir(snap_dir)
+
+    # 2. h3_cycles.bin is a directory when manifest hasCycles is True.
+    (snap_dir / SNAPSHOT_CYCLES_FILE).mkdir()
+    with pytest.raises(ValueError, match="not a regular file"):
+        validate_snapshot_dir(snap_dir)
+    (snap_dir / SNAPSHOT_CYCLES_FILE).rmdir()
+
+    # 3. Unexpected h3_cycles.bin when manifest omits hasCycles or sets False.
+    (snap_dir / SNAPSHOT_CYCLES_FILE).write_bytes(orig_cycles)
+    no_cycles_manifest = {k: v for k, v in orig_manifest.items() if k != "hasCycles"}
+    (snap_dir / "manifest.json").write_text(
+        json.dumps(no_cycles_manifest), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Unexpected snapshot file h3_cycles.bin"):
+        validate_snapshot_dir(snap_dir)
+
+    # 4. Corrupt h3_cycles.bin when manifest hasCycles is True.
+    (snap_dir / "manifest.json").write_text(json.dumps(orig_manifest), encoding="utf-8")
+    (snap_dir / SNAPSHOT_CYCLES_FILE).write_bytes(b"BAD_CYCLES")
+    with pytest.raises(ValueError):
+        validate_snapshot_dir(snap_dir)
+
+    # 5. h3_cycles.bin station count exceeds timetable stops.
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0,) + (1,) * 20,
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / SNAPSHOT_CYCLES_FILE,
+    )
+    with pytest.raises(ValueError, match="exceeds timetable stop count"):
+        validate_snapshot_dir(snap_dir)
+
+    # 6. h3_cycles.bin station count mismatches h3_walks.bin (3 != 4).
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / SNAPSHOT_CYCLES_FILE,
+    )
+    with pytest.raises(ValueError, match="does not match h3_walks.bin num_stations"):
+        validate_snapshot_dir(snap_dir)

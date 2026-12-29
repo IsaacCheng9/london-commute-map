@@ -1071,6 +1071,8 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "min_hsp_services": delays.DEFAULT_MIN_HSP_SERVICES,
         "osm_path": [osm],
         "walks_bin_path": None,
+        "cycles_bin_path": None,
+        "build_cycles": False,
         "postcodes_path": pc,
         "ons_rents_path": ons,
         "ppd_path": None,
@@ -1185,6 +1187,8 @@ def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
         "min_hsp_services": 15,
         "osm_path": [osm_a, osm_b],
         "walks_bin_path": None,
+        "cycles_bin_path": None,
+        "build_cycles": False,
         "postcodes_path": None,
         "ons_rents_path": None,
         "ppd_path": None,
@@ -1282,6 +1286,124 @@ def test_main_snapshot_build_rejects_malformed_source_flag(
 
     assert exit_code == 2
     assert "KEY=VALUE" in capsys.readouterr().err
+
+
+def test_main_snapshot_build_dispatches_cycles_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch --build-cycles and --cycles-bin flags and print cycle summary."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded_calls: list[dict[str, Any]] = []
+    out_dir = tmp_path / "snap_cycles"
+
+    def fake_build_snapshot(**kwargs: Any) -> snapshot.ValidatedSnapshot:
+        recorded_calls.append(kwargs)
+        file_names = (
+            *snapshot.SNAPSHOT_BINARY_FILES,
+            snapshot.SNAPSHOT_CYCLES_FILE,
+            "manifest.json",
+        )
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=out_dir / name,
+                size_bytes=24,
+                sha256="b" * 64,
+            )
+            for name in file_names
+        }
+        return snapshot.ValidatedSnapshot(
+            snapshot_dir=out_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2026-12-28",
+                built_at_utc="2026-12-28T23:00:00Z",
+                modes=("Tube", "DLR"),
+                coverage_note="Tube & DLR",
+                stations=4,
+                hexes=10,
+                delay_profiles=0,
+                has_cycles=True,
+            ),
+            timetable=snapshot.TimetableHeader(8, 2, 2, 4, 4, 4, 4),
+            walks_num_stations=4,
+            walks_num_hexes=10,
+            walks_num_edges=12,
+            delays_num_profiles=0,
+            rents_num_hexes=0,
+            files=files,
+            cycles_num_hexes=18,
+            cycles_num_edges=22,
+        )
+
+    monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+
+    st = tmp_path / "st.parquet"
+    osm = tmp_path / "london.osm"
+    walks_bin = tmp_path / "h3_walks.bin"
+    cycles_bin = tmp_path / "h3_cycles.bin"
+
+    code_build = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--build-cycles",
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_build == 0
+    assert recorded_calls[0]["build_cycles"] is True
+    assert recorded_calls[0]["cycles_bin_path"] is None
+    out_build = capsys.readouterr().out
+    assert "18 cycle hexes" in out_build
+    assert "h3_cycles.bin: 24 bytes" in out_build
+
+    code_prebuilt = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--walks-bin",
+            str(walks_bin),
+            "--cycles-bin",
+            str(cycles_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_prebuilt == 0
+    assert recorded_calls[1]["build_cycles"] is False
+    assert recorded_calls[1]["cycles_bin_path"] == cycles_bin
+    capsys.readouterr()
+
+    # Restore real build_snapshot to verify conflicting flags return exit code 2.
+    monkeypatch.undo()
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    code_conflict = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--build-cycles",
+            "--cycles-bin",
+            str(cycles_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_conflict == 2
+    assert "--build-cycles cannot be combined" in capsys.readouterr().err
 
 
 def test_main_snapshot_publish_dispatches_and_reports_errors(
