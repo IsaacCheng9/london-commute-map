@@ -1,6 +1,6 @@
 [tool.commitizen]
 name = "cz_customize"
-version = "0.26.0"
+version = "0.27.0"
 version_files = [
     "etl/pyproject.toml:version",
     "etl/src/commute_etl/__init__.py:__version__",
