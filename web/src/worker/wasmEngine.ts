@@ -372,6 +372,8 @@ export class WasmEngine {
       }
     }
     if (this.hasCycles && snapshots.cycles) {
+      // h3_cycles.bin is rail-only (aligned against rail entrance stop names
+      // in routerWorker), so nearestCycle never contains " (Bus)" stops.
       const cyclesSnapshot = snapshots.cycles;
       for (let stop = 0; stop < cyclesSnapshot.header.numStations; stop++) {
         for (
@@ -588,24 +590,36 @@ export class WasmEngine {
     nearestStationId?: string;
     nearestStationName?: string;
   } {
-    const walk =
-      accessMode === "walk" || accessMode === "both"
-        ? this.nearestWalk.get(h3Index)
-        : undefined;
     const cycle =
       accessMode === "cycle" || accessMode === "both"
         ? this.nearestCycle.get(h3Index)
         : undefined;
-    const validWalk = walk && walk.mins <= maxAccessMins ? walk : undefined;
     const validCycle = cycle && cycle.mins <= maxAccessMins ? cycle : undefined;
-    // Break equal-duration ties in favour of walking to match router-core.
-    const chosen =
-      validWalk && validCycle
-        ? validWalk.mins <= validCycle.mins
-          ? validWalk
-          : validCycle
-        : (validWalk ?? validCycle);
-    return this.formatNearestStation(chosen);
+    if (accessMode === "cycle") {
+      return this.formatNearestStation(validCycle);
+    }
+
+    const railWalk = this.nearestRailWalk.get(h3Index);
+    const validRailWalk =
+      railWalk && railWalk.mins <= maxAccessMins ? railWalk : undefined;
+    if (validRailWalk || validCycle) {
+      // Prefer rail stations (walk or rail-only cycle) over ubiquitous bus
+      // clusters, breaking equal-duration ties in favour of rail walking to
+      // match router-core.
+      const chosen =
+        validRailWalk && validCycle
+          ? validRailWalk.mins <= validCycle.mins
+            ? validRailWalk
+            : validCycle
+          : (validRailWalk ?? validCycle);
+      return this.formatNearestStation(chosen);
+    }
+
+    // Fall back to bus-inclusive walk edges only when no rail station is within
+    // maxAccessMins, so genuine bus-only hexes still display their bus stop.
+    const walk = this.nearestWalk.get(h3Index);
+    const validWalk = walk && walk.mins <= maxAccessMins ? walk : undefined;
+    return this.formatNearestStation(validWalk);
   }
 
   private directWalkMinsFor(
@@ -780,8 +794,12 @@ export class WasmEngine {
         (pinB === null ||
           this.directWalkMinsFor(id, pinB, table) <= DIRECT_WALK_CAP_MINS)
       ) {
+        // Prefer a rail station (walk or cycle) over a closer bus stop when
+        // rescuing direct-walk hexes beyond maxAccessMins.
         station = this.formatNearestStation(
-          this.nearestWalk.get(h3Index) ?? this.nearestCycle.get(h3Index),
+          this.nearestRailWalk.get(h3Index) ??
+            this.nearestCycle.get(h3Index) ??
+            this.nearestWalk.get(h3Index),
         );
       }
       return {
