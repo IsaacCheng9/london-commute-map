@@ -4,16 +4,20 @@ import {
 } from "../worker/directWalk";
 import {
   DEFAULT_COMMUTE_TIMES,
+  DEFAULT_RENT_BEDROOM_BAND,
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
   formatClockMins,
   formatReliabilityLabel,
+  formatRentBedroomMetricLabel,
+  getRentForBand,
   isHomebound,
   resolveCommuteTimes,
   type CommuteTimes,
   type EngineSource,
   type HexExplanation,
   type ReliabilityMode,
+  type RentBedroomBand,
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
@@ -78,6 +82,7 @@ export class HexInspectorCard {
     pinB: ResolvedPin | null,
     engine: EngineSource,
     times: Partial<CommuteTimes> = DEFAULT_COMMUTE_TIMES,
+    rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
@@ -208,16 +213,20 @@ export class HexInspectorCard {
     const housingSection = document.createElement("section");
     housingSection.className = "inspector-section inspector-housing";
 
+    const bedroomLabel = formatRentBedroomMetricLabel(rentBedrooms);
     const rentBox = document.createElement("div");
     rentBox.className = "housing-metric";
     const rentLabel = document.createElement("span");
     rentLabel.className = "housing-metric__label";
     rentLabel.textContent = demo
-      ? "Illustrative Monthly Rent"
-      : "Median Monthly Rent";
+      ? `Illustrative ${bedroomLabel} Rent`
+      : `${bedroomLabel} Median Rent`;
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
-    rentVal.textContent = formatHousing(explanation.medianRentGbp, "/mo");
+    rentVal.textContent = formatHousing(
+      getRentForBand(explanation, rentBedrooms),
+      "/mo",
+    );
     rentBox.append(rentLabel, rentVal);
 
     const priceBox = document.createElement("div");
@@ -225,8 +234,8 @@ export class HexInspectorCard {
     const priceLabel = document.createElement("span");
     priceLabel.className = "housing-metric__label";
     priceLabel.textContent = demo
-      ? "Illustrative Sale Price"
-      : "Median Sale Price";
+      ? "Illustrative Sold Price (all types)"
+      : "Median Sold Price (all types)";
     const priceVal = document.createElement("strong");
     priceVal.className = "housing-metric__value";
     priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");

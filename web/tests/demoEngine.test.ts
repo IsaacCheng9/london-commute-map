@@ -785,4 +785,70 @@ describe("LondonDemoEngine", () => {
       `Walk-only alternative: about ${pinBAltEvening.pinBDirectWalkMins} min directly from King's Cross (no rail delay risk).`,
     );
   });
+
+  it("populates ordered bedroom rent bands (1bed < all <= 2bed < 3bed) on cells and explanations", () => {
+    const pin = hubToPinInput(kingsCross);
+    const iso = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    for (const cell of iso.cells) {
+      expect(cell.medianRent1BedGbp).toBeDefined();
+      expect(cell.medianRent2BedGbp).toBeDefined();
+      expect(cell.medianRent3BedGbp).toBeDefined();
+      expect(cell.medianRent1BedGbp! % 10).toBe(0);
+      expect(cell.medianRent2BedGbp! % 10).toBe(0);
+      expect(cell.medianRent3BedGbp! % 10).toBe(0);
+      expect(cell.medianRent1BedGbp!).toBeLessThan(cell.medianRentGbp);
+      expect(cell.medianRentGbp).toBeLessThanOrEqual(cell.medianRent2BedGbp!);
+      expect(cell.medianRent2BedGbp!).toBeLessThan(cell.medianRent3BedGbp!);
+    }
+
+    const centralHex = engine.getStationHex("kings_cross")!;
+    const centralExp = engine.explainHex(centralHex, "p90", "morning", pin, null);
+    expect(centralExp.medianRent1BedGbp!).toBeGreaterThanOrEqual(2000);
+    expect(centralExp.medianRent1BedGbp!).toBeLessThanOrEqual(2500);
+    expect(centralExp.medianRent1BedGbp!).toBeLessThan(centralExp.medianRentGbp);
+    expect(centralExp.medianRentGbp).toBeLessThanOrEqual(
+      centralExp.medianRent2BedGbp!,
+    );
+    expect(centralExp.medianRent2BedGbp!).toBeLessThan(
+      centralExp.medianRent3BedGbp!,
+    );
+
+    // Verify inspector labels across bedroom bands for both demo and wasm engines.
+    const resolved = engine.resolvePin(pin);
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    for (const [band, metric] of [
+      ["1bed", "1-Bed"],
+      ["2bed", "2-Bed"],
+      ["3bed", "3-Bed"],
+      ["all", "All-Sizes"],
+    ] as const) {
+      card.render(centralExp, "p90", "morning", resolved, null, "demo", undefined, band);
+      const demoLabels = [
+        ...container.querySelectorAll(".housing-metric__label"),
+      ].map((node) => node.textContent);
+      expect(demoLabels).toEqual([
+        `Illustrative ${metric} Rent`,
+        "Illustrative Sold Price (all types)",
+      ]);
+
+      card.render(centralExp, "p90", "morning", resolved, null, "wasm", undefined, band);
+      const wasmLabels = [
+        ...container.querySelectorAll(".housing-metric__label"),
+      ].map((node) => node.textContent);
+      expect(wasmLabels).toEqual([
+        `${metric} Median Rent`,
+        "Median Sold Price (all types)",
+      ]);
+    }
+  });
 });

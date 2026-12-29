@@ -450,7 +450,10 @@ describe("application routing and map interactions", () => {
     );
     expect(el(".inspector-card__meta").textContent).toContain("walk home");
     expect(el(".inspector-housing").textContent).toContain(
-      "Illustrative Monthly Rent",
+      "Illustrative 1-Bed Rent",
+    );
+    expect(el(".inspector-housing").textContent).toContain(
+      "Illustrative Sold Price (all types)",
     );
     const card = el("#inspector-card").textContent!;
     const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
@@ -467,13 +470,19 @@ describe("application routing and map interactions", () => {
   });
 
   it("omits unknown station metadata and displays missing rent and price independently", async () => {
-    const housing = { medianRentGbp: 0, medianPriceKGbp: 0 };
+    const housing = {
+      medianRentGbp: 0,
+      medianRent1BedGbp: 0,
+      medianRent2BedGbp: 0,
+      medianRent3BedGbp: 0,
+      medianPriceKGbp: 0,
+    };
     listeners.get("mousemove")!({
       point: { x: 200, y: 300 },
       features: [{ properties: { h3Index, activeMins: 25, ...housing } }],
     });
     expect(el(".map-tooltip").textContent).toBe(
-      "25 min \u00b7 Rent No data \u00b7 Sale No data",
+      "25 min \u00b7 Rent (1-bed) No data \u00b7 Sale No data",
     );
     clickMap();
     const q = next("EXPLAIN_HEX");
@@ -1238,6 +1247,181 @@ describe("application routing and map interactions", () => {
     expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("1440");
     expect(el(".trip-note").textContent).toContain("leaving the office at 00:00.");
     expect(el(".trip-note").textContent).toContain("fixed synthetic times");
+  });
+
+  it("switches bedroom rent bands instantly without worker recompute and updates map, legend, tooltip, inspector, and URL", async () => {
+    const bedButtons = () => [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Property size for monthly rent"] button',
+      ),
+    ];
+    const rentSliderLabel = () =>
+      document.querySelector<HTMLLabelElement>('label[for="rent-slider"]')!
+        .textContent;
+    const legendTitle = () =>
+      el(".panel-section--legend .panel-section__title").textContent;
+    const overlayRentBtn = el(".segmented-control:last-child button:last-child");
+
+    // Default state: 1-bed selected, no beds= param in URL.
+    expect(bedButtons().map((btn) => btn.textContent)).toEqual([
+      "1-bed",
+      "2-bed",
+      "3-bed",
+      "All",
+    ]);
+    expect(bedButtons()[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(rentSliderLabel()).toBe("Max 1-Bed Monthly Rent");
+    expect(window.location.search).toBe("");
+
+    // Switch overlay to Rent Band and open inspector on Hatfield.
+    overlayRentBtn.click();
+    expect(legendTitle()).toBe("1-Bed Monthly Rent Band (GBP/mo)");
+
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    const hatfieldExp = engine.explainHex(
+      explainReq.h3Index,
+      explainReq.mode,
+      explainReq.trip,
+      explainReq.pinA,
+      explainReq.pinB,
+    );
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: hatfieldExp,
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(requests).toHaveLength(0);
+
+    const expectedByBand = [
+      {
+        index: 1,
+        band: "2bed" as const,
+        query: `?beds=2&overlay=rent&hex=${h3Index}`,
+        sliderLabel: "Max 2-Bed Monthly Rent",
+        legend: "2-Bed Monthly Rent Band (GBP/mo)",
+        inspectorLabel: "Illustrative 2-Bed Rent",
+        rent: hatfieldExp.medianRent2BedGbp!,
+        tooltipBand: "2-bed",
+      },
+      {
+        index: 2,
+        band: "3bed" as const,
+        query: `?beds=3&overlay=rent&hex=${h3Index}`,
+        sliderLabel: "Max 3-Bed Monthly Rent",
+        legend: "3-Bed Monthly Rent Band (GBP/mo)",
+        inspectorLabel: "Illustrative 3-Bed Rent",
+        rent: hatfieldExp.medianRent3BedGbp!,
+        tooltipBand: "3-bed",
+      },
+      {
+        index: 3,
+        band: "all" as const,
+        query: `?beds=all&overlay=rent&hex=${h3Index}`,
+        sliderLabel: "Max All-Sizes Monthly Rent",
+        legend: "All-Sizes Monthly Rent Band (GBP/mo)",
+        inspectorLabel: "Illustrative All-Sizes Rent",
+        rent: hatfieldExp.medianRentGbp,
+        tooltipBand: "All",
+      },
+      {
+        index: 0,
+        band: "1bed" as const,
+        query: `?overlay=rent&hex=${h3Index}`,
+        sliderLabel: "Max 1-Bed Monthly Rent",
+        legend: "1-Bed Monthly Rent Band (GBP/mo)",
+        inspectorLabel: "Illustrative 1-Bed Rent",
+        rent: hatfieldExp.medianRent1BedGbp!,
+        tooltipBand: "1-bed",
+      },
+    ];
+
+    for (const step of expectedByBand) {
+      bedButtons()[step.index]!.click();
+
+      // Zero worker calls on bedroom switch.
+      expect(requests).toHaveLength(0);
+      expect(window.location.search).toBe(step.query);
+      expect(bedButtons()[step.index]!.getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+      expect(rentSliderLabel()).toBe(step.sliderLabel);
+      expect(legendTitle()).toBe(step.legend);
+
+      const featureProps = features()[0]!.properties;
+      expect(featureProps.medianRentGbp).toBe(step.rent);
+      expect(featureProps.rentBedrooms).toBe(step.band);
+
+      expect(el(".housing-metric:first-child .housing-metric__label").textContent).toBe(
+        step.inspectorLabel,
+      );
+      expect(el(".housing-metric:first-child .housing-metric__value").textContent).toBe(
+        `\u00a3${step.rent.toLocaleString("en-GB")}/mo`,
+      );
+      expect(el(".housing-metric:last-child .housing-metric__label").textContent).toBe(
+        "Illustrative Sold Price (all types)",
+      );
+
+      listeners.get("mousemove")!({
+        point: { x: 200, y: 300 },
+        features: [{ properties: featureProps }],
+      });
+      expect(el(".map-tooltip").textContent).toContain(
+        `Rent (${step.tooltipBand}) \u00a3${step.rent.toLocaleString("en-GB")}/mo`,
+      );
+    }
+
+    // Tight rent cap excludes higher bedroom bands immediately in reachability summary.
+    const rentSlider = el("#rent-slider") as HTMLInputElement;
+    const capBetween1And2 = Math.floor(
+      ((hatfieldExp.medianRent1BedGbp! + hatfieldExp.medianRent2BedGbp!) / 2) /
+        100,
+    ) * 100;
+    rentSlider.value = String(capBetween1And2);
+    rentSlider.dispatchEvent(new Event("input"));
+    expect(el(".reach-stat__value").textContent).toBe("1");
+
+    bedButtons()[1]!.click();
+    expect(requests).toHaveLength(0);
+    expect(el(".reach-stat__value").textContent).toBe("0");
+  });
+
+  it("hydrates bedroom rent band from URL query parameter on startup", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(null, "", "/?beds=2bed&overlay=rent");
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    listeners.get("style.load")?.({});
+
+    const bedButtons = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Property size for monthly rent"] button',
+      ),
+    ];
+    expect(bedButtons[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      document.querySelector<HTMLLabelElement>('label[for="rent-slider"]')!
+        .textContent,
+    ).toBe("Max 2-Bed Monthly Rent");
+    expect(
+      el(".panel-section--legend .panel-section__title").textContent,
+    ).toBe("2-Bed Monthly Rent Band (GBP/mo)");
+    expect(features()[0]!.properties.rentBedrooms).toBe("2bed");
+
+    // Switching band canonicalizes the URL param without re-querying the worker.
+    bedButtons[2]!.click();
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("?beds=3&overlay=rent");
+    bedButtons[1]!.click();
+    expect(window.location.search).toBe("?beds=2&overlay=rent");
   });
 });
 

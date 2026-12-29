@@ -25,6 +25,7 @@ import {
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
+  type RentBedroomBand,
   type WeekdayTrip,
 } from "./worker/types";
 import {
@@ -40,6 +41,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "satLateDepartMins",
   "maxCutoffMins",
   "maxRentGbp",
+  "rentBedrooms",
   "overlayMode",
   "coupleMode",
   "pinA",
@@ -134,6 +136,14 @@ function bootstrap(): void {
     onMaxRentChange: (maxRentGbp: number) => {
       setState({ maxRentGbp });
       refreshVisualLayers();
+    },
+    onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
+      if (rentBedrooms === state.rentBedrooms) {
+        return;
+      }
+      setState({ rentBedrooms });
+      refreshVisualLayers();
+      refreshOpenInspector();
     },
     onOverlayModeChange: (overlayMode: MapOverlayMode) => {
       setState({ overlayMode });
@@ -309,6 +319,7 @@ function bootstrap(): void {
       state.mode,
       state.maxCutoffMins,
       state.maxRentGbp,
+      state.rentBedrooms,
     );
     controlPanel.update(state, summary);
     locationSearch.updateContext({ coupleMode: state.coupleMode });
@@ -320,9 +331,30 @@ function bootstrap(): void {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
       maxRentGbp: state.maxRentGbp,
+      rentBedrooms: state.rentBedrooms,
     });
     mapController.setHexData(geojson);
     refreshControlPanel();
+  }
+
+  function refreshOpenInspector(): void {
+    if (!state.explanation || !state.resolvedPinA) {
+      return;
+    }
+    inspectorCard.render(
+      state.explanation,
+      state.mode,
+      state.trip,
+      state.resolvedPinA,
+      state.resolvedPinB,
+      state.engineSource,
+      {
+        morningArriveMins: state.morningArriveMins,
+        eveningDepartMins: state.eveningDepartMins,
+        satLateDepartMins: state.satLateDepartMins,
+      },
+      state.rentBedrooms,
+    );
   }
 
   async function recomputeIsochrone(): Promise<void> {
@@ -448,6 +480,7 @@ function bootstrap(): void {
           eveningDepartMins,
           satLateDepartMins,
         },
+        state.rentBedrooms,
       );
     } catch (error) {
       if (
