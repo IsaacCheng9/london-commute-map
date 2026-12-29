@@ -1379,4 +1379,160 @@ describe("routerWorker message handler", () => {
       expect(expMsg.explanation.degradationDriver).not.toContain("23:30");
     }
   });
+
+  it("populates all four rent bands from LCMR v2 snapshots and leaves bedroom bands 0 for LCMR v1", async () => {
+    const runWithRents = async (rents: RemoteSnapshotBundle["rents"]) => {
+      const bundle: RemoteSnapshotBundle = {
+        ...makeMockBundle(),
+        rents,
+      };
+      const router = {
+        num_stops: () => 2,
+        num_hexes: () => 2,
+        stop_name: (id: number) =>
+          ["Canary Wharf", "King's Cross St. Pancras"][id],
+        query_isochrone: vi.fn(() => ({
+          num_hexes: 2,
+          scheduled_mins: [30, 15],
+          p50_mins: [32, 18],
+          p90_mins: [38, 25],
+        })),
+        explain_hex: vi.fn((id: number) => ({
+          hex_index: BigInt(id),
+          h3_index: BigInt("0x" + second),
+          best_station_name: "Victoria",
+          walk_mins: 5,
+          scheduled_mins: 15,
+          p50_mins: 18,
+          p90_mins: 25,
+          dominant_risk: { summary: "Risk" },
+          legs: [],
+        })),
+      };
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: async () => bundle,
+        importWasm: async () => ({
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        }),
+      });
+      await handler({
+        type: "INIT",
+        requestId: 1,
+        config: { snapshotBaseUrl: "https://r2.example.test/v2/" },
+      });
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          requestId: 2,
+          mode: "p90",
+          trip: "morning",
+          pinA: kingsCrossPin,
+          pinB: null,
+          maxCutoffMins: 60,
+        },
+      });
+      await handler({
+        type: "EXPLAIN_HEX",
+        requestId: 3,
+        h3Index: second,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+      });
+      return messages;
+    };
+
+    const v2Messages = await runWithRents({
+      header: { magic: "LCMR", version: 2, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([540]),
+    });
+
+    expect(v2Messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          {
+            h3Index: first,
+            medianRentGbp: 0,
+            medianRent1BedGbp: 0,
+            medianRent2BedGbp: 0,
+            medianRent3BedGbp: 0,
+            medianPriceKGbp: 0,
+          },
+          {
+            h3Index: second,
+            medianRentGbp: 2200,
+            medianRent1BedGbp: 1720,
+            medianRent2BedGbp: 2310,
+            medianRent3BedGbp: 2970,
+            medianPriceKGbp: 540,
+          },
+        ],
+      },
+    });
+    expect(v2Messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        h3Index: second,
+        medianRentGbp: 2200,
+        medianRent1BedGbp: 1720,
+        medianRent2BedGbp: 2310,
+        medianRent3BedGbp: 2970,
+        medianPriceKGbp: 540,
+      },
+    });
+
+    const v1Messages = await runWithRents({
+      header: { magic: "LCMR", version: 1, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2100]),
+      medianRent1BedGbp: new Uint16Array([0]),
+      medianRent2BedGbp: new Uint16Array([0]),
+      medianRent3BedGbp: new Uint16Array([0]),
+      medianPriceKGbp: new Uint16Array([512]),
+    });
+
+    expect(v1Messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          {
+            h3Index: first,
+            medianRentGbp: 0,
+            medianRent1BedGbp: 0,
+            medianRent2BedGbp: 0,
+            medianRent3BedGbp: 0,
+          },
+          {
+            h3Index: second,
+            medianRentGbp: 2100,
+            medianRent1BedGbp: 0,
+            medianRent2BedGbp: 0,
+            medianRent3BedGbp: 0,
+            medianPriceKGbp: 512,
+          },
+        ],
+      },
+    });
+    expect(v1Messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        h3Index: second,
+        medianRentGbp: 2100,
+        medianRent1BedGbp: 0,
+        medianRent2BedGbp: 0,
+        medianRent3BedGbp: 0,
+        medianPriceKGbp: 512,
+      },
+    });
+  });
 });

@@ -328,6 +328,9 @@ export class WasmEngine {
     const { rents } = this;
     return {
       medianRentGbp: id === undefined ? 0 : rents.medianRentGbp[id]!,
+      medianRent1BedGbp: id === undefined ? 0 : rents.medianRent1BedGbp[id]!,
+      medianRent2BedGbp: id === undefined ? 0 : rents.medianRent2BedGbp[id]!,
+      medianRent3BedGbp: id === undefined ? 0 : rents.medianRent3BedGbp[id]!,
       medianPriceKGbp: id === undefined ? 0 : rents.medianPriceKGbp[id]!,
     };
   }

@@ -17,14 +17,18 @@ import {
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
+  RENT_BEDROOM_BANDS,
   SAT_LATE_DEPART_OPTIONS,
   WEEKDAY_TRIPS,
   formatClockMins,
   formatReliabilityLabel,
+  formatRentBedroomMetricLabel,
+  formatRentBedroomShortLabel,
   formatWeekdayTripLabel,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
+  type RentBedroomBand,
   type ResolvedPin,
   type WeekdayTrip,
 } from "../worker/types";
@@ -51,6 +55,7 @@ export interface ControlPanelHandlers {
   readonly onSatLateDepartChange: (mins: number) => void;
   readonly onCutoffChange: (mins: number) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
+  readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
   readonly onSelectHubA: (hub: OfficeHub) => void;
   readonly onSelectHubB: (hub: OfficeHub) => void;
@@ -99,6 +104,11 @@ export class ControlPanel {
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
 
+  private readonly rentBedroomsButtons = new Map<
+    RentBedroomBand,
+    HTMLButtonElement
+  >();
+  private readonly rentLabelEl: HTMLLabelElement;
   private readonly rentSlider: HTMLInputElement;
   private readonly rentValueEl: HTMLElement;
 
@@ -390,14 +400,33 @@ export class ControlPanel {
       this.handlers.onCutoffChange(Number(this.cutoffSlider.value));
     });
 
+    const rentBedroomsGroup = document.createElement("div");
+    rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
+    rentBedroomsGroup.setAttribute("role", "group");
+    rentBedroomsGroup.setAttribute(
+      "aria-label",
+      "Property size for monthly rent",
+    );
+    for (const band of RENT_BEDROOM_BANDS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "segmented-control__btn";
+      btn.textContent = formatRentBedroomShortLabel(band);
+      btn.addEventListener("click", () =>
+        this.handlers.onRentBedroomsChange(band),
+      );
+      this.rentBedroomsButtons.set(band, btn);
+      rentBedroomsGroup.appendChild(btn);
+    }
+
     const rentRow = document.createElement("div");
     rentRow.className = "slider-row";
-    const rentLabel = document.createElement("label");
-    rentLabel.htmlFor = "rent-slider";
-    rentLabel.textContent = "Max Monthly Rent";
+    this.rentLabelEl = document.createElement("label");
+    this.rentLabelEl.htmlFor = "rent-slider";
+    this.rentLabelEl.textContent = "Max 1-Bed Monthly Rent";
     this.rentValueEl = document.createElement("span");
     this.rentValueEl.className = "slider-value";
-    rentRow.append(rentLabel, this.rentValueEl);
+    rentRow.append(this.rentLabelEl, this.rentValueEl);
 
     this.rentSlider = document.createElement("input");
     this.rentSlider.id = "rent-slider";
@@ -433,6 +462,7 @@ export class ControlPanel {
       filterHeading,
       cutoffRow,
       this.cutoffSlider,
+      rentBedroomsGroup,
       rentRow,
       this.rentSlider,
       overlayToggle,
@@ -634,6 +664,13 @@ export class ControlPanel {
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;
 
+    for (const [band, btn] of this.rentBedroomsButtons.entries()) {
+      const active = band === state.rentBedrooms;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    this.rentLabelEl.textContent = `Max ${formatRentBedroomMetricLabel(state.rentBedrooms)} Monthly Rent`;
+
     this.rentSlider.value = String(state.maxRentGbp);
     this.rentValueEl.textContent =
       state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP
@@ -652,6 +689,7 @@ export class ControlPanel {
     this.renderLegend(
       state.overlayMode,
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
+      state.rentBedrooms,
     );
 
     this.noticeEl.textContent =
@@ -659,13 +697,17 @@ export class ControlPanel {
       "Click any hexagon on the map to inspect station walks, leg delays, and rent bands.";
   }
 
-  private renderLegend(overlayMode: MapOverlayMode, rentCapped: boolean): void {
+  private renderLegend(
+    overlayMode: MapOverlayMode,
+    rentCapped: boolean,
+    rentBedrooms: RentBedroomBand,
+  ): void {
     const stops =
       overlayMode === "commute" ? COMMUTE_LEGEND_STOPS : RENT_LEGEND_STOPS;
     this.legendTitleEl.textContent =
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
-        : "Median Monthly Rent Band";
+        : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;

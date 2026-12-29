@@ -24,6 +24,67 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
+export type RentBedroomBand = "1bed" | "2bed" | "3bed" | "all";
+
+export const RENT_BEDROOM_BANDS: readonly RentBedroomBand[] = [
+  "1bed",
+  "2bed",
+  "3bed",
+  "all",
+] as const;
+
+export const DEFAULT_RENT_BEDROOM_BAND: RentBedroomBand = "1bed";
+
+/** Format a compact pill label for the selected rent property size. */
+export function formatRentBedroomShortLabel(band: RentBedroomBand): string {
+  switch (band) {
+    case "1bed":
+      return "1-bed";
+    case "2bed":
+      return "2-bed";
+    case "3bed":
+      return "3-bed";
+    case "all":
+      return "All";
+  }
+}
+
+/** Format a title-cased metric label for the selected rent property size. */
+export function formatRentBedroomMetricLabel(band: RentBedroomBand): string {
+  switch (band) {
+    case "1bed":
+      return "1-Bed";
+    case "2bed":
+      return "2-Bed";
+    case "3bed":
+      return "3-Bed";
+    case "all":
+      return "All-Sizes";
+  }
+}
+
+/** Return the exact monthly rent for the requested bedroom band (0 if missing). */
+export function getRentForBand(
+  cell: {
+    readonly medianRentGbp: number;
+    readonly medianRent1BedGbp?: number;
+    readonly medianRent2BedGbp?: number;
+    readonly medianRent3BedGbp?: number;
+  },
+  band: RentBedroomBand,
+): number {
+  switch (band) {
+    case "1bed":
+      return cell.medianRent1BedGbp ?? 0;
+    case "2bed":
+      return cell.medianRent2BedGbp ?? 0;
+    case "3bed":
+      return cell.medianRent3BedGbp ?? 0;
+    case "all":
+      return cell.medianRentGbp;
+  }
+}
+
 export interface CommuteTimes {
   readonly morningArriveMins: number;
   readonly eveningDepartMins: number;
@@ -288,6 +349,9 @@ export interface HexCommuteCell {
   readonly p90Mins: number | null;
   readonly satLateMins: number | null;
   readonly medianRentGbp: number;
+  readonly medianRent1BedGbp?: number;
+  readonly medianRent2BedGbp?: number;
+  readonly medianRent3BedGbp?: number;
   readonly medianPriceKGbp: number;
   readonly bestStationId?: string;
   readonly bestStationName?: string;
@@ -342,6 +406,9 @@ export interface HexExplanation {
   readonly p90Mins: number | null;
   readonly satLateMins: number | null;
   readonly medianRentGbp: number;
+  readonly medianRent1BedGbp?: number;
+  readonly medianRent2BedGbp?: number;
+  readonly medianRent3BedGbp?: number;
   readonly medianPriceKGbp: number;
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];

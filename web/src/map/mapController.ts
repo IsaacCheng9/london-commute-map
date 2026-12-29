@@ -4,11 +4,15 @@ import maplibregl, {
   type MapLayerMouseEvent,
 } from "maplibre-gl";
 import { formatHousing } from "../ui/housing";
-import type {
-  HexExplanation,
-  PinInput,
-  RouteLeg,
-  TransitMode,
+import {
+  DEFAULT_RENT_BEDROOM_BAND,
+  RENT_BEDROOM_BANDS,
+  formatRentBedroomShortLabel,
+  type HexExplanation,
+  type PinInput,
+  type RentBedroomBand,
+  type RouteLeg,
+  type TransitMode,
 } from "../worker/types";
 import {
   getHexFillColorExpression,
@@ -919,14 +923,21 @@ export class CommuteMapController {
     const activeMins = Number(props.activeMins ?? -1);
     const rent = Number(props.medianRentGbp ?? 0);
     const walkMins = Number(props.walkMins ?? -1);
+    const rawBand = props.rentBedrooms;
+    const rentBand: RentBedroomBand =
+      typeof rawBand === "string" &&
+      RENT_BEDROOM_BANDS.includes(rawBand as RentBedroomBand)
+        ? (rawBand as RentBedroomBand)
+        : DEFAULT_RENT_BEDROOM_BAND;
 
     const minsText = activeMins >= 0 ? `${activeMins} min` : "Unreachable";
+    const rentLabel = `Rent (${formatRentBedroomShortLabel(rentBand)})`;
     const rentText = formatHousing(rent, "/mo");
     const priceText = formatHousing(Number(props.medianPriceKGbp), "k");
 
     const prefix =
       station && walkMins >= 0 ? `${station} (${walkMins}m walk) \u00b7 ` : "";
-    this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 Rent ${rentText} \u00b7 Sale ${priceText}`;
+    this.tooltipEl.textContent = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}`;
     this.tooltipEl.hidden = false;
 
     const pad = 14;

@@ -71,6 +71,9 @@ interface HexGeometryMeta {
   readonly lng: number;
   readonly walks: readonly CandidateWalk[];
   readonly medianRentGbp: number;
+  readonly medianRent1BedGbp: number;
+  readonly medianRent2BedGbp: number;
+  readonly medianRent3BedGbp: number;
   readonly medianPriceKGbp: number;
 }
 
@@ -1857,13 +1860,18 @@ export class LondonDemoEngine {
         primary.station.baseRentGbp * (proximityFactor + noise);
       const priceRaw =
         primary.station.basePriceKGbp * (proximityFactor + noise);
+      const medianRentGbp = Math.round(rentRaw / 10) * 10;
 
+      // Match the illustrative bedroom rent ratios in router-core fixtures.rs.
       const meta: HexGeometryMeta = {
         h3Index,
         lat,
         lng,
         walks,
-        medianRentGbp: Math.round(rentRaw / 10) * 10,
+        medianRentGbp,
+        medianRent1BedGbp: Math.round((medianRentGbp * 0.78) / 10) * 10,
+        medianRent2BedGbp: Math.round((medianRentGbp * 1.05) / 10) * 10,
+        medianRent3BedGbp: Math.round((medianRentGbp * 1.35) / 10) * 10,
         medianPriceKGbp: Math.round(priceRaw / 5) * 5,
       };
       hexCells.push(meta);
@@ -1972,6 +1980,9 @@ export class LondonDemoEngine {
           p90Mins: evalA.p90Mins,
           satLateMins: evalA.satLateMins,
           medianRentGbp: hex.medianRentGbp,
+          medianRent1BedGbp: hex.medianRent1BedGbp,
+          medianRent2BedGbp: hex.medianRent2BedGbp,
+          medianRent3BedGbp: hex.medianRent3BedGbp,
           medianPriceKGbp: hex.medianPriceKGbp,
           bestStationId: evalA.bestStationId,
           bestStationName: evalA.bestStationName,
@@ -2002,6 +2013,9 @@ export class LondonDemoEngine {
           p90Mins: combineMaxMinutes(evalA.p90Mins, evalB.p90Mins),
           satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
           medianRentGbp: hex.medianRentGbp,
+          medianRent1BedGbp: hex.medianRent1BedGbp,
+          medianRent2BedGbp: hex.medianRent2BedGbp,
+          medianRent3BedGbp: hex.medianRent3BedGbp,
           medianPriceKGbp: hex.medianPriceKGbp,
           bestStationId: primaryEval.bestStationId,
           bestStationName: primaryEval.bestStationName,
@@ -2076,6 +2090,9 @@ export class LondonDemoEngine {
         p90Mins: evalA.p90Mins,
         satLateMins: evalA.satLateMins,
         medianRentGbp: hex.medianRentGbp,
+        medianRent1BedGbp: hex.medianRent1BedGbp,
+        medianRent2BedGbp: hex.medianRent2BedGbp,
+        medianRent3BedGbp: hex.medianRent3BedGbp,
         medianPriceKGbp: hex.medianPriceKGbp,
         homeCoords,
         officeCoords,
@@ -2127,6 +2144,9 @@ export class LondonDemoEngine {
       p90Mins: combineMaxMinutes(evalA.p90Mins, evalB.p90Mins),
       satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
       medianRentGbp: hex.medianRentGbp,
+      medianRent1BedGbp: hex.medianRent1BedGbp,
+      medianRent2BedGbp: hex.medianRent2BedGbp,
+      medianRent3BedGbp: hex.medianRent3BedGbp,
       medianPriceKGbp: hex.medianPriceKGbp,
       homeCoords,
       officeCoords,

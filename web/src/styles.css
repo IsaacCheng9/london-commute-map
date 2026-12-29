@@ -651,6 +651,29 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
+.segmented-control--bedrooms {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  border: 1px solid var(--border-hairline);
+  margin-top: 4px;
+}
+
+.segmented-control--bedrooms .segmented-control__btn {
+  padding: 5px 4px;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.segmented-control--bedrooms .segmented-control__btn:hover:not(.is-active) {
+  color: var(--ink-primary);
+}
+
+.segmented-control--bedrooms .segmented-control__btn.is-active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
+}
+
 .time-row {
   display: flex;
   align-items: center;
@@ -876,6 +899,7 @@ body {
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 2px;
 }
 
@@ -1155,5 +1179,10 @@ select:focus-visible {
     min-height: 32px;
     padding: 5px 28px 5px 10px;
     font-size: 0.8rem;
+  }
+
+  .segmented-control--bedrooms .segmented-control__btn {
+    min-height: 32px;
+    font-size: 0.76rem;
   }
 }

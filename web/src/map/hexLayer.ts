@@ -1,9 +1,12 @@
 import { cellToBoundary } from "h3-js";
 import type { ExpressionSpecification } from "maplibre-gl";
 import {
+  DEFAULT_RENT_BEDROOM_BAND,
   getModeMinutes,
+  getRentForBand,
   type HexCommuteCell,
   type ReliabilityMode,
+  type RentBedroomBand,
 } from "../worker/types";
 
 export type MapOverlayMode = "commute" | "rent";
@@ -36,6 +39,7 @@ export interface HexFeatureProperties {
   readonly p90Mins: number;
   readonly satLateMins: number;
   readonly medianRentGbp: number;
+  readonly rentBedrooms: RentBedroomBand;
   readonly medianPriceKGbp: number;
   readonly bestStationName?: string;
   readonly walkMins?: number;
@@ -72,6 +76,7 @@ export interface BuildHexGeoJsonOptions {
   readonly mode: ReliabilityMode;
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
+  readonly rentBedrooms?: RentBedroomBand;
 }
 
 const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
@@ -108,14 +113,13 @@ export function buildHexGeoJson(
   options: BuildHexGeoJsonOptions,
 ): HexFeatureCollection {
   const features: HexPolygonFeature[] = [];
+  const rentBedrooms = options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND;
 
   for (const cell of cells) {
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
-    const withinBudget = isWithinRentBudget(
-      cell.medianRentGbp,
-      options.maxRentGbp,
-    );
+    const activeRentGbp = getRentForBand(cell, rentBedrooms);
+    const withinBudget = isWithinRentBudget(activeRentGbp, options.maxRentGbp);
 
     features.push({
       type: "Feature",
@@ -129,7 +133,8 @@ export function buildHexGeoJson(
         p50Mins: cell.p50Mins ?? -1,
         p90Mins: cell.p90Mins ?? -1,
         satLateMins: cell.satLateMins ?? -1,
-        medianRentGbp: cell.medianRentGbp,
+        medianRentGbp: activeRentGbp,
+        rentBedrooms,
         medianPriceKGbp: cell.medianPriceKGbp,
         bestStationName: cell.bestStationName,
         walkMins: cell.walkMins,
@@ -158,15 +163,17 @@ export function computeReachabilitySummary(
   mode: ReliabilityMode,
   maxCutoffMins: number,
   maxRentGbp: number,
+  rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
 ): ReachabilitySummary {
   let reachableHexes = 0;
   let scheduledReachableHexes = 0;
   let affordableHexes = 0;
 
   for (const cell of cells) {
-    const withinBudget = isWithinRentBudget(cell.medianRentGbp, maxRentGbp);
+    const activeRentGbp = getRentForBand(cell, rentBedrooms);
+    const withinBudget = isWithinRentBudget(activeRentGbp, maxRentGbp);
     if (!withinBudget) continue;
-    if (cell.medianRentGbp > 0) affordableHexes += 1;
+    if (activeRentGbp > 0) affordableHexes += 1;
 
     if (
       cell.scheduledMins !== null &&
