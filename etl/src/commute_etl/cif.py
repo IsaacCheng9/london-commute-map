@@ -31,7 +31,13 @@ _UK_MIN_LON = -8.5
 _UK_MAX_LON = 2.2
 _MAX_OSGB_EASTING_M = 700_000
 _MAX_OSGB_NORTHING_M = 1_300_000
-_MSN_GRID_OFFSET = 10_000
+_MSN_EASTING_OFFSET = 10_000
+_MSN_NORTHING_OFFSET = 60_000
+
+# Working times near midnight that disambiguate a genuine 00:00 public call
+# from the CIF "0000" absent-time marker on LI records.
+_MIDNIGHT_WORKING_TIMES = frozenset({"0000", "0000H", "2359", "2359H"})
+_PASSENGER_ACTIVITIES = frozenset({"T", "U", "D", "R"})
 
 # Passenger train_status codes in CIF BS records (ordinary and STP).
 _PASSENGER_STATUSES = frozenset({"P", "1"})
@@ -162,8 +168,8 @@ class _StpSlot:
     """Per-(service_day, train_uid) STP candidates for precedence."""
 
     cancelled: bool = False
-    overlay: tuple[int, int, _ResolvedTrip] | None = None
-    permanent: tuple[int, int, _ResolvedTrip] | None = None
+    overlay: tuple[int, int, _ResolvedTrip | None] | None = None
+    permanent: tuple[int, int, _ResolvedTrip | None] | None = None
     new_trips: list[_ResolvedTrip] = field(default_factory=list)
 
 
@@ -248,15 +254,18 @@ def _map_atoc_code(atoc_code: str) -> tuple[str, str]:
     return (TOC_NAMES.get(code, code), "National Rail")
 
 
-def _parse_msn_grid_coord(raw: str) -> int | None:
-    """Decode a 5-character ATOC .MSN easting or northing into OSGB36 metres.
+def _parse_msn_grid_coord(raw: str, offset: int) -> int | None:
+    """Decode a 5-character ATOC .MSN grid coordinate into OSGB36 metres.
 
-    ATOC .MSN stores grid coordinates in 100 m units offset by 10000 (for
-    example, "15301" decodes to 530100 m). Blank values or "00000" indicate
-    missing coordinates.
+    ATOC .MSN stores grid coordinates in 100 m units offset by 10000 for
+    eastings (e.g. "15266" decodes to 526600 m) and 60000 for northings (e.g.
+    "61813" decodes to 181300 m). Blank values or "00000" indicate missing
+    coordinates.
 
     Args:
         raw: Five-character field from an .MSN 'A' record.
+        offset: Coordinate offset in 100 m units (10000 for easting, 60000 for
+            northing).
 
     Returns:
         Coordinate in OSGB36 metres, or None when missing or invalid.
@@ -265,9 +274,9 @@ def _parse_msn_grid_coord(raw: str) -> int | None:
     if len(text) != 5 or not text.isdigit():
         return None
     value = int(text)
-    if value < _MSN_GRID_OFFSET:
+    if value < offset:
         return None
-    return (value - _MSN_GRID_OFFSET) * 100
+    return (value - offset) * 100
 
 
 def _parse_msn_records(
@@ -300,8 +309,8 @@ def _parse_msn_records(
         if not tiploc:
             continue
 
-        easting_m = _parse_msn_grid_coord(line[52:57])
-        northing_m = _parse_msn_grid_coord(line[58:63])
+        easting_m = _parse_msn_grid_coord(line[52:57], offset=_MSN_EASTING_OFFSET)
+        northing_m = _parse_msn_grid_coord(line[58:63], offset=_MSN_NORTHING_OFFSET)
         if easting_m is None or northing_m is None:
             continue
         if (
@@ -433,12 +442,26 @@ def _parse_origin_or_term_time(line: str) -> int | None:
     return _parse_hhmm(line[10:14], allow_midnight=True)
 
 
+def _has_passenger_or_blank_activity(raw_activity: str) -> bool:
+    """Return True when an LI activity field is blank or a passenger call."""
+    codes = {
+        raw_activity[i : i + 2].strip()
+        for i in range(0, len(raw_activity), 2)
+        if raw_activity[i : i + 2].strip()
+    }
+    return not codes or bool(codes & _PASSENGER_ACTIVITIES)
+
+
 def _parse_intermediate_times(line: str) -> tuple[int, int] | None:
     """Extract public (arrival, departure) minutes from an LI record.
 
     Skips pass-only entries where both public arrival ([25:29]) and public
-    departure ([29:33]) are "0000" or blank. For pick-up-only or set-down-only
-    calls where one public time is missing, fills it from the other.
+    departure ([29:33]) are "0000" or blank. Distinguishes genuine 00:00
+    midnight calls from "0000" absent markers by checking that the pass field
+    ([20:25]) is blank, the corresponding working time ([10:15] or [15:20]) is
+    near midnight, and the activity ([42:54]) is blank or a passenger call.
+    For pick-up-only or set-down-only calls where one public time is missing,
+    fills it from the other.
 
     Args:
         line: Fixed-width LI record line.
@@ -446,8 +469,17 @@ def _parse_intermediate_times(line: str) -> tuple[int, int] | None:
     Returns:
         Tuple of (arrival_mins, departure_mins) in [0, 1439], or None to skip.
     """
-    pub_arr = _parse_hhmm(line[25:29], allow_midnight=False)
-    pub_dep = _parse_hhmm(line[29:33], allow_midnight=False)
+    is_calling_midnight = not line[20:25].strip() and _has_passenger_or_blank_activity(
+        line[42:54]
+    )
+    allow_midnight_arr = (
+        is_calling_midnight and line[10:15].strip() in _MIDNIGHT_WORKING_TIMES
+    )
+    allow_midnight_dep = (
+        is_calling_midnight and line[15:20].strip() in _MIDNIGHT_WORKING_TIMES
+    )
+    pub_arr = _parse_hhmm(line[25:29], allow_midnight=allow_midnight_arr)
+    pub_dep = _parse_hhmm(line[29:33], allow_midnight=allow_midnight_dep)
     if pub_arr is None and pub_dep is None:
         return None
     if pub_arr is None:
@@ -569,9 +601,9 @@ def _finalize_schedule(
 
 
 def _prefer_candidate(
-    existing: tuple[int, int, _ResolvedTrip] | None,
-    candidate: tuple[int, int, _ResolvedTrip],
-) -> tuple[int, int, _ResolvedTrip]:
+    existing: tuple[int, int, _ResolvedTrip | None] | None,
+    candidate: tuple[int, int, _ResolvedTrip | None],
+) -> tuple[int, int, _ResolvedTrip | None]:
     """Return the tighter-span, or later-appearing, STP schedule candidate."""
     if existing is None or (candidate[0], candidate[1]) < (existing[0], existing[1]):
         return candidate
@@ -581,17 +613,17 @@ def _prefer_candidate(
 def _record_candidate(
     slots: defaultdict[tuple[str, str], _StpSlot],
     pending: _PendingSchedule,
-    resolved: _ResolvedTrip,
+    resolved: _ResolvedTrip | None,
 ) -> None:
-    """Insert a resolved trip into the STP table for matched days."""
+    """Insert a resolved trip (or suppressing None overlay) into STP slots."""
     candidate = (pending.span_days, -pending.order, resolved)
     for service_day in pending.matched_days:
         slot = slots[service_day, pending.train_uid]
-        if pending.stp_indicator == "N":
+        if pending.stp_indicator == "N" and resolved is not None:
             slot.new_trips.append(resolved)
         elif pending.stp_indicator == "O":
             slot.overlay = _prefer_candidate(slot.overlay, candidate)
-        elif pending.stp_indicator == "P":
+        elif pending.stp_indicator == "P" and resolved is not None:
             slot.permanent = _prefer_candidate(slot.permanent, candidate)
 
 
@@ -800,7 +832,7 @@ def build_rail_stop_times(
                 crs_to_station=crs_to_station,
                 in_bbox_ids=in_bbox_ids,
             )
-            if resolved is not None:
+            if resolved is not None or current.stp_indicator == "O":
                 _record_candidate(slots, current, resolved)
             current = None
 
@@ -844,9 +876,22 @@ def build_rail_stop_times(
 
                 if stp not in {"P", "O", "N"}:
                     continue
-                if line[29:30] not in _PASSENGER_STATUSES:
-                    continue
-                if line[30:32] not in _PASSENGER_CATEGORIES:
+                if (
+                    line[29:30] not in _PASSENGER_STATUSES
+                    or line[30:32] not in _PASSENGER_CATEGORIES
+                ):
+                    # A non-passenger STP overlay (e.g. rail replacement bus or
+                    # ECS) still overrides and suppresses the permanent train.
+                    if stp == "O":
+                        schedule_order += 1
+                        candidate = (
+                            (runs_to - runs_from).days,
+                            -schedule_order,
+                            None,
+                        )
+                        for service_day in matched:
+                            slot = slots[service_day, train_uid]
+                            slot.overlay = _prefer_candidate(slot.overlay, candidate)
                     continue
 
                 schedule_order += 1

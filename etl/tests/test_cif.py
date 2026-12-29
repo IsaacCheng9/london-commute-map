@@ -8,8 +8,11 @@ import polars as pl
 import pytest
 
 from commute_etl.cif import (
+    _MSN_EASTING_OFFSET,
+    _MSN_NORTHING_OFFSET,
     _parse_cif_date,
     _parse_msn_grid_coord,
+    _parse_msn_records,
     build_rail_stop_times,
     merge_stop_times,
     normalize_station_name,
@@ -91,11 +94,12 @@ def _li_line(
     work_arr: str = "     ",
     work_dep: str = "     ",
     work_pass: str = "     ",
+    activity: str = "",
 ) -> str:
     """Build an 80-character ATOC .MCA LI (Intermediate) record."""
     prefix = (
         f"LI{tiploc:<7} {work_arr:<5}{work_dep:<5}{work_pass:<5}"
-        f"{pub_arr:<4}{pub_dep:<4}"
+        f"{pub_arr:<4}{pub_dep:<4}{'':9}{activity:<12}"
     )
     return f"{prefix:<80}"
 
@@ -110,6 +114,12 @@ def _lt_line(tiploc: str, pub_arr: str, *, work_arr: str | None = None) -> str:
 def _ti_line(tiploc: str, description: str, crs: str, *, rec: str = "TI") -> str:
     """Build an 80-character ATOC .MCA TI/TA (TIPLOC insert/amend) record."""
     prefix = f"{rec:2}{tiploc:<7}00123456A{description:<26}00000    {crs:<3}"
+    return f"{prefix:<80}"
+
+
+def _td_line(tiploc: str) -> str:
+    """Build an 80-character ATOC .MCA TD (TIPLOC delete) record."""
+    prefix = f"TD{tiploc:<7}"
     return f"{prefix:<80}"
 
 
@@ -131,41 +141,41 @@ def _default_msn_lines() -> list[str]:
     )
     return [
         header,
-        # King's Cross: E=530100, N=183000 -> 15301, 11830 (~51.531, -0.124).
-        _msn_line("LONDON KINGS CROSS", "KNGX", "KGX", "15301", "11830"),
+        # King's Cross: E=530100, N=183000 -> 15301, 61830 (~51.531, -0.124).
+        _msn_line("LONDON KINGS CROSS", "KNGX", "KGX", "15301", "61830"),
         # Subsidiary TIPLOC sharing CRS KGX.
         _msn_line(
             "LONDON KINGS CROSS (SUB)",
             "KNGXSUB",
             "KGX",
             "15303",
-            "11830",
+            "61830",
             cate="9",
         ),
         # Finsbury Park: E=531400, N=186800.
-        _msn_line("FINSBURY PARK", "FINSBPK", "FPK", "15314", "11868"),
+        _msn_line("FINSBURY PARK", "FINSBPK", "FPK", "15314", "61868"),
         # Hatfield (Herts): E=523200, N=208700.
-        _msn_line("HATFIELD (HERTS)", "HATFILD", "HAT", "15232", "12087"),
+        _msn_line("HATFIELD (HERTS)", "HATFILD", "HAT", "15232", "62087"),
         # Stevenage: E=523400, N=223900.
-        _msn_line("STEVENAGE", "STEVNGE", "SVG", "15234", "12239"),
+        _msn_line("STEVENAGE", "STEVNGE", "SVG", "15234", "62239"),
         # Paddington: E=526600, N=181300.
-        _msn_line("LONDON PADDINGTON", "PADTON", "PAD", "15266", "11813"),
+        _msn_line("LONDON PADDINGTON", "PADTON", "PAD", "15266", "61813"),
         # Farringdon: E=531600, N=181900.
-        _msn_line("FARRINGDON", "FRNDNLT", "ZFD", "15316", "11819"),
+        _msn_line("FARRINGDON", "FRNDNLT", "ZFD", "15316", "61819"),
         # Highbury & Islington: E=531600, N=184600.
-        _msn_line("HIGHBURY & ISLINGTON", "HIGHBYA", "HHY", "15316", "11846"),
+        _msn_line("HIGHBURY & ISLINGTON", "HIGHBYA", "HHY", "15316", "61846"),
         # Dalston Junction (no CRS test variant below uses another station).
-        _msn_line("DALSTON JUNCTION", "DLSTNJN", "DLJ", "15335", "11846"),
+        _msn_line("DALSTON JUNCTION", "DLSTNJN", "DLJ", "15335", "61846"),
         # Non-CRS station inside commuter belt.
-        _msn_line("ST ALBANS DEPOT", "STALBDP", "   ", "15153", "12070"),
+        _msn_line("ST ALBANS DEPOT", "STALBDP", "   ", "15153", "62070"),
         # Edinburgh Waverley (outside London bbox): E=325800, N=673900.
-        _msn_line("EDINBURGH", "EDINBUR", "EDB", "13258", "16739"),
+        _msn_line("EDINBURGH", "EDINBUR", "EDB", "13258", "66739"),
         # Manchester Piccadilly (outside London bbox): E=385000, N=397800.
-        _msn_line("MANCHESTER PICCADILLY", "MNCRPIC", "MAN", "13850", "13978"),
+        _msn_line("MANCHESTER PICCADILLY", "MNCRPIC", "MAN", "13850", "63978"),
         # Missing coordinates (00000) should be ignored.
         _msn_line("PARIS NORD", "PARISND", "PNO", "00000", "00000"),
-        # Zero offset (10000, 10000) -> OSGB36 (0, 0) should be ignored.
-        _msn_line("INVALID ORIGIN", "INVORIG", "INV", "10000", "10000"),
+        # Zero offset (10000, 60000) -> OSGB36 (0, 0) should be ignored.
+        _msn_line("INVALID ORIGIN", "INVORIG", "INV", "10000", "60000"),
         "Z" + " " * 81,
     ]
 
@@ -202,12 +212,28 @@ def test_normalize_station_name() -> None:
 
 
 def test_parse_msn_grid_coord_and_cif_date() -> None:
-    """Decode MSN 100m grid coords and YYMMDD century pivot cleanly."""
-    assert _parse_msn_grid_coord("15301") == 530_100
-    assert _parse_msn_grid_coord("11830") == 183_000
-    assert _parse_msn_grid_coord("20100") == 1_010_000
-    assert _parse_msn_grid_coord("00000") is None
-    assert _parse_msn_grid_coord("     ") is None
+    """Decode MSN 100m grid coords, WGS84 stations, and YYMMDD dates."""
+    assert _parse_msn_grid_coord("15266", offset=_MSN_EASTING_OFFSET) == 526_600
+    assert _parse_msn_grid_coord("13942", offset=_MSN_EASTING_OFFSET) == 394_200
+    assert _parse_msn_grid_coord("61813", offset=_MSN_NORTHING_OFFSET) == 181_300
+    assert _parse_msn_grid_coord("68058", offset=_MSN_NORTHING_OFFSET) == 805_800
+    assert _parse_msn_grid_coord("70100", offset=_MSN_NORTHING_OFFSET) == 1_010_000
+    assert _parse_msn_grid_coord("11813", offset=_MSN_NORTHING_OFFSET) is None
+    assert _parse_msn_grid_coord("00000", offset=_MSN_EASTING_OFFSET) is None
+    assert _parse_msn_grid_coord("00000", offset=_MSN_NORTHING_OFFSET) is None
+    assert _parse_msn_grid_coord("     ", offset=_MSN_EASTING_OFFSET) is None
+
+    # Real ATOC .MSN station lines verify easting 10000 / northing 60000 offsets.
+    tiploc_map, _ = _parse_msn_records(
+        [
+            "A    LONDON PADDINGTON             3PADTON PAD   PAD15266 6181315",
+            "A    ABERDEEN                      2ABRDEENABD   ABD13942 68058 5",
+        ]
+    )
+    assert tiploc_map["PADTON"].lat == pytest.approx(51.5164, abs=0.0005)
+    assert tiploc_map["PADTON"].lon == pytest.approx(-0.1768, abs=0.0005)
+    assert tiploc_map["ABRDEEN"].lat == pytest.approx(57.1431, abs=0.0005)
+    assert tiploc_map["ABRDEEN"].lon == pytest.approx(-2.0975, abs=0.0005)
 
     assert _parse_cif_date("270119") == date(2027, 1, 19)
     assert _parse_cif_date("691231") == date(2069, 12, 31)
@@ -322,6 +348,41 @@ def test_crs_grouping_and_ti_ta_fallback(tmp_path: Path) -> None:
     ]
 
 
+def test_td_removes_earlier_ti_crs_fallback(tmp_path: Path) -> None:
+    """Remove an earlier TI CRS fallback when a TD record deletes the TIPLOC."""
+    mca = [
+        _ti_line("KNGXDEL", "LONDON KINGS CROSS DEL", "KGX", rec="TI"),
+        *_schedule(
+            "G10003",
+            "GN",
+            [
+                _lo_line("HATFILD", "0800"),
+                _lt_line("KNGXDEL", "0825"),
+            ],
+        ),
+        _td_line("KNGXDEL"),
+        *_schedule(
+            "G10004",
+            "GN",
+            [
+                _lo_line("HATFILD", "0900"),
+                _li_line("KNGXDEL", "0915", "0916"),
+                _lt_line("FINSBPK", "0925"),
+            ],
+        ),
+    ]
+    archive = _write_cif_zip(tmp_path / "td.zip", mca)
+
+    df = build_rail_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    wd = df.filter(pl.col("service_day") == "weekday")
+
+    before_td = wd.filter(pl.col("trip_id") == "cif:G10003")
+    assert before_td["station_id"].to_list() == ["crs:HAT", "crs:KGX"]
+
+    after_td = wd.filter(pl.col("trip_id") == "cif:G10004")
+    assert after_td["station_id"].to_list() == ["crs:HAT", "crs:FPK"]
+
+
 def test_stp_precedence_all_four_indicators(tmp_path: Path) -> None:
     """Apply ATOC STP precedence for P, P+O, P+C, P+O+C, and N."""
     mca = [
@@ -415,6 +476,111 @@ def test_stp_precedence_all_four_indicators(tmp_path: Path) -> None:
         "cif:UID0PO": (485, 515),
         # cif:UID0PC cancelled on Saturday, cif:UIDPOC cancelled on both days.
         "cif:UID00N": (495, 530),
+    }
+
+
+def test_filtered_stp_overlays_suppress_permanent_schedule(tmp_path: Path) -> None:
+    """Suppress P schedules when an O overlay is filtered out or outside bbox."""
+    mca = [
+        # Baseline service so both days stay non-empty.
+        *_schedule(
+            "BASE01",
+            "GN",
+            [_lo_line("HATFILD", "0730"), _lt_line("KNGX", "0755")],
+            stp="P",
+        ),
+        # SHORT1: P runs inside bbox; Saturday O short-turns outside bbox (<2
+        # stops in bbox), so P must be suppressed on Saturday.
+        *_schedule(
+            "SHORT1",
+            "GR",
+            [_lo_line("STEVNGE", "0800"), _lt_line("KNGX", "0825")],
+            stp="P",
+        ),
+        *_schedule(
+            "SHORT1",
+            "GR",
+            [_lo_line("EDINBUR", "0600"), _lt_line("MNCRPIC", "0900")],
+            days_run="0000010",
+            stp="O",
+        ),
+        # BUSOV1: P runs inside bbox; Saturday O is a rail replacement bus
+        # (status='B', category='BS'), so P must be suppressed on Saturday.
+        *_schedule(
+            "BUSOV1",
+            "GN",
+            [_lo_line("HATFILD", "0810"), _lt_line("KNGX", "0835")],
+            stp="P",
+        ),
+        *_schedule(
+            "BUSOV1",
+            "GN",
+            [_lo_line("HATFILD", "0815"), _lt_line("KNGX", "0850")],
+            days_run="0000010",
+            status="B",
+            category="BS",
+            stp="O",
+        ),
+    ]
+    archive = _write_cif_zip(tmp_path / "overlay_suppress.zip", mca)
+
+    df = build_rail_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+
+    wd_ids = set(df.filter(pl.col("service_day") == "weekday")["trip_id"].unique())
+    sat_ids = set(df.filter(pl.col("service_day") == "saturday")["trip_id"].unique())
+
+    assert wd_ids == {"cif:BASE01", "cif:SHORT1", "cif:BUSOV1"}
+    assert sat_ids == {"cif:BASE01"}
+
+
+def test_stp_new_trip_id_disambiguation(tmp_path: Path) -> None:
+    """Disambiguate STP N trip IDs when sharing a UID with P or other N runs."""
+    mca = [
+        # P + single N on the same UID -> cif:<uid> and cif:<uid>:N.
+        *_schedule(
+            "UIDPN1",
+            "GN",
+            [_lo_line("HATFILD", "0800"), _lt_line("KNGX", "0825")],
+            stp="P",
+        ),
+        *_schedule(
+            "UIDPN1",
+            "GN",
+            [_lo_line("HATFILD", "0900"), _lt_line("KNGX", "0925")],
+            stp="N",
+        ),
+        # Multiple N schedules sharing one UID -> cif:<uid>:N1, cif:<uid>:N2.
+        *_schedule(
+            "UIDNN1",
+            "TL",
+            [_lo_line("STEVNGE", "1000"), _lt_line("FRNDNLT", "1035")],
+            stp="N",
+        ),
+        *_schedule(
+            "UIDNN1",
+            "TL",
+            [_lo_line("STEVNGE", "1100"), _lt_line("FRNDNLT", "1135")],
+            stp="N",
+        ),
+    ]
+    archive = _write_cif_zip(tmp_path / "stp_new.zip", mca)
+
+    df = build_rail_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    wd_trips = {
+        uid: (dep, arr)
+        for uid, dep, arr in (
+            df.filter(pl.col("service_day") == "weekday")
+            .group_by("trip_id")
+            .agg(pl.col("departure_mins").min(), pl.col("arrival_mins").max())
+            .rows()
+        )
+    }
+
+    assert wd_trips == {
+        "cif:UIDPN1": (480, 505),
+        "cif:UIDPN1:N": (540, 565),
+        "cif:UIDNN1:N1": (600, 635),
+        "cif:UIDNN1:N2": (660, 695),
     }
 
 
@@ -526,6 +692,63 @@ def test_midnight_rollover_and_max_stop_time_cap(tmp_path: Path) -> None:
     assert sat2.select("station_id", "arrival_mins", "departure_mins").rows() == [
         ("crs:SVG", 1455, 1456),
         ("crs:KGX", 1480, 1480),
+    ]
+
+
+def test_genuine_midnight_intermediate_call_is_retained(tmp_path: Path) -> None:
+    """Keep genuine 00:00 LI calls while still skipping pass-only 0000 rows."""
+    mca = [
+        *_schedule(
+            "WD0002",
+            "GN",
+            [_lo_line("HATFILD", "0800"), _lt_line("KNGX", "0825")],
+            days_run="1111100",
+        ),
+        *_schedule(
+            "SATMID",
+            "GN",
+            [
+                _lo_line("KNGX", "2350"),
+                # Genuine 00:00 passenger call (working 2359H/0000, activity T).
+                _li_line(
+                    "FINSBPK",
+                    "0000",
+                    "0000",
+                    work_arr="2359H",
+                    work_dep="0000 ",
+                    activity="T",
+                ),
+                # Pass-only 0000 row at midnight -> must stay skipped.
+                _li_line(
+                    "STALBDP",
+                    "0000",
+                    "0000",
+                    work_pass="0005 ",
+                ),
+                # Operational (non-passenger) stop at midnight -> skipped.
+                _li_line(
+                    "STEVNGE",
+                    "0000",
+                    "0000",
+                    work_arr="2359H",
+                    work_dep="0000 ",
+                    activity="OP",
+                ),
+                _lt_line("HATFILD", "0020"),
+            ],
+            days_run="0000010",
+        ),
+    ]
+    archive = _write_cif_zip(tmp_path / "midnight_li.zip", mca)
+
+    df = build_rail_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    sat = df.filter(
+        (pl.col("service_day") == "saturday") & (pl.col("trip_id") == "cif:SATMID")
+    )
+    assert sat.select("station_id", "arrival_mins", "departure_mins").rows() == [
+        ("crs:KGX", 1430, 1430),
+        ("crs:FPK", 1440, 1440),
+        ("crs:HAT", 1460, 1460),
     ]
 
 
