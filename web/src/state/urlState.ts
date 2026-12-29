@@ -1,7 +1,10 @@
 import { getResolution, isValidCell } from "h3-js";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import {
+  ACCESS_MODES,
   EVENING_DEPART_OPTIONS,
+  MAX_ACCESS_MINS,
+  MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
@@ -9,6 +12,7 @@ import {
   WEEKDAY_TRIPS,
   formatClockMins,
   hubToPinInput,
+  type AccessMode,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -78,6 +82,16 @@ function parseWeekdayTrip(raw: string | null): WeekdayTrip | null {
   const trimmed = raw.trim();
   return WEEKDAY_TRIPS.includes(trimmed as WeekdayTrip)
     ? (trimmed as WeekdayTrip)
+    : null;
+}
+
+function parseAccessMode(raw: string | null): AccessMode | null {
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return ACCESS_MODES.includes(trimmed as AccessMode)
+    ? (trimmed as AccessMode)
     : null;
 }
 
@@ -375,6 +389,12 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MIN_CUTOFF_MINS,
     MAX_CUTOFF_MINS,
   );
+  const accessMode = parseAccessMode(params.get("access"));
+  const maxAccessMins = parseClampedInt(
+    params.get("walk"),
+    MIN_ACCESS_MINS,
+    MAX_ACCESS_MINS,
+  );
   const maxRentGbp = parseClampedInt(
     params.get("rent"),
     MIN_RENT_GBP,
@@ -395,6 +415,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     eveningDepartMins: eveningDepartMins ?? base.eveningDepartMins,
     satLateDepartMins: satLateDepartMins ?? base.satLateDepartMins,
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
+    accessMode: accessMode ?? base.accessMode,
+    maxAccessMins: maxAccessMins ?? base.maxAccessMins,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     overlayMode: overlayMode ?? base.overlayMode,
@@ -444,6 +466,22 @@ export function serializeUrlState(state: AppState): string {
   );
   if (cutoff !== DEFAULT_STATE.maxCutoffMins) {
     parts.push(`cutoff=${cutoff}`);
+  }
+
+  if (
+    state.accessMode !== DEFAULT_STATE.accessMode &&
+    ACCESS_MODES.includes(state.accessMode)
+  ) {
+    parts.push(`access=${state.accessMode}`);
+  }
+
+  const maxAccess = clamp(
+    Math.round(state.maxAccessMins),
+    MIN_ACCESS_MINS,
+    MAX_ACCESS_MINS,
+  );
+  if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
+    parts.push(`walk=${maxAccess}`);
   }
 
   if (state.rentBedrooms !== DEFAULT_STATE.rentBedrooms) {

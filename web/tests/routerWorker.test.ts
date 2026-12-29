@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
-import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import {
+  parseH3WalksBinary,
+  type RemoteSnapshotBundle,
+} from "../src/worker/snapshotClient";
 import {
   getOfficeHub,
   hubToPinInput,
@@ -28,34 +31,38 @@ async function setupWasm() {
     num_stops: () => 2,
     num_hexes: () => 2,
     stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
-    query_isochrone: vi.fn((_stop: number, direction: number) =>
+    load_cycles: vi.fn(),
+    has_cycles: () => false,
+    hex_h3_indices_for_access: vi.fn(() =>
+      BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+    ),
+    query_isochrone_with_access: vi.fn((_stop: number, direction: number) =>
       times(direction),
     ),
-    query_dual_isochrone: vi.fn((_a: number, _b: number, direction: number) =>
-      times(direction),
+    explain_hex_with_access: vi.fn(
+      (id: number, stop: number, direction: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt("0x" + second),
+        best_station_name: stop ? "Victoria" : "Bank",
+        walk_mins: 5,
+        scheduled_mins: direction ? (stop ? 32 : 40) : 15,
+        p50_mins: 18,
+        p90_mins: 25,
+        dominant_risk: { summary: "Risk" },
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Victoria Line",
+            mode: "Tube" as const,
+            from_stop_name: "Victoria",
+            to_stop_name: "King's Cross",
+            duration_mins: 10,
+            p_cancel_bps: 30,
+            p90_delay_s: 120,
+          },
+        ],
+      }),
     ),
-    explain_hex: vi.fn((id: number, stop: number, direction: number) => ({
-      hex_index: BigInt(id),
-      h3_index: BigInt("0x" + second),
-      best_station_name: stop ? "Victoria" : "Bank",
-      walk_mins: 5,
-      scheduled_mins: direction ? (stop ? 32 : 40) : 15,
-      p50_mins: 18,
-      p90_mins: 25,
-      dominant_risk: { summary: "Risk" },
-      legs: [
-        {
-          kind: "Transit" as const,
-          route_name: "Victoria Line",
-          mode: "Tube" as const,
-          from_stop_name: "Victoria",
-          to_stop_name: "King's Cross",
-          duration_mins: 10,
-          p_cancel_bps: 30,
-          p90_delay_s: 120,
-        },
-      ],
-    })),
   };
   const bindings = {
     default: vi.fn(async () => undefined),
@@ -211,11 +218,11 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: { ...query, requestId: 2, maxCutoffMins: 90 },
     });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
-    expect(router.explain_hex).not.toHaveBeenCalled();
+    expect(router.explain_hex_with_access).not.toHaveBeenCalled();
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
       payload: {
@@ -246,7 +253,9 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       h3Index: second,
     });
-    expect(router.explain_hex.mock.calls).toEqual([[1, 1, 0, 540, 1, 50, 42n]]);
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 1, 0, 540, 1, 50, 42n, 0, 30],
+    ]);
     expect(messages[2]).toMatchObject({
       type: "EXPLAIN_RESULT",
       explanation: {
@@ -287,11 +296,11 @@ describe("routerWorker message handler", () => {
         payload: { ...pins, mode, requestId: 2, maxCutoffMins: 60 },
       });
     }
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n],
-      [0, 0, 540, 1, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
-      [0, 1, 1410, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [0, 0, 540, 1, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
+      [0, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     await handler({
       type: "EXPLAIN_HEX",
@@ -300,9 +309,9 @@ describe("routerWorker message handler", () => {
       requestId: 4,
       h3Index: second,
     });
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 1, 1, 1410, 2, 50, 42n],
-      [1, 0, 1, 1410, 2, 50, 42n],
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n, 0, 30],
+      [1, 0, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[3]).toMatchObject({
       type: "EXPLAIN_RESULT",
@@ -327,10 +336,10 @@ describe("routerWorker message handler", () => {
         payload: { ...query, trip, requestId: 2, maxCutoffMins: 60 },
       });
     }
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [0, 0, 536, 1, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
-      [0, 1, 1054, 4, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 536, 1, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
+      [0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -366,9 +375,9 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       h3Index: second,
     });
-    expect(router.query_isochrone).toHaveBeenCalledTimes(3);
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 0, 1, 1054, 4, 50, 42n],
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(3);
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
   });
@@ -404,13 +413,13 @@ describe("routerWorker message handler", () => {
       payload: { ...base, mode: "p90", requestId: 5 },
     });
 
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 1, 1050, 4, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
-      [1, 0, 540, 1, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 1, 1050, 4, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
+      [1, 0, 540, 1, 50, 42n, 0, 30],
     ]);
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 1, 1, 1410, 2, 50, 42n],
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -478,11 +487,11 @@ describe("routerWorker message handler", () => {
       maxCutoffMins: 60,
     } as const;
     await handler({ type: "COMPUTE_ISOCHRONE", payload });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n],
-      [0, 0, 536, 1, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [0, 0, 536, 1, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -495,9 +504,9 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: { ...payload, trip: "evening", requestId: 3 },
     });
-    expect(router.query_isochrone.mock.calls.slice(4)).toEqual([
-      [1, 1, 1050, 4, 50, 42n],
-      [0, 1, 1054, 4, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls.slice(4)).toEqual([
+      [1, 1, 1050, 4, 50, 42n, 0, 30],
+      [0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -507,7 +516,7 @@ describe("routerWorker message handler", () => {
       type: "ERROR",
       message: expect.stringContaining("Unsupported"),
     });
-    router.query_isochrone.mockImplementationOnce(() => {
+    router.query_isochrone_with_access.mockImplementationOnce(() => {
       throw "bad stop";
     });
     await handler({
@@ -536,6 +545,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 20,
       engineSource: "demo",
+      hasCycles: true,
       notice:
         "Remote WASM snapshots unavailable (HTTP 503 from R2); running built-in London demo engine.",
     });
@@ -583,6 +593,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 30,
       engineSource: "demo",
+      hasCycles: true,
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
@@ -649,9 +660,13 @@ describe("routerWorker message handler", () => {
       num_stops: () => 4,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
-      query_isochrone: vi.fn(() => times),
-      query_dual_isochrone: vi.fn(() => times),
-      explain_hex: vi.fn((id: number) => ({
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => times),
+      explain_hex_with_access: vi.fn((id: number) => ({
         hex_index: BigInt(id),
         h3_index: BigInt("0x" + second),
         best_station_name: "Canary Wharf",
@@ -773,9 +788,13 @@ describe("routerWorker message handler", () => {
       num_stops: () => stopNames.length,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
-      query_isochrone: vi.fn(() => times),
-      query_dual_isochrone: vi.fn(() => times),
-      explain_hex: vi.fn((id: number) => ({
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => times),
+      explain_hex_with_access: vi.fn((id: number) => ({
         hex_index: BigInt(id),
         h3_index: BigInt("0x" + second),
         best_station_name: "Canary Wharf",
@@ -962,7 +981,14 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 3,
       stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
-      query_isochrone: vi.fn((stop: number, direction: number) => {
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(
+          walkBundle.walks.hexH3Indices.map((h) => BigInt(`0x${h}`)),
+        ),
+      ),
+      query_isochrone_with_access: vi.fn((stop: number, direction: number) => {
         if (stop === 1) {
           // King's Cross:
           // hex 0 (30-min walk): sched 14 (transit faster), p50 22, p90 42 (capped -> 30), sat 65535 (rescued -> 30)
@@ -990,7 +1016,7 @@ describe("routerWorker message handler", () => {
           p90_mins: [36, 38, 44],
         };
       }),
-      explain_hex: vi.fn((id: number, stop: number, direction: number) => {
+      explain_hex_with_access: vi.fn((id: number, stop: number, direction: number) => {
         const h3 = walkBundle.walks.hexH3Indices[id]!;
         if (stop === 1 && id === 0) {
           return {
@@ -1345,9 +1371,9 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [0, 0, 506, 1, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 506, 1, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
     ]);
 
     // 2. Changing morning arrival to 08:00 (480 - 4 = 476) re-runs ONLY morning, not Saturday.
@@ -1365,10 +1391,10 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [0, 0, 506, 1, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
-      [0, 0, 476, 1, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 506, 1, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
+      [0, 0, 476, 1, 50, 42n, 0, 30],
     ]);
 
     // 3. Switching to evening at 18:00 (1080 + 4 = 1084) runs ONLY evening, reusing Saturday.
@@ -1386,14 +1412,16 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone.mock.calls).toHaveLength(4);
-    expect(router.query_isochrone.mock.calls[3]).toEqual([
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(4);
+    expect(router.query_isochrone_with_access.mock.calls[3]).toEqual([
       0,
       1,
       1084,
       4,
       50,
       42n,
+      0,
+      30,
     ]);
 
     // 4. Switching to Saturday late at 00:00 (1440 + 4 = 1444) reuses morning@08:00
@@ -1412,14 +1440,16 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1440,
       },
     });
-    expect(router.query_isochrone.mock.calls).toHaveLength(5);
-    expect(router.query_isochrone.mock.calls[4]).toEqual([
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls[4]).toEqual([
       0,
       1,
       1444,
       2,
       50,
       42n,
+      0,
+      30,
     ]);
 
     // 5. Switching back to evening@18:00 hits both evening and Saturday caches with zero queries.
@@ -1437,7 +1467,7 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1440,
       },
     });
-    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
 
     // 6. EXPLAIN_HEX forwards configured times for morning, evening, and Saturday late.
     await handler({
@@ -1477,13 +1507,13 @@ describe("routerWorker message handler", () => {
       satLateDepartMins: 1440,
     });
 
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 0, 0, 476, 1, 50, 42n],
-      [1, 0, 1, 1084, 4, 50, 42n],
-      [1, 0, 1, 1444, 2, 50, 42n],
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 0, 0, 476, 1, 50, 42n, 0, 30],
+      [1, 0, 1, 1084, 4, 50, 42n, 0, 30],
+      [1, 0, 1, 1444, 2, 50, 42n, 0, 30],
     ]);
     // All three explains hit the existing horizon caches.
-    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
   });
 
   it("keeps DemoEngine travel times deterministic for non-default times and formats Saturday driver copy", async () => {
@@ -1567,13 +1597,18 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
-        query_isochrone: vi.fn(() => ({
+        load_cycles: vi.fn(),
+        has_cycles: () => false,
+        hex_h3_indices_for_access: vi.fn(() =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        ),
+        query_isochrone_with_access: vi.fn(() => ({
           num_hexes: 2,
           scheduled_mins: [30, 15],
           p50_mins: [32, 18],
           p90_mins: [38, 25],
         })),
-        explain_hex: vi.fn((id: number) => ({
+        explain_hex_with_access: vi.fn((id: number) => ({
           hex_index: BigInt(id),
           h3_index: BigInt("0x" + second),
           best_station_name: "Victoria",
@@ -1736,19 +1771,18 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
-        query_isochrone: vi.fn(() => ({
+        load_cycles: vi.fn(),
+        has_cycles: () => false,
+        hex_h3_indices_for_access: vi.fn(() =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        ),
+        query_isochrone_with_access: vi.fn(() => ({
           num_hexes: 2,
           scheduled_mins: [30, 15],
           p50_mins: [32, 18],
           p90_mins: [35, 25],
         })),
-        query_dual_isochrone: vi.fn(() => ({
-          num_hexes: 2,
-          scheduled_mins: [30, 15],
-          p50_mins: [32, 18],
-          p90_mins: [35, 25],
-        })),
-        explain_hex: vi.fn(),
+        explain_hex_with_access: vi.fn(),
       };
       const messages: WorkerResponse[] = [];
       const handler = createRouterWorkerHandler({
@@ -1802,5 +1836,794 @@ describe("routerWorker message handler", () => {
       noManifest[1]?.type === "ISOCHRONE_RESULT" &&
         "snapshotModes" in noManifest[1].payload,
     ).toBe(false);
+  });
+
+  it("loads h3_cycles.bin, queries with access modes, clamps maxAccessMins, and exposes accessMode fields", async () => {
+    const cycleOnlyHex = "89194ad1687ffff";
+    const unionHexes = [first, cycleOnlyHex, second].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const cycleHexes = [cycleOnlyHex, second].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const cyclesBytes = new Uint8Array([76, 67, 77, 87]);
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes,
+    };
+
+    let cyclesLoaded = false;
+    const hexIndicesByMode = (mode: number) => {
+      const list =
+        mode === 1 ? cycleHexes : mode === 2 ? unionHexes : [first, second];
+      return BigUint64Array.from(list.map((h) => BigInt(`0x${h}`)));
+    };
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn((bytes: Uint8Array) => {
+        expect(bytes).toBe(cyclesBytes);
+        cyclesLoaded = true;
+      }),
+      has_cycles: vi.fn(() => cyclesLoaded),
+      hex_h3_indices_for_access: vi.fn((mode: number) =>
+        hexIndicesByMode(mode),
+      ),
+      query_isochrone_with_access: vi.fn(
+        (
+          _stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          accessMode: number,
+          maxAccessMins: number,
+        ) => {
+          const n = hexIndicesByMode(accessMode).length;
+          const base = maxAccessMins <= 10 ? 35 : 22;
+          return {
+            num_hexes: n,
+            scheduled_mins: Array.from({ length: n }, () => base),
+            p50_mins: Array.from({ length: n }, () => base + 3),
+            p90_mins: Array.from({ length: n }, () => base + 7),
+          };
+        },
+      ),
+      explain_hex_with_access: vi.fn(
+        (
+          hexIndex: number,
+          stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          accessMode: number,
+        ) => {
+          const list =
+            accessMode === 1
+              ? cycleHexes
+              : accessMode === 2
+                ? unionHexes
+                : [first, second];
+          const resolvedMode =
+            accessMode === 1
+              ? "cycle"
+              : accessMode === 2
+                ? stop === 1
+                  ? "cycle"
+                  : "walk"
+                : "walk";
+          return {
+            hex_index: BigInt(hexIndex),
+            h3_index: BigInt(`0x${list[hexIndex]!}`),
+            best_station_name: stop === 1 ? "Victoria" : "Bank",
+            walk_mins: resolvedMode === "cycle" ? 6 : 11,
+            access_mode: resolvedMode,
+            scheduled_mins: stop === 1 ? 24 : 20,
+            p50_mins: stop === 1 ? 27 : 22,
+            p90_mins: stop === 1 ? 31 : 25,
+            dominant_risk: { summary: "Low delay risk" },
+            legs: [
+              {
+                kind: "Transit" as const,
+                route_name: "Victoria Line",
+                mode: "Tube" as const,
+                from_stop_name: "Victoria",
+                to_stop_name: "King's Cross St. Pancras",
+                duration_mins: 12,
+                p_cancel_bps: 20,
+                p90_delay_s: 90,
+              },
+            ],
+          };
+        },
+      ),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(router.load_cycles).toHaveBeenCalledWith(cyclesBytes);
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      engineSource: "wasm",
+      hasCycles: true,
+    });
+
+    // Query with cycle mode and out-of-range maxAccessMins=300 -> clamped to 30.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode: "cycle",
+        maxAccessMins: 300,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      1,
+      30,
+    );
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+      },
+    });
+    if (messages[1]?.type === "ISOCHRONE_RESULT") {
+      expect(messages[1].payload.cells.map((c) => c.h3Index)).toEqual(
+        cycleHexes,
+      );
+    }
+
+    // Query with combined "both" mode and negative maxAccessMins -> clamped to 0.
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: canaryWharfPin,
+        maxCutoffMins: 60,
+        accessMode: "both",
+        maxAccessMins: -5,
+      },
+    });
+    expect(router.hex_h3_indices_for_access).toHaveBeenCalledWith(2);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      2,
+      0,
+    );
+
+    // Explain union hex in couple mode: Pin A resolves "cycle", Pin B resolves "walk".
+    const targetHex = second;
+    const expectedUnionId = unionHexes.indexOf(targetHex);
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 4,
+      h3Index: targetHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+      accessMode: "both",
+      maxAccessMins: 15,
+    });
+    expect(router.explain_hex_with_access).toHaveBeenCalledWith(
+      expectedUnionId,
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      2,
+      15,
+    );
+    expect(messages[3]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      requestId: 4,
+      explanation: {
+        accessMode: "cycle",
+        pinAAccessMode: "cycle",
+        pinBAccessMode: "walk",
+      },
+    });
+  });
+
+  it("falls back to walk mode when cycles are unavailable and marks direct-walk cells as walk", async () => {
+    const bundle = makeMockBundle();
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [65535, 50],
+        p50_mins: [65535, 55],
+        p90_mins: [65535, 60],
+      })),
+      explain_hex_with_access: vi.fn((hexIndex: number) => ({
+        hex_index: BigInt(hexIndex),
+        h3_index: BigInt(`0x${[first, second][hexIndex]!}`),
+        best_station_name: "Victoria",
+        walk_mins: 6,
+        access_mode: "cycle",
+        scheduled_mins: 50,
+        p50_mins: 55,
+        p90_mins: 60,
+        legs: [],
+      })),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      hasCycles: false,
+    });
+
+    // Requesting "cycle" when hasCycles is false falls back cleanly to walk (code 0).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode: "cycle",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      0,
+      15,
+    );
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+      },
+    });
+
+    // Direct walk-only route forces accessMode to "walk".
+    const [secondLat, secondLng] = cellToLatLng(second);
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 3,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: { lat: secondLat, lng: secondLng, label: "Nearby Office" },
+      pinB: null,
+      accessMode: "cycle",
+      maxAccessMins: 15,
+    });
+    expect(messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        accessMode: "walk",
+        pinAAccessMode: "walk",
+        legs: [],
+      },
+    });
+  });
+
+  it("falls back to walk-only WASM mode when router.load_cycles rejects a valid h3_cycles.bin", async () => {
+    // Build a valid 1-hex, 2-station LCMW buffer that parses cleanly in TypeScript.
+    const cyclesBuf = new ArrayBuffer(20 + 8 + 12 + 2 + 1);
+    const view = new DataView(cyclesBuf);
+    const cyclesBytes = new Uint8Array(cyclesBuf);
+    cyclesBytes.set([0x4c, 0x43, 0x4d, 0x57], 0); // "LCMW"
+    view.setUint16(4, 1, true);
+    view.setUint16(6, 0, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(12, 2, true);
+    view.setUint32(16, 1, true);
+    view.setBigUint64(20, BigInt(`0x${second}`), true);
+    view.setUint32(28, 0, true);
+    view.setUint32(32, 1, true);
+    view.setUint32(36, 1, true);
+    view.setUint16(40, 0, true);
+    view.setUint8(42, 6);
+
+    const parsedCycles = parseH3WalksBinary(cyclesBytes);
+    expect(parsedCycles.hexH3Indices).toEqual([second]);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes,
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "2026-12-29",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: ["Tube"],
+        coverageNote: "Tube timetables",
+        stations: 2,
+        hexes: 2,
+        delayProfiles: 14,
+        hasCycles: true,
+      },
+    };
+
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(() => {
+        throw new Error("cycles/timetable mismatch");
+      }),
+      has_cycles: vi.fn(() => false),
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [30, 15],
+        p50_mins: [33, 18],
+        p90_mins: [40, 24],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(router.load_cycles).toHaveBeenCalledWith(cyclesBytes);
+    expect(router.has_cycles).toHaveBeenCalled();
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "wasm",
+      hasCycles: false,
+    });
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode: "cycle",
+        maxAccessMins: 20,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      0,
+      20,
+    );
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+        engineSource: "wasm",
+      },
+    });
+  });
+
+  it("invalidates WasmEngine horizon cache when maxAccessMins or accessMode changes for the same pins", async () => {
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes: new Uint8Array([76, 67, 77, 87]),
+    };
+    const hexes = BigUint64Array.from([
+      BigInt(`0x${first}`),
+      BigInt(`0x${second}`),
+    ]);
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: vi.fn(() => true),
+      hex_h3_indices_for_access: vi.fn(() => hexes),
+      query_isochrone_with_access: vi.fn(
+        (
+          _stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          accessMode: number,
+          maxAccessMins: number,
+        ) => {
+          const sched =
+            accessMode === 0
+              ? maxAccessMins <= 15
+                ? 34
+                : 22
+              : accessMode === 1
+                ? 14
+                : 12;
+          return {
+            num_hexes: 2,
+            scheduled_mins: [sched + 5, sched],
+            p50_mins: [sched + 8, sched + 3],
+            p90_mins: [sched + 12, sched + 7],
+          };
+        },
+      ),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    const basePayload = {
+      mode: "scheduled" as const,
+      trip: "morning" as const,
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    };
+
+    // 1. Initial walk @ 30 min populates morning + Saturday cache (2 calls).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 2,
+        accessMode: "walk",
+        maxAccessMins: 30,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 27 },
+          { h3Index: second, scheduledMins: 22 },
+        ],
+      },
+    });
+
+    // 2. Identical pins + accessMode + maxAccessMins hits cache (0 new calls).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 3,
+        accessMode: "walk",
+        maxAccessMins: 30,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
+
+    // 3. Changing maxAccessMins invalidates the cache and returns updated scheduledMins.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 4,
+        accessMode: "walk",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(4);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      0,
+      15,
+    );
+    expect(messages[3]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 39 },
+          { h3Index: second, scheduledMins: 34 },
+        ],
+      },
+    });
+
+    // 4. Changing accessMode to "cycle" for the same pins invalidates cache again.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 5,
+        accessMode: "cycle",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(6);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      1,
+      15,
+    );
+    expect(messages[4]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 19 },
+          { h3Index: second, scheduledMins: 14 },
+        ],
+      },
+    });
+
+    // 5. Changing accessMode to "both" for the same pins invalidates cache again.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 6,
+        accessMode: "both",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(8);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      2,
+      15,
+    );
+    expect(messages[5]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 17 },
+          { h3Index: second, scheduledMins: 12 },
+        ],
+      },
+    });
+  });
+
+  it("reports an access-limit message when WASM explainHex returns no best station or dominant risk", async () => {
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes: new Uint8Array([76, 67, 77, 87]),
+    };
+    const hexes = BigUint64Array.from([
+      BigInt(`0x${first}`),
+      BigInt(`0x${second}`),
+    ]);
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: vi.fn(() => true),
+      hex_h3_indices_for_access: vi.fn(() => hexes),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [65535, 65535],
+        p50_mins: [65535, 65535],
+        p90_mins: [65535, 65535],
+      })),
+      explain_hex_with_access: vi.fn(
+        (
+          id: number,
+        ): {
+          hex_index: bigint;
+          h3_index: bigint;
+          best_station_name?: string;
+          walk_mins?: number;
+          access_mode?: string;
+          scheduled_mins: number;
+          p50_mins: number;
+          p90_mins: number;
+          dominant_risk?: { summary: string };
+          legs: never[];
+        } => ({
+          hex_index: BigInt(id),
+          h3_index: BigInt("0x" + second),
+          best_station_name: undefined,
+          walk_mins: undefined,
+          access_mode: undefined,
+          scheduled_mins: 65535,
+          p50_mins: 65535,
+          p90_mins: 65535,
+          dominant_risk: undefined,
+          legs: [],
+        }),
+      ),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    const cases = [
+      {
+        accessMode: "walk" as const,
+        maxAccessMins: 10,
+        expected: "No reachable station within your 10-minute walk limit.",
+      },
+      {
+        accessMode: "cycle" as const,
+        maxAccessMins: 15,
+        expected: "No reachable station within your 15-minute cycle limit.",
+      },
+      {
+        accessMode: "both" as const,
+        maxAccessMins: 12,
+        expected:
+          "No reachable station within your 12-minute walk or cycle limit.",
+      },
+    ];
+
+    for (const [idx, testCase] of cases.entries()) {
+      await handler({
+        type: "EXPLAIN_HEX",
+        requestId: idx + 2,
+        h3Index: second,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        accessMode: testCase.accessMode,
+        maxAccessMins: testCase.maxAccessMins,
+      });
+
+      expect(messages[idx + 1]).toMatchObject({
+        type: "EXPLAIN_RESULT",
+        requestId: idx + 2,
+        explanation: {
+          h3Index: second,
+          degradationDriver: testCase.expected,
+        },
+      });
+    }
+
+    // When best_station_name is present and dominant_risk is absent, keep the default fallback.
+    router.explain_hex_with_access.mockImplementationOnce((id: number) => ({
+      hex_index: BigInt(id),
+      h3_index: BigInt("0x" + second),
+      best_station_name: "Victoria",
+      walk_mins: 6,
+      access_mode: "walk",
+      scheduled_mins: 20,
+      p50_mins: 22,
+      p90_mins: 28,
+      dominant_risk: undefined,
+      legs: [],
+    }));
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 10,
+      h3Index: second,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      accessMode: "walk",
+      maxAccessMins: 10,
+    });
+    expect(messages[4]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      requestId: 10,
+      explanation: {
+        h3Index: second,
+        bestStationName: "Victoria",
+        degradationDriver: "No dominant risk reported.",
+      },
+    });
   });
 });

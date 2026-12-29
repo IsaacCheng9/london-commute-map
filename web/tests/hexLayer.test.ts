@@ -400,4 +400,25 @@ describe("hexLayer", () => {
         .affordableHexes,
     ).toBe(0);
   });
+
+  it("forwards cell accessMode into GeoJSON feature properties", () => {
+    const baseCell = isochrone.cells[0]!;
+    const { accessMode: _omitted, ...withoutAccessMode } = baseCell;
+    const geojson = buildHexGeoJson(
+      [
+        { ...withoutAccessMode, accessMode: "walk" },
+        { ...withoutAccessMode, accessMode: "cycle" },
+        withoutAccessMode,
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: 4000,
+      },
+    );
+
+    expect(geojson.features[0]?.properties.accessMode).toBe("walk");
+    expect(geojson.features[1]?.properties.accessMode).toBe("cycle");
+    expect(geojson.features[2]?.properties.accessMode).toBeUndefined();
+  });
 });

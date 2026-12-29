@@ -6,19 +6,27 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
-import type { RemoteSnapshotBundle, RentSnapshot } from "./snapshotClient";
 import {
+  formatH3Index,
+  type RemoteSnapshotBundle,
+  type RentSnapshot,
+} from "./snapshotClient";
+import {
+  DEFAULT_ACCESS_MODE,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  clampMaxAccessMins,
   effectiveWeekdayTrip,
   isHomebound,
   resolveCommuteTimes,
+  type AccessMode,
   type CommuteTimes,
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
   type PinInput,
   type ReliabilityMode,
+  type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
   type WeekdayTrip,
@@ -65,6 +73,7 @@ interface Explanation {
   h3_index: bigint | string;
   best_station_name?: string;
   walk_mins?: number;
+  access_mode?: string;
   scheduled_mins: number;
   p50_mins: number;
   p90_mins: number;
@@ -76,8 +85,20 @@ interface Router {
   num_stops(): number;
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
-  query_isochrone(stop: number, ...args: QueryArgs): Times;
-  explain_hex(hex: number, stop: number, ...args: QueryArgs): Explanation;
+  load_cycles(cyclesBytes: Uint8Array): void;
+  has_cycles(): boolean;
+  hex_h3_indices_for_access(
+    accessMode: number,
+  ): BigUint64Array | readonly (bigint | number)[];
+  query_isochrone_with_access(
+    stop: number,
+    ...args: [...QueryArgs, accessMode: number, maxAccessMins: number]
+  ): Times;
+  explain_hex_with_access(
+    hex: number,
+    stop: number,
+    ...args: [...QueryArgs, accessMode: number, maxAccessMins: number]
+  ): Explanation;
 }
 
 export interface WasmRouterBindings {
@@ -166,6 +187,38 @@ function stripPlatformSuffix(name: string): string | null {
   return match?.[1]?.trim() ?? null;
 }
 
+function accessModeCode(mode: AccessMode): number {
+  switch (mode) {
+    case "walk":
+      return 0;
+    case "cycle":
+      return 1;
+    case "both":
+      return 2;
+  }
+}
+
+function parseResolvedAccessMode(
+  raw: string | undefined,
+): ResolvedAccessMode | undefined {
+  return raw === "walk" || raw === "cycle" ? raw : undefined;
+}
+
+interface AccessCellTable {
+  readonly indices: readonly string[];
+  readonly hexIds: ReadonlyMap<string, number>;
+  readonly hexLatLngs: readonly (readonly [number, number])[];
+}
+
+function buildAccessCellTable(indices: readonly string[]): AccessCellTable {
+  const hexIds = new Map<string, number>();
+  const hexLatLngs = indices.map((h3, id) => {
+    hexIds.set(h3, id);
+    return cellToLatLng(h3);
+  });
+  return { indices, hexIds, hexLatLngs };
+}
+
 type Horizons = Pick<
   HexExplanation,
   "scheduledMins" | "p50Mins" | "p90Mins" | "satLateMins"
@@ -174,6 +227,8 @@ type Lookup = (id: number) => Horizons;
 type TripLookup = (id: number) => Omit<Horizons, "satLateMins">;
 
 export class WasmEngine {
+  public readonly hasCycles: boolean;
+
   private readonly router: Router;
   private readonly stops = new Map<string, number>();
   private readonly stopCoords = new Map<number, readonly [number, number]>();
@@ -181,9 +236,10 @@ export class WasmEngine {
     string,
     readonly [number, number]
   >();
-  private readonly hexIds = new Map<string, number>();
   private readonly rentIds = new Map<string, number>();
   private readonly nearest = new Map<number, { stop: number; walk: number }>();
+  private readonly cellTables = new Map<AccessMode, AccessCellTable>();
+  private readonly walkTable: AccessCellTable;
   private cached?: {
     key: string;
     sat?: { time: number; lookup: TripLookup };
@@ -191,13 +247,11 @@ export class WasmEngine {
   };
 
   private readonly rents: RentSnapshot;
-  private readonly indices: readonly string[];
-  private readonly hexLatLngs: readonly (readonly [number, number])[];
 
   constructor(bindings: WasmRouterBindings, snapshots: RemoteSnapshotBundle) {
     this.rents = snapshots.rents;
-    this.indices = snapshots.walks.hexH3Indices;
-    this.hexLatLngs = this.indices.map((h3) => cellToLatLng(h3));
+    this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
+    this.cellTables.set("walk", this.walkTable);
     this.router = bindings.WasmRouter.from_snapshots(
       snapshots.timetableBytes,
       snapshots.delaysBytes,
@@ -205,10 +259,19 @@ export class WasmEngine {
       snapshots.rentsBytes,
     );
     const { walks, rents } = snapshots;
-    walks.hexH3Indices.forEach((h3, id) => this.hexIds.set(h3, id));
     rents.hexH3Indices.forEach((h3, id) => this.rentIds.set(h3, id));
-    if (this.router.num_hexes() !== this.hexIds.size)
+    if (this.router.num_hexes() !== this.walkTable.hexIds.size)
       throw new Error("Walk table size mismatch.");
+
+    if (snapshots.cyclesBytes) {
+      try {
+        this.router.load_cycles(snapshots.cyclesBytes);
+      } catch {
+        // Fall back to walk-only mode if router rejects the cycling table.
+      }
+    }
+    this.hasCycles = this.router.has_cycles();
+
     const count = this.router.num_stops();
     for (let stop = 0; stop < count; stop++) {
       const name = this.router.stop_name(stop);
@@ -315,9 +378,32 @@ export class WasmEngine {
     );
   }
 
+  private resolveEffectiveAccessMode(mode?: AccessMode): AccessMode {
+    const requested = mode ?? DEFAULT_ACCESS_MODE;
+    if (requested !== "walk" && !this.hasCycles) {
+      return "walk";
+    }
+    return requested;
+  }
+
+  private getCellTable(accessMode: AccessMode): AccessCellTable {
+    const existing = this.cellTables.get(accessMode);
+    if (existing) {
+      return existing;
+    }
+
+    const raw = this.router.hex_h3_indices_for_access(
+      accessModeCode(accessMode),
+    );
+    const indices = Array.from(raw, (value) => formatH3Index(BigInt(value)));
+    const table = buildAccessCellTable(indices);
+    this.cellTables.set(accessMode, table);
+    return table;
+  }
+
   private resolve(pin: PinInput): Target {
     const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
-    const id = this.hexIds.get(latLngToCell(pin.lat, pin.lng, 9));
+    const id = this.walkTable.hexIds.get(latLngToCell(pin.lat, pin.lng, 9));
     const edge = id === undefined ? undefined : this.nearest.get(id);
     const stop = hub ? this.stops.get(hub.timetableStation) : edge?.stop;
     const name = stop === undefined ? undefined : this.router.stop_name(stop);
@@ -347,8 +433,12 @@ export class WasmEngine {
     };
   }
 
-  private directWalkMinsFor(hexId: number, pin: PinInput): number {
-    const [lat, lng] = this.hexLatLngs[hexId]!;
+  private directWalkMinsFor(
+    hexId: number,
+    pin: PinInput,
+    table: AccessCellTable,
+  ): number {
+    const [lat, lng] = table.hexLatLngs[hexId]!;
     return estimateDirectWalkMins(lat, lng, pin.lat, pin.lng);
   }
 
@@ -356,10 +446,19 @@ export class WasmEngine {
     target: Target,
     trip: WeekdayTrip | "saturday",
     targetTimeMins: number,
+    accessMode: AccessMode,
+    maxAccessMins: number,
   ): TripLookup {
+    const table = this.getCellTable(accessMode);
     const args = queryArgs(trip, target.snapWalkMins, targetTimeMins);
-    const result = this.router.query_isochrone(target.stop, ...args);
-    const n = this.hexIds.size;
+    const result = this.router.query_isochrone_with_access(
+      target.stop,
+      ...args,
+      accessModeCode(accessMode),
+      maxAccessMins,
+    );
+
+    const n = table.indices.length;
     if (
       result.num_hexes !== n ||
       result.scheduled_mins.length !== n ||
@@ -369,7 +468,7 @@ export class WasmEngine {
       throw new Error("Router result does not match the walk table.");
     }
     return (id) => {
-      const directWalk = this.directWalkMinsFor(id, target);
+      const directWalk = this.directWalkMinsFor(id, target, table);
       return {
         scheduledMins: capWithDirectWalk(
           minutes(result.scheduled_mins[id]!, target.snapWalkMins),
@@ -392,6 +491,8 @@ export class WasmEngine {
     b: Target | null,
     trip: WeekdayTrip,
     times: CommuteTimes,
+    accessMode: AccessMode,
+    maxAccessMins: number,
   ): Lookup {
     const key = [
       a.stop,
@@ -402,6 +503,8 @@ export class WasmEngine {
       b?.snapWalkMins,
       b?.lat,
       b?.lng,
+      accessMode,
+      maxAccessMins,
     ].join("/");
     const entry = this.cached?.key === key ? this.cached : { key, trips: {} };
     this.cached = entry;
@@ -412,8 +515,20 @@ export class WasmEngine {
     ): TripLookup => {
       if (b) {
         // Query each pin separately so per-pin direct-walk caps apply before taking max.
-        const left = this.queryPin(a, runTrip, targetTimeMins);
-        const right = this.queryPin(b, runTrip, targetTimeMins);
+        const left = this.queryPin(
+          a,
+          runTrip,
+          targetTimeMins,
+          accessMode,
+          maxAccessMins,
+        );
+        const right = this.queryPin(
+          b,
+          runTrip,
+          targetTimeMins,
+          accessMode,
+          maxAccessMins,
+        );
         const max = (x: number | null, y: number | null) =>
           x === null || y === null ? null : Math.max(x, y);
         return (id) => {
@@ -426,7 +541,7 @@ export class WasmEngine {
           };
         };
       }
-      return this.queryPin(a, runTrip, targetTimeMins);
+      return this.queryPin(a, runTrip, targetTimeMins, accessMode, maxAccessMins);
     };
 
     const weekdayTime = timeForWindow(trip, times);
@@ -455,13 +570,18 @@ export class WasmEngine {
     const pinA = this.resolve(request.pinA);
     const pinB = request.pinB && this.resolve(request.pinB);
     const times = resolveCommuteTimes(request);
+    const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
+    const maxAccessMins = clampMaxAccessMins(request.maxAccessMins);
+    const table = this.getCellTable(accessMode);
     const lookup = this.horizons(
       pinA,
       pinB,
       effectiveWeekdayTrip(request.mode, request.trip),
       times,
+      accessMode,
+      maxAccessMins,
     );
-    const cells = this.indices.map((h3Index, id) => ({
+    const cells = table.indices.map((h3Index, id) => ({
       h3Index,
       ...lookup(id),
       ...this.housing(h3Index),
@@ -484,24 +604,32 @@ export class WasmEngine {
     pinA: PinInput,
     pinB: PinInput | null,
     times?: Partial<CommuteTimes>,
+    accessMode?: AccessMode,
+    maxAccessMins?: number,
   ): HexExplanation {
-    const id = this.hexIds.get(h3Index);
+    const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
+    const resolvedMaxAccessMins = clampMaxAccessMins(maxAccessMins);
+    const table = this.getCellTable(effectiveAccessMode);
+    const id = table.hexIds.get(h3Index);
     if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const resolvedTimes = resolveCommuteTimes(times);
     const a = this.resolve(pinA);
     const b = pinB && this.resolve(pinB);
-    const [homeLat, homeLng] = this.hexLatLngs[id]!;
+    const [homeLat, homeLng] = table.hexLatLngs[id]!;
     const homebound = isHomebound(mode, trip);
     const activeWindow = mode === "sat_late" ? "saturday" : trip;
     const explain = (target: Target) => {
-      const exp = this.router.explain_hex(
+      const args = queryArgs(
+        activeWindow,
+        target.snapWalkMins,
+        timeForWindow(activeWindow, resolvedTimes),
+      );
+      const exp = this.router.explain_hex_with_access(
         id,
         target.stop,
-        ...queryArgs(
-          activeWindow,
-          target.snapWalkMins,
-          timeForWindow(activeWindow, resolvedTimes),
-        ),
+        ...args,
+        accessModeCode(effectiveAccessMode),
+        resolvedMaxAccessMins,
       );
       if (
         Number(exp.hex_index) !== id ||
@@ -523,14 +651,27 @@ export class WasmEngine {
       );
       const walkOnly = isDirectWalkBetterOrEqual(transitTotal, directWalk);
       const effectiveTotal = capWithDirectWalk(transitTotal, directWalk);
+      const resolvedAccessMode: ResolvedAccessMode | undefined = walkOnly
+        ? "walk"
+        : parseResolvedAccessMode(exp.access_mode);
+      const modeLabel =
+        effectiveAccessMode === "cycle"
+          ? "cycle"
+          : effectiveAccessMode === "both"
+            ? "walk or cycle"
+            : "walk";
+      const fallbackDriver = !exp.best_station_name
+        ? `No reachable station within your ${resolvedMaxAccessMins}-minute ${modeLabel} limit.`
+        : "No dominant risk reported.";
       return {
         stationName: walkOnly ? target.label : exp.best_station_name,
         walkMins: walkOnly ? directWalk : exp.walk_mins,
+        accessMode: resolvedAccessMode,
         directWalkAlt: getDirectWalkAlternative(directWalk),
         legs: walkOnly ? [] : this.mapLegs(exp.legs),
         driver: walkOnly
           ? formatDirectWalkDriver(target.label, directWalk, homebound)
-          : (exp.dominant_risk?.summary ?? "No dominant risk reported."),
+          : (exp.dominant_risk?.summary || fallbackDriver),
         total: effectiveTotal ?? Infinity,
       };
     };
@@ -545,6 +686,8 @@ export class WasmEngine {
         b,
         effectiveWeekdayTrip(mode, trip),
         resolvedTimes,
+        effectiveAccessMode,
+        resolvedMaxAccessMins,
       )(id),
       ...this.housing(h3Index),
       homeCoords: [homeLng, homeLat],
@@ -552,14 +695,17 @@ export class WasmEngine {
       ...(b ? { pinBOfficeCoords: [b.lng, b.lat] as const } : {}),
       bestStationName: primary.stationName,
       walkMins: primary.walkMins,
+      ...(primary.accessMode ? { accessMode: primary.accessMode } : {}),
       ...(left.directWalkAlt !== undefined
         ? { directWalkMins: left.directWalkAlt }
         : {}),
       pinAStationName: left.stationName,
       pinAWalkMins: left.walkMins,
+      ...(left.accessMode ? { pinAAccessMode: left.accessMode } : {}),
       legs: left.legs,
       pinBStationName: right?.stationName,
       pinBWalkMins: right?.walkMins,
+      ...(right?.accessMode ? { pinBAccessMode: right.accessMode } : {}),
       ...(right?.directWalkAlt !== undefined
         ? { pinBDirectWalkMins: right.directWalkAlt }
         : {}),

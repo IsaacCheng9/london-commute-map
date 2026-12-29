@@ -24,6 +24,32 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
+export type AccessMode = "walk" | "cycle" | "both";
+
+export type ResolvedAccessMode = "walk" | "cycle";
+
+export const ACCESS_MODES: readonly AccessMode[] = [
+  "walk",
+  "cycle",
+  "both",
+] as const;
+
+export const DEFAULT_ACCESS_MODE: AccessMode = "walk";
+
+export const MIN_ACCESS_MINS = 5;
+
+export const MAX_ACCESS_MINS = 30;
+
+export const DEFAULT_MAX_ACCESS_MINS = 30;
+
+/** Clamp a requested station access limit to the supported 0..MAX_ACCESS_MINS range. */
+export function clampMaxAccessMins(value?: number): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return DEFAULT_MAX_ACCESS_MINS;
+  }
+  return Math.min(MAX_ACCESS_MINS, Math.max(0, Math.round(value)));
+}
+
 export type RentBedroomBand = "1bed" | "2bed" | "3bed" | "all";
 
 export const RENT_BEDROOM_BANDS: readonly RentBedroomBand[] = [
@@ -319,6 +345,7 @@ export interface HexCommuteCell {
   readonly bestStationId?: string;
   readonly bestStationName?: string;
   readonly walkMins?: number;
+  readonly accessMode?: ResolvedAccessMode;
   readonly pinAMins?: number | null;
   readonly pinBMins?: number | null;
 }
@@ -333,6 +360,8 @@ export interface IsochroneRequest {
   readonly morningArriveMins?: number;
   readonly eveningDepartMins?: number;
   readonly satLateDepartMins?: number;
+  readonly accessMode?: AccessMode;
+  readonly maxAccessMins?: number;
 }
 
 export interface IsochroneResponse {
@@ -364,6 +393,7 @@ export interface HexExplanation {
   readonly h3Index: string;
   readonly bestStationName?: string;
   readonly walkMins?: number;
+  readonly accessMode?: ResolvedAccessMode;
   readonly directWalkMins?: number;
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
@@ -380,8 +410,10 @@ export interface HexExplanation {
   readonly legs: readonly RouteLeg[];
   readonly pinAStationName?: string;
   readonly pinAWalkMins?: number;
+  readonly pinAAccessMode?: ResolvedAccessMode;
   readonly pinBStationName?: string;
   readonly pinBWalkMins?: number;
+  readonly pinBAccessMode?: ResolvedAccessMode;
   readonly pinBDirectWalkMins?: number;
   readonly pinBLegs?: readonly RouteLeg[];
   readonly degradationDriver: string;
@@ -414,6 +446,8 @@ export type WorkerRequest =
       readonly morningArriveMins?: number;
       readonly eveningDepartMins?: number;
       readonly satLateDepartMins?: number;
+      readonly accessMode?: AccessMode;
+      readonly maxAccessMins?: number;
     };
 
 export type WorkerResponse =
@@ -421,6 +455,7 @@ export type WorkerResponse =
       readonly type: "INIT_READY";
       readonly requestId: number;
       readonly engineSource: EngineSource;
+      readonly hasCycles?: boolean;
       readonly notice?: string;
     }
   | {

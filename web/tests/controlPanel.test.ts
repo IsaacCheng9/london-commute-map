@@ -26,6 +26,8 @@ function makeHandlers(): ControlPanelHandlers & {
     onEveningDepartChange: vi.fn(),
     onSatLateDepartChange: vi.fn(),
     onCutoffChange: vi.fn(),
+    onAccessModeChange: vi.fn(),
+    onMaxAccessMinsChange: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
     onOverlayModeChange: vi.fn(),
@@ -837,5 +839,123 @@ describe("ControlPanel mobile bottom sheet", () => {
       dispatchTouch(window, "touchend", { clientY: 720 });
       expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
     });
+  });
+
+  it("renders Station Access toggle, disables cycle options when hasCycles is false, and updates max access slider and labels", () => {
+    const { container, handlers, panel, state, summaryEl } = createPanel();
+
+    const accessGroup = container.querySelector<HTMLElement>(
+      '.segmented-control--access[aria-label="Station Access"]',
+    )!;
+    expect(accessGroup).not.toBeNull();
+    const walkBtn = accessGroup.querySelector<HTMLButtonElement>(
+      'button[data-access-mode="walk"]',
+    )!;
+    const cycleBtn = accessGroup.querySelector<HTMLButtonElement>(
+      'button[data-access-mode="cycle"]',
+    )!;
+    const bothBtn = accessGroup.querySelector<HTMLButtonElement>(
+      'button[data-access-mode="both"]',
+    )!;
+
+    expect(walkBtn.textContent).toBe("Walk");
+    expect(cycleBtn.textContent).toBe("Cycle");
+    expect(bothBtn.textContent).toBe("Walk or Cycle");
+    expect(walkBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(cycleBtn.disabled).toBe(false);
+    expect(bothBtn.disabled).toBe(false);
+
+    const slider = container.querySelector<HTMLInputElement>(
+      "#max-access-slider",
+    )!;
+    const sliderLabel = container.querySelector<HTMLLabelElement>(
+      'label[for="max-access-slider"]',
+    )!;
+    const sliderValue = sliderLabel.nextElementSibling as HTMLElement;
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--reset",
+    )!;
+
+    expect(slider.min).toBe("5");
+    expect(slider.max).toBe("30");
+    expect(slider.step).toBe("5");
+    expect(slider.value).toBe("30");
+    expect(sliderLabel.textContent).toBe("Max Walk to Station");
+    expect(sliderValue.textContent).toBe("30 mins");
+    expect(resetBtn.disabled).toBe(true);
+
+    // Clicking access buttons invokes onAccessModeChange.
+    cycleBtn.click();
+    expect(handlers.onAccessModeChange).toHaveBeenCalledWith("cycle");
+    bothBtn.click();
+    expect(handlers.onAccessModeChange).toHaveBeenCalledWith("both");
+
+    // Scrubbing max access slider invokes onMaxAccessMinsChange.
+    slider.value = "15";
+    slider.dispatchEvent(new Event("input"));
+    expect(handlers.onMaxAccessMinsChange).toHaveBeenCalledWith(15);
+
+    // Updating state updates dynamic label, slider value, reset button, and mobile summary.
+    panel.update(
+      { ...state, accessMode: "cycle", maxAccessMins: 30 },
+      EMPTY_SUMMARY,
+    );
+    expect(cycleBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sliderLabel.textContent).toBe("Max Cycle to Station");
+    expect(sliderValue.textContent).toBe("30 mins");
+    expect(resetBtn.disabled).toBe(false);
+    expect(summaryEl.textContent).toBe(
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Cycle",
+    );
+
+    panel.update(
+      { ...state, accessMode: "both", maxAccessMins: 30 },
+      EMPTY_SUMMARY,
+    );
+    expect(bothBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sliderLabel.textContent).toBe("Max Access to Station");
+    expect(summaryEl.textContent).toBe(
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Walk/Cycle",
+    );
+
+    panel.update(
+      { ...state, accessMode: "walk", maxAccessMins: 15 },
+      EMPTY_SUMMARY,
+    );
+    expect(sliderLabel.textContent).toBe("Max Walk to Station");
+    expect(sliderValue.textContent).toBe("15 mins");
+    expect(resetBtn.disabled).toBe(false);
+    expect(summaryEl.textContent).toBe(
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226415m walk",
+    );
+
+    panel.update(
+      { ...state, accessMode: "cycle", maxAccessMins: 20 },
+      EMPTY_SUMMARY,
+    );
+    expect(summaryEl.textContent).toBe(
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226420m cycle",
+    );
+
+    panel.update(
+      { ...state, accessMode: "both", maxAccessMins: 10 },
+      EMPTY_SUMMARY,
+    );
+    expect(summaryEl.textContent).toBe(
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226410m walk/cycle",
+    );
+
+    // When hasCycles is false, Cycle and Walk or Cycle are disabled with tooltip, while Walk remains enabled.
+    panel.update(
+      { ...state, hasCycles: false, accessMode: "walk", maxAccessMins: 30 },
+      EMPTY_SUMMARY,
+    );
+    expect(walkBtn.disabled).toBe(false);
+    expect(walkBtn.title).toBe("");
+    expect(cycleBtn.disabled).toBe(true);
+    expect(cycleBtn.title).toBe("Cycling data unavailable in this snapshot");
+    expect(bothBtn.disabled).toBe(true);
+    expect(bothBtn.title).toBe("Cycling data unavailable in this snapshot");
+    expect(resetBtn.disabled).toBe(true);
   });
 });

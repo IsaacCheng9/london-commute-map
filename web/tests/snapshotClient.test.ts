@@ -1006,19 +1006,20 @@ describe("snapshotClient manifest parsing and optional loading", () => {
           num_hexes: () => 2,
           stop_name: (id: number) =>
             ["Canary Wharf", "King's Cross St. Pancras"][id],
-          query_isochrone: vi.fn(() => ({
+          load_cycles: vi.fn(),
+          has_cycles: () => false,
+          hex_h3_indices_for_access: vi.fn(() =>
+            BigUint64Array.from(
+              baseBundle.walks.hexH3Indices.map((h) => BigInt(`0x${h}`)),
+            ),
+          ),
+          query_isochrone_with_access: vi.fn(() => ({
             num_hexes: 2,
             scheduled_mins: [15, 20],
             p50_mins: [18, 23],
             p90_mins: [25, 30],
           })),
-          query_dual_isochrone: vi.fn(() => ({
-            num_hexes: 2,
-            scheduled_mins: [15, 20],
-            p50_mins: [18, 23],
-            p90_mins: [25, 30],
-          })),
-          explain_hex: vi.fn(),
+          explain_hex_with_access: vi.fn(),
         })),
       },
     });
@@ -1054,6 +1055,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       type: "INIT_READY",
       requestId: 1,
       engineSource: "wasm",
+      hasCycles: false,
       notice: expectedManifestNotice,
     });
     await withManifestHandler({
@@ -1083,6 +1085,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       type: "INIT_READY",
       requestId: 2,
       engineSource: "wasm",
+      hasCycles: false,
       notice: expectedFallbackNotice,
     });
     await withoutManifestHandler({
@@ -1096,5 +1099,130 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         snapshotNotice: expectedFallbackNotice,
       },
     });
+  });
+
+  it("validates optional hasCycles boolean on manifest.json", () => {
+    const withCyclesTrue = parseSnapshotManifest({
+      ...validManifestInput,
+      hasCycles: true,
+    });
+    expect(withCyclesTrue.hasCycles).toBe(true);
+
+    const withCyclesFalse = parseSnapshotManifest({
+      ...validManifestInput,
+      hasCycles: false,
+    });
+    expect(withCyclesFalse.hasCycles).toBe(false);
+
+    const omitted = parseSnapshotManifest(validManifestInput);
+    expect(omitted.hasCycles).toBeUndefined();
+    expect("hasCycles" in omitted).toBe(false);
+
+    for (const invalid of ["true", 1, null, {}]) {
+      expect(() =>
+        parseSnapshotManifest({
+          ...validManifestInput,
+          hasCycles: invalid,
+        }),
+      ).toThrow(/Invalid snapshot manifest.*"hasCycles"/);
+    }
+  });
+
+  it("loads h3_cycles.bin when manifest.hasCycles is true and degrades gracefully on failure", async () => {
+    const assets = makeBinaryAssets();
+    const cycleH3 = latLngToCell(51.5035, -0.0195, 9);
+    const cyclesBuf = buildRawLcmw({
+      h3Values: [BigInt(`0x${cycleH3}`)],
+      stationEdgeOffsets: [0, 1, 1],
+      edgeHexIds: [0],
+      edgeWalkMins: [6],
+    });
+
+    const requestedUrls: string[] = [];
+    const mockFetchWithCycles: typeof fetch = async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === "https://r2.example.test/v1/manifest.json") {
+        return new Response(
+          JSON.stringify({ ...validManifestInput, hasCycles: true }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "https://r2.example.test/v1/h3_cycles.bin") {
+        return new Response(cyclesBuf.slice(0), { status: 200 });
+      }
+      const data = assets[url];
+      return data
+        ? new Response(data.slice(0), { status: 200 })
+        : new Response(null, { status: 404 });
+    };
+
+    const withCycles = await loadRemoteSnapshots(
+      "https://r2.example.test/v1/",
+      mockFetchWithCycles,
+    );
+    expect(withCycles.manifest?.hasCycles).toBe(true);
+    expect(withCycles.cyclesBytes).toBeInstanceOf(Uint8Array);
+    const parsedCycles = parseH3WalksBinary(withCycles.cyclesBytes!);
+    expect(parsedCycles.hexH3Indices).toEqual([cycleH3]);
+    expect(Array.from(parsedCycles.edgeWalkMins)).toEqual([6]);
+    expect(requestedUrls).toContain("https://r2.example.test/v1/h3_cycles.bin");
+
+    // Do not request h3_cycles.bin when manifest.hasCycles is false.
+    const skippedUrls: string[] = [];
+    const withoutCycles = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input) => {
+        const url = String(input);
+        skippedUrls.push(url);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCycles: false }),
+            { status: 200 },
+          );
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(withoutCycles.cyclesBytes).toBeUndefined();
+    expect(skippedUrls).not.toContain(
+      "https://r2.example.test/v1/h3_cycles.bin",
+    );
+
+    // Degrade gracefully to walk-only if h3_cycles.bin 404s, throws, or is corrupt.
+    const failureModes: Array<() => Promise<Response>> = [
+      async () => new Response(null, { status: 404 }),
+      async () => {
+        throw new Error("Network reset");
+      },
+      async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+    ];
+
+    for (const respondCycles of failureModes) {
+      const degraded = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input) => {
+          const url = String(input);
+          if (url === "https://r2.example.test/v1/manifest.json") {
+            return new Response(
+              JSON.stringify({ ...validManifestInput, hasCycles: true }),
+              { status: 200 },
+            );
+          }
+          if (url === "https://r2.example.test/v1/h3_cycles.bin") {
+            return respondCycles();
+          }
+          const data = assets[url];
+          return data
+            ? new Response(data.slice(0), { status: 200 })
+            : new Response(null, { status: 404 });
+        },
+      );
+      expect(degraded.walks.header.numHexes).toBe(2);
+      expect(degraded.cyclesBytes).toBeUndefined();
+    }
   });
 });

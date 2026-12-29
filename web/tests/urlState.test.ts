@@ -543,4 +543,51 @@ describe("urlState", () => {
     expect(getRentForBand(v1Cell, "3bed")).toBe(0);
     expect(getRentForBand(v1Cell, "all")).toBe(2200);
   });
+
+  it("round-trips station access mode and max access minutes while omitting defaults and clamping bounds", () => {
+    const base = createInitialAppState();
+    expect(base.accessMode).toBe("walk");
+    expect(base.maxAccessMins).toBe(30);
+    expect(serializeUrlState(base)).toBe("");
+
+    const cycleState = withPatch({ accessMode: "cycle", maxAccessMins: 15 });
+    expect(serializeUrlState(cycleState)).toBe("?access=cycle&walk=15");
+    expect(parseUrlState("?access=cycle&walk=15", base)).toEqual(cycleState);
+
+    const bothState = withPatch({ accessMode: "both", maxAccessMins: 20 });
+    expect(serializeUrlState(bothState)).toBe("?access=both&walk=20");
+    expect(parseUrlState("?access=both&walk=20", base)).toEqual(bothState);
+
+    expect(
+      serializeUrlState(withPatch({ accessMode: "walk", maxAccessMins: 10 })),
+    ).toBe("?walk=10");
+    expect(
+      serializeUrlState(withPatch({ accessMode: "cycle", maxAccessMins: 30 })),
+    ).toBe("?access=cycle");
+
+    // Explicit ?access=walk overrides a non-walk base state.
+    expect(
+      parseUrlState("?access=walk&walk=30", cycleState),
+    ).toEqual(base);
+
+    // Out-of-range walk values clamp to [5, 30].
+    expect(parseUrlState("?walk=0", base).maxAccessMins).toBe(5);
+    expect(parseUrlState("?walk=-10", base).maxAccessMins).toBe(5);
+    expect(parseUrlState("?walk=99", base).maxAccessMins).toBe(30);
+
+    // Out-of-range values clamp on serialization too.
+    expect(serializeUrlState(withPatch({ maxAccessMins: 2 }))).toBe("?walk=5");
+    expect(serializeUrlState(withPatch({ maxAccessMins: 45 }))).toBe("");
+
+    // Malformed values are ignored.
+    for (const invalid of [
+      "?access=drive",
+      "?access=WALK",
+      "?walk=abc",
+      "?walk=12.5",
+      "?walk=",
+    ]) {
+      expect(parseUrlState(invalid, base)).toEqual(base);
+    }
+  });
 });

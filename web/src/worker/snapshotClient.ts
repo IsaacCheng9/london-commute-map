@@ -75,6 +75,7 @@ export interface SnapshotManifest {
   readonly stations: number;
   readonly hexes: number;
   readonly delayProfiles: number;
+  readonly hasCycles?: boolean;
   readonly sources?: Readonly<Record<string, string>>;
 }
 
@@ -83,6 +84,7 @@ export interface RemoteSnapshotBundle {
   readonly delaysBytes: Uint8Array;
   readonly walksBytes: Uint8Array;
   readonly rentsBytes: Uint8Array;
+  readonly cyclesBytes?: Uint8Array;
   readonly timetable: TimetableHeader;
   readonly delays: DelaysHeader;
   readonly walks: H3WalkSnapshot;
@@ -103,7 +105,7 @@ function decodeMagic(bytes: Uint8Array): string {
   );
 }
 
-function formatH3Index(value: bigint): string {
+export function formatH3Index(value: bigint): string {
   return value.toString(16).padStart(15, "0");
 }
 
@@ -465,6 +467,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
   const hexes = parseNonNegativeInteger(raw, "hexes");
   const delayProfiles = parseNonNegativeInteger(raw, "delayProfiles");
 
+  let hasCycles: boolean | undefined;
+  if (raw.hasCycles !== undefined) {
+    if (typeof raw.hasCycles !== "boolean") {
+      throw new Error(
+        'Invalid snapshot manifest: "hasCycles" must be a boolean.',
+      );
+    }
+    hasCycles = raw.hasCycles;
+  }
+
   let sources: Record<string, string> | undefined;
   if (raw.sources !== undefined) {
     if (!isPlainObject(raw.sources)) {
@@ -497,6 +509,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     stations,
     hexes,
     delayProfiles,
+    ...(hasCycles !== undefined ? { hasCycles } : {}),
     ...(sources ? { sources } : {}),
   };
 }
@@ -563,23 +576,54 @@ async function fetchOptionalManifest(
   }
 }
 
+async function fetchOptionalCycles(
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<Uint8Array | undefined> {
+  // Missing or malformed cycling access tables degrade gracefully to walk-only.
+  try {
+    const bytes = await fetchBinaryAsset(url, fetchImpl);
+    parseH3WalksBinary(bytes);
+    return bytes;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Load and validate the four binary snapshot files (v1 timetable/delays/walks,
- * v1 or v2 rents) and optional manifest.json from an R2 base URL.
+ * v1 or v2 rents), optional manifest.json, and optional h3_cycles.bin from an
+ * R2 base URL.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<RemoteSnapshotBundle> {
   const trimmed = baseUrl.replace(/\/+$/, "");
-  const [timetableBytes, delaysBytes, walksBytes, rentsBytes, manifest] =
-    await Promise.all([
-      fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
-      fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
-      fetchBinaryAsset(`${trimmed}/h3_walks.bin`, fetchImpl),
-      fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
-      fetchOptionalManifest(`${trimmed}/manifest.json`, fetchImpl),
-    ]);
+  const manifestPromise = fetchOptionalManifest(
+    `${trimmed}/manifest.json`,
+    fetchImpl,
+  );
+  const cyclesPromise = manifestPromise.then((manifest) =>
+    manifest?.hasCycles === true
+      ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, fetchImpl)
+      : undefined,
+  );
+  const [
+    timetableBytes,
+    delaysBytes,
+    walksBytes,
+    rentsBytes,
+    manifest,
+    cyclesBytes,
+  ] = await Promise.all([
+    fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
+    fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
+    fetchBinaryAsset(`${trimmed}/h3_walks.bin`, fetchImpl),
+    fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
+    manifestPromise,
+    cyclesPromise,
+  ]);
 
   const timetable = parseTimetableHeader(timetableBytes);
   const delays = parseDelaysHeader(delaysBytes);
@@ -591,6 +635,7 @@ export async function loadRemoteSnapshots(
     delaysBytes,
     walksBytes,
     rentsBytes,
+    ...(cyclesBytes ? { cyclesBytes } : {}),
     timetable,
     delays,
     walks,

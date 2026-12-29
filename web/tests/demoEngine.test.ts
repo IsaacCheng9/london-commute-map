@@ -890,4 +890,212 @@ describe("LondonDemoEngine", () => {
       ]);
     }
   });
+
+  it("filters by maxAccessMins, expands reach with cycle mode, and takes the minimum in both mode", () => {
+    const pin = hubToPinInput(kingsCross);
+    const walk30 = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 30,
+    });
+    const walk5 = engine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+    const cycle10 = engine.computeIsochrone({
+      requestId: 3,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "cycle",
+      maxAccessMins: 10,
+    });
+    const walk10 = engine.computeIsochrone({
+      requestId: 4,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 10,
+    });
+    const both10 = engine.computeIsochrone({
+      requestId: 5,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "both",
+      maxAccessMins: 10,
+    });
+
+    const reachableCount = (cells: typeof walk30.cells) =>
+      cells.filter((cell) => cell.p90Mins !== null).length;
+
+    expect(reachableCount(walk5.cells)).toBeLessThan(
+      reachableCount(walk30.cells),
+    );
+    expect(reachableCount(cycle10.cells)).toBeGreaterThan(
+      reachableCount(walk10.cells),
+    );
+
+    const walkMap = new Map(walk10.cells.map((c) => [c.h3Index, c]));
+    const cycleMap = new Map(cycle10.cells.map((c) => [c.h3Index, c]));
+    let sawWalkFaster = false;
+    let sawCycleFaster = false;
+
+    for (const cell of both10.cells) {
+      const w = walkMap.get(cell.h3Index)!.p90Mins;
+      const c = cycleMap.get(cell.h3Index)!.p90Mins;
+      const expected =
+        w === null ? c : c === null ? w : Math.min(w, c);
+      expect(cell.p90Mins).toBe(expected);
+      if (w !== null && c !== null && w < c) {
+        sawWalkFaster = true;
+      }
+      if (c !== null && (w === null || c < w)) {
+        sawCycleFaster = true;
+      }
+    }
+    expect(sawWalkFaster).toBe(true);
+    expect(sawCycleFaster).toBe(true);
+
+    // Right at Hatfield station: walking (1 min) beats cycling (3 min with lock overhead).
+    const stationHex = engine.getStationHex("hatfield")!;
+    const walkStationCell = walk10.cells.find((c) => c.h3Index === stationHex);
+    const cycleStationCell = cycle10.cells.find((c) => c.h3Index === stationHex);
+    const bothStationCell = both10.cells.find((c) => c.h3Index === stationHex);
+    expect(walkStationCell?.accessMode).toBe("walk");
+    expect(cycleStationCell?.accessMode).toBe("cycle");
+    expect(bothStationCell?.accessMode).toBe("walk");
+
+    const bothAtStation = engine.explainHex(
+      stationHex,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "both",
+      30,
+    );
+    expect(bothAtStation.accessMode).toBe("walk");
+    expect(bothAtStation.pinAAccessMode).toBe("walk");
+
+    // Outer hex where cycling is strictly faster than walking.
+    const cycleFasterCell = both10.cells.find((cell) => {
+      const w = walkMap.get(cell.h3Index)!.p90Mins;
+      const c = cycleMap.get(cell.h3Index)!.p90Mins;
+      return c !== null && (w === null || c < w);
+    })!;
+    expect(cycleFasterCell.accessMode).toBe("cycle");
+
+    const coupleCycleIso = engine.computeIsochrone({
+      requestId: 6,
+      mode: "p90",
+      trip: "morning",
+      pinA: pin,
+      pinB: hubToPinInput(canaryWharf),
+      maxCutoffMins: 60,
+      accessMode: "cycle",
+      maxAccessMins: 10,
+    });
+    expect(
+      coupleCycleIso.cells.find((c) => c.h3Index === cycleFasterCell.h3Index)
+        ?.accessMode,
+    ).toBe("cycle");
+    const bothOuter = engine.explainHex(
+      cycleFasterCell.h3Index,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "both",
+      10,
+    );
+    expect(bothOuter.accessMode).toBe("cycle");
+    expect(bothOuter.pinAAccessMode).toBe("cycle");
+
+    const coupleCycle = engine.explainHex(
+      cycleFasterCell.h3Index,
+      "p90",
+      "morning",
+      pin,
+      hubToPinInput(canaryWharf),
+      undefined,
+      "cycle",
+      10,
+    );
+    expect(coupleCycle.accessMode).toBe("cycle");
+    expect(coupleCycle.pinAAccessMode).toBe("cycle");
+    expect(coupleCycle.pinBAccessMode).toBe("cycle");
+
+    // A hex excluded by maxAccessMins explains the access limit rather than 150-min unreachability.
+    const excludedByWalk5 = walk30.cells.find((cell) => {
+      const at5 = walk5.cells.find((c) => c.h3Index === cell.h3Index);
+      return cell.p90Mins !== null && at5?.p90Mins === null;
+    });
+    expect(excludedByWalk5).toBeDefined();
+
+    const walkLimitExp = engine.explainHex(
+      excludedByWalk5!.h3Index,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "walk",
+      5,
+    );
+    expect(walkLimitExp.p90Mins).toBeNull();
+    expect(walkLimitExp.degradationDriver).toBe(
+      "No station within your 5-minute walk limit for P90 to King's Cross.",
+    );
+
+    const cycleLimitExp = engine.explainHex(
+      excludedByWalk5!.h3Index,
+      "p90",
+      "evening",
+      pin,
+      null,
+      undefined,
+      "cycle",
+      1,
+    );
+    expect(cycleLimitExp.p90Mins).toBeNull();
+    expect(cycleLimitExp.degradationDriver).toBe(
+      "No station within your 1-minute cycle limit for P90 from King's Cross.",
+    );
+
+    const bothLimitExp = engine.explainHex(
+      excludedByWalk5!.h3Index,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "both",
+      0,
+    );
+    expect(bothLimitExp.p90Mins).toBeNull();
+    expect(bothLimitExp.degradationDriver).toBe(
+      "No station within your 0-minute walk or cycle limit for P90 to King's Cross.",
+    );
+  });
 });
