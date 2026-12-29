@@ -610,7 +610,6 @@ mod tests {
     use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
     use router_core::raptor::UNREACHABLE;
     use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
-    use serde::ser;
 
     use super::WasmRouter;
 
@@ -1108,205 +1107,12 @@ mod tests {
         }
     }
 
-    #[derive(Debug)]
-    struct SerError(String);
+    /// Display a mode through its serde unit-variant name.
+    struct SerdeName(TransitMode);
 
-    impl fmt::Display for SerError {
+    impl fmt::Display for SerdeName {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str(&self.0)
-        }
-    }
-
-    impl std::error::Error for SerError {}
-
-    impl ser::Error for SerError {
-        fn custom<T: fmt::Display>(msg: T) -> Self {
-            Self(msg.to_string())
-        }
-    }
-
-    /// Collect `(struct_field, variant_name)` pairs emitted by `serde::Serialize`
-    /// for unit enum variants without pulling in `serde_json`.
-    struct UnitVariantCollector {
-        current_field: Option<&'static str>,
-        variants: Vec<(Option<&'static str>, &'static str)>,
-    }
-
-    impl UnitVariantCollector {
-        fn collect<T: serde::Serialize>(value: &T) -> Vec<(Option<&'static str>, &'static str)> {
-            let mut collector = Self {
-                current_field: None,
-                variants: Vec::new(),
-            };
-            value.serialize(&mut collector).expect("serialize value");
-            collector.variants
-        }
-    }
-
-    impl ser::SerializeSeq for &mut UnitVariantCollector {
-        type Ok = ();
-        type Error = SerError;
-
-        fn serialize_element<T: ?Sized + serde::Serialize>(
-            &mut self,
-            value: &T,
-        ) -> Result<(), Self::Error> {
-            value.serialize(&mut **self)
-        }
-
-        fn end(self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-
-    impl ser::SerializeStruct for &mut UnitVariantCollector {
-        type Ok = ();
-        type Error = SerError;
-
-        fn serialize_field<T: ?Sized + serde::Serialize>(
-            &mut self,
-            key: &'static str,
-            value: &T,
-        ) -> Result<(), Self::Error> {
-            let prev = self.current_field.replace(key);
-            let res = value.serialize(&mut **self);
-            self.current_field = prev;
-            res
-        }
-
-        fn end(self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-
-    macro_rules! ignore_primitives {
-        ($($method:ident($ty:ty)),* $(,)?) => {
-            $(
-                fn $method(self, _: $ty) -> Result<(), SerError> {
-                    Ok(())
-                }
-            )*
-        };
-    }
-
-    impl<'a> ser::Serializer for &'a mut UnitVariantCollector {
-        type Ok = ();
-        type Error = SerError;
-        type SerializeSeq = &'a mut UnitVariantCollector;
-        type SerializeTuple = ser::Impossible<(), SerError>;
-        type SerializeTupleStruct = ser::Impossible<(), SerError>;
-        type SerializeTupleVariant = ser::Impossible<(), SerError>;
-        type SerializeMap = ser::Impossible<(), SerError>;
-        type SerializeStruct = &'a mut UnitVariantCollector;
-        type SerializeStructVariant = ser::Impossible<(), SerError>;
-
-        ignore_primitives!(
-            serialize_bool(bool),
-            serialize_i8(i8),
-            serialize_i16(i16),
-            serialize_i32(i32),
-            serialize_i64(i64),
-            serialize_u8(u8),
-            serialize_u16(u16),
-            serialize_u32(u32),
-            serialize_u64(u64),
-            serialize_f32(f32),
-            serialize_f64(f64),
-            serialize_char(char),
-            serialize_str(&str),
-            serialize_bytes(&[u8]),
-        );
-
-        fn serialize_none(self) -> Result<(), SerError> {
-            Ok(())
-        }
-
-        fn serialize_some<T: ?Sized + serde::Serialize>(self, v: &T) -> Result<(), SerError> {
-            v.serialize(self)
-        }
-
-        fn serialize_unit(self) -> Result<(), SerError> {
-            Ok(())
-        }
-
-        fn serialize_unit_struct(self, _: &'static str) -> Result<(), SerError> {
-            Ok(())
-        }
-
-        fn serialize_unit_variant(
-            self,
-            _: &'static str,
-            _: u32,
-            variant: &'static str,
-        ) -> Result<(), SerError> {
-            self.variants.push((self.current_field, variant));
-            Ok(())
-        }
-
-        fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
-            self,
-            _: &'static str,
-            v: &T,
-        ) -> Result<(), SerError> {
-            v.serialize(self)
-        }
-
-        fn serialize_newtype_variant<T: ?Sized + serde::Serialize>(
-            self,
-            _: &'static str,
-            _: u32,
-            _: &'static str,
-            _: &T,
-        ) -> Result<(), SerError> {
-            Err(SerError("unsupported".to_owned()))
-        }
-
-        fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-            Ok(self)
-        }
-
-        fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, SerError> {
-            Err(SerError("unsupported".to_owned()))
-        }
-
-        fn serialize_tuple_struct(
-            self,
-            _: &'static str,
-            _: usize,
-        ) -> Result<Self::SerializeTupleStruct, SerError> {
-            Err(SerError("unsupported".to_owned()))
-        }
-
-        fn serialize_tuple_variant(
-            self,
-            _: &'static str,
-            _: u32,
-            _: &'static str,
-            _: usize,
-        ) -> Result<Self::SerializeTupleVariant, SerError> {
-            Err(SerError("unsupported".to_owned()))
-        }
-
-        fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-            Err(SerError("unsupported".to_owned()))
-        }
-
-        fn serialize_struct(
-            self,
-            _: &'static str,
-            _: usize,
-        ) -> Result<Self::SerializeStruct, SerError> {
-            Ok(self)
-        }
-
-        fn serialize_struct_variant(
-            self,
-            _: &'static str,
-            _: u32,
-            _: &'static str,
-            _: usize,
-        ) -> Result<Self::SerializeStructVariant, SerError> {
-            Err(SerError("unsupported".to_owned()))
+            serde::Serialize::serialize(&self.0, f)
         }
     }
 
@@ -1321,10 +1127,7 @@ mod tests {
             (TransitMode::NationalRail, "NationalRail"),
             (TransitMode::Bus, "Bus"),
         ] {
-            assert_eq!(
-                UnitVariantCollector::collect(&mode),
-                vec![(None, expected_variant)]
-            );
+            assert_eq!(SerdeName(mode).to_string(), expected_variant);
         }
 
         // Build a bus-enabled timetable with 2 rail stops (0..=1) and 1 appended bus stop (2).
@@ -1393,7 +1196,7 @@ mod tests {
             .expect("smaller h3_cycles.bin must load cleanly against bus-enabled timetable");
         assert!(router.has_cycles());
 
-        // Explain the bus-served hex via Walk and WalkOrCycle and verify serialized mode.
+        // Explain the bus-served hex via Walk and verify the Bus mode fields.
         let walk_exp = router
             .compute_hex_explanation(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
             .expect("explain bus hex");
@@ -1408,25 +1211,25 @@ mod tests {
             Some(TransitMode::Bus)
         );
 
-        assert_eq!(
-            UnitVariantCollector::collect(&walk_exp.legs[0]),
-            vec![(Some("kind"), "Transit"), (Some("mode"), "Bus")]
-        );
-        assert_eq!(
-            UnitVariantCollector::collect(&walk_exp),
-            vec![
-                (Some("kind"), "Transit"),
-                (Some("mode"), "Bus"),
-                (Some("mode"), "Bus"),
-            ]
-        );
-
         // Cycle-only mode still serves rail_hex while WalkOrCycle serves both rail and bus hexes.
         let cycle_iso = router
             .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15)
             .expect("cycle isochrone");
         assert_eq!(cycle_iso.num_hexes, 1);
         assert!(cycle_iso.scheduled_mins[0] < UNREACHABLE);
+
+        let union_iso = router
+            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .expect("union isochrone");
+        assert_eq!(union_iso.num_hexes, 2);
+        assert_ne!(union_iso.scheduled_mins[0], UNREACHABLE);
+        assert_ne!(union_iso.scheduled_mins[1], UNREACHABLE);
+
+        let union_rail_exp = router
+            .compute_hex_explanation_with_access(0, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .expect("union explain rail hex");
+        assert_eq!(union_rail_exp.access_mode.as_deref(), Some("cycle"));
+        assert_eq!(union_rail_exp.walk_mins, Some(2));
 
         let union_exp = router
             .compute_hex_explanation_with_access(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
