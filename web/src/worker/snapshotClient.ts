@@ -496,12 +496,13 @@ export function parseCrimeBinary(
     );
   }
   if (
-    numHexes > 0 &&
-    (latestYearMonth < LCMC_MIN_YEAR_MONTH ||
-      latestYearMonth > LCMC_MAX_YEAR_MONTH)
+    (numHexes > 0 && latestYearMonth === 0) ||
+    (latestYearMonth !== 0 &&
+      (latestYearMonth < LCMC_MIN_YEAR_MONTH ||
+        latestYearMonth > LCMC_MAX_YEAR_MONTH))
   ) {
     throw new Error(
-      `LCMC latest_year_month (${latestYearMonth}) out of range [${LCMC_MIN_YEAR_MONTH}, ${LCMC_MAX_YEAR_MONTH}] when num_hexes > 0.`,
+      `LCMC latest_year_month (${latestYearMonth}) out of range [${LCMC_MIN_YEAR_MONTH}, ${LCMC_MAX_YEAR_MONTH}]${numHexes === 0 ? " (or 0 when num_hexes == 0)" : " when num_hexes > 0"}.`,
     );
   }
 
@@ -761,8 +762,11 @@ export function formatSnapshotManifestNotice(
 async function fetchBinaryAsset(
   url: string,
   fetchImpl: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  const response = await fetchImpl(url);
+  const response = await (signal
+    ? fetchImpl(url, { signal })
+    : fetchImpl(url));
   if (!response.ok) {
     throw new Error(
       `Failed to fetch snapshot asset ${url} (HTTP ${response.status}).`,
@@ -820,20 +824,11 @@ async function fetchBinaryAssetWithTimeout(
     }, Math.max(0, timeoutMs));
   });
 
-  const fetchPromise = (async () => {
-    const response = await fetchImpl(url, { signal: controller.signal });
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch snapshot asset ${url} (HTTP ${response.status}).`,
-      );
-    }
-    return new Uint8Array(await response.arrayBuffer());
-  })();
-  // Suppress unhandled rejections if fetch or body reading fails after timeout.
-  fetchPromise.catch(() => {});
-
   try {
-    return await Promise.race([fetchPromise, timeoutPromise]);
+    return await Promise.race([
+      fetchBinaryAsset(url, fetchImpl, controller.signal),
+      timeoutPromise,
+    ]);
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);

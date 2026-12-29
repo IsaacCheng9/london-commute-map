@@ -337,8 +337,6 @@ export interface HexCommuteCell {
   readonly medianRent3BedGbp?: number;
   readonly medianPriceKGbp: number;
   readonly crimeRatePer1k?: number;
-  readonly crimePercentile?: number;
-  readonly crimeHighFootfall?: boolean;
   readonly bestStationId?: string;
   readonly bestStationName?: string;
   readonly nearestStationId?: string;

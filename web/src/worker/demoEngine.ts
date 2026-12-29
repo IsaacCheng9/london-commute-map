@@ -2201,8 +2201,6 @@ export class LondonDemoEngine {
           medianRent3BedGbp: hex.medianRent3BedGbp,
           medianPriceKGbp: hex.medianPriceKGbp,
           crimeRatePer1k: hex.crime.residentialRatePer1k,
-          crimePercentile: hex.crime.percentileRank,
-          ...(hex.crime.highFootfall ? { crimeHighFootfall: true } : {}),
           bestStationId: evalA.bestStationId,
           bestStationName: evalA.bestStationName,
           ...(evalA.nearestStationId && evalA.nearestStationName
@@ -2246,8 +2244,6 @@ export class LondonDemoEngine {
           medianRent3BedGbp: hex.medianRent3BedGbp,
           medianPriceKGbp: hex.medianPriceKGbp,
           crimeRatePer1k: hex.crime.residentialRatePer1k,
-          crimePercentile: hex.crime.percentileRank,
-          ...(hex.crime.highFootfall ? { crimeHighFootfall: true } : {}),
           bestStationId: primaryEval.bestStationId,
           bestStationName: primaryEval.bestStationName,
           ...(primaryEval.nearestStationId && primaryEval.nearestStationName

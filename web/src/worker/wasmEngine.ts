@@ -583,24 +583,14 @@ export class WasmEngine {
     };
   }
 
-  private crimeCell(
-    h3: string,
-  ): Pick<
-    HexCommuteCell,
-    "crimeRatePer1k" | "crimePercentile" | "crimeHighFootfall"
-  > {
+  private crimeCell(h3: string): Pick<HexCommuteCell, "crimeRatePer1k"> {
     if (!this.crime) return {};
     const id = this.crimeIds.get(h3);
     if (id === undefined) return {};
     const residentialRateX10 = this.crime.residentialRateX10[id]!;
     if (residentialRateX10 === 0) return {};
-    const percentile = this.crime.percentileRank[id]!;
-    const highFootfall =
-      (this.crime.hexFlags[id]! & CRIME_FLAG_HIGH_FOOTFALL) !== 0;
     return {
       crimeRatePer1k: residentialRateX10 / 10,
-      ...(percentile > 0 ? { crimePercentile: percentile } : {}),
-      ...(highFootfall ? { crimeHighFootfall: true } : {}),
     };
   }
 

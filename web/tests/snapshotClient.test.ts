@@ -1819,6 +1819,25 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         ),
       ).toThrow(/latest_year_month/);
     }
+    for (const badEmptyYearMonth of [1, 36000]) {
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [],
+            residentialRateX10: [],
+            totalRateX10: [],
+            violenceRateX10: [],
+            asbOrderRateX10: [],
+            burglaryRobberyRateX10: [],
+            vehicleRateX10: [],
+            percentileRank: [],
+            hexFlags: [],
+            monthsCovered: 0,
+            latestYearMonth: badEmptyYearMonth,
+          }),
+        ),
+      ).toThrow(/latest_year_month/);
+    }
     for (const validYearMonth of [2000 * 12, 2999 * 12 + 11]) {
       expect(
         parseCrimeBinary(

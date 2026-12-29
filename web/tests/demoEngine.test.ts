@@ -1147,8 +1147,8 @@ describe("LondonDemoEngine", () => {
     const cellByHex = new Map(iso.cells.map((c) => [c.h3Index, c]));
     for (const cell of iso.cells) {
       expect(cell.crimeRatePer1k).toBeGreaterThan(15);
-      expect(cell.crimePercentile).toBeGreaterThanOrEqual(1);
-      expect(cell.crimePercentile).toBeLessThanOrEqual(100);
+      expect("crimePercentile" in cell).toBe(false);
+      expect("crimeHighFootfall" in cell).toBe(false);
     }
 
     const richmondHex = engine.getStationHex("richmond")!;
@@ -1160,22 +1160,44 @@ describe("LondonDemoEngine", () => {
     const kingsCrossCell = cellByHex.get(kingsCrossHex)!;
 
     expect(richmondCell.crimeRatePer1k!).toBeLessThan(50);
-    expect(richmondCell.crimeHighFootfall).toBeUndefined();
     expect(brixtonCell.crimeRatePer1k!).toBeGreaterThan(55);
     expect(brixtonCell.crimeRatePer1k!).toBeLessThan(110);
     expect(kingsCrossCell.crimeRatePer1k!).toBeGreaterThan(115);
-    expect(kingsCrossCell.crimeHighFootfall).toBe(true);
-    expect(richmondCell.crimePercentile!).toBeLessThan(
-      brixtonCell.crimePercentile!,
+
+    const richmondCrime = engine.explainHex(
+      richmondHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    ).crime!;
+    const brixtonCrime = engine.explainHex(
+      brixtonHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    ).crime!;
+    const kingsCrossCrime = engine.explainHex(
+      kingsCrossHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    ).crime!;
+
+    expect(richmondCrime.highFootfall).toBe(false);
+    expect(kingsCrossCrime.highFootfall).toBe(true);
+    expect(richmondCrime.percentileRank).toBeLessThan(
+      brixtonCrime.percentileRank,
     );
-    expect(brixtonCell.crimePercentile!).toBeLessThan(
-      kingsCrossCell.crimePercentile!,
+    expect(brixtonCrime.percentileRank).toBeLessThan(
+      kingsCrossCrime.percentileRank,
     );
 
-    for (const hex of [richmondHex, brixtonHex, kingsCrossHex]) {
-      const exp = engine.explainHex(hex, "p90", "morning", pinA, null);
-      expect(exp.crime).toBeDefined();
-      const crime = exp.crime!;
+    for (const crime of [richmondCrime, brixtonCrime, kingsCrossCrime]) {
+      expect(crime.percentileRank).toBeGreaterThanOrEqual(1);
+      expect(crime.percentileRank).toBeLessThanOrEqual(100);
       expect(crime.monthsCovered).toBe(12);
       expect(crime.latestYearMonth).toBe(2026 * 12 + 9);
       expect(crime.totalRatePer1k).toBeGreaterThanOrEqual(
@@ -1206,8 +1228,18 @@ describe("LondonDemoEngine", () => {
     const percentileByRate = new Map<number, number>();
     let tiedPairs = 0;
     for (const cell of iso.cells) {
-      const rate = cell.crimeRatePer1k!;
-      const pct = cell.crimePercentile!;
+      const crime = engine.explainHex(
+        cell.h3Index,
+        "p90",
+        "morning",
+        pinA,
+        null,
+      ).crime!;
+      expect(crime.percentileRank).toBeGreaterThanOrEqual(1);
+      expect(crime.percentileRank).toBeLessThanOrEqual(100);
+      expect(crime.residentialRatePer1k).toBe(cell.crimeRatePer1k);
+      const rate = crime.residentialRatePer1k;
+      const pct = crime.percentileRank;
       const existing = percentileByRate.get(rate);
       if (existing === undefined) {
         percentileByRate.set(rate, pct);

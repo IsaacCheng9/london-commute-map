@@ -5,6 +5,7 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
+  parseCrimeBinary,
   parseH3WalksBinary,
   type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
@@ -5453,11 +5454,11 @@ describe("routerWorker message handler", () => {
         const cell0 = isoMsg.payload.cells[0]!;
         const cell1 = isoMsg.payload.cells[1]!;
         expect(cell0.crimeRatePer1k).toBeUndefined();
-        expect(cell0.crimePercentile).toBeUndefined();
-        expect(cell0.crimeHighFootfall).toBeUndefined();
+        expect("crimePercentile" in cell0).toBe(false);
+        expect("crimeHighFootfall" in cell0).toBe(false);
         expect(cell1.crimeRatePer1k).toBe(148.5);
-        expect(cell1.crimePercentile).toBe(92);
-        expect(cell1.crimeHighFootfall).toBe(true);
+        expect("crimePercentile" in cell1).toBe(false);
+        expect("crimeHighFootfall" in cell1).toBe(false);
       }
 
       await handler({
@@ -5504,5 +5505,77 @@ describe("routerWorker message handler", () => {
         expect(zeroExp.explanation.crime).toBeUndefined();
       }
     }
+  });
+
+  it("reports hasCrime: false in INIT_READY when crime.bin is valid but empty", async () => {
+    const emptyLcmc = new ArrayBuffer(16);
+    const bytes = new Uint8Array(emptyLcmc);
+    const view = new DataView(emptyLcmc);
+    bytes.set([76, 67, 77, 67], 0); // "LCMC"
+    view.setUint16(4, 1, true);
+    view.setUint16(6, 0, true);
+    view.setUint32(8, 0, true);
+    view.setUint16(12, 0, true);
+    view.setUint16(14, 0, true);
+    const emptyCrime = parseCrimeBinary(bytes);
+
+    const baseBundle = makeMockBundle();
+    const bundle: RemoteSnapshotBundle = {
+      ...baseBundle,
+      crime: emptyCrime,
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "2026-10-01-empty-crime",
+        builtAtUtc: "2026-10-01T00:00:00Z",
+        modes: ["tube"],
+        coverageNote: "Tube",
+        stations: 2,
+        hexes: 2,
+        delayProfiles: 14,
+        hasCrime: true,
+      },
+    };
+
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [25, 15],
+        p50_mins: [28, 18],
+        p90_mins: [32, 24],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: vi.fn(() => router) },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "wasm",
+      hasCrime: false,
+    });
   });
 });
