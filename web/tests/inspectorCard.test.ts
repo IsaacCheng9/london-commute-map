@@ -348,6 +348,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     expect(housingBlock).not.toBeNull();
     expect(housingBlock?.[1]).toMatch(/\bdisplay\s*:\s*grid\b/);
+    expect(housingBlock?.[1]).toMatch(/\brow-gap\s*:\s*0\b/);
 
     const metricBlock = stylesCss.match(
       /(?:^|\n)\.housing-metric\s*\{([^}]*)\}/,
@@ -355,5 +356,6 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(metricBlock).not.toBeNull();
     expect(metricBlock?.[1]).toMatch(/\bdisplay\s*:\s*grid\b/);
     expect(metricBlock?.[1]).toMatch(/\bgrid-template-rows\s*:\s*subgrid\b/);
+    expect(metricBlock?.[1]).toMatch(/\bgrid-row\s*:\s*span\s+3\b/);
   });
 });

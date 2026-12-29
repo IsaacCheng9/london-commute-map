@@ -1029,8 +1029,6 @@ body {
   display: grid;
   grid-template-rows: subgrid;
   grid-row: span 3;
-  row-gap: 0;
-  align-content: start;
 }
 
 .housing-metric__label {
