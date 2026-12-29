@@ -619,6 +619,10 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       ["Bakerloo line to Waterloo", "bakerloo", "waterloo-city"],
       ["Circle line to Hammersmith", "circle", "hammersmith-city"],
       ["District line to Victoria", "district", "victoria"],
+      // Destinations matching earlier TUBE_LINE_PATTERNS entries fail this
+      // rendered check directly if the start anchor is removed.
+      ["Victoria line to Central", "victoria", "central"],
+      ["Piccadilly line to Bakerloo", "piccadilly", "bakerloo"],
     ];
 
     const container = document.createElement("aside");
@@ -714,7 +718,23 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     }
   });
 
-  it("defines CSS rules for all 11 .mode-tag--tube-<slug> classes after .mode-tag--tube", async () => {
+  it("defines CSS rules for all 11 .mode-tag--tube-<slug> classes after .mode-tag--tube with >= 4.5:1 WCAG AA contrast", async () => {
+    type Rgb = readonly [number, number, number];
+    const relativeLuminance = ([r, g, b]: Rgb): number => {
+      const linearise = (channel: number): number => {
+        const srgb = channel / 255;
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      };
+      return (
+        0.2126 * linearise(r) + 0.7152 * linearise(g) + 0.0722 * linearise(b)
+      );
+    };
+    const contrastRatio = (fg: Rgb, bg: Rgb): number => {
+      const l1 = relativeLuminance(fg);
+      const l2 = relativeLuminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
     const nodeFsModule = "node:fs";
     const nodePathModule = "node:path";
     const nodeUrlModule = "node:url";
@@ -742,10 +762,54 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
         `(?:^|\\n)\\.mode-tag--tube-${slug}\\s*\\{([^}]*)\\}`,
       );
       const match = stylesCss.match(rulePattern);
-      expect(match, `Missing CSS rule for .mode-tag--tube-${slug}`).not.toBeNull();
+      expect(
+        match,
+        `Missing CSS rule for .mode-tag--tube-${slug}`,
+      ).not.toBeNull();
       expect(match!.index).toBeGreaterThan(baseTubeIdx);
-      expect(match![1]).toMatch(/\bbackground\s*:/);
-      expect(match![1]).toMatch(/\bcolor\s*:/);
+
+      const declarations = match![1] ?? "";
+      const bgMatch = declarations.match(
+        /\bbackground\s*:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d*\.?\d+)\s*\)/,
+      );
+      expect(
+        bgMatch,
+        `Missing rgba() background for .mode-tag--tube-${slug}`,
+      ).not.toBeNull();
+      const fgMatch = declarations.match(/\bcolor\s*:\s*#([0-9a-fA-F]{6})\b/);
+      expect(
+        fgMatch,
+        `Missing #rrggbb color for .mode-tag--tube-${slug}`,
+      ).not.toBeNull();
+
+      const [, rStr, gStr, bStr, aStr] = bgMatch!;
+      const alpha = Number(aStr);
+      expect(
+        alpha,
+        `Invalid alpha for .mode-tag--tube-${slug}`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        alpha,
+        `Invalid alpha for .mode-tag--tube-${slug}`,
+      ).toBeLessThanOrEqual(1);
+
+      // Composite translucent tint over the #ffffff .leg-item card surface.
+      const bg: Rgb = [
+        Number(rStr) * alpha + 255 * (1 - alpha),
+        Number(gStr) * alpha + 255 * (1 - alpha),
+        Number(bStr) * alpha + 255 * (1 - alpha),
+      ];
+      const hex = fgMatch![1]!;
+      const fg: Rgb = [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16),
+      ];
+      const ratio = contrastRatio(fg, bg);
+      expect(
+        ratio,
+        `.mode-tag--tube-${slug} contrast ratio ${ratio.toFixed(2)}:1 is below WCAG AA 4.5:1`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
