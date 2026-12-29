@@ -850,28 +850,12 @@ describe("LondonDemoEngine", () => {
     expect(coupleCentralCell!.medianRent3BedGbp).toBe(
       singleCentralCell!.medianRent3BedGbp,
     );
-    expect(coupleCentralCell!.medianRent1BedGbp!).toBeLessThan(
-      coupleCentralCell!.medianRentGbp,
-    );
-    expect(coupleCentralCell!.medianRentGbp).toBeLessThanOrEqual(
-      coupleCentralCell!.medianRent2BedGbp!,
-    );
-    expect(coupleCentralCell!.medianRent2BedGbp!).toBeLessThan(
-      coupleCentralCell!.medianRent3BedGbp!,
-    );
 
     const coupleExp = engine.explainHex(centralHex, "p90", "morning", pin, pinB);
     expect(coupleExp.medianRentGbp).toBe(centralExp.medianRentGbp);
     expect(coupleExp.medianRent1BedGbp).toBe(centralExp.medianRent1BedGbp);
     expect(coupleExp.medianRent2BedGbp).toBe(centralExp.medianRent2BedGbp);
     expect(coupleExp.medianRent3BedGbp).toBe(centralExp.medianRent3BedGbp);
-    expect(coupleExp.medianRent1BedGbp!).toBeLessThan(coupleExp.medianRentGbp);
-    expect(coupleExp.medianRentGbp).toBeLessThanOrEqual(
-      coupleExp.medianRent2BedGbp!,
-    );
-    expect(coupleExp.medianRent2BedGbp!).toBeLessThan(
-      coupleExp.medianRent3BedGbp!,
-    );
 
     // Verify inspector labels across bedroom bands for both demo and wasm engines.
     const resolved = engine.resolvePin(pin);

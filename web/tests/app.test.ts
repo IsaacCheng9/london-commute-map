@@ -944,7 +944,23 @@ describe("application routing and map interactions", () => {
       "No mapped station within a 20-minute walk of SE15 4QN.",
     );
 
-    // 3. Clicking "Set workplace" updates pinA with the real place label, syncs URL, and recomputes.
+    // 3. Clicking "Set workplace" clears any active route overlay, updates pinA, syncs URL, and recomputes.
+    clickMap();
+    const explainBeforeWorkplace = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainBeforeWorkplace.requestId,
+      explanation: engine.explainHex(
+        explainBeforeWorkplace.h3Index,
+        explainBeforeWorkplace.mode,
+        explainBeforeWorkplace.trip,
+        explainBeforeWorkplace.pinA,
+        explainBeforeWorkplace.pinB,
+      ),
+    });
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(routeStops()?.features.length).toBeGreaterThan(0);
+
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
@@ -959,7 +975,9 @@ describe("application routing and map interactions", () => {
       lng: -0.0688,
       lat: 51.4712,
     });
-    expect(window.location.search).toBe("?a=51.4712,-0.0688&al=SE15%204QN");
+    expect(window.location.search).toBe(
+      `?a=51.4712,-0.0688&al=SE15%204QN&hex=${h3Index}`,
+    );
     expect(routeLines()?.features).toEqual([]);
     expect(routeStops()?.features).toEqual([]);
     expect(easeTo).toHaveBeenLastCalledWith(

@@ -261,6 +261,17 @@ describe("urlState", () => {
     expect(parsed.pinA.label).toBe(label);
     expect(serializeUrlState(parsed)).toBe(qs);
 
+    const overlongQs = `?a=51.5138,-0.0984&al=${encodeURIComponent(`  ${label}extra  `)}&couple=1&b=51.52,-0.08&bl=${encodeURIComponent(`${"b".repeat(80)}\u{1F3E0}`)}`;
+    const parsedOverlong = parseUrlState(overlongQs, base);
+    expect(parsedOverlong.pinA.label).toBe(label);
+    expect(parsedOverlong.pinB.label).toBe("b".repeat(80));
+    expect(serializeUrlState(parsedOverlong)).toBe(
+      `${qs}&couple=1&b=51.52,-0.08&bl=${"b".repeat(80)}`,
+    );
+
+    const whitespaceOnly = parseUrlState("?a=51.5138,-0.0984&al=%20%20%09", base);
+    expect(whitespaceOnly.pinA.label).toBe("Custom Pin");
+
     const overlong = withPatch({
       pinA: {
         lat: 51.5138,

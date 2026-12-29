@@ -894,15 +894,27 @@ describe("snapshotClient manifest parsing and optional loading", () => {
   });
 
   it("parses naive ISO timestamps as UTC and collapses newlines in fallback dates", () => {
-    for (const naiveIso of ["2026-12-28T00:15:00", "2026-12-28T23:45:00"]) {
-      expect(
-        formatSnapshotManifestNotice({
-          ...validManifestInput,
-          builtAtUtc: naiveIso,
-        }),
-      ).toBe(
-        "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
-      );
+    const parseSpy = vi.spyOn(Date, "parse");
+    try {
+      for (const [naiveIso, expectedUtcMs] of [
+        ["2026-12-28T00:15:00", Date.UTC(2026, 11, 28, 0, 15, 0)],
+        ["2026-12-28T23:45:00", Date.UTC(2026, 11, 28, 23, 45, 0)],
+      ] as const) {
+        parseSpy.mockClear();
+        expect(
+          formatSnapshotManifestNotice({
+            ...validManifestInput,
+            builtAtUtc: naiveIso,
+          }),
+        ).toBe(
+          "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 hexes.",
+        );
+        expect(parseSpy).toHaveBeenCalledTimes(1);
+        expect(parseSpy).toHaveBeenCalledWith(`${naiveIso}Z`);
+        expect(parseSpy).toHaveReturnedWith(expectedUtcMs);
+      }
+    } finally {
+      parseSpy.mockRestore();
     }
 
     expect(
