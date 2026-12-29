@@ -14,6 +14,7 @@ import {
   isHomebound,
   resolveCommuteTimes,
   type CommuteTimes,
+  type CrimeSummary,
   type EngineSource,
   type HexExplanation,
   type ReliabilityMode,
@@ -76,6 +77,53 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
     if (pattern.test(trimmed)) return slug;
   }
   return null;
+}
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function formatOrdinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) {
+    return `${n}th`;
+  }
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+function formatCrimePeriod(crime: CrimeSummary, demo: boolean): string | null {
+  if (demo) {
+    return "Illustrative";
+  }
+  if (crime.monthsCovered < 1 || crime.latestYearMonth <= 0) {
+    return null;
+  }
+  const year = Math.floor(crime.latestYearMonth / 12);
+  const monthLabel = SHORT_MONTHS[crime.latestYearMonth % 12];
+  if (!monthLabel) {
+    return null;
+  }
+  return `${crime.monthsCovered} mo to ${monthLabel} ${year}`;
 }
 
 function formatMinutes(value: number | null): string {
@@ -306,6 +354,10 @@ export class HexInspectorCard {
 
     housingSection.append(rentBox, priceBox);
 
+    const crimeSection = explanation.crime
+      ? this.renderCrimeSection(explanation.crime, demo)
+      : null;
+
     // Degradation Driver Callout
     const driverSection = document.createElement("section");
     driverSection.className = "inspector-driver";
@@ -356,6 +408,7 @@ export class HexInspectorCard {
       header,
       horizonSection,
       housingSection,
+      ...(crimeSection ? [crimeSection] : []),
       driverSection,
       legsSection,
     ];
@@ -403,6 +456,69 @@ export class HexInspectorCard {
     sections.push(disclosure);
 
     this.root.append(...sections);
+  }
+
+  private renderCrimeSection(crime: CrimeSummary, demo: boolean): HTMLElement {
+    const section = document.createElement("section");
+    section.className = "inspector-section inspector-crime";
+
+    const head = document.createElement("div");
+    head.className = "inspector-crime__head";
+
+    const title = document.createElement("h3");
+    title.className = "inspector-section__title";
+    title.textContent = "Residential Crime";
+    head.append(title);
+
+    const periodText = formatCrimePeriod(crime, demo);
+    if (periodText) {
+      const period = document.createElement("span");
+      period.className = "inspector-crime__period";
+      period.textContent = periodText;
+      head.append(period);
+    }
+
+    const headline = document.createElement("div");
+    headline.className = "inspector-crime__headline";
+
+    const rate = document.createElement("strong");
+    rate.className = "inspector-crime__rate";
+    rate.textContent = `${crime.residentialRatePer1k.toFixed(1)} / 1k`;
+    headline.append(rate);
+
+    if (crime.percentileRank >= 1 && crime.percentileRank <= 100) {
+      const pct = document.createElement("span");
+      pct.className = "inspector-crime__pct";
+      pct.textContent = `${formatOrdinal(crime.percentileRank)} pct in London`;
+      headline.append(pct);
+    }
+
+    const breakdown = document.createElement("p");
+    breakdown.className = "inspector-crime__breakdown";
+    breakdown.textContent =
+      `Violence ${crime.violenceRatePer1k.toFixed(1)}` +
+      ` \u00b7 ASB & order ${crime.asbOrderRatePer1k.toFixed(1)}` +
+      ` \u00b7 Burglary/robbery ${crime.burglaryRobberyRatePer1k.toFixed(1)}` +
+      ` \u00b7 Vehicle ${crime.vehicleRatePer1k.toFixed(1)}`;
+
+    section.append(head, headline, breakdown);
+
+    if (crime.totalRatePer1k > crime.residentialRatePer1k) {
+      const total = document.createElement("p");
+      total.className = "inspector-crime__total";
+      total.textContent = `All crime incl. theft: ${crime.totalRatePer1k.toFixed(1)} / 1k`;
+      section.append(total);
+    }
+
+    if (crime.highFootfall) {
+      const caveat = document.createElement("p");
+      caveat.className = "inspector-crime__caveat";
+      caveat.textContent =
+        "High-footfall area \u2013 resident-based rate may appear elevated";
+      section.append(caveat);
+    }
+
+    return section;
   }
 
   private renderLegList(
