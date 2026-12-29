@@ -167,6 +167,47 @@ function parseBooleanFlag(raw: string | null): boolean | null {
   return null;
 }
 
+/**
+ * Retired workplace preset slugs preserved so legacy shared URLs (e.g.
+ * ?a=farringdon or ?b=stratford) still resolve cleanly as custom pins.
+ */
+const LEGACY_OFFICE_HUBS: ReadonlyMap<string, PinInput> = new Map([
+  [
+    "farringdon",
+    {
+      lng: -0.1053,
+      lat: 51.5203,
+      label: "Farringdon",
+    },
+  ],
+  [
+    "old_street",
+    {
+      lng: -0.0873,
+      lat: 51.5263,
+      label: "Old Street",
+    },
+  ],
+  [
+    "paddington",
+    {
+      lng: -0.1759,
+      lat: 51.5154,
+      label: "Paddington",
+    },
+  ],
+  [
+    "stratford",
+    {
+      // Place inside H3 cell 89194e699d7ffff so the live WASM snapshot snaps to
+      // Stratford (0-minute walk) instead of Stratford DLR.
+      lng: -0.0013,
+      lat: 51.5427,
+      label: "Stratford",
+    },
+  ],
+]);
+
 function findOfficeHub(raw: string): OfficeHub | undefined {
   // Match canonical hub IDs first, then primary station IDs (e.g. "bank").
   return (
@@ -215,6 +256,10 @@ function parsePin(
   const hub = findOfficeHub(trimmed);
   if (hub) {
     return hubToPinInput(hub);
+  }
+  const legacyHub = LEGACY_OFFICE_HUBS.get(trimmed);
+  if (legacyHub) {
+    return { ...legacyHub };
   }
 
   const parts = trimmed.split(",");
