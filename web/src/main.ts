@@ -49,6 +49,48 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "selectedHexId",
 ];
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy execCommand copy when Clipboard API is denied.
+    }
+  }
+  if (
+    typeof document === "undefined" ||
+    typeof document.execCommand !== "function"
+  ) {
+    return false;
+  }
+  const previousFocus =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "-9999px";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    previousFocus?.focus();
+  }
+}
+
 function bootstrap(): void {
   const mapEl = document.getElementById("map");
   const panelEl = document.getElementById("control-panel");
@@ -190,6 +232,42 @@ function bootstrap(): void {
     onToggleMobileSheet: () => {
       setState({ mobileSheetExpanded: !state.mobileSheetExpanded });
       refreshControlPanel();
+    },
+    onShareLink: async () => {
+      writeUrlState(state);
+      return copyTextToClipboard(window.location.href);
+    },
+    onReset: () => {
+      const defaults = createInitialAppState();
+      setState({
+        mode: defaults.mode,
+        trip: defaults.trip,
+        morningArriveMins: defaults.morningArriveMins,
+        eveningDepartMins: defaults.eveningDepartMins,
+        satLateDepartMins: defaults.satLateDepartMins,
+        maxCutoffMins: defaults.maxCutoffMins,
+        maxRentGbp: defaults.maxRentGbp,
+        rentBedrooms: defaults.rentBedrooms,
+        overlayMode: defaults.overlayMode,
+        coupleMode: defaults.coupleMode,
+        pinA: defaults.pinA,
+        pinB: defaults.pinB,
+        interactionMode: defaults.interactionMode,
+        selectedHexId: defaults.selectedHexId,
+        explanation: null,
+        routingError: undefined,
+      });
+      locationSearch.clear();
+      mapController.setInteractionMode(defaults.interactionMode);
+      mapController.setOverlayMode(defaults.overlayMode);
+      mapController.setSelectedHex(null);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
+      if (!routingReady) {
+        refreshVisualLayers();
+        return;
+      }
+      void recomputeIsochrone();
     },
   });
 

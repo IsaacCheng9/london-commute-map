@@ -1483,6 +1483,206 @@ describe("application routing and map interactions", () => {
     expect(el("#inspector-card").hidden).toBe(true);
     expect(routeLines()?.features).toEqual([]);
   });
+
+  it("copies the synced URL via Share link, shows timed feedback, and handles clipboard errors", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
+    const statusEl = el(".header-actions .sr-only");
+    expect(shareBtn.textContent).toBe("Share link");
+    expect(statusEl.getAttribute("aria-live")).toBe("polite");
+
+    // Mutate state so the shared URL includes active parameters.
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+
+    shareBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining("?cutoff=45"),
+    );
+    expect(shareBtn.textContent).toBe("Link copied");
+    expect(shareBtn.classList.contains("is-copied")).toBe(true);
+    expect(statusEl.textContent).toBe("Link copied to clipboard.");
+
+    // A second click resets the 2000ms timer cleanly.
+    vi.advanceTimersByTime(1500);
+    shareBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(1000);
+    expect(shareBtn.textContent).toBe("Link copied");
+    vi.advanceTimersByTime(1000);
+    expect(shareBtn.textContent).toBe("Share link");
+    expect(shareBtn.classList.contains("is-copied")).toBe(false);
+    expect(statusEl.textContent).toBe("");
+
+    // Falls back to execCommand when Clipboard API rejects.
+    const originalExecCommand = document.execCommand;
+    const execCommandMock = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", {
+      value: execCommandMock,
+      configurable: true,
+    });
+    try {
+      writeText.mockRejectedValueOnce(new Error("Permission denied"));
+      shareBtn.focus();
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(execCommandMock).toHaveBeenCalledWith("copy");
+      expect(shareBtn.textContent).toBe("Link copied");
+      expect(document.activeElement).toBe(shareBtn);
+      vi.advanceTimersByTime(2000);
+      expect(shareBtn.textContent).toBe("Share link");
+
+      // When both Clipboard API and execCommand fail, show clean error feedback.
+      writeText.mockRejectedValueOnce(new Error("Permission denied"));
+      execCommandMock.mockReturnValueOnce(false);
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shareBtn.textContent).toBe("Copy failed");
+      expect(shareBtn.classList.contains("is-error")).toBe(true);
+      expect(statusEl.textContent).toBe("Could not copy link to clipboard.");
+
+      vi.advanceTimersByTime(2000);
+      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.classList.contains("is-error")).toBe(false);
+    } finally {
+      Object.defineProperty(document, "execCommand", {
+        value: originalExecCommand,
+        configurable: true,
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it("enables Reset when settings diverge from defaults and restores defaults while preserving engine metadata", async () => {
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(true);
+
+    // Switch to WASM with a custom snapshot notice to verify Reset preserves them.
+    el(".hub-chip:nth-child(2)").click();
+    const hubReq = next("COMPUTE_ISOCHRONE");
+    const hubResult = engine.computeIsochrone(hubReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...hubResult,
+        engineSource: "wasm",
+        snapshotNotice: "Snapshot 2026-12-28 loaded.",
+        cells: hubResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(resetBtn.disabled).toBe(false);
+
+    // Change filters, bedroom band, overlay, couple mode, search query, map-pick, and selected hex.
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+
+    const rent = el("#rent-slider") as HTMLInputElement;
+    rent.value = "2200";
+    rent.dispatchEvent(new Event("input"));
+
+    document
+      .querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Property size for monthly rent"] button',
+      )[2]!
+      .click();
+    el(".segmented-control:last-child button:last-child").click();
+    el(".couple-toggle input").click();
+    await route("wasm");
+
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+    searchInput.value = "Hatfield";
+    searchInput.dispatchEvent(new Event("input"));
+    expect(el(".search-results").hidden).toBe(false);
+
+    // Click Reset and verify every setting, overlay, inspector, search, and URL resets.
+    resetBtn.click();
+
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(el(".pin-b-section").hidden).toBe(true);
+    expect(searchInput.value).toBe("");
+    expect(el(".search-results").hidden).toBe(true);
+    expect(routeLines()).toEqual({ type: "FeatureCollection", features: [] });
+    expect(routeStops()).toEqual({ type: "FeatureCollection", features: [] });
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      "commute-hexes-fill",
+      "fill-color",
+      getHexFillColorExpression("commute"),
+    );
+
+    const resetCompute = next("COMPUTE_ISOCHRONE");
+    expect(resetCompute.payload).toMatchObject({
+      mode: "p90",
+      trip: "morning",
+      morningArriveMins: 540,
+      eveningDepartMins: 1050,
+      satLateDepartMins: 1410,
+      maxCutoffMins: 60,
+      pinA: { hubId: "kings_cross" },
+      pinB: null,
+    });
+    expect(el(".pill--engine").textContent).toBe("WASM Engine");
+    expect(el(".panel-footnote").textContent).toBe(
+      "Snapshot 2026-12-28 loaded.",
+    );
+
+    const resetResult = engine.computeIsochrone(resetCompute.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...resetResult,
+        engineSource: "wasm",
+        cells: resetResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(resetBtn.disabled).toBe(true);
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
+    expect((el("#rent-slider") as HTMLInputElement).value).toBe("4000");
+    expect(
+      document
+        .querySelectorAll<HTMLButtonElement>(
+          '[aria-label="Property size for monthly rent"] button',
+        )[0]!
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(el(".pill--engine").textContent).toBe("WASM Engine");
+    expect(el(".panel-footnote").textContent).toBe(
+      "Snapshot 2026-12-28 loaded.",
+    );
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {
