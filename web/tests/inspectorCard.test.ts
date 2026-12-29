@@ -358,4 +358,60 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(metricBlock?.[1]).toMatch(/\bgrid-template-rows\s*:\s*subgrid\b/);
     expect(metricBlock?.[1]).toMatch(/\bgrid-row\s*:\s*span\s+3\b/);
   });
+
+  it("renders a bus route leg with the .mode-tag--bus badge and preserves bus stop names", async () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      bestStationName: "Dalston Junction (Bus)",
+      walkMins: 3,
+      legs: [
+        {
+          routeName: "Bus 38",
+          mode: "bus",
+          fromStop: "Dalston Junction (Bus)",
+          toStop: "Angel (Bus)",
+          durationMins: 14,
+          cancelRatePct: 2.0,
+          p90DelayMins: 6.5,
+        },
+      ],
+    });
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    expect(container.querySelector(".inspector-card__title")?.textContent).toBe(
+      "Dalston Junction (Bus)",
+    );
+
+    const busTag = container.querySelector(".mode-tag--bus");
+    expect(busTag).not.toBeNull();
+    expect(busTag?.textContent).toBe("Bus");
+
+    const legRows = Array.from(container.querySelectorAll(".leg-item")).map(
+      (node) => node.textContent ?? "",
+    );
+    expect(legRows[0]).toContain("Walk to Dalston Junction (Bus)");
+    expect(legRows[1]).toContain("Bus 38");
+    expect(legRows[1]).toContain("Dalston Junction (Bus) \u2192 Angel (Bus)");
+
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+    expect(stylesCss).toMatch(/\.mode-tag--bus\s*\{[^}]*color\s*:\s*#c62828/i);
+  });
 });

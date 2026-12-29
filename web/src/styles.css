@@ -1257,6 +1257,11 @@ body {
   color: #0b6e6e;
 }
 
+.mode-tag--bus {
+  background: rgba(198, 40, 40, 0.13);
+  color: #c62828;
+}
+
 .inspector-disclosure {
   display: flex;
   flex-direction: column;

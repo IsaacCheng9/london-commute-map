@@ -7,7 +7,8 @@ export type TransitMode =
   | "tube"
   | "elizabeth"
   | "overground"
-  | "dlr";
+  | "dlr"
+  | "bus";
 
 export const RELIABILITY_MODES: readonly ReliabilityMode[] = [
   "scheduled",
@@ -212,7 +213,7 @@ export function effectiveWeekdayTrip(
 
 /** Describe how the source of real snapshot data differs between modes. */
 export const RELIABILITY_DATA_NOTICE =
-  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, so they cannot show how individual services perform.";
+  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL rail legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, and TfL bus legs use calibrated network-level congestion profiles rather than service-level data.";
 
 export interface OfficeHub {
   readonly id: string;
@@ -344,6 +345,7 @@ export interface IsochroneRequest {
   readonly satLateDepartMins?: number;
   readonly accessMode?: AccessMode;
   readonly maxAccessMins?: number;
+  readonly includeBuses?: boolean;
 }
 
 export interface IsochroneResponse {
@@ -432,6 +434,7 @@ export type WorkerRequest =
       readonly satLateDepartMins?: number;
       readonly accessMode?: AccessMode;
       readonly maxAccessMins?: number;
+      readonly includeBuses?: boolean;
     };
 
 export type WorkerResponse =
@@ -440,7 +443,12 @@ export type WorkerResponse =
       readonly requestId: number;
       readonly engineSource: EngineSource;
       readonly hasCycles?: boolean;
+      readonly hasBuses?: boolean;
       readonly notice?: string;
+    }
+  | {
+      readonly type: "BUSES_READY";
+      readonly available: boolean;
     }
   | {
       readonly type: "ISOCHRONE_RESULT";

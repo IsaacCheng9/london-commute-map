@@ -32,6 +32,7 @@ const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   elizabeth: "Elizabeth Line",
   overground: "Overground",
   dlr: "DLR",
+  bus: "Bus",
 };
 
 function formatMinutes(value: number | null): string {

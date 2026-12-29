@@ -48,12 +48,20 @@ interface Times {
   num_hexes: number;
 }
 
+export const DEFAULT_WASM_NUM_DRAWS = 50;
+export const BUS_WASM_NUM_DRAWS = 25;
+
+export interface WasmEngineOptions {
+  readonly numDraws?: number;
+}
+
 const modes = {
   NationalRail: "national_rail",
   Dlr: "dlr",
   Tube: "tube",
   Overground: "overground",
   Elizabeth: "elizabeth",
+  Bus: "bus",
 } as const;
 
 interface JourneyLeg {
@@ -136,16 +144,17 @@ function queryArgs(
   trip: WeekdayTrip | "saturday",
   walk: number,
   targetTimeMins: number,
+  numDraws: number,
 ): QueryArgs {
   // Allow the office walk after arriving at work and before boarding for home.
   // The masks match the WINDOW_* constants in router-core.
   switch (trip) {
     case "morning":
-      return [0, targetTimeMins - walk, 1, 50, 42n];
+      return [0, targetTimeMins - walk, 1, numDraws, 42n];
     case "evening":
-      return [1, targetTimeMins + walk, 4, 50, 42n];
+      return [1, targetTimeMins + walk, 4, numDraws, 42n];
     case "saturday":
-      return [1, targetTimeMins + walk, 2, 50, 42n];
+      return [1, targetTimeMins + walk, 2, numDraws, 42n];
   }
 }
 
@@ -184,8 +193,11 @@ function routeLeg(
 }
 
 function stripPlatformSuffix(name: string): string | null {
-  const match = /^(.+?)\s+\([^()]+\)$/.exec(name);
-  return match?.[1]?.trim() ?? null;
+  const match = /^(.+?)\s+\(([^()]+)\)$/.exec(name);
+  if (!match) return null;
+  // Preserve " (Bus)" qualifiers so bus stops are never collapsed onto rail stations.
+  if (match[2] === "Bus") return null;
+  return match[1]?.trim() ?? null;
 }
 
 function accessModeCode(mode: AccessMode): number {
@@ -256,8 +268,20 @@ export class WasmEngine {
   };
 
   private readonly rents: RentSnapshot;
+  private readonly numDraws: number;
 
-  constructor(bindings: WasmRouterBindings, snapshots: RemoteSnapshotBundle) {
+  constructor(
+    bindings: WasmRouterBindings,
+    snapshots: RemoteSnapshotBundle,
+    options?: WasmEngineOptions,
+  ) {
+    const requestedDraws = options?.numDraws;
+    this.numDraws =
+      requestedDraws !== undefined &&
+      Number.isSafeInteger(requestedDraws) &&
+      requestedDraws > 0
+        ? requestedDraws
+        : DEFAULT_WASM_NUM_DRAWS;
     this.rents = snapshots.rents;
     this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
     this.cellTables.set("walk", this.walkTable);
@@ -538,7 +562,12 @@ export class WasmEngine {
     maxAccessMins: number,
   ): TripLookup {
     const table = this.getCellTable(accessMode);
-    const args = queryArgs(trip, target.snapWalkMins, targetTimeMins);
+    const args = queryArgs(
+      trip,
+      target.snapWalkMins,
+      targetTimeMins,
+      this.numDraws,
+    );
     const result = this.router.query_isochrone_with_access(
       target.stop,
       ...args,
@@ -726,6 +755,7 @@ export class WasmEngine {
         activeWindow,
         target.snapWalkMins,
         timeForWindow(activeWindow, resolvedTimes),
+        this.numDraws,
       );
       const exp = this.router.explain_hex_with_access(
         id,
@@ -818,7 +848,7 @@ export class WasmEngine {
         ? `Couple overlap is governed by ${useB ? b.label : a.label}. ${primary.driver}`
         : left.driver,
       reliabilityNotice:
-        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. Percentiles use 50 draws and may favour other stations. Saturday shows scheduled travel home.`,
+        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. Percentiles use ${this.numDraws} draws and may favour other stations. Saturday shows scheduled travel home.`,
     };
   }
 }

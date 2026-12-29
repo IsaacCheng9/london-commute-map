@@ -389,4 +389,40 @@ describe("buildRouteOverlayGeoJson", () => {
     expect(walks[0]?.geometry.coordinates).toEqual([homeCoords, firstCoords]);
     expect(walks[1]?.geometry.coordinates).toEqual([lastCoords, officeCoords]);
   });
+
+  it("emits bus transit lines and preserves (Bus) stop names on overlays", () => {
+    const busJourney = makeBaseExplanation({
+      bestStationName: "Dalston Junction (Bus)",
+      pinAStationName: "Dalston Junction (Bus)",
+      homeCoords: [-0.076, 51.546],
+      officeCoords: [-0.1238, 51.5308],
+      legs: [
+        {
+          routeName: "Bus 38",
+          mode: "bus",
+          fromStop: "Dalston Junction (Bus)",
+          toStop: "Angel (Bus)",
+          fromCoords: [-0.0755, 51.5462],
+          toCoords: [-0.1058, 51.5322],
+          durationMins: 14,
+          cancelRatePct: 2,
+          p90DelayMins: 6,
+        },
+      ],
+    });
+
+    const overlay = buildRouteOverlayGeoJson(busJourney);
+    const transit = overlay.lines.features.find(
+      (f) => f.properties.kind === "transit",
+    );
+    expect(transit?.properties).toEqual({
+      kind: "transit",
+      mode: "bus",
+      pin: "A",
+      routeName: "Bus 38",
+    });
+    expect(
+      overlay.stops.features.map((f) => f.properties.name),
+    ).toContain("Dalston Junction (Bus)");
+  });
 });

@@ -94,6 +94,27 @@ describe("describeCoverageGap", () => {
         "DLR, Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube or Tram station appear blank.",
     });
   });
+
+  it("maps Bus aliases canonically when present without flagging rail-only snapshots", () => {
+    expect(
+      describeCoverageGap("wasm", [
+        "Tube",
+        "DLR",
+        "Overground",
+        "Elizabeth line",
+        "National Rail",
+        "Bus",
+      ]),
+    ).toBeNull();
+
+    expect(
+      describeCoverageGap("wasm", ["Tube", "DLR", "tfl_bus", "London Buses"]),
+    ).toEqual({
+      label: "Tube, DLR & Bus only",
+      detail:
+        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube, DLR or Bus station appear blank.",
+    });
+  });
 });
 
 describe("CoverageBadge", () => {
