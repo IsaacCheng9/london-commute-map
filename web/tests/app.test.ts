@@ -978,7 +978,7 @@ describe("application routing and map interactions", () => {
     el(".search-result__main").click();
     expect(el(".search-feedback").hidden).toBe(false);
     expect(el(".search-feedback").textContent).toBe(
-      "No mapped station within a 30-minute walk of SE15 4QN.",
+      "SE15 4QN is outside the demo's mapped areas.",
     );
 
     // 3. Clicking "Set workplace" clears any active route overlay, updates pinA, syncs URL, and recomputes.
@@ -2395,10 +2395,10 @@ describe("station access mode and max access time app wiring", () => {
     await reply({
       type: "INIT_READY",
       requestId: initReq.requestId,
-      engineSource: "demo",
+      engineSource: "wasm",
       hasCycles: true,
     });
-    await route();
+    await route("wasm");
     listeners.get("style.load")?.({});
 
     // Default Walk mode tooltip labels station access in walk minutes.
@@ -2412,6 +2412,16 @@ describe("station access mode and max access time app wiring", () => {
       `(${walkFeatureProps.walkMins}m walk)`,
     );
 
+    // Search feedback in WASM walk mode quotes the walk limit for an unmapped cell.
+    const searchInput = el(".search-input") as HTMLInputElement;
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+    expect(el(".search-feedback").textContent).toBe(
+      "No mapped station within a 30-minute walk of SE15 4QN.",
+    );
+
     // Select Cycle mode.
     el('button[data-access-mode="cycle"]').click();
     const cycleIso = next("COMPUTE_ISOCHRONE");
@@ -2423,6 +2433,7 @@ describe("station access mode and max access time app wiring", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         ...cycleResult,
+        engineSource: "wasm",
         cells: cycleResult.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
@@ -2448,6 +2459,7 @@ describe("station access mode and max access time app wiring", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         ...engine.computeIsochrone(walk15Iso.payload),
+        engineSource: "wasm",
         cells: engine
           .computeIsochrone(walk15Iso.payload)
           .cells.filter((cell) => cell.h3Index === h3Index),
@@ -2476,7 +2488,6 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").textContent).toContain("min cycle to station");
 
     // Search feedback reflects cycle mode and 15 min cutoff.
-    const searchInput = el(".search-input") as HTMLInputElement;
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
@@ -2496,6 +2507,7 @@ describe("station access mode and max access time app wiring", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         ...engine.computeIsochrone(bothIso.payload),
+        engineSource: "wasm",
         cells: engine
           .computeIsochrone(bothIso.payload)
           .cells.filter((cell) => cell.h3Index === h3Index),
@@ -2770,6 +2782,115 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(el(".search-feedback").textContent).toBe(
       "No reachable station within a 15-minute walk of SE14 5AA.",
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it("shows demo mapped-areas copy for unmapped cells in demo mode while keeping access-limit feedback for excluded cells", async () => {
+    vi.useFakeTimers();
+    const unmappedLat = 51.466;
+    const unmappedLng = -0.068;
+    const excludedLat = 51.475;
+    const excludedLng = -0.055;
+    const excludedHex = latLngToCell(excludedLat, excludedLng, 9);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        const result = url.includes("SE14%205AA")
+          ? {
+              postcode: "SE14 5AA",
+              latitude: excludedLat,
+              longitude: excludedLng,
+              admin_district: "Lewisham",
+            }
+          : {
+              postcode: "SE15 4QN",
+              latitude: unmappedLat,
+              longitude: unmappedLng,
+              admin_district: "Southwark",
+            };
+        return new Response(JSON.stringify({ status: 200, result }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCycles: true,
+    });
+    const initialIso = next("COMPUTE_ISOCHRONE");
+    const excludedCell = {
+      h3Index: excludedHex,
+      scheduledMins: null,
+      p50Mins: null,
+      p90Mins: null,
+      satLateMins: null,
+      medianRentGbp: 2000,
+      medianRent1BedGbp: 1600,
+      medianRent2BedGbp: 2100,
+      medianRent3BedGbp: 2700,
+      medianPriceKGbp: 500,
+    };
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(initialIso.payload),
+        engineSource: "demo",
+        cells: [excludedCell],
+      },
+    });
+    listeners.get("style.load")?.({});
+
+    // Switch to Cycle mode and lower maxAccessMins to 15.
+    el('button[data-access-mode="cycle"]').click();
+    const cycleIso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(cycleIso.payload),
+        engineSource: "demo",
+        cells: [excludedCell],
+      },
+    });
+
+    const slider = el("#max-access-slider") as HTMLInputElement;
+    slider.value = "15";
+    slider.dispatchEvent(new Event("input"));
+    const cycle15Iso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(cycle15Iso.payload),
+        engineSource: "demo",
+        cells: [excludedCell],
+      },
+    });
+
+    // Unmapped hex in demo mode avoids quoting the slider's cycle limit.
+    const searchInput = el(".search-input") as HTMLInputElement;
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+    expect(el(".search-feedback").textContent).toBe(
+      "SE15 4QN is outside the demo's mapped areas.",
+    );
+
+    // Present hex excluded by maxAccessMins < 30 still reports the access limit.
+    searchInput.value = "SE14 5AA";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+    expect(el(".search-feedback").textContent).toBe(
+      "No reachable station within a 15-minute cycle of SE14 5AA.",
     );
     expect(requests).toHaveLength(0);
   });

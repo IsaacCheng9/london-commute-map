@@ -343,18 +343,24 @@ function bootstrap(): void {
         cell.satLateMins === null &&
         state.maxAccessMins < MAX_ACCESS_MINS;
       if (!cell || excludedByAccessLimit) {
-        const accessPhrase =
-          state.accessMode === "cycle"
-            ? `a ${state.maxAccessMins}-minute cycle`
-            : state.accessMode === "both"
-              ? `${state.maxAccessMins} minutes (walk or cycle)`
-              : `a ${state.maxAccessMins}-minute walk`;
-        const stationQualifier = excludedByAccessLimit
-          ? "reachable"
-          : "mapped";
-        locationSearch.setFeedback(
-          `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
-        );
+        if (!cell && state.engineSource === "demo") {
+          locationSearch.setFeedback(
+            `${place.label} is outside the demo's mapped areas.`,
+          );
+        } else {
+          const accessPhrase =
+            state.accessMode === "cycle"
+              ? `a ${state.maxAccessMins}-minute cycle`
+              : state.accessMode === "both"
+                ? `${state.maxAccessMins} minutes (walk or cycle)`
+                : `a ${state.maxAccessMins}-minute walk`;
+          const stationQualifier = excludedByAccessLimit
+            ? "reachable"
+            : "mapped";
+          locationSearch.setFeedback(
+            `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
+          );
+        }
         refreshControlPanel();
         return;
       }
