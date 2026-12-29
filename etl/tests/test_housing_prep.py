@@ -1970,7 +1970,7 @@ def test_prepare_ons_rents_long_format_bedroom_categories_into_rents_build(
         ons_rents_path=ons_out,
         out_path=rents_bin,
     )
-    assert build_res.bytes_written == 12 + 2 * 18
+    assert build_res.bytes_written == 12 + 2 * 22
     loaded = rents.read_rents_bin(rents_bin)
     by_hex = {row["hex_h3"]: row for row in loaded.to_dicts()}
     assert by_hex[h0] == {
@@ -1980,6 +1980,8 @@ def test_prepare_ons_rents_long_format_bedroom_categories_into_rents_build(
         "median_rent_2bed_gbp": 2950,
         "median_rent_3bed_gbp": 4100,
         "median_price_k_gbp": 0,
+        "price_sales_count": 0,
+        "last_sold_days": 0,
     }
     assert by_hex[h1] == {
         "hex_h3": h1,
@@ -1988,6 +1990,8 @@ def test_prepare_ons_rents_long_format_bedroom_categories_into_rents_build(
         "median_rent_2bed_gbp": 0,
         "median_rent_3bed_gbp": 3350,
         "median_price_k_gbp": 0,
+        "price_sales_count": 0,
+        "last_sold_days": 0,
     }
 
 

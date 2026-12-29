@@ -511,8 +511,8 @@ def test_hex_filter_preserves_lsoa_fallback_from_unfiltered_postcodes(
     assert table["median_price_k_gbp"].to_list() == [500]
 
 
-def test_lcmr_v2_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
-    """Verify exact LCMR v2 layout via struct.unpack and round-trip read."""
+def test_lcmr_v3_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
+    """Verify exact LCMR v3 layout via struct.unpack and round-trip read."""
     hexes = [item[0] for item in _distinct_london_hexes(3)]
     df = pl.DataFrame(
         {
@@ -522,17 +522,19 @@ def test_lcmr_v2_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
             "median_rent_2bed_gbp": pl.Series([0, 2250, 54000], dtype=pl.UInt16),
             "median_rent_3bed_gbp": pl.Series([0, 2900, 65535], dtype=pl.UInt16),
             "median_price_k_gbp": pl.Series([450, 0, 1250], dtype=pl.UInt16),
+            "price_sales_count": pl.Series([12, 0, 65535], dtype=pl.UInt16),
+            "last_sold_days": pl.Series([20450, 0, 20532], dtype=pl.UInt16),
         }
     )
     out_path = tmp_path / "nested" / "rents.bin"
     written = rents.write_rents_bin(df, out_path)
 
     raw = out_path.read_bytes()
-    assert written == len(raw) == 12 + 3 * 18
+    assert written == len(raw) == 12 + 3 * 22
 
     magic, version, flags, num_hexes = struct.unpack_from("<4sHHI", raw, 0)
     assert magic == b"LCMR"
-    assert version == 2
+    assert version == 3
     assert flags == 0
     assert num_hexes == 3
 
@@ -542,22 +544,26 @@ def test_lcmr_v2_exact_binary_layout_and_round_trip(tmp_path: Path) -> None:
     unpacked_2bed = struct.unpack_from("<3H", raw, 12 + 24 + 12)
     unpacked_3bed = struct.unpack_from("<3H", raw, 12 + 24 + 18)
     unpacked_prices = struct.unpack_from("<3H", raw, 12 + 24 + 24)
+    unpacked_counts = struct.unpack_from("<3H", raw, 12 + 24 + 30)
+    unpacked_days = struct.unpack_from("<3H", raw, 12 + 24 + 36)
     assert list(unpacked_hexes) == hexes
     assert list(unpacked_rents) == [0, 2150, 65535]
     assert list(unpacked_1bed) == [0, 1650, 42000]
     assert list(unpacked_2bed) == [0, 2250, 54000]
     assert list(unpacked_3bed) == [0, 2900, 65535]
     assert list(unpacked_prices) == [450, 0, 1250]
+    assert list(unpacked_counts) == [12, 0, 65535]
+    assert list(unpacked_days) == [20450, 0, 20532]
 
     loaded = rents.read_rents_bin(out_path)
     assert loaded.schema == rents.RENTS_SCHEMA
     assert loaded.equals(df)
 
 
-def test_read_rents_bin_decodes_legacy_lcmr_v1_and_write_accepts_3_col_df(
+def test_read_rents_bin_decodes_legacy_lcmr_v1_v2_and_write_accepts_partial_df(
     tmp_path: Path,
 ) -> None:
-    """Decode legacy LCMR v1 as zeros for bedroom bands and accept 3-col DF."""
+    """Decode legacy LCMR v1/v2 with zeroed extras and accept partial DFs."""
     hexes = [item[0] for item in _distinct_london_hexes(2)]
     v1_path = tmp_path / "legacy_v1.bin"
     v1_bytes = (
@@ -578,6 +584,8 @@ def test_read_rents_bin_decodes_legacy_lcmr_v1_and_write_accepts_3_col_df(
             "median_rent_2bed_gbp": 0,
             "median_rent_3bed_gbp": 0,
             "median_price_k_gbp": 650,
+            "price_sales_count": 0,
+            "last_sold_days": 0,
         },
         {
             "hex_h3": hexes[1],
@@ -586,10 +594,49 @@ def test_read_rents_bin_decodes_legacy_lcmr_v1_and_write_accepts_3_col_df(
             "median_rent_2bed_gbp": 0,
             "median_rent_3bed_gbp": 0,
             "median_price_k_gbp": 500,
+            "price_sales_count": 0,
+            "last_sold_days": 0,
         },
     ]
 
-    # Legacy 3-column DataFrame writes canonical LCMR v2 with 0 bedroom bands.
+    v2_path = tmp_path / "legacy_v2.bin"
+    v2_bytes = (
+        struct.pack("<4sHHI", b"LCMR", 2, 0, 2)
+        + struct.pack("<2Q", *hexes)
+        + struct.pack("<2H", 2400, 0)
+        + struct.pack("<2H", 1800, 0)
+        + struct.pack("<2H", 2500, 0)
+        + struct.pack("<2H", 3200, 0)
+        + struct.pack("<2H", 650, 500)
+    )
+    v2_path.write_bytes(v2_bytes)
+
+    loaded_v2 = rents.read_rents_bin(v2_path)
+    assert loaded_v2.schema == rents.RENTS_SCHEMA
+    assert loaded_v2.to_dicts() == [
+        {
+            "hex_h3": hexes[0],
+            "median_rent_gbp": 2400,
+            "median_rent_1bed_gbp": 1800,
+            "median_rent_2bed_gbp": 2500,
+            "median_rent_3bed_gbp": 3200,
+            "median_price_k_gbp": 650,
+            "price_sales_count": 0,
+            "last_sold_days": 0,
+        },
+        {
+            "hex_h3": hexes[1],
+            "median_rent_gbp": 0,
+            "median_rent_1bed_gbp": 0,
+            "median_rent_2bed_gbp": 0,
+            "median_rent_3bed_gbp": 0,
+            "median_price_k_gbp": 500,
+            "price_sales_count": 0,
+            "last_sold_days": 0,
+        },
+    ]
+
+    # Legacy 3-column DataFrame writes canonical LCMR v3 with zeroed extras.
     legacy_df = pl.DataFrame(
         {
             "hex_h3": pl.Series(hexes, dtype=pl.UInt64),
@@ -597,12 +644,18 @@ def test_read_rents_bin_decodes_legacy_lcmr_v1_and_write_accepts_3_col_df(
             "median_price_k_gbp": pl.Series([650, 500], dtype=pl.UInt16),
         }
     )
-    v2_path = tmp_path / "from_3col.bin"
-    written = rents.write_rents_bin(legacy_df, v2_path)
-    assert written == 12 + 2 * 18
-    assert rents.read_rents_bin(v2_path).equals(loaded_v1)
+    from_3col_path = tmp_path / "from_3col.bin"
+    written = rents.write_rents_bin(legacy_df, from_3col_path)
+    assert written == 12 + 2 * 22
+    assert rents.read_rents_bin(from_3col_path).equals(loaded_v1)
 
-    # Empty 3-column DataFrame also writes a valid 12-byte LCMR v2 header.
+    # Legacy 6-column DataFrame writes canonical LCMR v3 with zeroed v3 cols.
+    legacy_6col = loaded_v2.drop("price_sales_count", "last_sold_days")
+    from_6col_path = tmp_path / "from_6col.bin"
+    assert rents.write_rents_bin(legacy_6col, from_6col_path) == 12 + 2 * 22
+    assert rents.read_rents_bin(from_6col_path).equals(loaded_v2)
+
+    # Empty 3-column DataFrame also writes a valid 12-byte LCMR v3 header.
     empty_3col = pl.DataFrame(
         schema={
             "hex_h3": pl.UInt64(),
@@ -614,7 +667,7 @@ def test_read_rents_bin_decodes_legacy_lcmr_v1_and_write_accepts_3_col_df(
     assert rents.write_rents_bin(empty_3col, empty_path) == 12
     assert struct.unpack_from("<4sHHI", empty_path.read_bytes(), 0) == (
         b"LCMR",
-        2,
+        3,
         0,
         0,
     )
@@ -665,8 +718,8 @@ def test_read_rents_bin_rejects_corrupt_files(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="magic"):
         rents.read_rents_bin(p)
 
-    # Bad version (neither 1 nor 2)
-    for bad_ver in (0, 3):
+    # Bad version (not 1, 2, or 3)
+    for bad_ver in (0, 4):
         p = tmp_path / f"bad_version_{bad_ver}.bin"
         p.write_bytes(struct.pack("<4sHHI", b"LCMR", bad_ver, 0, 0))
         with pytest.raises(ValueError, match="version"):
@@ -674,8 +727,18 @@ def test_read_rents_bin_rejects_corrupt_files(tmp_path: Path) -> None:
 
     # Bad flags
     p = tmp_path / "bad_flags.bin"
-    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 2, 1, 0))
+    p.write_bytes(struct.pack("<4sHHI", b"LCMR", 3, 1, 0))
     with pytest.raises(ValueError, match="flags"):
+        rents.read_rents_bin(p)
+
+    # Truncated v3 body (v2-sized payload declared as version 3)
+    p = tmp_path / "v2_len_with_v3_header.bin"
+    p.write_bytes(
+        struct.pack("<4sHHI", b"LCMR", 3, 0, 2)
+        + struct.pack("<2Q", *hexes)
+        + struct.pack("<2H", 1000, 2000) * 5
+    )
+    with pytest.raises(ValueError, match="length"):
         rents.read_rents_bin(p)
 
     # Truncated v2 body (v1-sized payload declared as version 2)
@@ -1014,7 +1077,7 @@ def test_build_rents_snapshot_writes_bin_and_parquet(tmp_path: Path) -> None:
         total_hexes=2,
         hexes_with_rent=1,
         hexes_with_price=1,
-        bytes_written=12 + 2 * 18,
+        bytes_written=12 + 2 * 22,
     )
     bin_df = rents.read_rents_bin(out_bin)
     pq_df = pl.read_parquet(out_pq)
@@ -1552,6 +1615,8 @@ def test_empty_and_disjoint_inputs_return_empty_or_zero_metrics(
             "median_rent_2bed_gbp": 0,
             "median_rent_3bed_gbp": 0,
             "median_price_k_gbp": 0,
+            "price_sales_count": 0,
+            "last_sold_days": 0,
         }
     ]
 
@@ -1568,6 +1633,8 @@ def test_empty_and_disjoint_inputs_return_empty_or_zero_metrics(
             "median_rent_2bed_gbp": 0,
             "median_rent_3bed_gbp": 0,
             "median_price_k_gbp": 0,
+            "price_sales_count": 0,
+            "last_sold_days": 0,
         }
     ]
 
@@ -1747,6 +1814,8 @@ def test_bedroom_rent_bands_aliases_dedup_and_independent_fallbacks(
         "median_rent_2bed_gbp": 2550,
         "median_rent_3bed_gbp": 3100,
         "median_price_k_gbp": 0,
+        "price_sales_count": 0,
+        "last_sold_days": 0,
     }
     assert by_hex[h1] == {
         "hex_h3": h1,
@@ -1755,6 +1824,8 @@ def test_bedroom_rent_bands_aliases_dedup_and_independent_fallbacks(
         "median_rent_2bed_gbp": 2450,
         "median_rent_3bed_gbp": 3100,
         "median_price_k_gbp": 0,
+        "price_sales_count": 0,
+        "last_sold_days": 0,
     }
     assert by_hex[h2] == {
         "hex_h3": h2,
@@ -1763,16 +1834,18 @@ def test_bedroom_rent_bands_aliases_dedup_and_independent_fallbacks(
         "median_rent_2bed_gbp": 0,
         "median_rent_3bed_gbp": 0,
         "median_price_k_gbp": 0,
+        "price_sales_count": 0,
+        "last_sold_days": 0,
     }
 
     bin_path = tmp_path / "bands.bin"
     written = rents.write_rents_bin(table, bin_path)
-    assert written == 12 + 3 * 18
+    assert written == 12 + 3 * 22
     assert rents.read_rents_bin(bin_path).equals(table)
 
 
 def test_lcmr_v2_matches_rust_shared_golden_file(tmp_path: Path) -> None:
-    """Verify Python LCMR v2 encode/decode matches the Rust golden file."""
+    """Verify LCMR v2 decode matches the Rust golden file and writes v3."""
     golden = Path(__file__).parents[2] / "engine/router-core/tests/golden/rents_v2.bin"
     expected = pl.DataFrame(
         {
@@ -1784,12 +1857,288 @@ def test_lcmr_v2_matches_rust_shared_golden_file(tmp_path: Path) -> None:
             "median_rent_2bed_gbp": pl.Series([2100, 0], dtype=pl.UInt16),
             "median_rent_3bed_gbp": pl.Series([2700, 0], dtype=pl.UInt16),
             "median_price_k_gbp": pl.Series([500, 0], dtype=pl.UInt16),
+            "price_sales_count": pl.Series([0, 0], dtype=pl.UInt16),
+            "last_sold_days": pl.Series([0, 0], dtype=pl.UInt16),
         }
     )
 
     decoded = rents.read_rents_bin(golden)
+    assert decoded.schema == rents.RENTS_SCHEMA
     assert decoded.equals(expected)
 
-    written_path = tmp_path / "rents_v2.bin"
-    rents.write_rents_bin(expected, written_path)
-    assert written_path.read_bytes() == golden.read_bytes()
+    written_path = tmp_path / "rents_v3.bin"
+    assert rents.write_rents_bin(expected, written_path) == 12 + 2 * 22
+    assert rents.read_rents_bin(written_path).equals(expected)
+
+
+def _days_since_epoch(d: date) -> int:
+    """Return integer days since 1970-01-01 UTC."""
+    return (d - date(1970, 1, 1)).days
+
+
+def test_ppd_sample_metadata_direct_and_deduplicated_fallbacks(
+    tmp_path: Path,
+) -> None:
+    """Track exact count and latest date atomically across fallback levels."""
+    hexes = _distinct_london_hexes(7)
+    (
+        (h_direct, lat0, lon0),
+        (h_lsoa_multi_pc, lat1, lon1),
+        (h_two_lsoas, lat2, lon2),
+        (h_msoa_fb, lat3, lon3),
+        (h_lad_fb, lat4, lon4),
+        (h_none, lat5, lon5),
+        (h_lsoa2_donor, lat6, lon6),
+    ) = hexes
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd,msoa21cd,ladcd",
+                # h_direct: 3 direct sales -> wins at hex level.
+                f"SW1A 1AA,{lat0},{lon0},LSOA1,MSOA1,LAD1",
+                # h_lsoa_multi_pc: 3 postcodes all in LSOA1 (1 sale in hex ->
+                # falls back to LSOA1; must not triple-count LSOA1's 4 sales).
+                f"SW1A 1AB,{lat1},{lon1},LSOA1,MSOA1,LAD1",
+                f"SW1A 1AC,{lat1},{lon1},LSOA1,MSOA1,LAD1",
+                f"SW1A 1AD,{lat1},{lon1},LSOA1,MSOA1,LAD1",
+                # h_two_lsoas: 2 postcodes in LSOA1 (4 sales, med 475k) and 1
+                # in LSOA2 (3 sales, med 800k) -> median(475k, 800k) = 637.5k
+                # (rounds to 638k), deduplicated count = 4 + 3 = 7.
+                f"SW1A 2AA,{lat2},{lon2},LSOA1,MSOA1,LAD1",
+                f"SW1A 2AB,{lat2},{lon2},LSOA1,MSOA1,LAD1",
+                f"SW1A 2AC,{lat2},{lon2},LSOA2,MSOA1,LAD1",
+                # h_msoa_fb: 2 postcodes in LSOA3 (0 sales), MSOA1 (7 sales).
+                f"SW1A 3AA,{lat3},{lon3},LSOA3,MSOA1,LAD1",
+                f"SW1A 3AB,{lat3},{lon3},LSOA3,MSOA1,LAD1",
+                # h_lad_fb: 2 postcodes in LSOA4/MSOA2 (0 sales), LAD1 (7).
+                f"SW1A 4AA,{lat4},{lon4},LSOA4,MSOA2,LAD1",
+                f"SW1A 4AB,{lat4},{lon4},LSOA4,MSOA2,LAD1",
+                # h_none: isolated LAD2 with 1 sale (< 3) -> all zeros.
+                f"E1 6AN,{lat5},{lon5},LSOA9,MSOA9,LAD2",
+                # h_lsoa2_donor: holds the 3 sales in LSOA2 so h_two_lsoas has
+                # 0 direct sales and falls back to LSOA1 + LSOA2.
+                f"SW1A 5AA,{lat6},{lon6},LSOA2,MSOA1,LAD1",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                "price,postcode,date_of_transfer",
+                # 3 sales in h_direct (LSOA1): med 450k, max date 2025-03-10.
+                "400000,SW1A 1AA,2025-01-15",
+                "450000,SW1A 1AA,2025-02-20",
+                "500000,SW1A 1AA,2025-03-10",
+                # 1 sale in h_lsoa_multi_pc (LSOA1): LSOA1 has 4 sales,
+                # prices [400k, 450k, 500k, 900k] -> med 475k, max 2025-04-05.
+                "900000,SW1A 1AB,2025-04-05",
+                # 1 sale in h_none (LAD2 < 3 -> unqualified).
+                "750000,E1 6AN,2025-05-01",
+                # 3 sales in h_lsoa2_donor (LSOA2): med 800k, max 2025-08-18.
+                "700000,SW1A 5AA,2025-06-01",
+                "800000,SW1A 5AA,2025-07-12",
+                "900000,SW1A 5AA,2025-08-18",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_csv,
+        min_ppd_sales=3,
+    )
+    by_hex = {
+        row["hex_h3"]: (
+            row["median_price_k_gbp"],
+            row["price_sales_count"],
+            row["last_sold_days"],
+        )
+        for row in table.to_dicts()
+    }
+
+    # Direct hex wins: 3 sales, max date 2025-03-10 (NOT LSOA1's 2025-04-05).
+    assert by_hex[h_direct] == (450, 3, _days_since_epoch(date(2025, 3, 10)))
+    # LSOA1 donor fallback with 3 postcodes in LSOA1: 4 sales (NOT 12).
+    assert by_hex[h_lsoa_multi_pc] == (475, 4, _days_since_epoch(date(2025, 4, 5)))
+    # Hex spanning LSOA1 (2 postcodes, 4 sales, 475k) + LSOA2 (1 postcode,
+    # 3 sales, 800k): median(475, 800) = 637.5 -> 638, count = 4 + 3 = 7,
+    # max date = 2025-08-18.
+    assert by_hex[h_two_lsoas] == (638, 7, _days_since_epoch(date(2025, 8, 18)))
+    # MSOA1 fallback with 2 postcodes in same MSOA1: 7 sales (NOT 14),
+    # prices [400, 450, 500, 700, 800, 900, 900] -> med 700k.
+    assert by_hex[h_msoa_fb] == (700, 7, _days_since_epoch(date(2025, 8, 18)))
+    # LAD1 fallback with 2 postcodes in same LAD1: 7 sales (NOT 14).
+    assert by_hex[h_lad_fb] == (700, 7, _days_since_epoch(date(2025, 8, 18)))
+    # Direct hex donor for LSOA2: 3 sales, med 800k.
+    assert by_hex[h_lsoa2_donor] == (800, 3, _days_since_epoch(date(2025, 8, 18)))
+    # Unqualified hex: price=0 -> count=0 and last_sold_days=0.
+    assert by_hex[h_none] == (0, 0, 0)
+
+
+def test_ppd_winning_level_is_atomic_and_never_mixes_fallback_date(
+    tmp_path: Path,
+) -> None:
+    """Keep null date from winning direct hex instead of LSOA date."""
+    (h_direct, lat0, lon0), (h_peer, lat1, lon1) = _distinct_london_hexes(2)
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd",
+                f"SW1A 1AA,{lat0},{lon0},LSOA1",
+                f"SW1A 1AB,{lat1},{lon1},LSOA1",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                "price,postcode,date_of_transfer",
+                # h_direct qualifies with 3 sales, all with blank dates.
+                "400000,SW1A 1AA,",
+                "450000,SW1A 1AA,",
+                "500000,SW1A 1AA,",
+                # Sibling hex in LSOA1 has a valid recent date.
+                "900000,SW1A 1AB,2026-02-10",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_csv,
+        min_ppd_sales=3,
+    )
+    by_hex = {
+        row["hex_h3"]: (
+            row["median_price_k_gbp"],
+            row["price_sales_count"],
+            row["last_sold_days"],
+        )
+        for row in table.to_dicts()
+    }
+    # h_direct won at hex level: must keep count=3 and last_sold_days=0.
+    assert by_hex[h_direct] == (450, 3, 0)
+    # h_peer fell back to LSOA1: gets count=4 and LSOA1's 2026-02-10 date.
+    assert by_hex[h_peer] == (475, 4, _days_since_epoch(date(2026, 2, 10)))
+
+
+def test_ppd_without_date_column_and_pre_epoch_dates_zero_last_sold_days(
+    tmp_path: Path,
+) -> None:
+    """Zero last_sold_days when date_of_transfer is absent or <= 1970-01-01."""
+    (h0, lat0, lon0), (h1, lat1, lon1) = _distinct_london_hexes(2)
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd",
+                f"SW1A 1AA,{lat0},{lon0},L1",
+                f"SW1A 2AA,{lat1},{lon1},L2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 1. PPD without date_of_transfer preserves price_sales_count, zeros days.
+    ppd_no_date = tmp_path / "ppd_no_date.csv"
+    ppd_no_date.write_text(
+        "price,postcode\n400000,SW1A 1AA\n500000,SW1A 1AA\n600000,SW1A 1AA\n",
+        encoding="utf-8",
+    )
+    table_no_date = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_no_date,
+        min_ppd_sales=3,
+    )
+    by_hex = {
+        row["hex_h3"]: (
+            row["median_price_k_gbp"],
+            row["price_sales_count"],
+            row["last_sold_days"],
+        )
+        for row in table_no_date.to_dicts()
+    }
+    assert by_hex[h0] == (500, 3, 0)
+    assert by_hex[h1] == (0, 0, 0)
+
+    # 2. PPD with dates on or before 1970-01-01 clamps last_sold_days to 0.
+    ppd_epoch = tmp_path / "ppd_epoch.csv"
+    ppd_epoch.write_text(
+        "price,postcode,date_of_transfer\n"
+        "400000,SW1A 1AA,1969-12-31\n"
+        "500000,SW1A 1AA,1970-01-01\n"
+        "400000,SW1A 2AA,1970-01-01\n"
+        "500000,SW1A 2AA,1970-01-02\n",
+        encoding="utf-8",
+    )
+    table_epoch = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_epoch,
+        min_ppd_sales=2,
+    )
+    by_hex_epoch = {
+        row["hex_h3"]: (
+            row["median_price_k_gbp"],
+            row["price_sales_count"],
+            row["last_sold_days"],
+        )
+        for row in table_epoch.to_dicts()
+    }
+    assert by_hex_epoch[h0] == (450, 2, 0)
+    assert by_hex_epoch[h1] == (450, 2, 1)
+
+
+def test_ppd_sales_count_clamps_above_u16_max(tmp_path: Path) -> None:
+    """Clamp sales counts exceeding 65535 to 65535 in table and binary."""
+    (h0, lat0, lon0) = _distinct_london_hexes(1)[0]
+
+    postcodes_pq = tmp_path / "postcodes.parquet"
+    pl.DataFrame(
+        {
+            "postcode": ["SW1A 1AA"],
+            "lat": [lat0],
+            "lon": [lon0],
+            "lsoa21cd": ["L1"],
+        }
+    ).write_parquet(postcodes_pq)
+
+    n_sales = 65_600
+    ppd_pq = tmp_path / "ppd_large.parquet"
+    pl.DataFrame(
+        {
+            "price": [500_000] * n_sales,
+            "postcode": ["SW1A 1AA"] * n_sales,
+            "date_of_transfer": pl.Series([date(2025, 6, 15)] * n_sales, dtype=pl.Date),
+        }
+    ).write_parquet(ppd_pq)
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_pq,
+        ppd_path=ppd_pq,
+        min_ppd_sales=3,
+    )
+    assert table["hex_h3"].to_list() == [h0]
+    assert table["median_price_k_gbp"].to_list() == [500]
+    assert table["price_sales_count"].to_list() == [rents.U16_MAX]
+    assert table["last_sold_days"].to_list() == [_days_since_epoch(date(2025, 6, 15))]
+
+    bin_path = tmp_path / "clamped_sales.bin"
+    rents.write_rents_bin(table, bin_path)
+    assert rents.read_rents_bin(bin_path).equals(table)

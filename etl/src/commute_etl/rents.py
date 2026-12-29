@@ -25,10 +25,16 @@ from commute_etl.walks import WALKS_MAGIC, read_walks_bin
 RENTS_BIN_MAGIC = b"LCMR"
 RENTS_BIN_VERSION_V1 = 1
 RENTS_BIN_VERSION_V2 = 2
-RENTS_BIN_VERSION = RENTS_BIN_VERSION_V2
+RENTS_BIN_VERSION_V3 = 3
+RENTS_BIN_VERSION = RENTS_BIN_VERSION_V3
 RENTS_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
-    {RENTS_BIN_VERSION_V1, RENTS_BIN_VERSION_V2}
+    {RENTS_BIN_VERSION_V1, RENTS_BIN_VERSION_V2, RENTS_BIN_VERSION_V3}
 )
+_BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
+    RENTS_BIN_VERSION_V1: 12,
+    RENTS_BIN_VERSION_V2: 18,
+    RENTS_BIN_VERSION_V3: 22,
+}
 RENTS_BIN_FLAGS = 0
 RENTS_BIN_HEADER_STRUCT = struct.Struct("<4sHHI")
 RENTS_BIN_HEADER_SIZE = RENTS_BIN_HEADER_STRUCT.size
@@ -44,12 +50,18 @@ BEDROOM_RENT_COLUMNS: tuple[str, ...] = (
     "median_rent_2bed_gbp",
     "median_rent_3bed_gbp",
 )
+PRICE_METADATA_COLUMNS: tuple[str, ...] = (
+    "price_sales_count",
+    "last_sold_days",
+)
 
 H3_RESOLUTION = 9
 U16_MAX = 65535
 U32_MAX = 0xFFFFFFFF
 U64_MAX = 0xFFFFFFFFFFFFFFFF
 DEFAULT_MIN_PPD_SALES = 3
+_UNIX_EPOCH = date(1970, 1, 1)
+_MIN_VALID_TRANSFER_DATE = date(1000, 1, 1)
 
 PPD_HEADERLESS_COLUMNS: tuple[str, ...] = (
     "transaction_id",
@@ -95,6 +107,8 @@ RENTS_SCHEMA: dict[str, pl.DataType] = {
     "median_rent_2bed_gbp": pl.UInt16(),
     "median_rent_3bed_gbp": pl.UInt16(),
     "median_price_k_gbp": pl.UInt16(),
+    "price_sales_count": pl.UInt16(),
+    "last_sold_days": pl.UInt16(),
 }
 
 _ONS_BEDROOM_RENT_CANDIDATES: dict[str, tuple[str, ...]] = {
@@ -670,15 +684,18 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
 
     Keeps standard residential sales (`ppd_cat == 'A'` when present), excludes
     deletions (`record_status == 'D'` when present), enforces positive prices,
-    and applies an optional inclusive `since_date` cutoff. Exclude blank
-    transfer dates under a cutoff, as they cannot be shown to meet it.
+    parses `_transfer_date` when a date column is present, and applies an
+    optional inclusive `since_date` cutoff. Excludes blank transfer dates under
+    a cutoff, as they cannot be shown to meet it.
 
     Args:
         path: Path to PPD CSV or Parquet file.
         since_date: Optional inclusive minimum transfer date.
 
     Returns:
-        DataFrame with `postcode_norm` (Utf8) and `price` (Float64).
+        DataFrame with `postcode_norm` (Utf8), `price` (Float64), and
+        `_transfer_date` (Date, null when absent or unparsable without a
+        cutoff).
 
     Raises:
         ValueError: If required columns are missing, or `since_date` is given
@@ -708,7 +725,13 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
     assert pc_col is not None
 
     if raw.height == 0:
-        return pl.DataFrame(schema={"postcode_norm": pl.Utf8(), "price": pl.Float64()})
+        return pl.DataFrame(
+            schema={
+                "postcode_norm": pl.Utf8(),
+                "price": pl.Float64(),
+                "_transfer_date": pl.Date(),
+            }
+        )
 
     if raw.schema[price_col].is_numeric():
         price_expr = pl.col(price_col).cast(pl.Float64, strict=False)
@@ -752,25 +775,34 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
         )
         filters.append(pl.col("_record_status") != "D")
 
-    if since_date is not None:
-        assert date_col is not None
+    if date_col is not None:
         date_dtype = raw.schema[date_col]
         if date_dtype == pl.Date:
-            date_expr = pl.col(date_col)
+            parsed_date = pl.col(date_col)
         elif isinstance(date_dtype, pl.Datetime):
-            date_expr = pl.col(date_col).dt.date()
+            parsed_date = pl.col(date_col).dt.date()
         else:
             # Slice first 10 chars so 'YYYY-MM-DD' and 'YYYY-MM-DD HH:MM'
             # both parse cleanly into pl.Date.
-            date_expr = (
+            parsed_date = (
                 pl.col(date_col)
                 .cast(pl.Utf8)
                 .str.strip_chars()
                 .str.slice(0, 10)
                 .str.to_date("%Y-%m-%d", strict=False)
             )
+        # Parsing reads a two-digit year as the first century, so treat
+        # implausible years as null (and reject them when since_date is set).
+        date_expr = (
+            pl.when(parsed_date >= pl.lit(_MIN_VALID_TRANSFER_DATE))
+            .then(parsed_date)
+            .otherwise(None)
+        )
         select_exprs.append(date_expr.alias("_transfer_date"))
-        filters.append(pl.col("_transfer_date") >= pl.lit(since_date))
+        if since_date is not None:
+            filters.append(pl.col("_transfer_date") >= pl.lit(since_date))
+    else:
+        select_exprs.append(pl.lit(None, dtype=pl.Date).alias("_transfer_date"))
 
     combined_filter = filters[0]
     for predicate in filters[1:]:
@@ -779,10 +811,8 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
     selected = raw.select(select_exprs)
     if since_date is not None:
         assert date_col is not None
-        # Parsing reads a two-digit year as the first century, so reject
-        # implausible years as well as nulls. Inspect only the failed rows.
-        dates = selected["_transfer_date"]
-        failed = raw[date_col].filter(dates.is_null() | (dates < date(1000, 1, 1)))
+        # Inspect only rows whose parsed transfer date is null.
+        failed = raw[date_col].filter(selected["_transfer_date"].is_null())
         invalid = failed.cast(pl.Utf8).str.strip_chars()
         invalid = invalid.filter(invalid != "")
         if invalid.len() > 0:
@@ -791,7 +821,9 @@ def _load_ppd(path: Path, *, since_date: date | None = None) -> pl.DataFrame:
                 f"not YYYY-MM-DD: {invalid[0]!r}"
             )
 
-    return selected.filter(combined_filter).select("postcode_norm", "price")
+    return selected.filter(combined_filter).select(
+        "postcode_norm", "price", "_transfer_date"
+    )
 
 
 def _aggregate_ons_rents_by_hex(
@@ -866,68 +898,104 @@ def _aggregate_ppd_prices_by_hex(
     *,
     min_ppd_sales: int,
 ) -> pl.DataFrame:
-    """Aggregate PPD median sale prices per hex with LSOA/MSOA/LAD fallback.
+    """Aggregate PPD median sale prices and sample metadata per hex.
 
     Hexes (and fallback geographies) with fewer than `min_ppd_sales`
-    transactions fall back to the next coarser level so thin hexes do not
-    surface single-sale outliers.
+    transactions fall back to the next coarser level (`hex -> lsoa -> msoa ->
+    lad`) so thin hexes do not surface single-sale outliers. Fallback
+    geographies are deduplicated per `(hex_h3, geo_col)` before aggregating so
+    multiple postcodes in the same area never double-count its sales, and
+    `(median_price_raw, price_sales_count_raw, last_sold_date)` are selected
+    atomically from the same winning level.
 
     Args:
         postcodes: Postcode lookup with postcode_norm, hex_h3, lsoa21cd,
             msoa21cd, ladcd.
-        ppd: Filtered PPD table with postcode_norm and price.
+        ppd: Filtered PPD table with postcode_norm, price, and _transfer_date.
         min_ppd_sales: Minimum transaction count required at each level.
 
     Returns:
-        DataFrame with `hex_h3` (UInt64) and `median_price_raw` (Float64).
+        DataFrame with `hex_h3` (UInt64), `median_price_raw` (Float64),
+        `price_sales_count_raw` (UInt64), and `last_sold_date` (Date).
     """
+    empty_schema: dict[str, pl.DataType] = {
+        "hex_h3": pl.UInt64(),
+        "median_price_raw": pl.Float64(),
+        "price_sales_count_raw": pl.UInt64(),
+        "last_sold_date": pl.Date(),
+    }
     if ppd.height == 0 or postcodes.height == 0:
-        return pl.DataFrame(
-            schema={"hex_h3": pl.UInt64(), "median_price_raw": pl.Float64()}
-        )
+        return pl.DataFrame(schema=empty_schema)
 
     matched = ppd.join(postcodes, on="postcode_norm", how="inner")
     if matched.height == 0:
-        return pl.DataFrame(
-            schema={"hex_h3": pl.UInt64(), "median_price_raw": pl.Float64()}
-        )
+        return pl.DataFrame(schema=empty_schema)
 
-    def _level_medians(group_col: str, out_col: str) -> pl.DataFrame:
+    def _level_stats(group_col: str, suffix: str) -> pl.DataFrame:
         return (
             matched.filter(pl.col(group_col).is_not_null())
             .group_by(group_col)
             .agg(
-                pl.len().alias("_n"),
-                pl.col("price").median().alias(out_col),
+                pl.len().cast(pl.UInt64).alias(f"_n_{suffix}"),
+                pl.col("price").median().alias(f"_price_{suffix}"),
+                pl.col("_transfer_date").max().alias(f"_date_{suffix}"),
             )
-            .filter(pl.col("_n") >= min_ppd_sales)
-            .select(group_col, out_col)
+            .filter(pl.col(f"_n_{suffix}") >= min_ppd_sales)
         )
 
-    hex_direct = _level_medians("hex_h3", "_price_hex")
-    lsoa_med = _level_medians("lsoa21cd", "_price_lsoa")
-    msoa_med = _level_medians("msoa21cd", "_price_msoa")
-    lad_med = _level_medians("ladcd", "_price_lad")
-
-    hex_fallbacks = (
-        postcodes.select("hex_h3", "lsoa21cd", "msoa21cd", "ladcd")
-        .join(lsoa_med, on="lsoa21cd", how="left")
-        .join(msoa_med, on="msoa21cd", how="left")
-        .join(lad_med, on="ladcd", how="left")
-        .group_by("hex_h3")
-        .agg(
-            pl.col("_price_lsoa").median().alias("_hex_lsoa"),
-            pl.col("_price_msoa").median().alias("_hex_msoa"),
-            pl.col("_price_lad").median().alias("_hex_lad"),
+    def _hex_fallback(
+        geo_col: str,
+        stats: pl.DataFrame,
+        suffix: str,
+    ) -> pl.DataFrame:
+        # Deduplicate (hex_h3, geo_col) before summing counts so multiple
+        # postcodes in the same area never double-count that area's sales.
+        return (
+            postcodes.select("hex_h3", geo_col)
+            .filter(pl.col(geo_col).is_not_null())
+            .unique(subset=["hex_h3", geo_col])
+            .join(stats, on=geo_col, how="inner")
+            .group_by("hex_h3")
+            .agg(
+                pl.col(f"_price_{suffix}").median().alias(f"_price_{suffix}"),
+                pl.col(f"_n_{suffix}").sum().alias(f"_n_{suffix}"),
+                pl.col(f"_date_{suffix}").max().alias(f"_date_{suffix}"),
+            )
         )
+
+    hex_direct = _level_stats("hex_h3", "hex")
+    lsoa_fb = _hex_fallback("lsoa21cd", _level_stats("lsoa21cd", "lsoa"), "lsoa")
+    msoa_fb = _hex_fallback("msoa21cd", _level_stats("msoa21cd", "msoa"), "msoa")
+    lad_fb = _hex_fallback("ladcd", _level_stats("ladcd", "lad"), "lad")
+
+    combined = (
+        postcodes.select("hex_h3")
+        .unique()
         .join(hex_direct, on="hex_h3", how="left")
+        .join(lsoa_fb, on="hex_h3", how="left")
+        .join(msoa_fb, on="hex_h3", how="left")
+        .join(lad_fb, on="hex_h3", how="left")
     )
 
-    return hex_fallbacks.select(
+    def _pick_from_winning_level(prefix: str, alias: str) -> pl.Expr:
+        return (
+            pl.when(pl.col("_price_hex").is_not_null())
+            .then(pl.col(f"{prefix}_hex"))
+            .when(pl.col("_price_lsoa").is_not_null())
+            .then(pl.col(f"{prefix}_lsoa"))
+            .when(pl.col("_price_msoa").is_not_null())
+            .then(pl.col(f"{prefix}_msoa"))
+            .when(pl.col("_price_lad").is_not_null())
+            .then(pl.col(f"{prefix}_lad"))
+            .otherwise(None)
+            .alias(alias)
+        )
+
+    return combined.select(
         "hex_h3",
-        pl.coalesce(["_price_hex", "_hex_lsoa", "_hex_msoa", "_hex_lad"]).alias(
-            "median_price_raw"
-        ),
+        _pick_from_winning_level("_price", "median_price_raw"),
+        _pick_from_winning_level("_n", "price_sales_count_raw"),
+        _pick_from_winning_level("_date", "last_sold_date"),
     )
 
 
@@ -946,6 +1014,47 @@ def _encode_u16_expr(col_name: str, *, scale: float = 1.0) -> pl.Expr:
         pl.when(scaled.is_finite() & (scaled > 0.0))
         .then(scaled.round(0, mode="half_away_from_zero").clip(1.0, float(U16_MAX)))
         .otherwise(0.0)
+        .cast(pl.UInt16)
+    )
+
+
+def _encode_sales_count_expr(count_col: str, has_price: pl.Expr) -> pl.Expr:
+    """Clamp positive sales counts to u16 (1..=65535; 0 if no price).
+
+    Args:
+        count_col: Source UInt64 sales count column name.
+        has_price: Boolean expression indicating `median_price_k_gbp > 0`.
+
+    Returns:
+        Polars expression yielding UInt16 values.
+    """
+    count = pl.col(count_col).cast(pl.UInt64)
+    return (
+        pl.when(has_price & count.is_not_null() & (count > 0))
+        .then(count.clip(1, U16_MAX))
+        .otherwise(0)
+        .cast(pl.UInt16)
+    )
+
+
+def _encode_last_sold_days_expr(date_col: str, has_price: pl.Expr) -> pl.Expr:
+    """Encode a sale date as days since 1970-01-01 UTC in 1..=65535.
+
+    Returns 0 when `has_price` is False, the date is null, or the date is on
+    or before 1970-01-01.
+
+    Args:
+        date_col: Source Date column name.
+        has_price: Boolean expression indicating `median_price_k_gbp > 0`.
+
+    Returns:
+        Polars expression yielding UInt16 values.
+    """
+    days = (pl.col(date_col) - pl.lit(_UNIX_EPOCH)).dt.total_days()
+    return (
+        pl.when(has_price & days.is_not_null() & (days > 0))
+        .then(days.clip(1, U16_MAX))
+        .otherwise(0)
         .cast(pl.UInt16)
     )
 
@@ -974,8 +1083,8 @@ def build_rents_table(
     Returns:
         DataFrame with strictly ascending unique `hex_h3` (UInt64) and UInt16
         columns `median_rent_gbp`, `median_rent_1bed_gbp`,
-        `median_rent_2bed_gbp`, `median_rent_3bed_gbp`, and
-        `median_price_k_gbp`.
+        `median_rent_2bed_gbp`, `median_rent_3bed_gbp`, `median_price_k_gbp`,
+        `price_sales_count`, and `last_sold_days`.
 
     Raises:
         ValueError: If neither ons_rents_path nor ppd_path is provided, if
@@ -1020,16 +1129,26 @@ def build_rents_table(
         base = base.join(prices_by_hex, on="hex_h3", how="left")
     else:
         base = base.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("median_price_raw")
+            pl.lit(None, dtype=pl.Float64).alias("median_price_raw"),
+            pl.lit(None, dtype=pl.UInt64).alias("price_sales_count_raw"),
+            pl.lit(None, dtype=pl.Date).alias("last_sold_date"),
         )
 
+    price_k_expr = _encode_u16_expr("median_price_raw", scale=1000.0)
+    has_price = price_k_expr > 0
     return base.select(
         pl.col("hex_h3").cast(pl.UInt64),
         *(
             _encode_u16_expr(f"{col}_raw", scale=1.0).alias(col)
             for col in RENT_BAND_COLUMNS
         ),
-        _encode_u16_expr("median_price_raw", scale=1000.0).alias("median_price_k_gbp"),
+        price_k_expr.alias("median_price_k_gbp"),
+        _encode_sales_count_expr("price_sales_count_raw", has_price).alias(
+            "price_sales_count"
+        ),
+        _encode_last_sold_days_expr("last_sold_date", has_price).alias(
+            "last_sold_days"
+        ),
     ).sort("hex_h3")
 
 
@@ -1094,23 +1213,27 @@ def _staged_output(path: Path) -> Generator[Path]:
 
 
 def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
-    """Write an LCMR v2 binary snapshot atomically to disk.
+    """Write an LCMR v3 binary snapshot atomically to disk.
 
     Format (little-endian, tightly packed):
-      - Header (12 bytes, <4sHHI): magic b'LCMR', version 2, flags 0, num_hexes
+      - Header (12 bytes, <4sHHI): magic b'LCMR', version 3, flags 0, num_hexes
       - hex_h3_indices: num_hexes * u64 (strictly ascending unique)
       - median_rent_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
       - median_rent_1bed_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
       - median_rent_2bed_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
       - median_rent_3bed_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
       - median_price_k_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
+      - price_sales_count: num_hexes * u16 (0 = missing, 1..=65535 clamped)
+      - last_sold_days: num_hexes * u16 (0 = missing, days since 1970-01-01)
 
-    Optional bedroom columns absent from `table` default to 0 for every hex so
-    callers passing legacy 3-column tables remain compatible.
+    Optional bedroom rent and sold-price metadata columns absent from `table`
+    default to 0 for every hex so callers passing legacy 3-column or 6-column
+    tables remain compatible.
 
     Args:
         table: DataFrame with `hex_h3`, `median_rent_gbp`, and
-            `median_price_k_gbp` columns plus optional bedroom rent columns.
+            `median_price_k_gbp` columns plus optional bedroom rent and
+            sold-price metadata columns.
         path: Destination path for `rents.bin`.
 
     Returns:
@@ -1162,10 +1285,18 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
         _encode_u16_scalar(v, field_name="median_price_k_gbp")
         for v in table["median_price_k_gbp"].to_list()
     ]
+    price_meta: dict[str, list[int]] = {}
+    for col in PRICE_METADATA_COLUMNS:
+        if col in table.columns:
+            price_meta[col] = [
+                _encode_u16_scalar(v, field_name=col) for v in table[col].to_list()
+            ]
+        else:
+            price_meta[col] = [0] * num_hexes
 
     header = RENTS_BIN_HEADER_STRUCT.pack(
         RENTS_BIN_MAGIC,
-        RENTS_BIN_VERSION_V2,
+        RENTS_BIN_VERSION_V3,
         RENTS_BIN_FLAGS,
         num_hexes,
     )
@@ -1176,6 +1307,8 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
         for col in BEDROOM_RENT_COLUMNS:
             payload.extend(struct.pack(f"<{num_hexes}H", *bed_rents[col]))
         payload.extend(struct.pack(f"<{num_hexes}H", *prices))
+        for col in PRICE_METADATA_COLUMNS:
+            payload.extend(struct.pack(f"<{num_hexes}H", *price_meta[col]))
 
     with _staged_output(path) as tmp_path:
         tmp_path.write_bytes(payload)
@@ -1184,10 +1317,11 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
 
 
 def read_rents_bin(path: Path) -> pl.DataFrame:
-    """Read and validate an LCMR v1 or v2 binary snapshot into a DataFrame.
+    """Read and validate an LCMR v1, v2, or v3 binary snapshot.
 
-    Legacy LCMR v1 files decode with 0 for `median_rent_1bed_gbp`,
-    `median_rent_2bed_gbp`, and `median_rent_3bed_gbp`.
+    Legacy LCMR v1 files decode with 0 for bedroom bands and sold-price
+    metadata; legacy LCMR v2 files decode with 0 for `price_sales_count` and
+    `last_sold_days`.
 
     Args:
         path: Path to an existing `rents.bin` file.
@@ -1195,7 +1329,8 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
     Returns:
         DataFrame with schema `hex_h3` (UInt64), `median_rent_gbp` (UInt16),
         `median_rent_1bed_gbp` (UInt16), `median_rent_2bed_gbp` (UInt16),
-        `median_rent_3bed_gbp` (UInt16), and `median_price_k_gbp` (UInt16).
+        `median_rent_3bed_gbp` (UInt16), `median_price_k_gbp` (UInt16),
+        `price_sales_count` (UInt16), and `last_sold_days` (UInt16).
 
     Raises:
         ValueError: If the header or length is invalid, or H3 Res-9 cells
@@ -1214,16 +1349,17 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
             f"Invalid rents.bin magic: expected {RENTS_BIN_MAGIC!r}, got {magic!r}"
         )
     if version not in RENTS_BIN_SUPPORTED_VERSIONS:
+        supported = ", ".join(str(v) for v in sorted(RENTS_BIN_SUPPORTED_VERSIONS))
         raise ValueError(
-            f"Unsupported rents.bin version: expected {RENTS_BIN_VERSION_V1} "
-            f"or {RENTS_BIN_VERSION_V2}, got {version}"
+            f"Unsupported rents.bin version: expected one of ({supported}), "
+            f"got {version}"
         )
     if flags != RENTS_BIN_FLAGS:
         raise ValueError(
             f"Unsupported rents.bin flags: expected {RENTS_BIN_FLAGS}, got {flags}"
         )
 
-    bytes_per_hex = 12 if version == RENTS_BIN_VERSION_V1 else 18
+    bytes_per_hex = _BYTES_PER_HEX_BY_VERSION[version]
     expected_bytes = RENTS_BIN_HEADER_SIZE + num_hexes * bytes_per_hex
     if len(data) != expected_bytes:
         raise ValueError(
@@ -1249,8 +1385,9 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
                 f"{cell} <= {hex_indices[idx - 1]}"
             )
 
+    zeros = (0,) * num_hexes
     rents = struct.unpack_from(f"<{num_hexes}H", data, rent_offset)
-    if version == RENTS_BIN_VERSION_V2:
+    if version >= RENTS_BIN_VERSION_V2:
         rent_1bed_offset = rent_offset + num_hexes * 2
         rent_2bed_offset = rent_1bed_offset + num_hexes * 2
         rent_3bed_offset = rent_2bed_offset + num_hexes * 2
@@ -1259,12 +1396,20 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
         rents_2bed = struct.unpack_from(f"<{num_hexes}H", data, rent_2bed_offset)
         rents_3bed = struct.unpack_from(f"<{num_hexes}H", data, rent_3bed_offset)
     else:
-        zeros = (0,) * num_hexes
         rents_1bed = zeros
         rents_2bed = zeros
         rents_3bed = zeros
         price_offset = rent_offset + num_hexes * 2
     prices = struct.unpack_from(f"<{num_hexes}H", data, price_offset)
+
+    if version >= RENTS_BIN_VERSION_V3:
+        sales_count_offset = price_offset + num_hexes * 2
+        last_sold_offset = sales_count_offset + num_hexes * 2
+        sales_counts = struct.unpack_from(f"<{num_hexes}H", data, sales_count_offset)
+        last_sold_days = struct.unpack_from(f"<{num_hexes}H", data, last_sold_offset)
+    else:
+        sales_counts = zeros
+        last_sold_days = zeros
 
     return pl.DataFrame(
         {
@@ -1281,6 +1426,12 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
             ),
             "median_price_k_gbp": pl.Series(
                 "median_price_k_gbp", prices, dtype=pl.UInt16
+            ),
+            "price_sales_count": pl.Series(
+                "price_sales_count", sales_counts, dtype=pl.UInt16
+            ),
+            "last_sold_days": pl.Series(
+                "last_sold_days", last_sold_days, dtype=pl.UInt16
             ),
         }
     )
@@ -1339,7 +1490,7 @@ def build_rents_snapshot(
 
     Args:
         postcodes_path: Path to postcode-to-geography CSV or Parquet file.
-        out_path: Destination path for the LCMR v2 binary snapshot.
+        out_path: Destination path for the LCMR v3 binary snapshot.
         ons_rents_path: Optional path to ONS private rents CSV or Parquet file.
         ppd_path: Optional path to HM Land Registry PPD CSV or Parquet file.
         parquet_out_path: Optional destination path for ZSTD Parquet output.
@@ -1480,11 +1631,11 @@ def register_rents_commands(subparsers: Any) -> None:
 
     build_parser = rents_subparsers.add_parser(
         "build",
-        help="Build rents.bin (LCMR v2) from ONS rents and/or HM Land Registry PPD.",
+        help="Build rents.bin (LCMR v3) from ONS rents and/or HM Land Registry PPD.",
         description=(
             "Project UK postcodes to H3 Res-9, join ONS private rentals and "
             "HM Land Registry Price Paid Data with geographic fallbacks, and "
-            "write an LCMR v2 rents.bin snapshot."
+            "write an LCMR v3 rents.bin snapshot."
         ),
     )
     build_parser.add_argument(
@@ -1509,7 +1660,7 @@ def register_rents_commands(subparsers: Any) -> None:
         "--out",
         type=Path,
         required=True,
-        help="Output path for the LCMR v2 rents.bin binary snapshot.",
+        help="Output path for the LCMR v3 rents.bin binary snapshot.",
     )
     build_parser.add_argument(
         "--parquet-out",
