@@ -585,19 +585,16 @@ describe("ShortlistPanel", () => {
     expect(drawer.getAttribute("aria-label")).toBe("Top areas");
     expect(closeBtn.getAttribute("aria-label")).toBe("Close top areas");
 
-    expect(panel.isExpanded()).toBe(false);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toContain("Top areas (3)");
     expect(drawer.hidden).toBe(true);
 
     toggle.click();
-    expect(panel.isExpanded()).toBe(true);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(drawer.hidden).toBe(false);
     expect(onExpandChange).toHaveBeenLastCalledWith(true);
 
     closeBtn.click();
-    expect(panel.isExpanded()).toBe(false);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(drawer.hidden).toBe(true);
     expect(document.activeElement).toBe(toggle);
@@ -652,7 +649,6 @@ describe("ShortlistPanel", () => {
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
 
     fastestBtn!.click();
-    expect(panel.getSortBy()).toBe("commute");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(readRows().map((r) => r.station)).toEqual([
@@ -688,7 +684,7 @@ describe("ShortlistPanel", () => {
     expect(document.activeElement).toBe(firstRow);
     firstRow.click();
 
-    expect(panel.isExpanded()).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(toggle);
     expect(selected).toHaveLength(1);
     expect(selected[0]!.stationId).toBe("barking");
@@ -848,7 +844,7 @@ describe("ShortlistPanel", () => {
           cancelable: true,
         }),
       );
-      expect(panel.isExpanded()).toBe(false);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement).toBe(toggle);
       expect(unrelatedEscape).not.toHaveBeenCalled();
 
@@ -857,7 +853,7 @@ describe("ShortlistPanel", () => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
-      expect(panel.isExpanded()).toBe(false);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(unrelatedEscape).not.toHaveBeenCalled();
 
       // Pressing Escape while collapsed passes through to unrelated window handlers.
@@ -872,7 +868,7 @@ describe("ShortlistPanel", () => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
-      expect(panel.isExpanded()).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(unrelatedEscape).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener("keydown", unrelatedEscape);
@@ -908,13 +904,19 @@ describe("ShortlistPanel", () => {
 
     panel.update(makeViewState({ cells: sampleCells(), inspectorOpen: false }));
     panel.expand();
-    host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn")[1]!.click();
-    expect(panel.getSortBy()).toBe("commute");
-    expect(panel.isExpanded()).toBe(true);
+    const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
+    const [cheapestBtn, fastestBtn] = [
+      ...host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
+    ];
+    fastestBtn!.click();
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
     panel.reset();
-    expect(panel.getSortBy()).toBe("rent");
-    expect(panel.isExpanded()).toBe(false);
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
     panel.dispose();
   });
@@ -993,6 +995,8 @@ describe("ShortlistPanel", () => {
     try {
       panel.update(makeViewState({ cells: sampleCells() }));
       panel.expand();
+      const toggle =
+        host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
       const drawer = host.querySelector<HTMLElement>("#shortlist-drawer")!;
 
       // 1. Drawer element hidden directly -> Escape passes through without collapsing.
@@ -1000,7 +1004,7 @@ describe("ShortlistPanel", () => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
-      expect(panel.isExpanded()).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(unrelatedEscape).toHaveBeenCalledTimes(1);
       drawer.hidden = false;
 
@@ -1009,7 +1013,7 @@ describe("ShortlistPanel", () => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
-      expect(panel.isExpanded()).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(unrelatedEscape).toHaveBeenCalledTimes(2);
       host.style.display = "";
 
@@ -1017,7 +1021,7 @@ describe("ShortlistPanel", () => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
-      expect(panel.isExpanded()).toBe(false);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(unrelatedEscape).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener("keydown", unrelatedEscape);

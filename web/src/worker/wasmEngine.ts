@@ -9,7 +9,6 @@ import {
 } from "./directWalk";
 import {
   formatH3Index,
-  parseH3WalksBinary,
   type RemoteSnapshotBundle,
   type RentSnapshot,
 } from "./snapshotClient";
@@ -323,28 +322,19 @@ export class WasmEngine {
         }
       }
     }
-    if (this.hasCycles) {
-      let cyclesSnapshot = snapshots.cycles;
-      if (!cyclesSnapshot && snapshots.cyclesBytes) {
-        try {
-          cyclesSnapshot = parseH3WalksBinary(snapshots.cyclesBytes);
-        } catch {
-          // Ignore malformed or stub cycle bytes; nearestCycle stays empty.
-        }
-      }
-      if (cyclesSnapshot) {
-        for (let stop = 0; stop < cyclesSnapshot.header.numStations; stop++) {
-          for (
-            let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
-            i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
-            i++
-          ) {
-            const id = cyclesSnapshot.edgeHexIds[i]!;
-            const mins = cyclesSnapshot.edgeWalkMins[i]!;
-            const h3 = cyclesSnapshot.hexH3Indices[id];
-            if (h3 && mins < (this.nearestCycle.get(h3)?.mins ?? Infinity)) {
-              this.nearestCycle.set(h3, { stop, mins });
-            }
+    if (this.hasCycles && snapshots.cycles) {
+      const cyclesSnapshot = snapshots.cycles;
+      for (let stop = 0; stop < cyclesSnapshot.header.numStations; stop++) {
+        for (
+          let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
+          i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
+          i++
+        ) {
+          const id = cyclesSnapshot.edgeHexIds[i]!;
+          const mins = cyclesSnapshot.edgeWalkMins[i]!;
+          const h3 = cyclesSnapshot.hexH3Indices[id];
+          if (h3 && mins < (this.nearestCycle.get(h3)?.mins ?? Infinity)) {
+            this.nearestCycle.set(h3, { stop, mins });
           }
         }
       }

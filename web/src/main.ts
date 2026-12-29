@@ -323,12 +323,9 @@ function bootstrap(): void {
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
     },
     onExpandChange: (expanded: boolean) => {
-      if (expanded) {
-        coverageBadge.closePopover();
-        if (state.mobileSheetExpanded) {
-          setState({ mobileSheetExpanded: false });
-          refreshControlPanel();
-        }
+      if (expanded && state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+        refreshControlPanel();
       }
     },
   });

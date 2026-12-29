@@ -2207,6 +2207,7 @@ describe("routerWorker message handler", () => {
     const bundle: RemoteSnapshotBundle = {
       ...makeMockBundle(),
       cyclesBytes,
+      cycles: parsedCycles,
       manifest: {
         schemaVersion: 1,
         snapshotId: "2026-12-29",
@@ -2899,8 +2900,8 @@ describe("routerWorker message handler", () => {
   it("populates nearestStation metadata across walk, cycle, and both modes while respecting maxAccessMins", () => {
     const base = makeMockBundle();
     const cycleOnlyHex = "89194ad1687ffff";
-    // Build a valid LCMW binary for cyclesBytes so WasmEngine parses it when
-    // snapshots.cycles is omitted.
+    // Build a valid LCMW binary for cyclesBytes and pass the pre-parsed cycles
+    // snapshot alongside it, matching loadRemoteSnapshots.
     const buildLcmw = (
       hexes: readonly string[],
       offsets: readonly number[],
@@ -2963,6 +2964,7 @@ describe("routerWorker message handler", () => {
     const bundle: RemoteSnapshotBundle = {
       ...base,
       cyclesBytes,
+      cycles: parseH3WalksBinary(cyclesBytes),
       timetable: { ...base.timetable, numStops: 3 },
       walks: {
         header: {

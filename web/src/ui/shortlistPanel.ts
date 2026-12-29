@@ -53,16 +53,8 @@ export interface ShortlistPanelViewState {
   readonly mapPickActive?: boolean;
 }
 
-interface CandidateArea {
-  readonly hexId: string;
-  readonly stationId: string;
-  readonly stationName: string;
-  readonly isApproximateStation: boolean;
-  readonly activeMins: number;
-  readonly walkMins: number | null;
-  readonly accessMode: ResolvedAccessMode | null;
+interface CandidateArea extends Omit<ShortlistArea, "lat" | "lon"> {
   readonly walkSort: number;
-  readonly rentGbp: number;
 }
 
 const DEFAULT_LIMIT = 8;
@@ -412,14 +404,6 @@ export class ShortlistPanel {
     if (this.view) {
       this.recomputeAndRender();
     }
-  }
-
-  public isExpanded(): boolean {
-    return this.expanded;
-  }
-
-  public getSortBy(): ShortlistSortBy {
-    return this.sortBy;
   }
 
   public dispose(): void {
