@@ -1291,6 +1291,62 @@ body {
   color: #113880;
 }
 
+/* Official TfL Underground line tints tuned for >= 4.5:1 WCAG AA contrast. */
+.mode-tag--tube-bakerloo {
+  background: rgba(179, 99, 5, 0.16);
+  color: #7d4503;
+}
+
+.mode-tag--tube-central {
+  background: rgba(227, 32, 23, 0.14);
+  color: #b81811;
+}
+
+.mode-tag--tube-circle {
+  background: rgba(255, 211, 0, 0.3);
+  color: #6e5600;
+}
+
+.mode-tag--tube-district {
+  background: rgba(0, 120, 42, 0.14);
+  color: #006422;
+}
+
+.mode-tag--tube-hammersmith-city {
+  background: rgba(243, 169, 187, 0.36);
+  color: #942b4c;
+}
+
+.mode-tag--tube-jubilee {
+  background: rgba(160, 165, 169, 0.24);
+  color: #4b5258;
+}
+
+.mode-tag--tube-metropolitan {
+  background: rgba(155, 0, 86, 0.14);
+  color: #7c0045;
+}
+
+.mode-tag--tube-northern {
+  background: rgba(0, 0, 0, 0.14);
+  color: #14171a;
+}
+
+.mode-tag--tube-piccadilly {
+  background: rgba(0, 54, 136, 0.14);
+  color: #003688;
+}
+
+.mode-tag--tube-victoria {
+  background: rgba(0, 152, 212, 0.18);
+  color: #006791;
+}
+
+.mode-tag--tube-waterloo-city {
+  background: rgba(149, 205, 186, 0.32);
+  color: #195f4b;
+}
+
 .mode-tag--elizabeth {
   background: rgba(105, 80, 161, 0.15);
   color: #533a8a;

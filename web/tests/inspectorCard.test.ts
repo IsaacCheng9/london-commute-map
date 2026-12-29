@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
-import type { HexExplanation, ResolvedPin } from "../src/worker/types";
+import {
+  HexInspectorCard,
+  TUBE_LINE_SLUGS,
+  getTubeLineSlug,
+  type TubeLineSlug,
+} from "../src/ui/inspectorCard";
+import type {
+  HexExplanation,
+  ResolvedPin,
+  TransitMode,
+} from "../src/worker/types";
 
 const PIN_A: ResolvedPin = {
   lng: -0.1238,
@@ -542,5 +551,201 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(eveningPinBRows[0]).toContain("2 min");
     expect(eveningPinBRows[0]).not.toContain("Canary Wharf");
     expect(eveningPinBRows[0]).not.toContain("8 min");
+  });
+});
+
+describe("HexInspectorCard Tube line mode pill colours", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const lineCases: ReadonlyArray<readonly [string, TubeLineSlug]> = [
+    ["Bakerloo line to Elephant & Castle", "bakerloo"],
+    ["Central line to Epping", "central"],
+    ["Circle line to Edgware Road", "circle"],
+    ["Circle & H&C lines", "circle"],
+    ["District line to Upminster", "district"],
+    ["Hammersmith & City line to Barking", "hammersmith-city"],
+    ["Hammersmith and City line", "hammersmith-city"],
+    ["Jubilee line to Stratford", "jubilee"],
+    ["Metropolitan line to Aldgate", "metropolitan"],
+    ["Northern line to Morden", "northern"],
+    ["Piccadilly line to Cockfosters", "piccadilly"],
+    ["Victoria line to Brixton", "victoria"],
+    ["  victoria  ", "victoria"],
+    ["Waterloo & City line to Bank", "waterloo-city"],
+    ["Waterloo and City line", "waterloo-city"],
+  ];
+
+  it("applies the matching mode-tag--tube-<slug> class for all 11 Underground lines", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const coveredSlugs = new Set<TubeLineSlug>();
+
+    for (const [routeName, expectedSlug] of lineCases) {
+      coveredSlugs.add(expectedSlug);
+      const exp = makeExplanation({
+        legs: [
+          {
+            routeName,
+            mode: "tube",
+            fromStop: "Oxford Circus",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 6,
+            cancelRatePct: 1.2,
+            p90DelayMins: 4,
+          },
+        ],
+      });
+
+      card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+      const tag = container.querySelector(".mode-tag");
+      expect(tag, routeName).not.toBeNull();
+      expect(tag?.textContent).toBe("Tube");
+      expect(tag?.classList.contains("mode-tag--tube")).toBe(true);
+      expect(
+        tag?.classList.contains(`mode-tag--tube-${expectedSlug}`),
+        `${routeName} should have mode-tag--tube-${expectedSlug}`,
+      ).toBe(true);
+    }
+
+    expect(coveredSlugs.size).toBe(TUBE_LINE_SLUGS.length);
+  });
+
+  it("anchors line matching to the start so destination names never trigger false matches", () => {
+    const trapCases: ReadonlyArray<
+      readonly [string, TubeLineSlug, TubeLineSlug]
+    > = [
+      ["Bakerloo line to Waterloo", "bakerloo", "waterloo-city"],
+      ["Circle line to Hammersmith", "circle", "hammersmith-city"],
+      ["District line to Victoria", "district", "victoria"],
+    ];
+
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    for (const [routeName, expectedSlug, wrongSlug] of trapCases) {
+      const exp = makeExplanation({
+        legs: [
+          {
+            routeName,
+            mode: "tube",
+            fromStop: "Start",
+            toStop: "End",
+            durationMins: 10,
+            cancelRatePct: 1.5,
+            p90DelayMins: 5,
+          },
+        ],
+      });
+
+      card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+      const tag = container.querySelector(".mode-tag");
+      expect(tag?.classList.contains(`mode-tag--tube-${expectedSlug}`)).toBe(
+        true,
+      );
+      expect(tag?.classList.contains(`mode-tag--tube-${wrongSlug}`)).toBe(
+        false,
+      );
+    }
+
+    // Word boundary check prevents prefix collisions like "Victorian".
+    expect(getTubeLineSlug("Victorian line")).toBeNull();
+    expect(getTubeLineSlug("Line to Victoria")).toBeNull();
+  });
+
+  it("falls back to plain mode-tag--tube for unrecognised Underground route names", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      legs: [
+        {
+          routeName: "Night Underground Shuttle",
+          mode: "tube",
+          fromStop: "Station A",
+          toStop: "Station B",
+          durationMins: 8,
+          cancelRatePct: 2.0,
+          p90DelayMins: 6,
+        },
+      ],
+    });
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    const tag = container.querySelector(".mode-tag");
+    expect(tag).not.toBeNull();
+    expect(Array.from(tag!.classList)).toEqual(["mode-tag", "mode-tag--tube"]);
+  });
+
+  it("never adds a mode-tag--tube-* class to non-tube transit modes", () => {
+    const nonTubeCases: ReadonlyArray<readonly [TransitMode, string]> = [
+      ["bus", "Victoria Express"],
+      ["bus", "Central Bus"],
+      ["national_rail", "Northern Rail to Leeds"],
+      ["elizabeth", "Central London Elizabeth line"],
+      ["overground", "District Overground"],
+      ["dlr", "Bank DLR"],
+    ];
+
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    for (const [mode, routeName] of nonTubeCases) {
+      const exp = makeExplanation({
+        legs: [
+          {
+            routeName,
+            mode,
+            fromStop: "Stop A",
+            toStop: "Stop B",
+            durationMins: 12,
+            cancelRatePct: 1.8,
+            p90DelayMins: 5,
+          },
+        ],
+      });
+
+      card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+      const tag = container.querySelector(".mode-tag");
+      expect(tag).not.toBeNull();
+      const classes = Array.from(tag!.classList);
+      expect(classes).toEqual(["mode-tag", `mode-tag--${mode}`]);
+      expect(classes.some((c) => c.startsWith("mode-tag--tube-"))).toBe(false);
+    }
+  });
+
+  it("defines CSS rules for all 11 .mode-tag--tube-<slug> classes after .mode-tag--tube", async () => {
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+
+    const baseTubeIdx = stylesCss.search(/(?:^|\n)\.mode-tag--tube\s*\{/);
+    expect(baseTubeIdx).toBeGreaterThan(-1);
+
+    for (const slug of TUBE_LINE_SLUGS) {
+      const rulePattern = new RegExp(
+        `(?:^|\\n)\\.mode-tag--tube-${slug}\\s*\\{([^}]*)\\}`,
+      );
+      const match = stylesCss.match(rulePattern);
+      expect(match, `Missing CSS rule for .mode-tag--tube-${slug}`).not.toBeNull();
+      expect(match!.index).toBeGreaterThan(baseTubeIdx);
+      expect(match![1]).toMatch(/\bbackground\s*:/);
+      expect(match![1]).toMatch(/\bcolor\s*:/);
+    }
   });
 });

@@ -35,6 +35,49 @@ const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   bus: "Bus",
 };
 
+export const TUBE_LINE_SLUGS = [
+  "bakerloo",
+  "central",
+  "circle",
+  "district",
+  "hammersmith-city",
+  "jubilee",
+  "metropolitan",
+  "northern",
+  "piccadilly",
+  "victoria",
+  "waterloo-city",
+] as const;
+
+export type TubeLineSlug = (typeof TUBE_LINE_SLUGS)[number];
+
+const TUBE_LINE_PATTERNS: ReadonlyArray<readonly [TubeLineSlug, RegExp]> = [
+  ["bakerloo", /^bakerloo\b/i],
+  ["central", /^central\b/i],
+  ["circle", /^circle\b/i],
+  ["district", /^district\b/i],
+  ["hammersmith-city", /^hammersmith\s*(?:&|and)\s*city\b/i],
+  ["jubilee", /^jubilee\b/i],
+  ["metropolitan", /^metropolitan\b/i],
+  ["northern", /^northern\b/i],
+  ["piccadilly", /^piccadilly\b/i],
+  ["victoria", /^victoria\b/i],
+  ["waterloo-city", /^waterloo\s*(?:&|and)\s*city\b/i],
+];
+
+/**
+ * Match a London Underground line slug anchored at the start of a route name.
+ * Start-anchoring avoids false matches on destination names such as
+ * "Bakerloo line to Waterloo" or "District line to Victoria".
+ */
+export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
+  const trimmed = routeName.trim();
+  for (const [slug, pattern] of TUBE_LINE_PATTERNS) {
+    if (pattern.test(trimmed)) return slug;
+  }
+  return null;
+}
+
 function formatMinutes(value: number | null): string {
   return value === null ? "Unreachable" : `${value} min`;
 }
@@ -429,7 +472,11 @@ export class HexInspectorCard {
       const left = document.createElement("div");
       left.className = "leg-item__left";
       const modePill = document.createElement("span");
-      modePill.className = `mode-tag mode-tag--${leg.mode}`;
+      const tubeLineSlug =
+        leg.mode === "tube" ? getTubeLineSlug(leg.routeName) : null;
+      modePill.className = tubeLineSlug
+        ? `mode-tag mode-tag--tube mode-tag--tube-${tubeLineSlug}`
+        : `mode-tag mode-tag--${leg.mode}`;
       if (leg.mode) modePill.textContent = MODE_LABELS[leg.mode];
 
       const routeName = document.createElement("strong");
