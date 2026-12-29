@@ -490,10 +490,12 @@ export class LocationSearch {
   private activeIndex = -1;
   private isOpen = false;
   private searching = false;
+  private suppressFocusOpen = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private abortController: AbortController | null = null;
   private requestSeq = 0;
 
+  private readonly onRootKeyDown: (event: KeyboardEvent) => void;
   private readonly onDocumentPointerDown: (event: PointerEvent) => void;
 
   constructor(
@@ -556,6 +558,9 @@ export class LocationSearch {
 
     this.inputEl.addEventListener("input", () => this.handleInput());
     this.inputEl.addEventListener("focus", () => {
+      if (this.suppressFocusOpen) {
+        return;
+      }
       if (
         this.inputEl.value.trim().length > 0 &&
         (this.results.length > 0 || this.searching)
@@ -566,6 +571,21 @@ export class LocationSearch {
     this.inputEl.addEventListener("keydown", (event) =>
       this.handleKeyDown(event),
     );
+
+    // Catch Escape across the entire search subtree so focused result buttons
+    // close the dropdown without bubbling to the global Escape handler.
+    this.onRootKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && this.isOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        const shouldRestoreFocus = event.target !== this.inputEl;
+        this.closeDropdown();
+        if (shouldRestoreFocus) {
+          this.focusInputWithoutReopen();
+        }
+      }
+    };
+    this.root.addEventListener("keydown", this.onRootKeyDown, true);
 
     this.onDocumentPointerDown = (event: PointerEvent) => {
       if (!this.root.isConnected) {
@@ -615,7 +635,17 @@ export class LocationSearch {
 
   public dispose(): void {
     this.cancelPending();
+    this.root.removeEventListener("keydown", this.onRootKeyDown, true);
     document.removeEventListener("pointerdown", this.onDocumentPointerDown);
+  }
+
+  private focusInputWithoutReopen(): void {
+    this.suppressFocusOpen = true;
+    try {
+      this.inputEl.focus();
+    } finally {
+      this.suppressFocusOpen = false;
+    }
   }
 
   private cancelPending(): void {
@@ -735,13 +765,6 @@ export class LocationSearch {
         this.openDropdown();
         void this.runRemoteSearch(trimmed, ++this.requestSeq);
       }
-      return;
-    }
-
-    if (event.key === "Escape" && this.isOpen) {
-      event.preventDefault();
-      event.stopPropagation();
-      this.closeDropdown();
     }
   }
 

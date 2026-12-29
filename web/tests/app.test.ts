@@ -1423,6 +1423,66 @@ describe("application routing and map interactions", () => {
     bedButtons[1]!.click();
     expect(window.location.search).toBe("?beds=2&overlay=rent");
   });
+
+  it("closes the search dropdown on Escape from a focused result button without dismissing an open inspector", async () => {
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+    const resultsList = el(".search-results");
+
+    for (const selector of [
+      ".search-result__main",
+      ".search-result__action",
+    ]) {
+      searchInput.value = "Hatfield";
+      searchInput.dispatchEvent(new Event("input"));
+      expect(resultsList.hidden).toBe(false);
+
+      const resultBtn = el(selector) as HTMLButtonElement;
+      resultBtn.focus();
+      expect(document.activeElement).toBe(resultBtn);
+
+      resultBtn.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+      expect(resultsList.hidden).toBe(true);
+      expect(document.activeElement).toBe(searchInput);
+      expect(el("#inspector-card").hidden).toBe(false);
+      expect(routeLines()?.features.length).toBeGreaterThan(0);
+    }
+
+    // A follow-up Escape once the dropdown is closed dismisses the inspector.
+    searchInput.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(routeLines()?.features).toEqual([]);
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {
