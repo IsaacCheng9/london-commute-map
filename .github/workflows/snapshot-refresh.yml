@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       build_cycles:
-        description: "Build optional h3_cycles.bin cycling access shed from OSM"
+        description: "Build h3_cycles.bin from OSM (if off, non-dry-run publish removes any existing h3_cycles.bin)"
         required: false
         type: boolean
         default: true
