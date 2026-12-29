@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import re
 import struct
 import sys
 from collections import defaultdict
@@ -55,7 +56,80 @@ _SHARED_PLATFORM_LINES = frozenset(
     {"Circle", "District", "Hammersmith & City", "Metropolitan"}
 )
 
+# Deep-level Tube and Elizabeth line platforms require escalators or lifts.
+_DEEP_LEVEL_LINES = frozenset(
+    {
+        "Bakerloo",
+        "Central",
+        "Elizabeth",
+        "Jubilee",
+        "Northern",
+        "Piccadilly",
+        "Victoria",
+        "Waterloo & City",
+    }
+)
+
+_SURFACE_ACCESS_MINS = 1
+_DEEP_ACCESS_MINS = 2
+
+# Curated entrance-to-platform times (minutes) for deep-level lines at
+# stations with long escalators, deep lifts, or large multi-level concourses.
+_DEEP_STATION_ACCESS_MINS: dict[str, int] = {
+    "hampstead": 4,
+    "angel": 3,
+    "archway": 3,
+    "bank": 3,
+    "belsize park": 3,
+    "bond street": 3,
+    "camden town": 3,
+    "canary wharf": 3,
+    "chalk farm": 3,
+    "charing cross": 3,
+    "covent garden": 3,
+    "elephant & castle": 3,
+    "euston": 3,
+    "goodge street": 3,
+    "green park": 3,
+    "holborn": 3,
+    "king's cross st. pancras": 3,
+    "leicester square": 3,
+    "liverpool street": 3,
+    "london bridge": 3,
+    "monument": 3,
+    "moorgate": 3,
+    "old street": 3,
+    "oxford circus": 3,
+    "paddington": 3,
+    "piccadilly circus": 3,
+    "russell square": 3,
+    "tottenham court road": 3,
+    "victoria": 3,
+    "warren street": 3,
+    "waterloo": 3,
+    "westminster": 3,
+}
+
 CHANGE_MINS = 4
+
+# Curated same-station platform-to-platform interchange times (minutes) for
+# large multi-line hubs with long connecting passages.
+_INTERCHANGE_MINS: dict[str, int] = {
+    "bank": 6,
+    "euston": 5,
+    "green park": 5,
+    "king's cross st. pancras": 5,
+    "liverpool street": 5,
+    "oxford circus": 5,
+    "paddington": 5,
+    "victoria": 5,
+    "waterloo": 5,
+}
+
+_STATION_ACCESS_SUFFIX_RE = re.compile(
+    r"\s+(?:underground|dlr)\s+station$", re.IGNORECASE
+)
+_MAX_TRANSFER_MINS = 255
 _MAX_WALK_M = 500.0
 _WALK_M_PER_MIN = 80.0
 # Streets and passages are longer than the straight line between stations.
@@ -200,36 +274,108 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
     return stop_times.with_columns(window_mask=mask).filter(pl.col("window_mask") > 0)
 
 
+def _normalize_station_name(station_name: str) -> str:
+    """Normalise a station name for case-insensitive access-time lookups.
+
+    Collapses internal whitespace, strips trailing 'Underground Station' or
+    'DLR Station' suffixes if present, and folds case.
+
+    Args:
+        station_name: Station name from stop times.
+
+    Returns:
+        Normalised lowercase station name.
+    """
+    collapsed = " ".join(station_name.strip().split())
+    stripped = _STATION_ACCESS_SUFFIX_RE.sub("", collapsed)
+    return stripped.casefold()
+
+
+def _platform_access_mins(station_name: str, line_or_group: str) -> int:
+    """Estimate entrance-to-platform walk time in whole minutes.
+
+    Sub-surface, DLR, Overground, and National Rail platforms default to 1 min.
+    Deep-level Tube and Elizabeth line platforms default to 2 min, with 3-4 min
+    overrides at stations with long escalators, deep lifts, or large hubs.
+
+    Args:
+        station_name: Station name for the entrance.
+        line_or_group: Line name or 'shared' for shared sub-surface platforms.
+
+    Returns:
+        Entrance-to-platform access time in minutes.
+    """
+    if line_or_group == "shared" or not line_or_group.strip():
+        return _SURFACE_ACCESS_MINS
+    canonical_line = normalize_line_name(line_or_group)
+    if canonical_line not in _DEEP_LEVEL_LINES:
+        return _SURFACE_ACCESS_MINS
+    key = _normalize_station_name(station_name)
+    return _DEEP_STATION_ACCESS_MINS.get(key, _DEEP_ACCESS_MINS)
+
+
+def _interchange_mins(station_name: str) -> int:
+    """Estimate same-station platform-to-platform interchange time in minutes.
+
+    Args:
+        station_name: Station name.
+
+    Returns:
+        Interchange time in minutes (CHANGE_MINS by default, or 5-6 min at
+        curated mega-hubs).
+    """
+    return _INTERCHANGE_MINS.get(_normalize_station_name(station_name), CHANGE_MINS)
+
+
 def _build_transfers(
-    stations: pl.DataFrame, platforms: Sequence[Sequence[int]]
+    stations: pl.DataFrame, platforms: Sequence[Sequence[tuple[int, int]]]
 ) -> list[tuple[int, int, int]]:
     """Link entrances and platforms within and between nearby stations.
 
-    The engine never chains two walks, so each walk is a single edge. Changing
-    trains adds CHANGE_MINS to any walk. Entering or leaving does not, because
-    the walking sheds already measure to the station.
+    The engine never chains two walks, so each transfer is a single edge:
+    - Entrance <-> platform at the same station uses platform access time.
+    - Platform <-> platform at the same station uses station interchange time
+      (shared sub-surface lines share one platform stop, so no edge is needed).
+    - Entrance <-> platform across nearby stations adds street walk to the
+      platform's access time; platform <-> platform adds street walk to
+      CHANGE_MINS.
+
+    All edge weights are clamped to 255 minutes (u8 in LCMT v1).
 
     Args:
-        stations: Stations with lat and lon, indexed by entrance stop ID.
-        platforms: Platform stop IDs of each station.
+        stations: Stations with station_name, lat, and lon, indexed by entrance
+            stop ID.
+        platforms: Sequence per entrance of (platform_stop_id, access_mins).
 
     Returns:
         Directed (from stop, to stop, walk minutes) edges.
     """
-    positions = stations.select("lat", "lon").rows()
-    edges = []
-    for a, (lat_a, lon_a) in enumerate(positions):
-        for b, (lat_b, lon_b) in enumerate(positions):
-            metres = haversine_m(lat_a, lon_a, lat_b, lon_b)
-            if metres > _MAX_WALK_M:
-                continue
-            walk = math.ceil(metres * _WALK_DETOUR / _WALK_M_PER_MIN)
-            edges.extend((a, platform, walk) for platform in platforms[b])
-            edges.extend((platform, b, walk) for platform in platforms[a])
+    station_rows = stations.select("station_name", "lat", "lon").rows()
+    edges: list[tuple[int, int, int]] = []
+    for a, (name_a, lat_a, lon_a) in enumerate(station_rows):
+        for b, (_name_b, lat_b, lon_b) in enumerate(station_rows):
+            if a == b:
+                walk = 0
+                interchange = _interchange_mins(name_a)
+            else:
+                metres = haversine_m(lat_a, lon_a, lat_b, lon_b)
+                if metres > _MAX_WALK_M:
+                    continue
+                walk = math.ceil(metres * _WALK_DETOUR / _WALK_M_PER_MIN)
+                interchange = walk + CHANGE_MINS
             edges.extend(
-                (from_stop, to_stop, walk + CHANGE_MINS)
-                for from_stop in platforms[a]
-                for to_stop in platforms[b]
+                (a, platform, min(walk + access, _MAX_TRANSFER_MINS))
+                for platform, access in platforms[b]
+            )
+            edges.extend(
+                (platform, b, min(walk + access, _MAX_TRANSFER_MINS))
+                for platform, access in platforms[a]
+            )
+            clamped_interchange = min(interchange, _MAX_TRANSFER_MINS)
+            edges.extend(
+                (from_stop, to_stop, clamped_interchange)
+                for from_stop, _ in platforms[a]
+                for to_stop, _ in platforms[b]
                 if from_stop != to_stop
             )
     return edges
@@ -370,12 +516,13 @@ def build_timetable(
         group = "shared" if line in _SHARED_PLATFORM_LINES else line
         lines_by_platform[entrances[station], group].append(line)
 
-    platforms: list[list[int]] = [[] for _ in stop_names]
+    platforms: list[list[tuple[int, int]]] = [[] for _ in stop_names]
     platform_ids: dict[tuple[str, str], int] = {}
     station_codes = stations["station_id"].to_list()
-    for (entrance, _), lines in lines_by_platform.items():
+    for (entrance, group), lines in lines_by_platform.items():
         stop = len(stop_names)
-        platforms[entrance].append(stop)
+        access_mins = _platform_access_mins(stop_names[entrance], group)
+        platforms[entrance].append((stop, access_mins))
         platform_ids.update(((station_codes[entrance], line), stop) for line in lines)
         stop_names.append(f"{stop_names[entrance]} ({', '.join(lines)})")
 
