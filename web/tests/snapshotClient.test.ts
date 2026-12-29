@@ -1942,4 +1942,69 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       expect(degraded.crimeBytes).toBeUndefined();
     }
   });
+
+  it("aborts stalled crime.bin fetch and body reads after timeout without blocking loadRemoteSnapshots", async () => {
+    const assets = makeBinaryAssets();
+
+    // Case 1: stalled fetch() never resolves on its own.
+    let stalledFetchSignal: AbortSignal | undefined;
+    const fromStalledFetch = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input, init) => {
+        const url = String(input);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCrime: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/crime.bin") {
+          stalledFetchSignal = init?.signal ?? undefined;
+          return new Promise<Response>(() => {});
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+      { optionalCrimeTimeoutMs: 25 },
+    );
+    expect(fromStalledFetch.walks.header.numHexes).toBe(2);
+    expect(fromStalledFetch.crime).toBeUndefined();
+    expect(stalledFetchSignal?.aborted).toBe(true);
+
+    // Case 2: 200 OK response arrives immediately, but arrayBuffer() body stalls.
+    let stalledBodySignal: AbortSignal | undefined;
+    const fromStalledBody = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input, init) => {
+        const url = String(input);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCrime: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/crime.bin") {
+          stalledBodySignal = init?.signal ?? undefined;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start() {
+                // Intentionally never enqueue or close to simulate a hung body.
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+      { optionalCrimeTimeoutMs: 25 },
+    );
+    expect(fromStalledBody.walks.header.numHexes).toBe(2);
+    expect(fromStalledBody.crime).toBeUndefined();
+    expect(stalledBodySignal?.aborted).toBe(true);
+  });
 });

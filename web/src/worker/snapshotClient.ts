@@ -16,6 +16,7 @@ export const LCMR_HEADER_BYTES = 12;
 export const LCMC_HEADER_BYTES = 16;
 export const LCMC_BYTES_PER_HEX = 22;
 export const CRIME_FLAG_HIGH_FOOTFALL = 1;
+export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
 
 export interface TimetableHeader {
   readonly magic: "LCMT";
@@ -115,6 +116,10 @@ export interface RemoteBusSnapshotBundle {
   readonly walksBytes: Uint8Array;
   readonly timetable: TimetableHeader;
   readonly walks: H3WalkSnapshot;
+}
+
+export interface LoadRemoteSnapshotsOptions {
+  readonly optionalCrimeTimeoutMs?: number;
 }
 
 export interface RemoteSnapshotBundle {
@@ -784,13 +789,53 @@ async function fetchOptionalCycles(
   }
 }
 
+async function fetchBinaryAssetWithTimeout(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<Uint8Array> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(
+        new Error(
+          `Timed out fetching snapshot asset ${url} after ${timeoutMs} ms.`,
+        ),
+      );
+    }, Math.max(0, timeoutMs));
+  });
+
+  const fetchPromise = (async () => {
+    const response = await fetchImpl(url, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(
+        `Failed to fetch snapshot asset ${url} (HTTP ${response.status}).`,
+      );
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  })();
+  // Suppress unhandled rejections if fetch or body reading fails after timeout.
+  fetchPromise.catch(() => {});
+
+  try {
+    return await Promise.race([fetchPromise, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 async function fetchOptionalCrime(
   url: string,
   fetchImpl: typeof fetch,
+  timeoutMs: number = DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS,
 ): Promise<{ bytes: Uint8Array; snapshot: CrimeSnapshot } | undefined> {
-  // Missing or malformed crime tables must never block loading core snapshots.
+  // Missing, malformed, or stalled crime tables must never block core snapshots.
   try {
-    const bytes = await fetchBinaryAsset(url, fetchImpl);
+    const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
     const snapshot = parseCrimeBinary(bytes);
     return { bytes, snapshot };
   } catch {
@@ -806,8 +851,11 @@ async function fetchOptionalCrime(
 export async function loadRemoteSnapshots(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
+  options?: LoadRemoteSnapshotsOptions,
 ): Promise<RemoteSnapshotBundle> {
   const trimmed = baseUrl.replace(/\/+$/, "");
+  const optionalCrimeTimeoutMs =
+    options?.optionalCrimeTimeoutMs ?? DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS;
   const manifestPromise = fetchOptionalManifest(
     `${trimmed}/manifest.json`,
     fetchImpl,
@@ -819,7 +867,11 @@ export async function loadRemoteSnapshots(
   );
   const crimePromise = manifestPromise.then((manifest) =>
     manifest?.hasCrime === true
-      ? fetchOptionalCrime(`${trimmed}/crime.bin`, fetchImpl)
+      ? fetchOptionalCrime(
+          `${trimmed}/crime.bin`,
+          fetchImpl,
+          optionalCrimeTimeoutMs,
+        )
       : undefined,
   );
   const [
