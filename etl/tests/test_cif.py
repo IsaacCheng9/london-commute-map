@@ -1,5 +1,6 @@
 """Tests for National Rail ATOC CIF timetable parsing."""
 
+import argparse
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -7,9 +8,11 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from commute_etl import cif
 from commute_etl.cif import (
     _MSN_EASTING_OFFSET,
     _MSN_NORTHING_OFFSET,
+    _handle_rail_timetable,
     _parse_cif_date,
     _parse_msn_grid_coord,
     _parse_msn_records,
@@ -585,6 +588,116 @@ def test_stp_new_trip_id_disambiguation(tmp_path: Path) -> None:
         "cif:UIDNN1:N1": (600, 635),
         "cif:UIDNN1:N2": (660, 695),
     }
+
+
+def test_overlapping_stp_overlay_tie_breaking(tmp_path: Path) -> None:
+    """Prefer narrower-span STP overlays, then later-appearing ties."""
+    mca = [
+        # (a) Narrower-span O appears BEFORE wider-span O -> narrower wins.
+        *_schedule(
+            "OVSPAN",
+            "GN",
+            [_lo_line("HATFILD", "0805"), _lt_line("KNGX", "0830")],
+            date_from="270118",
+            date_to="270124",
+            stp="O",
+        ),
+        *_schedule(
+            "OVSPAN",
+            "GN",
+            [_lo_line("HATFILD", "0815"), _lt_line("KNGX", "0840")],
+            date_from="270101",
+            date_to="271231",
+            stp="O",
+        ),
+        # (b) Equal-span O tie -> later-appearing O wins.
+        *_schedule(
+            "OVTIES",
+            "GN",
+            [_lo_line("HATFILD", "0905"), _lt_line("KNGX", "0930")],
+            date_from="270118",
+            date_to="270124",
+            stp="O",
+        ),
+        *_schedule(
+            "OVTIES",
+            "GN",
+            [_lo_line("HATFILD", "0915"), _lt_line("KNGX", "0940")],
+            date_from="270118",
+            date_to="270124",
+            stp="O",
+        ),
+    ]
+    archive = _write_cif_zip(tmp_path / "stp_tie.zip", mca)
+
+    df = build_rail_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    wd_trips = {
+        uid: (dep, arr)
+        for uid, dep, arr in (
+            df.filter(pl.col("service_day") == "weekday")
+            .group_by("trip_id")
+            .agg(pl.col("departure_mins").min(), pl.col("arrival_mins").max())
+            .rows()
+        )
+    }
+    sat_trips = {
+        uid: (dep, arr)
+        for uid, dep, arr in (
+            df.filter(pl.col("service_day") == "saturday")
+            .group_by("trip_id")
+            .agg(pl.col("departure_mins").min(), pl.col("arrival_mins").max())
+            .rows()
+        )
+    }
+
+    expected = {
+        "cif:OVSPAN": (485, 510),
+        "cif:OVTIES": (555, 580),
+    }
+    assert wd_trips == expected
+    assert sat_trips == expected
+
+
+def test_handle_rail_timetable_validates_merge_path_before_parsing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject missing or directory --merge-with before parsing CIF."""
+
+    def _fail_if_called(*args: object, **kwargs: object) -> pl.DataFrame:
+        raise AssertionError("build_rail_stop_times should not be called")
+
+    monkeypatch.setattr(cif, "build_rail_stop_times", _fail_if_called)
+
+    archive = tmp_path / "unused.zip"
+    out_path = tmp_path / "out.parquet"
+
+    missing_args = argparse.Namespace(
+        archive=archive,
+        msn=None,
+        weekday=WEEKDAY,
+        saturday=SATURDAY,
+        out=out_path,
+        merge_with=tmp_path / "missing.parquet",
+        no_bbox=False,
+    )
+    assert _handle_rail_timetable(missing_args) == 2
+    assert "Merge file does not exist" in capsys.readouterr().err
+
+    dir_path = tmp_path / "merge_dir"
+    dir_path.mkdir()
+    dir_args = argparse.Namespace(
+        archive=archive,
+        msn=None,
+        weekday=WEEKDAY,
+        saturday=SATURDAY,
+        out=out_path,
+        merge_with=dir_path,
+        no_bbox=False,
+    )
+    assert _handle_rail_timetable(dir_args) == 2
+    assert "Expected a Parquet file for --merge-with" in capsys.readouterr().err
 
 
 def test_filters_non_passenger_deleted_and_intermediate_rules(tmp_path: Path) -> None:

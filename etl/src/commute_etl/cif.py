@@ -468,12 +468,8 @@ def _parse_intermediate_times(line: str) -> tuple[int, int] | None:
     return (pub_arr, pub_dep)
 
 
-def _in_bbox(
-    station: StationInfo, bbox: tuple[float, float, float, float] | None
-) -> bool:
-    """Check whether a station falls inside an optional WGS84 bounding box."""
-    if bbox is None:
-        return True
+def _in_bbox(station: StationInfo, bbox: tuple[float, float, float, float]) -> bool:
+    """Check whether a station falls inside a WGS84 bounding box."""
     min_lat, max_lat, min_lon, max_lon = bbox
     return min_lat <= station.lat <= max_lat and min_lon <= station.lon <= max_lon
 
@@ -1093,6 +1089,14 @@ def _handle_rail_timetable(args: argparse.Namespace) -> int:
             raise ValueError(f"Output path would overwrite the archive: {args.out}")
         if args.msn is not None and _is_same_file(args.out, args.msn):
             raise ValueError(f"Output path would overwrite the MSN file: {args.out}")
+        if args.merge_with is not None:
+            if not args.merge_with.exists():
+                raise ValueError(f"Merge file does not exist: {args.merge_with}")
+            if args.merge_with.is_dir():
+                raise ValueError(
+                    f"Expected a Parquet file for --merge-with, got a directory: "
+                    f"{args.merge_with}"
+                )
 
         bbox = None if args.no_bbox else DEFAULT_BBOX
         stop_times = build_rail_stop_times(
@@ -1103,13 +1107,6 @@ def _handle_rail_timetable(args: argparse.Namespace) -> int:
             bbox=bbox,
         )
         if args.merge_with is not None:
-            if not args.merge_with.exists():
-                raise ValueError(f"Merge file does not exist: {args.merge_with}")
-            if args.merge_with.is_dir():
-                raise ValueError(
-                    f"Expected a Parquet file for --merge-with, got a directory: "
-                    f"{args.merge_with}"
-                )
             existing = pl.read_parquet(args.merge_with)
             stop_times = merge_stop_times(existing, stop_times)
 
