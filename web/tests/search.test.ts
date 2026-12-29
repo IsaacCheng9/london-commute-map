@@ -46,7 +46,7 @@ describe("searchPlaces", () => {
       hubId: "kings_cross",
     });
 
-    // Only the 7 core employment hubs are built as hub presets; local station
+    // Only the 6 core employment hubs are built as hub presets; local station
     // search still matches retired hubs when cells carry bestStationId and
     // bestStationName (such as in the demo engine; live WASM cells rely on
     // Photon geocoding).
@@ -59,7 +59,6 @@ describe("searchPlaces", () => {
       "soho_mayfair",
       "canary_wharf",
       "kings_cross",
-      "london_bridge",
       "victoria",
     ]);
 

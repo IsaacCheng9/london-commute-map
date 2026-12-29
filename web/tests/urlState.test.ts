@@ -53,13 +53,13 @@ describe("urlState", () => {
       overlayMode: "rent",
       coupleMode: true,
       pinA: hubToPinInput(getOfficeHub("bank_monument")),
-      pinB: hubToPinInput(getOfficeHub("london_bridge")),
+      pinB: hubToPinInput(getOfficeHub("victoria")),
       selectedHexId: SAMPLE_HEX,
     });
 
     const qs = serializeUrlState(state);
     expect(qs).toBe(
-      `?mode=scheduled&trip=evening&cutoff=45&rent=2200&overlay=rent&a=bank_monument&couple=1&b=london_bridge&hex=${SAMPLE_HEX}`,
+      `?mode=scheduled&trip=evening&cutoff=45&rent=2200&overlay=rent&a=bank_monument&couple=1&b=victoria&hex=${SAMPLE_HEX}`,
     );
 
     const parsed = parseUrlState(qs, base);
@@ -138,19 +138,19 @@ describe("urlState", () => {
     );
   });
 
-  it("exposes exactly the 7 core office hub presets and rejects retired IDs in getOfficeHub", () => {
+  it("exposes exactly the 6 core office hub presets and rejects retired IDs in getOfficeHub", () => {
     expect(OFFICE_HUBS.map((hub) => hub.id)).toEqual([
       "bank_monument",
       "liverpool_street",
       "soho_mayfair",
       "canary_wharf",
       "kings_cross",
-      "london_bridge",
       "victoria",
     ]);
 
     for (const retired of [
       "farringdon",
+      "london_bridge",
       "old_street",
       "paddington",
       "stratford",
@@ -166,6 +166,11 @@ describe("urlState", () => {
         slug: "farringdon",
         expected: { lat: 51.5203, lng: -0.1053, label: "Farringdon" },
         encodedLabel: "Farringdon",
+      },
+      {
+        slug: "london_bridge",
+        expected: { lat: 51.5052, lng: -0.0864, label: "London Bridge" },
+        encodedLabel: "London%20Bridge",
       },
       {
         slug: "old_street",
@@ -196,7 +201,10 @@ describe("urlState", () => {
       expect(parseUrlState(serializedA, base).pinA).toEqual(expected);
     }
 
-    const coupleLegacy = parseUrlState("?a=farringdon&couple=1&b=stratford", base);
+    const coupleLegacy = parseUrlState(
+      "?a=farringdon&couple=1&b=london_bridge",
+      base,
+    );
     expect(coupleLegacy.coupleMode).toBe(true);
     expect(coupleLegacy.pinA).toEqual({
       lat: 51.5203,
@@ -205,13 +213,13 @@ describe("urlState", () => {
     });
     expect(coupleLegacy.pinA.hubId).toBeUndefined();
     expect(coupleLegacy.pinB).toEqual({
-      lat: 51.5427,
-      lng: -0.0013,
-      label: "Stratford",
+      lat: 51.5052,
+      lng: -0.0864,
+      label: "London Bridge",
     });
     expect(coupleLegacy.pinB.hubId).toBeUndefined();
     expect(serializeUrlState(coupleLegacy)).toBe(
-      "?a=51.5203,-0.1053&al=Farringdon&couple=1&b=51.5427,-0.0013&bl=Stratford",
+      "?a=51.5203,-0.1053&al=Farringdon&couple=1&b=51.5052,-0.0864&bl=London%20Bridge",
     );
 
     // Prototype keys must not resolve as legacy hubs.
@@ -221,7 +229,7 @@ describe("urlState", () => {
   it("omits Pin B when couple mode is disabled or Pin B matches default", () => {
     const disabledWithCustomB = withPatch({
       coupleMode: false,
-      pinB: hubToPinInput(getOfficeHub("london_bridge")),
+      pinB: hubToPinInput(getOfficeHub("victoria")),
     });
     expect(serializeUrlState(disabledWithCustomB)).toBe("");
 

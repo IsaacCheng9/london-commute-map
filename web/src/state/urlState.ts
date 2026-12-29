@@ -195,6 +195,14 @@ const LEGACY_OFFICE_HUBS: ReadonlyMap<string, PinInput> = new Map([
     },
   ],
   [
+    "london_bridge",
+    {
+      lng: -0.0864,
+      lat: 51.5052,
+      label: "London Bridge",
+    },
+  ],
+  [
     "old_street",
     {
       lng: -0.0873,

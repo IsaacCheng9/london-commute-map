@@ -288,15 +288,6 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     timetableStation: "King's Cross St. Pancras",
   },
   {
-    id: "london_bridge",
-    name: "London Bridge",
-    shortName: "London Bridge",
-    lng: -0.0864,
-    lat: 51.5052,
-    primaryStationId: "london_bridge",
-    timetableStation: "London Bridge",
-  },
-  {
     id: "victoria",
     name: "Victoria",
     shortName: "Victoria",
