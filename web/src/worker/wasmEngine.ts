@@ -8,7 +8,9 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import {
+  CRIME_FLAG_HIGH_FOOTFALL,
   formatH3Index,
+  type CrimeSnapshot,
   type RemoteSnapshotBundle,
   type RentSnapshot,
 } from "./snapshotClient";
@@ -22,6 +24,8 @@ import {
   resolveCommuteTimes,
   type AccessMode,
   type CommuteTimes,
+  type CrimeSummary,
+  type HexCommuteCell,
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
@@ -252,6 +256,7 @@ type TripLookup = (id: number) => Omit<Horizons, "satLateMins">;
 
 export class WasmEngine {
   public readonly hasCycles: boolean;
+  public readonly hasCrime: boolean;
 
   private readonly router: Router;
   private readonly stops = new Map<string, number>();
@@ -262,6 +267,7 @@ export class WasmEngine {
     readonly [number, number]
   >();
   private readonly rentIds = new Map<string, number>();
+  private readonly crimeIds = new Map<string, number>();
   private readonly nearestWalk = new Map<
     string,
     { stop: number; mins: number }
@@ -283,6 +289,7 @@ export class WasmEngine {
   };
 
   private readonly rents: RentSnapshot;
+  private readonly crime?: CrimeSnapshot;
   private readonly numDraws: number;
 
   constructor(
@@ -292,6 +299,15 @@ export class WasmEngine {
   ) {
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.rents = snapshots.rents;
+    this.crime = snapshots.crime;
+    this.hasCrime = Boolean(
+      snapshots.crime && snapshots.crime.header.numHexes > 0,
+    );
+    if (snapshots.crime) {
+      snapshots.crime.hexH3Indices.forEach((h3, id) =>
+        this.crimeIds.set(h3, id),
+      );
+    }
     this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
     this.cellTables.set("walk", this.walkTable);
     this.router = bindings.WasmRouter.from_snapshots(
@@ -567,6 +583,48 @@ export class WasmEngine {
     };
   }
 
+  private crimeCell(
+    h3: string,
+  ): Pick<
+    HexCommuteCell,
+    "crimeRatePer1k" | "crimePercentile" | "crimeHighFootfall"
+  > {
+    if (!this.crime) return {};
+    const id = this.crimeIds.get(h3);
+    if (id === undefined) return {};
+    const residentialRateX10 = this.crime.residentialRateX10[id]!;
+    if (residentialRateX10 === 0) return {};
+    const percentile = this.crime.percentileRank[id]!;
+    const highFootfall =
+      (this.crime.hexFlags[id]! & CRIME_FLAG_HIGH_FOOTFALL) !== 0;
+    return {
+      crimeRatePer1k: residentialRateX10 / 10,
+      ...(percentile > 0 ? { crimePercentile: percentile } : {}),
+      ...(highFootfall ? { crimeHighFootfall: true } : {}),
+    };
+  }
+
+  private crimeSummary(h3: string): CrimeSummary | undefined {
+    if (!this.crime) return undefined;
+    const id = this.crimeIds.get(h3);
+    if (id === undefined) return undefined;
+    const residentialRateX10 = this.crime.residentialRateX10[id]!;
+    if (residentialRateX10 === 0) return undefined;
+    return {
+      residentialRatePer1k: residentialRateX10 / 10,
+      totalRatePer1k: this.crime.totalRateX10[id]! / 10,
+      violenceRatePer1k: this.crime.violenceRateX10[id]! / 10,
+      asbOrderRatePer1k: this.crime.asbOrderRateX10[id]! / 10,
+      burglaryRobberyRatePer1k: this.crime.burglaryRobberyRateX10[id]! / 10,
+      vehicleRatePer1k: this.crime.vehicleRateX10[id]! / 10,
+      percentileRank: this.crime.percentileRank[id]!,
+      highFootfall:
+        (this.crime.hexFlags[id]! & CRIME_FLAG_HIGH_FOOTFALL) !== 0,
+      monthsCovered: this.crime.header.monthsCovered,
+      latestYearMonth: this.crime.header.latestYearMonth,
+    };
+  }
+
   private formatNearestStation(
     edge: { stop: number; mins: number } | undefined,
   ): {
@@ -806,6 +864,7 @@ export class WasmEngine {
         h3Index,
         ...horizons,
         ...this.housing(h3Index),
+        ...this.crimeCell(h3Index),
         ...station,
       };
     });
@@ -929,6 +988,7 @@ export class WasmEngine {
     const right = targetsB && explainPin(targetsB);
     const useB = right && right.total > left.total;
     const primary = useB ? right : left;
+    const crime = this.crimeSummary(h3Index);
     return {
       h3Index,
       ...this.horizons(
@@ -941,6 +1001,7 @@ export class WasmEngine {
       )(id),
       ...this.housing(h3Index),
       ...this.priceSample(h3Index),
+      ...(crime ? { crime } : {}),
       homeCoords: [homeLng, homeLat],
       officeCoords: [primaryA.lng, primaryA.lat],
       ...(primaryB ? { pinBOfficeCoords: [primaryB.lng, primaryB.lat] as const } : {}),

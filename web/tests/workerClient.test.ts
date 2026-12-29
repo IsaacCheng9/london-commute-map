@@ -231,6 +231,7 @@ describe("RouterWorkerClient", () => {
         engineSource: "wasm",
         hasCycles: true,
         hasBuses: true,
+        hasCrime: true,
         notice: "Live snapshot",
       });
     }
@@ -238,6 +239,7 @@ describe("RouterWorkerClient", () => {
       engineSource: "wasm",
       hasCycles: true,
       hasBuses: true,
+      hasCrime: true,
       notice: "Live snapshot",
     });
 

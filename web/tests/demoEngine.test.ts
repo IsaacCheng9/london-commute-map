@@ -1132,4 +1132,63 @@ describe("LondonDemoEngine", () => {
     expect("priceSalesCount" in cell).toBe(false);
     expect("lastSoldDays" in cell).toBe(false);
   });
+
+  it("populates realistic deterministic illustrative crime rates, percentiles, and category breakdowns", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const iso = engine.computeIsochrone({
+      requestId: 101,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    const cellByHex = new Map(iso.cells.map((c) => [c.h3Index, c]));
+    for (const cell of iso.cells) {
+      expect(cell.crimeRatePer1k).toBeGreaterThan(15);
+      expect(cell.crimePercentile).toBeGreaterThanOrEqual(1);
+      expect(cell.crimePercentile).toBeLessThanOrEqual(100);
+    }
+
+    const richmondHex = engine.getStationHex("richmond")!;
+    const brixtonHex = engine.getStationHex("brixton")!;
+    const kingsCrossHex = engine.getStationHex("kings_cross")!;
+
+    const richmondCell = cellByHex.get(richmondHex)!;
+    const brixtonCell = cellByHex.get(brixtonHex)!;
+    const kingsCrossCell = cellByHex.get(kingsCrossHex)!;
+
+    expect(richmondCell.crimeRatePer1k!).toBeLessThan(50);
+    expect(richmondCell.crimeHighFootfall).toBeUndefined();
+    expect(brixtonCell.crimeRatePer1k!).toBeGreaterThan(55);
+    expect(brixtonCell.crimeRatePer1k!).toBeLessThan(110);
+    expect(kingsCrossCell.crimeRatePer1k!).toBeGreaterThan(115);
+    expect(kingsCrossCell.crimeHighFootfall).toBe(true);
+    expect(richmondCell.crimePercentile!).toBeLessThan(
+      brixtonCell.crimePercentile!,
+    );
+    expect(brixtonCell.crimePercentile!).toBeLessThan(
+      kingsCrossCell.crimePercentile!,
+    );
+
+    for (const hex of [richmondHex, brixtonHex, kingsCrossHex]) {
+      const exp = engine.explainHex(hex, "p90", "morning", pinA, null);
+      expect(exp.crime).toBeDefined();
+      const crime = exp.crime!;
+      expect(crime.monthsCovered).toBe(12);
+      expect(crime.latestYearMonth).toBe(2026 * 12 + 9);
+      expect(crime.totalRatePer1k).toBeGreaterThanOrEqual(
+        crime.residentialRatePer1k,
+      );
+      const sumX10 = Math.round(
+        (crime.violenceRatePer1k +
+          crime.asbOrderRatePer1k +
+          crime.burglaryRobberyRatePer1k +
+          crime.vehicleRatePer1k) *
+          10,
+      );
+      expect(sumX10).toBe(Math.round(crime.residentialRatePer1k * 10));
+    }
+  });
 });

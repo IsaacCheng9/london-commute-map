@@ -312,6 +312,19 @@ export interface ResolvedPin {
   readonly snapWalkMins: number;
 }
 
+export interface CrimeSummary {
+  readonly residentialRatePer1k: number;
+  readonly totalRatePer1k: number;
+  readonly violenceRatePer1k: number;
+  readonly asbOrderRatePer1k: number;
+  readonly burglaryRobberyRatePer1k: number;
+  readonly vehicleRatePer1k: number;
+  readonly percentileRank: number;
+  readonly highFootfall: boolean;
+  readonly monthsCovered: number;
+  readonly latestYearMonth: number;
+}
+
 export interface HexCommuteCell {
   readonly h3Index: string;
   readonly scheduledMins: number | null;
@@ -323,6 +336,9 @@ export interface HexCommuteCell {
   readonly medianRent2BedGbp?: number;
   readonly medianRent3BedGbp?: number;
   readonly medianPriceKGbp: number;
+  readonly crimeRatePer1k?: number;
+  readonly crimePercentile?: number;
+  readonly crimeHighFootfall?: boolean;
   readonly bestStationId?: string;
   readonly bestStationName?: string;
   readonly nearestStationId?: string;
@@ -390,6 +406,7 @@ export interface HexExplanation {
   readonly medianPriceKGbp: number;
   readonly priceSalesCount?: number;
   readonly lastSoldDays?: number;
+  readonly crime?: CrimeSummary;
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];
   readonly pinBOfficeCoords?: readonly [number, number];
@@ -448,6 +465,7 @@ export type WorkerResponse =
       readonly engineSource: EngineSource;
       readonly hasCycles?: boolean;
       readonly hasBuses?: boolean;
+      readonly hasCrime?: boolean;
       readonly notice?: string;
     }
   | {
