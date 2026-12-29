@@ -244,7 +244,10 @@ export class HexInspectorCard {
     priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");
     priceBox.append(priceLabel, priceVal);
 
-    if (explanation.medianPriceKGbp > 0) {
+    if (
+      Number.isFinite(explanation.medianPriceKGbp) &&
+      explanation.medianPriceKGbp > 0
+    ) {
       const sampleText = formatSoldPriceSample(
         explanation.priceSalesCount,
         explanation.lastSoldDays,

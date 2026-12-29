@@ -1825,6 +1825,7 @@ describe("routerWorker message handler", () => {
         lastSoldDays: 20740,
       },
     });
+    expect(v3Messages[1]?.type).toBe("ISOCHRONE_RESULT");
     if (v3Messages[1]?.type === "ISOCHRONE_RESULT") {
       for (const cell of v3Messages[1].payload.cells) {
         expect("priceSalesCount" in cell).toBe(false);
@@ -1848,6 +1849,41 @@ describe("routerWorker message handler", () => {
     if (zeroPriceMessages[2]?.type === "EXPLAIN_RESULT") {
       expect(zeroPriceMessages[2].explanation.priceSalesCount).toBeUndefined();
       expect(zeroPriceMessages[2].explanation.lastSoldDays).toBeUndefined();
+    }
+
+    // Leave zero sample fields undefined when only count or only date is populated.
+    const countOnlyMessages = await runWithRents({
+      header: { magic: "LCMR", version: 3, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([540]),
+      priceSalesCount: new Uint16Array([18]),
+      lastSoldDays: new Uint16Array([0]),
+    });
+    expect(countOnlyMessages[2]?.type).toBe("EXPLAIN_RESULT");
+    if (countOnlyMessages[2]?.type === "EXPLAIN_RESULT") {
+      expect(countOnlyMessages[2].explanation.priceSalesCount).toBe(18);
+      expect(countOnlyMessages[2].explanation.lastSoldDays).toBeUndefined();
+    }
+
+    const dateOnlyMessages = await runWithRents({
+      header: { magic: "LCMR", version: 3, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([540]),
+      priceSalesCount: new Uint16Array([0]),
+      lastSoldDays: new Uint16Array([20740]),
+    });
+    expect(dateOnlyMessages[2]?.type).toBe("EXPLAIN_RESULT");
+    if (dateOnlyMessages[2]?.type === "EXPLAIN_RESULT") {
+      expect(dateOnlyMessages[2].explanation.priceSalesCount).toBeUndefined();
+      expect(dateOnlyMessages[2].explanation.lastSoldDays).toBe(20740);
     }
   });
 
