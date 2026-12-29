@@ -1491,53 +1491,60 @@ describe("application routing and map interactions", () => {
   });
 
   it("copies the synced URL via Share link, shows timed feedback, and handles clipboard errors", async () => {
-    vi.useFakeTimers();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText },
-      configurable: true,
-    });
-
-    const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
-    const statusEl = el(".header-actions .sr-only");
-    expect(shareBtn.textContent).toBe("Share link");
-    expect(statusEl.getAttribute("aria-live")).toBe("polite");
-
-    // Mutate state so the shared URL includes active parameters.
-    const cutoff = el("#cutoff-slider") as HTMLInputElement;
-    cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
-
-    shareBtn.click();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText).toHaveBeenCalledWith(
-      expect.stringContaining("?cutoff=45"),
+    const originalClipboard = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
     );
-    expect(shareBtn.textContent).toBe("Link copied");
-    expect(shareBtn.classList.contains("is-copied")).toBe(true);
-    expect(statusEl.textContent).toBe("Link copied to clipboard.");
-
-    // A second click resets the 2000ms timer cleanly.
-    vi.advanceTimersByTime(1500);
-    shareBtn.click();
-    await vi.advanceTimersByTimeAsync(0);
-    vi.advanceTimersByTime(1000);
-    expect(shareBtn.textContent).toBe("Link copied");
-    vi.advanceTimersByTime(1000);
-    expect(shareBtn.textContent).toBe("Share link");
-    expect(shareBtn.classList.contains("is-copied")).toBe(false);
-    expect(statusEl.textContent).toBe("");
-
-    // Falls back to execCommand when Clipboard API rejects.
-    const originalExecCommand = document.execCommand;
-    const execCommandMock = vi.fn().mockReturnValue(true);
-    Object.defineProperty(document, "execCommand", {
-      value: execCommandMock,
-      configurable: true,
-    });
+    const originalExecCommand = Object.getOwnPropertyDescriptor(
+      document,
+      "execCommand",
+    );
+    vi.useFakeTimers();
     try {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
+      const statusEl = el(".header-actions .sr-only");
+      expect(shareBtn.textContent).toBe("Share link");
+      expect(statusEl.getAttribute("aria-live")).toBe("polite");
+
+      // Mutate state so the shared URL includes active parameters.
+      const cutoff = el("#cutoff-slider") as HTMLInputElement;
+      cutoff.value = "45";
+      cutoff.dispatchEvent(new Event("input"));
+
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining("?cutoff=45"),
+      );
+      expect(shareBtn.textContent).toBe("Link copied");
+      expect(shareBtn.classList.contains("is-copied")).toBe(true);
+      expect(statusEl.textContent).toBe("Link copied to clipboard.");
+
+      // A second click resets the 2000ms timer cleanly.
+      vi.advanceTimersByTime(1500);
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      vi.advanceTimersByTime(1000);
+      expect(shareBtn.textContent).toBe("Link copied");
+      vi.advanceTimersByTime(1000);
+      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.classList.contains("is-copied")).toBe(false);
+      expect(statusEl.textContent).toBe("");
+
+      // Falls back to execCommand when Clipboard API rejects.
+      const execCommandMock = vi.fn().mockReturnValue(true);
+      Object.defineProperty(document, "execCommand", {
+        value: execCommandMock,
+        configurable: true,
+      });
       writeText.mockRejectedValueOnce(new Error("Permission denied"));
       shareBtn.focus();
       shareBtn.click();
@@ -1561,10 +1568,16 @@ describe("application routing and map interactions", () => {
       expect(shareBtn.textContent).toBe("Share link");
       expect(shareBtn.classList.contains("is-error")).toBe(false);
     } finally {
-      Object.defineProperty(document, "execCommand", {
-        value: originalExecCommand,
-        configurable: true,
-      });
+      if (originalClipboard) {
+        Object.defineProperty(navigator, "clipboard", originalClipboard);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+      if (originalExecCommand) {
+        Object.defineProperty(document, "execCommand", originalExecCommand);
+      } else {
+        delete (document as { execCommand?: unknown }).execCommand;
+      }
       vi.useRealTimers();
     }
   });
@@ -1807,6 +1820,44 @@ describe("application routing and map interactions", () => {
     });
     expect(requests).toHaveLength(0);
     expect(resetBtn.disabled).toBe(true);
+  });
+
+  it("preserves routing error banner and failed status when Reset is clicked after INIT fails", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(null, "", "/?cutoff=45");
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "ERROR",
+      requestId: initReq.requestId,
+      message: "WASM failed to load",
+    });
+
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    const alertEl = el('[role="alert"]');
+    expect(resetBtn.disabled).toBe(false);
+    expect(alertEl.hidden).toBe(false);
+    expect(alertEl.textContent).toBe(
+      "Routing engine unavailable: WASM failed to load",
+    );
+    expect(el(".pill--metric").textContent).toBe("Routing failed");
+
+    resetBtn.click();
+
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("");
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
+    expect(resetBtn.disabled).toBe(true);
+    expect(alertEl.hidden).toBe(false);
+    expect(alertEl.textContent).toBe(
+      "Routing engine unavailable: WASM failed to load",
+    );
+    expect(el(".pill--metric").textContent).toBe("Routing failed");
   });
 });
 

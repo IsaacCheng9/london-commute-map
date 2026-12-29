@@ -255,7 +255,6 @@ function bootstrap(): void {
         interactionMode: defaults.interactionMode,
         selectedHexId: defaults.selectedHexId,
         explanation: null,
-        routingError: undefined,
       });
       locationSearch.clear();
       mapController.setInteractionMode(defaults.interactionMode);
