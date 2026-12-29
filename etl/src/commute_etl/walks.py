@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -317,19 +318,66 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
 
 
 class _WalkGraphHandler(osmium.SimpleHandler):
-    """Extract undirected pedestrian graph edges from an OSM file."""
+    """Extract undirected pedestrian graph edges from one or more OSM files."""
 
     def __init__(
         self,
         walk_speed_mps: float,
         steps_penalty: float,
+        *,
+        deduplicate_ways: bool = False,
     ) -> None:
         super().__init__()
         self._walk_speed_mps = walk_speed_mps
         self._steps_penalty = steps_penalty
+        self._seen_way_ids: set[int] | None = set() if deduplicate_ways else None
         self.coords: dict[int, tuple[float, float]] = {}
         self.adj: dict[int, list[tuple[int, float]]] = {}
         self.ways_parsed = 0
+
+    def _add_edge(self, u: int, v: int, walk_s: float) -> bool:
+        """Insert or improve undirected edge (u, v) without duplicating it.
+
+        Returns True when a new edge is inserted or an existing edge's weight
+        is strictly reduced, and False when an equal or faster edge already
+        exists.
+        """
+        adj_u = self.adj.get(u)
+        adj_v = self.adj.get(v)
+        if adj_u is None:
+            self.adj[u] = [(v, walk_s)]
+            if adj_v is None:
+                self.adj[v] = [(u, walk_s)]
+            else:
+                adj_v.append((u, walk_s))
+            return True
+        if adj_v is None:
+            adj_u.append((v, walk_s))
+            self.adj[v] = [(u, walk_s)]
+            return True
+
+        # Both endpoints already exist; scan the shorter adjacency list to
+        # deduplicate overlapping extracts or parallel ways with zero extra
+        # edge-set memory overhead.
+        if len(adj_u) <= len(adj_v):
+            short_adj, target_nbr, other_adj, other_nbr = adj_u, v, adj_v, u
+        else:
+            short_adj, target_nbr, other_adj, other_nbr = adj_v, u, adj_u, v
+
+        for idx, (nbr, existing_s) in enumerate(short_adj):
+            if nbr == target_nbr:
+                if walk_s < existing_s:
+                    short_adj[idx] = (target_nbr, walk_s)
+                    for other_idx, (o_nbr, _) in enumerate(other_adj):
+                        if o_nbr == other_nbr:
+                            other_adj[other_idx] = (other_nbr, walk_s)
+                            break
+                    return True
+                return False
+
+        adj_u.append((v, walk_s))
+        adj_v.append((u, walk_s))
+        return True
 
     def way(self, w: Any) -> None:
         """Process one OSM way and add walkable consecutive node edges."""
@@ -354,29 +402,117 @@ class _WalkGraphHandler(osmium.SimpleHandler):
             if prev_ref is not None and ref != prev_ref:
                 dist_m = haversine_m(prev_lat, prev_lon, lat, lon)
                 walk_s = (dist_m / self._walk_speed_mps) * multiplier
-                self.coords[prev_ref] = (prev_lat, prev_lon)
-                self.coords[ref] = (lat, lon)
-                self.adj.setdefault(prev_ref, []).append((ref, walk_s))
-                self.adj.setdefault(ref, []).append((prev_ref, walk_s))
-                added_edge = True
+                if self._add_edge(prev_ref, ref, walk_s):
+                    if prev_ref not in self.coords:
+                        self.coords[prev_ref] = (prev_lat, prev_lon)
+                    if ref not in self.coords:
+                        self.coords[ref] = (lat, lon)
+                    added_edge = True
             prev_ref = ref
             prev_lat = lat
             prev_lon = lon
 
         if added_edge:
-            self.ways_parsed += 1
+            if self._seen_way_ids is None:
+                self.ways_parsed += 1
+            else:
+                way_id = int(w.id)
+                if way_id not in self._seen_way_ids:
+                    self._seen_way_ids.add(way_id)
+                    self.ways_parsed += 1
+
+
+def _is_same_file(left: Path, right: Path) -> bool:
+    """Return True if two paths name the same file, even before it exists.
+
+    Compare file identity when both paths exist. When neither exists, compare
+    their names ignoring case and Unicode normalisation, then their parents,
+    because the filesystem may treat such names as aliases.
+
+    Args:
+        left: First path to compare.
+        right: Second path to compare.
+
+    Returns:
+        True if writing to one path would replace the other.
+    """
+    left, right = left.resolve(), right.resolve()
+    if left.exists() and right.exists():
+        return left.samefile(right)
+    if left.exists() or right.exists():
+        return False
+    left_name, right_name = (
+        unicodedata.normalize("NFC", path.name.casefold()) for path in (left, right)
+    )
+    return left_name == right_name and _is_same_file(left.parent, right.parent)
+
+
+def _normalize_osm_paths(osm_path: Path | Sequence[Path]) -> tuple[Path, ...]:
+    """Validate and deduplicate one or more OSM input file paths.
+
+    Preserves first-seen order and collapses duplicate references to the same
+    underlying file (including symlinks, hardlinks, and relative path aliases).
+
+    Args:
+        osm_path: Single OSM file path or non-empty sequence of OSM file paths.
+
+    Returns:
+        Non-empty tuple of validated, deduplicated OSM file paths.
+
+    Raises:
+        TypeError: If osm_path is a string/bytes or contains non-Path entries.
+        FileNotFoundError: If any OSM path does not exist.
+        ValueError: If osm_path is empty, or any path is a directory or not a
+            regular file.
+    """
+    if isinstance(osm_path, Path):
+        candidates: tuple[Path, ...] = (osm_path,)
+    elif isinstance(osm_path, (str, bytes)):
+        raise TypeError("osm_path must be a Path or sequence of Path objects")
+    else:
+        candidates = tuple(osm_path)
+        if not candidates:
+            raise ValueError("At least one OSM file path is required")
+        for item in candidates:
+            if not isinstance(item, Path):
+                raise TypeError(
+                    f"OSM path entries must be Path objects, got {type(item).__name__}"
+                )
+
+    unique_paths: list[Path] = []
+    seen_file_ids: set[tuple[int, int]] = set()
+    for path in candidates:
+        if not path.exists():
+            raise FileNotFoundError(f"OSM file not found: {path}")
+        if path.is_dir():
+            raise ValueError(f"OSM path is a directory, expected a file: {path}")
+        if not path.is_file():
+            raise ValueError(f"OSM path is not a regular file: {path}")
+        stat_result = path.stat()
+        file_id = (stat_result.st_dev, stat_result.st_ino)
+        if file_id not in seen_file_ids:
+            seen_file_ids.add(file_id)
+            unique_paths.append(path)
+
+    return tuple(unique_paths)
 
 
 def extract_walk_graph(
-    osm_path: Path,
+    osm_path: Path | Sequence[Path],
     *,
     walk_speed_kmh: float = DEFAULT_WALK_SPEED_KMH,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
 ) -> WalkGraph:
-    """Extract a pedestrian routing graph from an OSM PBF or XML file.
+    """Extract a pedestrian routing graph from one or more OSM files.
+
+    When multiple extracts are provided, duplicate references to the same
+    underlying file are collapsed in first-seen order, OSM nodes are
+    deduplicated by node ID, and undirected edges across overlapping extract
+    borders are deduplicated while retaining the minimum walk time.
 
     Args:
-        osm_path: Path to an .osm.pbf or .osm XML file.
+        osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
+            sequence of paths to merge into one graph.
         walk_speed_kmh: Walking speed in km/h (default 4.8).
         steps_penalty: Time multiplier applied to highway=steps ways.
 
@@ -384,22 +520,25 @@ def extract_walk_graph(
         Undirected WalkGraph with node coordinates and weighted edge lists.
 
     Raises:
-        FileNotFoundError: If osm_path does not exist.
-        ValueError: If walk_speed_kmh or steps_penalty is invalid.
+        TypeError: If osm_path is not a Path or sequence of Paths.
+        FileNotFoundError: If any OSM file does not exist.
+        ValueError: If osm_path is empty, contains a directory or non-regular
+            file, or walk_speed_kmh/steps_penalty is invalid.
     """
     _validate_parameters(
         walk_speed_kmh=walk_speed_kmh,
         steps_penalty=steps_penalty,
     )
-    if not osm_path.is_file():
-        raise FileNotFoundError(f"OSM file not found: {osm_path}")
+    osm_paths = _normalize_osm_paths(osm_path)
 
     walk_speed_mps = walk_speed_kmh * (1000.0 / 3600.0)
     handler = _WalkGraphHandler(
         walk_speed_mps=walk_speed_mps,
         steps_penalty=steps_penalty,
+        deduplicate_ways=len(osm_paths) > 1,
     )
-    handler.apply_file(str(osm_path), locations=True)
+    for path in osm_paths:
+        handler.apply_file(str(path), locations=True)
     return WalkGraph(
         coords=handler.coords,
         adj=handler.adj,
@@ -1028,8 +1167,33 @@ def write_walks_parquet(table: WalksTable, path: Path) -> int:
     return df.height
 
 
+def _validate_build_outputs(
+    osm_paths: Sequence[Path],
+    *,
+    stations_path: Path,
+    out_path: Path,
+    parquet_out: Path | None,
+) -> None:
+    """Ensure output paths are valid and do not overwrite any input file."""
+    if out_path.is_dir():
+        raise ValueError(f"Output path is a directory: {out_path}")
+    if parquet_out is not None:
+        if parquet_out.is_dir():
+            raise ValueError(f"Parquet output path is a directory: {parquet_out}")
+        if _is_same_file(out_path, parquet_out):
+            raise ValueError("Binary and Parquet output paths must be different")
+
+    inputs = (*osm_paths, stations_path)
+    for output in (out_path, parquet_out):
+        if output is None:
+            continue
+        for source in inputs:
+            if _is_same_file(output, source):
+                raise ValueError(f"Output path {output} would overwrite input {source}")
+
+
 def build_walks(
-    osm_path: Path,
+    osm_path: Path | Sequence[Path],
     stations_path: Path,
     out_path: Path,
     *,
@@ -1041,8 +1205,12 @@ def build_walks(
 ) -> WalksBuildResult:
     """Build an LCMW v1 walking-shed snapshot from OSM and station inputs.
 
+    Duplicate references to the same OSM file are collapsed in first-seen
+    order, and overlapping extracts are merged without duplicating graph edges.
+
     Args:
-        osm_path: Path to an .osm.pbf or .osm XML file.
+        osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
+            sequence of paths to merge.
         stations_path: Path to a stations CSV or Parquet file.
         out_path: Destination path for h3_walks.bin.
         parquet_out: Optional path for a (station_id, hex_h3, walk_mins) ZSTD
@@ -1057,8 +1225,10 @@ def build_walks(
         WalksBuildResult summarising the generated snapshot and statistics.
 
     Raises:
-        FileNotFoundError: If osm_path or stations_path does not exist.
-        ValueError: If parameters, inputs, or output bounds are invalid.
+        TypeError: If osm_path is not a Path or sequence of Paths.
+        FileNotFoundError: If any OSM file or stations_path does not exist.
+        ValueError: If parameters, inputs, output collisions, or output bounds
+            are invalid.
     """
     _validate_parameters(
         max_walk_mins=max_walk_mins,
@@ -1066,9 +1236,16 @@ def build_walks(
         max_snap_m=max_snap_m,
         steps_penalty=steps_penalty,
     )
+    osm_paths = _normalize_osm_paths(osm_path)
+    _validate_build_outputs(
+        osm_paths,
+        stations_path=stations_path,
+        out_path=out_path,
+        parquet_out=parquet_out,
+    )
     stations = load_stations(stations_path)
     graph = extract_walk_graph(
-        osm_path,
+        osm_paths,
         walk_speed_kmh=walk_speed_kmh,
         steps_penalty=steps_penalty,
     )
@@ -1110,9 +1287,17 @@ def _run_walks_build_command(args: argparse.Namespace) -> int:
     Returns:
         Exit status code (0 on success, 2 on input or validation error).
     """
+    raw_osm = args.osm
+    osm_arg: Path | Sequence[Path] = (
+        raw_osm[0]
+        if isinstance(raw_osm, list) and len(raw_osm) == 1
+        else tuple(raw_osm)
+        if isinstance(raw_osm, list)
+        else raw_osm
+    )
     try:
         result = build_walks(
-            osm_path=args.osm,
+            osm_path=osm_arg,
             stations_path=args.stations,
             out_path=args.out,
             parquet_out=args.parquet_out,
@@ -1155,16 +1340,20 @@ def register_walks_commands(subparsers: Any) -> None:
         "build",
         help="Extract OSM footpaths and build an h3_walks.bin (LCMW v1) file.",
         description=(
-            "Parse an OSM PBF or XML file, compute bounded multi-source "
-            "walking sheds from stations onto H3 Resolution-9 cells, and "
-            "write an LCMW v1 binary snapshot."
+            "Parse one or more OSM PBF or XML files, compute bounded "
+            "multi-source walking sheds from stations onto H3 Resolution-9 "
+            "cells, and write an LCMW v1 binary snapshot."
         ),
     )
     build_parser.add_argument(
         "--osm",
         type=Path,
+        action="append",
         required=True,
-        help="Path to input .osm.pbf or .osm XML file.",
+        help=(
+            "Path to an input .osm.pbf or .osm XML file "
+            "(repeatable for multiple extracts)."
+        ),
     )
     build_parser.add_argument(
         "--stations",
