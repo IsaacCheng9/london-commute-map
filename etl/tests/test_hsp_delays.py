@@ -206,6 +206,9 @@ def test_fit_hsp_quantiles_edge_cases() -> None:
         hsp_delays.fit_hsp_quantiles([])
     with pytest.raises(ValueError, match="non-negative"):
         hsp_delays.fit_hsp_quantiles([(-1, 0.5)])
+    for bad_prob in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="finite"):
+            hsp_delays.fit_hsp_quantiles([(3, bad_prob)])
 
 
 def test_load_hsp_delay_profiles_no_double_counting_and_min_threshold(
@@ -453,23 +456,24 @@ def test_load_hsp_delay_profiles_cancellation_extraction_and_tail_floor(
 def test_load_hsp_delay_profiles_percent_fallback_and_mixed_subset_monotonicity(
     tmp_path: Path,
 ) -> None:
-    """Fall back to percent_tolerance when counts are null and fix inversions."""
-    # Service 1 has T=3 at 85% (weight 50), Service 2 has T=5 at 70% (weight 50),
-    # both with null counts; isotonic pooling enforces F(3) <= F(5).
+    """Fall back to percent_tolerance when counts are null and pool by weight."""
+    # Service 1 has T=3 at 90% (weight 20), Service 2 has T=5 at 60% and T=10
+    # at 95% (weight 80), both with null counts. Weighted isotonic pooling gives
+    # F(3)=F(5)=(20*0.90 + 80*0.60)/100 = 0.66 (not unweighted 0.75).
     rows = _hsp_rows(
         toc_code="SW",
         from_loc="GLD",
         to_loc="WAT",
-        matched_services=50,
-        tolerances=[(3, None, None, 85.0)],
+        matched_services=20,
+        tolerances=[(3, None, None, 90.0)],
     ) + _hsp_rows(
         toc_code="SW",
         from_loc="WOK",
         to_loc="WAT",
         ptd="0800",
         pta="0830",
-        matched_services=50,
-        tolerances=[(5, None, None, 70.0), (10, None, None, 95.0)],
+        matched_services=80,
+        tolerances=[(5, None, None, 60.0), (10, None, None, 95.0)],
     )
     # Include an empty checkpoint file in the same directory to verify skip.
     _write_hsp_parquet(tmp_path / "empty.parquet", [])
@@ -479,6 +483,14 @@ def test_load_hsp_delay_profiles_percent_fallback_and_mixed_subset_monotonicity(
     assert ("South Western Railway", WINDOW_WEEKDAY_AM) in profiles
     swr = profiles["South Western Railway", WINDOW_WEEKDAY_AM]
     assert list(swr.delay_quantiles_s) == sorted(swr.delay_quantiles_s)
+    expected_weighted = hsp_delays.fit_hsp_quantiles([(3, 0.66), (5, 0.66), (10, 0.95)])
+    unweighted_quantiles = hsp_delays.fit_hsp_quantiles(
+        [(3, 0.75), (5, 0.75), (10, 0.95)]
+    )
+    assert swr.delay_quantiles_s == expected_weighted
+    assert swr.delay_quantiles_s != unweighted_quantiles
+    assert swr.delay_quantiles_s[4] == 341
+    assert swr.delay_quantiles_s[5] == 445
     assert swr.p_cancel_bps > 0
     # Valid LCMD v1 round-trip.
     parsed = parse_delays_binary(serialize_delays([swr]))

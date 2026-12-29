@@ -1527,6 +1527,13 @@ def test_load_corridors_csv_and_json_formats_and_deduplication(
     )
     assert hsp.load_corridors(csv_path) == (("HAT", "KGX"), ("SVG", "KGX"))
 
+    bom_csv = tmp_path / "corridors_bom.csv"
+    bom_csv.write_text(
+        "from_loc,to_loc\nHAT,KGX\nRDG,PAD\n",
+        encoding="utf-8-sig",
+    )
+    assert hsp.load_corridors(bom_csv) == (("HAT", "KGX"), ("RDG", "PAD"))
+
     json_lists = tmp_path / "corridors_lists.json"
     json_lists.write_text(
         json.dumps([["hat", "kgx"], ["rdg", "pad"], ["HAT", "KGX"]]),
@@ -1833,6 +1840,7 @@ def test_backfill_continue_on_error_records_failures_but_fails_fast_on_auth(
             sleep=sleeps.append,
         )
 
+    assert res.corridors_processed == 1
     assert res.fetched_chunks == 1
     assert res.queries_completed == 1
     assert res.queries_total == 2
@@ -1896,6 +1904,7 @@ def test_backfill_continue_on_error_handles_connect_json_and_validates_retries(
             sleep=lambda _d: None,
         )
 
+    assert connect_res.corridors_processed == 1
     assert connect_res.fetched_chunks == 1
     assert connect_res.queries_completed == 1
     assert len(connect_res.errors) == 1
@@ -1926,6 +1935,7 @@ def test_backfill_continue_on_error_handles_connect_json_and_validates_retries(
             sleep=lambda _d: None,
         )
 
+    assert json_res.corridors_processed == 1
     assert json_res.fetched_chunks == 1
     assert json_res.queries_completed == 1
     assert len(json_res.errors) == 1
@@ -1956,6 +1966,47 @@ def test_backfill_continue_on_error_handles_connect_json_and_validates_retries(
                     **bad_kwargs,  # type: ignore[arg-type]
                 )
     assert seen_bad == []
+
+
+def test_backfill_reuses_single_httpx_client_across_corridors_when_client_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Construct only one httpx.Client across corridors when client is None."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    real_client_cls = httpx.Client
+    created_clients = 0
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=_sample_hsp_payload(matched="5"))
+
+    def counting_client_factory(*args: Any, **kwargs: Any) -> httpx.Client:
+        nonlocal created_clients
+        created_clients += 1
+        return real_client_cls(
+            *args,
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(hsp.httpx, "Client", counting_client_factory)
+
+    res = hsp.backfill_service_metrics(
+        from_date="2026-01-05",
+        to_date="2026-01-11",
+        corridors=(("HAT", "KGX"), ("RDG", "PAD")),
+        windows=("weekday_am", "weekday_pm"),
+        out_dir=tmp_path,
+        client=None,
+        sleep=lambda _d: None,
+    )
+
+    assert created_clients == 1
+    assert len(seen) == 4
+    assert res.corridors_processed == 2
+    assert res.queries_completed == 4
 
 
 def test_cli_hsp_backfill_end_to_end_and_error_codes(

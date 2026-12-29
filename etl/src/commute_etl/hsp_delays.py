@@ -14,13 +14,14 @@ from commute_etl.delays import (
     DELAY_PERCENTILES,
     DELAY_QUANTILE_COUNT,
     MAX_CANCEL_BPS,
-    MAX_DELAY_QUANTILE_S,
-    MIN_DELAY_QUANTILE_S,
     WINDOW_ALL,
     WINDOW_SATURDAY_LATE,
     WINDOW_WEEKDAY_AM,
     WINDOW_WEEKDAY_PM,
     DelayProfile,
+    _clamp_cancel_bps,
+    _clamp_quantile_s,
+    _enforce_monotonic,
 )
 
 DEFAULT_MIN_MATCHED_SERVICES = 30
@@ -87,29 +88,6 @@ type _ServiceBaseKey = tuple[
     Any,
     str,
 ]
-
-
-def _clamp_quantile_s(value: float) -> int:
-    """Round and clamp a delay in seconds to signed i16 bounds."""
-    rounded = round(value)
-    return max(MIN_DELAY_QUANTILE_S, min(MAX_DELAY_QUANTILE_S, rounded))
-
-
-def _clamp_cancel_bps(value: float) -> int:
-    """Round and clamp a cancellation rate in basis points to [0, 10000]."""
-    rounded = round(value)
-    return max(0, min(MAX_CANCEL_BPS, rounded))
-
-
-def _enforce_monotonic(values: Iterable[int]) -> tuple[int, ...]:
-    """Clamp delay quantiles to i16 range and enforce non-decreasing order."""
-    out: list[int] = []
-    for raw in values:
-        clamped = max(MIN_DELAY_QUANTILE_S, min(MAX_DELAY_QUANTILE_S, raw))
-        if out and clamped < out[-1]:
-            clamped = out[-1]
-        out.append(clamped)
-    return tuple(out)
 
 
 def toc_to_line_name(toc_code: str) -> str:
@@ -315,7 +293,8 @@ def fit_hsp_quantiles(cdf_knots: Sequence[tuple[int, float]]) -> tuple[int, ...]
         ``DELAY_PERCENTILES`` (p10..p99), clamped to signed i16 bounds.
 
     Raises:
-        ValueError: If cdf_knots is empty or contains negative thresholds.
+        ValueError: If cdf_knots is empty, contains negative thresholds, or
+            contains non-finite probabilities.
     """
     if not cdf_knots:
         raise ValueError("cdf_knots must not be empty")
@@ -330,7 +309,10 @@ def fit_hsp_quantiles(cdf_knots: Sequence[tuple[int, float]]) -> tuple[int, ...]
     dedup_thresholds: list[int] = []
     dedup_probs: list[float] = []
     for tol_min, prob in ordered:
-        clamped_p = max(0.0, min(1.0, float(prob)))
+        prob_f = float(prob)
+        if isinstance(prob, bool) or not math.isfinite(prob_f):
+            raise ValueError(f"CDF probabilities must be finite, got {prob!r}")
+        clamped_p = max(0.0, min(1.0, prob_f))
         if dedup_thresholds and dedup_thresholds[-1] == tol_min:
             dedup_probs[-1] = clamped_p
         else:

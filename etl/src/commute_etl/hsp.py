@@ -981,7 +981,7 @@ def load_corridors(path: Path) -> tuple[tuple[str, str], ...]:
 
     if suffix == ".csv":
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8-sig")
         except OSError as exc:
             raise ValueError(f"Could not read corridors CSV {path}: {exc}") from exc
         reader = csv.DictReader(text.splitlines())
@@ -1375,6 +1375,7 @@ def backfill_service_metrics(
     )
     with client_ctx as active_client:
         for inbound_from, inbound_to in validated_corridors:
+            corridor_had_error = False
             for window_spec in validated_windows:
                 q_from, q_to = (
                     (inbound_to, inbound_from)
@@ -1416,6 +1417,7 @@ def backfill_service_metrics(
                         and exc.response.status_code in _AUTH_ERROR_STATUS_CODES
                     ) or not continue_on_error:
                         raise
+                    corridor_had_error = True
                     errors.append(
                         HspBackfillError(
                             from_loc=q_from,
@@ -1432,7 +1434,8 @@ def backfill_service_metrics(
 
             if tracker.stopped_early:
                 break
-            corridors_processed += 1
+            if not corridor_had_error:
+                corridors_processed += 1
 
     return HspBackfillResult(
         corridors_processed=corridors_processed,
