@@ -1,5 +1,6 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import {
+  DIRECT_WALK_CAP_MINS,
   capWithDirectWalk,
   estimateDirectWalkMins,
   formatDirectWalkDriver,
@@ -231,13 +232,21 @@ export class WasmEngine {
 
   private readonly router: Router;
   private readonly stops = new Map<string, number>();
+  private readonly stopNames = new Map<number, string>();
   private readonly stopCoords = new Map<number, readonly [number, number]>();
   private readonly stopCoordsByName = new Map<
     string,
     readonly [number, number]
   >();
   private readonly rentIds = new Map<string, number>();
-  private readonly nearest = new Map<number, { stop: number; walk: number }>();
+  private readonly nearestWalk = new Map<
+    string,
+    { stop: number; mins: number }
+  >();
+  private readonly nearestCycle = new Map<
+    string,
+    { stop: number; mins: number }
+  >();
   private readonly cellTables = new Map<AccessMode, AccessCellTable>();
   private readonly walkTable: AccessCellTable;
   private cached?: {
@@ -275,7 +284,10 @@ export class WasmEngine {
     const count = this.router.num_stops();
     for (let stop = 0; stop < count; stop++) {
       const name = this.router.stop_name(stop);
-      if (name) this.stops.set(name, stop);
+      if (name) {
+        this.stops.set(name, stop);
+        this.stopNames.set(stop, name);
+      }
     }
     // Invert the station CSR once so a dropped pin needs one H3 lookup.
     // Derive each entrance station's approximate coordinate from its closest
@@ -290,8 +302,10 @@ export class WasmEngine {
       ) {
         const id = walks.edgeHexIds[i]!;
         const walk = walks.edgeWalkMins[i]!;
-        if (walk < (this.nearest.get(id)?.walk ?? Infinity))
-          this.nearest.set(id, { stop, walk });
+        const h3 = walks.hexH3Indices[id];
+        if (h3 && walk < (this.nearestWalk.get(h3)?.mins ?? Infinity)) {
+          this.nearestWalk.set(h3, { stop, mins: walk });
+        }
         if (walk < bestWalk) {
           bestWalk = walk;
           bestHexId = id;
@@ -305,6 +319,23 @@ export class WasmEngine {
           this.stopCoords.set(stop, coords);
           const name = this.router.stop_name(stop);
           if (name) this.stopCoordsByName.set(name, coords);
+        }
+      }
+    }
+    if (this.hasCycles && snapshots.cycles) {
+      const cyclesSnapshot = snapshots.cycles;
+      for (let stop = 0; stop < cyclesSnapshot.header.numStations; stop++) {
+        for (
+          let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
+          i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
+          i++
+        ) {
+          const id = cyclesSnapshot.edgeHexIds[i]!;
+          const mins = cyclesSnapshot.edgeWalkMins[i]!;
+          const h3 = cyclesSnapshot.hexH3Indices[id];
+          if (h3 && mins < (this.nearestCycle.get(h3)?.mins ?? Infinity)) {
+            this.nearestCycle.set(h3, { stop, mins });
+          }
         }
       }
     }
@@ -403,8 +434,7 @@ export class WasmEngine {
 
   private resolve(pin: PinInput): Target {
     const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
-    const id = this.walkTable.hexIds.get(latLngToCell(pin.lat, pin.lng, 9));
-    const edge = id === undefined ? undefined : this.nearest.get(id);
+    const edge = this.nearestWalk.get(latLngToCell(pin.lat, pin.lng, 9));
     const stop = hub ? this.stops.get(hub.timetableStation) : edge?.stop;
     const name = stop === undefined ? undefined : this.router.stop_name(stop);
     if (stop === undefined || !name) {
@@ -417,7 +447,7 @@ export class WasmEngine {
       stop,
       snappedStationId: String(stop),
       snappedStationName: name,
-      snapWalkMins: hub ? 0 : edge!.walk,
+      snapWalkMins: hub ? 0 : edge!.mins,
     };
   }
 
@@ -431,6 +461,49 @@ export class WasmEngine {
       medianRent3BedGbp: id === undefined ? 0 : rents.medianRent3BedGbp[id]!,
       medianPriceKGbp: id === undefined ? 0 : rents.medianPriceKGbp[id]!,
     };
+  }
+
+  private formatNearestStation(
+    edge: { stop: number; mins: number } | undefined,
+  ): {
+    nearestStationId?: string;
+    nearestStationName?: string;
+  } {
+    if (!edge) return {};
+    const stationName = this.stopNames.get(edge.stop)?.trim();
+    if (!stationName) return {};
+    return {
+      nearestStationId: String(edge.stop),
+      nearestStationName: stationName,
+    };
+  }
+
+  private nearestStation(
+    h3Index: string,
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): {
+    nearestStationId?: string;
+    nearestStationName?: string;
+  } {
+    const walk =
+      accessMode === "walk" || accessMode === "both"
+        ? this.nearestWalk.get(h3Index)
+        : undefined;
+    const cycle =
+      accessMode === "cycle" || accessMode === "both"
+        ? this.nearestCycle.get(h3Index)
+        : undefined;
+    const validWalk = walk && walk.mins <= maxAccessMins ? walk : undefined;
+    const validCycle = cycle && cycle.mins <= maxAccessMins ? cycle : undefined;
+    // Break equal-duration ties in favour of walking to match router-core.
+    const chosen =
+      validWalk && validCycle
+        ? validWalk.mins <= validCycle.mins
+          ? validWalk
+          : validCycle
+        : (validWalk ?? validCycle);
+    return this.formatNearestStation(chosen);
   }
 
   private directWalkMinsFor(
@@ -581,11 +654,26 @@ export class WasmEngine {
       accessMode,
       maxAccessMins,
     );
-    const cells = table.indices.map((h3Index, id) => ({
-      h3Index,
-      ...lookup(id),
-      ...this.housing(h3Index),
-    }));
+    const cells = table.indices.map((h3Index, id) => {
+      const horizons = lookup(id);
+      let station = this.nearestStation(h3Index, accessMode, maxAccessMins);
+      if (
+        !station.nearestStationId &&
+        this.directWalkMinsFor(id, pinA, table) <= DIRECT_WALK_CAP_MINS &&
+        (pinB === null ||
+          this.directWalkMinsFor(id, pinB, table) <= DIRECT_WALK_CAP_MINS)
+      ) {
+        station = this.formatNearestStation(
+          this.nearestWalk.get(h3Index) ?? this.nearestCycle.get(h3Index),
+        );
+      }
+      return {
+        h3Index,
+        ...horizons,
+        ...this.housing(h3Index),
+        ...station,
+      };
+    });
     return {
       requestId: request.requestId,
       mode: request.mode,

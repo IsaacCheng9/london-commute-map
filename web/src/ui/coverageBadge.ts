@@ -5,6 +5,10 @@ export interface CoverageGap {
   readonly detail: string;
 }
 
+export interface CoverageBadgeHandlers {
+  readonly onPopoverOpenChange?: (open: boolean) => void;
+}
+
 interface ExpectedModeSpec {
   readonly id: string;
   readonly label: string;
@@ -142,6 +146,7 @@ export function describeCoverageGap(
  */
 export class CoverageBadge {
   private readonly doc: Document;
+  private readonly handlers: CoverageBadgeHandlers | undefined;
   private readonly root: HTMLDivElement;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly labelEl: HTMLSpanElement;
@@ -190,8 +195,9 @@ export class CoverageBadge {
     event.stopImmediatePropagation();
   };
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, handlers?: CoverageBadgeHandlers) {
     this.doc = container.ownerDocument;
+    this.handlers = handlers;
 
     const popoverId = `coverage-badge-popover-${nextPopoverId++}`;
 
@@ -273,6 +279,11 @@ export class CoverageBadge {
     this.root.hidden = false;
   }
 
+  /** Close the coverage detail popover without dismissing the badge. */
+  public closePopover(): void {
+    this.setPopoverOpen(false);
+  }
+
   /** Remove DOM elements and global event listeners. */
   public dispose(): void {
     this.popoverOpen = false;
@@ -284,8 +295,12 @@ export class CoverageBadge {
   }
 
   private setPopoverOpen(open: boolean): void {
+    const changed = this.popoverOpen !== open;
     this.popoverOpen = open;
     this.popoverEl.hidden = !open;
     this.toggleBtn.setAttribute("aria-expanded", String(open));
+    if (changed) {
+      this.handlers?.onPopoverOpenChange?.(open);
+    }
   }
 }

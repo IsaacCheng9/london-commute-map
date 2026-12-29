@@ -3,6 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
 import {
+  MAX_RENT_UNCAPPED_GBP,
   buildHexGeoJson,
   computeReachabilitySummary,
   type MapOverlayMode,
@@ -16,6 +17,7 @@ import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ControlPanel } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import { ShortlistPanel, type ShortlistArea } from "./ui/shortlistPanel";
 import {
   LocationSearch,
   buildLocalPlaces,
@@ -96,14 +98,19 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function bootstrap(): void {
-  const mapEl = document.getElementById("map");
-  const panelEl = document.getElementById("control-panel");
-  const inspectorEl = document.getElementById("inspector-card");
-
-  if (!mapEl || !panelEl || !inspectorEl) {
+function requireMountNode(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) {
     throw new Error("Required application mount nodes are missing.");
   }
+  return el;
+}
+
+function bootstrap(): void {
+  const mapEl = requireMountNode("map");
+  const panelEl = requireMountNode("control-panel");
+  const inspectorEl = requireMountNode("inspector-card");
+  const shortlistEl = requireMountNode("shortlist-panel");
 
   let state: AppState = parseUrlState(
     window.location.search,
@@ -251,7 +258,12 @@ function bootstrap(): void {
       refreshControlPanel();
     },
     onToggleMobileSheet: () => {
-      setState({ mobileSheetExpanded: !state.mobileSheetExpanded });
+      const nextExpanded = !state.mobileSheetExpanded;
+      if (nextExpanded) {
+        shortlistPanel.collapse();
+        coverageBadge.closePopover();
+      }
+      setState({ mobileSheetExpanded: nextExpanded });
       refreshControlPanel();
     },
     onShareLink: async () => {
@@ -280,6 +292,7 @@ function bootstrap(): void {
         explanation: null,
       });
       locationSearch.clear();
+      shortlistPanel.reset();
       mapController.setInteractionMode(defaults.interactionMode);
       mapController.setOverlayMode(defaults.overlayMode);
       mapController.setSelectedHex(null);
@@ -302,6 +315,21 @@ function bootstrap(): void {
   });
 
   const bannerHost = mapEl.parentElement ?? document.body;
+  const shortlistPanel = new ShortlistPanel(shortlistEl, {
+    onSelectArea: (area: ShortlistArea) => {
+      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
+      mapController.setInteractionMode("inspect");
+      mapController.flyTo(area.lon, area.lat, 12);
+      void selectHex(area.hexId, { focusInspectorOnNarrow: true });
+    },
+    onExpandChange: (expanded: boolean) => {
+      if (expanded && state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+        refreshControlPanel();
+      }
+    },
+  });
+
   const mapPickBanner = document.createElement("div");
   mapPickBanner.className = "map-pick-banner";
   mapPickBanner.setAttribute("role", "status");
@@ -317,7 +345,17 @@ function bootstrap(): void {
   mapPickBanner.append(mapPickText, mapPickCancelBtn);
   bannerHost.appendChild(mapPickBanner);
 
-  const coverageBadge = new CoverageBadge(bannerHost);
+  const coverageBadge = new CoverageBadge(bannerHost, {
+    onPopoverOpenChange: (open: boolean) => {
+      if (open) {
+        shortlistPanel.collapse();
+        if (state.mobileSheetExpanded) {
+          setState({ mobileSheetExpanded: false });
+          refreshControlPanel();
+        }
+      }
+    },
+  });
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
@@ -447,6 +485,22 @@ function bootstrap(): void {
     coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
   }
 
+  function refreshShortlistPanel(): void {
+    shortlistPanel.update({
+      cells: state.cells,
+      mode: state.mode,
+      maxCutoffMins: state.maxCutoffMins,
+      maxRentGbp:
+        state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
+      rentBedrooms: state.rentBedrooms,
+      coupleMode: state.coupleMode,
+      loading: state.loading,
+      selectedHexId: state.selectedHexId,
+      inspectorOpen: state.explanation !== null,
+      mapPickActive: state.interactionMode !== "inspect",
+    });
+  }
+
   function refreshControlPanel(): void {
     const summary = computeReachabilitySummary(
       state.cells,
@@ -458,6 +512,7 @@ function bootstrap(): void {
     controlPanel.update(state, summary);
     refreshCoverageBadge();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
+    refreshShortlistPanel();
     refreshMapPickBanner();
   }
 
@@ -566,7 +621,10 @@ function bootstrap(): void {
     }
   }
 
-  async function selectHex(h3Index: string): Promise<void> {
+  async function selectHex(
+    h3Index: string,
+    options?: { focusInspectorOnNarrow?: boolean },
+  ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
     const current = revision;
@@ -585,6 +643,7 @@ function bootstrap(): void {
       resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
+    shortlistPanel.collapse();
     setState({
       selectedHexId: h3Index,
       explanation: null,
@@ -625,6 +684,22 @@ function bootstrap(): void {
         },
         state.rentBedrooms,
       );
+      const activeEl = document.activeElement;
+      const focusEligible =
+        activeEl === null ||
+        activeEl === document.body ||
+        shortlistEl.contains(activeEl);
+      refreshShortlistPanel();
+      if (
+        options?.focusInspectorOnNarrow &&
+        focusEligible &&
+        getComputedStyle(shortlistEl).display === "none"
+      ) {
+        const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
+          ".inspector-card__close",
+        );
+        closeBtn?.focus();
+      }
     } catch (error) {
       if (
         current !== revision ||

@@ -1,5 +1,6 @@
 import { cellToLatLng } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
+import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
@@ -12,6 +13,7 @@ import {
   hubToPinInput,
   type WorkerResponse,
 } from "../src/worker/types";
+import { WasmEngine } from "../src/worker/wasmEngine";
 
 const first = "89194ad1683ffff";
 const second = "89195da6807ffff";
@@ -234,6 +236,8 @@ describe("routerWorker message handler", () => {
             medianRentGbp: 0,
             p90Mins: null,
             satLateMins: null,
+            nearestStationId: "0",
+            nearestStationName: "Canary Wharf",
           },
           {
             h3Index: second,
@@ -243,10 +247,19 @@ describe("routerWorker message handler", () => {
             p50Mins: 18,
             p90Mins: 25,
             satLateMins: 40,
+            nearestStationId: "0",
+            nearestStationName: "Canary Wharf",
           },
         ],
       },
     });
+    if (messages[1]?.type === "ISOCHRONE_RESULT") {
+      for (const cell of messages[1].payload.cells) {
+        expect(cell.bestStationId).toBeUndefined();
+        expect(cell.bestStationName).toBeUndefined();
+        expect(cell.walkMins).toBeUndefined();
+      }
+    }
     await handler({
       type: "EXPLAIN_HEX",
       ...query,
@@ -2194,6 +2207,7 @@ describe("routerWorker message handler", () => {
     const bundle: RemoteSnapshotBundle = {
       ...makeMockBundle(),
       cyclesBytes,
+      cycles: parsedCycles,
       manifest: {
         schemaVersion: 1,
         snapshotId: "2026-12-29",
@@ -2625,5 +2639,698 @@ describe("routerWorker message handler", () => {
         degradationDriver: "No dominant risk reported.",
       },
     });
+  });
+
+  it("populates nearest station metadata in WasmEngine.computeIsochrone for buildTopAreasShortlist", () => {
+    const base = makeMockBundle();
+    const unmappedHex = "89194ad328bffff";
+    // 5 hexes, 3 stations:
+    // - Stop 0 ("Barking"): hex 0 (walk 6), hex 1 (walk 3) -> deduped to 1 entry.
+    // - Stop 1 ("King's Cross St. Pancras"): hex 2 (walk 5).
+    // - Stop 2 ("   ", blank name): hex 3 (walk 2) -> metadata omitted.
+    // - hex 4 (unmappedHex): no station edges -> metadata omitted.
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 3 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 5,
+          numStations: 3,
+          numEdges: 4,
+        },
+        hexH3Indices: [
+          first,
+          second,
+          farringdonHex,
+          walkAlternativeHex,
+          unmappedHex,
+        ],
+        stationEdgeOffsets: new Uint32Array([0, 2, 3, 4]),
+        edgeHexIds: new Uint16Array([0, 1, 2, 3]),
+        edgeWalkMins: new Uint8Array([6, 3, 5, 2]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 4 },
+        hexH3Indices: [first, second, farringdonHex, walkAlternativeHex],
+        medianRentGbp: new Uint16Array([1800, 1750, 2400, 1300]),
+        medianRent1BedGbp: new Uint16Array([1500, 1400, 1950, 1100]),
+        medianRent2BedGbp: new Uint16Array([2000, 1900, 2600, 1500]),
+        medianRent3BedGbp: new Uint16Array([2500, 2400, 3200, 1900]),
+        medianPriceKGbp: new Uint16Array([380, 360, 620, 300]),
+      },
+    };
+
+    const stopNames = ["Barking", "King's Cross St. Pancras", "   "];
+    const times = {
+      num_hexes: 5,
+      scheduled_mins: [32, 28, 12, 18, 22],
+      p50_mins: [36, 31, 15, 20, 24],
+      p90_mins: [42, 38, 20, 25, 29],
+    };
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 5,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(
+          bundle.walks.hexH3Indices.map((h) => BigInt(`0x${h}`)),
+        ),
+      ),
+      query_isochrone_with_access: vi.fn(() => times),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const response = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    expect(response.engineSource).toBe("wasm");
+    expect(response.cells[0]).toMatchObject({
+      h3Index: first,
+      nearestStationId: "0",
+      nearestStationName: "Barking",
+    });
+    expect(response.cells[1]).toMatchObject({
+      h3Index: second,
+      nearestStationId: "0",
+      nearestStationName: "Barking",
+    });
+    expect(response.cells[2]).toMatchObject({
+      h3Index: farringdonHex,
+      nearestStationId: "1",
+      nearestStationName: "King's Cross St. Pancras",
+    });
+    for (const cell of response.cells) {
+      expect(cell.bestStationId).toBeUndefined();
+      expect(cell.bestStationName).toBeUndefined();
+      expect(cell.walkMins).toBeUndefined();
+    }
+    // Blank stop name and unmapped hex omit nearest station metadata cleanly.
+    expect(response.cells[3]!.nearestStationId).toBeUndefined();
+    expect(response.cells[3]!.nearestStationName).toBeUndefined();
+    expect(response.cells[4]!.nearestStationId).toBeUndefined();
+    expect(response.cells[4]!.nearestStationName).toBeUndefined();
+
+    // Feed real WasmEngine cells directly into buildTopAreasShortlist.
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "rent",
+    });
+
+    expect(shortlist).toHaveLength(2);
+    expect(shortlist[0]).toMatchObject({
+      hexId: second,
+      stationId: "0",
+      stationName: "Barking",
+      isApproximateStation: true,
+      activeMins: 38,
+      walkMins: null,
+      rentGbp: 1400,
+    });
+    expect(shortlist[1]).toMatchObject({
+      hexId: farringdonHex,
+      stationId: "1",
+      stationName: "King's Cross St. Pancras",
+      isApproximateStation: true,
+      activeMins: 20,
+      walkMins: null,
+      rentGbp: 1950,
+    });
+  });
+
+  it("sets only nearestStation metadata when a WASM hex has a slower nearer station than its routed station", () => {
+    const base = makeMockBundle();
+    // Single hex served by two stations:
+    // - Stop 0 ("Slow Local"): 2 min walk (nearest on foot, slower commute)
+    // - Stop 1 ("Fast Express"): 7 min walk (farther on foot, faster routed commute)
+    // - Stop 2 ("King's Cross St. Pancras"): destination hub
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 3 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 1,
+          numStations: 3,
+          numEdges: 2,
+        },
+        hexH3Indices: [second],
+        stationEdgeOffsets: new Uint32Array([0, 1, 2, 2]),
+        edgeHexIds: new Uint16Array([0, 0]),
+        edgeWalkMins: new Uint8Array([2, 7]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 1 },
+        hexH3Indices: [second],
+        medianRentGbp: new Uint16Array([1900]),
+        medianRent1BedGbp: new Uint16Array([1550]),
+        medianRent2BedGbp: new Uint16Array([2100]),
+        medianRent3BedGbp: new Uint16Array([2700]),
+        medianPriceKGbp: new Uint16Array([450]),
+      },
+    };
+
+    const stopNames = ["Slow Local", "Fast Express", "King's Cross St. Pancras"];
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 1,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 1,
+        scheduled_mins: [22],
+        p50_mins: [25],
+        p90_mins: [30],
+      })),
+      explain_hex_with_access: vi.fn((hexId: number) => ({
+        hex_index: BigInt(hexId),
+        h3_index: BigInt("0x" + second),
+        best_station_name: "Fast Express",
+        walk_mins: 7,
+        access_mode: "walk",
+        scheduled_mins: 22,
+        p50_mins: 25,
+        p90_mins: 30,
+        dominant_risk: { summary: "Fast Express is faster despite longer walk" },
+        legs: [],
+      })),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const response = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    const [cell] = response.cells;
+    expect(cell).toMatchObject({
+      h3Index: second,
+      nearestStationId: "0",
+      nearestStationName: "Slow Local",
+    });
+    expect(cell!.bestStationId).toBeUndefined();
+    expect(cell!.bestStationName).toBeUndefined();
+    expect(cell!.walkMins).toBeUndefined();
+
+    // Inspector still resolves the actual faster routed station.
+    const explanation = wasmEngine.explainHex(
+      second,
+      "p90",
+      "morning",
+      kingsCrossPin,
+      null,
+    );
+    expect(explanation.bestStationName).toBe("Fast Express");
+    expect(explanation.walkMins).toBe(7);
+
+    // Shortlist marks the WASM cell as approximate and omits walkMins.
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+    expect(shortlist).toHaveLength(1);
+    expect(shortlist[0]).toMatchObject({
+      hexId: second,
+      stationId: "0",
+      stationName: "Slow Local",
+      isApproximateStation: true,
+      activeMins: 30,
+      walkMins: null,
+      accessMode: null,
+      rentGbp: 1550,
+    });
+  });
+
+  it("populates nearestStation metadata across walk, cycle, and both modes while respecting maxAccessMins", () => {
+    const base = makeMockBundle();
+    const cycleOnlyHex = "89194ad1687ffff";
+    // Build a valid LCMW binary for cyclesBytes and pass the pre-parsed cycles
+    // snapshot alongside it, matching loadRemoteSnapshots.
+    const buildLcmw = (
+      hexes: readonly string[],
+      offsets: readonly number[],
+      edgeHexIds: readonly number[],
+      edgeMins: readonly number[],
+    ): Uint8Array => {
+      const numHexes = hexes.length;
+      const numStations = offsets.length - 1;
+      const numEdges = edgeHexIds.length;
+      const buf = new ArrayBuffer(
+        20 + 8 * numHexes + 4 * (numStations + 1) + 3 * numEdges,
+      );
+      const view = new DataView(buf);
+      const bytes = new Uint8Array(buf);
+      bytes.set([76, 67, 77, 87], 0); // "LCMW"
+      view.setUint16(4, 1, true);
+      view.setUint16(6, 0, true);
+      view.setUint32(8, numHexes, true);
+      view.setUint32(12, numStations, true);
+      view.setUint32(16, numEdges, true);
+      hexes.forEach((h, i) =>
+        view.setBigUint64(20 + i * 8, BigInt(`0x${h}`), true),
+      );
+      const offsetsStart = 20 + 8 * numHexes;
+      offsets.forEach((off, i) =>
+        view.setUint32(offsetsStart + i * 4, off, true),
+      );
+      const hexIdsStart = offsetsStart + 4 * (numStations + 1);
+      edgeHexIds.forEach((id, i) =>
+        view.setUint16(hexIdsStart + i * 2, id, true),
+      );
+      const minsStart = hexIdsStart + 2 * numEdges;
+      edgeMins.forEach((m, i) => view.setUint8(minsStart + i, m));
+      return bytes;
+    };
+
+    const walkHexes = [first, second];
+    const cycleHexes = [first, cycleOnlyHex, second].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const firstCycleIdx = cycleHexes.indexOf(first);
+    const cycleOnlyIdx = cycleHexes.indexOf(cycleOnlyHex);
+    const secondCycleIdx = cycleHexes.indexOf(second);
+
+    // Stations:
+    // - 0 ("Barking"):
+    //     walk: first (12m), second (6m)
+    //     cycle: cycleOnlyHex (8m)
+    // - 1 ("Stratford"):
+    //     walk: (none)
+    //     cycle: first (5m), second (6m)
+    // - 2 ("King's Cross St. Pancras"): destination hub
+    const cyclesBytes = buildLcmw(
+      cycleHexes,
+      [0, 1, 3, 3],
+      [cycleOnlyIdx, firstCycleIdx, secondCycleIdx],
+      [8, 5, 6],
+    );
+
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      cyclesBytes,
+      cycles: parseH3WalksBinary(cyclesBytes),
+      timetable: { ...base.timetable, numStops: 3 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 2,
+          numStations: 3,
+          numEdges: 2,
+        },
+        hexH3Indices: walkHexes,
+        stationEdgeOffsets: new Uint32Array([0, 2, 2, 2]),
+        edgeHexIds: new Uint16Array([0, 1]),
+        edgeWalkMins: new Uint8Array([12, 6]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 3 },
+        hexH3Indices: cycleHexes,
+        medianRentGbp: new Uint16Array([1800, 1700, 2100]),
+        medianRent1BedGbp: new Uint16Array([1500, 1400, 1800]),
+        medianRent2BedGbp: new Uint16Array([2000, 1900, 2300]),
+        medianRent3BedGbp: new Uint16Array([2500, 2400, 2800]),
+        medianPriceKGbp: new Uint16Array([400, 380, 500]),
+      },
+    };
+
+    const stopNames = ["Barking", "Stratford", "King's Cross St. Pancras"];
+    let loadedCycles = false;
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(() => {
+        loadedCycles = true;
+      }),
+      has_cycles: () => loadedCycles,
+      hex_h3_indices_for_access: vi.fn((mode: number) =>
+        BigUint64Array.from(
+          (mode === 0 ? walkHexes : cycleHexes).map((h) => BigInt(`0x${h}`)),
+        ),
+      ),
+      query_isochrone_with_access: vi.fn(
+        (
+          _stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          mode: number,
+        ) => {
+          const n = mode === 0 ? walkHexes.length : cycleHexes.length;
+          return {
+            num_hexes: n,
+            scheduled_mins: Array(n).fill(20),
+            p50_mins: Array(n).fill(22),
+            p90_mins: Array(n).fill(26),
+          };
+        },
+      ),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    // 1. Walk mode with maxAccessMins=10 excludes first (walk 12m) and keeps second (walk 6m).
+    const walkResp = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 10,
+    });
+    const walkByH3 = new Map(walkResp.cells.map((c) => [c.h3Index, c]));
+    expect(walkByH3.get(first)?.nearestStationName).toBeUndefined();
+    expect(walkByH3.get(second)?.nearestStationName).toBe("Barking");
+
+    // 2. Cycle mode with maxAccessMins=7 keeps first (5m Stratford) and second (6m Stratford),
+    //    and excludes cycleOnlyHex (8m Barking).
+    const cycleResp = wasmEngine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "cycle",
+      maxAccessMins: 7,
+    });
+    const cycleByH3 = new Map(cycleResp.cells.map((c) => [c.h3Index, c]));
+    expect(cycleByH3.get(first)?.nearestStationName).toBe("Stratford");
+    expect(cycleByH3.get(second)?.nearestStationName).toBe("Stratford");
+    expect(cycleByH3.get(cycleOnlyHex)?.nearestStationName).toBeUndefined();
+
+    // 3. Both mode with maxAccessMins=10:
+    //    - first: walk 12m (>10 excluded), cycle 5m -> Stratford
+    //    - cycleOnlyHex: cycle 8m -> Barking
+    //    - second: walk 6m vs cycle 6m -> walk wins tie -> Barking
+    const bothResp = wasmEngine.computeIsochrone({
+      requestId: 3,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "both",
+      maxAccessMins: 10,
+    });
+    const bothByH3 = new Map(bothResp.cells.map((c) => [c.h3Index, c]));
+    expect(bothByH3.get(first)?.nearestStationName).toBe("Stratford");
+    expect(bothByH3.get(cycleOnlyHex)?.nearestStationName).toBe("Barking");
+    expect(bothByH3.get(second)?.nearestStationName).toBe("Barking");
+
+    const shortlist = buildTopAreasShortlist(bothResp.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+    expect(shortlist.map((item) => item.stationName).sort()).toEqual([
+      "Barking",
+      "Stratford",
+    ]);
+  });
+
+  it("falls back to the unconstrained nearest walk station for direct-walk WASM cells beyond maxAccessMins", () => {
+    const base = makeMockBundle();
+    // farringdonHex is ~30 min walk from King's Cross (within DIRECT_WALK_CAP_MINS);
+    // first is ~68 min walk from King's Cross (beyond DIRECT_WALK_CAP_MINS).
+    const sortedHexes = [first, farringdonHex].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const firstIdx = sortedHexes.indexOf(first);
+    const farringdonIdx = sortedHexes.indexOf(farringdonHex);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 2 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 2,
+          numStations: 2,
+          numEdges: 2,
+        },
+        hexH3Indices: sortedHexes,
+        stationEdgeOffsets: new Uint32Array([0, 2, 2]),
+        edgeHexIds: new Uint16Array([firstIdx, farringdonIdx]),
+        // Both walk edges exceed maxAccessMins=5.
+        edgeWalkMins: new Uint8Array([12, 10]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 2 },
+        hexH3Indices: sortedHexes,
+        medianRentGbp: new Uint16Array([1800, 2400]),
+        medianRent1BedGbp: new Uint16Array([1500, 1950]),
+        medianRent2BedGbp: new Uint16Array([2000, 2600]),
+        medianRent3BedGbp: new Uint16Array([2500, 3200]),
+        medianPriceKGbp: new Uint16Array([400, 620]),
+      },
+    };
+
+    const stopNames = ["Farringdon", "King's Cross St. Pancras"];
+    // Router returns unreachable (65535) for all cells because both walk edges exceed maxAccessMins=5.
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(sortedHexes.map((h) => BigInt(`0x${h}`))),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [65535, 65535],
+        p50_mins: [65535, 65535],
+        p90_mins: [65535, 65535],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const response = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+
+    const byH3 = new Map(response.cells.map((c) => [c.h3Index, c]));
+    const farringdonCell = byH3.get(farringdonHex)!;
+    const distantCell = byH3.get(first)!;
+
+    // Direct walk rescues farringdonHex even though its 10m station walk exceeds maxAccessMins=5,
+    // so it falls back to its unconstrained nearest walk station ("Farringdon").
+    expect(farringdonCell.p90Mins).toBeLessThanOrEqual(30);
+    expect(farringdonCell.nearestStationId).toBe("0");
+    expect(farringdonCell.nearestStationName).toBe("Farringdon");
+
+    // Distant unreachable cell stays unreachable and omits nearest station metadata.
+    expect(distantCell.p90Mins).toBeNull();
+    expect(distantCell.nearestStationId).toBeUndefined();
+    expect(distantCell.nearestStationName).toBeUndefined();
+
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "commute",
+    });
+    expect(shortlist).toHaveLength(1);
+    expect(shortlist[0]).toMatchObject({
+      hexId: farringdonHex,
+      stationId: "0",
+      stationName: "Farringdon",
+      isApproximateStation: true,
+      walkMins: null,
+      rentGbp: 1950,
+    });
+  });
+
+  it("only applies the direct-walk nearest-station fallback in couple mode when both pins are within DIRECT_WALK_CAP_MINS", () => {
+    const base = makeMockBundle();
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    const bankPin = hubToPinInput(getOfficeHub("bank_monument"));
+    const [farringdonLat, farringdonLng] = cellToLatLng(farringdonHex);
+
+    // Sanity-check geometry: farringdonHex is within 30m walk of King's Cross
+    // and Bank, but well beyond 30m walk of Canary Wharf.
+    expect(
+      estimateDirectWalkMins(
+        farringdonLat,
+        farringdonLng,
+        kingsCrossPin.lat,
+        kingsCrossPin.lng,
+      ),
+    ).toBeLessThanOrEqual(30);
+    expect(
+      estimateDirectWalkMins(
+        farringdonLat,
+        farringdonLng,
+        bankPin.lat,
+        bankPin.lng,
+      ),
+    ).toBeLessThanOrEqual(30);
+    expect(
+      estimateDirectWalkMins(
+        farringdonLat,
+        farringdonLng,
+        canaryWharfPin.lat,
+        canaryWharfPin.lng,
+      ),
+    ).toBeGreaterThan(30);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 4 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 1,
+          numStations: 4,
+          numEdges: 1,
+        },
+        hexH3Indices: [farringdonHex],
+        stationEdgeOffsets: new Uint32Array([0, 1, 1, 1, 1]),
+        edgeHexIds: new Uint16Array([0]),
+        // 10m walk exceeds maxAccessMins=5 so normal nearestStation returns empty.
+        edgeWalkMins: new Uint8Array([10]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 1 },
+        hexH3Indices: [farringdonHex],
+        medianRentGbp: new Uint16Array([2400]),
+        medianRent1BedGbp: new Uint16Array([1950]),
+        medianRent2BedGbp: new Uint16Array([2600]),
+        medianRent3BedGbp: new Uint16Array([3200]),
+        medianPriceKGbp: new Uint16Array([620]),
+      },
+    };
+
+    const stopNames = [
+      "Farringdon",
+      "King's Cross St. Pancras",
+      "Canary Wharf",
+      "Bank",
+    ];
+    // Router returns unreachable (65535) because the station walk exceeds maxAccessMins=5.
+    const router = {
+      num_stops: () => 4,
+      num_hexes: () => 1,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${farringdonHex}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 1,
+        scheduled_mins: [65535],
+        p50_mins: [65535],
+        p90_mins: [65535],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    // Pin A (King's Cross) within cap, Pin B (Canary Wharf) outside cap ->
+    // fallback must NOT fire.
+    const oneWithinResp = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+    expect(oneWithinResp.cells).toHaveLength(1);
+    expect(oneWithinResp.cells[0]!.p90Mins).toBeNull();
+    expect(oneWithinResp.cells[0]!.nearestStationId).toBeUndefined();
+    expect(oneWithinResp.cells[0]!.nearestStationName).toBeUndefined();
+
+    // Both Pin A (King's Cross) and Pin B (Bank) within cap ->
+    // fallback DOES fire.
+    const bothWithinResp = wasmEngine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: bankPin,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+    expect(bothWithinResp.cells).toHaveLength(1);
+    expect(bothWithinResp.cells[0]!.p90Mins).toBeLessThanOrEqual(30);
+    expect(bothWithinResp.cells[0]!.nearestStationId).toBe("0");
+    expect(bothWithinResp.cells[0]!.nearestStationName).toBe("Farringdon");
   });
 });

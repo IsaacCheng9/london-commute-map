@@ -1163,6 +1163,9 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
     expect(withCycles.manifest?.hasCycles).toBe(true);
     expect(withCycles.cyclesBytes).toBeInstanceOf(Uint8Array);
+    expect(withCycles.cycles).toBeDefined();
+    expect(withCycles.cycles!.hexH3Indices).toEqual([cycleH3]);
+    expect(Array.from(withCycles.cycles!.edgeWalkMins)).toEqual([6]);
     const parsedCycles = parseH3WalksBinary(withCycles.cyclesBytes!);
     expect(parsedCycles.hexH3Indices).toEqual([cycleH3]);
     expect(Array.from(parsedCycles.edgeWalkMins)).toEqual([6]);
@@ -1188,6 +1191,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       },
     );
     expect(withoutCycles.cyclesBytes).toBeUndefined();
+    expect(withoutCycles.cycles).toBeUndefined();
     expect(skippedUrls).not.toContain(
       "https://r2.example.test/v1/h3_cycles.bin",
     );
@@ -1223,6 +1227,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       );
       expect(degraded.walks.header.numHexes).toBe(2);
       expect(degraded.cyclesBytes).toBeUndefined();
+      expect(degraded.cycles).toBeUndefined();
     }
   });
 });

@@ -273,6 +273,39 @@ describe("CoverageBadge", () => {
     expect(root.hidden).toBe(true);
   });
 
+  it("notifies onPopoverOpenChange on transitions and supports closePopover()", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const onPopoverOpenChange = vi.fn();
+    const badge = new CoverageBadge(host, { onPopoverOpenChange });
+    badges.push(badge);
+
+    const toggleBtn = host.querySelector<HTMLButtonElement>(
+      ".coverage-badge__toggle",
+    )!;
+    const popover = host.querySelector<HTMLDivElement>(
+      ".coverage-badge__popover",
+    )!;
+
+    badge.update("wasm", ["Tube", "DLR"]);
+    expect(onPopoverOpenChange).not.toHaveBeenCalled();
+
+    // Closing when already closed is a no-op.
+    badge.closePopover();
+    expect(onPopoverOpenChange).not.toHaveBeenCalled();
+
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(onPopoverOpenChange).toHaveBeenCalledTimes(1);
+    expect(onPopoverOpenChange).toHaveBeenLastCalledWith(true);
+
+    badge.closePopover();
+    expect(popover.hidden).toBe(true);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(onPopoverOpenChange).toHaveBeenCalledTimes(2);
+    expect(onPopoverOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("removes DOM elements and global listeners on dispose", () => {
     const removeDocSpy = vi.spyOn(document, "removeEventListener");
     const removeWinSpy = vi.spyOn(window, "removeEventListener");

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { latLngToCell } from "h3-js";
+import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getHexFillColorExpression,
@@ -173,7 +173,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -688,7 +688,7 @@ describe("application routing and map interactions", () => {
       `/?mode=scheduled&trip=evening&a=bank&couple=1&b=london_bridge&cutoff=45&overlay=rent&hex=${h3Index}`,
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -762,7 +762,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?a=farringdon&couple=1&b=stratford");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -818,7 +818,7 @@ describe("application routing and map interactions", () => {
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?mode=scheduled&hex=${unmappedHex}`);
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1306,7 +1306,7 @@ describe("application routing and map interactions", () => {
       "/?mode=sat_late&am=08:30&pm=1800&sat=00:00",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1489,7 +1489,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?beds=2bed&overlay=rent");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1853,7 +1853,7 @@ describe("application routing and map interactions", () => {
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?hex=${unmappedHex}`);
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const startupResetBtn = el(
@@ -1901,7 +1901,7 @@ describe("application routing and map interactions", () => {
       "/?mode=scheduled&cutoff=45&overlay=rent&couple=1",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -1952,7 +1952,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?cutoff=45");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -2149,6 +2149,376 @@ describe("application routing and map interactions", () => {
     } finally {
       window.removeEventListener("keydown", windowEscape);
     }
+  });
+
+  it("expands #shortlist-panel, selects a row to fly and explain, and updates inspector-open state", async () => {
+    const shortlistPanel = el("#shortlist-panel");
+    const toggle = el(".shortlist-toggle");
+    const drawer = el("#shortlist-drawer");
+
+    expect(shortlistPanel.hidden).toBe(false);
+    expect(drawer.hidden).toBe(true);
+    expect(toggle.textContent).toContain("Top areas (1)");
+
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    expect(el(".shortlist-drawer__title").textContent).toBe("Top areas");
+    expect(drawer.getAttribute("aria-label")).toBe("Top areas");
+    expect(
+      el(".shortlist-drawer__close").getAttribute("aria-label"),
+    ).toBe("Close top areas");
+    const row = el(".shortlist-row");
+    expect(row.textContent).toContain("Hatfield");
+
+    row.click();
+    const [expectedLat, expectedLon] = cellToLatLng(h3Index);
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        center: [expectedLon, expectedLat],
+        zoom: 12,
+      }),
+    );
+    expect(drawer.hidden).toBe(true);
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(
+      shortlistPanel.classList.contains("shortlist-panel--inspector-open"),
+    ).toBe(true);
+
+    el(".inspector-card__close").click();
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(
+      shortlistPanel.classList.contains("shortlist-panel--inspector-open"),
+    ).toBe(false);
+  });
+
+  it("converts uncapped rent (4000) to null for the shortlist while filtering when rent is capped", async () => {
+    // Load two distinct stations: one affordable (GBP 1,650) and one above the GBP 4,000 slider ceiling (GBP 4,200).
+    el(".hub-chip:first-child").click();
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    const computed = engine.computeIsochrone(payload);
+    const hatfieldCell = computed.cells.find((c) => c.h3Index === h3Index)!;
+    const stratfordCell = computed.cells.find(
+      (c) => c.h3Index === secondH3Index,
+    )!;
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...computed,
+        engineSource: "demo",
+        cells: [
+          { ...hatfieldCell, p90Mins: 35, medianRent1BedGbp: 1650 },
+          { ...stratfordCell, p90Mins: 22, medianRent1BedGbp: 4200 },
+        ],
+      },
+    });
+
+    const toggle = el(".shortlist-toggle");
+    const rentSlider = el("#rent-slider") as HTMLInputElement;
+    expect(rentSlider.value).toBe("4000");
+
+    // Uncapped rent (4000) converts to null, so even >GBP 4,000 priced cells stay included.
+    expect(toggle.textContent).toContain("Top areas (2)");
+    toggle.click();
+    expect(
+      [...document.querySelectorAll(".shortlist-row__station")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Hatfield", "Stratford"]);
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("/mo");
+
+    // Capping rent at GBP 2,000 filters out Stratford (GBP 4,200) and leaves Hatfield (GBP 1,650).
+    rentSlider.value = "2000";
+    rentSlider.dispatchEvent(new Event("input"));
+    expect(toggle.textContent).toContain("Top areas (1)");
+    expect(
+      [...document.querySelectorAll(".shortlist-row__station")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Hatfield"]);
+    expect(el(".shortlist-drawer__subtitle").textContent).toContain(
+      "\u2264\u00a32,000/mo",
+    );
+
+    // Tightening cap below GBP 1,650 leaves 0 matching areas.
+    rentSlider.value = "1200";
+    rentSlider.dispatchEvent(new Event("input"));
+    expect(toggle.textContent).toContain("Top areas (0)");
+    expect(el(".shortlist-empty").hidden).toBe(false);
+
+    // Returning slider to 4000 restores uncapped null behaviour.
+    rentSlider.value = "4000";
+    rentSlider.dispatchEvent(new Event("input"));
+    expect(toggle.textContent).toContain("Top areas (2)");
+  });
+
+  it("collapses, hides, and resets the shortlist on Pick on map, mobile sheet expand, and Reset", async () => {
+    const shortlistPanel = el("#shortlist-panel");
+    const toggle = el(".shortlist-toggle");
+    const drawer = el("#shortlist-drawer");
+
+    // 1. Pick on map collapses and hides the shortlist while the banner is shown.
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    el(".pin-drop-btn").click();
+    expect(drawer.hidden).toBe(true);
+    expect(shortlistPanel.hidden).toBe(true);
+    expect(el(".map-pick-banner").hidden).toBe(false);
+
+    // Cancelling map pick restores visibility (staying collapsed).
+    el(".map-pick-banner__cancel").click();
+    expect(shortlistPanel.hidden).toBe(false);
+    expect(drawer.hidden).toBe(true);
+
+    // 2. Expanding the mobile control sheet collapses an open shortlist, and vice versa.
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    const mobileToggle = el(".control-panel__mobile-toggle");
+    mobileToggle.click();
+    expect(drawer.hidden).toBe(true);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+
+    // 3. Reset collapses the shortlist and restores default Cheapest sorting.
+    const [cheapestBtn, fastestBtn] = [
+      ...document.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
+    ];
+    fastestBtn!.click();
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
+
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+
+    el(".header-action-btn--reset").click();
+    expect(drawer.hidden).toBe(true);
+    expect(shortlistPanel.hidden).toBe(false);
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
+    await route();
+  });
+
+  it("moves focus to the inspector close button when a shortlist row opens the inspector on narrow viewports", async () => {
+    let narrowViewport = true;
+    const originalGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (element: Element, pseudoElt?: string | null) => {
+        if (element === el("#shortlist-panel")) {
+          const hiddenByMedia =
+            narrowViewport &&
+            element.classList.contains("shortlist-panel--inspector-open");
+          return {
+            display: hiddenByMedia ? "none" : "flex",
+          } as CSSStyleDeclaration;
+        }
+        return originalGetComputedStyle(element, pseudoElt);
+      },
+    );
+
+    const toggle = el(".shortlist-toggle");
+
+    // 1. Narrow viewport: selecting a shortlist row moves focus to inspector close once rendered.
+    toggle.click();
+    const row = el(".shortlist-row");
+    row.focus();
+    row.click();
+    expect(document.activeElement).toBe(toggle);
+
+    const narrowExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: narrowExplain.requestId,
+      explanation: engine.explainHex(
+        narrowExplain.h3Index,
+        narrowExplain.mode,
+        narrowExplain.trip,
+        narrowExplain.pinA,
+        narrowExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // 2. Narrow viewport: do not steal focus if user moved focus elsewhere while loading.
+    el(".inspector-card__close").click();
+    toggle.click();
+    el(".shortlist-row").click();
+    const searchInput = el('input[aria-label="Search location"]');
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    const movedFocusExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: movedFocusExplain.requestId,
+      explanation: engine.explainHex(
+        movedFocusExplain.h3Index,
+        movedFocusExplain.mode,
+        movedFocusExplain.trip,
+        movedFocusExplain.pinA,
+        movedFocusExplain.pinB,
+      ),
+    });
+    expect(document.activeElement).toBe(searchInput);
+
+    // 3. Wide viewport: shortlist toggle stays visible and retains focus.
+    narrowViewport = false;
+    el(".inspector-card__close").click();
+    toggle.click();
+    el(".shortlist-row").click();
+    expect(document.activeElement).toBe(toggle);
+
+    const wideExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: wideExplain.requestId,
+      explanation: engine.explainHex(
+        wideExplain.h3Index,
+        wideExplain.mode,
+        wideExplain.trip,
+        wideExplain.pinA,
+        wideExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("keeps coverage popover and shortlist drawer mutually exclusive while keeping both pills visible", async () => {
+    el(".hub-chip:first-child").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+
+    const badge = el(".coverage-badge");
+    const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const covPopover = el(".coverage-badge__popover");
+    const shortlistToggle = el(".shortlist-toggle") as HTMLButtonElement;
+    const shortlistDrawer = el("#shortlist-drawer");
+
+    // Both pills are visible together by default.
+    expect(badge.hidden).toBe(false);
+    expect(el("#shortlist-panel").hidden).toBe(false);
+    expect(covPopover.hidden).toBe(true);
+    expect(shortlistDrawer.hidden).toBe(true);
+
+    // Expanding the shortlist keeps the coverage pill visible.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(badge.hidden).toBe(false);
+    expect(covPopover.hidden).toBe(true);
+
+    // Opening the coverage popover collapses the shortlist drawer cleanly.
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    expect(shortlistDrawer.hidden).toBe(true);
+
+    // Re-expanding the shortlist closes the coverage popover cleanly.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(covPopover.hidden).toBe(true);
+
+    // Expanding the mobile control sheet closes an open coverage popover too.
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    el(".control-panel__mobile-toggle").click();
+    expect(covPopover.hidden).toBe(true);
+
+    // Escape closes an expanded shortlist without hiding the coverage badge.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(shortlistDrawer.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+  });
+
+  it("collapses an expanded mobile control sheet when opening the coverage popover", async () => {
+    el(".hub-chip:first-child").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+
+    const mobileToggle = el(
+      ".control-panel__mobile-toggle",
+    ) as HTMLButtonElement;
+    const controlPanel = el("#control-panel");
+    const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const covPopover = el(".coverage-badge__popover");
+
+    mobileToggle.click();
+    expect(controlPanel.classList.contains("control-panel--expanded")).toBe(
+      true,
+    );
+    expect(mobileToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(covPopover.hidden).toBe(true);
+
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    expect(controlPanel.classList.contains("control-panel--expanded")).toBe(
+      false,
+    );
+    expect(mobileToggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("collapses an open shortlist drawer when selecting a hex directly on the map", async () => {
+    const toggle = el(".shortlist-toggle");
+    const drawer = el("#shortlist-drawer");
+
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    clickMap();
+    expect(drawer.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(drawer.hidden).toBe(true);
+  });
+
+  it("throws when #shortlist-panel mount node is missing", async () => {
+    vi.resetModules();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+    await expect(import("../src/main")).rejects.toThrow(
+      "Required application mount nodes are missing.",
+    );
   });
 });
 
@@ -2365,7 +2735,7 @@ describe("station access mode and max access time app wiring", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
