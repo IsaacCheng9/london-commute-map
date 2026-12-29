@@ -1014,21 +1014,21 @@ body {
 }
 
 .inspector-housing {
-  flex-direction: row;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+  row-gap: 0;
 }
 
 .housing-metric {
-  flex: 1;
   min-width: 0;
   padding: 8px 10px;
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 2px;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 3;
 }
 
 .housing-metric__label {
@@ -1039,13 +1039,14 @@ body {
 .housing-metric__value {
   font-size: 0.94rem;
   font-variant-numeric: tabular-nums;
+  margin-top: 2px;
 }
 
 .housing-metric__meta {
   font-size: 0.68rem;
   color: var(--ink-subtle);
   line-height: 1.25;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .inspector-driver {
