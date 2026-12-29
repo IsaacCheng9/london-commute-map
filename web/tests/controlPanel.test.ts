@@ -958,4 +958,101 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(bothBtn.title).toBe("Cycling data unavailable in this snapshot");
     expect(resetBtn.disabled).toBe(true);
   });
+
+  it("hides header status pills in live loaded state and removes WASM and ms badges", () => {
+    const { container } = createPanel({
+      engineSource: "wasm",
+      loading: false,
+      computeMs: 3.1,
+      routingError: undefined,
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+
+    expect(statusRow.hidden).toBe(true);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(true);
+    expect(container.textContent).not.toContain("WASM Engine");
+    expect(container.textContent).not.toContain("Demo mode");
+    expect(container.textContent).not.toMatch(/\bms\b/);
+  });
+
+  it("shows Demo mode without compute timing in demo state", () => {
+    const { container } = createPanel({
+      engineSource: "demo",
+      loading: false,
+      computeMs: 4.2,
+      routingError: undefined,
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+
+    expect(statusRow.hidden).toBe(false);
+    expect(demoPill.hidden).toBe(false);
+    expect(demoPill.textContent).toBe("Demo mode");
+    expect(statusPill.hidden).toBe(true);
+    expect(statusPill.textContent).toBe("");
+    expect(container.textContent).not.toContain("Demo Engine");
+    expect(container.textContent).not.toContain("WASM Engine");
+    expect(container.textContent).not.toMatch(/\bms\b/);
+  });
+
+  it("shows Updating... while loading and Routing failed on error without cells, hiding both once loaded", () => {
+    const { container, panel, state } = createPanel({
+      engineSource: "wasm",
+      loading: true,
+      computeMs: 2.8,
+      routingError: undefined,
+      cells: [],
+    });
+
+    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
+    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
+    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
+
+    expect(statusRow.hidden).toBe(false);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(false);
+    expect(statusPill.textContent).toBe("Updating...");
+    expect(statusPill.classList.contains("pill--error")).toBe(false);
+
+    // Error without cells surfaces Routing failed.
+    panel.update(
+      {
+        ...state,
+        engineSource: "wasm",
+        loading: false,
+        routingError: "Outside coverage",
+        cells: [],
+      },
+      EMPTY_SUMMARY,
+    );
+    expect(statusRow.hidden).toBe(false);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(false);
+    expect(statusPill.textContent).toBe("Routing failed");
+    expect(statusPill.classList.contains("pill--error")).toBe(true);
+
+    // Once loaded without errors, both status pills and wrapper hide completely.
+    panel.update(
+      {
+        ...state,
+        engineSource: "wasm",
+        loading: false,
+        routingError: undefined,
+        computeMs: 3.4,
+      },
+      EMPTY_SUMMARY,
+    );
+    expect(statusRow.hidden).toBe(true);
+    expect(demoPill.hidden).toBe(true);
+    expect(statusPill.hidden).toBe(true);
+    expect(statusPill.textContent).toBe("");
+    expect(statusPill.classList.contains("pill--error")).toBe(false);
+    expect(container.textContent).not.toMatch(/\bms\b/);
+  });
 });
