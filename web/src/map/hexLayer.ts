@@ -246,8 +246,14 @@ const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
 const REACHABLE_OPACITY = { commute: 0.74, rent: 0.72 } as const;
 
 /**
- * Style cells beyond the cutoff or without a route. The dark outline separates
- * them from the ramps without relying on colour vision.
+ * Reduce fill opacity for routable cells beyond the active commute cutoff so
+ * the isochrone boundary stays clear while preserving the colour ramp.
+ */
+export const BEYOND_CUTOFF_OPACITY = { commute: 0.42, rent: 0.34 } as const;
+
+/**
+ * Style cells without a route. The dark outline separates them from the ramps
+ * without relying on colour vision.
  */
 export const UNREACHABLE_FILL: HexFillStyle = {
   color: "#64748b",
@@ -255,14 +261,14 @@ export const UNREACHABLE_FILL: HexFillStyle = {
   outline: "#475569",
 };
 
-/** Style reachable cells that the rent filter excludes. */
+/** Style routable cells that the rent filter excludes. */
 export const RENT_EXCLUDED_FILL: HexFillStyle = {
   color: "#64748b",
   opacity: 0.2,
   outline: LIGHT_OUTLINE,
 };
 
-/** Style reachable cells without a rent in the rent overlay. */
+/** Style routable cells without a rent in the rent overlay. */
 export const NO_RENT_FILL: HexFillStyle = {
   color: "#796590",
   opacity: REACHABLE_OPACITY.rent,
@@ -280,25 +286,37 @@ export const RENT_LEGEND_STOPS: readonly {
   { label: "\u00a33.3k+", color: "#8c2345" },
 ];
 
+const IS_UNREACHABLE: ExpressionSpecification = [
+  "<",
+  ["get", "activeMins"],
+  0,
+];
+
+interface HexStateValues {
+  readonly unreachable: ExpressionSpecification | string | number;
+  readonly noRent: ExpressionSpecification | string | number;
+  readonly rentExcluded: ExpressionSpecification | string | number;
+  readonly routable: ExpressionSpecification | string | number;
+}
+
 /**
- * Pick a value per cell state. Unreachable cells take precedence, so they look
- * the same in both overlays whatever their rent.
+ * Pick a value per cell state. Genuinely unreachable cells (activeMins < 0)
+ * take precedence so they look the same in both overlays whatever their rent.
  */
 function matchHexState(
   overlayMode: MapOverlayMode,
-  pick: (style: HexFillStyle) => string | number,
-  reachable: ExpressionSpecification | string | number,
+  values: HexStateValues,
 ): ExpressionSpecification {
   return [
     "case",
-    ["!", ["get", "reachable"]],
-    pick(UNREACHABLE_FILL),
+    IS_UNREACHABLE,
+    values.unreachable,
     ...(overlayMode === "rent"
-      ? [["==", ["get", "medianRentGbp"], 0], pick(NO_RENT_FILL)]
+      ? [["==", ["get", "medianRentGbp"], 0], values.noRent]
       : []),
     ["!", ["get", "withinBudget"]],
-    pick(RENT_EXCLUDED_FILL),
-    reachable,
+    values.rentExcluded,
+    values.routable,
   ] as ExpressionSpecification;
 }
 
@@ -331,24 +349,45 @@ export function getHexFillColorExpression(
           ["get", "activeMins"],
           ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
         ] as ExpressionSpecification);
-  return matchHexState(overlayMode, (style) => style.color, ramp);
+  return matchHexState(overlayMode, {
+    unreachable: UNREACHABLE_FILL.color,
+    noRent: NO_RENT_FILL.color,
+    rentExcluded: RENT_EXCLUDED_FILL.color,
+    routable: ramp,
+  });
 }
 
 /**
- * Build the MapLibre fill-opacity expression that mutes unreachable and
- * rent-excluded hexes while keeping reachable hexes vivid.
+ * Build the MapLibre fill-opacity expression that keeps within-cutoff hexes
+ * vivid, dims routable hexes beyond the cutoff, and mutes unreachable and
+ * rent-excluded hexes.
  */
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
-  return matchHexState(
-    overlayMode,
-    (style) => style.opacity,
+  const routableOpacity: ExpressionSpecification = [
+    "case",
+    ["get", "reachable"],
     REACHABLE_OPACITY[overlayMode],
-  );
+    BEYOND_CUTOFF_OPACITY[overlayMode],
+  ];
+  return matchHexState(overlayMode, {
+    unreachable: UNREACHABLE_FILL.opacity,
+    noRent: routableOpacity,
+    rentExcluded: RENT_EXCLUDED_FILL.opacity,
+    routable: routableOpacity,
+  });
 }
 
-/** Build the MapLibre fill-outline-color expression shared by both overlays. */
+/**
+ * Build the MapLibre fill-outline-color expression shared by both overlays.
+ * Reserve the dark outline for genuinely unreachable cells.
+ */
 export function getHexOutlineColorExpression(): ExpressionSpecification {
-  return matchHexState("commute", (style) => style.outline, LIGHT_OUTLINE);
+  return [
+    "case",
+    IS_UNREACHABLE,
+    UNREACHABLE_FILL.outline,
+    LIGHT_OUTLINE,
+  ] as ExpressionSpecification;
 }
