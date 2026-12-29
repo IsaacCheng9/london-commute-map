@@ -39,6 +39,7 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (op === "!") return !value(args[0]);
   if (op === "==") return value(args[0]) === value(args[1]);
   if (op === "<") return Number(value(args[0])) < Number(value(args[1]));
+  if (op === "<=") return Number(value(args[0])) <= Number(value(args[1]));
   if (op === "interpolate") {
     const [, inputExpr, ...stops] = args;
     const x = Number(value(inputExpr));
@@ -237,6 +238,14 @@ describe("hexLayer", () => {
       ]) {
         expect(paint(overlay, cell)).toEqual(UNREACHABLE_FILL);
       }
+      // Zero-minute cells are routable (activeMins === 0), not unreachable (< 0).
+      const zeroMin = paint(overlay, feature(0, 1500));
+      const withinCutoff = paint(overlay, feature(30, 1500));
+      expect(zeroMin).not.toEqual(UNREACHABLE_FILL);
+      expect(zeroMin.color).not.toBe(UNREACHABLE_FILL.color);
+      expect(zeroMin.opacity).toBe(withinCutoff.opacity);
+      expect(zeroMin.outline).toBe("rgba(255, 255, 255, 0.28)");
+
       expect(paint(overlay, feature(30, 3000, 1900))).toEqual(
         RENT_EXCLUDED_FILL,
       );
