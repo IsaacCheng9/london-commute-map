@@ -142,6 +142,39 @@ function makeMockBundle(): RemoteSnapshotBundle {
   };
 }
 
+// Build a valid LCMW binary for walk or cycle snapshot fixtures.
+function buildLcmw(
+  hexes: readonly string[],
+  offsets: readonly number[],
+  edgeHexIds: readonly number[],
+  edgeMins: readonly number[],
+): Uint8Array {
+  const numHexes = hexes.length;
+  const numStations = offsets.length - 1;
+  const numEdges = edgeHexIds.length;
+  const buf = new ArrayBuffer(
+    20 + 8 * numHexes + 4 * (numStations + 1) + 3 * numEdges,
+  );
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  bytes.set([76, 67, 77, 87], 0); // "LCMW"
+  view.setUint16(4, 1, true);
+  view.setUint16(6, 0, true);
+  view.setUint32(8, numHexes, true);
+  view.setUint32(12, numStations, true);
+  view.setUint32(16, numEdges, true);
+  hexes.forEach((h, i) =>
+    view.setBigUint64(20 + i * 8, BigInt(`0x${h}`), true),
+  );
+  const offsetsStart = 20 + 8 * numHexes;
+  offsets.forEach((off, i) => view.setUint32(offsetsStart + i * 4, off, true));
+  const hexIdsStart = offsetsStart + 4 * (numStations + 1);
+  edgeHexIds.forEach((id, i) => view.setUint16(hexIdsStart + i * 2, id, true));
+  const minsStart = hexIdsStart + 2 * numEdges;
+  edgeMins.forEach((m, i) => view.setUint8(minsStart + i, m));
+  return bytes;
+}
+
 describe("routerWorker message handler", () => {
   const kingsCross = getOfficeHub("kings_cross");
   const kingsCrossPin = hubToPinInput(kingsCross);
@@ -2900,43 +2933,6 @@ describe("routerWorker message handler", () => {
   it("populates nearestStation metadata across walk, cycle, and both modes while respecting maxAccessMins", () => {
     const base = makeMockBundle();
     const cycleOnlyHex = "89194ad1687ffff";
-    // Build a valid LCMW binary for cyclesBytes and pass the pre-parsed cycles
-    // snapshot alongside it, matching loadRemoteSnapshots.
-    const buildLcmw = (
-      hexes: readonly string[],
-      offsets: readonly number[],
-      edgeHexIds: readonly number[],
-      edgeMins: readonly number[],
-    ): Uint8Array => {
-      const numHexes = hexes.length;
-      const numStations = offsets.length - 1;
-      const numEdges = edgeHexIds.length;
-      const buf = new ArrayBuffer(
-        20 + 8 * numHexes + 4 * (numStations + 1) + 3 * numEdges,
-      );
-      const view = new DataView(buf);
-      const bytes = new Uint8Array(buf);
-      bytes.set([76, 67, 77, 87], 0); // "LCMW"
-      view.setUint16(4, 1, true);
-      view.setUint16(6, 0, true);
-      view.setUint32(8, numHexes, true);
-      view.setUint32(12, numStations, true);
-      view.setUint32(16, numEdges, true);
-      hexes.forEach((h, i) =>
-        view.setBigUint64(20 + i * 8, BigInt(`0x${h}`), true),
-      );
-      const offsetsStart = 20 + 8 * numHexes;
-      offsets.forEach((off, i) =>
-        view.setUint32(offsetsStart + i * 4, off, true),
-      );
-      const hexIdsStart = offsetsStart + 4 * (numStations + 1);
-      edgeHexIds.forEach((id, i) =>
-        view.setUint16(hexIdsStart + i * 2, id, true),
-      );
-      const minsStart = hexIdsStart + 2 * numEdges;
-      edgeMins.forEach((m, i) => view.setUint8(minsStart + i, m));
-      return bytes;
-    };
 
     const walkHexes = [first, second];
     const cycleHexes = [first, cycleOnlyHex, second].sort((a, b) =>
@@ -3336,41 +3332,6 @@ describe("routerWorker message handler", () => {
 
   it("falls back to nearestCycle for direct-walk cycle-only WASM cells absent from walks beyond maxAccessMins", () => {
     const base = makeMockBundle();
-    const buildLcmw = (
-      hexes: readonly string[],
-      offsets: readonly number[],
-      edgeHexIds: readonly number[],
-      edgeMins: readonly number[],
-    ): Uint8Array => {
-      const numHexes = hexes.length;
-      const numStations = offsets.length - 1;
-      const numEdges = edgeHexIds.length;
-      const buf = new ArrayBuffer(
-        20 + 8 * numHexes + 4 * (numStations + 1) + 3 * numEdges,
-      );
-      const view = new DataView(buf);
-      const bytes = new Uint8Array(buf);
-      bytes.set([76, 67, 77, 87], 0); // "LCMW"
-      view.setUint16(4, 1, true);
-      view.setUint16(6, 0, true);
-      view.setUint32(8, numHexes, true);
-      view.setUint32(12, numStations, true);
-      view.setUint32(16, numEdges, true);
-      hexes.forEach((h, i) =>
-        view.setBigUint64(20 + i * 8, BigInt(`0x${h}`), true),
-      );
-      const offsetsStart = 20 + 8 * numHexes;
-      offsets.forEach((off, i) =>
-        view.setUint32(offsetsStart + i * 4, off, true),
-      );
-      const hexIdsStart = offsetsStart + 4 * (numStations + 1);
-      edgeHexIds.forEach((id, i) =>
-        view.setUint16(hexIdsStart + i * 2, id, true),
-      );
-      const minsStart = hexIdsStart + 2 * numEdges;
-      edgeMins.forEach((m, i) => view.setUint8(minsStart + i, m));
-      return bytes;
-    };
 
     // Keep farringdonHex (within DIRECT_WALK_CAP_MINS of King's Cross) and
     // first (beyond DIRECT_WALK_CAP_MINS) absent from walks, and present only
