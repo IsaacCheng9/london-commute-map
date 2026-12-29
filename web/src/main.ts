@@ -296,9 +296,6 @@ function bootstrap(): void {
   bannerHost.appendChild(mapPickBanner);
 
   const coverageBadge = new CoverageBadge(bannerHost);
-  window.addEventListener("pagehide", () => coverageBadge.dispose(), {
-    once: true,
-  });
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
@@ -377,9 +374,6 @@ function bootstrap(): void {
 
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (coverageBadge.closePopover()) {
-        return;
-      }
       if (state.interactionMode !== "inspect") {
         cancelMapPick();
         return;

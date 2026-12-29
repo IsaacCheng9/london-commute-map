@@ -142,7 +142,6 @@ export function describeCoverageGap(
  */
 export class CoverageBadge {
   private readonly doc: Document;
-  private readonly win: Window | null;
   private readonly root: HTMLDivElement;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly labelEl: HTMLSpanElement;
@@ -169,7 +168,7 @@ export class CoverageBadge {
     this.root.hidden = true;
   };
 
-  private readonly handleOutsideInteraction = (event: Event): void => {
+  private readonly handleOutsideClick = (event: MouseEvent): void => {
     if (this.disposed || !this.popoverOpen || !this.root.isConnected) {
       return;
     }
@@ -197,13 +196,11 @@ export class CoverageBadge {
       this.toggleBtn.focus();
     }
     event.preventDefault();
-    event.stopPropagation();
     event.stopImmediatePropagation();
   };
 
   constructor(container: HTMLElement) {
     this.doc = container.ownerDocument;
-    this.win = this.doc.defaultView;
 
     const popoverId = `coverage-badge-popover-${nextPopoverId++}`;
 
@@ -259,10 +256,8 @@ export class CoverageBadge {
 
     this.toggleBtn.addEventListener("click", this.handleToggleClick);
     this.dismissBtn.addEventListener("click", this.handleDismissClick);
-    this.doc.addEventListener("pointerdown", this.handleOutsideInteraction);
-    this.doc.addEventListener("click", this.handleOutsideInteraction);
+    this.doc.addEventListener("click", this.handleOutsideClick);
     this.doc.addEventListener("keydown", this.handleKeyDown);
-    this.win?.addEventListener("keydown", this.handleKeyDown);
   }
 
   /** Update badge visibility and copy from the current engine and modes. */
@@ -290,15 +285,6 @@ export class CoverageBadge {
     this.root.hidden = false;
   }
 
-  /** Close the popover if open, returning true when state changed. */
-  public closePopover(): boolean {
-    if (this.disposed || !this.popoverOpen) {
-      return false;
-    }
-    this.setPopoverOpen(false);
-    return true;
-  }
-
   /** Remove DOM elements and global event listeners. */
   public dispose(): void {
     if (this.disposed) {
@@ -308,10 +294,8 @@ export class CoverageBadge {
     this.popoverOpen = false;
     this.toggleBtn.removeEventListener("click", this.handleToggleClick);
     this.dismissBtn.removeEventListener("click", this.handleDismissClick);
-    this.doc.removeEventListener("pointerdown", this.handleOutsideInteraction);
-    this.doc.removeEventListener("click", this.handleOutsideInteraction);
+    this.doc.removeEventListener("click", this.handleOutsideClick);
     this.doc.removeEventListener("keydown", this.handleKeyDown);
-    this.win?.removeEventListener("keydown", this.handleKeyDown);
     this.root.remove();
   }
 

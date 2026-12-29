@@ -1317,6 +1317,8 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
   padding: 4px 8px;
   border: none;
   border-radius: 999px;
@@ -1348,6 +1350,7 @@ select:focus-visible {
 }
 
 .coverage-badge__label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

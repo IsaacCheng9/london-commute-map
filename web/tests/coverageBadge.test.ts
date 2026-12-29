@@ -86,6 +86,14 @@ describe("describeCoverageGap", () => {
         "Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 20-minute walk from a Tube or DLR station appear blank.",
     });
   });
+
+  it("retains and deduplicates unexpected extra modes in partial coverage copy", () => {
+    expect(describeCoverageGap("wasm", ["Tube", "Tram", "tram"])).toEqual({
+      label: "Tube & Tram only",
+      detail:
+        "DLR, Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 20-minute walk from a Tube or Tram station appear blank.",
+    });
+  });
 });
 
 describe("CoverageBadge", () => {
@@ -275,13 +283,10 @@ describe("CoverageBadge", () => {
 
     badge.dispose();
     expect(host.querySelector(".coverage-badge")).toBeNull();
-    expect(removeDocSpy).toHaveBeenCalledWith(
-      "pointerdown",
-      expect.any(Function),
-    );
     expect(removeDocSpy).toHaveBeenCalledWith("click", expect.any(Function));
     expect(removeDocSpy).toHaveBeenCalledWith("keydown", expect.any(Function));
-    expect(removeWinSpy).toHaveBeenCalledWith("keydown", expect.any(Function));
+    expect(removeDocSpy).toHaveBeenCalledTimes(2);
+    expect(removeWinSpy).not.toHaveBeenCalled();
 
     // Calling update or dispose again after disposal is a safe no-op.
     expect(() => badge.update("wasm", ["Tube", "DLR"])).not.toThrow();
