@@ -3,6 +3,7 @@
 import hashlib
 import json
 import struct
+import zipfile
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -12,7 +13,8 @@ import h3
 import polars as pl
 import pytest
 
-from commute_etl import cli, r2, snapshot
+from commute_etl import cli, hsp, r2, snapshot
+from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
 from commute_etl.delays import parse_delays_binary
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
@@ -484,14 +486,22 @@ def test_build_snapshot_validates_mutually_exclusive_and_dependent_args(
     ons = tmp_path / "ons.csv"
     ons.write_text("area_code,median_rent_gbp\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="--stop-times or --tfl-archive"):
+    with pytest.raises(ValueError, match="--stop-times"):
         build_snapshot(out_dir=tmp_path / "o1", osm_path=osm)
 
-    with pytest.raises(ValueError, match="--stop-times or --tfl-archive"):
+    with pytest.raises(ValueError, match="--stop-times cannot be combined"):
         build_snapshot(
             out_dir=tmp_path / "o2",
             stop_times_path=stop_times,
             tfl_archive_path=archive,
+            osm_path=osm,
+        )
+
+    with pytest.raises(ValueError, match="--stop-times cannot be combined"):
+        build_snapshot(
+            out_dir=tmp_path / "o2b",
+            stop_times_path=stop_times,
+            cif_archive_path=archive,
             osm_path=osm,
         )
 
@@ -503,11 +513,35 @@ def test_build_snapshot_validates_mutually_exclusive_and_dependent_args(
             osm_path=osm,
         )
 
+    with pytest.raises(ValueError, match="--weekday and --saturday"):
+        build_snapshot(
+            out_dir=tmp_path / "o3b",
+            cif_archive_path=archive,
+            weekday=date(2026, 12, 22),
+            osm_path=osm,
+        )
+
     with pytest.raises(ValueError, match="can only be used with --tfl-archive"):
         build_snapshot(
             out_dir=tmp_path / "o4",
             stop_times_path=stop_times,
             weekday=date(2026, 12, 22),
+            osm_path=osm,
+        )
+
+    with pytest.raises(ValueError, match="--cif-msn can only be used with"):
+        build_snapshot(
+            out_dir=tmp_path / "o4b",
+            stop_times_path=stop_times,
+            cif_msn_path=archive,
+            osm_path=osm,
+        )
+
+    with pytest.raises(ValueError, match="--no-cif-bbox can only be used with"):
+        build_snapshot(
+            out_dir=tmp_path / "o4c",
+            stop_times_path=stop_times,
+            cif_bbox=None,
             osm_path=osm,
         )
 
@@ -1466,3 +1500,509 @@ def test_build_snapshot_wires_tfl_service_status_and_operated_cli_and_guards(
             tfl_operated_path=collide_file,
             osm_path=osm,
         )
+
+
+def _cif_msn_line(name: str, tiploc: str, crs: str, easting: str, northing: str) -> str:
+    """Build an 82-character ATOC .MSN 'A' station detail record."""
+    line = f"A    {name:<30}1{tiploc:<7}{crs:<3}   {crs:<3}{easting:>5} {northing:>5} 5"
+    return f"{line:<82}"
+
+
+def _cif_bs_line(uid: str, *, days_run: str = "1111110") -> str:
+    """Build an 80-character ATOC .MCA BS (Basic Schedule) record."""
+    prefix = f"BSN{uid:<6}270101271231{days_run:7} POO"
+    return f"{prefix:<79}P"
+
+
+def _cif_bx_line(atoc_code: str) -> str:
+    """Build an 80-character ATOC .MCA BX (Basic Schedule Extra) record."""
+    return f"{f'BX         {atoc_code:<2}':<80}"
+
+
+def _cif_lo_line(tiploc: str, pub_dep: str) -> str:
+    """Build an 80-character ATOC .MCA LO (Origin) record."""
+    return f"{f'LO{tiploc:<7} {pub_dep:<5}{pub_dep:<4}':<80}"
+
+
+def _cif_lt_line(tiploc: str, pub_arr: str) -> str:
+    """Build an 80-character ATOC .MCA LT (Terminating) record."""
+    return f"{f'LT{tiploc:<7} {pub_arr:<5}{pub_arr:<4}':<80}"
+
+
+def _write_sample_cif_zip(
+    path: Path, *, include_scotland_service: bool = False
+) -> Path:
+    """Write a minimal ATOC CIF zip with weekday AM and Saturday late trips."""
+    msn_lines = [
+        f"A{' ' * 29}FILE-SPEC=05 1.00 28/12/26 12.00.00   01           VG   99999",
+        # Hatfield (Herts): ~51.764, -0.216
+        _cif_msn_line("HATFIELD (HERTS)", "HATFILD", "HAT", "15232", "62087"),
+        # London King's Cross: ~51.531, -0.124
+        _cif_msn_line("LONDON KINGS CROSS", "KNGX", "KGX", "15301", "61830"),
+        # Edinburgh Waverley (outside default London bbox)
+        _cif_msn_line("EDINBURGH", "EDINBUR", "EDB", "13258", "66739"),
+        # Manchester Piccadilly (outside default London bbox)
+        _cif_msn_line("MANCHESTER PICCADILLY", "MNCRPIC", "MAN", "13850", "63978"),
+        "Z" + " " * 81,
+    ]
+    mca_lines = [
+        "HD" + " " * 78,
+        # Weekday AM Great Northern: Hatfield -> King's Cross (08:00 -> 08:25).
+        _cif_bs_line("G10001", days_run="1111100"),
+        _cif_bx_line("GN"),
+        _cif_lo_line("HATFILD", "0800"),
+        _cif_lt_line("KNGX", "0825"),
+        # Saturday late Great Northern: King's Cross -> Hatfield (23:00 -> 23:25).
+        _cif_bs_line("G10002", days_run="0000010"),
+        _cif_bx_line("GN"),
+        _cif_lo_line("KNGX", "2300"),
+        _cif_lt_line("HATFILD", "2325"),
+    ]
+    if include_scotland_service:
+        mca_lines.extend(
+            [
+                _cif_bs_line("S20001", days_run="1111100"),
+                _cif_bx_line("XC"),
+                _cif_lo_line("EDINBUR", "0810"),
+                _cif_lt_line("MNCRPIC", "0950"),
+            ]
+        )
+    mca_lines.append("ZZ" + " " * 78)
+
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("ttisf001.MCA", "\n".join(mca_lines) + "\n")
+        zf.writestr("ttisf001.MSN", "\n".join(msn_lines) + "\n")
+    return path
+
+
+def _write_sample_hsp_parquet(path: Path, *, toc_code: str = "GN") -> Path:
+    """Write a minimal HSP serviceMetrics Parquet covering weekday AM."""
+    rows = [
+        {
+            "from_loc": "HAT",
+            "to_loc": "KGX",
+            "chunk_from_date": date(2026, 1, 5),
+            "chunk_to_date": date(2026, 1, 11),
+            "from_time": "0730",
+            "to_time": "0930",
+            "days": "WEEKDAY",
+            "origin_location": "HAT",
+            "destination_location": "KGX",
+            "gbtt_ptd": "0800",
+            "gbtt_pta": "0825",
+            "toc_code": toc_code,
+            "matched_services": 40,
+            "rids": [f"{toc_code}-{i}" for i in range(40)],
+            "tolerance_value": tol,
+            "num_tolerance": n_in,
+            "num_not_tolerance": n_out,
+            "percent_tolerance": pct,
+            "global_tolerance": False,
+        }
+        for tol, n_in, n_out, pct in (
+            (3, 30, 10, 75.0),
+            (5, 34, 6, 85.0),
+            (10, 38, 2, 95.0),
+        )
+    ]
+    pl.DataFrame(rows, schema=hsp.HSP_METRICS_SCHEMA).write_parquet(path)
+    return path
+
+
+def _extract_trip_delay_profile_ids(data: bytes) -> tuple[int, ...]:
+    """Read trip_delay_profile_id array from an LCMT v1 timetable.bin."""
+    (
+        _magic,
+        _version,
+        _flags,
+        num_stops,
+        num_routes,
+        num_trips,
+        num_route_stops,
+        _num_stop_times,
+        _num_transfers,
+        num_stop_routes,
+    ) = struct.unpack_from("<4s2H7I", data, 0)
+    pos = 36
+    pos += (num_stops + 1) * 4  # stop_route_offsets
+    pos += num_stop_routes * 2  # stop_routes
+    pos += (num_routes + 1) * 4  # route_stop_offsets
+    pos += (num_routes + 1) * 4  # route_trip_offsets
+    pos += num_routes  # route_mode
+    pos += num_routes * 2  # route_line_id
+    pos += num_route_stops * 2  # route_stops
+    pos += (num_trips + 1) * 4  # trip_stop_time_offsets
+    pos += num_trips  # trip_window_mask
+    return struct.unpack_from(f"<{num_trips}H", data, pos)
+
+
+def test_build_snapshot_cif_archive_alone_with_hsp_and_no_cif_bbox(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Build snapshot from --cif-archive + --hsp, checking modes and trip IDs."""
+    cif_zip = _write_sample_cif_zip(
+        tmp_path / "rail.zip", include_scotland_service=True
+    )
+    hsp_pq = _write_sample_hsp_parquet(tmp_path / "hsp.parquet", toc_code="GN")
+    osm = _write_sample_osm(tmp_path / "london.osm")
+    weekday = date(2027, 1, 19)
+    saturday = date(2027, 1, 23)
+
+    # Default bbox filters out Edinburgh/Manchester -> 2 stations (HAT, KGX).
+    out_bbox = tmp_path / "snap_cif_bbox"
+    res_bbox = build_snapshot(
+        out_dir=out_bbox,
+        cif_archive_path=cif_zip,
+        weekday=weekday,
+        saturday=saturday,
+        hsp_path=hsp_pq,
+        osm_path=osm,
+        snapshot_id="cif-bbox-v1",
+    )
+    assert res_bbox.manifest.modes == ("National Rail",)
+    assert res_bbox.manifest.stations == 2
+    assert res_bbox.delays_num_profiles == 1
+    assert res_bbox.manifest.delay_profiles == 1
+
+    # Weekday AM Great Northern trip received HSP profile ID 0 (non-sentinel);
+    # Saturday late trip without an HSP Saturday profile keeps 0xFFFF.
+    trip_profiles = _extract_trip_delay_profile_ids(
+        (out_bbox / "timetable.bin").read_bytes()
+    )
+    assert 0 in trip_profiles
+    assert len(trip_profiles) == 2
+
+    # Disabling bbox via cif_bbox=None retains Edinburgh + Manchester -> 4 stations.
+    out_nobbox = tmp_path / "snap_cif_nobbox"
+    res_nobbox = build_snapshot(
+        out_dir=out_nobbox,
+        cif_archive_path=cif_zip,
+        cif_bbox=None,
+        weekday=weekday,
+        saturday=saturday,
+        osm_path=osm,
+        snapshot_id="cif-nobbox-v1",
+    )
+    assert res_nobbox.manifest.modes == ("National Rail",)
+    assert res_nobbox.manifest.stations == 4
+
+    # Loose .MCA + explicit --cif-msn + --no-cif-bbox + --hsp via CLI.
+    mca_path = tmp_path / "loose.MCA"
+    msn_path = tmp_path / "custom.MSN"
+    with zipfile.ZipFile(cif_zip) as zf:
+        mca_path.write_bytes(zf.read("ttisf001.MCA"))
+        msn_path.write_bytes(zf.read("ttisf001.MSN"))
+
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli_out = tmp_path / "snap_cif_cli"
+    exit_code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--cif-archive",
+            str(mca_path),
+            "--cif-msn",
+            str(msn_path),
+            "--no-cif-bbox",
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--hsp",
+            str(hsp_pq),
+            "--min-hsp-services",
+            "25",
+            "--osm",
+            str(osm),
+            "--out-dir",
+            str(cli_out),
+            "--snapshot-id",
+            "cif-cli-v1",
+        ]
+    )
+    assert exit_code == 0
+    cli_validated = validate_snapshot_dir(cli_out)
+    assert cli_validated.manifest.modes == ("National Rail",)
+    assert cli_validated.manifest.stations == 4
+    assert cli_validated.delays_num_profiles == 1
+
+
+def test_build_snapshot_merges_tfl_archive_and_cif_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Merge --tfl-archive and --cif-archive so manifest includes all modes."""
+    tfl_stop_times = pl.read_parquet(
+        _write_sample_stop_times(tmp_path / "tfl_st.parquet")
+    )
+    tfl_archive = tmp_path / "tfl.zip"
+    tfl_archive.write_bytes(b"placeholder")
+    cif_zip = _write_sample_cif_zip(tmp_path / "rail.zip")
+    osm = _write_sample_osm(tmp_path / "london.osm")
+    ejt = _write_sample_ejt(tmp_path / "ejt.csv")
+    hsp_pq = _write_sample_hsp_parquet(tmp_path / "hsp.parquet", toc_code="GN")
+
+    monkeypatch.setattr(
+        snapshot,
+        "build_tfl_stop_times",
+        lambda _archive, **_kwargs: tfl_stop_times,
+    )
+
+    out_dir = tmp_path / "snap_merged"
+    result = build_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=tfl_archive,
+        cif_archive_path=cif_zip,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        ejt_path=ejt,
+        hsp_path=hsp_pq,
+        osm_path=osm,
+        snapshot_id="merged-v1",
+    )
+
+    # 4 TfL stations + 2 CIF stations (distinct station IDs) = 6 stations.
+    assert result.manifest.modes == ("Tube", "DLR", "National Rail")
+    assert result.manifest.stations == 6
+    # DLR (ejt) + Great Northern (hsp) + Victoria (ejt) = 3 delay profiles.
+    assert result.delays_num_profiles == 3
+    assert result.manifest.delay_profiles == 3
+    trip_profiles = _extract_trip_delay_profile_ids(
+        (out_dir / "timetable.bin").read_bytes()
+    )
+    # Victoria AM, DLR Sat, and Great Northern AM all have profiles; only
+    # Great Northern Sat late lacks one.
+    assigned = [pid for pid in trip_profiles if pid != 0xFFFF]
+    assert len(assigned) == 3
+    assert all(pid < 3 for pid in assigned)
+
+
+def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Support single Path and Sequence[Path] --osm in API and CLI."""
+    cif_zip = _write_sample_cif_zip(tmp_path / "rail.zip")
+    # Split footways across two regional extracts: London (KGX) + Herts (HAT).
+    osm_london = tmp_path / "london.osm"
+    osm_london.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5311" lon="-0.1235"/>\n'
+        '  <node id="2" lat="51.5335" lon="-0.1235"/>\n'
+        '  <way id="10">\n'
+        '    <nd ref="1"/>\n'
+        '    <nd ref="2"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    osm_herts = tmp_path / "herts.osm"
+    osm_herts.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="101" lat="51.7636" lon="-0.2162"/>\n'
+        '  <node id="102" lat="51.7660" lon="-0.2162"/>\n'
+        '  <way id="20">\n'
+        '    <nd ref="101"/>\n'
+        '    <nd ref="102"/>\n'
+        '    <tag k="highway" v="footway"/>\n'
+        "  </way>\n"
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    single_out = tmp_path / "snap_single_osm"
+    single_res = build_snapshot(
+        out_dir=single_out,
+        cif_archive_path=cif_zip,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm_london,
+        snapshot_id="single-osm",
+    )
+    multi_out = tmp_path / "snap_multi_osm"
+    multi_res = build_snapshot(
+        out_dir=multi_out,
+        cif_archive_path=cif_zip,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=[osm_london, osm_herts],
+        snapshot_id="multi-osm",
+    )
+    # Adding the Hertfordshire extract snaps Hatfield and adds reachable hexes.
+    assert multi_res.walks_num_hexes > single_res.walks_num_hexes
+
+    # CLI repeatable --osm produces the exact same hex count.
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli_out = tmp_path / "snap_multi_osm_cli"
+    code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--cif-archive",
+            str(cif_zip),
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--osm",
+            str(osm_london),
+            "--osm",
+            str(osm_herts),
+            "--out-dir",
+            str(cli_out),
+            "--snapshot-id",
+            "multi-osm-cli",
+        ]
+    )
+    assert code == 0
+    assert validate_snapshot_dir(cli_out).walks_num_hexes == multi_res.walks_num_hexes
+
+    # Validation checks on osm_path sequence edge cases and collisions.
+    stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
+    with pytest.raises(ValueError, match="at least one file path"):
+        build_snapshot(out_dir=tmp_path / "e1", stop_times_path=stop_times, osm_path=[])
+    with pytest.raises(TypeError, match="Path or sequence"):
+        build_snapshot(
+            out_dir=tmp_path / "e2",
+            stop_times_path=stop_times,
+            osm_path=str(osm_london),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="--osm does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "e3",
+            stop_times_path=stop_times,
+            osm_path=[osm_london, tmp_path / "missing.osm"],
+        )
+    dir_as_osm = tmp_path / "osm_dir"
+    dir_as_osm.mkdir()
+    with pytest.raises(ValueError, match="--osm is a directory"):
+        build_snapshot(
+            out_dir=tmp_path / "e4",
+            stop_times_path=stop_times,
+            osm_path=[osm_london, dir_as_osm],
+        )
+    collide_dir = tmp_path / "osm_collide"
+    collide_dir.mkdir()
+    collide_osm = collide_dir / "h3_walks.bin"
+    collide_osm.write_text("<osm/>", encoding="utf-8")
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=collide_dir,
+            stop_times_path=stop_times,
+            osm_path=[osm_london, collide_osm],
+        )
+
+
+def test_build_snapshot_cif_and_hsp_validation_and_collision_guards(
+    tmp_path: Path,
+) -> None:
+    """Reject bad --cif-archive, --cif-msn, --hsp, and --min-hsp-services."""
+    stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
+    osm = _write_sample_osm(tmp_path / "london.osm")
+    cif_zip = _write_sample_cif_zip(tmp_path / "rail.zip")
+    hsp_pq = _write_sample_hsp_parquet(tmp_path / "hsp.parquet")
+    a_dir = tmp_path / "some_dir"
+    a_dir.mkdir()
+
+    # Invalid --min-hsp-services.
+    for bad_min in (0, -3, True, False):
+        with pytest.raises(ValueError, match="min_hsp_services"):
+            build_snapshot(
+                out_dir=tmp_path / "h1",
+                stop_times_path=stop_times,
+                osm_path=osm,
+                hsp_path=hsp_pq,
+                min_hsp_services=bad_min,
+            )
+
+    # Invalid --hsp path.
+    with pytest.raises(ValueError, match="HSP path does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "h2",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            hsp_path=tmp_path / "missing.parquet",
+        )
+    with pytest.raises(ValueError, match="No Parquet files found under HSP"):
+        build_snapshot(
+            out_dir=tmp_path / "h3",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            hsp_path=a_dir,
+        )
+
+    # Symlinked .parquet input pointing to output delays.bin triggers collision.
+    hsp_collide_dir = tmp_path / "hsp_collide"
+    hsp_collide_dir.mkdir()
+    target_delays = hsp_collide_dir / "delays.bin"
+    target_delays.write_bytes(b"placeholder")
+    symlink_hsp = hsp_collide_dir / "alias.parquet"
+    symlink_hsp.symlink_to(target_delays)
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=hsp_collide_dir,
+            stop_times_path=stop_times,
+            osm_path=osm,
+            hsp_path=symlink_hsp,
+        )
+
+    # Missing / directory / output-colliding --cif-archive and --cif-msn.
+    with pytest.raises(ValueError, match="--cif-archive does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "c1",
+            cif_archive_path=tmp_path / "missing.zip",
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+        )
+    with pytest.raises(ValueError, match="--cif-archive is a directory"):
+        build_snapshot(
+            out_dir=tmp_path / "c2",
+            cif_archive_path=a_dir,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+        )
+    with pytest.raises(ValueError, match="--cif-msn is a directory"):
+        build_snapshot(
+            out_dir=tmp_path / "c3",
+            cif_archive_path=cif_zip,
+            cif_msn_path=a_dir,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+        )
+
+    cif_collide_dir = tmp_path / "cif_collide"
+    cif_collide_dir.mkdir()
+    collide_cif = cif_collide_dir / "timetable.bin"
+    collide_cif.write_bytes(b"placeholder")
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=cif_collide_dir,
+            cif_archive_path=collide_cif,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+        )
+
+    msn_collide_dir = tmp_path / "msn_collide"
+    msn_collide_dir.mkdir()
+    collide_msn = msn_collide_dir / "manifest.json"
+    collide_msn.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=msn_collide_dir,
+            cif_archive_path=cif_zip,
+            cif_msn_path=collide_msn,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+        )
+
+    # Confirm default cif_bbox matches cif.DEFAULT_BBOX.
+    assert snapshot.DEFAULT_CIF_BBOX == DEFAULT_CIF_BBOX
