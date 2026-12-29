@@ -18,6 +18,18 @@ use crate::snapshot::{
 /// Default number of Monte Carlo perturbation draws.
 pub const DEFAULT_NUM_DRAWS: u16 = 50;
 
+/// Correlation coefficient (`rho`) coupling trips that share a `profile_id` in
+/// each Monte Carlo draw via a one-factor Gaussian copula.
+///
+/// Each draw samples one shared disruption factor `Z_p ~ N(0, 1)` per delay
+/// profile and combines it with an independent per-trip shock `eps ~ N(0, 1)`
+/// as `x = sqrt(rho) * Z_p + sqrt(1 - rho) * eps`, then maps `x` through the
+/// standard normal CDF to `Uniform(0, 1)` before looking up `delays.bin`.
+/// Because `x ~ N(0, 1)`, every single-trip marginal quantile distribution is
+/// preserved without bias while trips on the same line or bus profile suffer
+/// correlated disruptions and trips on different profiles remain independent.
+pub const DELAY_PROFILE_CORRELATION: f64 = 0.75;
+
 /// Quantile probability knots corresponding to the 9 stored delay quantiles.
 const QUANTILE_PROBS: [f64; 9] = [0.10, 0.25, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.99];
 
@@ -113,7 +125,58 @@ pub fn sample_delay_mins(quantiles_s: &[i16], u: f64) -> u16 {
     }
 }
 
-/// Fills `out_delays` with sampled trip perturbations for one Monte Carlo draw.
+/// Marsaglia polar standard-normal sampler that caches the spare variate
+/// across consecutive draws.
+#[derive(Default)]
+struct PolarNormal {
+    spare: Option<f64>,
+}
+
+impl PolarNormal {
+    /// Draw an independent `N(0, 1)` variate without trigonometric calls.
+    #[inline]
+    fn next(&mut self, rng: &mut Xoshiro256StarStar) -> f64 {
+        if let Some(z) = self.spare.take() {
+            return z;
+        }
+        loop {
+            let u = 2.0 * rng.next_f64() - 1.0;
+            let v = 2.0 * rng.next_f64() - 1.0;
+            let s = u * u + v * v;
+            if s > 0.0 && s < 1.0 {
+                let scale = (-2.0 * s.ln() / s).sqrt();
+                self.spare = Some(v * scale);
+                return u * scale;
+            }
+        }
+    }
+}
+
+/// Approximate the standard normal CDF `Phi(x)` via Abramowitz and Stegun
+/// formula 7.1.26 for `erfc` (max error `7.5e-8`), clamped to `[0.0, 1.0]`.
+#[inline]
+fn normal_cdf(x: f64) -> f64 {
+    const P: f64 = 0.327_591_1;
+    const A1: f64 = 0.254_829_592;
+    const A2: f64 = -0.284_496_736;
+    const A3: f64 = 1.421_413_741;
+    const A4: f64 = -1.453_152_027;
+    const A5: f64 = 1.061_405_429;
+
+    let z = x.abs() * std::f64::consts::FRAC_1_SQRT_2;
+    let t = 1.0 / (1.0 + P * z);
+    let poly = t * (A1 + t * (A2 + t * (A3 + t * (A4 + t * A5))));
+    let half_erfc = 0.5 * poly * (-z * z).exp();
+    let cdf = if x >= 0.0 { 1.0 - half_erfc } else { half_erfc };
+    cdf.clamp(0.0, 1.0)
+}
+
+/// Fill `out_delays` with sampled trip perturbations for one Monte Carlo draw.
+///
+/// Correlate delays across trips that share a `profile_id` via a one-factor
+/// Gaussian copula with correlation [`DELAY_PROFILE_CORRELATION`] so frequent
+/// corridors do not collapse their P90 tail under RAPTOR re-optimisation, while
+/// keeping single-trip marginals exact and cancellations independent per trip.
 pub fn sample_trip_perturbation(
     timetable: &Timetable,
     delays: &DelayTable,
@@ -123,6 +186,16 @@ pub fn sample_trip_perturbation(
 ) {
     let num_profiles = delays.num_profiles();
     debug_assert_eq!(out_delays.len(), timetable.num_trips());
+
+    // Draw one shared standard normal factor per profile once per MC draw so
+    // the inner trip loop performs no heap allocations.
+    let rho_sqrt = DELAY_PROFILE_CORRELATION.sqrt();
+    let one_minus_rho_sqrt = (1.0 - DELAY_PROFILE_CORRELATION).sqrt();
+    let mut normal = PolarNormal::default();
+    let mut scaled_profile_shocks = Vec::with_capacity(num_profiles);
+    for _ in 0..num_profiles {
+        scaled_profile_shocks.push(rho_sqrt * normal.next(rng));
+    }
 
     for (trip_id, slot) in out_delays.iter_mut().enumerate() {
         if (timetable.trip_window_mask[trip_id] & window_mask) == 0 {
@@ -139,12 +212,16 @@ pub fn sample_trip_perturbation(
             *slot = 0;
             continue;
         }
+        // Keep cancellations independent per trip so one bad draw does not
+        // cancel an entire line or bus network.
         let p_cancel = delays.p_cancel_bps[profile_id];
         if p_cancel > 0 && rng.next_bounded_u16(MAX_CANCEL_BPS) < p_cancel {
             *slot = TRIP_CANCELLED;
             continue;
         }
-        let u = rng.next_f64();
+        let eps = normal.next(rng);
+        let x = scaled_profile_shocks[profile_id] + one_minus_rho_sqrt * eps;
+        let u = normal_cdf(x);
         *slot = sample_delay_mins(delays.quantiles(profile_id), u);
     }
 }
@@ -1066,4 +1143,43 @@ pub fn explain_union_hex_from_results(
         rents,
         scheduled_run,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normal_cdf;
+
+    #[test]
+    fn normal_cdf_matches_reference_quantiles_and_extremes() {
+        // Known standard normal reference quantiles (tolerance 1e-6 > 7.5e-8).
+        let cases = [
+            (0.0, 0.5),
+            (0.674_489_750_196_081_7, 0.75),
+            (1.281_551_565_544_600_4, 0.90),
+            (1.644_853_626_951_472_2, 0.95),
+            (1.959_963_984_540_054, 0.975),
+            (2.326_347_874_040_840_8, 0.99),
+        ];
+
+        for (x, expected) in cases {
+            let pos = normal_cdf(x);
+            let neg = normal_cdf(-x);
+            assert!(
+                (pos - expected).abs() < 1e-6,
+                "normal_cdf({x}) = {pos}, expected {expected}"
+            );
+            assert!(
+                (neg - (1.0 - expected)).abs() < 1e-6,
+                "normal_cdf({}) = {neg}, expected {}",
+                -x,
+                1.0 - expected
+            );
+            if x > 0.0 {
+                assert!((pos + neg - 1.0).abs() < 1e-12);
+            }
+        }
+
+        assert_eq!(normal_cdf(100.0), 1.0);
+        assert_eq!(normal_cdf(-100.0), 0.0);
+    }
 }
