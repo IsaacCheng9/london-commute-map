@@ -14,6 +14,7 @@ import {
 import { createInitialAppState, type AppState } from "./state/appState";
 import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ControlPanel } from "./ui/controlPanel";
+import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import {
   LocationSearch,
@@ -294,6 +295,8 @@ function bootstrap(): void {
   mapPickBanner.append(mapPickText, mapPickCancelBtn);
   bannerHost.appendChild(mapPickBanner);
 
+  const coverageBadge = new CoverageBadge(bannerHost);
+
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
       setState({ interactionMode: "inspect", mobileSheetExpanded: false });
@@ -392,6 +395,12 @@ function bootstrap(): void {
     }
   }
 
+  function refreshCoverageBadge(): void {
+    const suppressed =
+      state.interactionMode !== "inspect" || state.selectedHexId !== null;
+    coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
+  }
+
   function refreshControlPanel(): void {
     const summary = computeReachabilitySummary(
       state.cells,
@@ -401,6 +410,7 @@ function bootstrap(): void {
       state.rentBedrooms,
     );
     controlPanel.update(state, summary);
+    refreshCoverageBadge();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshMapPickBanner();
   }
@@ -477,6 +487,7 @@ function bootstrap(): void {
         resolvedPinA: result.pinA,
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
+        snapshotModes: result.snapshotModes ?? state.snapshotModes,
         loading: false,
       });
       locationSearch.updateContext({

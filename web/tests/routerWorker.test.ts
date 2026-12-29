@@ -1535,4 +1535,96 @@ describe("routerWorker message handler", () => {
       },
     });
   });
+
+  it("forwards manifest.modes in ISOCHRONE_RESULT when non-empty", async () => {
+    const runWithModes = async (modes?: readonly string[]) => {
+      const bundle: RemoteSnapshotBundle = {
+        ...makeMockBundle(),
+        ...(modes !== undefined
+          ? {
+              manifest: {
+                schemaVersion: 1,
+                snapshotId: "2026-12-29",
+                builtAtUtc: "2026-12-29T00:23:31Z",
+                modes,
+                coverageNote: "Tube & DLR timetables",
+                stations: 2,
+                hexes: 2,
+                delayProfiles: 0,
+              },
+            }
+          : {}),
+      };
+      const router = {
+        num_stops: () => 2,
+        num_hexes: () => 2,
+        stop_name: (id: number) =>
+          ["Canary Wharf", "King's Cross St. Pancras"][id],
+        query_isochrone: vi.fn(() => ({
+          num_hexes: 2,
+          scheduled_mins: [30, 15],
+          p50_mins: [32, 18],
+          p90_mins: [35, 25],
+        })),
+        query_dual_isochrone: vi.fn(() => ({
+          num_hexes: 2,
+          scheduled_mins: [30, 15],
+          p50_mins: [32, 18],
+          p90_mins: [35, 25],
+        })),
+        explain_hex: vi.fn(),
+      };
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: async () => bundle,
+        importWasm: async () => ({
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        }),
+      });
+      await handler({
+        type: "INIT",
+        requestId: 1,
+        config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+      });
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          requestId: 2,
+          mode: "p90",
+          trip: "morning",
+          pinA: kingsCrossPin,
+          pinB: null,
+          maxCutoffMins: 60,
+        },
+      });
+      return messages;
+    };
+
+    const withModes = await runWithModes(["Tube", "DLR"]);
+    expect(withModes[0]).toMatchObject({
+      type: "INIT_READY",
+      engineSource: "wasm",
+    });
+    expect(withModes[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        engineSource: "wasm",
+        snapshotModes: ["Tube", "DLR"],
+      },
+    });
+
+    const emptyModes = await runWithModes([]);
+    expect(
+      emptyModes[1]?.type === "ISOCHRONE_RESULT" &&
+        "snapshotModes" in emptyModes[1].payload,
+    ).toBe(false);
+
+    const noManifest = await runWithModes(undefined);
+    expect(
+      noManifest[1]?.type === "ISOCHRONE_RESULT" &&
+        "snapshotModes" in noManifest[1].payload,
+    ).toBe(false);
+  });
 });

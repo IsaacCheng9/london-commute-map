@@ -381,6 +381,7 @@ export interface IsochroneResponse {
   readonly pinA: ResolvedPin;
   readonly pinB: ResolvedPin | null;
   readonly snapshotNotice?: string;
+  readonly snapshotModes?: readonly string[];
 }
 
 export interface RouteLeg {

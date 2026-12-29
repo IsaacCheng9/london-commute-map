@@ -34,6 +34,7 @@ export interface AppState {
   readonly computeMs: number;
   readonly routingError?: string;
   readonly snapshotNotice?: string;
+  readonly snapshotModes?: readonly string[];
   readonly resolvedPinA: ResolvedPin | null;
   readonly resolvedPinB: ResolvedPin | null;
   readonly cells: readonly HexCommuteCell[];

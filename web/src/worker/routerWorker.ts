@@ -41,10 +41,13 @@ export function createRouterWorkerHandler(
   let wasmEngine: WasmEngine | null = null;
   let activeSource: EngineSource = "demo";
   let snapshotNotice: string | undefined;
+  let snapshotModes: readonly string[] | undefined;
 
-  async function tryInitWasmEngine(
-    config: WorkerInitConfig,
-  ): Promise<{ source: EngineSource; notice?: string }> {
+  async function tryInitWasmEngine(config: WorkerInitConfig): Promise<{
+    source: EngineSource;
+    notice?: string;
+    modes?: readonly string[];
+  }> {
     const baseUrl = config.snapshotBaseUrl?.trim();
     if (!baseUrl) {
       wasmEngine = null;
@@ -68,11 +71,17 @@ export function createRouterWorkerHandler(
       await bindings.default();
       wasmEngine = new WasmEngine(bindings, snapshots);
 
+      const modes =
+        snapshots.manifest && snapshots.manifest.modes.length > 0
+          ? [...snapshots.manifest.modes]
+          : undefined;
+
       return {
         source: "wasm",
         notice: snapshots.manifest
           ? formatSnapshotManifestNotice(snapshots.manifest)
           : `Connected to router-wasm (${snapshots.walks.header.numHexes} H3 hexes, ${snapshots.walks.header.numStations} stations, ${snapshots.walks.header.numEdges} walk edges, ${snapshots.rents.header.numHexes} rent cells).`,
+        ...(modes ? { modes } : {}),
       };
     } catch (error) {
       wasmEngine = null;
@@ -91,6 +100,7 @@ export function createRouterWorkerHandler(
           const initResult = await tryInitWasmEngine(message.config);
           activeSource = initResult.source;
           snapshotNotice = initResult.notice;
+          snapshotModes = initResult.modes;
           deps.postMessage({
             type: "INIT_READY",
             requestId: message.requestId,
@@ -110,6 +120,7 @@ export function createRouterWorkerHandler(
               ...result,
               requestId: message.payload.requestId,
               snapshotNotice,
+              ...(snapshotModes ? { snapshotModes } : {}),
             },
           });
           return;
