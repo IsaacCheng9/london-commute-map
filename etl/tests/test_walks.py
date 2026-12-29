@@ -250,6 +250,64 @@ class TestOsmExtraction:
         assert dict(graph.adj[2]) == pytest.approx({1: w12, 3: w23})
         assert dict(graph.adj[3]) == pytest.approx({2: w23, 1: w13})
 
+    def test_extract_walk_graph_improves_edge_when_u_has_higher_degree(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Improve (u, v) weight on both ends when deg(u) > deg(v)."""
+        base_lat, base_lon = 51.5308, -0.1238
+        n1 = (base_lat, base_lon)
+        n2 = (_offset_lat_m(base_lat, 160.0), base_lon)
+        n3 = (base_lat, _offset_lon_m(base_lat, base_lon, 160.0))
+        n4 = (_offset_lat_m(base_lat, -160.0), base_lon)
+
+        # Give node 1 degree 3 before re-encountering (1, 2) via a faster
+        # footway so _add_edge(1, 2, ...) takes the len(adj_u) > len(adj_v)
+        # branch and updates both adjacency lists without duplicates.
+        osm_path = _write_osm_xml(
+            tmp_path / "higher_degree_u.osm",
+            f"""
+            <node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>
+            <node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>
+            <node id="3" lat="{n3[0]:.7f}" lon="{n3[1]:.7f}"/>
+            <node id="4" lat="{n4[0]:.7f}" lon="{n4[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="11">
+              <nd ref="1"/>
+              <nd ref="4"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="12">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="steps"/>
+            </way>
+            <way id="13">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        graph = walks.extract_walk_graph(osm_path)
+
+        assert graph.ways_parsed == 4
+        assert len(graph.adj[1]) == 3
+        assert len(graph.adj[2]) == 1
+        assert len({nbr for nbr, _ in graph.adj[1]}) == 3
+        assert len({nbr for nbr, _ in graph.adj[2]}) == 1
+        # Footway takes 120 s (replacing the 150 s steps edge on both ends).
+        assert dict(graph.adj[1]) == pytest.approx(
+            {2: 120.0, 3: 120.0, 4: 120.0},
+            rel=1e-3,
+        )
+        assert graph.adj[2] == [(1, pytest.approx(120.0, rel=1e-3))]
+
     def test_extract_walk_graph_missing_file_raises(self, tmp_path: Path) -> None:
         """Raise FileNotFoundError when the OSM path does not exist."""
         with pytest.raises(FileNotFoundError, match="OSM file not found"):
@@ -1241,7 +1299,13 @@ class TestMultiOsmExtracts:
         )
         osm_symlink = tmp_path / "london_link.osm"
         osm_symlink.symlink_to(osm_a)
-        osm_dot = tmp_path / "." / "london.osm"
+        osm_hardlink = tmp_path / "london_hardlink.osm"
+        osm_hardlink.hardlink_to(osm_a)
+        subdir = tmp_path / "subdir"
+        subdir.mkdir()
+        osm_parent_alias = subdir / ".." / "london.osm"
+        assert osm_hardlink.resolve() != osm_a.resolve()
+        assert str(osm_parent_alias) != str(osm_a)
 
         parsed_files: list[str] = []
         orig_apply = walks._WalkGraphHandler.apply_file
@@ -1257,7 +1321,9 @@ class TestMultiOsmExtracts:
 
         monkeypatch.setattr(walks._WalkGraphHandler, "apply_file", spy_apply)
 
-        graph = walks.extract_walk_graph([osm_a, osm_symlink, osm_dot])
+        graph = walks.extract_walk_graph(
+            [osm_a, osm_symlink, osm_hardlink, osm_parent_alias]
+        )
         assert parsed_files == [str(osm_a)]
         assert graph.ways_parsed == 1
         assert len(graph.adj[1]) == 1
