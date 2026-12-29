@@ -834,4 +834,19 @@ describe("ShortlistPanel", () => {
 
     panel.dispose();
   });
+
+  it("includes Both pins in the drawer subtitle only when coupleMode is enabled", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    const subtitle = host.querySelector(".shortlist-drawer__subtitle")!;
+
+    panel.update(makeViewState({ cells: sampleCells(), coupleMode: false }));
+    expect(subtitle.textContent).not.toContain("Both pins");
+
+    panel.update(makeViewState({ cells: sampleCells(), coupleMode: true }));
+    expect(subtitle.textContent).toContain("Both pins");
+
+    panel.dispose();
+  });
 });

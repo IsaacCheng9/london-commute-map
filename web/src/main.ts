@@ -98,44 +98,6 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-const SHORTLIST_HIDE_ON_INSPECTOR_MEDIA = "(max-width: 1220px)";
-
-function isShortlistHiddenWithInspector(shortlistEl: HTMLElement): boolean {
-  if (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(SHORTLIST_HIDE_ON_INSPECTOR_MEDIA).matches
-  ) {
-    return true;
-  }
-  if (
-    typeof window !== "undefined" &&
-    typeof window.getComputedStyle === "function"
-  ) {
-    return window.getComputedStyle(shortlistEl).display === "none";
-  }
-  return false;
-}
-
-function isElementFocusable(el: HTMLElement): boolean {
-  if (el.hidden || !el.isConnected) {
-    return false;
-  }
-  if (el instanceof HTMLButtonElement && el.disabled) {
-    return false;
-  }
-  if (
-    typeof window !== "undefined" &&
-    typeof window.getComputedStyle === "function"
-  ) {
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden") {
-      return false;
-    }
-  }
-  return true;
-}
-
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
   if (!el) {
@@ -287,9 +249,6 @@ function bootstrap(): void {
     onToggleDropPin: (targetMode: MapInteractionMode) => {
       const nextMode: MapInteractionMode =
         state.interactionMode === targetMode ? "inspect" : targetMode;
-      if (nextMode !== "inspect") {
-        shortlistPanel.collapse();
-      }
       setState({
         interactionMode: nextMode,
         mobileSheetExpanded:
@@ -737,15 +696,12 @@ function bootstrap(): void {
       if (
         options?.focusInspectorOnNarrow &&
         focusEligible &&
-        isShortlistHiddenWithInspector(shortlistEl) &&
-        isElementFocusable(inspectorEl)
+        getComputedStyle(shortlistEl).display === "none"
       ) {
         const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
           ".inspector-card__close",
         );
-        if (closeBtn && isElementFocusable(closeBtn)) {
-          closeBtn.focus();
-        }
+        closeBtn?.focus();
       }
     } catch (error) {
       if (

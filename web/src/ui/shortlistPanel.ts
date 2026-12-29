@@ -236,7 +236,6 @@ export class ShortlistPanel {
   private sortBy: ShortlistSortBy = "rent";
   private view: ShortlistPanelViewState | null = null;
 
-  private readonly onRootKeyDown: (event: KeyboardEvent) => void;
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
   constructor(container: HTMLElement, handlers: ShortlistPanelHandlers) {
@@ -337,18 +336,8 @@ export class ShortlistPanel {
     this.drawerEl.append(header, sortGroup, this.listEl, this.emptyEl);
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
 
-    // Handle Escape inside the shortlist subtree before it bubbles to window.
-    this.onRootKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && this.expanded) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.collapse(true);
-      }
-    };
-    this.root.addEventListener("keydown", this.onRootKeyDown, true);
-
-    // Also close an expanded drawer on global Escape without clobbering
-    // unrelated window Escape handlers (inspector or map-pick mode).
+    // Close an expanded drawer on Escape without clobbering unrelated window
+    // Escape handlers (inspector or map-pick mode).
     this.onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && this.expanded) {
         event.preventDefault();
@@ -415,7 +404,6 @@ export class ShortlistPanel {
   }
 
   public dispose(): void {
-    this.root.removeEventListener("keydown", this.onRootKeyDown, true);
     window.removeEventListener("keydown", this.onWindowKeyDown);
   }
 

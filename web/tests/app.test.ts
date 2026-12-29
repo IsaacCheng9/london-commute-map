@@ -2299,18 +2299,19 @@ describe("application routing and map interactions", () => {
 
   it("moves focus to the inspector close button when a shortlist row opens the inspector on narrow viewports", async () => {
     let narrowViewport = true;
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({
-        matches: query === "(max-width: 1220px)" && narrowViewport,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
+    const originalGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (element: Element, pseudoElt?: string | null) => {
+        if (element === el("#shortlist-panel")) {
+          const hiddenByMedia =
+            narrowViewport &&
+            element.classList.contains("shortlist-panel--inspector-open");
+          return {
+            display: hiddenByMedia ? "none" : "flex",
+          } as CSSStyleDeclaration;
+        }
+        return originalGetComputedStyle(element, pseudoElt);
+      },
     );
 
     const toggle = el(".shortlist-toggle");
