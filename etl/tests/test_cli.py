@@ -1073,6 +1073,9 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "walks_bin_path": None,
         "cycles_bin_path": None,
         "build_cycles": False,
+        "build_buses": False,
+        "buses_timetable_bin_path": None,
+        "buses_walks_bin_path": None,
         "postcodes_path": pc,
         "ons_rents_path": ons,
         "ppd_path": None,
@@ -1189,6 +1192,9 @@ def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
         "walks_bin_path": None,
         "cycles_bin_path": None,
         "build_cycles": False,
+        "build_buses": False,
+        "buses_timetable_bin_path": None,
+        "buses_walks_bin_path": None,
         "postcodes_path": None,
         "ons_rents_path": None,
         "ppd_path": None,
@@ -1404,6 +1410,145 @@ def test_main_snapshot_build_dispatches_cycles_flags(
     )
     assert code_conflict == 2
     assert "--build-cycles cannot be combined" in capsys.readouterr().err
+
+
+def test_main_snapshot_build_dispatches_buses_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch --build-buses and pre-built bus flags and print bus summary."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded_calls: list[dict[str, Any]] = []
+    out_dir = tmp_path / "snap_buses"
+
+    def fake_build_snapshot(**kwargs: Any) -> snapshot.ValidatedSnapshot:
+        recorded_calls.append(kwargs)
+        file_names = (
+            *snapshot.SNAPSHOT_BINARY_FILES,
+            *snapshot.SNAPSHOT_BUSES_FILES,
+            "manifest.json",
+        )
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=out_dir / name,
+                size_bytes=32,
+                sha256="c" * 64,
+            )
+            for name in file_names
+        }
+        return snapshot.ValidatedSnapshot(
+            snapshot_dir=out_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2026-12-28",
+                built_at_utc="2026-12-28T23:00:00Z",
+                modes=("Tube", "DLR", "Bus"),
+                coverage_note="Tube, DLR & Bus",
+                stations=4,
+                hexes=10,
+                delay_profiles=3,
+                has_buses=True,
+            ),
+            timetable=snapshot.TimetableHeader(8, 2, 2, 4, 4, 4, 4, (0, 3)),
+            walks_num_stations=4,
+            walks_num_hexes=10,
+            walks_num_edges=12,
+            delays_num_profiles=3,
+            rents_num_hexes=0,
+            files=files,
+            buses_timetable=snapshot.TimetableHeader(
+                14, 5, 8, 12, 20, 10, 12, (0, 3, 5)
+            ),
+            buses_num_stations=10,
+            buses_num_hexes=30,
+            buses_num_edges=45,
+        )
+
+    monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+
+    tfl_zip = tmp_path / "tfl.zip"
+    osm = tmp_path / "london.osm"
+    st = tmp_path / "st.parquet"
+    walks_bin = tmp_path / "h3_walks.bin"
+    buses_tt_bin = tmp_path / "timetable_buses.bin"
+    buses_walks_bin = tmp_path / "h3_walks_buses.bin"
+
+    code_build = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--tfl-archive",
+            str(tfl_zip),
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--osm",
+            str(osm),
+            "--build-buses",
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_build == 0
+    assert recorded_calls[0]["build_buses"] is True
+    assert recorded_calls[0]["buses_timetable_bin_path"] is None
+    assert recorded_calls[0]["buses_walks_bin_path"] is None
+    out_build = capsys.readouterr().out
+    assert "6 bus clusters (30 bus walk hexes)" in out_build
+    assert "timetable_buses.bin: 32 bytes" in out_build
+    assert "h3_walks_buses.bin: 32 bytes" in out_build
+
+    code_prebuilt = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--walks-bin",
+            str(walks_bin),
+            "--buses-timetable-bin",
+            str(buses_tt_bin),
+            "--buses-walks-bin",
+            str(buses_walks_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_prebuilt == 0
+    assert recorded_calls[1]["build_buses"] is False
+    assert recorded_calls[1]["buses_timetable_bin_path"] == buses_tt_bin
+    assert recorded_calls[1]["buses_walks_bin_path"] == buses_walks_bin
+    capsys.readouterr()
+
+    # Conflicting --build-buses + pre-built bus flags return exit code 2.
+    monkeypatch.undo()
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    code_conflict = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--tfl-archive",
+            str(tfl_zip),
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--osm",
+            str(osm),
+            "--build-buses",
+            "--buses-timetable-bin",
+            str(buses_tt_bin),
+            "--buses-walks-bin",
+            str(buses_walks_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_conflict == 2
+    assert "--build-buses cannot be combined" in capsys.readouterr().err
 
 
 def test_main_snapshot_publish_dispatches_and_reports_errors(

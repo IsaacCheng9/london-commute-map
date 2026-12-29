@@ -18,6 +18,7 @@ from typing import Any
 
 import polars as pl
 
+from commute_etl.buses import build_buses_snapshot
 from commute_etl.cif import (
     DEFAULT_BBOX as DEFAULT_CIF_BBOX,
 )
@@ -28,7 +29,9 @@ from commute_etl.cif import (
 from commute_etl.delays import (
     DEFAULT_MIN_HSP_SERVICES,
     _resolve_tabular_files,
+    append_bus_delay_profiles,
     build_tfl_delays,
+    bus_delay_profiles,
     parse_delays_binary,
     serialize_delays,
 )
@@ -73,6 +76,12 @@ SNAPSHOT_BINARY_FILES: tuple[str, ...] = (
     "rents.bin",
 )
 SNAPSHOT_CYCLES_FILE = "h3_cycles.bin"
+SNAPSHOT_BUSES_TIMETABLE_FILE = "timetable_buses.bin"
+SNAPSHOT_BUSES_WALKS_FILE = "h3_walks_buses.bin"
+SNAPSHOT_BUSES_FILES: tuple[str, ...] = (
+    SNAPSHOT_BUSES_TIMETABLE_FILE,
+    SNAPSHOT_BUSES_WALKS_FILE,
+)
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
 
@@ -85,7 +94,8 @@ DEFAULT_MODES: tuple[str, ...] = ("Tube", "DLR")
 
 _MAX_STOPS = 65535
 _MAX_ROUTES = 65535
-_VALID_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4})
+_VALID_RAIL_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4})
+_VALID_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4, 5})
 
 # Matches TransitMode in engine/router-core/src/snapshot.rs.
 _ROUTE_MODE_DISPLAY_NAMES: dict[int, str] = {
@@ -94,6 +104,7 @@ _ROUTE_MODE_DISPLAY_NAMES: dict[int, str] = {
     2: "Overground",
     3: "DLR",
     4: "National Rail",
+    5: "Bus",
 }
 _MODE_DISPLAY_ORDER: tuple[str, ...] = (
     "Tube",
@@ -101,6 +112,7 @@ _MODE_DISPLAY_ORDER: tuple[str, ...] = (
     "Overground",
     "DLR",
     "National Rail",
+    "Bus",
 )
 
 
@@ -134,6 +146,8 @@ class SnapshotManifest:
         sources: Optional provenance map (omitted from JSON when empty).
         has_cycles: Whether optional `h3_cycles.bin` is bundled (omitted from
             JSON when False).
+        has_buses: Whether optional `timetable_buses.bin` and
+            `h3_walks_buses.bin` are bundled (omitted from JSON when False).
     """
 
     schema_version: int
@@ -146,6 +160,7 @@ class SnapshotManifest:
     delay_profiles: int
     sources: dict[str, str] = field(default_factory=dict)
     has_cycles: bool = False
+    has_buses: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the manifest to its camelCase Schema v1 JSON dict."""
@@ -163,6 +178,8 @@ class SnapshotManifest:
             payload["sources"] = dict(self.sources)
         if self.has_cycles:
             payload["hasCycles"] = True
+        if self.has_buses:
+            payload["hasBuses"] = True
         return payload
 
 
@@ -191,6 +208,10 @@ class ValidatedSnapshot:
     files: dict[str, SnapshotFileInfo]
     cycles_num_hexes: int = 0
     cycles_num_edges: int = 0
+    buses_timetable: TimetableHeader | None = None
+    buses_num_stations: int = 0
+    buses_num_hexes: int = 0
+    buses_num_edges: int = 0
 
     @property
     def total_bytes(self) -> int:
@@ -220,11 +241,19 @@ class SnapshotPublishResult:
     dry_run: bool
 
 
-def _ordered_snapshot_files(include_cycles: bool) -> tuple[str, ...]:
+def _ordered_snapshot_files(
+    include_cycles: bool = False,
+    *,
+    include_buses: bool = False,
+) -> tuple[str, ...]:
     """Return snapshot filenames ordered with binaries before manifest.json."""
+    files = list(SNAPSHOT_BINARY_FILES)
     if include_cycles:
-        return (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CYCLES_FILE, SNAPSHOT_MANIFEST_FILE)
-    return SNAPSHOT_FILES
+        files.append(SNAPSHOT_CYCLES_FILE)
+    if include_buses:
+        files.extend(SNAPSHOT_BUSES_FILES)
+    files.append(SNAPSHOT_MANIFEST_FILE)
+    return tuple(files)
 
 
 def validate_snapshot_id(snapshot_id: str) -> str:
@@ -405,6 +434,7 @@ def parse_timetable_binary(
     data: bytes,
     *,
     num_delay_profiles: int | None = None,
+    allowed_modes: frozenset[int] = _VALID_ROUTE_MODES,
 ) -> TimetableHeader:
     """Parse and validate an LCMT v1 `timetable.bin` payload.
 
@@ -416,9 +446,10 @@ def parse_timetable_binary(
     string tables, and optional delay profile bounds.
 
     Args:
-        data: Raw bytes of `timetable.bin`.
+        data: Raw bytes of `timetable.bin` or `timetable_buses.bin`.
         num_delay_profiles: Optional profile count from `delays.bin` used to
             verify every non-sentinel `trip_delay_profile_id` is in range.
+        allowed_modes: Set of permitted route mode codes (defaults to `0..=5`).
 
     Returns:
         Validated TimetableHeader counts and distinct route mode codes.
@@ -520,10 +551,12 @@ def parse_timetable_binary(
 
     route_modes = _skip_bytes(num_routes, "route_mode")
     distinct_modes: set[int] = set()
+    max_allowed_mode = max(allowed_modes) if allowed_modes else 0
     for route_idx, mode in enumerate(route_modes):
-        if mode not in _VALID_ROUTE_MODES:
+        if mode not in allowed_modes:
             raise ValueError(
-                f"Invalid LCMT route_mode[{route_idx}]={mode}: expected 0..=4"
+                f"Invalid LCMT route_mode[{route_idx}]={mode}: "
+                f"expected 0..={max_allowed_mode}"
             )
         distinct_modes.add(mode)
 
@@ -745,6 +778,13 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             raise ValueError("Invalid snapshot manifest: 'hasCycles' must be a boolean")
         has_cycles = raw_has_cycles
 
+    has_buses = False
+    if "hasBuses" in raw:
+        raw_has_buses = raw["hasBuses"]
+        if not isinstance(raw_has_buses, bool):
+            raise ValueError("Invalid snapshot manifest: 'hasBuses' must be a boolean")
+        has_buses = raw_has_buses
+
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
         snapshot_id=snapshot_id,
@@ -756,6 +796,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         delay_profiles=delay_profiles,
         sources=sources,
         has_cycles=has_cycles,
+        has_buses=has_buses,
     )
 
 
@@ -811,6 +852,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     timetable_header = parse_timetable_binary(
         raw_bytes["timetable.bin"],
         num_delay_profiles=delays_table.num_profiles,
+        allowed_modes=_VALID_RAIL_ROUTE_MODES,
     )
     walks_table = deserialize_walks_bin(raw_bytes["h3_walks.bin"])
     rents_df = read_rents_bin(snapshot_dir / "rents.bin")
@@ -881,6 +923,78 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         cycles_num_hexes = len(cycles_table.hex_h3_indices)
         cycles_num_edges = cycles_table.num_edges
 
+    buses_tt_path = snapshot_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
+    buses_walks_path = snapshot_dir / SNAPSHOT_BUSES_WALKS_FILE
+    buses_tt_present = buses_tt_path.exists() or buses_tt_path.is_symlink()
+    buses_walks_present = buses_walks_path.exists() or buses_walks_path.is_symlink()
+    if buses_tt_present != buses_walks_present:
+        raise ValueError(
+            "Incomplete bus snapshot artefacts: "
+            f"{SNAPSHOT_BUSES_TIMETABLE_FILE} and {SNAPSHOT_BUSES_WALKS_FILE} "
+            "must either both exist or both be absent"
+        )
+    buses_present = buses_tt_present and buses_walks_present
+    if manifest.has_buses and not buses_present:
+        raise ValueError(
+            "Missing required bus snapshot files when manifest hasBuses is true: "
+            f"{buses_tt_path}, {buses_walks_path}"
+        )
+    if not manifest.has_buses and buses_present:
+        raise ValueError(
+            "Unexpected bus snapshot files present while manifest hasBuses is false: "
+            f"{buses_tt_path}, {buses_walks_path}"
+        )
+
+    buses_timetable_header: TimetableHeader | None = None
+    buses_num_stations = 0
+    buses_num_hexes = 0
+    buses_num_edges = 0
+    if buses_present:
+        for bus_path in (buses_tt_path, buses_walks_path):
+            if not bus_path.is_file():
+                raise ValueError(f"Snapshot artefact is not a regular file: {bus_path}")
+        buses_tt_payload = buses_tt_path.read_bytes()
+        buses_walks_payload = buses_walks_path.read_bytes()
+        buses_timetable_header = parse_timetable_binary(
+            buses_tt_payload,
+            num_delay_profiles=delays_table.num_profiles,
+            allowed_modes=_VALID_ROUTE_MODES,
+        )
+        buses_walks_table = deserialize_walks_bin(buses_walks_payload)
+        if buses_timetable_header.num_stops < walks_table.num_stations:
+            raise ValueError(
+                f"Bus timetable stop count ({buses_timetable_header.num_stops}) "
+                f"is less than baseline rail station count "
+                f"({walks_table.num_stations})"
+            )
+        if buses_walks_table.num_stations < walks_table.num_stations:
+            raise ValueError(
+                f"Bus walk table station count ({buses_walks_table.num_stations}) "
+                f"is less than baseline rail station count "
+                f"({walks_table.num_stations})"
+            )
+        if buses_walks_table.num_stations > buses_timetable_header.num_stops:
+            raise ValueError(
+                f"Bus walk table station count ({buses_walks_table.num_stations}) "
+                f"exceeds bus timetable stop count "
+                f"({buses_timetable_header.num_stops})"
+            )
+        files[SNAPSHOT_BUSES_TIMETABLE_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_BUSES_TIMETABLE_FILE,
+            path=buses_tt_path,
+            size_bytes=len(buses_tt_payload),
+            sha256=hashlib.sha256(buses_tt_payload).hexdigest(),
+        )
+        files[SNAPSHOT_BUSES_WALKS_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_BUSES_WALKS_FILE,
+            path=buses_walks_path,
+            size_bytes=len(buses_walks_payload),
+            sha256=hashlib.sha256(buses_walks_payload).hexdigest(),
+        )
+        buses_num_stations = buses_walks_table.num_stations
+        buses_num_hexes = len(buses_walks_table.hex_h3_indices)
+        buses_num_edges = buses_walks_table.num_edges
+
     return ValidatedSnapshot(
         snapshot_dir=snapshot_dir,
         manifest=manifest,
@@ -893,6 +1007,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         files=files,
         cycles_num_hexes=cycles_num_hexes,
         cycles_num_edges=cycles_num_edges,
+        buses_timetable=buses_timetable_header,
+        buses_num_stations=buses_num_stations,
+        buses_num_hexes=buses_num_hexes,
+        buses_num_edges=buses_num_edges,
     )
 
 
@@ -1021,6 +1139,9 @@ def build_snapshot(
     walks_bin_path: Path | None = None,
     cycles_bin_path: Path | None = None,
     build_cycles: bool = False,
+    build_buses: bool = False,
+    buses_timetable_bin_path: Path | None = None,
+    buses_walks_bin_path: Path | None = None,
     postcodes_path: Path | None = None,
     ons_rents_path: Path | None = None,
     ppd_path: Path | None = None,
@@ -1047,6 +1168,8 @@ def build_snapshot(
         (`len(walks.hex_h3_indices)`).
       - `delayProfiles`: number of delay profiles parsed from `delays.bin`.
       - `hasCycles`: present and true only when `h3_cycles.bin` is included.
+      - `hasBuses`: present and true only when `timetable_buses.bin` and
+        `h3_walks_buses.bin` are included.
 
     Args:
         out_dir: Destination directory for the snapshot artefacts.
@@ -1083,6 +1206,14 @@ def build_snapshot(
         build_cycles: Build `h3_cycles.bin` via `build_walks(...,
             access_mode="cycle")` from `osm_path` (requires `osm_path`;
             mutually exclusive with `cycles_bin_path`).
+        build_buses: Build optional `timetable_buses.bin` and
+            `h3_walks_buses.bin` from `tfl_archive_path` (requires
+            `tfl_archive_path`; mutually exclusive with
+            `buses_timetable_bin_path` and `buses_walks_bin_path`).
+        buses_timetable_bin_path: Optional pre-built `timetable_buses.bin`
+            (LCMT v1) to copy and validate (requires `buses_walks_bin_path`).
+        buses_walks_bin_path: Optional pre-built `h3_walks_buses.bin` (LCMW v1)
+            to copy and validate (requires `buses_timetable_bin_path`).
         postcodes_path: Optional postcode lookup for building `rents.bin`.
         ons_rents_path: Optional ONS private rents table for `rents.bin`.
         ppd_path: Optional Land Registry PPD table for `rents.bin`.
@@ -1153,6 +1284,19 @@ def build_snapshot(
     if build_cycles and osm_path is None:
         raise ValueError("--build-cycles requires --osm")
 
+    # Validate optional bus inputs.
+    if (buses_timetable_bin_path is None) != (buses_walks_bin_path is None):
+        raise ValueError(
+            "--buses-timetable-bin and --buses-walks-bin must be provided together"
+        )
+    if build_buses and buses_timetable_bin_path is not None:
+        raise ValueError(
+            "--build-buses cannot be combined with --buses-timetable-bin or "
+            "--buses-walks-bin"
+        )
+    if build_buses and tfl_archive_path is None:
+        raise ValueError("--build-buses requires --tfl-archive")
+
     # Validate optional rents inputs.
     has_rents_build_inputs = any(
         p is not None for p in (postcodes_path, ons_rents_path, ppd_path)
@@ -1185,7 +1329,8 @@ def build_snapshot(
         raise ValueError(f"--out-dir exists and is not a directory: {out_dir}")
 
     target_outputs = [
-        out_dir / filename for filename in (*SNAPSHOT_FILES, SNAPSHOT_CYCLES_FILE)
+        out_dir / filename
+        for filename in (*SNAPSHOT_FILES, SNAPSHOT_CYCLES_FILE, *SNAPSHOT_BUSES_FILES)
     ]
     for target in target_outputs:
         if target.is_dir():
@@ -1201,6 +1346,8 @@ def build_snapshot(
         ("--tfl-operated", tfl_operated_path),
         ("--walks-bin", walks_bin_path),
         ("--cycles-bin", cycles_bin_path),
+        ("--buses-timetable-bin", buses_timetable_bin_path),
+        ("--buses-walks-bin", buses_walks_bin_path),
         ("--postcodes", postcodes_path),
         ("--ons-rents", ons_rents_path),
         ("--ppd", ppd_path),
@@ -1244,10 +1391,13 @@ def build_snapshot(
         staged_stations = stage_dir / "stations.parquet"
         staged_walks = stage_dir / "h3_walks.bin"
         staged_cycles = stage_dir / SNAPSHOT_CYCLES_FILE
+        staged_buses_timetable = stage_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
+        staged_buses_walks = stage_dir / SNAPSHOT_BUSES_WALKS_FILE
         staged_rents = stage_dir / "rents.bin"
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
-        # 1. Build or emit 0-profile delays.bin.
+        # 1. Build or emit delays.bin (appending calibrated bus profiles when
+        # building buses).
         has_delay_inputs = any(
             p is not None
             for p in (
@@ -1271,9 +1421,23 @@ def build_snapshot(
                 hsp_path=hsp_path,
                 min_hsp_services=min_hsp_services,
             )
+            all_delay_profiles = (
+                append_bus_delay_profiles(delays_result.profiles)
+                if build_buses
+                else delays_result.profiles
+            )
+            if build_buses:
+                staged_delays.write_bytes(serialize_delays(all_delay_profiles))
             delay_profile_map = {
                 (profile.line, profile.window_mask): idx
-                for idx, profile in enumerate(delays_result.profiles)
+                for idx, profile in enumerate(all_delay_profiles)
+            }
+        elif build_buses:
+            all_delay_profiles = bus_delay_profiles()
+            staged_delays.write_bytes(serialize_delays(all_delay_profiles))
+            delay_profile_map = {
+                (profile.line, profile.window_mask): idx
+                for idx, profile in enumerate(all_delay_profiles)
             }
         else:
             staged_delays.write_bytes(serialize_delays(()))
@@ -1321,6 +1485,7 @@ def build_snapshot(
         timetable_header = parse_timetable_binary(
             timetable_bytes,
             num_delay_profiles=parsed_delays.num_profiles,
+            allowed_modes=_VALID_RAIL_ROUTE_MODES,
         )
 
         # 3. Build or copy and validate h3_walks.bin.
@@ -1356,14 +1521,51 @@ def build_snapshot(
             shutil.copyfile(cycles_bin_path, staged_cycles)
             cycles_table = read_walks_bin(staged_cycles)
 
+        # 3c. Build or copy and validate optional bus timetable + walks.
+        buses_timetable_header: TimetableHeader | None = None
+        buses_walks_table: WalksTable | None = None
+        if build_buses:
+            assert tfl_archive_path is not None
+            assert weekday is not None
+            assert saturday is not None
+            buses_result = build_buses_snapshot(
+                bus_archive_path=tfl_archive_path,
+                weekday=weekday,
+                saturday=saturday,
+                rail_stop_times=stop_times,
+                base_walks=walks_table,
+                delay_profiles=delay_profile_map,
+                timetable_out=staged_buses_timetable,
+                walks_out=staged_buses_walks,
+            )
+            buses_timetable_header = parse_timetable_binary(
+                buses_result.timetable_bytes,
+                num_delay_profiles=parsed_delays.num_profiles,
+                allowed_modes=_VALID_ROUTE_MODES,
+            )
+            buses_walks_table = buses_result.walks_table
+        elif buses_timetable_bin_path is not None:
+            assert buses_walks_bin_path is not None
+            shutil.copyfile(buses_timetable_bin_path, staged_buses_timetable)
+            shutil.copyfile(buses_walks_bin_path, staged_buses_walks)
+            buses_timetable_header = parse_timetable_binary(
+                staged_buses_timetable.read_bytes(),
+                num_delay_profiles=parsed_delays.num_profiles,
+                allowed_modes=_VALID_ROUTE_MODES,
+            )
+            buses_walks_table = read_walks_bin(staged_buses_walks)
+
         # 4. Build, copy, or emit 0-hex rents.bin.
         if postcodes_path is not None:
-            if cycles_table is not None:
-                # Filter rents to the union of walk and cycle sheds so
-                # cycling-only hexes retain ONS/PPD housing metrics.
-                union_hexes = sorted(
-                    set(walks_table.hex_h3_indices) | set(cycles_table.hex_h3_indices)
-                )
+            if cycles_table is not None or buses_walks_table is not None:
+                # Filter rents to the union of walk, cycle, and bus sheds so
+                # cycling-only and bus-unlocked hexes keep housing metrics.
+                union_hex_set = set(walks_table.hex_h3_indices)
+                if cycles_table is not None:
+                    union_hex_set.update(cycles_table.hex_h3_indices)
+                if buses_walks_table is not None:
+                    union_hex_set.update(buses_walks_table.hex_h3_indices)
+                union_hexes = sorted(union_hex_set)
                 rent_hex_filter = stage_dir / "rent_hex_filter.parquet"
                 pl.DataFrame(
                     {"hex_h3": pl.Series("hex_h3", union_hexes, dtype=pl.UInt64)}
@@ -1387,7 +1589,11 @@ def build_snapshot(
 
         # 5. Build manifest.json from counts parsed from written binaries.
         include_cycles = cycles_table is not None
-        resolved_modes = _derive_modes(timetable_header.route_modes, modes)
+        include_buses = buses_timetable_header is not None
+        all_route_modes = set(timetable_header.route_modes)
+        if buses_timetable_header is not None:
+            all_route_modes.update(buses_timetable_header.route_modes)
+        resolved_modes = _derive_modes(sorted(all_route_modes), modes)
         resolved_coverage = (
             coverage_note.strip()
             if coverage_note is not None
@@ -1408,6 +1614,7 @@ def build_snapshot(
             delay_profiles=parsed_delays.num_profiles,
             sources=cleaned_sources,
             has_cycles=include_cycles,
+            has_buses=include_buses,
         )
         staged_manifest.write_text(
             json.dumps(manifest.to_dict(), indent=2) + "\n",
@@ -1418,11 +1625,16 @@ def build_snapshot(
         staged_validated = validate_snapshot_dir(stage_dir)
 
         # Replace binary assets before manifest.json, then remove any stale
-        # h3_cycles.bin when the new bundle omits cycles.
-        for filename in _ordered_snapshot_files(include_cycles):
+        # optional files when the new bundle omits them.
+        for filename in _ordered_snapshot_files(
+            include_cycles, include_buses=include_buses
+        ):
             os.replace(stage_dir / filename, out_dir / filename)
         if not include_cycles:
             (out_dir / SNAPSHOT_CYCLES_FILE).unlink(missing_ok=True)
+        if not include_buses:
+            for bus_filename in SNAPSHOT_BUSES_FILES:
+                (out_dir / bus_filename).unlink(missing_ok=True)
 
     final_files = {
         filename: SnapshotFileInfo(
@@ -1445,6 +1657,10 @@ def build_snapshot(
         files=final_files,
         cycles_num_hexes=staged_validated.cycles_num_hexes,
         cycles_num_edges=staged_validated.cycles_num_edges,
+        buses_timetable=staged_validated.buses_timetable,
+        buses_num_stations=staged_validated.buses_num_stations,
+        buses_num_hexes=staged_validated.buses_num_hexes,
+        buses_num_edges=staged_validated.buses_num_edges,
     )
 
 
@@ -1489,7 +1705,10 @@ def _build_upload_plan(
         update_latest=update_latest,
     )
 
-    ordered_files = _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in validated.files)
+    ordered_files = _ordered_snapshot_files(
+        SNAPSHOT_CYCLES_FILE in validated.files,
+        include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in validated.files,
+    )
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
         for filename in ordered_files:
@@ -1521,9 +1740,10 @@ def publish_snapshot(
     Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
-    When publishing a walk-only snapshot (`has_cycles=False`), deletes any
-    stale `h3_cycles.bin` objects under the target prefix(es) after all uploads
-    and size checks complete.
+    When publishing a snapshot without cycles or without buses, deletes any
+    stale `h3_cycles.bin`, `timetable_buses.bin`, and `h3_walks_buses.bin`
+    objects under the target prefix(es) after all uploads and size checks
+    complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -1576,16 +1796,22 @@ def publish_snapshot(
                 f"expected {expected_size} bytes, got {remote_size} bytes"
             )
 
+    targets = _target_prefixes(
+        prefix=prefix,
+        snapshot_id=validated.manifest.snapshot_id,
+        update_latest=update_latest,
+    )
+    stale_keys: list[str] = []
     if not validated.manifest.has_cycles:
-        stale_cycle_keys = [
-            f"{base_key}/{SNAPSHOT_CYCLES_FILE}"
-            for base_key, _ in _target_prefixes(
-                prefix=prefix,
-                snapshot_id=validated.manifest.snapshot_id,
-                update_latest=update_latest,
-            )
-        ]
-        active_store.delete_keys(stale_cycle_keys)
+        stale_keys.extend(
+            f"{base_key}/{SNAPSHOT_CYCLES_FILE}" for base_key, _ in targets
+        )
+    if not validated.manifest.has_buses:
+        for base_key, _ in targets:
+            for bus_filename in SNAPSHOT_BUSES_FILES:
+                stale_keys.append(f"{base_key}/{bus_filename}")
+    if stale_keys:
+        active_store.delete_keys(stale_keys)
 
     return SnapshotPublishResult(
         snapshot=validated,
@@ -1631,6 +1857,9 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             walks_bin_path=args.walks_bin,
             cycles_bin_path=args.cycles_bin,
             build_cycles=args.build_cycles,
+            build_buses=args.build_buses,
+            buses_timetable_bin_path=args.buses_timetable_bin,
+            buses_walks_bin_path=args.buses_walks_bin,
             postcodes_path=args.postcodes,
             ons_rents_path=args.ons_rents,
             ppd_path=args.ppd,
@@ -1647,14 +1876,23 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
     cycles_summary = (
         f", {result.cycles_num_hexes} cycle hexes" if result.manifest.has_cycles else ""
     )
+    buses_summary = (
+        f", {result.buses_num_stations - result.walks_num_stations} bus clusters "
+        f"({result.buses_num_hexes} bus walk hexes)"
+        if result.manifest.has_buses
+        else ""
+    )
     print(
         f"Built snapshot {result.manifest.snapshot_id} -> {result.snapshot_dir}: "
         f"{result.manifest.stations} stations, {result.manifest.hexes} hexes, "
         f"{result.manifest.delay_profiles} delay profiles, "
-        f"{result.rents_num_hexes} rent hexes{cycles_summary} "
+        f"{result.rents_num_hexes} rent hexes{cycles_summary}{buses_summary} "
         f"({result.total_bytes} bytes total)"
     )
-    for filename in _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in result.files):
+    for filename in _ordered_snapshot_files(
+        SNAPSHOT_CYCLES_FILE in result.files,
+        include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in result.files,
+    ):
         info = result.files[filename]
         print(f"  {filename}: {info.size_bytes} bytes sha256={info.sha256}")
     return 0
@@ -1872,6 +2110,33 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help=(
             "Build optional h3_cycles.bin cycling access shed from --osm "
             "(mutually exclusive with --cycles-bin)."
+        ),
+    )
+    build_parser.add_argument(
+        "--build-buses",
+        action="store_true",
+        help=(
+            "Build optional timetable_buses.bin and h3_walks_buses.bin from "
+            "--tfl-archive (mutually exclusive with --buses-timetable-bin and "
+            "--buses-walks-bin)."
+        ),
+    )
+    build_parser.add_argument(
+        "--buses-timetable-bin",
+        type=Path,
+        default=None,
+        help=(
+            "Optional pre-built timetable_buses.bin (LCMT v1) to copy and "
+            "validate (must be paired with --buses-walks-bin)."
+        ),
+    )
+    build_parser.add_argument(
+        "--buses-walks-bin",
+        type=Path,
+        default=None,
+        help=(
+            "Optional pre-built h3_walks_buses.bin (LCMW v1) to copy and "
+            "validate (must be paired with --buses-timetable-bin)."
         ),
     )
 
