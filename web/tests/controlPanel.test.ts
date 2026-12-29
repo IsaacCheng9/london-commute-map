@@ -864,7 +864,8 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     expect(walkBtn.textContent).toBe("Walk");
     expect(cycleBtn.textContent).toBe("Cycle");
-    expect(bothBtn.textContent).toBe("Walk or Cycle");
+    expect(bothBtn.textContent).toBe("Both");
+    expect(bothBtn.title).toBe("Walk or cycle to station");
     expect(walkBtn.getAttribute("aria-pressed")).toBe("true");
     expect(cycleBtn.disabled).toBe(false);
     expect(bothBtn.disabled).toBe(false);
@@ -884,7 +885,8 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(slider.max).toBe("30");
     expect(slider.step).toBe("5");
     expect(slider.value).toBe("30");
-    expect(sliderLabel.textContent).toBe("Max Walk to Station");
+    expect(sliderLabel.textContent).toBe("Max Walk");
+    expect(sliderLabel.title).toBe("Max Walk to Station");
     expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(true);
 
@@ -905,7 +907,8 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(cycleBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(sliderLabel.textContent).toBe("Max Cycle to Station");
+    expect(sliderLabel.textContent).toBe("Max Cycle");
+    expect(sliderLabel.title).toBe("Max Cycle to Station");
     expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(false);
     expect(summaryEl.textContent).toBe(
@@ -917,7 +920,8 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(bothBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(sliderLabel.textContent).toBe("Max Access to Station");
+    expect(sliderLabel.textContent).toBe("Max Access");
+    expect(sliderLabel.title).toBe("Max Access to Station");
     expect(summaryEl.textContent).toBe(
       "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Walk/Cycle",
     );
@@ -926,7 +930,8 @@ describe("ControlPanel mobile bottom sheet", () => {
       { ...state, accessMode: "walk", maxAccessMins: 15 },
       EMPTY_SUMMARY,
     );
-    expect(sliderLabel.textContent).toBe("Max Walk to Station");
+    expect(sliderLabel.textContent).toBe("Max Walk");
+    expect(sliderLabel.title).toBe("Max Walk to Station");
     expect(sliderValue.textContent).toBe("15 mins");
     expect(resetBtn.disabled).toBe(false);
     expect(summaryEl.textContent).toBe(
@@ -1144,5 +1149,61 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(narrowBlock).toMatch(
       /\.header-action-btn\s*\{[^}]*padding\s*:\s*4px 7px/,
     );
+  });
+
+  it("renders a compact inline trip selector alongside the time picker and disables it on Saturday", () => {
+    const { container, handlers, panel, state } = createPanel();
+
+    // Redundant horizon range slider is removed; 4 horizon pills remain.
+    expect(container.querySelector(".range-input--horizon")).toBeNull();
+    expect(container.querySelectorAll(".horizon-pill")).toHaveLength(4);
+
+    const tripSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Weekday Trip"]',
+    )!;
+    const timeSelect = container.querySelector<HTMLSelectElement>(
+      "#commute-time-select",
+    )!;
+    expect(tripSelect).not.toBeNull();
+    expect(tripSelect.parentElement).toBe(timeSelect.parentElement);
+    expect(tripSelect.disabled).toBe(false);
+    expect(tripSelect.value).toBe("morning");
+    expect([...tripSelect.options].map((o) => [o.value, o.textContent])).toEqual(
+      [
+        ["morning", "To work (arrive)"],
+        ["evening", "Home (leave)"],
+      ],
+    );
+    expect(timeSelect.getAttribute("aria-label")).toBe("Arrive by");
+
+    // Switching trip via compact select invokes onTripChange.
+    tripSelect.value = "evening";
+    tripSelect.dispatchEvent(new Event("change"));
+    expect(handlers.onTripChange).toHaveBeenCalledWith("evening");
+
+    panel.update({ ...state, trip: "evening" }, EMPTY_SUMMARY);
+    expect(tripSelect.value).toBe("evening");
+    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
+
+    // Switching to Saturday late disables the trip select with a Saturday label.
+    panel.update(
+      { ...state, mode: "sat_late", trip: "evening" },
+      EMPTY_SUMMARY,
+    );
+    expect(tripSelect.disabled).toBe(true);
+    expect(tripSelect.value).toBe("sat_late");
+    expect([...tripSelect.options].map((o) => o.textContent)).toEqual([
+      "Home (Sat leave)",
+    ]);
+    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
+
+    // Returning to P90 restores the weekday options and previous trip selection.
+    panel.update({ ...state, mode: "p90", trip: "evening" }, EMPTY_SUMMARY);
+    expect(tripSelect.disabled).toBe(false);
+    expect(tripSelect.value).toBe("evening");
+    expect([...tripSelect.options].map((o) => o.value)).toEqual([
+      "morning",
+      "evening",
+    ]);
   });
 });
