@@ -25,6 +25,9 @@ from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, write_rents_bin
 from commute_etl.snapshot import (
     SNAPSHOT_BINARY_FILES,
+    SNAPSHOT_BUSES_FILES,
+    SNAPSHOT_BUSES_TIMETABLE_FILE,
+    SNAPSHOT_BUSES_WALKS_FILE,
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     PlannedUpload,
@@ -2323,3 +2326,163 @@ def test_cli_build_cycles_flag_and_walks_bin_conflict(
             client=client,
         )
     capsys.readouterr()
+
+
+def _write_tfl_archive_with_buses(
+    path: Path,
+    rail_documents: Sequence[tuple[str, str]],
+    bus_documents: Sequence[tuple[str, str]],
+) -> Path:
+    """Write a nested TfL timetable zip containing both rail and bus zips."""
+    rail_buf = io.BytesIO()
+    with zipfile.ZipFile(rail_buf, "w") as inner:
+        for filename, xml_text in rail_documents:
+            inner.writestr(filename, xml_text)
+    bus_buf = io.BytesIO()
+    with zipfile.ZipFile(bus_buf, "w") as inner:
+        for filename, xml_text in bus_documents:
+            inner.writestr(filename, xml_text)
+    with zipfile.ZipFile(path, "w") as outer:
+        outer.writestr("BUS FULL 27122026.zip", bus_buf.getvalue())
+        outer.writestr("LULDLRTRAMRIVERCABLE FULL 27122026.zip", rail_buf.getvalue())
+    return path
+
+
+@pytest.mark.parametrize(
+    ("lookback_days", "expected_live_source"),
+    [
+        pytest.param(0, "0d", id="primary"),
+        pytest.param(
+            28,
+            "1d (2026-12-26..2026-12-26) [below min samples]",
+            id="sparse-fallback",
+        ),
+    ],
+)
+def test_refresh_snapshot_build_buses_end_to_end_and_summary(
+    tmp_path: Path,
+    lookback_days: int,
+    expected_live_source: str,
+) -> None:
+    """Build and publish bus snapshot binaries across primary and fallback paths."""
+    bus_xml = """<?xml version="1.0" encoding="utf-8"?>
+<TransXChange xmlns="http://www.transxchange.org.uk/">
+<StopPoints>
+  <StopPoint><AtcoCode>490000100A</AtcoCode>
+    <Descriptor><CommonName>King's Cross Road</CommonName></Descriptor>
+    <Place><Location>
+      <Easting>530290</Easting><Northing>182990</Northing>
+    </Location></Place>
+  </StopPoint>
+  <StopPoint><AtcoCode>490000300A</AtcoCode>
+    <Descriptor><CommonName>Dalston Junction</CommonName></Descriptor>
+    <Place><Location>
+      <Easting>533600</Easting><Northing>184770</Northing>
+    </Location></Place>
+  </StopPoint>
+</StopPoints>
+<JourneyPatternSections><JourneyPatternSection id="BS1">
+  <JourneyPatternTimingLink>
+    <From><StopPointRef>490000100A</StopPointRef></From>
+    <To><StopPointRef>490000300A</StopPointRef></To>
+    <RunTime>PT10M</RunTime>
+  </JourneyPatternTimingLink>
+</JourneyPatternSection></JourneyPatternSections>
+<Services><Service><ServiceCode>40-38</ServiceCode>
+  <Lines><Line><LineName>38</LineName></Line></Lines>
+  <OperatingPeriod>
+    <StartDate>2026-12-01</StartDate><EndDate>2027-03-31</EndDate>
+  </OperatingPeriod>
+  <OperatingProfile>
+    <RegularDayType><DaysOfWeek><MondayToSunday/></DaysOfWeek></RegularDayType>
+  </OperatingProfile>
+  <Mode>bus</Mode>
+  <StandardService><JourneyPattern id="BJP1">
+    <JourneyPatternSectionRefs>BS1</JourneyPatternSectionRefs>
+  </JourneyPattern></StandardService>
+</Service></Services>
+<VehicleJourneys>
+  <VehicleJourney><VehicleJourneyCode>BVJ_AM</VehicleJourneyCode>
+    <JourneyPatternRef>BJP1</JourneyPatternRef><DepartureTime>08:05:00</DepartureTime>
+  </VehicleJourney>
+</VehicleJourneys>
+</TransXChange>"""
+
+    archive_path = _write_tfl_archive_with_buses(
+        tmp_path / "timetables_with_buses.zip",
+        rail_documents=[
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+        bus_documents=[("tfl_40-38-_-y05-1.xml", bus_xml)],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    day_key = date(2026, 12, 26)
+    store, s3_client = _make_store(
+        {
+            f"tfl/daily/statuses/dt={day_key.isoformat()}/data.parquet": _parquet_bytes(
+                _sample_status_df(day_key, count=2)
+            ),
+        }
+    )
+
+    out_dir = tmp_path / "out_buses"
+    result = rs.refresh_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=archive_path,
+        osm_path=osm_path,
+        build_buses=True,
+        lookback_days=lookback_days,
+        prefix="snapshots",
+        update_latest=True,
+        dry_run=False,
+        today=date(2026, 12, 27),
+        built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+        store=store,
+    )
+
+    snap = result.publish_result.snapshot
+    assert snap.manifest.sources["tfl_live_days"] == expected_live_source
+    assert snap.manifest.has_buses is True
+    assert snap.manifest.modes == ("Tube", "Bus")
+    assert snap.delays_num_profiles == 3
+    assert (out_dir / SNAPSHOT_BUSES_TIMETABLE_FILE).is_file()
+    assert (out_dir / SNAPSHOT_BUSES_WALKS_FILE).is_file()
+
+    expected_order = (*SNAPSHOT_BINARY_FILES, *SNAPSHOT_BUSES_FILES, "manifest.json")
+    assert [key for key, _ in s3_client.upload_log] == [
+        *(f"snapshots/2026-12-27/{f}" for f in expected_order),
+        *(f"snapshots/latest/{f}" for f in expected_order),
+    ]
+
+    summary = rs.format_markdown_summary(result)
+    assert "| Bus H3 clusters |" in summary
+    assert f"`{SNAPSHOT_BUSES_TIMETABLE_FILE}`" in summary
+    assert f"`{SNAPSHOT_BUSES_WALKS_FILE}`" in summary
+
+
+def test_cli_build_buses_flag_forwarding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forward --build-buses from CLI to refresh_snapshot."""
+    captured: dict[str, Any] = {}
+
+    def fake_refresh(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        raise ValueError("stop-early")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
+    code = rs.main(["--build-buses", "--dry-run"])
+    assert code == 2
+    assert captured["build_buses"] is True

@@ -226,7 +226,7 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 
 ## Packaging and Publishing Snapshots
 
-`snapshot build` assembles and cross-validates the snapshot files (`timetable.bin`, `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, `rents.bin` and `manifest.json`) in one directory:
+`snapshot build` assembles and cross-validates the snapshot files (`timetable.bin`, `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin` and `manifest.json`) in one directory:
 
 ```bash
 uv run commute-etl snapshot build \
@@ -245,10 +245,11 @@ uv run commute-etl snapshot build \
 
 - Pass `--stop-times`, or one or both of `--tfl-archive` and `--cif-archive` (with `--weekday` and `--saturday`; `--cif-archive` also accepts `--cif-msn` and `--no-cif-bbox`).
 - Pass one or more `--osm` extracts (repeatable) or a pre-built `--walks-bin`; add `--build-cycles` (requires `--osm`) or a pre-built `--cycles-bin` to include `h3_cycles.bin`.
+- Add `--build-buses` (requires `--tfl-archive`), or pass pre-built `--buses-timetable-bin` and `--buses-walks-bin` together, to bundle `timetable_buses.bin` (rail plus H3 Res-9 stop-clustered TfL buses with calibrated `"Bus"` delay profiles) and `h3_walks_buses.bin` (baseline rail walks plus 1-ring bus walks), setting `"hasBuses": true` in `manifest.json` and extending the rent hex filter union to bus-unlocked hexes.
 - Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`; when omitted, valid empty binaries are written.
 - `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
 
-`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). Publishing a snapshot without cycles also deletes any existing `h3_cycles.bin` under the target prefixes.
+`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). Publishing a snapshot without cycles or buses also deletes any existing `h3_cycles.bin`, `timetable_buses.bin` or `h3_walks_buses.bin` under the target prefixes.
 
 ```bash
 uv run commute-etl snapshot publish \
@@ -260,7 +261,7 @@ uv run commute-etl snapshot publish \
 
 Drop `--dry-run` to perform the upload (using the `R2_*` credentials below).
 
-For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), caches the Greater London OSM extract (`--osm-cache`), optionally builds `h3_cycles.bin` (`--build-cycles`), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `TFL_SERVICE_STATUS_SOURCE` and `TFL_OPERATED_SOURCE` (or matching workflow dispatch inputs). Scheduled weekly runs pass `--build-cycles` by default; manual runs can toggle `build_cycles` (disabling it removes any existing `h3_cycles.bin` under the target prefixes on non-dry-run publish).
+For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), caches the Greater London OSM extract (`--osm-cache`), optionally builds `h3_cycles.bin` (`--build-cycles`) and `timetable_buses.bin` + `h3_walks_buses.bin` (`--build-buses`), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `TFL_SERVICE_STATUS_SOURCE` and `TFL_OPERATED_SOURCE` (or matching workflow dispatch inputs). Scheduled weekly runs pass `--build-cycles` and `--build-buses` by default; manual runs can toggle `build_cycles` and `build_buses` (disabling either removes stale copies under the target prefixes on non-dry-run publish).
 
 ## Live TfL Data
 
