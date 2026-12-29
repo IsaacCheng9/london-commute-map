@@ -425,4 +425,83 @@ describe("buildRouteOverlayGeoJson", () => {
       overlay.stops.features.map((f) => f.properties.name),
     ).toContain("Dalston Junction (Bus)");
   });
+
+  it("distinguishes rail and (Bus) stops with the same base name when attaching walk anchors", () => {
+    // Place home and office symmetrically across the perpendicular bisector of
+    // firstCoords and lastCoords so squared-distance cannot disambiguate direction.
+    const firstCoords: readonly [number, number] = [-0.075, 51.546];
+    const lastCoords: readonly [number, number] = [-0.075, 51.548];
+    const homeCoords: readonly [number, number] = [-0.076, 51.547];
+    const officeCoords: readonly [number, number] = [-0.074, 51.547];
+
+    // Homebound to bus stop: fromStop is rail, toStop is (Bus), home is (Bus).
+    const toBusHome = makeBaseExplanation({
+      bestStationName: "Dalston Junction (Bus)",
+      pinAStationName: "Dalston Junction (Bus)",
+      homeCoords,
+      officeCoords,
+      legs: [
+        {
+          routeName: "Bus 38",
+          mode: "bus",
+          fromStop: "Dalston Junction",
+          toStop: "Dalston Junction (Bus)",
+          fromCoords: firstCoords,
+          toCoords: lastCoords,
+          durationMins: 4,
+          cancelRatePct: 2,
+          p90DelayMins: 5,
+        },
+      ],
+    });
+
+    const toBusOverlay = buildRouteOverlayGeoJson(toBusHome);
+    const toBusWalks = toBusOverlay.lines.features.filter(
+      (f) => f.properties.kind === "walk",
+    );
+    expect(toBusWalks).toHaveLength(2);
+    expect(toBusWalks[0]?.geometry.coordinates).toEqual([
+      officeCoords,
+      firstCoords,
+    ]);
+    expect(toBusWalks[1]?.geometry.coordinates).toEqual([
+      lastCoords,
+      homeCoords,
+    ]);
+
+    // Homebound to rail stop: fromStop is (Bus), toStop is rail, home is rail.
+    const toRailHome = makeBaseExplanation({
+      bestStationName: "Dalston Junction",
+      pinAStationName: "Dalston Junction",
+      homeCoords,
+      officeCoords,
+      legs: [
+        {
+          routeName: "Bus 38",
+          mode: "bus",
+          fromStop: "Dalston Junction (Bus)",
+          toStop: "Dalston Junction",
+          fromCoords: firstCoords,
+          toCoords: lastCoords,
+          durationMins: 4,
+          cancelRatePct: 2,
+          p90DelayMins: 5,
+        },
+      ],
+    });
+
+    const toRailOverlay = buildRouteOverlayGeoJson(toRailHome);
+    const toRailWalks = toRailOverlay.lines.features.filter(
+      (f) => f.properties.kind === "walk",
+    );
+    expect(toRailWalks).toHaveLength(2);
+    expect(toRailWalks[0]?.geometry.coordinates).toEqual([
+      officeCoords,
+      firstCoords,
+    ]);
+    expect(toRailWalks[1]?.geometry.coordinates).toEqual([
+      lastCoords,
+      homeCoords,
+    ]);
+  });
 });
