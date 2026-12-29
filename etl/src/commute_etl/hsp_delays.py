@@ -11,6 +11,7 @@ import polars as pl
 
 from commute_etl.cif import TOC_NAMES
 from commute_etl.delays import (
+    DEFAULT_MIN_HSP_SERVICES,
     DELAY_PERCENTILES,
     DELAY_QUANTILE_COUNT,
     MAX_CANCEL_BPS,
@@ -25,7 +26,7 @@ from commute_etl.delays import (
 )
 from commute_etl.hsp import _parse_optional_float, _parse_optional_int, _parse_rids
 
-DEFAULT_MIN_MATCHED_SERVICES = 30
+DEFAULT_MIN_MATCHED_SERVICES = DEFAULT_MIN_HSP_SERVICES
 
 # Exponential back-projection rate (per minute) used to infer F(0) when only a
 # single tolerance threshold or a flat empirical CDF is available.

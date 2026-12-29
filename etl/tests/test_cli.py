@@ -8,7 +8,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 
-from commute_etl import __version__, cif, cli, hsp, rents, snapshot, walks
+from commute_etl import __version__, cif, cli, delays, hsp, rents, snapshot, walks
 from commute_etl.r2 import R2Config, R2Store, S3Client
 from commute_etl.tfl import DatasetCompactionResult, PollResult
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
@@ -986,6 +986,9 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "out_dir": out_dir,
         "stop_times_path": st,
         "tfl_archive_path": None,
+        "cif_archive_path": None,
+        "cif_msn_path": None,
+        "cif_bbox": cif.DEFAULT_BBOX,
         "weekday": None,
         "saturday": None,
         "ejt_path": ejt,
@@ -993,7 +996,9 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "tfl_operated_path": None,
         "tfl_statuses_path": None,
         "tfl_arrivals_path": None,
-        "osm_path": osm,
+        "hsp_path": None,
+        "min_hsp_services": delays.DEFAULT_MIN_HSP_SERVICES,
+        "osm_path": [osm],
         "walks_bin_path": None,
         "postcodes_path": pc,
         "ons_rents_path": ons,
@@ -1008,6 +1013,177 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
     assert "Built snapshot 2026-12-28" in output
     assert "4 stations, 10 hexes, 2 delay profiles" in output
     assert "manifest.json: 12 bytes" in output
+
+
+def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch --cif-archive, --cif-msn, --no-cif-bbox, --hsp, and --osm."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded: dict[str, Any] = {}
+    out_dir = tmp_path / "snap_nr"
+
+    def fake_build_snapshot(**kwargs: Any) -> snapshot.ValidatedSnapshot:
+        recorded.update(kwargs)
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=out_dir / name,
+                size_bytes=12,
+                sha256="0" * 64,
+            )
+            for name in snapshot.SNAPSHOT_FILES
+        }
+        return snapshot.ValidatedSnapshot(
+            snapshot_dir=out_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2027-01-19",
+                built_at_utc="2027-01-19T12:00:00Z",
+                modes=("Tube", "National Rail"),
+                coverage_note="Tube & National Rail",
+                stations=6,
+                hexes=20,
+                delay_profiles=3,
+            ),
+            timetable=snapshot.TimetableHeader(10, 3, 4, 6, 8, 4, 6),
+            walks_num_stations=6,
+            walks_num_hexes=20,
+            walks_num_edges=24,
+            delays_num_profiles=3,
+            rents_num_hexes=0,
+            files=files,
+        )
+
+    monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+
+    tfl_zip = tmp_path / "tfl.zip"
+    cif_zip = tmp_path / "cif.zip"
+    cif_msn = tmp_path / "stations.MSN"
+    hsp_dir = tmp_path / "hsp"
+    osm_a = tmp_path / "london.osm.pbf"
+    osm_b = tmp_path / "herts.osm.pbf"
+
+    exit_code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--tfl-archive",
+            str(tfl_zip),
+            "--cif-archive",
+            str(cif_zip),
+            "--cif-msn",
+            str(cif_msn),
+            "--no-cif-bbox",
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--hsp",
+            str(hsp_dir),
+            "--min-hsp-services",
+            "15",
+            "--osm",
+            str(osm_a),
+            "--osm",
+            str(osm_b),
+            "--out-dir",
+            str(out_dir),
+            "--snapshot-id",
+            "2027-01-19",
+        ]
+    )
+
+    assert exit_code == 0
+    assert recorded == {
+        "out_dir": out_dir,
+        "stop_times_path": None,
+        "tfl_archive_path": tfl_zip,
+        "cif_archive_path": cif_zip,
+        "cif_msn_path": cif_msn,
+        "cif_bbox": None,
+        "weekday": date(2027, 1, 19),
+        "saturday": date(2027, 1, 23),
+        "ejt_path": None,
+        "tfl_service_status_path": None,
+        "tfl_operated_path": None,
+        "tfl_statuses_path": None,
+        "tfl_arrivals_path": None,
+        "hsp_path": hsp_dir,
+        "min_hsp_services": 15,
+        "osm_path": [osm_a, osm_b],
+        "walks_bin_path": None,
+        "postcodes_path": None,
+        "ons_rents_path": None,
+        "ppd_path": None,
+        "rents_bin_path": None,
+        "snapshot_id": "2027-01-19",
+        "modes": None,
+        "coverage_note": None,
+        "sources": {},
+    }
+
+
+def test_main_delays_build_dispatches_hsp_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `delays build --hsp --min-hsp-services` to build_tfl_delays."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded: dict[str, Any] = {}
+    out_bin = tmp_path / "delays.bin"
+    hsp_dir = tmp_path / "hsp"
+
+    def fake_build_tfl_delays(**kwargs: Any) -> delays.DelaysBuildResult:
+        recorded.update(kwargs)
+        return delays.DelaysBuildResult(
+            out_path=out_bin,
+            profiles_path=None,
+            profiles=(
+                delays.DelayProfile(
+                    key="Great Northern:1",
+                    line="Great Northern",
+                    window_mask=delays.WINDOW_WEEKDAY_AM,
+                    p_cancel_bps=250,
+                    delay_quantiles_s=(0, 0, 0, 60, 120, 180, 300, 480, 720),
+                    source="hsp",
+                ),
+            ),
+            bytes_written=32,
+        )
+
+    monkeypatch.setattr(delays, "build_tfl_delays", fake_build_tfl_delays)
+
+    exit_code = cli.main(
+        [
+            "delays",
+            "build",
+            "--hsp",
+            str(hsp_dir),
+            "--min-hsp-services",
+            "20",
+            "--out",
+            str(out_bin),
+        ]
+    )
+
+    assert exit_code == 0
+    assert recorded == {
+        "out_path": out_bin,
+        "ejt_path": None,
+        "tfl_service_status_path": None,
+        "tfl_operated_path": None,
+        "tfl_statuses_path": None,
+        "tfl_arrivals_path": None,
+        "hsp_path": hsp_dir,
+        "profiles_out_path": None,
+        "min_live_samples": delays.DEFAULT_MIN_LIVE_SAMPLES,
+        "min_hsp_services": 20,
+    }
+    output = capsys.readouterr().out
+    assert "1 profiles (1 hsp, 0 live, 32 bytes)" in output
 
 
 def test_main_snapshot_build_rejects_malformed_source_flag(

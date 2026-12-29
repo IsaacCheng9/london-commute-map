@@ -668,10 +668,13 @@ def _discover_sibling_msn(mca_path: Path) -> Path:
     if len(siblings) == 1:
         return siblings[0]
     if not siblings:
-        raise ValueError(f"No .MSN station file found next to {mca_path}; pass --msn")
+        raise ValueError(
+            f"No .MSN station file found next to {mca_path}; pass an explicit .MSN file"
+        )
     names = ", ".join(p.name for p in siblings)
     raise ValueError(
-        f"Multiple .MSN files found next to {mca_path} ({names}); pass --msn"
+        f"Multiple .MSN files found next to {mca_path} ({names}); "
+        "pass an explicit .MSN file"
     )
 
 

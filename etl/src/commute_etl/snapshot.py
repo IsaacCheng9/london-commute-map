@@ -18,12 +18,21 @@ from typing import Any
 
 import polars as pl
 
+from commute_etl.cif import (
+    DEFAULT_BBOX as DEFAULT_CIF_BBOX,
+)
+from commute_etl.cif import (
+    build_rail_stop_times,
+    merge_stop_times,
+)
 from commute_etl.delays import (
+    DEFAULT_MIN_HSP_SERVICES,
     _resolve_tabular_files,
     build_tfl_delays,
     parse_delays_binary,
     serialize_delays,
 )
+from commute_etl.hsp_delays import _resolve_hsp_parquet_files
 from commute_etl.r2 import R2Store
 from commute_etl.rents import (
     RENTS_SCHEMA,
@@ -40,7 +49,12 @@ from commute_etl.timetable import (
     build_timetable,
 )
 from commute_etl.transxchange import build_tfl_stop_times
-from commute_etl.walks import build_walks, deserialize_walks_bin, read_walks_bin
+from commute_etl.walks import (
+    _normalize_osm_paths,
+    build_walks,
+    deserialize_walks_bin,
+    read_walks_bin,
+)
 
 TIMETABLE_MAGIC = b"LCMT"
 TIMETABLE_VERSION = 1
@@ -908,11 +922,13 @@ def _parse_source_pairs(raw_sources: Sequence[str] | None) -> dict[str, str]:
 
 
 def _require_input_file(path: Path, label: str) -> None:
-    """Ensure a required input file exists and is not a directory."""
+    """Ensure a required input file exists and is a regular file."""
     if not path.exists():
         raise ValueError(f"{label} does not exist: {path}")
     if path.is_dir():
         raise ValueError(f"{label} is a directory, expected a file: {path}")
+    if not path.is_file():
+        raise ValueError(f"{label} is not a regular file: {path}")
 
 
 def build_snapshot(
@@ -920,6 +936,9 @@ def build_snapshot(
     out_dir: Path,
     stop_times_path: Path | None = None,
     tfl_archive_path: Path | None = None,
+    cif_archive_path: Path | None = None,
+    cif_msn_path: Path | None = None,
+    cif_bbox: tuple[float, float, float, float] | None = DEFAULT_CIF_BBOX,
     weekday: date | None = None,
     saturday: date | None = None,
     ejt_path: Path | None = None,
@@ -927,7 +946,9 @@ def build_snapshot(
     tfl_operated_path: Path | None = None,
     tfl_statuses_path: Path | None = None,
     tfl_arrivals_path: Path | None = None,
-    osm_path: Path | None = None,
+    hsp_path: Path | None = None,
+    min_hsp_services: int = DEFAULT_MIN_HSP_SERVICES,
+    osm_path: Path | Sequence[Path] | None = None,
     walks_bin_path: Path | None = None,
     postcodes_path: Path | None = None,
     ons_rents_path: Path | None = None,
@@ -956,11 +977,20 @@ def build_snapshot(
 
     Args:
         out_dir: Destination directory for the five snapshot artefacts.
-        stop_times_path: Pre-built stop-times Parquet from `tfl timetable`.
-        tfl_archive_path: TfL TransXChange zip archive (mutually exclusive with
-            `stop_times_path`; requires `weekday` and `saturday`).
-        weekday: Ordinary weekday date for `tfl_archive_path`.
-        saturday: Ordinary Saturday date for `tfl_archive_path`.
+        stop_times_path: Pre-built stop-times Parquet from `tfl timetable` or
+            `rail timetable` (mutually exclusive with archive inputs).
+        tfl_archive_path: TfL TransXChange zip archive (may be combined with
+            `cif_archive_path`; requires `weekday` and `saturday`).
+        cif_archive_path: National Rail ATOC CIF `.zip` archive or loose `.MCA`
+            file (may be combined with `tfl_archive_path`; requires `weekday`
+            and `saturday`).
+        cif_msn_path: Optional explicit ATOC `.MSN` station file for
+            `cif_archive_path`.
+        cif_bbox: Optional `(min_lat, max_lat, min_lon, max_lon)` filter for
+            `cif_archive_path` (default `DEFAULT_CIF_BBOX`; pass `None` to
+            include all Great Britain stations).
+        weekday: Ordinary weekday date for archive inputs.
+        saturday: Ordinary Saturday date for archive inputs.
         ejt_path: Optional TfL EJT CSV/Parquet table for `delays.bin`.
         tfl_service_status_path: Optional TfL Trains Service Status Messages
             CSV/Parquet file or directory for `delays.bin`.
@@ -968,8 +998,12 @@ def build_snapshot(
             for `delays.bin`.
         tfl_statuses_path: Optional live TfL statuses Parquet file or dir.
         tfl_arrivals_path: Optional live TfL arrivals Parquet file or dir.
-        osm_path: OSM PBF/XML file for building `h3_walks.bin` (mutually
-            exclusive with `walks_bin_path`).
+        hsp_path: Optional National Rail HSP `serviceMetrics` Parquet file or
+            directory tree for `delays.bin`.
+        min_hsp_services: Minimum distinct matched services per
+            `(operator, window)` required before emitting an HSP profile.
+        osm_path: Single OSM PBF/XML file or non-empty sequence of files for
+            building `h3_walks.bin` (mutually exclusive with `walks_bin_path`).
         walks_bin_path: Pre-built `h3_walks.bin` to copy and validate.
         postcodes_path: Optional postcode lookup for building `rents.bin`.
         ons_rents_path: Optional ONS private rents table for `rents.bin`.
@@ -986,21 +1020,48 @@ def build_snapshot(
         ValidatedSnapshot summary of the final files in `out_dir`.
 
     Raises:
+        TypeError: If `osm_path` is a string/bytes or contains non-Path items.
+        FileNotFoundError: If an OSM file path does not exist.
         ValueError: If options are invalid, conflicting, or any artefact fails
             validation.
     """
-    # Validate mutually exclusive timetable inputs.
-    if (stop_times_path is None) == (tfl_archive_path is None):
+    # Validate timetable input combinations.
+    has_archive = tfl_archive_path is not None or cif_archive_path is not None
+    if stop_times_path is None and not has_archive:
         raise ValueError(
-            "Provide exactly one of --stop-times or --tfl-archive for timetable input"
+            "Provide --stop-times, or at least one of --tfl-archive and "
+            "--cif-archive for timetable input"
         )
-    if tfl_archive_path is not None:
+    if stop_times_path is not None and has_archive:
+        raise ValueError(
+            "--stop-times cannot be combined with --tfl-archive or --cif-archive"
+        )
+    if has_archive:
         if weekday is None or saturday is None:
             raise ValueError(
-                "--tfl-archive requires both --weekday and --saturday (YYYY-MM-DD)"
+                "--tfl-archive and --cif-archive require both --weekday and "
+                "--saturday (YYYY-MM-DD)"
             )
     elif weekday is not None or saturday is not None:
-        raise ValueError("--weekday and --saturday can only be used with --tfl-archive")
+        raise ValueError(
+            "--weekday and --saturday can only be used with --tfl-archive or "
+            "--cif-archive"
+        )
+
+    if cif_archive_path is None:
+        if cif_msn_path is not None:
+            raise ValueError("--cif-msn can only be used with --cif-archive")
+        if cif_bbox != DEFAULT_CIF_BBOX:
+            raise ValueError("--no-cif-bbox can only be used with --cif-archive")
+
+    if (
+        isinstance(min_hsp_services, bool)
+        or not isinstance(min_hsp_services, int)
+        or min_hsp_services < 1
+    ):
+        raise ValueError(
+            f"min_hsp_services must be an integer >= 1, got {min_hsp_services!r}"
+        )
 
     # Validate mutually exclusive walks inputs.
     if (osm_path is None) == (walks_bin_path is None):
@@ -1048,9 +1109,10 @@ def build_snapshot(
     for label, path in (
         ("--stop-times", stop_times_path),
         ("--tfl-archive", tfl_archive_path),
+        ("--cif-archive", cif_archive_path),
+        ("--cif-msn", cif_msn_path),
         ("--ejt", ejt_path),
         ("--tfl-operated", tfl_operated_path),
-        ("--osm", osm_path),
         ("--walks-bin", walks_bin_path),
         ("--postcodes", postcodes_path),
         ("--ons-rents", ons_rents_path),
@@ -1061,6 +1123,11 @@ def build_snapshot(
             _require_input_file(path, label)
             single_file_inputs.append((label, path))
 
+    osm_paths: tuple[Path, ...] | None = None
+    if osm_path is not None:
+        osm_paths = _normalize_osm_paths(osm_path)
+        single_file_inputs.extend(("--osm", path) for path in osm_paths)
+
     if tfl_service_status_path is not None:
         resolved_status_files = _resolve_tabular_files(
             tfl_service_status_path, label="--tfl-service-status"
@@ -1068,6 +1135,10 @@ def build_snapshot(
         single_file_inputs.extend(
             ("--tfl-service-status", path) for path in resolved_status_files
         )
+
+    if hsp_path is not None:
+        resolved_hsp_files = _resolve_hsp_parquet_files(hsp_path)
+        single_file_inputs.extend(("--hsp", path) for path in resolved_hsp_files)
 
     for target in target_outputs:
         for _, input_path in single_file_inputs:
@@ -1097,6 +1168,7 @@ def build_snapshot(
                 tfl_operated_path,
                 tfl_statuses_path,
                 tfl_arrivals_path,
+                hsp_path,
             )
         )
         delay_profile_map: dict[tuple[str, int], int] | None = None
@@ -1108,6 +1180,8 @@ def build_snapshot(
                 tfl_operated_path=tfl_operated_path,
                 tfl_statuses_path=tfl_statuses_path,
                 tfl_arrivals_path=tfl_arrivals_path,
+                hsp_path=hsp_path,
+                min_hsp_services=min_hsp_services,
             )
             delay_profile_map = {
                 (profile.line, profile.window_mask): idx
@@ -1121,14 +1195,35 @@ def build_snapshot(
         if stop_times_path is not None:
             stop_times = pl.read_parquet(stop_times_path)
         else:
-            assert tfl_archive_path is not None
             assert weekday is not None
             assert saturday is not None
-            stop_times = build_tfl_stop_times(
-                tfl_archive_path,
-                weekday=weekday,
-                saturday=saturday,
+            tfl_stop_times = (
+                build_tfl_stop_times(
+                    tfl_archive_path,
+                    weekday=weekday,
+                    saturday=saturday,
+                )
+                if tfl_archive_path is not None
+                else None
             )
+            rail_stop_times = (
+                build_rail_stop_times(
+                    cif_archive_path,
+                    weekday=weekday,
+                    saturday=saturday,
+                    msn=cif_msn_path,
+                    bbox=cif_bbox,
+                )
+                if cif_archive_path is not None
+                else None
+            )
+            if tfl_stop_times is not None and rail_stop_times is not None:
+                stop_times = merge_stop_times(tfl_stop_times, rail_stop_times)
+            elif tfl_stop_times is not None:
+                stop_times = tfl_stop_times
+            else:
+                assert rail_stop_times is not None
+                stop_times = rail_stop_times
         timetable_bytes, stations_df = build_timetable(
             stop_times,
             delay_profiles=delay_profile_map,
@@ -1141,9 +1236,9 @@ def build_snapshot(
         )
 
         # 3. Build or copy and validate h3_walks.bin.
-        if osm_path is not None:
+        if osm_paths is not None:
             walks_result = build_walks(
-                osm_path=osm_path,
+                osm_path=osm_paths,
                 stations_path=staged_stations,
                 out_path=staged_walks,
             )
@@ -1369,6 +1464,9 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             out_dir=args.out_dir,
             stop_times_path=args.stop_times,
             tfl_archive_path=args.tfl_archive,
+            cif_archive_path=args.cif_archive,
+            cif_msn_path=args.cif_msn,
+            cif_bbox=None if args.no_cif_bbox else DEFAULT_CIF_BBOX,
             weekday=args.weekday,
             saturday=args.saturday,
             ejt_path=args.ejt,
@@ -1376,6 +1474,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             tfl_operated_path=args.tfl_operated,
             tfl_statuses_path=args.tfl_statuses,
             tfl_arrivals_path=args.tfl_arrivals,
+            hsp_path=args.hsp,
+            min_hsp_services=args.min_hsp_services,
             osm_path=args.osm,
             walks_bin_path=args.walks_bin,
             postcodes_path=args.postcodes,
@@ -1468,30 +1568,68 @@ def register_snapshot_commands(subparsers: Any) -> None:
             "manifest.json in one validated snapshot directory."
         ),
     )
-    timetable_group = build_parser.add_mutually_exclusive_group(required=True)
-    timetable_group.add_argument(
+    build_parser.add_argument(
         "--stop-times",
         type=Path,
         default=None,
-        help="Pre-built stop-times Parquet from `commute-etl tfl timetable`.",
+        help=(
+            "Pre-built stop-times Parquet from `commute-etl tfl timetable` or "
+            "`commute-etl rail timetable` (mutually exclusive with archive "
+            "inputs)."
+        ),
     )
-    timetable_group.add_argument(
+    build_parser.add_argument(
         "--tfl-archive",
         type=Path,
         default=None,
-        help="TfL journey-planner-timetables.zip archive.",
+        help=(
+            "TfL journey-planner-timetables.zip archive (may be combined "
+            "with --cif-archive)."
+        ),
+    )
+    build_parser.add_argument(
+        "--cif-archive",
+        type=Path,
+        default=None,
+        help=(
+            "National Rail ATOC CIF .zip archive or loose .MCA file (may be "
+            "combined with --tfl-archive)."
+        ),
+    )
+    build_parser.add_argument(
+        "--cif-msn",
+        type=Path,
+        default=None,
+        help=(
+            "Optional ATOC Master Station Names (.MSN) file for --cif-archive "
+            "(auto-discovered if omitted)."
+        ),
+    )
+    build_parser.add_argument(
+        "--no-cif-bbox",
+        action="store_true",
+        help=(
+            "Disable the default London commuter-belt geographic bounding box "
+            "for --cif-archive."
+        ),
     )
     build_parser.add_argument(
         "--weekday",
         type=_parse_iso_date,
         default=None,
-        help="Ordinary weekday date (YYYY-MM-DD) when using --tfl-archive.",
+        help=(
+            "Ordinary weekday date (YYYY-MM-DD) when using --tfl-archive or "
+            "--cif-archive."
+        ),
     )
     build_parser.add_argument(
         "--saturday",
         type=_parse_iso_date,
         default=None,
-        help="Ordinary Saturday date (YYYY-MM-DD) when using --tfl-archive.",
+        help=(
+            "Ordinary Saturday date (YYYY-MM-DD) when using --tfl-archive or "
+            "--cif-archive."
+        ),
     )
 
     build_parser.add_argument(
@@ -1527,13 +1665,35 @@ def register_snapshot_commands(subparsers: Any) -> None:
         default=None,
         help="Optional live TfL arrivals Parquet file or directory.",
     )
+    build_parser.add_argument(
+        "--hsp",
+        type=Path,
+        default=None,
+        help=(
+            "Optional National Rail HSP serviceMetrics Parquet file or "
+            "directory for delays.bin."
+        ),
+    )
+    build_parser.add_argument(
+        "--min-hsp-services",
+        type=int,
+        default=DEFAULT_MIN_HSP_SERVICES,
+        help=(
+            "Minimum distinct matched services per (operator, window) for "
+            f"HSP profiles (default: {DEFAULT_MIN_HSP_SERVICES})."
+        ),
+    )
 
     walks_group = build_parser.add_mutually_exclusive_group(required=True)
     walks_group.add_argument(
         "--osm",
         type=Path,
+        action="append",
         default=None,
-        help="OSM PBF or XML file for building h3_walks.bin.",
+        help=(
+            "OSM PBF or XML file for building h3_walks.bin (repeatable for "
+            "multiple extracts)."
+        ),
     )
     walks_group.add_argument(
         "--walks-bin",

@@ -8,14 +8,15 @@ Python commands that turn public transport, street and housing data into the fil
 | [`rail timetable`](#national-rail-timetables) | Reads National Rail ATOC CIF timetables | No (feed download needs a Rail Data Marketplace account) |
 | [`timetable build`](#tube-and-dlr-timetables) | Builds `timetable.bin` and the station list | No |
 | [`walks build`](#walking-times) | Builds `h3_walks.bin`, the walking times around each station | No |
-| [`delays build`](#delays-and-cancellations) | Builds `delays.bin` from TfL EJT priors and/or live recordings | No |
+| [`delays build`](#delays-and-cancellations) | Builds `delays.bin` from TfL performance exports, National Rail HSP and live recordings | No |
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
 | [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
 | [`tfl compact`](#live-tfl-data) | Merges a day of recordings into one file | Cloudflare R2 |
-| [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance | Rail Data Marketplace |
+| [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance for one corridor | Rail Data Marketplace |
+| [`hsp backfill`](#national-rail-performance) | Batch-downloads National Rail performance across London corridors and windows | Rail Data Marketplace |
 
 ## Setup
 
@@ -102,38 +103,47 @@ uv run commute-etl rail timetable \
 
 ## Walking Times
 
-Download the streets of Greater London (about 130 MB), then work out how far you can walk from each station:
+Download the streets of Greater London (about 130 MB) and any surrounding counties you need (such as Hertfordshire), then work out how far you can walk from each station:
 
 ```bash
 mkdir -p ../data/osm
 curl -Lo ../data/osm/greater-london-latest.osm.pbf \
   https://download.geofabrik.de/europe/united-kingdom/england/greater-london-latest.osm.pbf
+curl -Lo ../data/osm/hertfordshire-latest.osm.pbf \
+  https://download.geofabrik.de/europe/united-kingdom/england/hertfordshire-latest.osm.pbf
 uv run commute-etl walks build \
   --osm ../data/osm/greater-london-latest.osm.pbf \
+  --osm ../data/osm/hertfordshire-latest.osm.pbf \
   --stations ../data/stations.parquet \
   --out ../data/h3_walks.bin
 ```
 
-- Stations outside Greater London, such as Amersham and Epping, only cover the hexagon they are in, as this extract has no streets around them. The summary counts them as 'unsnapped'.
+- Repeat `--osm` to merge Greater London with Home Counties Geofabrik extracts (such as Hertfordshire, Surrey, Kent, Essex or Berkshire) without duplicating edges across borders.
+- Stations outside the supplied extracts, such as Amersham or Epping when using Greater London alone, only cover the hexagon they are in; the summary counts them as 'unsnapped'.
 - `--max-walk-mins` (up to `20`, the default), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.
 - `--parquet-out` also writes a readable copy.
 - `--stations` accepts any CSV or Parquet file with `station_id`, `lat`, `lon` and, optionally, `name`. IDs must count up from 0 without gaps.
 
 ## Delays and Cancellations
 
-Build `delays.bin` (`LCMD` v1) from TfL Excess Journey Time (EJT) / Lost Customer Hours priors and/or live `tfl poll` Parquet recordings:
+Build `delays.bin` (`LCMD` v1) from TfL performance exports, National Rail HSP `serviceMetrics` and/or live `tfl poll` Parquet recordings:
 
 ```bash
 uv run commute-etl delays build \
+  --tfl-service-status ../data/tfl/service_status \
+  --tfl-operated ../data/tfl/service_operated.csv \
   --ejt ../data/tfl/ejt.csv \
+  --hsp ../data/hsp/service_metrics \
   --tfl-statuses ../data/tfl/statuses \
   --tfl-arrivals ../data/tfl/arrivals \
   --out ../data/delays.bin \
   --profiles-out ../data/delay_profiles.parquet
 ```
 
-- `--ejt` accepts a CSV or Parquet table of TfL EJT priors per line; `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or a directory of files from `tfl poll` or compacted daily R2 extracts.
-- Live `(line, window)` metrics override EJT priors once they reach `--min-live-samples` observations (default `50`).
+- `--tfl-service-status` accepts a CSV/Parquet file or directory of TfL Trains Service Status Messages; `--tfl-operated` accepts a long or wide CSV/Parquet TfL Service Operated % table; `--ejt` accepts a CSV or Parquet table of TfL Excess Journey Time (EJT) / Lost Customer Hours priors.
+- `--hsp` accepts an HSP `serviceMetrics` `.parquet`/`.pq` file or directory tree from `hsp probe` or `hsp backfill`; `--min-hsp-services` sets the minimum distinct matched services per `(operator, window)` (default `30`).
+- `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or directory from `tfl poll` or compacted daily R2 extracts; `--min-live-samples` sets the minimum live observations per `(line, window)` (default `50`).
+- Precedence per `(line, window)` runs from highest empirical fidelity to coarsest prior: live `tfl poll` overrides all priors once it reaches `--min-live-samples`; HSP supplies National Rail operators (and any non-live-poll overlaps); for TfL priors, `--tfl-service-status` beats `--ejt`, and `--tfl-operated` floors cancellation rates on `--tfl-service-status` or acts as fallback for lines lacking both (such as DLR).
 - `--profiles-out` writes a `.parquet` or `.json` profile mapping table for `commute-etl timetable build --delay-profiles`.
 
 ## Rents and Sale Prices
@@ -218,15 +228,21 @@ Area codes must match those in the postcode lookup, including the LSOA and MSOA 
 ```bash
 uv run commute-etl snapshot build \
   --tfl-archive ../data/tfl/journey-planner-timetables.zip \
+  --cif-archive ../data/rail/ttisf.zip \
   --weekday 2027-01-19 \
   --saturday 2027-01-23 \
+  --tfl-service-status ../data/tfl/service_status \
+  --tfl-operated ../data/tfl/service_operated.csv \
+  --hsp ../data/hsp/service_metrics \
   --osm ../data/osm/greater-london-latest.osm.pbf \
+  --osm ../data/osm/hertfordshire-latest.osm.pbf \
   --rents-bin ../data/rents.bin \
   --out-dir ../build/snapshot
 ```
 
-- Pass either `--tfl-archive` (with `--weekday` and `--saturday`) or a pre-built `--stop-times` Parquet file, and either `--osm` or a pre-built `--walks-bin`.
-- Optional delay inputs (`--ejt`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`; when omitted, valid empty binaries are written.
+- Pass `--stop-times`, or one or both of `--tfl-archive` and `--cif-archive` (with `--weekday` and `--saturday`; `--cif-archive` also accepts `--cif-msn` and `--no-cif-bbox`).
+- Pass one or more `--osm` extracts (repeatable) or a pre-built `--walks-bin`.
+- Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`; when omitted, valid empty binaries are written.
 - `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
 
 `snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache):
@@ -241,7 +257,7 @@ uv run commute-etl snapshot publish \
 
 Drop `--dry-run` to perform the upload (using the `R2_*` credentials below).
 
-For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), caches the Greater London OSM extract (`--osm-cache`), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch.
+For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), caches the Greater London OSM extract (`--osm-cache`), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `TFL_SERVICE_STATUS_SOURCE` and `TFL_OPERATED_SOURCE` (or matching workflow dispatch inputs).
 
 ## Live TfL Data
 
@@ -270,7 +286,9 @@ GitHub Actions runs both on a schedule: [`tfl-poll.yml`](../.github/workflows/tf
 
 ## National Rail Performance
 
-Download how punctual trains were between two stations, using the Rail Data Marketplace's Historical Service Performance (HSP) data. Set `RDM_HSP_API_KEY` in `.env` first.
+Download how punctual trains were between stations using the Rail Data Marketplace's Historical Service Performance (HSP) API. Set `RDM_HSP_API_KEY` in `.env` first.
+
+Query a single corridor with `hsp probe`:
 
 ```bash
 uv run commute-etl hsp probe \
@@ -285,4 +303,18 @@ uv run commute-etl hsp probe \
   --out-dir ../data/hsp/service_metrics
 ```
 
-Results are saved in date chunks in the `--out-dir` folder. Running the same command again continues where it stopped, unless you pass `--force`. `--base-url` or `RDM_HSP_BASE_URL` changes the API address.
+Batch-query the default 48 London commuter corridors across commute windows (`weekday_am`, `weekday_pm` and `saturday_late`) with `hsp backfill`:
+
+```bash
+uv run commute-etl hsp backfill \
+  --from-date 2026-01-05 \
+  --to-date 2026-02-01 \
+  --chunk-days 7 \
+  --max-requests 100 \
+  --continue-on-error \
+  --out-dir ../data/hsp/service_metrics
+```
+
+- `--corridors` overrides the default 48 London commuter corridors with a CSV or JSON file of `(from_loc, to_loc)` CRS pairs; `--windows` selects a subset of `weekday_am`, `weekday_pm` and `saturday_late` (reversing corridors automatically for outbound evening and Saturday night runs).
+- `--chunk-days` sets the date-chunk size (default `7`); `--max-requests` caps live HTTP calls so large backfills can pause and resume cleanly from Parquet checkpoints; `--continue-on-error` records non-auth failures and keeps going (HTTP 401/403 still fail fast).
+- Both commands save date chunks under `--out-dir` and resume where they stopped unless `--force` is passed. `--base-url` or `RDM_HSP_BASE_URL` overrides the API endpoint.

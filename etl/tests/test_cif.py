@@ -1029,7 +1029,10 @@ def test_loose_mca_with_explicit_and_sibling_msn(tmp_path: Path) -> None:
     other_msn.write_text(msn_path.read_text(encoding="latin-1"), encoding="latin-1")
     msn_path.unlink()
 
-    with pytest.raises(ValueError, match="No .MSN station file found"):
+    with pytest.raises(
+        ValueError,
+        match=r"No \.MSN station file found.*pass an explicit \.MSN file",
+    ):
         build_rail_stop_times(mca_path, weekday=WEEKDAY, saturday=SATURDAY)
 
     df_explicit = build_rail_stop_times(
