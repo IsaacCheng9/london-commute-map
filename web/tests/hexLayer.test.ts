@@ -17,11 +17,6 @@ import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
 const rgb = (hex: string) =>
   [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
-const toHex = (channels: readonly number[]) =>
-  `#${channels
-    .map((v) => Math.round(v).toString(16).padStart(2, "0"))
-    .join("")}`;
-
 /** Evaluate the subset of MapLibre expressions used by hex layer paints. */
 function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (!Array.isArray(expr)) return expr;
@@ -33,23 +28,10 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (op === "interpolate") {
     const [, inputExpr, ...stops] = args;
     const x = Number(value(inputExpr));
-    if (stops.length < 2) return expr;
-    if (x <= Number(stops[0])) return stops[1];
-    for (let i = 0; i < stops.length - 2; i += 2) {
-      const s0 = Number(stops[i]);
-      const s1 = Number(stops[i + 2]);
-      if (x <= s1) {
-        const c0 = String(stops[i + 1]);
-        const c1 = String(stops[i + 3]);
-        if (x === s0) return c0;
-        if (x === s1) return c1;
-        const t = (x - s0) / (s1 - s0);
-        const a = rgb(c0);
-        const b = rgb(c1);
-        return toHex(a.map((v, idx) => v + (b[idx]! - v) * t));
-      }
+    for (let i = 0; i < stops.length - 1; i += 2) {
+      if (Number(stops[i]) === x) return stops[i + 1];
     }
-    return stops.at(-1);
+    throw new Error(`No exact interpolate stop matching ${x}`);
   }
   if (op !== "case") return expr;
   for (let i = 0; i < args.length - 1; i += 2) {

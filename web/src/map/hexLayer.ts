@@ -213,8 +213,8 @@ interface CommuteRampStop {
 }
 
 /**
- * Shared commute colour ramp anchored on 15-minute intervals so map fills and
- * legend ticks stay aligned 1:1.
+ * Define the commute colour ramp shared by map fills and the legend. Stops
+ * without a legendLabel extend the map ramp beyond the legend ticks.
  */
 const COMMUTE_RAMP_STOPS: readonly CommuteRampStop[] = [
   { minutes: 5, color: "#0c3c78" },
@@ -305,7 +305,7 @@ function matchHexState(
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
-  const ramp = (
+  const ramp: ExpressionSpecification =
     overlayMode === "rent"
       ? [
           "interpolate",
@@ -322,13 +322,12 @@ export function getHexFillColorExpression(
           3350,
           "#8c2345",
         ]
-      : [
+      : ([
           "interpolate",
           ["linear"],
           ["get", "activeMins"],
           ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
-        ]
-  ) as ExpressionSpecification;
+        ] as ExpressionSpecification);
   return matchHexState(overlayMode, (style) => style.color, ramp);
 }
 
