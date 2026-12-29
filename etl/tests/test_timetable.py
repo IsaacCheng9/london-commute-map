@@ -152,7 +152,7 @@ def test_build_orders_calls_and_keeps_dwell_times(
 def test_build_links_entrances_and_platforms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Charge for changing trains but not for entering or leaving."""
+    """Charge platform access for entering/leaving and CHANGE_MINS for changes."""
     names, _, walks, stations = _capture(
         monkeypatch,
         _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]),
@@ -175,13 +175,165 @@ def test_build_links_entrances_and_platforms(
         "D (Central)",
     }
 
-    assert walks["A", "A (Victoria)"] == walks["A (Victoria)", "A"] == 0
+    # Deep-level Tube defaults to 2 min access; sub-surface defaults to 1 min.
+    assert walks["A", "A (Victoria)"] == walks["A (Victoria)", "A"] == 2
+    assert walks["A", "A (Circle, District)"] == walks["A (Circle, District)", "A"] == 1
     assert walks["A (Victoria)", "A (Circle, District)"] == 4
-    # Walk 222 m x 1.3 at 80 m a minute, rounded up.
-    assert walks["A (Victoria)", "B"] == walks["B", "A (Victoria)"] == 4
+    # Walk 222 m x 1.3 at 80 m a minute, rounded up (4 min), plus access/change.
+    assert walks["A (Victoria)", "B"] == walks["B", "A (Victoria)"] == 6
+    assert walks["A (Circle, District)", "B"] == walks["B", "A (Circle, District)"] == 5
+    assert walks["A", "B (Central)"] == walks["B (Central)", "A"] == 6
     assert walks["A (Victoria)", "B (Central)"] == 8
     assert ("A", "B") not in walks
     assert ("A (Victoria)", "C (Victoria)") not in walks
+
+
+def test_build_models_station_platform_access_and_hub_interchanges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Apply deep-level, sub-surface, station access, and mega-hub overrides."""
+    monkeypatch.setitem(_STATIONS, "S1", ("King's Cross St. Pancras", 51.5308))
+    monkeypatch.setitem(_STATIONS, "S2", ("Angel", 51.5322))
+    monkeypatch.setitem(_STATIONS, "S3", ("Hampstead", 51.5568))
+    monkeypatch.setitem(_STATIONS, "S4", ("Bank", 51.5133))
+    monkeypatch.setitem(_STATIONS, "S5", ("Regular Hub", 51.4800))
+    monkeypatch.setitem(_STATIONS, "S6", ("Canary Wharf DLR", 51.5050))
+
+    _, _, walks, _ = _capture(
+        monkeypatch,
+        _trip("N1", "Northern", [("S1", 480), ("S2", 483), ("S3", 495), ("S4", 510)]),
+        _trip("V1", "Victoria", [("S1", 480), ("S5", 490)]),
+        _trip("C1", "Circle", [("S1", 480), ("S5", 490)]),
+        _trip("M1", "Metropolitan", [("S1", 480), ("S5", 490)]),
+        _trip("CE1", "Central", [("S4", 480), ("S5", 490)]),
+        _trip("E1", "Elizabeth", [("S5", 480), ("S6", 490)], mode="elizabeth"),
+        _trip("D1", "DLR", [("S5", 480), ("S6", 490)], mode="dlr"),
+        _trip("R1", "Great Northern", [("S5", 480), ("S6", 490)], mode="national_rail"),
+    )
+
+    # Regular station defaults: 2 min deep Tube / Elizabeth, 1 min surface/DLR/NR.
+    assert walks["Regular Hub", "Regular Hub (Victoria)"] == 2
+    assert walks["Regular Hub", "Regular Hub (Elizabeth)"] == 2
+    assert walks["Regular Hub", "Regular Hub (Circle, Metropolitan)"] == 1
+    assert walks["Regular Hub", "Regular Hub (DLR)"] == 1
+    assert walks["Regular Hub", "Regular Hub (Great Northern)"] == 1
+    assert walks["Canary Wharf DLR", "Canary Wharf DLR (DLR)"] == 1
+
+    # Curated deep-station overrides apply to deep lines, not sub-surface lines.
+    assert walks["Angel", "Angel (Northern)"] == 3
+    assert walks["Angel (Northern)", "Angel"] == 3
+    assert walks["King's Cross St. Pancras", "King's Cross St. Pancras (Northern)"] == 3
+    assert walks["King's Cross St. Pancras", "King's Cross St. Pancras (Victoria)"] == 3
+    assert (
+        walks[
+            "King's Cross St. Pancras",
+            "King's Cross St. Pancras (Circle, Metropolitan)",
+        ]
+        == 1
+    )
+    assert walks["Hampstead", "Hampstead (Northern)"] == 4
+    assert walks["Hampstead (Northern)", "Hampstead"] == 4
+    assert walks["Bank", "Bank (Central)"] == 3
+
+    # Mega-hub same-station interchanges vs regular 4 min and shared 0 min.
+    assert walks["Bank (Central)", "Bank (Northern)"] == 6
+    assert walks["Bank (Northern)", "Bank (Central)"] == 6
+    assert (
+        walks[
+            "King's Cross St. Pancras (Northern)",
+            "King's Cross St. Pancras (Victoria)",
+        ]
+        == 5
+    )
+    assert (
+        walks[
+            "King's Cross St. Pancras (Victoria)",
+            "King's Cross St. Pancras (Circle, Metropolitan)",
+        ]
+        == 5
+    )
+    assert walks["Regular Hub (Victoria)", "Regular Hub (Central)"] == 4
+    kx_shared = "King's Cross St. Pancras (Circle, Metropolitan)"
+    assert (kx_shared, kx_shared) not in walks
+
+
+def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
+    """Normalise case, whitespace, and trailing Underground/DLR suffixes."""
+    assert (
+        timetable._platform_access_mins("  angel underground station ", "Northern") == 3
+    )
+    assert (
+        timetable._platform_access_mins(
+            "King's Cross   St. Pancras Underground Station", "Victoria"
+        )
+        == 3
+    )
+    assert (
+        timetable._platform_access_mins(
+            "King's Cross St. Pancras Underground Station", "shared"
+        )
+        == 1
+    )
+    assert timetable._platform_access_mins("HAMPSTEAD", "Northern") == 4
+    assert timetable._platform_access_mins("Canary Wharf DLR Station", "DLR") == 1
+    assert timetable._platform_access_mins("Canary Wharf", "Elizabeth") == 3
+    assert timetable._platform_access_mins("Monument", "shared") == 1
+    assert timetable._interchange_mins("  BANK underground station ") == 6
+    assert timetable._interchange_mins("Euston Underground Station") == 5
+    assert timetable._interchange_mins("Finchley Central") == timetable.CHANGE_MINS
+
+
+def test_platform_access_handles_london_terminus_prefix() -> None:
+    """Match ATOC CIF 'London <Terminus>' names while keeping London Bridge."""
+    assert timetable._platform_access_mins("London Paddington", "Elizabeth") == 3
+    assert timetable._platform_access_mins("London Paddington", "shared") == 1
+    assert timetable._interchange_mins("London Paddington") == 5
+    assert timetable._platform_access_mins("London Liverpool Street", "Central") == 3
+    assert timetable._platform_access_mins("London Liverpool Street", "Elizabeth") == 3
+    assert timetable._interchange_mins("London Liverpool Street") == 5
+    assert timetable._platform_access_mins("London Bridge", "Jubilee") == 3
+    assert timetable._platform_access_mins("London Bridge", "Northern") == 3
+    assert timetable._interchange_mins("London Bridge") == timetable.CHANGE_MINS
+
+
+def test_build_out_of_station_transfer_from_mega_hub_uses_change_mins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use walk + CHANGE_MINS (+4) for out-of-station hub transfers."""
+    monkeypatch.setitem(_STATIONS, "S1", ("Bank", 51.500))
+    monkeypatch.setitem(_STATIONS, "S2", ("Cannon Street", 51.502))
+
+    _, _, walks, _ = _capture(
+        monkeypatch,
+        _trip("C1", "Central", [("S1", 480), ("S3", 490)]),
+        _trip("N1", "Northern", [("S1", 480), ("S3", 490)]),
+        _trip("D1", "District", [("S2", 480), ("S4", 490)]),
+    )
+
+    # Same-station Bank interchange uses the 6-minute mega-hub override.
+    assert walks["Bank (Central)", "Bank (Northern)"] == 6
+    # S1 and S2 are about 222 m apart (4 min walk); out-of-station transfer
+    # adds CHANGE_MINS (4), not Bank's same-station interchange (6).
+    expected_osi = 4 + timetable.CHANGE_MINS
+    assert walks["Bank (Central)", "Cannon Street (District)"] == expected_osi
+    assert walks["Cannon Street (District)", "Bank (Central)"] == expected_osi
+
+
+def test_build_clamps_transfer_weights_to_u8_max(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Clamp extreme transfer times to 255 so LCMT v1 u8 packing succeeds."""
+    monkeypatch.setitem(timetable._DEEP_STATION_ACCESS_MINS, "a", 300)
+    monkeypatch.setitem(timetable._INTERCHANGE_MINS, "a", 400)
+    _, _, walks, _ = _capture(
+        monkeypatch,
+        _trip("T1", "Victoria", [("S1", 480), ("S3", 490)]),
+        _trip("T2", "Central", [("S1", 480), ("S3", 490)]),
+    )
+
+    assert walks["A", "A (Victoria)"] == 255
+    assert walks["A (Victoria)", "A"] == 255
+    assert walks["A (Victoria)", "A (Central)"] == 255
 
 
 def test_build_shares_platforms_between_sub_surface_lines(

@@ -738,6 +738,182 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("labels non-zero entrance-to-platform legs as Station entry/exit and preserves coordinates", async () => {
+    const bundle = makeMockBundle();
+    const customBundle: RemoteSnapshotBundle = {
+      ...bundle,
+      timetable: { ...bundle.timetable, numStops: 5 },
+      walks: {
+        header: {
+          ...bundle.walks.header,
+          numStations: 2,
+          numEdges: 2,
+        },
+        hexH3Indices: [first, second],
+        stationEdgeOffsets: new Uint32Array([0, 1, 2]),
+        edgeHexIds: new Uint16Array([1, 0]),
+        edgeWalkMins: new Uint8Array([2, 3]),
+      },
+    };
+
+    const stopNames = [
+      "Canary Wharf",
+      "King's Cross St. Pancras",
+      "Canary Wharf (Jubilee)",
+      "King's Cross St. Pancras (Victoria)",
+      "King's Cross St. Pancras (Circle, Metropolitan)",
+    ];
+    const times = {
+      num_hexes: 2,
+      scheduled_mins: [25, 22],
+      p50_mins: [27, 24],
+      p90_mins: [32, 29],
+    };
+    const router = {
+      num_stops: () => stopNames.length,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      query_isochrone: vi.fn(() => times),
+      query_dual_isochrone: vi.fn(() => times),
+      explain_hex: vi.fn((id: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt("0x" + second),
+        best_station_name: "Canary Wharf",
+        walk_mins: 2,
+        scheduled_mins: 22,
+        p50_mins: 24,
+        p90_mins: 29,
+        dominant_risk: { summary: "Risk" },
+        legs: [
+          {
+            kind: "Transfer" as const,
+            from_stop_id: 0,
+            from_stop_name: "Canary Wharf",
+            to_stop_id: 2,
+            to_stop_name: "Canary Wharf (Jubilee)",
+            duration_mins: 3,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+          {
+            kind: "Transit" as const,
+            route_name: "Jubilee line",
+            mode: "Tube" as const,
+            from_stop_id: 2,
+            from_stop_name: "Canary Wharf (Jubilee)",
+            to_stop_id: 3,
+            to_stop_name: "King's Cross St. Pancras (Victoria)",
+            duration_mins: 10,
+            p_cancel_bps: 20,
+            p90_delay_s: 60,
+          },
+          {
+            kind: "Transfer" as const,
+            from_stop_id: 3,
+            from_stop_name: "King's Cross St. Pancras (Victoria)",
+            to_stop_id: 4,
+            to_stop_name: "King's Cross St. Pancras (Circle, Metropolitan)",
+            duration_mins: 5,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+          {
+            kind: "Transfer" as const,
+            from_stop_id: 4,
+            from_stop_name: "King's Cross St. Pancras (Circle, Metropolitan)",
+            to_stop_id: 1,
+            to_stop_name: "King's Cross St. Pancras",
+            duration_mins: 1,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+          {
+            kind: "Transfer" as const,
+            from_stop_id: 0,
+            from_stop_name: "Canary Wharf",
+            to_stop_id: 3,
+            to_stop_name: "King's Cross St. Pancras (Victoria)",
+            duration_mins: 6,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+        ],
+      })),
+    };
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => customBundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 2,
+      h3Index: second,
+      mode: "scheduled",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+    });
+
+    const [firstLat, firstLng] = cellToLatLng(first);
+    const [secondLat, secondLng] = cellToLatLng(second);
+    expect(messages[1]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        legs: [
+          {
+            routeName: "Station entry",
+            fromStop: "Canary Wharf",
+            toStop: "Canary Wharf (Jubilee)",
+            durationMins: 3,
+            fromCoords: [secondLng, secondLat],
+            toCoords: [secondLng, secondLat],
+          },
+          {
+            routeName: "Jubilee line",
+            mode: "tube",
+            fromCoords: [secondLng, secondLat],
+            toCoords: [firstLng, firstLat],
+          },
+          {
+            routeName: "Transfer",
+            fromStop: "King's Cross St. Pancras (Victoria)",
+            toStop: "King's Cross St. Pancras (Circle, Metropolitan)",
+            durationMins: 5,
+            fromCoords: [firstLng, firstLat],
+            toCoords: [firstLng, firstLat],
+          },
+          {
+            routeName: "Station exit",
+            fromStop: "King's Cross St. Pancras (Circle, Metropolitan)",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 1,
+            fromCoords: [firstLng, firstLat],
+            toCoords: [firstLng, firstLat],
+          },
+          {
+            routeName: "Transfer",
+            fromStop: "Canary Wharf",
+            toStop: "King's Cross St. Pancras (Victoria)",
+            durationMins: 6,
+            fromCoords: [secondLng, secondLat],
+            toCoords: [firstLng, firstLat],
+          },
+        ],
+      },
+    });
+  });
+
   it("applies direct-walk capping, rescues unreachable nearby cells, and returns walk alternatives in WasmEngine", async () => {
     const base = makeMockBundle();
     // Three hexes:
