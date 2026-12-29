@@ -1100,12 +1100,20 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(statusPill.classList.contains("pill--error")).toBe(false);
   });
 
-  it("pins header actions to the right when status pills are hidden", async () => {
+  it("pins header actions to the right and hides hidden status pills in CSS", async () => {
     const stylesCss = await readStylesCss();
     const headerActionsBlock = stylesCss.match(
       /(?:^|\n)\.header-actions\s*\{([^}]*)\}/,
     );
     expect(headerActionsBlock).not.toBeNull();
     expect(headerActionsBlock?.[1]).toMatch(/\bmargin-left\s*:\s*auto\b/);
+
+    for (const selector of [".status-pills[hidden]", ".pill[hidden]"]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const block = stylesCss.match(
+        new RegExp(`(?:^|\\n|,\\s*)${escaped}(?:\\s*,[^{}]*)?\\s*\\{([^}]*)\\}`),
+      );
+      expect(block?.[1]).toMatch(/\bdisplay\s*:\s*none\b/);
+    }
   });
 });
