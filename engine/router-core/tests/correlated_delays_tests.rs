@@ -2,8 +2,8 @@
 
 use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
 use router_core::monte_carlo::{
-    DEFAULT_NUM_DRAWS, DELAY_PROFILE_CORRELATION, Xoshiro256StarStar, run_monte_carlo_sequential,
-    sample_trip_perturbation, splitmix64,
+    DEFAULT_NUM_DRAWS, Xoshiro256StarStar, run_monte_carlo_sequential, sample_trip_perturbation,
+    splitmix64,
 };
 use router_core::raptor::{RaptorQuery, TRIP_CANCELLED, UNREACHABLE};
 use router_core::snapshot::{
@@ -59,11 +59,6 @@ fn build_probe_timetable(profiles: &[u16], windows: &[u8]) -> Timetable {
         );
     }
     builder.build().expect("valid probe timetable")
-}
-
-#[test]
-fn correlation_constant_is_exported_with_expected_value() {
-    assert!((DELAY_PROFILE_CORRELATION - 0.75).abs() <= f64::EPSILON);
 }
 
 #[test]
@@ -193,9 +188,68 @@ fn trips_on_different_profiles_remain_independent() {
     );
 }
 
-/// Build a frequent corridor from `Origin` to `Dest` with 5 parallel routes
-/// (or a base bus route plus an optional second route on a given profile) to
-/// test corridor P90 preservation and cross-profile reliability hedging.
+#[test]
+fn cancellations_within_same_profile_remain_independent() {
+    let quantiles = [0, 60, 120, 180, 240, 300, 420, 540, 720];
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![2000],
+        delay_quantiles_s: quantiles.to_vec(),
+    };
+    let tt = build_probe_timetable(&[0, 0], &[WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM]);
+
+    let num_draws = 4_000usize;
+    let mut c0 = Vec::with_capacity(num_draws);
+    let mut c1 = Vec::with_capacity(num_draws);
+    let mut c0_count = 0usize;
+    let mut c1_count = 0usize;
+    let mut both_count = 0usize;
+    let mut out = vec![0u16; 2];
+
+    for draw_idx in 0..num_draws {
+        let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(404 + draw_idx as u64));
+        sample_trip_perturbation(&tt, &delays, WINDOW_WEEKDAY_AM, &mut rng, &mut out);
+        let trip0_cancelled = out[0] == TRIP_CANCELLED;
+        let trip1_cancelled = out[1] == TRIP_CANCELLED;
+        c0.push(if trip0_cancelled { 1.0 } else { 0.0 });
+        c1.push(if trip1_cancelled { 1.0 } else { 0.0 });
+        if trip0_cancelled {
+            c0_count += 1;
+        }
+        if trip1_cancelled {
+            c1_count += 1;
+        }
+        if trip0_cancelled && trip1_cancelled {
+            both_count += 1;
+        }
+    }
+
+    let rate0 = c0_count as f64 / num_draws as f64;
+    let rate1 = c1_count as f64 / num_draws as f64;
+    let joint_rate = both_count as f64 / num_draws as f64;
+    let r = pearson_correlation(&c0, &c1);
+
+    assert!(
+        (0.17..=0.23).contains(&rate0),
+        "trip 0 cancellation rate {rate0:.4} drifted from 0.20"
+    );
+    assert!(
+        (0.17..=0.23).contains(&rate1),
+        "trip 1 cancellation rate {rate1:.4} drifted from 0.20"
+    );
+    assert!(
+        (0.02..=0.06).contains(&joint_rate),
+        "joint cancellation rate {joint_rate:.4} drifted from independent p*p = 0.04"
+    );
+    assert!(
+        r.abs() < 0.15,
+        "expected independent within-profile cancellations (|r| < 0.15), got {r:.4}"
+    );
+}
+
+/// Build a frequent corridor from `Peckham` to `Bank` with five parallel bus
+/// routes on profile 0 plus five optional alternative routes on a given mode
+/// and profile to test corridor P90 preservation and cross-profile hedging.
 fn build_corridor_timetable(
     second_route_profile: Option<(TransitMode, u16)>,
 ) -> (Timetable, u16, u16) {

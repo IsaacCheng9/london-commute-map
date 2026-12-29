@@ -187,11 +187,6 @@ pub fn sample_trip_perturbation(
     let num_profiles = delays.num_profiles();
     debug_assert_eq!(out_delays.len(), timetable.num_trips());
 
-    if num_profiles == 0 {
-        out_delays.fill(0);
-        return;
-    }
-
     // Draw one shared standard normal factor per profile once per MC draw so
     // the inner trip loop performs no heap allocations.
     let rho_sqrt = DELAY_PROFILE_CORRELATION.sqrt();
