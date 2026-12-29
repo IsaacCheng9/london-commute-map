@@ -125,6 +125,7 @@ function bootstrap(): void {
     import.meta.env.VITE_PMTILES_URL,
     {
       onHexClick: (h3Index) => {
+        shortlistPanel.collapse();
         void selectHex(h3Index);
       },
       onPinDropped: (slot, lng, lat) => {
@@ -403,6 +404,7 @@ function bootstrap(): void {
         return;
       }
       locationSearch.setFeedback(null);
+      shortlistPanel.collapse();
       void selectHex(h3Index);
     },
     onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
@@ -643,7 +645,6 @@ function bootstrap(): void {
       resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
-    shortlistPanel.collapse();
     setState({
       selectedHexId: h3Index,
       explanation: null,
