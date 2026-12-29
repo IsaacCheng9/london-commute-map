@@ -22,7 +22,20 @@ from commute_etl.delays import (
 from commute_etl.rents import _is_same_file, _staged_output
 from commute_etl.walks import haversine_m
 
-MODES = {"tube": 0, "dlr": 3}
+MODES: dict[str, int] = {
+    "tube": 0,
+    "Tube": 0,
+    "elizabeth": 1,
+    "elizabeth-line": 1,
+    "Elizabeth": 1,
+    "overground": 2,
+    "Overground": 2,
+    "dlr": 3,
+    "DLR": 3,
+    "national_rail": 4,
+    "national-rail": 4,
+    "National Rail": 4,
+}
 NO_DELAY_PROFILE = 0xFFFF
 NOT_SERVED = 0xFFFF
 MAX_STOP_TIME_MINS = 28 * 60
@@ -375,10 +388,11 @@ def build_timetable(
         stops = tuple(platform_ids[code, line] for code in trip["station_id"])
         route = routes.get((line, stops))
         if route is None:
-            name = "DLR" if line == "DLR" else f"{line} line"
+            mode_code = MODES[trip["mode"][0]]
+            name = line if line == "DLR" or mode_code in {2, 4} else f"{line} line"
             route = routes[line, stops] = Route(
                 name=f"{name} to {trip['station_name'][-1]}",
-                mode=MODES[trip["mode"][0]],
+                mode=mode_code,
                 line_id=line_ids[line],
                 stops=stops,
             )
