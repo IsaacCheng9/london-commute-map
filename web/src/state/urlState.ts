@@ -39,7 +39,7 @@ const STRICT_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const H3_INDEX_RE = /^[0-9a-f]{15}$/;
 const CLOCK_TIME_RE = /^(\d{2}):?(\d{2})$/;
 
-const OVERLAY_MODES: readonly MapOverlayMode[] = ["commute", "rent"];
+const OVERLAY_MODES: readonly MapOverlayMode[] = ["commute", "rent", "crime"];
 const DEFAULT_STATE = createInitialAppState();
 
 function clamp(value: number, min: number, max: number): number {

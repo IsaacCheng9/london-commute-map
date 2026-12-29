@@ -2,7 +2,11 @@ import { latLngToCell } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
+  CRIME_FLAG_HIGH_FOOTFALL,
   formatSnapshotManifestNotice,
+  LCMC_BYTES_PER_HEX,
+  LCMC_HEADER_BYTES,
+  LCMC_VERSION_V1,
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
   LCMR_HEADER_BYTES,
@@ -13,6 +17,7 @@ import {
   LCMW_HEADER_BYTES,
   loadRemoteBusSnapshots,
   loadRemoteSnapshots,
+  parseCrimeBinary,
   parseDelaysHeader,
   parseH3WalksBinary,
   parseRentsBinary,
@@ -226,6 +231,64 @@ function buildRawLcmw(params: {
   const edgeWalkStart = edgeHexStart + 2 * numEdges;
   for (let i = 0; i < numEdges; i += 1) {
     view.setUint8(edgeWalkStart + i, params.edgeWalkMins[i]!);
+  }
+  return buf;
+}
+
+function buildRawLcmc(params: {
+  h3Values: readonly bigint[];
+  residentialRateX10: readonly number[];
+  totalRateX10: readonly number[];
+  violenceRateX10: readonly number[];
+  asbOrderRateX10: readonly number[];
+  burglaryRobberyRateX10: readonly number[];
+  vehicleRateX10: readonly number[];
+  percentileRank: readonly number[];
+  hexFlags: readonly number[];
+  monthsCovered?: number;
+  latestYearMonth?: number;
+  version?: number;
+  flags?: number;
+}): ArrayBuffer {
+  const n = params.h3Values.length;
+  const buf = new ArrayBuffer(LCMC_HEADER_BYTES + LCMC_BYTES_PER_HEX * n);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  writeAscii(bytes, 0, "LCMC");
+  view.setUint16(4, params.version ?? LCMC_VERSION_V1, true);
+  view.setUint16(6, params.flags ?? 0, true);
+  view.setUint32(8, n, true);
+  view.setUint16(12, params.monthsCovered ?? (n > 0 ? 12 : 0), true);
+  view.setUint16(
+    14,
+    params.latestYearMonth ?? (n > 0 ? 2026 * 12 + 9 : 0),
+    true,
+  );
+
+  for (let i = 0; i < n; i += 1) {
+    view.setBigUint64(LCMC_HEADER_BYTES + i * 8, params.h3Values[i]!, true);
+  }
+  const u16Columns = [
+    params.residentialRateX10,
+    params.totalRateX10,
+    params.violenceRateX10,
+    params.asbOrderRateX10,
+    params.burglaryRobberyRateX10,
+    params.vehicleRateX10,
+  ];
+  let offset = LCMC_HEADER_BYTES + 8 * n;
+  for (const col of u16Columns) {
+    for (let i = 0; i < n; i += 1) {
+      view.setUint16(offset + i * 2, col[i]!, true);
+    }
+    offset += 2 * n;
+  }
+  for (let i = 0; i < n; i += 1) {
+    view.setUint8(offset + i, params.percentileRank[i]!);
+  }
+  offset += n;
+  for (let i = 0; i < n; i += 1) {
+    view.setUint8(offset + i, params.hexFlags[i]!);
   }
   return buf;
 }
@@ -1251,6 +1314,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       engineSource: "wasm",
       hasCycles: false,
       hasBuses: false,
+      hasCrime: false,
       notice: expectedManifestNotice,
     });
     await withManifestHandler({
@@ -1282,6 +1346,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       engineSource: "wasm",
       hasCycles: false,
       hasBuses: false,
+      hasCrime: false,
       notice: expectedFallbackNotice,
     });
     await withoutManifestHandler({
@@ -1544,5 +1609,459 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         return new Response(busWalks.slice(0), { status: 200 });
       }),
     ).rejects.toThrow(/station count \(3\) exceeds bus timetable stop count \(2\)/i);
+  });
+
+  it("parses valid empty and multi-hex LCMC v1 buffers and rejects corrupt payloads", () => {
+    const emptyBuf = buildRawLcmc({
+      h3Values: [],
+      residentialRateX10: [],
+      totalRateX10: [],
+      violenceRateX10: [],
+      asbOrderRateX10: [],
+      burglaryRobberyRateX10: [],
+      vehicleRateX10: [],
+      percentileRank: [],
+      hexFlags: [],
+      monthsCovered: 0,
+      latestYearMonth: 0,
+    });
+    expect(emptyBuf.byteLength).toBe(LCMC_HEADER_BYTES);
+    const parsedEmpty = parseCrimeBinary(emptyBuf);
+    expect(parsedEmpty.header).toEqual({
+      magic: "LCMC",
+      version: LCMC_VERSION_V1,
+      flags: 0,
+      numHexes: 0,
+      monthsCovered: 0,
+      latestYearMonth: 0,
+    });
+    expect(parsedEmpty.hexH3Indices).toEqual([]);
+    expect(Array.from(parsedEmpty.residentialRateX10)).toEqual([]);
+
+    const multiBuf = buildRawLcmc({
+      h3Values: sortedBigInts,
+      residentialRateX10: [542, 1685],
+      totalRateX10: [648, 2520],
+      violenceRateX10: [214, 610],
+      asbOrderRateX10: [181, 595],
+      burglaryRobberyRateX10: [75, 290],
+      vehicleRateX10: [72, 190],
+      percentileRank: [42, 98],
+      hexFlags: [0, CRIME_FLAG_HIGH_FOOTFALL],
+      monthsCovered: 12,
+      latestYearMonth: 2026 * 12 + 9,
+    });
+    expect(multiBuf.byteLength).toBe(
+      LCMC_HEADER_BYTES + 2 * LCMC_BYTES_PER_HEX,
+    );
+    const parsed = parseCrimeBinary(multiBuf);
+    expect(parsed.header).toEqual({
+      magic: "LCMC",
+      version: 1,
+      flags: 0,
+      numHexes: 2,
+      monthsCovered: 12,
+      latestYearMonth: 24321,
+    });
+    expect(parsed.hexH3Indices).toEqual(sortedHexes);
+    expect(Array.from(parsed.residentialRateX10)).toEqual([542, 1685]);
+    expect(Array.from(parsed.totalRateX10)).toEqual([648, 2520]);
+    expect(Array.from(parsed.violenceRateX10)).toEqual([214, 610]);
+    expect(Array.from(parsed.asbOrderRateX10)).toEqual([181, 595]);
+    expect(Array.from(parsed.burglaryRobberyRateX10)).toEqual([75, 290]);
+    expect(Array.from(parsed.vehicleRateX10)).toEqual([72, 190]);
+    expect(Array.from(parsed.percentileRank)).toEqual([42, 98]);
+    expect(Array.from(parsed.hexFlags)).toEqual([0, CRIME_FLAG_HIGH_FOOTFALL]);
+
+    // Truncated header, bad magic, bad version, bad flags.
+    expect(() => parseCrimeBinary(new Uint8Array(12))).toThrow(/too short/i);
+    expect(() => parseCrimeBinary(buildRawLcmd(1))).toThrow(/mismatch/i);
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[0]!],
+          residentialRateX10: [500],
+          totalRateX10: [600],
+          violenceRateX10: [200],
+          asbOrderRateX10: [150],
+          burglaryRobberyRateX10: [80],
+          vehicleRateX10: [70],
+          percentileRank: [50],
+          hexFlags: [0],
+          version: 2,
+        }),
+      ),
+    ).toThrow(/version/i);
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[0]!],
+          residentialRateX10: [500],
+          totalRateX10: [600],
+          violenceRateX10: [200],
+          asbOrderRateX10: [150],
+          burglaryRobberyRateX10: [80],
+          vehicleRateX10: [70],
+          percentileRank: [50],
+          hexFlags: [0],
+          flags: 1,
+        }),
+      ),
+    ).toThrow(/flags/i);
+
+    // Exact byte length (truncated and extra trailing bytes).
+    const validBytes = new Uint8Array(multiBuf);
+    expect(() => parseCrimeBinary(validBytes.subarray(0, validBytes.byteLength - 1))).toThrow(
+      /byte length/i,
+    );
+    const extraBytes = new Uint8Array(validBytes.byteLength + 1);
+    extraBytes.set(validBytes);
+    expect(() => parseCrimeBinary(extraBytes)).toThrow(/byte length/i);
+
+    // Non-ascending and duplicate H3 indices.
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[1]!, sortedBigInts[0]!],
+          residentialRateX10: [500, 600],
+          totalRateX10: [600, 700],
+          violenceRateX10: [200, 220],
+          asbOrderRateX10: [150, 180],
+          burglaryRobberyRateX10: [80, 100],
+          vehicleRateX10: [70, 100],
+          percentileRank: [40, 60],
+          hexFlags: [0, 0],
+        }),
+      ),
+    ).toThrow(/strictly ascending/i);
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[0]!, sortedBigInts[0]!],
+          residentialRateX10: [500, 500],
+          totalRateX10: [600, 600],
+          violenceRateX10: [200, 200],
+          asbOrderRateX10: [150, 150],
+          burglaryRobberyRateX10: [80, 80],
+          vehicleRateX10: [70, 70],
+          percentileRank: [40, 40],
+          hexFlags: [0, 0],
+        }),
+      ),
+    ).toThrow(/strictly ascending/i);
+
+    // percentileRank > 100.
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[0]!],
+          residentialRateX10: [500],
+          totalRateX10: [600],
+          violenceRateX10: [200],
+          asbOrderRateX10: [150],
+          burglaryRobberyRateX10: [80],
+          vehicleRateX10: [70],
+          percentileRank: [101],
+          hexFlags: [0],
+        }),
+      ),
+    ).toThrow(/percentile_rank/);
+
+    // Unknown hexFlags upper bits.
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[0]!],
+          residentialRateX10: [500],
+          totalRateX10: [600],
+          violenceRateX10: [200],
+          asbOrderRateX10: [150],
+          burglaryRobberyRateX10: [80],
+          vehicleRateX10: [70],
+          percentileRank: [50],
+          hexFlags: [2],
+        }),
+      ),
+    ).toThrow(/hex_flags/);
+
+    // monthsCovered === 0 or latestYearMonth out of [2000*12, 2999*12+11] when numHexes > 0.
+    expect(() =>
+      parseCrimeBinary(
+        buildRawLcmc({
+          h3Values: [sortedBigInts[0]!],
+          residentialRateX10: [500],
+          totalRateX10: [600],
+          violenceRateX10: [200],
+          asbOrderRateX10: [150],
+          burglaryRobberyRateX10: [80],
+          vehicleRateX10: [70],
+          percentileRank: [50],
+          hexFlags: [0],
+          monthsCovered: 0,
+        }),
+      ),
+    ).toThrow(/months_covered/);
+    for (const badYearMonth of [0, 1, 2000 * 12 - 1, 36000]) {
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [sortedBigInts[0]!],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+            latestYearMonth: badYearMonth,
+          }),
+        ),
+      ).toThrow(/latest_year_month/);
+    }
+    for (const badEmptyYearMonth of [1, 36000]) {
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [],
+            residentialRateX10: [],
+            totalRateX10: [],
+            violenceRateX10: [],
+            asbOrderRateX10: [],
+            burglaryRobberyRateX10: [],
+            vehicleRateX10: [],
+            percentileRank: [],
+            hexFlags: [],
+            monthsCovered: 0,
+            latestYearMonth: badEmptyYearMonth,
+          }),
+        ),
+      ).toThrow(/latest_year_month/);
+    }
+    for (const validYearMonth of [2000 * 12, 2999 * 12 + 11]) {
+      expect(
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [sortedBigInts[0]!],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+            latestYearMonth: validYearMonth,
+          }),
+        ).header.latestYearMonth,
+      ).toBe(validYearMonth);
+    }
+
+    // Invalid H3 cell (0n) and non-resolution-9 H3 cell (Res-8).
+    const res8BigInt = BigInt(`0x${latLngToCell(51.5308, -0.1238, 8)}`);
+    for (const badH3 of [0n, res8BigInt]) {
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [badH3],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+          }),
+        ),
+      ).toThrow(/resolution-9/);
+    }
+
+    // numHexes > 65535.
+    const overHexes = new ArrayBuffer(LCMC_HEADER_BYTES);
+    writeAscii(new Uint8Array(overHexes), 0, "LCMC");
+    const overView = new DataView(overHexes);
+    overView.setUint16(4, 1, true);
+    overView.setUint16(6, 0, true);
+    overView.setUint32(8, 65536, true);
+    overView.setUint16(12, 12, true);
+    overView.setUint16(14, 24321, true);
+    expect(() => parseCrimeBinary(overHexes)).toThrow(/65535/);
+  });
+
+  it("validates optional hasCrime on manifest.json and loads crime.bin gracefully", async () => {
+    expect(
+      parseSnapshotManifest({ ...validManifestInput, hasCrime: true }).hasCrime,
+    ).toBe(true);
+    expect(
+      parseSnapshotManifest({ ...validManifestInput, hasCrime: false })
+        .hasCrime,
+    ).toBe(false);
+    expect("hasCrime" in parseSnapshotManifest(validManifestInput)).toBe(false);
+    for (const invalid of ["true", 1, null, {}]) {
+      expect(() =>
+        parseSnapshotManifest({ ...validManifestInput, hasCrime: invalid }),
+      ).toThrow(/Invalid snapshot manifest.*"hasCrime"/);
+    }
+
+    const assets = makeBinaryAssets();
+    const crimeBuf = buildRawLcmc({
+      h3Values: sortedBigInts,
+      residentialRateX10: [542, 1685],
+      totalRateX10: [648, 2520],
+      violenceRateX10: [214, 610],
+      asbOrderRateX10: [181, 595],
+      burglaryRobberyRateX10: [75, 290],
+      vehicleRateX10: [72, 190],
+      percentileRank: [42, 98],
+      hexFlags: [0, CRIME_FLAG_HIGH_FOOTFALL],
+    });
+
+    const requestedUrls: string[] = [];
+    const withCrime = await loadRemoteSnapshots(
+      "https://r2.example.test/v1/",
+      async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCrime: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/crime.bin") {
+          return new Response(crimeBuf.slice(0), { status: 200 });
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(requestedUrls).toContain("https://r2.example.test/v1/crime.bin");
+    expect("crimeBytes" in withCrime).toBe(false);
+    expect(withCrime.crime?.hexH3Indices).toEqual(sortedHexes);
+    expect(Array.from(withCrime.crime!.residentialRateX10)).toEqual([
+      542, 1685,
+    ]);
+
+    // Do not request crime.bin when manifest.hasCrime is false.
+    const skippedUrls: string[] = [];
+    const withoutCrime = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input) => {
+        const url = String(input);
+        skippedUrls.push(url);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCrime: false }),
+            { status: 200 },
+          );
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(skippedUrls).not.toContain("https://r2.example.test/v1/crime.bin");
+    expect(withoutCrime.crime).toBeUndefined();
+
+    // Never fail snapshot load when crime.bin 404s, throws, or is corrupt.
+    const failureModes: Array<() => Promise<Response>> = [
+      async () => new Response(null, { status: 404 }),
+      async () => {
+        throw new Error("Network reset");
+      },
+      async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+    ];
+    for (const respondCrime of failureModes) {
+      const degraded = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input) => {
+          const url = String(input);
+          if (url === "https://r2.example.test/v1/manifest.json") {
+            return new Response(
+              JSON.stringify({ ...validManifestInput, hasCrime: true }),
+              { status: 200 },
+            );
+          }
+          if (url === "https://r2.example.test/v1/crime.bin") {
+            return respondCrime();
+          }
+          const data = assets[url];
+          return data
+            ? new Response(data.slice(0), { status: 200 })
+            : new Response(null, { status: 404 });
+        },
+      );
+      expect(degraded.walks.header.numHexes).toBe(2);
+      expect(degraded.crime).toBeUndefined();
+    }
+  });
+
+  it("aborts stalled crime.bin fetch and body reads after timeout without blocking loadRemoteSnapshots", async () => {
+    const assets = makeBinaryAssets();
+
+    // Case 1: stalled fetch() never resolves on its own.
+    let stalledFetchSignal: AbortSignal | undefined;
+    const fromStalledFetch = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input, init) => {
+        const url = String(input);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCrime: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/crime.bin") {
+          stalledFetchSignal = init?.signal ?? undefined;
+          return new Promise<Response>(() => {});
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+      { optionalCrimeTimeoutMs: 25 },
+    );
+    expect(fromStalledFetch.walks.header.numHexes).toBe(2);
+    expect(fromStalledFetch.crime).toBeUndefined();
+    expect(stalledFetchSignal?.aborted).toBe(true);
+
+    // Case 2: 200 OK response arrives immediately, but arrayBuffer() body stalls.
+    let stalledBodySignal: AbortSignal | undefined;
+    const fromStalledBody = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input, init) => {
+        const url = String(input);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasCrime: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/crime.bin") {
+          stalledBodySignal = init?.signal ?? undefined;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start() {
+                // Intentionally never enqueue or close to simulate a hung body.
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+      { optionalCrimeTimeoutMs: 25 },
+    );
+    expect(fromStalledBody.walks.header.numHexes).toBe(2);
+    expect(fromStalledBody.crime).toBeUndefined();
+    expect(stalledBodySignal?.aborted).toBe(true);
   });
 });

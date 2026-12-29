@@ -17,6 +17,7 @@ import {
   resolveCommuteTimes,
   type AccessMode,
   type CommuteTimes,
+  type CrimeSummary,
   type HexCommuteCell,
   type HexExplanation,
   type IsochroneRequest,
@@ -80,6 +81,7 @@ interface HexGeometryMeta {
   readonly medianRent2BedGbp: number;
   readonly medianRent3BedGbp: number;
   readonly medianPriceKGbp: number;
+  readonly crime: CrimeSummary;
 }
 
 interface TransitPathResult {
@@ -88,7 +90,7 @@ interface TransitPathResult {
 }
 
 const DEMO_NOTICE =
-  `Reliability and housing figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
+  `Reliability, housing and crime figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices and crime rates. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
@@ -98,6 +100,82 @@ const CYCLE_DETOUR_FACTOR = 1.3;
 const CYCLE_SPEED_KM_PER_HOUR = 15;
 const CYCLE_OVERHEAD_MINS = 2;
 const DEMO_LAST_SOLD_BASE_DAYS = Date.UTC(2026, 8, 1) / 86_400_000;
+const DEMO_CRIME_MONTHS_COVERED = 12;
+const DEMO_CRIME_LATEST_YEAR_MONTH = 2026 * 12 + 9; // Oct 2026
+
+interface StationCrimeProfile {
+  readonly baseRatePer1k: number;
+  readonly highFootfall?: boolean;
+}
+
+const DEMO_STATION_CRIME: Readonly<Record<string, StationCrimeProfile>> = {
+  // Central & high-footfall hubs (~120-180 / 1k)
+  oxford_circus: { baseRatePer1k: 175, highFootfall: true },
+  bank: { baseRatePer1k: 168, highFootfall: true },
+  bond_street: { baseRatePer1k: 162, highFootfall: true },
+  green_park: { baseRatePer1k: 156, highFootfall: true },
+  kings_cross: { baseRatePer1k: 152, highFootfall: true },
+  liverpool_street: { baseRatePer1k: 148, highFootfall: true },
+  victoria: { baseRatePer1k: 145, highFootfall: true },
+  waterloo: { baseRatePer1k: 142, highFootfall: true },
+  euston: { baseRatePer1k: 140, highFootfall: true },
+  london_bridge: { baseRatePer1k: 138, highFootfall: true },
+  farringdon: { baseRatePer1k: 135, highFootfall: true },
+  paddington: { baseRatePer1k: 132, highFootfall: true },
+  old_street: { baseRatePer1k: 128, highFootfall: true },
+  stratford: { baseRatePer1k: 126, highFootfall: true },
+  camden_town: { baseRatePer1k: 124, highFootfall: true },
+  canary_wharf: { baseRatePer1k: 122, highFootfall: true },
+
+  // Inner residential areas (~55-88 / 1k)
+  whitechapel: { baseRatePer1k: 86 },
+  brixton: { baseRatePer1k: 84 },
+  finsbury_park: { baseRatePer1k: 82 },
+  dalston_junction: { baseRatePer1k: 80 },
+  hackney_central: { baseRatePer1k: 78 },
+  peckham_rye: { baseRatePer1k: 76 },
+  east_croydon: { baseRatePer1k: 75 },
+  tottenham_hale: { baseRatePer1k: 74 },
+  shepherds_bush: { baseRatePer1k: 72 },
+  barking: { baseRatePer1k: 70 },
+  woolwich: { baseRatePer1k: 68 },
+  lewisham: { baseRatePer1k: 67 },
+  hammersmith: { baseRatePer1k: 66 },
+  ilford: { baseRatePer1k: 65 },
+  highbury_islington: { baseRatePer1k: 64 },
+  clapham_junction: { baseRatePer1k: 62 },
+  canada_water: { baseRatePer1k: 60 },
+  walthamstow_central: { baseRatePer1k: 59 },
+  tooting_broadway: { baseRatePer1k: 58 },
+  greenwich: { baseRatePer1k: 57 },
+  west_hampstead: { baseRatePer1k: 56 },
+  balham: { baseRatePer1k: 55 },
+
+  // Leafy outer suburbs & commuter belt (~25-48 / 1k)
+  slough: { baseRatePer1k: 48 },
+  watford_junction: { baseRatePer1k: 47 },
+  ealing_broadway: { baseRatePer1k: 46 },
+  romford: { baseRatePer1k: 46 },
+  abbey_wood: { baseRatePer1k: 45 },
+  reading: { baseRatePer1k: 45 },
+  enfield_town: { baseRatePer1k: 44 },
+  harrow_on_the_hill: { baseRatePer1k: 41 },
+  finchley_central: { baseRatePer1k: 39 },
+  bromley_south: { baseRatePer1k: 38 },
+  hatfield: { baseRatePer1k: 37 },
+  guildford: { baseRatePer1k: 35 },
+  wimbledon: { baseRatePer1k: 34 },
+  st_albans: { baseRatePer1k: 33 },
+  surbiton: { baseRatePer1k: 32 },
+  maidenhead: { baseRatePer1k: 32 },
+  richmond: { baseRatePer1k: 31 },
+  welwyn_garden_city: { baseRatePer1k: 31 },
+  high_barnet: { baseRatePer1k: 30 },
+  twickenham: { baseRatePer1k: 29 },
+  potters_bar: { baseRatePer1k: 28 },
+  sevenoaks: { baseRatePer1k: 27 },
+  shenfield: { baseRatePer1k: 26 },
+};
 
 const LINES: Readonly<Record<string, LineProfile>> = {
   great_northern: {
@@ -1832,8 +1910,26 @@ export class LondonDemoEngine {
       }
     }
 
-    const hexCells: HexGeometryMeta[] = [];
-    const hexById = new Map<string, HexGeometryMeta>();
+    interface RawDemoHex {
+      readonly h3Index: string;
+      readonly lat: number;
+      readonly lng: number;
+      readonly walks: readonly CandidateWalk[];
+      readonly medianRentGbp: number;
+      readonly medianRent1BedGbp: number;
+      readonly medianRent2BedGbp: number;
+      readonly medianRent3BedGbp: number;
+      readonly medianPriceKGbp: number;
+      readonly residentialX10: number;
+      readonly totalX10: number;
+      readonly violenceX10: number;
+      readonly asbOrderX10: number;
+      readonly burglaryRobberyX10: number;
+      readonly vehicleX10: number;
+      readonly highFootfall: boolean;
+    }
+
+    const rawHexes: RawDemoHex[] = [];
     for (const h3Index of cellSet) {
       const [lat, lng] = cellToLatLng(h3Index);
       const nearby: { station: StationDef; distM: number }[] = [];
@@ -1879,8 +1975,44 @@ export class LondonDemoEngine {
         primary.station.basePriceKGbp * (proximityFactor + noise);
       const medianRentGbp = Math.round(rentRaw / 10) * 10;
 
+      // Build deterministic illustrative crime rates with mild distance decay
+      // from each station hub and exact 4-category tenths summing to residential.
+      const crimeProfile = DEMO_STATION_CRIME[primary.station.id] ?? {
+        baseRatePer1k: 55,
+      };
+      const crimeDistFactor = 1.04 - Math.min(primary.distM / 2000, 1) * 0.14;
+      const crimeNoise = deterministicUnitNoise(`${h3Index}:crime`) * 0.1;
+      const residentialX10 = Math.max(
+        180,
+        Math.round(
+          crimeProfile.baseRatePer1k * (crimeDistFactor + crimeNoise) * 10,
+        ),
+      );
+      const highFootfall =
+        crimeProfile.highFootfall === true && primary.distM <= 1200;
+      const violenceShare =
+        0.38 + deterministicUnitNoise(`${h3Index}:crime_v`) * 0.04;
+      const asbShare =
+        0.32 + deterministicUnitNoise(`${h3Index}:crime_a`) * 0.04;
+      const burglaryShare =
+        0.16 + deterministicUnitNoise(`${h3Index}:crime_b`) * 0.03;
+      const violenceX10 = Math.round(residentialX10 * violenceShare);
+      const asbOrderX10 = Math.round(residentialX10 * asbShare);
+      const burglaryRobberyX10 = Math.round(residentialX10 * burglaryShare);
+      const vehicleX10 = Math.max(
+        0,
+        residentialX10 - violenceX10 - asbOrderX10 - burglaryRobberyX10,
+      );
+      const extraTheftFactor = highFootfall
+        ? 0.45 + (deterministicUnitNoise(`${h3Index}:crime_t`) + 0.5) * 0.25
+        : 0.14 + (deterministicUnitNoise(`${h3Index}:crime_t`) + 0.5) * 0.1;
+      const totalX10 = Math.max(
+        residentialX10,
+        Math.round(residentialX10 * (1 + extraTheftFactor)),
+      );
+
       // Match the illustrative bedroom rent ratios in router-core fixtures.rs.
-      const meta: HexGeometryMeta = {
+      rawHexes.push({
         h3Index,
         lat,
         lng,
@@ -1890,9 +2022,72 @@ export class LondonDemoEngine {
         medianRent2BedGbp: Math.round((medianRentGbp * 1.05) / 10) * 10,
         medianRent3BedGbp: Math.round((medianRentGbp * 1.35) / 10) * 10,
         medianPriceKGbp: Math.round(priceRaw / 5) * 5,
+        residentialX10,
+        totalX10,
+        violenceX10,
+        asbOrderX10,
+        burglaryRobberyX10,
+        vehicleX10,
+        highFootfall,
+      });
+    }
+
+    const sortedByCrime = [...rawHexes].sort(
+      (a, b) =>
+        a.residentialX10 - b.residentialX10 ||
+        a.h3Index.localeCompare(b.h3Index),
+    );
+    const percentileByHex = new Map<string, number>();
+    const totalCount = sortedByCrime.length;
+    let groupStart = 0;
+    while (groupStart < totalCount) {
+      const rate = sortedByCrime[groupStart]!.residentialX10;
+      let groupEnd = groupStart + 1;
+      while (
+        groupEnd < totalCount &&
+        sortedByCrime[groupEnd]!.residentialX10 === rate
+      ) {
+        groupEnd += 1;
+      }
+      // Match ETL empirical CDF ceil(100 * count_le / n) so tied rates share one rank.
+      const pct = Math.min(
+        100,
+        Math.max(1, Math.ceil((groupEnd / totalCount) * 100)),
+      );
+      for (let i = groupStart; i < groupEnd; i += 1) {
+        percentileByHex.set(sortedByCrime[i]!.h3Index, pct);
+      }
+      groupStart = groupEnd;
+    }
+
+    const hexCells: HexGeometryMeta[] = [];
+    const hexById = new Map<string, HexGeometryMeta>();
+    for (const raw of rawHexes) {
+      const meta: HexGeometryMeta = {
+        h3Index: raw.h3Index,
+        lat: raw.lat,
+        lng: raw.lng,
+        walks: raw.walks,
+        medianRentGbp: raw.medianRentGbp,
+        medianRent1BedGbp: raw.medianRent1BedGbp,
+        medianRent2BedGbp: raw.medianRent2BedGbp,
+        medianRent3BedGbp: raw.medianRent3BedGbp,
+        medianPriceKGbp: raw.medianPriceKGbp,
+        crime: {
+          residentialRatePer1k: raw.residentialX10 / 10,
+          totalRatePer1k: raw.totalX10 / 10,
+          violenceRatePer1k: raw.violenceX10 / 10,
+          asbOrderRatePer1k: raw.asbOrderX10 / 10,
+          burglaryRobberyRatePer1k: raw.burglaryRobberyX10 / 10,
+          vehicleRatePer1k: raw.vehicleX10 / 10,
+          percentileRank: percentileByHex.get(raw.h3Index) ?? 50,
+          highFootfall: raw.highFootfall,
+          monthsCovered: DEMO_CRIME_MONTHS_COVERED,
+          latestYearMonth: DEMO_CRIME_LATEST_YEAR_MONTH,
+        },
       };
       hexCells.push(meta);
-      hexById.set(h3Index, meta);
+      hexById.set(raw.h3Index, meta);
     }
 
     this.hexCells = hexCells;
@@ -2005,6 +2200,7 @@ export class LondonDemoEngine {
           medianRent2BedGbp: hex.medianRent2BedGbp,
           medianRent3BedGbp: hex.medianRent3BedGbp,
           medianPriceKGbp: hex.medianPriceKGbp,
+          crimeRatePer1k: hex.crime.residentialRatePer1k,
           bestStationId: evalA.bestStationId,
           bestStationName: evalA.bestStationName,
           ...(evalA.nearestStationId && evalA.nearestStationName
@@ -2047,6 +2243,7 @@ export class LondonDemoEngine {
           medianRent2BedGbp: hex.medianRent2BedGbp,
           medianRent3BedGbp: hex.medianRent3BedGbp,
           medianPriceKGbp: hex.medianPriceKGbp,
+          crimeRatePer1k: hex.crime.residentialRatePer1k,
           bestStationId: primaryEval.bestStationId,
           bestStationName: primaryEval.bestStationName,
           ...(primaryEval.nearestStationId && primaryEval.nearestStationName
@@ -2152,6 +2349,7 @@ export class LondonDemoEngine {
         medianRent3BedGbp: hex.medianRent3BedGbp,
         medianPriceKGbp: hex.medianPriceKGbp,
         ...priceSample,
+        crime: hex.crime,
         homeCoords,
         officeCoords,
         legs: evalA.legs,
@@ -2220,6 +2418,7 @@ export class LondonDemoEngine {
       medianRent3BedGbp: hex.medianRent3BedGbp,
       medianPriceKGbp: hex.medianPriceKGbp,
       ...priceSample,
+      crime: hex.crime,
       homeCoords,
       officeCoords,
       pinBOfficeCoords: [resolvedB.lng, resolvedB.lat],

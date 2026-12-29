@@ -812,17 +812,28 @@ function bootstrap(): void {
       routingReady = true;
       const hasCycles = ack.hasCycles ?? state.hasCycles;
       const hasBuses = Boolean(ack.hasBuses);
+      const hasCrime = ack.hasCrime ?? state.hasCrime;
       const coercedAccessMode: AccessMode =
         !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
+      const coercedOverlayMode: MapOverlayMode =
+        !hasCrime && state.overlayMode === "crime"
+          ? "commute"
+          : state.overlayMode;
+      const overlayChanged = coercedOverlayMode !== state.overlayMode;
       setState({
         engineSource: ack.engineSource,
         snapshotNotice: ack.notice,
         hasCycles,
         hasBuses,
+        hasCrime,
         busesLoading: hasBuses,
         busesReady: false,
         accessMode: coercedAccessMode,
+        overlayMode: coercedOverlayMode,
       });
+      if (overlayChanged) {
+        mapController.setOverlayMode(coercedOverlayMode);
+      }
       await recomputeIsochrone();
     } catch (error) {
       const detail =

@@ -813,3 +813,118 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     }
   });
 });
+
+describe("HexInspectorCard Residential Crime summary", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const sampleCrime = {
+    residentialRatePer1k: 54.2,
+    totalRatePer1k: 64.8,
+    violenceRatePer1k: 21.4,
+    asbOrderRatePer1k: 18.1,
+    burglaryRobberyRatePer1k: 7.5,
+    vehicleRatePer1k: 7.2,
+    percentileRank: 42,
+    highFootfall: false,
+    monthsCovered: 12,
+    latestYearMonth: 2026 * 12 + 9,
+  };
+
+  it("renders rate, percentile pill, live period meta, 4-category breakdown, and total sub-text below Housing Context", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({ crime: sampleCrime }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+
+    const housingEl = container.querySelector(".inspector-housing")!;
+    const crimeEl = container.querySelector(".inspector-crime")!;
+    expect(crimeEl).not.toBeNull();
+    expect(housingEl.nextElementSibling).toBe(crimeEl);
+
+    expect(crimeEl.querySelector(".inspector-section__title")?.textContent).toBe(
+      "Residential Crime",
+    );
+    expect(crimeEl.querySelector(".inspector-crime__period")?.textContent).toBe(
+      "12 mo to Oct 2026",
+    );
+    expect(crimeEl.querySelector(".inspector-crime__rate")?.textContent).toBe(
+      "54.2 / 1k",
+    );
+    expect(crimeEl.querySelector(".inspector-crime__pct")?.textContent).toBe(
+      "42nd pct in London",
+    );
+    expect(
+      crimeEl.querySelector(".inspector-crime__breakdown")?.textContent,
+    ).toBe(
+      "Violence 21.4 \u00b7 ASB & order 18.1 \u00b7 Burglary/robbery 7.5 \u00b7 Vehicle 7.2",
+    );
+    expect(crimeEl.querySelector(".inspector-crime__total")?.textContent).toBe(
+      "All crime incl. theft: 64.8 / 1k",
+    );
+    expect(crimeEl.querySelector(".inspector-crime__caveat")).toBeNull();
+  });
+
+  it("shows Illustrative period in demo mode, renders highFootfall caveat, and formats ordinal percentiles accurately", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    for (const [rank, expected] of [
+      [1, "1st pct in London"],
+      [2, "2nd pct in London"],
+      [3, "3rd pct in London"],
+      [11, "11th pct in London"],
+      [12, "12th pct in London"],
+      [13, "13th pct in London"],
+      [21, "21st pct in London"],
+      [98, "98th pct in London"],
+      [100, "100th pct in London"],
+    ] as const) {
+      card.render(
+        makeExplanation({
+          crime: {
+            ...sampleCrime,
+            residentialRatePer1k: 152.0,
+            totalRatePer1k: 152.0,
+            percentileRank: rank,
+            highFootfall: true,
+          },
+        }),
+        "p90",
+        "morning",
+        PIN_A,
+        null,
+        "demo",
+      );
+
+      expect(
+        container.querySelector(".inspector-crime__period")?.textContent,
+      ).toBe("Illustrative");
+      expect(
+        container.querySelector(".inspector-crime__pct")?.textContent,
+      ).toBe(expected);
+      expect(container.querySelector(".inspector-crime__total")).toBeNull();
+      expect(
+        container.querySelector(".inspector-crime__caveat")?.textContent,
+      ).toBe(
+        "High-footfall area \u2013 resident-based rate may appear elevated",
+      );
+    }
+  });
+
+  it("omits the Residential Crime section when explanation.crime is absent", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(makeExplanation(), "p90", "morning", PIN_A, null, "wasm");
+    expect(container.querySelector(".inspector-crime")).toBeNull();
+  });
+});

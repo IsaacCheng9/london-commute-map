@@ -206,6 +206,7 @@ export function createRouterWorkerHandler(
             engineSource: activeSource,
             hasCycles: railEngine ? railEngine.hasCycles : true,
             hasBuses: initResult.hasBuses,
+            hasCrime: railEngine ? railEngine.hasCrime : true,
             notice: snapshotNotice,
           });
           if (

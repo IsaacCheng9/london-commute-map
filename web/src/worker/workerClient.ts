@@ -111,6 +111,7 @@ export interface InitAck {
   readonly engineSource: EngineSource;
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
+  readonly hasCrime?: boolean;
   readonly notice?: string;
 }
 
@@ -246,6 +247,9 @@ export class RouterWorkerClient {
               : {}),
             ...(message.hasBuses !== undefined
               ? { hasBuses: message.hasBuses }
+              : {}),
+            ...(message.hasCrime !== undefined
+              ? { hasCrime: message.hasCrime }
               : {}),
             notice: message.notice,
           });

@@ -1132,4 +1132,130 @@ describe("LondonDemoEngine", () => {
     expect("priceSalesCount" in cell).toBe(false);
     expect("lastSoldDays" in cell).toBe(false);
   });
+
+  it("populates realistic deterministic illustrative crime rates, percentiles, and category breakdowns", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const iso = engine.computeIsochrone({
+      requestId: 101,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    const cellByHex = new Map(iso.cells.map((c) => [c.h3Index, c]));
+    for (const cell of iso.cells) {
+      expect(cell.crimeRatePer1k).toBeGreaterThan(15);
+      expect("crimePercentile" in cell).toBe(false);
+      expect("crimeHighFootfall" in cell).toBe(false);
+    }
+
+    const richmondHex = engine.getStationHex("richmond")!;
+    const brixtonHex = engine.getStationHex("brixton")!;
+    const kingsCrossHex = engine.getStationHex("kings_cross")!;
+
+    const richmondCell = cellByHex.get(richmondHex)!;
+    const brixtonCell = cellByHex.get(brixtonHex)!;
+    const kingsCrossCell = cellByHex.get(kingsCrossHex)!;
+
+    expect(richmondCell.crimeRatePer1k!).toBeLessThan(50);
+    expect(brixtonCell.crimeRatePer1k!).toBeGreaterThan(55);
+    expect(brixtonCell.crimeRatePer1k!).toBeLessThan(110);
+    expect(kingsCrossCell.crimeRatePer1k!).toBeGreaterThan(115);
+
+    const richmondCrime = engine.explainHex(
+      richmondHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    ).crime!;
+    const brixtonCrime = engine.explainHex(
+      brixtonHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    ).crime!;
+    const kingsCrossCrime = engine.explainHex(
+      kingsCrossHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    ).crime!;
+
+    expect(richmondCrime.highFootfall).toBe(false);
+    expect(kingsCrossCrime.highFootfall).toBe(true);
+    expect(richmondCrime.percentileRank).toBeLessThan(
+      brixtonCrime.percentileRank,
+    );
+    expect(brixtonCrime.percentileRank).toBeLessThan(
+      kingsCrossCrime.percentileRank,
+    );
+
+    for (const crime of [richmondCrime, brixtonCrime, kingsCrossCrime]) {
+      expect(crime.percentileRank).toBeGreaterThanOrEqual(1);
+      expect(crime.percentileRank).toBeLessThanOrEqual(100);
+      expect(crime.monthsCovered).toBe(12);
+      expect(crime.latestYearMonth).toBe(2026 * 12 + 9);
+      expect(crime.totalRatePer1k).toBeGreaterThanOrEqual(
+        crime.residentialRatePer1k,
+      );
+      const sumX10 = Math.round(
+        (crime.violenceRatePer1k +
+          crime.asbOrderRatePer1k +
+          crime.burglaryRobberyRatePer1k +
+          crime.vehicleRatePer1k) *
+          10,
+      );
+      expect(sumX10).toBe(Math.round(crime.residentialRatePer1k * 10));
+    }
+  });
+
+  it("assigns identical crime rates the exact same percentile rank", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const iso = engine.computeIsochrone({
+      requestId: 102,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    const percentileByRate = new Map<number, number>();
+    let tiedPairs = 0;
+    for (const cell of iso.cells) {
+      const crime = engine.explainHex(
+        cell.h3Index,
+        "p90",
+        "morning",
+        pinA,
+        null,
+      ).crime!;
+      expect(crime.percentileRank).toBeGreaterThanOrEqual(1);
+      expect(crime.percentileRank).toBeLessThanOrEqual(100);
+      expect(crime.residentialRatePer1k).toBe(cell.crimeRatePer1k);
+      const rate = crime.residentialRatePer1k;
+      const pct = crime.percentileRank;
+      const existing = percentileByRate.get(rate);
+      if (existing === undefined) {
+        percentileByRate.set(rate, pct);
+      } else {
+        tiedPairs += 1;
+        expect(pct).toBe(existing);
+      }
+    }
+    expect(tiedPairs).toBeGreaterThan(0);
+
+    // Percentiles must be non-decreasing with residential crime rate.
+    const sortedRates = [...percentileByRate.entries()].sort(
+      (a, b) => a[0] - b[0],
+    );
+    for (let i = 1; i < sortedRates.length; i += 1) {
+      expect(sortedRates[i]![1]).toBeGreaterThanOrEqual(sortedRates[i - 1]![1]);
+    }
+  });
 });

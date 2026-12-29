@@ -924,16 +924,21 @@ body {
 }
 
 .segmented-control--overlay {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
   border: 1px solid var(--border-hairline);
 }
 
 .segmented-control--overlay .segmented-control__btn {
-  padding: 4px 6px;
+  padding: 4px 4px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
-.segmented-control--overlay .segmented-control__btn:hover:not(.is-active) {
+.segmented-control--overlay
+  .segmented-control__btn:hover:not(.is-active):not(:disabled) {
   color: var(--ink-primary);
 }
 
@@ -1194,6 +1199,81 @@ body {
   color: var(--ink-subtle);
   line-height: 1.25;
   margin-top: 4px;
+}
+
+.inspector-crime {
+  padding: 8px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  gap: 4px;
+}
+
+.inspector-crime__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspector-crime__period {
+  font-size: 0.66rem;
+  color: var(--ink-subtle);
+  white-space: nowrap;
+}
+
+.inspector-crime__headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inspector-crime__rate {
+  font-size: 0.94rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.inspector-crime__pct {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.66rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.inspector-crime__breakdown {
+  margin: 0;
+  font-size: 0.68rem;
+  line-height: 1.32;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.inspector-crime__total {
+  margin: 0;
+  font-size: 0.66rem;
+  line-height: 1.28;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-subtle);
+}
+
+.inspector-crime__caveat {
+  margin: 2px 0 0;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(217, 119, 6, 0.11);
+  color: #92400e;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .inspector-driver {

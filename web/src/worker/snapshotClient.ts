@@ -1,9 +1,12 @@
-export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR";
+import { getResolution, isValidCell } from "h3-js";
+
+export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR" | "LCMC";
 
 export const SNAPSHOT_FORMAT_VERSION = 1;
 export const LCMR_VERSION_V1 = 1;
 export const LCMR_VERSION_V2 = 2;
 export const LCMR_VERSION_V3 = 3;
+export const LCMC_VERSION_V1 = 1;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -12,6 +15,12 @@ export const LCMW_HEADER_BYTES = 20;
 export const LCMW_MAX_HEXES = 65535;
 export const LCMW_MAX_WALK_MINS = 30;
 export const LCMR_HEADER_BYTES = 12;
+export const LCMC_HEADER_BYTES = 16;
+export const LCMC_BYTES_PER_HEX = 22;
+export const LCMC_MIN_YEAR_MONTH = 2000 * 12;
+export const LCMC_MAX_YEAR_MONTH = 2999 * 12 + 11;
+export const CRIME_FLAG_HIGH_FOOTFALL = 1;
+export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
 
 export interface TimetableHeader {
   readonly magic: "LCMT";
@@ -69,6 +78,28 @@ export interface RentSnapshot {
   readonly lastSoldDays: Uint16Array;
 }
 
+export interface CrimeHeader {
+  readonly magic: "LCMC";
+  readonly version: number;
+  readonly flags: number;
+  readonly numHexes: number;
+  readonly monthsCovered: number;
+  readonly latestYearMonth: number;
+}
+
+export interface CrimeSnapshot {
+  readonly header: CrimeHeader;
+  readonly hexH3Indices: readonly string[];
+  readonly residentialRateX10: Uint16Array;
+  readonly totalRateX10: Uint16Array;
+  readonly violenceRateX10: Uint16Array;
+  readonly asbOrderRateX10: Uint16Array;
+  readonly burglaryRobberyRateX10: Uint16Array;
+  readonly vehicleRateX10: Uint16Array;
+  readonly percentileRank: Uint8Array;
+  readonly hexFlags: Uint8Array;
+}
+
 export interface SnapshotManifest {
   readonly schemaVersion: 1;
   readonly snapshotId: string;
@@ -80,6 +111,7 @@ export interface SnapshotManifest {
   readonly delayProfiles: number;
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
+  readonly hasCrime?: boolean;
   readonly sources?: Readonly<Record<string, string>>;
 }
 
@@ -88,6 +120,10 @@ export interface RemoteBusSnapshotBundle {
   readonly walksBytes: Uint8Array;
   readonly timetable: TimetableHeader;
   readonly walks: H3WalkSnapshot;
+}
+
+export interface LoadRemoteSnapshotsOptions {
+  readonly optionalCrimeTimeoutMs?: number;
 }
 
 export interface RemoteSnapshotBundle {
@@ -101,6 +137,7 @@ export interface RemoteSnapshotBundle {
   readonly walks: H3WalkSnapshot;
   readonly cycles?: H3WalkSnapshot;
   readonly rents: RentSnapshot;
+  readonly crime?: CrimeSnapshot;
   readonly manifest?: SnapshotManifest;
 }
 
@@ -430,6 +467,129 @@ export function parseRentsBinary(
   };
 }
 
+/**
+ * Parse and validate an LCMC (crime.bin) v1 columnar binary snapshot.
+ */
+export function parseCrimeBinary(
+  buffer: ArrayBuffer | Uint8Array,
+): CrimeSnapshot {
+  const bytes = toBytes(buffer);
+  const { view, version, flags } = parseCommonPrefix(
+    bytes,
+    "LCMC",
+    LCMC_HEADER_BYTES,
+    [LCMC_VERSION_V1],
+  );
+
+  const numHexes = view.getUint32(8, true);
+  if (numHexes > LCMW_MAX_HEXES) {
+    throw new Error(
+      `LCMC num_hexes exceeds u16 index limit (${LCMW_MAX_HEXES}): got ${numHexes}.`,
+    );
+  }
+
+  const monthsCovered = view.getUint16(12, true);
+  const latestYearMonth = view.getUint16(14, true);
+  if (numHexes > 0 && monthsCovered < 1) {
+    throw new Error(
+      `LCMC months_covered must be >= 1 when num_hexes > 0, got ${monthsCovered}.`,
+    );
+  }
+  if (
+    (numHexes > 0 && latestYearMonth === 0) ||
+    (latestYearMonth !== 0 &&
+      (latestYearMonth < LCMC_MIN_YEAR_MONTH ||
+        latestYearMonth > LCMC_MAX_YEAR_MONTH))
+  ) {
+    throw new Error(
+      `LCMC latest_year_month (${latestYearMonth}) out of range [${LCMC_MIN_YEAR_MONTH}, ${LCMC_MAX_YEAR_MONTH}]${numHexes === 0 ? " (or 0 when num_hexes == 0)" : " when num_hexes > 0"}.`,
+    );
+  }
+
+  const expectedLength = LCMC_HEADER_BYTES + LCMC_BYTES_PER_HEX * numHexes;
+  if (bytes.byteLength !== expectedLength) {
+    throw new Error(
+      `LCMC v${version} byte length mismatch: expected ${expectedLength} bytes for ${numHexes} hexes, got ${bytes.byteLength}.`,
+    );
+  }
+
+  const hexH3Indices: string[] = [];
+  let prevH3 = 0n;
+  for (let i = 0; i < numHexes; i += 1) {
+    const h3Value = view.getBigUint64(LCMC_HEADER_BYTES + i * 8, true);
+    if (i > 0 && h3Value <= prevH3) {
+      throw new Error(
+        `LCMC hex_h3_indices must be strictly ascending at index ${i}.`,
+      );
+    }
+    const h3Index = formatH3Index(h3Value);
+    if (!isValidCell(h3Index) || getResolution(h3Index) !== 9) {
+      throw new Error(
+        `LCMC hex_h3_indices[${i}] (${h3Index}) is not a valid H3 resolution-9 cell.`,
+      );
+    }
+    prevH3 = h3Value;
+    hexH3Indices.push(h3Index);
+  }
+
+  let offset = LCMC_HEADER_BYTES + 8 * numHexes;
+  const residentialRateX10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const totalRateX10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const violenceRateX10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const asbOrderRateX10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const burglaryRobberyRateX10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const vehicleRateX10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+
+  const percentileRank = new Uint8Array(numHexes);
+  for (let i = 0; i < numHexes; i += 1) {
+    const rank = view.getUint8(offset + i);
+    if (rank > 100) {
+      throw new Error(
+        `LCMC percentile_rank[${i}] (${rank}) exceeds maximum 100.`,
+      );
+    }
+    percentileRank[i] = rank;
+  }
+  offset += numHexes;
+
+  const hexFlags = new Uint8Array(numHexes);
+  for (let i = 0; i < numHexes; i += 1) {
+    const flag = view.getUint8(offset + i);
+    if ((flag & ~CRIME_FLAG_HIGH_FOOTFALL) !== 0) {
+      throw new Error(
+        `LCMC hex_flags[${i}] (${flag}) contains unknown flag bits.`,
+      );
+    }
+    hexFlags[i] = flag;
+  }
+
+  return {
+    header: {
+      magic: "LCMC",
+      version,
+      flags,
+      numHexes,
+      monthsCovered,
+      latestYearMonth,
+    },
+    hexH3Indices,
+    residentialRateX10,
+    totalRateX10,
+    violenceRateX10,
+    asbOrderRateX10,
+    burglaryRobberyRateX10,
+    vehicleRateX10,
+    percentileRank,
+    hexFlags,
+  };
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -518,6 +678,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hasBuses = raw.hasBuses;
   }
 
+  let hasCrime: boolean | undefined;
+  if (raw.hasCrime !== undefined) {
+    if (typeof raw.hasCrime !== "boolean") {
+      throw new Error(
+        'Invalid snapshot manifest: "hasCrime" must be a boolean.',
+      );
+    }
+    hasCrime = raw.hasCrime;
+  }
+
   let sources: Record<string, string> | undefined;
   if (raw.sources !== undefined) {
     if (!isPlainObject(raw.sources)) {
@@ -552,6 +722,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     delayProfiles,
     ...(hasCycles !== undefined ? { hasCycles } : {}),
     ...(hasBuses !== undefined ? { hasBuses } : {}),
+    ...(hasCrime !== undefined ? { hasCrime } : {}),
     ...(sources ? { sources } : {}),
   };
 }
@@ -591,8 +762,11 @@ export function formatSnapshotManifestNotice(
 async function fetchBinaryAsset(
   url: string,
   fetchImpl: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  const response = await fetchImpl(url);
+  const response = await (signal
+    ? fetchImpl(url, { signal })
+    : fetchImpl(url));
   if (!response.ok) {
     throw new Error(
       `Failed to fetch snapshot asset ${url} (HTTP ${response.status}).`,
@@ -632,16 +806,63 @@ async function fetchOptionalCycles(
   }
 }
 
+async function fetchBinaryAssetWithTimeout(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<Uint8Array> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(
+        new Error(
+          `Timed out fetching snapshot asset ${url} after ${timeoutMs} ms.`,
+        ),
+      );
+    }, Math.max(0, timeoutMs));
+  });
+
+  try {
+    return await Promise.race([
+      fetchBinaryAsset(url, fetchImpl, controller.signal),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function fetchOptionalCrime(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number = DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS,
+): Promise<CrimeSnapshot | undefined> {
+  // Missing, malformed, or stalled crime tables must never block core snapshots.
+  try {
+    const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
+    return parseCrimeBinary(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Load and validate the four binary snapshot files (v1 timetable/delays/walks,
- * v1, v2, or v3 rents), optional manifest.json, and optional h3_cycles.bin from
- * an R2 base URL.
+ * v1, v2, or v3 rents), optional manifest.json, optional h3_cycles.bin, and
+ * optional crime.bin from an R2 base URL.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
+  options?: LoadRemoteSnapshotsOptions,
 ): Promise<RemoteSnapshotBundle> {
   const trimmed = baseUrl.replace(/\/+$/, "");
+  const optionalCrimeTimeoutMs =
+    options?.optionalCrimeTimeoutMs ?? DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS;
   const manifestPromise = fetchOptionalManifest(
     `${trimmed}/manifest.json`,
     fetchImpl,
@@ -651,6 +872,15 @@ export async function loadRemoteSnapshots(
       ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, fetchImpl)
       : undefined,
   );
+  const crimePromise = manifestPromise.then((manifest) =>
+    manifest?.hasCrime === true
+      ? fetchOptionalCrime(
+          `${trimmed}/crime.bin`,
+          fetchImpl,
+          optionalCrimeTimeoutMs,
+        )
+      : undefined,
+  );
   const [
     timetableBytes,
     delaysBytes,
@@ -658,6 +888,7 @@ export async function loadRemoteSnapshots(
     rentsBytes,
     manifest,
     cyclesResult,
+    crime,
   ] = await Promise.all([
     fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
     fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
@@ -665,6 +896,7 @@ export async function loadRemoteSnapshots(
     fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
     manifestPromise,
     cyclesPromise,
+    crimePromise,
   ]);
 
   const timetable = parseTimetableHeader(timetableBytes);
@@ -683,6 +915,7 @@ export async function loadRemoteSnapshots(
     walks,
     ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
+    ...(crime ? { crime } : {}),
     ...(manifest ? { manifest } : {}),
   };
 }

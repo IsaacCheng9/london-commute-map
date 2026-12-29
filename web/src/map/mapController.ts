@@ -927,7 +927,16 @@ export class CommuteMapController {
       station && walkMins >= 0
         ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `
         : "";
-    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}`;
+    let crimeSuffix = "";
+    if (this.overlayMode === "crime") {
+      const crimeRate = Number(props.crimeRatePer1k ?? 0);
+      const crimeText =
+        Number.isFinite(crimeRate) && crimeRate > 0
+          ? `${crimeRate.toFixed(1)}/1k`
+          : "No data";
+      crimeSuffix = ` \u00b7 Crime ${crimeText}`;
+    }
+    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${crimeSuffix}`;
 
     if (nextText !== this.lastTooltipText) {
       this.tooltipEl.textContent = nextText;

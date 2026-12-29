@@ -1,6 +1,8 @@
 import {
   COMMUTE_LEGEND_STOPS,
+  CRIME_LEGEND_STOPS,
   MAX_RENT_UNCAPPED_GBP,
+  NO_CRIME_FILL,
   NO_RENT_FILL,
   RENT_EXCLUDED_FILL,
   RENT_LEGEND_STOPS,
@@ -269,6 +271,7 @@ export class ControlPanel {
 
   private readonly overlayCommuteBtn: HTMLButtonElement;
   private readonly overlayRentBtn: HTMLButtonElement;
+  private readonly overlayCrimeBtn: HTMLButtonElement;
   private readonly legendTitleEl: HTMLElement;
   private readonly legendBarEl: HTMLDivElement;
   private readonly legendLabelsEl: HTMLDivElement;
@@ -734,6 +737,7 @@ export class ControlPanel {
     this.overlayCommuteBtn = document.createElement("button");
     this.overlayCommuteBtn.type = "button";
     this.overlayCommuteBtn.className = "segmented-control__btn";
+    this.overlayCommuteBtn.dataset.overlayMode = "commute";
     this.overlayCommuteBtn.textContent = "Commute";
     this.overlayCommuteBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("commute");
@@ -742,11 +746,25 @@ export class ControlPanel {
     this.overlayRentBtn = document.createElement("button");
     this.overlayRentBtn.type = "button";
     this.overlayRentBtn.className = "segmented-control__btn";
+    this.overlayRentBtn.dataset.overlayMode = "rent";
     this.overlayRentBtn.textContent = "Rent";
     this.overlayRentBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("rent");
     });
-    overlayToggle.append(this.overlayCommuteBtn, this.overlayRentBtn);
+
+    this.overlayCrimeBtn = document.createElement("button");
+    this.overlayCrimeBtn.type = "button";
+    this.overlayCrimeBtn.className = "segmented-control__btn";
+    this.overlayCrimeBtn.dataset.overlayMode = "crime";
+    this.overlayCrimeBtn.textContent = "Crime";
+    this.overlayCrimeBtn.addEventListener("click", () => {
+      this.handlers.onOverlayModeChange("crime");
+    });
+    overlayToggle.append(
+      this.overlayCommuteBtn,
+      this.overlayRentBtn,
+      this.overlayCrimeBtn,
+    );
     overlayRow.append(overlayLabel, overlayToggle);
 
     filterSection.append(
@@ -843,7 +861,7 @@ export class ControlPanel {
 
     const isDemo = state.engineSource === "demo";
     this.subtitle.textContent = isDemo
-      ? "Demo reliability and housing figures are illustrative."
+      ? "Demo reliability, housing and crime figures are illustrative."
       : "Door-to-Door Reliability & Late-Night Isochrones";
     this.demoBadge.hidden = !isDemo;
     this.demoBadge.textContent = isDemo ? "Demo mode" : "";
@@ -1068,6 +1086,18 @@ export class ControlPanel {
       "aria-pressed",
       String(state.overlayMode === "rent"),
     );
+    this.overlayCrimeBtn.classList.toggle(
+      "is-active",
+      state.overlayMode === "crime",
+    );
+    this.overlayCrimeBtn.setAttribute(
+      "aria-pressed",
+      String(state.overlayMode === "crime"),
+    );
+    this.overlayCrimeBtn.disabled = !state.hasCrime;
+    this.overlayCrimeBtn.title = !state.hasCrime
+      ? "Crime data unavailable in this snapshot"
+      : "";
 
     this.renderLegend(
       state.overlayMode,
@@ -1488,11 +1518,17 @@ export class ControlPanel {
     rentBedrooms: RentBedroomBand,
   ): void {
     const stops =
-      overlayMode === "commute" ? COMMUTE_LEGEND_STOPS : RENT_LEGEND_STOPS;
+      overlayMode === "commute"
+        ? COMMUTE_LEGEND_STOPS
+        : overlayMode === "crime"
+          ? CRIME_LEGEND_STOPS
+          : RENT_LEGEND_STOPS;
     this.legendTitleEl.textContent =
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
-        : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
+        : overlayMode === "crime"
+          ? "Residential Crime Rate (per 1k / yr)"
+          : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
@@ -1508,6 +1544,9 @@ export class ControlPanel {
       this.legendKey("Unreachable", UNREACHABLE_FILL),
       ...(overlayMode === "rent"
         ? [this.legendKey("No Rent Data", NO_RENT_FILL)]
+        : []),
+      ...(overlayMode === "crime"
+        ? [this.legendKey("No Crime Data", NO_CRIME_FILL)]
         : []),
       ...(rentCapped
         ? [this.legendKey("Excluded by Rent Filter", RENT_EXCLUDED_FILL)]
