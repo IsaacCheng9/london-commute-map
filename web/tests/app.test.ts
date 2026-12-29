@@ -506,6 +506,37 @@ describe("application routing and map interactions", () => {
     );
   });
 
+  it("formats sold prices of GBP 1M or more in millions in the tooltip and inspector", async () => {
+    const housing = {
+      medianRentGbp: 2400,
+      medianRent1BedGbp: 2400,
+      medianRent2BedGbp: 3100,
+      medianRent3BedGbp: 4200,
+      medianPriceKGbp: 1050,
+    };
+    listeners.get("mousemove")!({
+      point: { x: 200, y: 300 },
+      features: [{ properties: { h3Index, activeMins: 25, ...housing } }],
+    });
+    expect(el(".map-tooltip").textContent).toBe(
+      "25 min \u00b7 Rent (1-bed) \u00a32,400/mo \u00b7 Sale \u00a31.05M",
+    );
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: { ...explanation, ...housing },
+    });
+    expect(el(".housing-metric:first-child strong").textContent).toBe(
+      "\u00a32,400/mo",
+    );
+    expect(el(".housing-metric:last-child strong").textContent).toBe(
+      "\u00a31.05M",
+    );
+  });
+
   it("rounds the P90 tail to at most one decimal place", async () => {
     clickMap();
     const q = next("EXPLAIN_HEX");
