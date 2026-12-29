@@ -2382,6 +2382,58 @@ describe("application routing and map interactions", () => {
     expect(document.activeElement).toBe(toggle);
   });
 
+  it("keeps coverage popover and shortlist drawer mutually exclusive while keeping both pills visible", async () => {
+    el(".hub-chip:first-child").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+
+    const badge = el(".coverage-badge");
+    const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const covPopover = el(".coverage-badge__popover");
+    const shortlistToggle = el(".shortlist-toggle") as HTMLButtonElement;
+    const shortlistDrawer = el("#shortlist-drawer");
+
+    // Both pills are visible together by default.
+    expect(badge.hidden).toBe(false);
+    expect(el("#shortlist-panel").hidden).toBe(false);
+    expect(covPopover.hidden).toBe(true);
+    expect(shortlistDrawer.hidden).toBe(true);
+
+    // Expanding the shortlist keeps the coverage pill visible.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(badge.hidden).toBe(false);
+    expect(covPopover.hidden).toBe(true);
+
+    // Opening the coverage popover collapses the shortlist drawer cleanly.
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    expect(shortlistDrawer.hidden).toBe(true);
+
+    // Re-expanding the shortlist closes the coverage popover cleanly.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(covPopover.hidden).toBe(true);
+
+    // Expanding the mobile control sheet closes an open coverage popover too.
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    el(".control-panel__mobile-toggle").click();
+    expect(covPopover.hidden).toBe(true);
+
+    // Escape closes an expanded shortlist without hiding the coverage badge.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(shortlistDrawer.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+  });
+
   it("throws when #shortlist-panel mount node is missing", async () => {
     vi.resetModules();
     document.body.innerHTML =

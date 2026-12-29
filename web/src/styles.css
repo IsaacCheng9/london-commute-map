@@ -1948,7 +1948,7 @@ select:focus-visible {
 
 @media (max-width: 768px) {
   .coverage-badge {
-    top: 66px;
+    top: 70px;
     left: 8px;
     transform: none;
     align-items: flex-start;
@@ -1956,7 +1956,7 @@ select:focus-visible {
   }
 
   .coverage-badge__pill {
-    max-width: calc(100vw - 16px);
+    max-width: calc(100vw - 139px);
   }
 
   .coverage-badge__toggle {
@@ -1971,5 +1971,11 @@ select:focus-visible {
 
   .coverage-badge__popover {
     width: min(312px, calc(100vw - 16px));
+  }
+}
+
+@media (max-width: 360px) {
+  .shortlist-drawer {
+    max-height: min(512px, calc(100vh - 364px));
   }
 }

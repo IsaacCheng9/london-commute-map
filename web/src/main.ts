@@ -302,6 +302,7 @@ function bootstrap(): void {
       const nextExpanded = !state.mobileSheetExpanded;
       if (nextExpanded) {
         shortlistPanel.collapse();
+        coverageBadge.closePopover();
       }
       setState({ mobileSheetExpanded: nextExpanded });
       refreshControlPanel();
@@ -363,9 +364,12 @@ function bootstrap(): void {
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
     },
     onExpandChange: (expanded: boolean) => {
-      if (expanded && state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
-        refreshControlPanel();
+      if (expanded) {
+        coverageBadge.closePopover();
+        if (state.mobileSheetExpanded) {
+          setState({ mobileSheetExpanded: false });
+          refreshControlPanel();
+        }
       }
     },
   });
@@ -385,7 +389,13 @@ function bootstrap(): void {
   mapPickBanner.append(mapPickText, mapPickCancelBtn);
   bannerHost.appendChild(mapPickBanner);
 
-  const coverageBadge = new CoverageBadge(bannerHost);
+  const coverageBadge = new CoverageBadge(bannerHost, {
+    onPopoverOpenChange: (open: boolean) => {
+      if (open) {
+        shortlistPanel.collapse();
+      }
+    },
+  });
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
