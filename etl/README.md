@@ -80,7 +80,7 @@ Always build both together, because walking times refer to stations by their pos
 
 TfL's timetables don't say how long it takes to reach platforms or change trains, so these are estimates:
 
-- Moving between a station entrance and platform takes 1 minute for sub-surface, DLR, Overground and National Rail platforms, 2 minutes for deep-level Tube and Elizabeth line platforms, and 3–4 minutes at deep-level stations with long escalators, lifts or large concourses (such as King's Cross St. Pancras, Angel and Hampstead).
+- Moving between a station entrance and platform takes 1 minute for sub-surface, DLR, Overground and National Rail platforms, 2 minutes for platforms on deep-level Tube lines and the Elizabeth line (including their surface stations), and 3–4 minutes at deep-level stations with long escalators, lifts or large concourses (such as King's Cross St. Pancras, Angel and Hampstead).
 - Changing lines at a station takes 4 minutes by default, or 5–6 minutes at major interchanges (such as Bank, King's Cross St. Pancras and Waterloo).
 - The Circle, District, Hammersmith & City and Metropolitan lines share platforms, so changing between them takes no extra time.
 - Stations up to 500 m apart are linked on foot. The walk assumes 4.8 km/h over 1.3 times the straight-line distance, plus the platform access time when entering or leaving or 4 minutes when changing trains.

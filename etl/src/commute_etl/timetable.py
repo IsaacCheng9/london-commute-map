@@ -56,7 +56,8 @@ _SHARED_PLATFORM_LINES = frozenset(
     {"Circle", "District", "Hammersmith & City", "Metropolitan"}
 )
 
-# Deep-level Tube and Elizabeth line platforms require escalators or lifts.
+# Tube lines with deep-level tunnels plus the Elizabeth line; all platforms on
+# these lines (including their surface stations) use the 2-minute baseline.
 _DEEP_LEVEL_LINES = frozenset(
     {
         "Bakerloo",
@@ -96,7 +97,6 @@ _DEEP_STATION_ACCESS_MINS: dict[str, int] = {
     "leicester square": 3,
     "liverpool street": 3,
     "london bridge": 3,
-    "monument": 3,
     "moorgate": 3,
     "old street": 3,
     "oxford circus": 3,
@@ -291,12 +291,36 @@ def _normalize_station_name(station_name: str) -> str:
     return stripped.casefold()
 
 
+def _lookup_station_override(
+    overrides: Mapping[str, int], station_name: str, default: int
+) -> int:
+    """Look up a station override, retrying without a leading 'London ' prefix.
+
+    Checks the exact normalised name first so stations such as 'London Bridge'
+    match before falling back for ATOC CIF terminus names such as 'London
+    Paddington' or 'London Liverpool Street'.
+
+    Args:
+        overrides: Mapping of normalised station names to minutes.
+        station_name: Station name from stop times.
+        default: Fallback value in minutes when no override matches.
+
+    Returns:
+        Matched override or default in minutes.
+    """
+    key = _normalize_station_name(station_name)
+    if key in overrides:
+        return overrides[key]
+    return overrides.get(key.removeprefix("london "), default)
+
+
 def _platform_access_mins(station_name: str, line_or_group: str) -> int:
     """Estimate entrance-to-platform walk time in whole minutes.
 
     Sub-surface, DLR, Overground, and National Rail platforms default to 1 min.
-    Deep-level Tube and Elizabeth line platforms default to 2 min, with 3-4 min
-    overrides at stations with long escalators, deep lifts, or large hubs.
+    Platforms on deep-level Tube lines and the Elizabeth line (including their
+    surface stations) default to 2 min, with 3-4 min overrides at stations with
+    long escalators, deep lifts, or large hubs.
 
     Args:
         station_name: Station name for the entrance.
@@ -305,13 +329,14 @@ def _platform_access_mins(station_name: str, line_or_group: str) -> int:
     Returns:
         Entrance-to-platform access time in minutes.
     """
-    if line_or_group == "shared" or not line_or_group.strip():
+    if line_or_group == "shared":
         return _SURFACE_ACCESS_MINS
     canonical_line = normalize_line_name(line_or_group)
     if canonical_line not in _DEEP_LEVEL_LINES:
         return _SURFACE_ACCESS_MINS
-    key = _normalize_station_name(station_name)
-    return _DEEP_STATION_ACCESS_MINS.get(key, _DEEP_ACCESS_MINS)
+    return _lookup_station_override(
+        _DEEP_STATION_ACCESS_MINS, station_name, _DEEP_ACCESS_MINS
+    )
 
 
 def _interchange_mins(station_name: str) -> int:
@@ -324,7 +349,7 @@ def _interchange_mins(station_name: str) -> int:
         Interchange time in minutes (CHANGE_MINS by default, or 5-6 min at
         curated mega-hubs).
     """
-    return _INTERCHANGE_MINS.get(_normalize_station_name(station_name), CHANGE_MINS)
+    return _lookup_station_override(_INTERCHANGE_MINS, station_name, CHANGE_MINS)
 
 
 def _build_transfers(

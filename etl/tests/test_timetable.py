@@ -278,10 +278,45 @@ def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
     assert timetable._platform_access_mins("Canary Wharf DLR Station", "DLR") == 1
     assert timetable._platform_access_mins("Canary Wharf", "Elizabeth") == 3
     assert timetable._platform_access_mins("Monument", "shared") == 1
-    assert timetable._platform_access_mins("Monument", "Northern") == 3
     assert timetable._interchange_mins("  BANK underground station ") == 6
     assert timetable._interchange_mins("Euston Underground Station") == 5
     assert timetable._interchange_mins("Finchley Central") == timetable.CHANGE_MINS
+
+
+def test_platform_access_handles_london_terminus_prefix() -> None:
+    """Match ATOC CIF 'London <Terminus>' names while keeping London Bridge."""
+    assert timetable._platform_access_mins("London Paddington", "Elizabeth") == 3
+    assert timetable._platform_access_mins("London Paddington", "shared") == 1
+    assert timetable._interchange_mins("London Paddington") == 5
+    assert timetable._platform_access_mins("London Liverpool Street", "Central") == 3
+    assert timetable._platform_access_mins("London Liverpool Street", "Elizabeth") == 3
+    assert timetable._interchange_mins("London Liverpool Street") == 5
+    assert timetable._platform_access_mins("London Bridge", "Jubilee") == 3
+    assert timetable._platform_access_mins("London Bridge", "Northern") == 3
+    assert timetable._interchange_mins("London Bridge") == timetable.CHANGE_MINS
+
+
+def test_build_out_of_station_transfer_from_mega_hub_uses_change_mins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use walk + CHANGE_MINS (+4) for out-of-station hub transfers."""
+    monkeypatch.setitem(_STATIONS, "S1", ("Bank", 51.500))
+    monkeypatch.setitem(_STATIONS, "S2", ("Cannon Street", 51.502))
+
+    _, _, walks, _ = _capture(
+        monkeypatch,
+        _trip("C1", "Central", [("S1", 480), ("S3", 490)]),
+        _trip("N1", "Northern", [("S1", 480), ("S3", 490)]),
+        _trip("D1", "District", [("S2", 480), ("S4", 490)]),
+    )
+
+    # Same-station Bank interchange uses the 6-minute mega-hub override.
+    assert walks["Bank (Central)", "Bank (Northern)"] == 6
+    # S1 and S2 are about 222 m apart (4 min walk); out-of-station transfer
+    # adds CHANGE_MINS (4), not Bank's same-station interchange (6).
+    expected_osi = 4 + timetable.CHANGE_MINS
+    assert walks["Bank (Central)", "Cannon Street (District)"] == expected_osi
+    assert walks["Cannon Street (District)", "Bank (Central)"] == expected_osi
 
 
 def test_build_clamps_transfer_weights_to_u8_max(

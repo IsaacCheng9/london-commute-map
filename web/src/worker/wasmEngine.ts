@@ -284,7 +284,8 @@ export class WasmEngine {
   }
 
   private mapLegs(legs: readonly JourneyLeg[]): RouteLeg[] {
-    // Allow zero-minute entrance-to-platform transfers to share coordinates
+    // Support older snapshots built before platform access times were added,
+    // letting zero-minute entrance-to-platform transfers share coordinates
     // when a platform stop does not follow the "Station (Line)" naming pattern.
     const inferredById = new Map<number, readonly [number, number]>();
     const inferredByName = new Map<string, readonly [number, number]>();
