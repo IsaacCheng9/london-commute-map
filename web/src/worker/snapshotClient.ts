@@ -79,7 +79,15 @@ export interface SnapshotManifest {
   readonly hexes: number;
   readonly delayProfiles: number;
   readonly hasCycles?: boolean;
+  readonly hasBuses?: boolean;
   readonly sources?: Readonly<Record<string, string>>;
+}
+
+export interface RemoteBusSnapshotBundle {
+  readonly timetableBytes: Uint8Array;
+  readonly walksBytes: Uint8Array;
+  readonly timetable: TimetableHeader;
+  readonly walks: H3WalkSnapshot;
 }
 
 export interface RemoteSnapshotBundle {
@@ -500,6 +508,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hasCycles = raw.hasCycles;
   }
 
+  let hasBuses: boolean | undefined;
+  if (raw.hasBuses !== undefined) {
+    if (typeof raw.hasBuses !== "boolean") {
+      throw new Error(
+        'Invalid snapshot manifest: "hasBuses" must be a boolean.',
+      );
+    }
+    hasBuses = raw.hasBuses;
+  }
+
   let sources: Record<string, string> | undefined;
   if (raw.sources !== undefined) {
     if (!isPlainObject(raw.sources)) {
@@ -533,6 +551,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hexes,
     delayProfiles,
     ...(hasCycles !== undefined ? { hasCycles } : {}),
+    ...(hasBuses !== undefined ? { hasBuses } : {}),
     ...(sources ? { sources } : {}),
   };
 }
@@ -665,5 +684,35 @@ export async function loadRemoteSnapshots(
     ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
     ...(manifest ? { manifest } : {}),
+  };
+}
+
+/**
+ * Load and validate the optional combined rail+bus timetable and walk binaries
+ * (timetable_buses.bin and h3_walks_buses.bin) in parallel.
+ */
+export async function loadRemoteBusSnapshots(
+  baseUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<RemoteBusSnapshotBundle> {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  const [timetableBytes, walksBytes] = await Promise.all([
+    fetchBinaryAsset(`${trimmed}/timetable_buses.bin`, fetchImpl),
+    fetchBinaryAsset(`${trimmed}/h3_walks_buses.bin`, fetchImpl),
+  ]);
+
+  const timetable = parseTimetableHeader(timetableBytes);
+  const walks = parseH3WalksBinary(walksBytes);
+  if (walks.header.numStations > timetable.numStops) {
+    throw new Error(
+      `Bus walks station count (${walks.header.numStations}) exceeds bus timetable stop count (${timetable.numStops}).`,
+    );
+  }
+
+  return {
+    timetableBytes,
+    walksBytes,
+    timetable,
+    walks,
   };
 }

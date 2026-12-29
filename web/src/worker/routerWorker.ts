@@ -1,7 +1,9 @@
 import { LondonDemoEngine } from "./demoEngine";
 import {
   formatSnapshotManifestNotice,
+  loadRemoteBusSnapshots,
   loadRemoteSnapshots,
+  type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
 } from "./snapshotClient";
 import type {
@@ -11,7 +13,11 @@ import type {
   WorkerResponse,
 } from "./types";
 
-import { WasmEngine, type WasmRouterBindings } from "./wasmEngine";
+import {
+  BUS_WASM_NUM_DRAWS,
+  WasmEngine,
+  type WasmRouterBindings,
+} from "./wasmEngine";
 
 export interface RouterWorkerDeps {
   readonly postMessage: (message: WorkerResponse) => void;
@@ -20,7 +26,21 @@ export interface RouterWorkerDeps {
     "computeIsochrone" | "explainHex"
   >;
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
+  readonly loadBusSnapshots?: (
+    baseUrl: string,
+  ) => Promise<RemoteBusSnapshotBundle>;
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
+}
+
+interface WasmInitResult {
+  readonly source: EngineSource;
+  readonly railEngine: WasmEngine | null;
+  readonly baseUrl?: string;
+  readonly bindings?: WasmRouterBindings;
+  readonly snapshots?: RemoteSnapshotBundle;
+  readonly hasBuses: boolean;
+  readonly notice?: string;
+  readonly modes?: readonly string[];
 }
 
 /**
@@ -33,26 +53,37 @@ export function createRouterWorkerHandler(
   const demoEngine = deps.demoEngine ?? new LondonDemoEngine();
   const loadSnapshots =
     deps.loadSnapshots ?? ((baseUrl: string) => loadRemoteSnapshots(baseUrl));
+  const loadBusSnapshots =
+    deps.loadBusSnapshots ??
+    ((baseUrl: string) => loadRemoteBusSnapshots(baseUrl));
   const importWasm =
     deps.importWasm ??
     ((url: string) =>
       import(/* @vite-ignore */ url) as Promise<WasmRouterBindings>);
 
-  let wasmEngine: WasmEngine | null = null;
+  let railEngine: WasmEngine | null = null;
+  let busEngine: WasmEngine | null = null;
+  let initGeneration = 0;
   let activeSource: EngineSource = "demo";
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
 
-  async function tryInitWasmEngine(config: WorkerInitConfig): Promise<{
-    source: EngineSource;
-    notice?: string;
-    modes?: readonly string[];
-  }> {
+  function selectEngine(includeBuses?: boolean) {
+    if (includeBuses !== false && busEngine !== null) {
+      return busEngine;
+    }
+    return railEngine ?? demoEngine;
+  }
+
+  async function tryInitWasmEngine(
+    config: WorkerInitConfig,
+  ): Promise<WasmInitResult> {
     const baseUrl = config.snapshotBaseUrl?.trim();
     if (!baseUrl) {
-      wasmEngine = null;
       return {
         source: "demo",
+        railEngine: null,
+        hasBuses: false,
         notice:
           "Built-in Greater London demo network active. Set VITE_SNAPSHOT_BASE_URL to connect R2 binary snapshots and router-wasm.",
       };
@@ -69,27 +100,76 @@ export function createRouterWorkerHandler(
         throw new Error("Loaded module lacks WasmRouter.from_snapshots.");
       }
       await bindings.default();
-      wasmEngine = new WasmEngine(bindings, snapshots);
+      const nextRailEngine = new WasmEngine(bindings, snapshots);
 
       const modes =
         snapshots.manifest && snapshots.manifest.modes.length > 0
           ? [...snapshots.manifest.modes]
           : undefined;
+      const hasBuses = Boolean(snapshots.manifest?.hasBuses);
 
       return {
         source: "wasm",
+        railEngine: nextRailEngine,
+        baseUrl,
+        bindings,
+        snapshots,
+        hasBuses,
         notice: snapshots.manifest
           ? formatSnapshotManifestNotice(snapshots.manifest)
           : `Connected to router-wasm (${snapshots.walks.header.numHexes} H3 hexes, ${snapshots.walks.header.numStations} stations, ${snapshots.walks.header.numEdges} walk edges, ${snapshots.rents.header.numHexes} rent cells).`,
         ...(modes ? { modes } : {}),
       };
     } catch (error) {
-      wasmEngine = null;
       const detail = error instanceof Error ? error.message : String(error);
       return {
         source: "demo",
+        railEngine: null,
+        hasBuses: false,
         notice: `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
       };
+    }
+  }
+
+  async function loadBusesInBackground(
+    generation: number,
+    baseUrl: string,
+    bindings: WasmRouterBindings,
+    snapshots: RemoteSnapshotBundle,
+  ): Promise<void> {
+    try {
+      const bus = await loadBusSnapshots(baseUrl);
+      if (generation !== initGeneration) {
+        return;
+      }
+      const nextBusEngine = new WasmEngine(
+        bindings,
+        {
+          ...snapshots,
+          timetableBytes: bus.timetableBytes,
+          walksBytes: bus.walksBytes,
+          timetable: bus.timetable,
+          walks: bus.walks,
+        },
+        { numDraws: BUS_WASM_NUM_DRAWS },
+      );
+      if (generation !== initGeneration) {
+        return;
+      }
+      busEngine = nextBusEngine;
+      deps.postMessage({
+        type: "BUSES_READY",
+        available: true,
+      });
+    } catch {
+      if (generation !== initGeneration) {
+        return;
+      }
+      busEngine = null;
+      deps.postMessage({
+        type: "BUSES_READY",
+        available: false,
+      });
     }
   }
 
@@ -97,7 +177,14 @@ export function createRouterWorkerHandler(
     try {
       switch (message.type) {
         case "INIT": {
+          const generation = ++initGeneration;
+          busEngine = null;
           const initResult = await tryInitWasmEngine(message.config);
+          if (generation !== initGeneration) {
+            return;
+          }
+          railEngine = initResult.railEngine;
+          busEngine = null;
           activeSource = initResult.source;
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
@@ -105,16 +192,30 @@ export function createRouterWorkerHandler(
             type: "INIT_READY",
             requestId: message.requestId,
             engineSource: activeSource,
-            hasCycles: wasmEngine ? wasmEngine.hasCycles : true,
+            hasCycles: railEngine ? railEngine.hasCycles : true,
+            hasBuses: initResult.hasBuses,
             notice: snapshotNotice,
           });
+          if (
+            initResult.hasBuses &&
+            initResult.baseUrl &&
+            initResult.bindings &&
+            initResult.snapshots
+          ) {
+            void loadBusesInBackground(
+              generation,
+              initResult.baseUrl,
+              initResult.bindings,
+              initResult.snapshots,
+            );
+          }
           return;
         }
 
         case "COMPUTE_ISOCHRONE": {
-          const result = (wasmEngine ?? demoEngine).computeIsochrone(
-            message.payload,
-          );
+          const result = selectEngine(
+            message.payload.includeBuses,
+          ).computeIsochrone(message.payload);
           deps.postMessage({
             type: "ISOCHRONE_RESULT",
             payload: {
@@ -128,7 +229,7 @@ export function createRouterWorkerHandler(
         }
 
         case "EXPLAIN_HEX": {
-          const explanation = (wasmEngine ?? demoEngine).explainHex(
+          const explanation = selectEngine(message.includeBuses).explainHex(
             message.h3Index,
             message.mode,
             message.trip,

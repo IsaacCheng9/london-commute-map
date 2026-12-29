@@ -6,6 +6,7 @@ import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   parseH3WalksBinary,
+  type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import {
@@ -594,6 +595,7 @@ describe("routerWorker message handler", () => {
       requestId: 20,
       engineSource: "demo",
       hasCycles: true,
+      hasBuses: false,
       notice:
         "Remote WASM snapshots unavailable (HTTP 503 from R2); running built-in London demo engine.",
     });
@@ -642,6 +644,7 @@ describe("routerWorker message handler", () => {
       requestId: 30,
       engineSource: "demo",
       hasCycles: true,
+      hasBuses: false,
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
@@ -3561,5 +3564,462 @@ describe("routerWorker message handler", () => {
       expect(distantCell.nearestStationId).toBeUndefined();
       expect(distantCell.nearestStationName).toBeUndefined();
     }
+  });
+
+  it("boots railEngine immediately, loads busEngine asynchronously with 25 draws, and routes by includeBuses", async () => {
+    const busOnlyHex = "89194e699d7ffff";
+    const railBundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "2026-12-29",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: [
+          "Tube",
+          "DLR",
+          "Overground",
+          "Elizabeth line",
+          "National Rail",
+          "Bus",
+        ],
+        coverageNote: "Greater London rail and buses",
+        stations: 2,
+        hexes: 2,
+        delayProfiles: 14,
+        hasBuses: true,
+      },
+    };
+    const busBundle: RemoteBusSnapshotBundle = {
+      timetableBytes: new Uint8Array(40),
+      walksBytes: new Uint8Array(48),
+      timetable: {
+        ...railBundle.timetable,
+        numStops: 4,
+      },
+      walks: {
+        header: {
+          magic: "LCMW",
+          version: 1,
+          flags: 0,
+          numHexes: 3,
+          numStations: 3,
+          numEdges: 4,
+        },
+        hexH3Indices: [first, second, busOnlyHex],
+        stationEdgeOffsets: new Uint32Array([0, 2, 3, 4]),
+        edgeHexIds: new Uint16Array([0, 1, 1, 2]),
+        edgeWalkMins: new Uint8Array([4, 4, 7, 3]),
+      },
+    };
+
+    const railRouter = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn((..._args: unknown[]) => ({
+        num_hexes: 2,
+        scheduled_mins: [30, 15],
+        p50_mins: [32, 18],
+        p90_mins: [40, 25],
+      })),
+      explain_hex_with_access: vi.fn((id: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt(`0x${second}`),
+        best_station_name: "Canary Wharf",
+        walk_mins: 4,
+        scheduled_mins: 15,
+        p50_mins: 18,
+        p90_mins: 25,
+        dominant_risk: { summary: "Rail risk" },
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Jubilee Line",
+            mode: "Tube" as const,
+            from_stop_id: 0,
+            from_stop_name: "Canary Wharf",
+            to_stop_id: 1,
+            to_stop_name: "King's Cross St. Pancras",
+            duration_mins: 11,
+            p_cancel_bps: 50,
+            p90_delay_s: 120,
+          },
+        ],
+      })),
+    };
+
+    const busRouter = {
+      num_stops: () => 4,
+      num_hexes: () => 3,
+      stop_name: (id: number) =>
+        [
+          "Canary Wharf",
+          "King's Cross St. Pancras",
+          "Dalston Junction (Bus)",
+          "Dalston Junction",
+        ][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([
+          BigInt(`0x${first}`),
+          BigInt(`0x${second}`),
+          BigInt(`0x${busOnlyHex}`),
+        ]),
+      ),
+      query_isochrone_with_access: vi.fn((..._args: unknown[]) => ({
+        num_hexes: 3,
+        scheduled_mins: [28, 14, 22],
+        p50_mins: [30, 16, 25],
+        p90_mins: [36, 21, 31],
+      })),
+      explain_hex_with_access: vi.fn((id: number, ..._rest: unknown[]) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt(`0x${busOnlyHex}`),
+        best_station_name: "Dalston Junction (Bus)",
+        walk_mins: 3,
+        scheduled_mins: 22,
+        p50_mins: 25,
+        p90_mins: 31,
+        dominant_risk: { summary: "Bus congestion risk" },
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Bus 38",
+            mode: "Bus" as const,
+            from_stop_id: 2,
+            from_stop_name: "Dalston Junction (Bus)",
+            to_stop_id: 1,
+            to_stop_name: "King's Cross St. Pancras",
+            duration_mins: 15,
+            p_cancel_bps: 200,
+            p90_delay_s: 360,
+          },
+          {
+            kind: "Transfer" as const,
+            from_stop_id: 3,
+            from_stop_name: "Dalston Junction",
+            to_stop_id: 2,
+            to_stop_name: "Dalston Junction (Bus)",
+            duration_mins: 2,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+        ],
+      })),
+    };
+
+    let resolveBusLoad!: (bundle: RemoteBusSnapshotBundle) => void;
+    const busLoadPromise = new Promise<RemoteBusSnapshotBundle>((resolve) => {
+      resolveBusLoad = resolve;
+    });
+
+    const fromSnapshots = vi
+      .fn()
+      .mockReturnValueOnce(railRouter)
+      .mockReturnValueOnce(busRouter);
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => railBundle,
+      loadBusSnapshots: () => busLoadPromise,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: fromSnapshots },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    // INIT_READY fires immediately with hasBuses: true before buses finish loading.
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Queries before BUSES_READY use railEngine with 50 draws.
+    const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCross,
+        pinB: null,
+        maxCutoffMins: 60,
+        includeBuses: true,
+      },
+    });
+    expect(railRouter.query_isochrone_with_access).toHaveBeenCalled();
+    expect(railRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(50);
+    expect(busRouter.query_isochrone_with_access).not.toHaveBeenCalled();
+
+    // Complete background bus load and wait for microtasks.
+    resolveBusLoad(busBundle);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(messages.at(-1)).toEqual({
+      type: "BUSES_READY",
+      available: true,
+    });
+
+    // With includeBuses: true (or omitted), queries route to busEngine with 25 draws.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCross,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    expect(busRouter.query_isochrone_with_access).toHaveBeenCalled();
+    expect(busRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(25);
+    const busIso = messages.at(-1);
+    expect(busIso?.type).toBe("ISOCHRONE_RESULT");
+    if (busIso?.type === "ISOCHRONE_RESULT") {
+      expect(busIso.payload.cells.map((c) => c.h3Index)).toContain(busOnlyHex);
+    }
+
+    // EXPLAIN_HEX uses busEngine with 25 draws, maps Bus -> "bus", and keeps "(Bus)" stop coords/labels.
+    await handler({
+      type: "EXPLAIN_HEX",
+      requestId: 4,
+      h3Index: busOnlyHex,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCross,
+      pinB: null,
+      includeBuses: true,
+    });
+    expect(busRouter.explain_hex_with_access.mock.calls[0]?.[5]).toBe(25);
+    const busExplain = messages.at(-1);
+    expect(busExplain?.type).toBe("EXPLAIN_RESULT");
+    if (busExplain?.type === "EXPLAIN_RESULT") {
+      expect(busExplain.explanation.bestStationName).toBe(
+        "Dalston Junction (Bus)",
+      );
+      expect(busExplain.explanation.legs[0]?.mode).toBe("bus");
+      expect(busExplain.explanation.legs[0]?.fromCoords).toBeDefined();
+      expect(busExplain.explanation.legs[1]?.routeName).toBe("Transfer");
+      expect(busExplain.explanation.reliabilityNotice).toContain("25 draws");
+      expect(busExplain.explanation.reliabilityNotice).toContain(
+        "network-level congestion profiles",
+      );
+    }
+
+    // With includeBuses: false, queries continue to use railEngine (50 draws).
+    const railCallsBefore = railRouter.query_isochrone_with_access.mock.calls.length;
+    const busCallsBefore = busRouter.query_isochrone_with_access.mock.calls.length;
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 5,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCross,
+        pinB: null,
+        maxCutoffMins: 60,
+        includeBuses: false,
+      },
+    });
+    expect(railRouter.query_isochrone_with_access.mock.calls.length).toBe(
+      railCallsBefore,
+    );
+    expect(busRouter.query_isochrone_with_access.mock.calls.length).toBe(
+      busCallsBefore,
+    );
+    const railAgain = messages.at(-1);
+    expect(railAgain?.type).toBe("ISOCHRONE_RESULT");
+    if (railAgain?.type === "ISOCHRONE_RESULT") {
+      expect(railAgain.payload.cells.map((c) => c.h3Index)).not.toContain(
+        busOnlyHex,
+      );
+    }
+  });
+
+  it("emits BUSES_READY(false) without disturbing railEngine when background bus load fails", async () => {
+    const railBundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "2026-12-29",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: ["Tube"],
+        coverageNote: "Tube",
+        stations: 2,
+        hexes: 2,
+        delayProfiles: 14,
+        hasBuses: true,
+      },
+    };
+    const railRouter = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn((..._args: unknown[]) => ({
+        num_hexes: 2,
+        scheduled_mins: [30, 15],
+        p50_mins: [32, 18],
+        p90_mins: [40, 25],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => railBundle,
+      loadBusSnapshots: async () => {
+        throw new Error("HTTP 500 bus snapshot failed");
+      },
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => railRouter },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    expect(messages[1]).toEqual({
+      type: "BUSES_READY",
+      available: false,
+    });
+
+    // railEngine remains completely healthy after bus failure.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: hubToPinInput(getOfficeHub("kings_cross")),
+        pinB: null,
+        maxCutoffMins: 60,
+        includeBuses: true,
+      },
+    });
+    expect(messages[2]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+        engineSource: "wasm",
+      },
+    });
+  });
+
+  it("ignores stale in-flight bus snapshot loads when a newer INIT runs", async () => {
+    const railBundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "2026-12-29",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: ["Tube"],
+        coverageNote: "Tube",
+        stations: 2,
+        hexes: 2,
+        delayProfiles: 14,
+        hasBuses: true,
+      },
+    };
+    const busBundle: RemoteBusSnapshotBundle = {
+      timetableBytes: new Uint8Array(40),
+      walksBytes: new Uint8Array(48),
+      timetable: { ...railBundle.timetable, numStops: 2 },
+      walks: railBundle.walks,
+    };
+
+    const railRouter = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn((..._args: unknown[]) => ({
+        num_hexes: 2,
+        scheduled_mins: [30, 15],
+        p50_mins: [32, 18],
+        p90_mins: [40, 25],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    let resolveStaleBus!: (bundle: RemoteBusSnapshotBundle) => void;
+    const staleBusPromise = new Promise<RemoteBusSnapshotBundle>((resolve) => {
+      resolveStaleBus = resolve;
+    });
+
+    const fromSnapshots = vi.fn(() => railRouter);
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => railBundle,
+      loadBusSnapshots: () => staleBusPromise,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: fromSnapshots },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    // Run a second INIT (demo mode) while the first INIT's bus load is still pending.
+    await handler({
+      type: "INIT",
+      requestId: 2,
+      config: {},
+    });
+
+    // Resolve the stale bus load; it must be ignored completely.
+    resolveStaleBus(busBundle);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(messages.filter((m) => m.type === "BUSES_READY")).toHaveLength(0);
+    expect(fromSnapshots).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,6 +11,7 @@ import {
   LCMR_VERSION_V3,
   LCMT_HEADER_BYTES,
   LCMW_HEADER_BYTES,
+  loadRemoteBusSnapshots,
   loadRemoteSnapshots,
   parseDelaysHeader,
   parseH3WalksBinary,
@@ -1249,6 +1250,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       requestId: 1,
       engineSource: "wasm",
       hasCycles: false,
+      hasBuses: false,
       notice: expectedManifestNotice,
     });
     await withManifestHandler({
@@ -1279,6 +1281,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       requestId: 2,
       engineSource: "wasm",
       hasCycles: false,
+      hasBuses: false,
       notice: expectedFallbackNotice,
     });
     await withoutManifestHandler({
@@ -1422,5 +1425,124 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       expect(degraded.cyclesBytes).toBeUndefined();
       expect(degraded.cycles).toBeUndefined();
     }
+  });
+
+  it("validates optional hasBuses boolean on manifest.json", () => {
+    const withBusesTrue = parseSnapshotManifest({
+      ...validManifestInput,
+      hasBuses: true,
+    });
+    expect(withBusesTrue.hasBuses).toBe(true);
+
+    const withBusesFalse = parseSnapshotManifest({
+      ...validManifestInput,
+      hasBuses: false,
+    });
+    expect(withBusesFalse.hasBuses).toBe(false);
+
+    const omitted = parseSnapshotManifest(validManifestInput);
+    expect(omitted.hasBuses).toBeUndefined();
+    expect("hasBuses" in omitted).toBe(false);
+
+    for (const invalid of ["true", 1, null, {}]) {
+      expect(() =>
+        parseSnapshotManifest({
+          ...validManifestInput,
+          hasBuses: invalid,
+        }),
+      ).toThrow(/Invalid snapshot manifest.*"hasBuses"/);
+    }
+  });
+
+  it("loads and validates timetable_buses.bin and h3_walks_buses.bin via loadRemoteBusSnapshots", async () => {
+    const h3a = latLngToCell(51.5308, -0.1238, 9);
+    const h3b = latLngToCell(51.5462, -0.0755, 9);
+    const sortedH3 = [BigInt(`0x${h3a}`), BigInt(`0x${h3b}`)].sort((x, y) =>
+      x < y ? -1 : x > y ? 1 : 0,
+    );
+
+    const busTimetable = buildRawLcmt({
+      numStops: 5,
+      numRoutes: 40,
+      numTrips: 1200,
+      numRouteStops: 600,
+      numStopTimes: 24000,
+      numTransfers: 90,
+      numStopRoutes: 400,
+    });
+    const busWalks = buildRawLcmw({
+      h3Values: sortedH3,
+      stationEdgeOffsets: [0, 1, 2, 2],
+      edgeHexIds: [0, 1],
+      edgeWalkMins: [3, 5],
+    });
+
+    const requestedUrls: string[] = [];
+    const bundle = await loadRemoteBusSnapshots(
+      "https://r2.example.test/v1/",
+      async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url === "https://r2.example.test/v1/timetable_buses.bin") {
+          return new Response(busTimetable.slice(0), { status: 200 });
+        }
+        if (url === "https://r2.example.test/v1/h3_walks_buses.bin") {
+          return new Response(busWalks.slice(0), { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      },
+    );
+
+    expect(requestedUrls.sort()).toEqual([
+      "https://r2.example.test/v1/h3_walks_buses.bin",
+      "https://r2.example.test/v1/timetable_buses.bin",
+    ]);
+    expect(bundle.timetable.numStops).toBe(5);
+    expect(bundle.walks.header.numStations).toBe(3);
+    expect(bundle.walks.header.numHexes).toBe(2);
+    expect(bundle.timetableBytes.byteLength).toBe(busTimetable.byteLength);
+    expect(bundle.walksBytes.byteLength).toBe(busWalks.byteLength);
+
+    // Reject HTTP failure on either bus asset.
+    await expect(
+      loadRemoteBusSnapshots("https://r2.example.test/v1", async (input) => {
+        const url = String(input);
+        if (url.endsWith("/timetable_buses.bin")) {
+          return new Response(busTimetable.slice(0), { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      }),
+    ).rejects.toThrow(/HTTP 404/);
+
+    // Reject malformed binary header.
+    await expect(
+      loadRemoteBusSnapshots("https://r2.example.test/v1", async (input) => {
+        const url = String(input);
+        if (url.endsWith("/timetable_buses.bin")) {
+          return new Response(new Uint8Array(40), { status: 200 });
+        }
+        return new Response(busWalks.slice(0), { status: 200 });
+      }),
+    ).rejects.toThrow(/magic mismatch/i);
+
+    // Reject station count exceeding timetable stop count.
+    const tooFewStops = buildRawLcmt({
+      numStops: 2,
+      numRoutes: 10,
+      numTrips: 100,
+      numRouteStops: 50,
+      numStopTimes: 1000,
+      numTransfers: 10,
+      numStopRoutes: 30,
+    });
+    await expect(
+      loadRemoteBusSnapshots("https://r2.example.test/v1", async (input) => {
+        const url = String(input);
+        if (url.endsWith("/timetable_buses.bin")) {
+          return new Response(tooFewStops.slice(0), { status: 200 });
+        }
+        return new Response(busWalks.slice(0), { status: 200 });
+      }),
+    ).rejects.toThrow(/station count \(3\) exceeds bus timetable stop count \(2\)/i);
   });
 });
