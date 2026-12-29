@@ -1904,8 +1904,8 @@ def test_ppd_sample_metadata_direct_and_deduplicated_fallbacks(
                 f"SW1A 1AC,{lat1},{lon1},LSOA1,MSOA1,LAD1",
                 f"SW1A 1AD,{lat1},{lon1},LSOA1,MSOA1,LAD1",
                 # h_two_lsoas: 2 postcodes in LSOA1 (4 sales, med 475k) and 1
-                # in LSOA2 (3 sales, med 800k) -> median(475k, 800k) = 637.5k
-                # (rounds to 638k), deduplicated count = 4 + 3 = 7.
+                # in LSOA2 (3 sales, med 800k) -> postcode-weighted median
+                # [475k, 475k, 800k] = 475k, deduplicated count = 4 + 3 = 7.
                 f"SW1A 2AA,{lat2},{lon2},LSOA1,MSOA1,LAD1",
                 f"SW1A 2AB,{lat2},{lon2},LSOA1,MSOA1,LAD1",
                 f"SW1A 2AC,{lat2},{lon2},LSOA2,MSOA1,LAD1",
@@ -1969,9 +1969,9 @@ def test_ppd_sample_metadata_direct_and_deduplicated_fallbacks(
     # LSOA1 donor fallback with 3 postcodes in LSOA1: 4 sales (NOT 12).
     assert by_hex[h_lsoa_multi_pc] == (475, 4, _days_since_epoch(date(2025, 4, 5)))
     # Hex spanning LSOA1 (2 postcodes, 4 sales, 475k) + LSOA2 (1 postcode,
-    # 3 sales, 800k): median(475, 800) = 637.5 -> 638, count = 4 + 3 = 7,
-    # max date = 2025-08-18.
-    assert by_hex[h_two_lsoas] == (638, 7, _days_since_epoch(date(2025, 8, 18)))
+    # 3 sales, 800k): postcode-weighted median([475, 475, 800]) = 475,
+    # deduplicated count = 4 + 3 = 7, max date = 2025-08-18.
+    assert by_hex[h_two_lsoas] == (475, 7, _days_since_epoch(date(2025, 8, 18)))
     # MSOA1 fallback with 2 postcodes in same MSOA1: 7 sales (NOT 14),
     # prices [400, 450, 500, 700, 800, 900, 900] -> med 700k.
     assert by_hex[h_msoa_fb] == (700, 7, _days_since_epoch(date(2025, 8, 18)))
@@ -1981,6 +1981,77 @@ def test_ppd_sample_metadata_direct_and_deduplicated_fallbacks(
     assert by_hex[h_lsoa2_donor] == (800, 3, _days_since_epoch(date(2025, 8, 18)))
     # Unqualified hex: price=0 -> count=0 and last_sold_days=0.
     assert by_hex[h_none] == (0, 0, 0)
+
+
+def test_ppd_fallback_weights_prices_by_postcode_and_deduplicates_counts(
+    tmp_path: Path,
+) -> None:
+    """Weight fallback prices by postcode count while deduplicating counts."""
+    (
+        (h_target, lat_t, lon_t),
+        (h_donor_a, lat_a, lon_a),
+        (h_donor_b, lat_b, lon_b),
+    ) = _distinct_london_hexes(3)
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd",
+                # Target hex: 2 postcodes in LSOA_A, 1 postcode in LSOA_B,
+                # and 0 direct sales so it falls back to LSOA level.
+                f"SW1A 1AA,{lat_t},{lon_t},LSOA_A",
+                f"SW1A 1AB,{lat_t},{lon_t},LSOA_A",
+                f"SW1A 1AC,{lat_t},{lon_t},LSOA_B",
+                # Donor hexes hold the qualifying sales for LSOA_A and LSOA_B.
+                f"SW1A 2AA,{lat_a},{lon_a},LSOA_A",
+                f"SW1A 3AA,{lat_b},{lon_b},LSOA_B",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ppd_csv = tmp_path / "ppd.csv"
+    ppd_csv.write_text(
+        "\n".join(
+            [
+                "price,postcode,date_of_transfer",
+                # LSOA_A: 3 sales, median 400k, max date 2025-05-10.
+                "350000,SW1A 2AA,2025-03-01",
+                "400000,SW1A 2AA,2025-04-01",
+                "450000,SW1A 2AA,2025-05-10",
+                # LSOA_B: 4 sales, median 700k, max date 2025-09-20.
+                "600000,SW1A 3AA,2025-06-01",
+                "650000,SW1A 3AA,2025-07-01",
+                "750000,SW1A 3AA,2025-08-01",
+                "800000,SW1A 3AA,2025-09-20",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    table = rents.build_rents_table(
+        postcodes_path=postcodes_csv,
+        ppd_path=ppd_csv,
+        min_ppd_sales=3,
+    )
+    by_hex = {
+        row["hex_h3"]: (
+            row["median_price_k_gbp"],
+            row["price_sales_count"],
+            row["last_sold_days"],
+        )
+        for row in table.to_dicts()
+    }
+
+    # Postcode-count weighted median([400, 400, 700]) = 400 (not 550),
+    # deduplicated sales count = 3 + 4 = 7 (not 3 + 3 + 4 = 10), and max date
+    # across both LSOAs = 2025-09-20.
+    assert by_hex[h_target] == (400, 7, _days_since_epoch(date(2025, 9, 20)))
+    assert by_hex[h_donor_a] == (400, 3, _days_since_epoch(date(2025, 5, 10)))
+    assert by_hex[h_donor_b] == (700, 4, _days_since_epoch(date(2025, 9, 20)))
 
 
 def test_ppd_winning_level_is_atomic_and_never_mixes_fallback_date(
@@ -2037,7 +2108,7 @@ def test_ppd_winning_level_is_atomic_and_never_mixes_fallback_date(
     assert by_hex[h_peer] == (475, 4, _days_since_epoch(date(2026, 2, 10)))
 
 
-def test_ppd_without_date_column_and_pre_epoch_dates_zero_last_sold_days(
+def test_ppd_last_sold_days_handles_missing_pre_epoch_and_far_future_dates(
     tmp_path: Path,
 ) -> None:
     """Handle absent, pre-epoch, and far-future PPD transfer dates."""

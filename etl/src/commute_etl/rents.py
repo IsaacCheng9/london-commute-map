@@ -902,9 +902,10 @@ def _aggregate_ppd_prices_by_hex(
 
     Hexes (and fallback geographies) with fewer than `min_ppd_sales`
     transactions fall back to the next coarser level (`hex -> lsoa -> msoa ->
-    lad`) so thin hexes do not surface single-sale outliers. Fallback
-    geographies are deduplicated per `(hex_h3, geo_col)` before aggregating so
-    multiple postcodes in the same area never double-count its sales, and
+    lad`) so thin hexes do not surface single-sale outliers. Fallback median
+    prices are weighted by postcode count (matching ONS rents), while
+    fallback geographies are deduplicated per `(hex_h3, geo_col)` before
+    summing sales counts so each qualifying LSOA, MSOA, or LAD counts once.
     `(median_price_raw, price_sales_count_raw, last_sold_date)` are selected
     atomically from the same winning level.
 
@@ -948,20 +949,26 @@ def _aggregate_ppd_prices_by_hex(
         stats: pl.DataFrame,
         suffix: str,
     ) -> pl.DataFrame:
-        # Deduplicate (hex_h3, geo_col) before summing counts so multiple
+        # Weight fallback prices by postcode count (matching ONS rents), but
+        # deduplicate (hex_h3, geo_col) before summing counts so multiple
         # postcodes in the same area never double-count that area's sales.
-        return (
+        by_postcode = (
             postcodes.select("hex_h3", geo_col)
             .filter(pl.col(geo_col).is_not_null())
-            .unique(subset=["hex_h3", geo_col])
             .join(stats, on=geo_col, how="inner")
+        )
+        prices = by_postcode.group_by("hex_h3").agg(
+            pl.col(f"_price_{suffix}").median().alias(f"_price_{suffix}")
+        )
+        meta = (
+            by_postcode.unique(subset=["hex_h3", geo_col])
             .group_by("hex_h3")
             .agg(
-                pl.col(f"_price_{suffix}").median().alias(f"_price_{suffix}"),
                 pl.col(f"_n_{suffix}").sum().alias(f"_n_{suffix}"),
                 pl.col(f"_date_{suffix}").max().alias(f"_date_{suffix}"),
             )
         )
+        return prices.join(meta, on="hex_h3", how="inner")
 
     hex_direct = _level_stats("hex_h3", "hex")
     lsoa_fb = _hex_fallback("lsoa21cd", _level_stats("lsoa21cd", "lsoa"), "lsoa")
@@ -1018,41 +1025,38 @@ def _encode_u16_expr(col_name: str, *, scale: float = 1.0) -> pl.Expr:
     )
 
 
-def _encode_sales_count_expr(count_col: str, has_price: pl.Expr) -> pl.Expr:
-    """Clamp positive sales counts to u16 (1..=65535; 0 if no price).
+def _encode_sales_count_expr(count_col: str) -> pl.Expr:
+    """Clamp positive sales counts to u16 (1..=65535; 0 if null or <= 0).
 
     Args:
         count_col: Source UInt64 sales count column name.
-        has_price: Boolean expression indicating `median_price_k_gbp > 0`.
 
     Returns:
         Polars expression yielding UInt16 values.
     """
     count = pl.col(count_col).cast(pl.UInt64)
     return (
-        pl.when(has_price & count.is_not_null() & (count > 0))
+        pl.when(count.is_not_null() & (count > 0))
         .then(count.clip(1, U16_MAX))
         .otherwise(0)
         .cast(pl.UInt16)
     )
 
 
-def _encode_last_sold_days_expr(date_col: str, has_price: pl.Expr) -> pl.Expr:
+def _encode_last_sold_days_expr(date_col: str) -> pl.Expr:
     """Encode a sale date as days since 1970-01-01 UTC in 1..=65535.
 
-    Returns 0 when `has_price` is False, the date is null, or the date is on
-    or before 1970-01-01.
+    Returns 0 when the date is null or on or before 1970-01-01.
 
     Args:
         date_col: Source Date column name.
-        has_price: Boolean expression indicating `median_price_k_gbp > 0`.
 
     Returns:
         Polars expression yielding UInt16 values.
     """
     days = (pl.col(date_col) - pl.lit(_UNIX_EPOCH)).dt.total_days()
     return (
-        pl.when(has_price & days.is_not_null() & (days > 0))
+        pl.when(days.is_not_null() & (days > 0))
         .then(days.clip(1, U16_MAX))
         .otherwise(0)
         .cast(pl.UInt16)
@@ -1134,21 +1138,15 @@ def build_rents_table(
             pl.lit(None, dtype=pl.Date).alias("last_sold_date"),
         )
 
-    price_k_expr = _encode_u16_expr("median_price_raw", scale=1000.0)
-    has_price = price_k_expr > 0
     return base.select(
         pl.col("hex_h3").cast(pl.UInt64),
         *(
             _encode_u16_expr(f"{col}_raw", scale=1.0).alias(col)
             for col in RENT_BAND_COLUMNS
         ),
-        price_k_expr.alias("median_price_k_gbp"),
-        _encode_sales_count_expr("price_sales_count_raw", has_price).alias(
-            "price_sales_count"
-        ),
-        _encode_last_sold_days_expr("last_sold_date", has_price).alias(
-            "last_sold_days"
-        ),
+        _encode_u16_expr("median_price_raw", scale=1000.0).alias("median_price_k_gbp"),
+        _encode_sales_count_expr("price_sales_count_raw").alias("price_sales_count"),
+        _encode_last_sold_days_expr("last_sold_date").alias("last_sold_days"),
     ).sort("hex_h3")
 
 
