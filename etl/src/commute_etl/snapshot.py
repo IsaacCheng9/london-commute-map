@@ -22,7 +22,6 @@ from commute_etl.cif import (
     DEFAULT_BBOX as DEFAULT_CIF_BBOX,
 )
 from commute_etl.cif import (
-    _validate_bbox,
     build_rail_stop_times,
     merge_stop_times,
 )
@@ -50,7 +49,12 @@ from commute_etl.timetable import (
     build_timetable,
 )
 from commute_etl.transxchange import build_tfl_stop_times
-from commute_etl.walks import build_walks, deserialize_walks_bin, read_walks_bin
+from commute_etl.walks import (
+    _normalize_osm_paths,
+    build_walks,
+    deserialize_walks_bin,
+    read_walks_bin,
+)
 
 TIMETABLE_MAGIC = b"LCMT"
 TIMETABLE_VERSION = 1
@@ -927,40 +931,6 @@ def _require_input_file(path: Path, label: str) -> None:
         raise ValueError(f"{label} is not a regular file: {path}")
 
 
-def _normalize_snapshot_osm_paths(
-    osm_path: Path | Sequence[Path],
-) -> tuple[Path, ...]:
-    """Validate and unpack one or more `--osm` input file paths.
-
-    Args:
-        osm_path: Single OSM file path or non-empty sequence of OSM file paths.
-
-    Returns:
-        Non-empty tuple of validated regular OSM file paths.
-
-    Raises:
-        TypeError: If osm_path is a string/bytes or contains non-Path entries.
-        ValueError: If osm_path is empty or any entry is missing, a directory,
-            or not a regular file.
-    """
-    if isinstance(osm_path, Path):
-        paths: tuple[Path, ...] = (osm_path,)
-    elif isinstance(osm_path, (str, bytes)):
-        raise TypeError("osm_path must be a Path or sequence of Path objects")
-    else:
-        paths = tuple(osm_path)
-        if not paths:
-            raise ValueError("--osm must contain at least one file path")
-        for item in paths:
-            if not isinstance(item, Path):
-                raise TypeError(
-                    f"--osm entries must be Path objects, got {type(item).__name__}"
-                )
-    for path in paths:
-        _require_input_file(path, "--osm")
-    return paths
-
-
 def build_snapshot(
     *,
     out_dir: Path,
@@ -1051,6 +1021,7 @@ def build_snapshot(
 
     Raises:
         TypeError: If `osm_path` is a string/bytes or contains non-Path items.
+        FileNotFoundError: If an OSM file path does not exist.
         ValueError: If options are invalid, conflicting, or any artefact fails
             validation.
     """
@@ -1082,8 +1053,6 @@ def build_snapshot(
             raise ValueError("--cif-msn can only be used with --cif-archive")
         if cif_bbox != DEFAULT_CIF_BBOX:
             raise ValueError("--no-cif-bbox can only be used with --cif-archive")
-    else:
-        _validate_bbox(cif_bbox)
 
     if (
         isinstance(min_hsp_services, bool)
@@ -1156,7 +1125,7 @@ def build_snapshot(
 
     osm_paths: tuple[Path, ...] | None = None
     if osm_path is not None:
-        osm_paths = _normalize_snapshot_osm_paths(osm_path)
+        osm_paths = _normalize_osm_paths(osm_path)
         single_file_inputs.extend(("--osm", path) for path in osm_paths)
 
     if tfl_service_status_path is not None:
@@ -1269,7 +1238,7 @@ def build_snapshot(
         # 3. Build or copy and validate h3_walks.bin.
         if osm_paths is not None:
             walks_result = build_walks(
-                osm_path=osm_paths[0] if len(osm_paths) == 1 else osm_paths,
+                osm_path=osm_paths,
                 stations_path=staged_stations,
                 out_path=staged_walks,
             )
@@ -1491,9 +1460,6 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
     """
     try:
         parsed_sources = _parse_source_pairs(args.source)
-        osm_arg: Path | tuple[Path, ...] | None = None
-        if args.osm is not None:
-            osm_arg = args.osm[0] if len(args.osm) == 1 else tuple(args.osm)
         result = build_snapshot(
             out_dir=args.out_dir,
             stop_times_path=args.stop_times,
@@ -1510,7 +1476,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             tfl_arrivals_path=args.tfl_arrivals,
             hsp_path=args.hsp,
             min_hsp_services=args.min_hsp_services,
-            osm_path=osm_arg,
+            osm_path=args.osm,
             walks_bin_path=args.walks_bin,
             postcodes_path=args.postcodes,
             ons_rents_path=args.ons_rents,

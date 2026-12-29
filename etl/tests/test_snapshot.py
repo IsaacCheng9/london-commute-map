@@ -1893,7 +1893,7 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
 
     # Validation checks on osm_path sequence edge cases and collisions.
     stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
-    with pytest.raises(ValueError, match="at least one file path"):
+    with pytest.raises(ValueError, match="At least one OSM file path is required"):
         build_snapshot(out_dir=tmp_path / "e1", stop_times_path=stop_times, osm_path=[])
     with pytest.raises(TypeError, match="Path or sequence"):
         build_snapshot(
@@ -1901,7 +1901,13 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
             stop_times_path=stop_times,
             osm_path=str(osm_london),  # type: ignore[arg-type]
         )
-    with pytest.raises(ValueError, match="--osm does not exist"):
+    with pytest.raises(TypeError, match="OSM path entries must be Path objects"):
+        build_snapshot(
+            out_dir=tmp_path / "e2b",
+            stop_times_path=stop_times,
+            osm_path=[osm_london, str(osm_herts)],  # type: ignore[list-item]
+        )
+    with pytest.raises(FileNotFoundError, match="OSM file not found"):
         build_snapshot(
             out_dir=tmp_path / "e3",
             stop_times_path=stop_times,
@@ -1909,7 +1915,7 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
         )
     dir_as_osm = tmp_path / "osm_dir"
     dir_as_osm.mkdir()
-    with pytest.raises(ValueError, match="--osm is a directory"):
+    with pytest.raises(ValueError, match="OSM path is a directory"):
         build_snapshot(
             out_dir=tmp_path / "e4",
             stop_times_path=stop_times,

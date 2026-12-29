@@ -2290,11 +2290,16 @@ def build_tfl_delays(
         )
         input_paths.extend(arrival_files)
 
+    load_hsp_profiles = None
     if hsp_path is not None:
         # Import lazily to avoid a circular import because hsp_delays imports delays.
-        from commute_etl.hsp_delays import _resolve_hsp_parquet_files
+        from commute_etl.hsp_delays import (
+            _resolve_hsp_parquet_files,
+            load_hsp_delay_profiles,
+        )
 
         input_paths.extend(_resolve_hsp_parquet_files(hsp_path))
+        load_hsp_profiles = load_hsp_delay_profiles
 
     _validate_output_paths(
         out_path=out_path,
@@ -2321,15 +2326,14 @@ def build_tfl_delays(
         if service_status_files
         else {}
     )
-    hsp_profiles: dict[tuple[str, int], DelayProfile] = {}
-    if hsp_path is not None:
-        # Import lazily to avoid a circular import because hsp_delays imports delays.
-        from commute_etl.hsp_delays import load_hsp_delay_profiles
-
-        hsp_profiles = load_hsp_delay_profiles(
+    hsp_profiles: dict[tuple[str, int], DelayProfile] = (
+        load_hsp_profiles(
             hsp_path,
             min_matched_services=min_hsp_services,
         )
+        if hsp_path is not None and load_hsp_profiles is not None
+        else {}
+    )
     status_stats = _load_live_status_stats(status_files) if status_files else {}
     arrival_stats = (
         _load_live_arrival_stats(arrival_files, min_live_samples=min_live_samples)
