@@ -10,7 +10,7 @@ Try the live map at [london-commute-map.pages.dev](https://london-commute-map.pa
 
 Most commute maps assume every train runs on time. This one also models what happens when trains are late or cancelled, and how long it takes to get home late on a Saturday. Pick an office, and the map colours each neighbourhood by its door-to-door time, including walking and changes.
 
-![Commute times to King's Cross on real Tube and DLR timetables, with the 41-minute journey from Cutty Sark for Maritime Greenwich shown on the map and broken down step by step](https://github.com/user-attachments/assets/1d9c487c-90ef-406d-b2ca-1c9ae9ea2abd)
+![Commute times to King's Cross on real Tube and DLR timetables, with the 41-minute journey from Cutty Sark for Maritime Greenwich shown on the map and broken down step by step](https://github.com/user-attachments/assets/1d2625ab-015c-400b-a32b-501797462f9c)
 
 > [!NOTE]
 > The live site runs the Rust/WebAssembly routing engine on real Tube and DLR timetables, OpenStreetMap walking times, and ONS/HM Land Registry rents and sale prices. Overground, Elizabeth line, National Rail and empirical live delays are still in progress, so P50 and P90 currently match the scheduled timetable on the live site. Running `npm run dev` locally defaults to the built-in demo network for zero-setup startup. See [Project Status](#project-status) for details.
@@ -40,21 +40,21 @@ Most commute maps assume every train runs on time. This one also models what hap
 <details>
 <summary>Scheduled weekday morning commutes to King's Cross</summary>
 
-![Scheduled weekday morning commute times to King's Cross across Greater London on real Tube and DLR timetables](https://github.com/user-attachments/assets/ba507d11-e77b-4cc9-bbf5-580f2a516a53)
+![Scheduled weekday morning commute times to King's Cross across Greater London on real Tube and DLR timetables](https://github.com/user-attachments/assets/0bc3c9b5-538f-4ad0-bdd8-334256e85049)
 
 </details>
 
 <details>
 <summary>Areas that suit two workplaces (King's Cross and Canary Wharf)</summary>
 
-![Commute times that work for both King's Cross and Canary Wharf, showing the dual-workplace overlap across London](https://github.com/user-attachments/assets/10786d72-a55b-48db-8e76-c14a105a97ca)
+![Commute times that work for both King's Cross and Canary Wharf, showing the dual-workplace overlap across London](https://github.com/user-attachments/assets/30eda7f5-7261-4e4e-aaa7-7af4b863ff50)
 
 </details>
 
 <details>
 <summary>Areas within reach of King's Cross, coloured by 1-bed monthly rent</summary>
 
-![Areas within reach of King's Cross coloured by real ONS 1-bed monthly rent bands across London](https://github.com/user-attachments/assets/6d9f4541-0694-4c57-88fc-530a32d333b1)
+![Areas within reach of King's Cross coloured by real ONS 1-bed monthly rent bands across London](https://github.com/user-attachments/assets/08aebb24-ce8b-4fdb-9b64-60d7a2e7dcfc)
 
 </details>
 
@@ -170,7 +170,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 | Routing engine | Rust/WASM engine bundled with the Pages deploy and checked against a 150 KiB gzip size budget in CI; all four binary formats have shared cross-language golden tests |
 | Tube and DLR timetables | Built from TfL data for weekday mornings, weekday evenings and late Saturdays, with weekly automated snapshot refreshes via [`snapshot-refresh.yml`](.github/workflows/snapshot-refresh.yml) |
 | Walking times | Built from OpenStreetMap footpaths onto H3 resolution-9 cells |
-| Rents and sale prices | Automated via `rents prep` and `rents build`, writing `LCMR` v2 bedroom-band rents (`1-bed`, `2-bed`, `3-bed` and all) from ONS PIPR, ONSPD and HM Land Registry PPD |
+| Rents and sale prices | Automated via `rents prep` and `rents build`, writing `LCMR` v2 bedroom-band rents (`1-bed`, `2-bed`, `3-bed` and all) from ONS private rents (PIPR), ONS postcodes (ONSPD) and HM Land Registry Price Paid Data |
 | Delays and cancellations | `delays build` supports TfL Excess Journey Time (EJT) priors and live TfL recordings polled every 15 minutes and compacted nightly; empirical delay profiles are not yet enabled in the published snapshot |
 | Overground, Elizabeth line and National Rail | National Rail ATOC CIF parser (`rail timetable`) is ready and awaiting Rail Data Marketplace credentials; Overground and Elizabeth line timetables are not yet integrated |
 
