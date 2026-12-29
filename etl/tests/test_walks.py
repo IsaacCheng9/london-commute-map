@@ -1682,7 +1682,7 @@ class TestCycleMode:
     ) -> None:
         """Model home->station travel via reversed edges on one-way streets."""
         base_lat, base_lon = 51.5308, -0.1238
-        # Four isolated pairs separated by ~5 km so stations never cross-snap.
+        # Five isolated pairs separated by ~5 km so stations never cross-snap.
         p1_a = (base_lat, base_lon)
         p1_b = (_offset_lat_m(base_lat, 500.0), base_lon)
 
@@ -2137,6 +2137,73 @@ class TestCycleMode:
             walks._largest_scc_nodes(walks.WalkGraph(coords={}, adj={}, ways_parsed=0))
             == set()
         )
+
+    def test_largest_scc_nodes_breaks_size_ties_by_lowest_node_id(self) -> None:
+        """Select the equal-sized SCC with the lowest minimum node ID."""
+        # Insert the higher-ID component first so Tarjan visits it first.
+        high_first = walks.WalkGraph(
+            coords={
+                10: (51.5, -0.1),
+                11: (51.5, -0.1),
+                2: (51.5, -0.1),
+                3: (51.5, -0.1),
+            },
+            adj={
+                10: [(11, 1.0)],
+                11: [(10, 1.0)],
+                2: [(3, 1.0)],
+                3: [(2, 1.0)],
+            },
+            ways_parsed=2,
+        )
+        assert walks._largest_scc_nodes(high_first) == {2, 3}
+
+        low_first = walks.WalkGraph(
+            coords={
+                2: (51.5, -0.1),
+                3: (51.5, -0.1),
+                10: (51.5, -0.1),
+                11: (51.5, -0.1),
+            },
+            adj=high_first.adj,
+            ways_parsed=2,
+        )
+        assert walks._largest_scc_nodes(low_first) == {2, 3}
+
+    def test_cycle_snap_timing_uses_cycle_speed(self) -> None:
+        """Time station-to-graph snapping at cycle speed rather than walk speed."""
+        # Start at the H3 cell centre so a 250 m step lands in a distinct hex.
+        base_lat, base_lon = h3.cell_to_latlng(h3.latlng_to_cell(51.5308, -0.1238, 9))
+        # Place the nearest graph node roughly 250 m north of the station
+        # (within the 300 m snap limit). At 15 km/h (250 m/min) snap time is
+        # 1.0 min plus 2.0 min default cycle overhead = 3 min (vs 5 min at
+        # 4.8 km/h).
+        n1 = (_offset_lat_m(base_lat, 250.0), base_lon)
+        n2 = (_offset_lat_m(base_lat, 750.0), base_lon)
+
+        station_h3 = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
+        h3_n1 = h3.str_to_int(h3.latlng_to_cell(*n1, 9))
+        h3_n2 = h3.str_to_int(h3.latlng_to_cell(*n2, 9))
+        assert len({station_h3, h3_n1, h3_n2}) == 3
+
+        # 500 m ride between n1 and n2 at 15 km/h = 120 s (2 min).
+        graph = walks.WalkGraph(
+            coords={1: n1, 2: n2},
+            adj={1: [(2, 120.0)], 2: [(1, 120.0)]},
+            ways_parsed=1,
+        )
+        stations = [walks.Station(0, base_lat, base_lon, "Station")]
+
+        res = walks.compute_walks_table(graph, stations, access_mode="cycle")
+        assert res.snapped_stations == 1
+        assert res.unsnapped_stations == 0
+        # n1: 1 min snap + 2 min overhead = 3 min.
+        # n2: 1 min snap + 2 min overhead + 2 min ride = 5 min.
+        assert dict(res.table.station_edges(0)) == {
+            station_h3: 0,
+            h3_n1: 3,
+            h3_n2: 5,
+        }
 
     def test_build_walks_cycle_mode_timing_overhead_filtering_and_lcmw_roundtrip(
         self,

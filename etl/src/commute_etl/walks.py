@@ -452,7 +452,8 @@ def _cycle_way_directions(tags: Mapping[str, str] | Any) -> tuple[bool, bool]:
 
     Forward follows the way's node order (A -> B); backward runs against node
     order (B -> A). Respects oneway:bicycle overrides and contraflow cycleway
-    tags (cycleway=opposite*, cycleway:left=opposite*, cycleway:right=opposite*).
+    tags (cycleway=opposite*, cycleway:left=opposite*,
+    cycleway:right=opposite*, cycleway:both=opposite*).
 
     Args:
         tags: Mapping or osmium TagList supporting .get(key).
@@ -1055,17 +1056,11 @@ def compute_walks_table(
     max_walk_secs = max_walk_mins * 60.0
     if access_mode == "cycle" and graph.coords:
         scc_nodes = _largest_scc_nodes(graph)
-        snap_coords = (
-            {
-                node_id: coord
-                for node_id, coord in graph.coords.items()
-                if node_id in scc_nodes
-            }
-            if scc_nodes
-            else graph.coords
-        )
-        if not snap_coords:
-            snap_coords = graph.coords
+        snap_coords = {
+            node_id: coord
+            for node_id, coord in graph.coords.items()
+            if node_id in scc_nodes
+        }
     else:
         snap_coords = graph.coords
     grid = _SpatialGridIndex(snap_coords, max_snap_m)
