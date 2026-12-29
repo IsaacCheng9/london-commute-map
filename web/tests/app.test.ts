@@ -944,7 +944,23 @@ describe("application routing and map interactions", () => {
       "No mapped station within a 20-minute walk of SE15 4QN.",
     );
 
-    // 3. Clicking "Set workplace" updates pinA with the real place label, syncs URL, and recomputes.
+    // 3. Clicking "Set workplace" clears any active route overlay, updates pinA, syncs URL, and recomputes.
+    clickMap();
+    const explainBeforeWorkplace = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainBeforeWorkplace.requestId,
+      explanation: engine.explainHex(
+        explainBeforeWorkplace.h3Index,
+        explainBeforeWorkplace.mode,
+        explainBeforeWorkplace.trip,
+        explainBeforeWorkplace.pinA,
+        explainBeforeWorkplace.pinB,
+      ),
+    });
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+    expect(routeStops()?.features.length).toBeGreaterThan(0);
+
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
@@ -959,7 +975,9 @@ describe("application routing and map interactions", () => {
       lng: -0.0688,
       lat: 51.4712,
     });
-    expect(window.location.search).toBe("?a=51.4712,-0.0688&al=SE15%204QN");
+    expect(window.location.search).toBe(
+      `?a=51.4712,-0.0688&al=SE15%204QN&hex=${h3Index}`,
+    );
     expect(routeLines()?.features).toEqual([]);
     expect(routeStops()?.features).toEqual([]);
     expect(easeTo).toHaveBeenLastCalledWith(
@@ -1798,6 +1816,28 @@ describe("application routing and map interactions", () => {
     expect(startupResetBtn.disabled).toBe(true);
   });
 
+  it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    const coupleToggle = el(".couple-toggle input") as HTMLInputElement;
+    expect(resetBtn.disabled).toBe(true);
+
+    // Enable couple mode and pick a non-default Workplace B (Bank / Monument).
+    coupleToggle.click();
+    await route();
+    expect(resetBtn.disabled).toBe(false);
+
+    el(".pin-b-section .hub-chip:first-child").click();
+    await route();
+    expect(window.location.search).toBe("?couple=1&b=bank_monument");
+    expect(resetBtn.disabled).toBe(false);
+
+    // Turning couple mode back off hides Workplace B and returns URL/visible controls to defaults.
+    coupleToggle.click();
+    await route();
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+  });
+
   it("handles Reset clicked on a non-default URL before INIT_READY without throwing or duplicating COMPUTE_ISOCHRONE", async () => {
     vi.resetModules();
     requests.length = 0;
@@ -2052,8 +2092,6 @@ describe("hasNonDefaultState", () => {
     ["coupleMode", { coupleMode: true }],
     ["pinA (different hub)", { pinA: hubToPinInput(getOfficeHub("bank_monument")) }],
     ["pinA (custom pin)", { pinA: { lng: -0.12, lat: 51.53, label: "Custom A" } }],
-    ["pinB (different hub)", { pinB: hubToPinInput(getOfficeHub("farringdon")) }],
-    ["pinB (custom pin)", { pinB: { lng: -0.02, lat: 51.5, label: "Custom B" } }],
     ["selectedHexId", { selectedHexId: h3Index }],
   ];
 
@@ -2064,4 +2102,21 @@ describe("hasNonDefaultState", () => {
       expect(hasNonDefaultState(mutated)).toBe(true);
     },
   );
+
+  it("ignores a non-default remembered pinB when coupleMode is false", () => {
+    expect(
+      hasNonDefaultState({
+        ...createInitialAppState(),
+        coupleMode: false,
+        pinB: hubToPinInput(getOfficeHub("farringdon")),
+      }),
+    ).toBe(false);
+    expect(
+      hasNonDefaultState({
+        ...createInitialAppState(),
+        coupleMode: false,
+        pinB: { lng: -0.02, lat: 51.5, label: "Custom B" },
+      }),
+    ).toBe(false);
+  });
 });
