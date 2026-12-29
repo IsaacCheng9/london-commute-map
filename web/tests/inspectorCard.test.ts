@@ -223,3 +223,89 @@ describe("HexInspectorCard access mode copy", () => {
     );
   });
 });
+
+describe("HexInspectorCard sold-price sample metadata", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const oct14Days = Date.UTC(2026, 9, 14) / 86_400_000;
+
+  it("renders sample count and last sold date under Median Sold Price when present", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      medianPriceKGbp: 540,
+      priceSalesCount: 14,
+      lastSoldDays: oct14Days,
+    });
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    const metrics = container.querySelectorAll(".housing-metric");
+    expect(metrics).toHaveLength(2);
+    expect(metrics[0]?.querySelector(".housing-metric__meta")).toBeNull();
+
+    const priceBox = metrics[1]!;
+    const meta = priceBox.querySelector(".housing-metric__meta");
+    expect(meta?.textContent).toBe("14 sales \u00b7 last 14 Oct 2026");
+    expect(priceBox.lastElementChild).toBe(meta);
+  });
+
+  it("renders count-only and date-only variants when one field is absent", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({ medianPriceKGbp: 540, priceSalesCount: 1 }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".housing-metric__meta")?.textContent).toBe(
+      "1 sale",
+    );
+
+    card.render(
+      makeExplanation({ medianPriceKGbp: 540, lastSoldDays: oct14Days }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".housing-metric__meta")?.textContent).toBe(
+      "Last sold 14 Oct 2026",
+    );
+  });
+
+  it("omits .housing-metric__meta when sample metadata is absent or medianPriceKGbp is 0", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({ medianPriceKGbp: 540 }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".housing-metric__meta")).toBeNull();
+
+    card.render(
+      makeExplanation({
+        medianPriceKGbp: 0,
+        priceSalesCount: 14,
+        lastSoldDays: oct14Days,
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".housing-metric__meta")).toBeNull();
+  });
+});

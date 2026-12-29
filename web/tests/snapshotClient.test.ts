@@ -8,6 +8,7 @@ import {
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
+  LCMR_VERSION_V3,
   LCMT_HEADER_BYTES,
   LCMW_HEADER_BYTES,
   loadRemoteSnapshots,
@@ -144,6 +145,49 @@ function buildRawLcmrV2(params: {
   return buf;
 }
 
+function buildRawLcmrV3(params: {
+  h3Values: readonly bigint[];
+  medianRentGbp: readonly number[];
+  medianRent1BedGbp: readonly number[];
+  medianRent2BedGbp: readonly number[];
+  medianRent3BedGbp: readonly number[];
+  medianPriceKGbp: readonly number[];
+  priceSalesCount: readonly number[];
+  lastSoldDays: readonly number[];
+  version?: number;
+  flags?: number;
+}): ArrayBuffer {
+  const n = params.h3Values.length;
+  const buf = new ArrayBuffer(LCMR_HEADER_BYTES + 22 * n);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  writeAscii(bytes, 0, "LCMR");
+  view.setUint16(4, params.version ?? LCMR_VERSION_V3, true);
+  view.setUint16(6, params.flags ?? 0, true);
+  view.setUint32(8, n, true);
+
+  for (let i = 0; i < n; i += 1) {
+    view.setBigUint64(12 + i * 8, params.h3Values[i]!, true);
+  }
+  const columns = [
+    params.medianRentGbp,
+    params.medianRent1BedGbp,
+    params.medianRent2BedGbp,
+    params.medianRent3BedGbp,
+    params.medianPriceKGbp,
+    params.priceSalesCount,
+    params.lastSoldDays,
+  ];
+  let offset = 12 + 8 * n;
+  for (const col of columns) {
+    for (let i = 0; i < n; i += 1) {
+      view.setUint16(offset + i * 2, col[i]!, true);
+    }
+    offset += 2 * n;
+  }
+  return buf;
+}
+
 function buildRawLcmw(params: {
   h3Values: readonly bigint[];
   stationEdgeOffsets: readonly number[];
@@ -213,6 +257,8 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(emptyParsed.medianRent2BedGbp)).toEqual([]);
     expect(Array.from(emptyParsed.medianRent3BedGbp)).toEqual([]);
     expect(Array.from(emptyParsed.medianPriceKGbp)).toEqual([]);
+    expect(Array.from(emptyParsed.priceSalesCount)).toEqual([]);
+    expect(Array.from(emptyParsed.lastSoldDays)).toEqual([]);
 
     const oneHexBuf = buildRawLcmr({
       h3Values: [sortedBigInts[0]!],
@@ -228,9 +274,11 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(oneParsed.medianRent2BedGbp)).toEqual([0]);
     expect(Array.from(oneParsed.medianRent3BedGbp)).toEqual([0]);
     expect(Array.from(oneParsed.medianPriceKGbp)).toEqual([0]);
+    expect(Array.from(oneParsed.priceSalesCount)).toEqual([0]);
+    expect(Array.from(oneParsed.lastSoldDays)).toEqual([0]);
   });
 
-  it("parses valid empty 12-byte and multi-hex LCMR v2 buffers", () => {
+  it("parses valid empty 12-byte and multi-hex LCMR v2 buffers with zero-filled sample arrays", () => {
     const emptyV2 = buildRawLcmrV2({
       h3Values: [],
       medianRentGbp: [],
@@ -253,6 +301,8 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(parsedEmpty.medianRent2BedGbp)).toEqual([]);
     expect(Array.from(parsedEmpty.medianRent3BedGbp)).toEqual([]);
     expect(Array.from(parsedEmpty.medianPriceKGbp)).toEqual([]);
+    expect(Array.from(parsedEmpty.priceSalesCount)).toEqual([]);
+    expect(Array.from(parsedEmpty.lastSoldDays)).toEqual([]);
 
     const multiV2 = buildRawLcmrV2({
       h3Values: sortedBigInts,
@@ -276,6 +326,59 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(parsed.medianRent2BedGbp)).toEqual([2150, 1500, 3000]);
     expect(Array.from(parsed.medianRent3BedGbp)).toEqual([2850, 0, 3900]);
     expect(Array.from(parsed.medianPriceKGbp)).toEqual([540, 390, 810]);
+    expect(Array.from(parsed.priceSalesCount)).toEqual([0, 0, 0]);
+    expect(Array.from(parsed.lastSoldDays)).toEqual([0, 0, 0]);
+  });
+
+  it("parses valid empty 12-byte and multi-hex LCMR v3 buffers", () => {
+    const emptyV3 = buildRawLcmrV3({
+      h3Values: [],
+      medianRentGbp: [],
+      medianRent1BedGbp: [],
+      medianRent2BedGbp: [],
+      medianRent3BedGbp: [],
+      medianPriceKGbp: [],
+      priceSalesCount: [],
+      lastSoldDays: [],
+    });
+    expect(emptyV3.byteLength).toBe(12);
+    const parsedEmpty = parseRentsBinary(emptyV3);
+    expect(parsedEmpty.header).toEqual({
+      magic: "LCMR",
+      version: LCMR_VERSION_V3,
+      flags: 0,
+      numHexes: 0,
+    });
+    expect(parsedEmpty.hexH3Indices).toEqual([]);
+    expect(Array.from(parsedEmpty.priceSalesCount)).toEqual([]);
+    expect(Array.from(parsedEmpty.lastSoldDays)).toEqual([]);
+
+    const multiV3 = buildRawLcmrV3({
+      h3Values: sortedBigInts,
+      medianRentGbp: [2100, 1450, 2950],
+      medianRent1BedGbp: [1600, 1100, 2200],
+      medianRent2BedGbp: [2150, 1500, 3000],
+      medianRent3BedGbp: [2850, 0, 3900],
+      medianPriceKGbp: [540, 0, 810],
+      priceSalesCount: [14, 0, 1250],
+      lastSoldDays: [20740, 0, 20755],
+    });
+    expect(multiV3.byteLength).toBe(LCMR_HEADER_BYTES + 22 * 3);
+    const parsed = parseRentsBinary(multiV3);
+    expect(parsed.header).toEqual({
+      magic: "LCMR",
+      version: LCMR_VERSION_V3,
+      flags: 0,
+      numHexes: 3,
+    });
+    expect(parsed.hexH3Indices).toEqual(sortedHexes);
+    expect(Array.from(parsed.medianRentGbp)).toEqual([2100, 1450, 2950]);
+    expect(Array.from(parsed.medianRent1BedGbp)).toEqual([1600, 1100, 2200]);
+    expect(Array.from(parsed.medianRent2BedGbp)).toEqual([2150, 1500, 3000]);
+    expect(Array.from(parsed.medianRent3BedGbp)).toEqual([2850, 0, 3900]);
+    expect(Array.from(parsed.medianPriceKGbp)).toEqual([540, 0, 810]);
+    expect(Array.from(parsed.priceSalesCount)).toEqual([14, 0, 1250]);
+    expect(Array.from(parsed.lastSoldDays)).toEqual([20740, 0, 20755]);
   });
 
   async function readGoldenFile(filename: string): Promise<Uint8Array> {
@@ -491,8 +594,8 @@ describe("snapshotClient binary parsers", () => {
     rentWithExtra.set(validRent);
     expect(() => parseRentsBinary(rentWithExtra)).toThrow(/byte length/i);
 
-    // Unsupported LCMR versions, non-zero flags, and truncated/overlong v2 buffers
-    for (const badVersion of [0, 3]) {
+    // Unsupported LCMR versions, non-zero flags, and truncated/overlong v2/v3 buffers
+    for (const badVersion of [0, 4]) {
       expect(() =>
         parseRentsBinary(
           buildRawLcmrV2({
@@ -530,6 +633,21 @@ describe("snapshotClient binary parsers", () => {
         }),
       ),
     ).toThrow(/flags/i);
+    expect(() =>
+      parseRentsBinary(
+        buildRawLcmrV3({
+          h3Values: [sortedBigInts[0]!],
+          medianRentGbp: [2000],
+          medianRent1BedGbp: [1550],
+          medianRent2BedGbp: [2100],
+          medianRent3BedGbp: [2700],
+          medianPriceKGbp: [500],
+          priceSalesCount: [14],
+          lastSoldDays: [20740],
+          flags: 1,
+        }),
+      ),
+    ).toThrow(/flags/i);
 
     const validRentV2 = new Uint8Array(
       buildRawLcmrV2({
@@ -551,6 +669,29 @@ describe("snapshotClient binary parsers", () => {
     const rentV2WithExtra = new Uint8Array(31);
     rentV2WithExtra.set(validRentV2);
     expect(() => parseRentsBinary(rentV2WithExtra)).toThrow(/byte length/i);
+
+    const validRentV3 = new Uint8Array(
+      buildRawLcmrV3({
+        h3Values: [sortedBigInts[0]!],
+        medianRentGbp: [2000],
+        medianRent1BedGbp: [1550],
+        medianRent2BedGbp: [2100],
+        medianRent3BedGbp: [2700],
+        medianPriceKGbp: [500],
+        priceSalesCount: [14],
+        lastSoldDays: [20740],
+      }),
+    );
+    expect(validRentV3.byteLength).toBe(34);
+    expect(() => parseRentsBinary(validRentV3.subarray(0, 33))).toThrow(
+      /byte length/i,
+    );
+    expect(() => parseRentsBinary(validRentV3.subarray(0, 30))).toThrow(
+      /byte length/i,
+    );
+    const rentV3WithExtra = new Uint8Array(35);
+    rentV3WithExtra.set(validRentV3);
+    expect(() => parseRentsBinary(rentV3WithExtra)).toThrow(/byte length/i);
 
     // Non-ascending / duplicate hex_h3_indices in LCMR and LCMW
     expect(() =>
@@ -744,6 +885,58 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(bundle.rents.medianRent2BedGbp)).toEqual([1380, 2850]);
     expect(Array.from(bundle.rents.medianRent3BedGbp)).toEqual([1750, 3600]);
     expect(Array.from(bundle.rents.medianPriceKGbp)).toEqual([365, 760]);
+    expect(Array.from(bundle.rents.priceSalesCount)).toEqual([0, 0]);
+    expect(Array.from(bundle.rents.lastSoldDays)).toEqual([0, 0]);
+  });
+
+  it("loads and validates remote R2 snapshots when rents.bin is LCMR v3", async () => {
+    const assets: Record<string, ArrayBuffer> = {
+      "https://r2.example.test/v3/timetable.bin": buildRawLcmt({
+        numStops: 10,
+        numRoutes: 4,
+        numTrips: 120,
+        numRouteStops: 40,
+        numStopTimes: 2400,
+        numTransfers: 8,
+        numStopRoutes: 18,
+      }),
+      "https://r2.example.test/v3/delays.bin": buildRawLcmd(5),
+      "https://r2.example.test/v3/h3_walks.bin": buildRawLcmw({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        stationEdgeOffsets: [0, 1, 2],
+        edgeHexIds: [0, 1],
+        edgeWalkMins: [4, 9],
+      }),
+      "https://r2.example.test/v3/rents.bin": buildRawLcmrV3({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        medianRentGbp: [1320, 2780],
+        medianRent1BedGbp: [1050, 2100],
+        medianRent2BedGbp: [1380, 2850],
+        medianRent3BedGbp: [1750, 3600],
+        medianPriceKGbp: [365, 760],
+        priceSalesCount: [12, 37],
+        lastSoldDays: [20740, 20762],
+      }),
+    };
+
+    const mockFetch: typeof fetch = async (input) => {
+      const data = assets[String(input)];
+      if (!data) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(data.slice(0), { status: 200 });
+    };
+
+    const bundle = await loadRemoteSnapshots(
+      "https://r2.example.test/v3",
+      mockFetch,
+    );
+
+    expect(bundle.rents.header.version).toBe(LCMR_VERSION_V3);
+    expect(bundle.rents.header.numHexes).toBe(2);
+    expect(Array.from(bundle.rents.medianPriceKGbp)).toEqual([365, 760]);
+    expect(Array.from(bundle.rents.priceSalesCount)).toEqual([12, 37]);
+    expect(Array.from(bundle.rents.lastSoldDays)).toEqual([20740, 20762]);
   });
 });
 

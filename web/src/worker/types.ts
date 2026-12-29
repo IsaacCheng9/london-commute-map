@@ -406,6 +406,8 @@ export interface HexExplanation {
   readonly medianRent2BedGbp?: number;
   readonly medianRent3BedGbp?: number;
   readonly medianPriceKGbp: number;
+  readonly priceSalesCount?: number;
+  readonly lastSoldDays?: number;
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];
   readonly pinBOfficeCoords?: readonly [number, number];

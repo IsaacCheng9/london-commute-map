@@ -1098,4 +1098,39 @@ describe("LondonDemoEngine", () => {
       "No station within your 0-minute walk or cycle limit for P90 to King's Cross.",
     );
   });
+
+  it("populates deterministic sold-price sample metadata on explanations without bloating isochrone cells", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const pinB = hubToPinInput(canaryWharf);
+    const hex = engine.getStationHex("finsbury_park")!;
+    const minDays = Date.UTC(2026, 0, 1) / 86_400_000;
+    const maxDays = Date.UTC(2026, 11, 31) / 86_400_000;
+
+    const single = engine.explainHex(hex, "p90", "morning", pinA, null);
+    const singleRepeat = engine.explainHex(hex, "p90", "morning", pinA, null);
+    const couple = engine.explainHex(hex, "p90", "morning", pinA, pinB);
+
+    expect(single.medianPriceKGbp).toBeGreaterThan(0);
+    expect(single.priceSalesCount).toBeGreaterThanOrEqual(8);
+    expect(single.priceSalesCount).toBeLessThanOrEqual(42);
+    expect(single.lastSoldDays).toBeGreaterThanOrEqual(minDays);
+    expect(single.lastSoldDays).toBeLessThanOrEqual(maxDays);
+
+    expect(singleRepeat.priceSalesCount).toBe(single.priceSalesCount);
+    expect(singleRepeat.lastSoldDays).toBe(single.lastSoldDays);
+    expect(couple.priceSalesCount).toBe(single.priceSalesCount);
+    expect(couple.lastSoldDays).toBe(single.lastSoldDays);
+
+    const iso = engine.computeIsochrone({
+      requestId: 99,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    const cell = iso.cells.find((c) => c.h3Index === hex)!;
+    expect("priceSalesCount" in cell).toBe(false);
+    expect("lastSoldDays" in cell).toBe(false);
+  });
 });

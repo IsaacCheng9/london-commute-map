@@ -24,7 +24,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
-import { formatHousing } from "./housing";
+import { formatHousing, formatSoldPriceSample } from "./housing";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -243,6 +243,22 @@ export class HexInspectorCard {
     priceVal.className = "housing-metric__value";
     priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");
     priceBox.append(priceLabel, priceVal);
+
+    if (
+      Number.isFinite(explanation.medianPriceKGbp) &&
+      explanation.medianPriceKGbp > 0
+    ) {
+      const sampleText = formatSoldPriceSample(
+        explanation.priceSalesCount,
+        explanation.lastSoldDays,
+      );
+      if (sampleText !== null) {
+        const priceMeta = document.createElement("span");
+        priceMeta.className = "housing-metric__meta";
+        priceMeta.textContent = sampleText;
+        priceBox.append(priceMeta);
+      }
+    }
 
     housingSection.append(rentBox, priceBox);
 

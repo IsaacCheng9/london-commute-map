@@ -138,6 +138,8 @@ function makeMockBundle(): RemoteSnapshotBundle {
       medianRent2BedGbp: new Uint16Array([0]),
       medianRent3BedGbp: new Uint16Array([0]),
       medianPriceKGbp: new Uint16Array([512]),
+      priceSalesCount: new Uint16Array([0]),
+      lastSoldDays: new Uint16Array([0]),
     },
   };
 }
@@ -1007,6 +1009,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([]),
         medianRent3BedGbp: new Uint16Array([]),
         medianPriceKGbp: new Uint16Array([]),
+        priceSalesCount: new Uint16Array([]),
+        lastSoldDays: new Uint16Array([]),
       },
     };
 
@@ -1711,6 +1715,8 @@ describe("routerWorker message handler", () => {
       medianRent2BedGbp: new Uint16Array([2310]),
       medianRent3BedGbp: new Uint16Array([2970]),
       medianPriceKGbp: new Uint16Array([540]),
+      priceSalesCount: new Uint16Array([0]),
+      lastSoldDays: new Uint16Array([0]),
     });
 
     expect(v2Messages[1]).toMatchObject({
@@ -1747,6 +1753,10 @@ describe("routerWorker message handler", () => {
         medianPriceKGbp: 540,
       },
     });
+    if (v2Messages[2]?.type === "EXPLAIN_RESULT") {
+      expect(v2Messages[2].explanation.priceSalesCount).toBeUndefined();
+      expect(v2Messages[2].explanation.lastSoldDays).toBeUndefined();
+    }
 
     const v1Messages = await runWithRents({
       header: { magic: "LCMR", version: 1, flags: 0, numHexes: 1 },
@@ -1756,6 +1766,8 @@ describe("routerWorker message handler", () => {
       medianRent2BedGbp: new Uint16Array([0]),
       medianRent3BedGbp: new Uint16Array([0]),
       medianPriceKGbp: new Uint16Array([512]),
+      priceSalesCount: new Uint16Array([0]),
+      lastSoldDays: new Uint16Array([0]),
     });
 
     expect(v1Messages[1]).toMatchObject({
@@ -1791,6 +1803,88 @@ describe("routerWorker message handler", () => {
         medianPriceKGbp: 512,
       },
     });
+
+    const v3Messages = await runWithRents({
+      header: { magic: "LCMR", version: 3, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([540]),
+      priceSalesCount: new Uint16Array([18]),
+      lastSoldDays: new Uint16Array([20740]),
+    });
+
+    expect(v3Messages[2]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: {
+        h3Index: second,
+        medianPriceKGbp: 540,
+        priceSalesCount: 18,
+        lastSoldDays: 20740,
+      },
+    });
+    expect(v3Messages[1]?.type).toBe("ISOCHRONE_RESULT");
+    if (v3Messages[1]?.type === "ISOCHRONE_RESULT") {
+      for (const cell of v3Messages[1].payload.cells) {
+        expect("priceSalesCount" in cell).toBe(false);
+        expect("lastSoldDays" in cell).toBe(false);
+      }
+    }
+
+    // Omit sample metadata when medianPriceKGbp is 0 even if sample columns are non-zero.
+    const zeroPriceMessages = await runWithRents({
+      header: { magic: "LCMR", version: 3, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([0]),
+      priceSalesCount: new Uint16Array([18]),
+      lastSoldDays: new Uint16Array([20740]),
+    });
+    expect(zeroPriceMessages[2]?.type).toBe("EXPLAIN_RESULT");
+    if (zeroPriceMessages[2]?.type === "EXPLAIN_RESULT") {
+      expect(zeroPriceMessages[2].explanation.priceSalesCount).toBeUndefined();
+      expect(zeroPriceMessages[2].explanation.lastSoldDays).toBeUndefined();
+    }
+
+    // Leave zero sample fields undefined when only count or only date is populated.
+    const countOnlyMessages = await runWithRents({
+      header: { magic: "LCMR", version: 3, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([540]),
+      priceSalesCount: new Uint16Array([18]),
+      lastSoldDays: new Uint16Array([0]),
+    });
+    expect(countOnlyMessages[2]?.type).toBe("EXPLAIN_RESULT");
+    if (countOnlyMessages[2]?.type === "EXPLAIN_RESULT") {
+      expect(countOnlyMessages[2].explanation.priceSalesCount).toBe(18);
+      expect(countOnlyMessages[2].explanation.lastSoldDays).toBeUndefined();
+    }
+
+    const dateOnlyMessages = await runWithRents({
+      header: { magic: "LCMR", version: 3, flags: 0, numHexes: 1 },
+      hexH3Indices: [second],
+      medianRentGbp: new Uint16Array([2200]),
+      medianRent1BedGbp: new Uint16Array([1720]),
+      medianRent2BedGbp: new Uint16Array([2310]),
+      medianRent3BedGbp: new Uint16Array([2970]),
+      medianPriceKGbp: new Uint16Array([540]),
+      priceSalesCount: new Uint16Array([0]),
+      lastSoldDays: new Uint16Array([20740]),
+    });
+    expect(dateOnlyMessages[2]?.type).toBe("EXPLAIN_RESULT");
+    if (dateOnlyMessages[2]?.type === "EXPLAIN_RESULT") {
+      expect(dateOnlyMessages[2].explanation.priceSalesCount).toBeUndefined();
+      expect(dateOnlyMessages[2].explanation.lastSoldDays).toBe(20740);
+    }
   });
 
   it("forwards manifest.modes in ISOCHRONE_RESULT when non-empty", async () => {
@@ -2711,6 +2805,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([2000, 1900, 2600, 1500]),
         medianRent3BedGbp: new Uint16Array([2500, 2400, 3200, 1900]),
         medianPriceKGbp: new Uint16Array([380, 360, 620, 300]),
+        priceSalesCount: new Uint16Array([0, 0, 0, 0]),
+        lastSoldDays: new Uint16Array([0, 0, 0, 0]),
       },
     };
 
@@ -2839,6 +2935,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([2100]),
         medianRent3BedGbp: new Uint16Array([2700]),
         medianPriceKGbp: new Uint16Array([450]),
+        priceSalesCount: new Uint16Array([0]),
+        lastSoldDays: new Uint16Array([0]),
       },
     };
 
@@ -2982,6 +3080,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([2000, 1900, 2300]),
         medianRent3BedGbp: new Uint16Array([2500, 2400, 2800]),
         medianPriceKGbp: new Uint16Array([400, 380, 500]),
+        priceSalesCount: new Uint16Array([0, 0, 0]),
+        lastSoldDays: new Uint16Array([0, 0, 0]),
       },
     };
 
@@ -3127,6 +3227,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([2000, 2600]),
         medianRent3BedGbp: new Uint16Array([2500, 3200]),
         medianPriceKGbp: new Uint16Array([400, 620]),
+        priceSalesCount: new Uint16Array([0, 0]),
+        lastSoldDays: new Uint16Array([0, 0]),
       },
     };
 
@@ -3259,6 +3361,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([2600]),
         medianRent3BedGbp: new Uint16Array([3200]),
         medianPriceKGbp: new Uint16Array([620]),
+        priceSalesCount: new Uint16Array([0]),
+        lastSoldDays: new Uint16Array([0]),
       },
     };
 
@@ -3378,6 +3482,8 @@ describe("routerWorker message handler", () => {
         medianRent2BedGbp: new Uint16Array([2000, 2600]),
         medianRent3BedGbp: new Uint16Array([2500, 3200]),
         medianPriceKGbp: new Uint16Array([400, 620]),
+        priceSalesCount: new Uint16Array([0, 0]),
+        lastSoldDays: new Uint16Array([0, 0]),
       },
     };
 
