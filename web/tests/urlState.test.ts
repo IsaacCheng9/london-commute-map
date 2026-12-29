@@ -591,4 +591,22 @@ describe("urlState", () => {
       expect(parseUrlState(invalid, base)).toEqual(base);
     }
   });
+
+  it("round-trips buses=0 when includeBuses is false and omits the parameter by default", () => {
+    const base = createInitialAppState();
+    expect(base.includeBuses).toBe(true);
+    expect(serializeUrlState(base)).toBe("");
+
+    const noBuses = withPatch({ includeBuses: false });
+    expect(serializeUrlState(noBuses)).toBe("?buses=0");
+    expect(parseUrlState("?buses=0", base)).toEqual(noBuses);
+    expect(parseUrlState("?buses=false", base)).toEqual(noBuses);
+
+    // Explicit buses=1 overrides a false base state.
+    expect(parseUrlState("?buses=1", noBuses)).toEqual(base);
+    expect(parseUrlState("?buses=true", noBuses)).toEqual(base);
+
+    // Invalid values fall back to base state.
+    expect(parseUrlState("?buses=maybe", base)).toEqual(base);
+  });
 });

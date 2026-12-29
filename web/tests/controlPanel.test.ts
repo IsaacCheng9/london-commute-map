@@ -2,7 +2,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
-import { ControlPanel, type ControlPanelHandlers } from "../src/ui/controlPanel";
+import {
+  ControlPanel,
+  hasNonDefaultState,
+  type ControlPanelHandlers,
+} from "../src/ui/controlPanel";
 import { LocationSearch } from "../src/ui/search";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";
 
@@ -28,6 +32,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onCutoffChange: vi.fn(),
     onAccessModeChange: vi.fn(),
     onMaxAccessMinsChange: vi.fn(),
+    onToggleIncludeBuses: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
     onOverlayModeChange: vi.fn(),
@@ -1211,5 +1216,60 @@ describe("ControlPanel mobile bottom sheet", () => {
       "morning",
       "evening",
     ]);
+  });
+
+  it("shows compact Include buses toggle only when hasBuses is true, shows loading hint, and enables Reset when unchecked", () => {
+    const { container, handlers, panel, state } = createPanel();
+    const busRow = container.querySelector<HTMLLabelElement>(".bus-toggle")!;
+    const busInput =
+      container.querySelector<HTMLInputElement>(".bus-toggle__input")!;
+    const busHint =
+      container.querySelector<HTMLSpanElement>(".bus-toggle__hint")!;
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--reset",
+    )!;
+
+    // Hidden by default when hasBuses is false (demo / rail-only snapshot).
+    expect(busRow.hidden).toBe(true);
+    expect(resetBtn.disabled).toBe(true);
+    expect(hasNonDefaultState({ ...state, hasBuses: false, includeBuses: false })).toBe(
+      false,
+    );
+
+    // Visible with subtle Loading... hint while buses load in the background.
+    panel.update(
+      { ...state, hasBuses: true, busesLoading: true, busesReady: false, includeBuses: true },
+      EMPTY_SUMMARY,
+    );
+    expect(busRow.hidden).toBe(false);
+    expect(busInput.checked).toBe(true);
+    expect(busHint.hidden).toBe(false);
+    expect(busHint.textContent).toContain("Loading...");
+    expect(resetBtn.disabled).toBe(true);
+
+    // Hint hides once buses finish loading.
+    panel.update(
+      { ...state, hasBuses: true, busesLoading: false, busesReady: true, includeBuses: true },
+      EMPTY_SUMMARY,
+    );
+    expect(busRow.hidden).toBe(false);
+    expect(busHint.hidden).toBe(true);
+
+    // Unchecking invokes handler and enables Reset when state updates.
+    busInput.checked = false;
+    busInput.dispatchEvent(new Event("change"));
+    expect(handlers.onToggleIncludeBuses).toHaveBeenCalledWith(false);
+
+    const busesOffState: AppState = {
+      ...state,
+      hasBuses: true,
+      busesLoading: false,
+      busesReady: true,
+      includeBuses: false,
+    };
+    expect(hasNonDefaultState(busesOffState)).toBe(true);
+    panel.update(busesOffState, EMPTY_SUMMARY);
+    expect(busInput.checked).toBe(false);
+    expect(resetBtn.disabled).toBe(false);
   });
 });
