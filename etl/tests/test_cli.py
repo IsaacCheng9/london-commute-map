@@ -743,11 +743,82 @@ def test_main_walks_build_forwards_optional_routing_flags(
         "max_walk_mins": 12,
         "walk_speed_kmh": 5.4,
         "max_snap_m": 175.5,
+        "access_mode": "walk",
+        "access_overhead_mins": None,
     }
     output = capsys.readouterr().out
     assert "39 bytes" in output
     assert "1 stations (1 snapped, 0 unsnapped)" in output
     assert str(out_pq) in output
+
+
+def test_main_walks_build_dispatches_cycle_mode_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forward --mode cycle, --speed-kmh, and --access-overhead-mins to build_walks."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    osm_path = tmp_path / "london.osm.pbf"
+    stations_path = tmp_path / "stations.csv"
+    out_bin = tmp_path / "h3_cycles.bin"
+    captured_kwargs: dict[str, Any] = {}
+
+    def fake_build_walks(**kwargs: Any) -> walks.WalksBuildResult:
+        captured_kwargs.update(kwargs)
+        table = walks.WalksTable(
+            hex_h3_indices=(100,),
+            station_edge_offsets=(0, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        )
+        return walks.WalksBuildResult(
+            table=table,
+            out_path=kwargs["out_path"],
+            bytes_written=39,
+            parquet_path=kwargs["parquet_out"],
+            graph_nodes=2,
+            graph_ways=1,
+            snapped_stations=1,
+            unsnapped_stations=0,
+        )
+
+    monkeypatch.setattr(walks, "build_walks", fake_build_walks)
+
+    exit_code = cli.main(
+        [
+            "walks",
+            "build",
+            "--osm",
+            str(osm_path),
+            "--stations",
+            str(stations_path),
+            "--out",
+            str(out_bin),
+            "--mode",
+            "cycle",
+            "--speed-kmh",
+            "18.0",
+            "--access-overhead-mins",
+            "1.5",
+        ]
+    )
+
+    assert exit_code == 0
+    assert captured_kwargs == {
+        "osm_path": osm_path,
+        "stations_path": stations_path,
+        "out_path": out_bin,
+        "parquet_out": None,
+        "max_walk_mins": walks.DEFAULT_MAX_WALK_MINS,
+        "walk_speed_kmh": 18.0,
+        "max_snap_m": walks.DEFAULT_MAX_SNAP_M,
+        "access_mode": "cycle",
+        "access_overhead_mins": 1.5,
+    }
+    output = capsys.readouterr().out
+    assert "Built cycles snapshot" in output
+    assert "39 bytes" in output
 
 
 def test_main_walks_build_dispatches_csv_and_parquet_out(
