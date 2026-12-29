@@ -52,7 +52,7 @@ The header continues with seven `u32` counts: stops, routes, trips, route stops,
 | --- | --- | --- |
 | `stop_route_offsets`, `stop_routes` | `u32`, `u16` | Routes calling at each stop, once each in ascending order |
 | `route_stop_offsets`, `route_trip_offsets` | `u32`, `u32` | Where each route's stops and trips start |
-| `route_mode` | `u8` | Tube `0`, Elizabeth line `1`, Overground `2`, DLR `3`, National Rail `4` |
+| `route_mode` | `u8` | Tube `0`, Elizabeth line `1`, Overground `2`, DLR `3`, National Rail `4`, Bus `5` |
 | `route_line_id`, `route_stops` | `u16`, `u16` | Line of each route, then the stops of every route |
 | `trip_stop_time_offsets` | `u32` | Where each trip's times start |
 | `trip_window_mask` | `u8` | Weekday morning `1`, late Saturday `2`, weekday evening `4` |

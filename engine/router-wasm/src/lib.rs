@@ -605,9 +605,12 @@ impl WasmRouter {
 
 #[cfg(test)]
 mod tests {
-    use router_core::fixtures::build_london_validation_fixture;
+    use std::fmt;
+
+    use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
     use router_core::raptor::UNREACHABLE;
-    use router_core::snapshot::{WINDOW_WEEKDAY_AM, WalkTable};
+    use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
+    use serde::ser;
 
     use super::WasmRouter;
 
@@ -1103,5 +1106,333 @@ mod tests {
                 assert_eq!(combined, &expected);
             }
         }
+    }
+
+    #[derive(Debug)]
+    struct SerError(String);
+
+    impl fmt::Display for SerError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for SerError {}
+
+    impl ser::Error for SerError {
+        fn custom<T: fmt::Display>(msg: T) -> Self {
+            Self(msg.to_string())
+        }
+    }
+
+    /// Collect `(struct_field, variant_name)` pairs emitted by `serde::Serialize`
+    /// for unit enum variants without pulling in `serde_json`.
+    struct UnitVariantCollector {
+        current_field: Option<&'static str>,
+        variants: Vec<(Option<&'static str>, &'static str)>,
+    }
+
+    impl UnitVariantCollector {
+        fn collect<T: serde::Serialize>(value: &T) -> Vec<(Option<&'static str>, &'static str)> {
+            let mut collector = Self {
+                current_field: None,
+                variants: Vec::new(),
+            };
+            value.serialize(&mut collector).expect("serialize value");
+            collector.variants
+        }
+    }
+
+    impl ser::SerializeSeq for &mut UnitVariantCollector {
+        type Ok = ();
+        type Error = SerError;
+
+        fn serialize_element<T: ?Sized + serde::Serialize>(
+            &mut self,
+            value: &T,
+        ) -> Result<(), Self::Error> {
+            value.serialize(&mut **self)
+        }
+
+        fn end(self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    impl ser::SerializeStruct for &mut UnitVariantCollector {
+        type Ok = ();
+        type Error = SerError;
+
+        fn serialize_field<T: ?Sized + serde::Serialize>(
+            &mut self,
+            key: &'static str,
+            value: &T,
+        ) -> Result<(), Self::Error> {
+            let prev = self.current_field.replace(key);
+            let res = value.serialize(&mut **self);
+            self.current_field = prev;
+            res
+        }
+
+        fn end(self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    macro_rules! ignore_primitives {
+        ($($method:ident($ty:ty)),* $(,)?) => {
+            $(
+                fn $method(self, _: $ty) -> Result<(), SerError> {
+                    Ok(())
+                }
+            )*
+        };
+    }
+
+    impl<'a> ser::Serializer for &'a mut UnitVariantCollector {
+        type Ok = ();
+        type Error = SerError;
+        type SerializeSeq = &'a mut UnitVariantCollector;
+        type SerializeTuple = ser::Impossible<(), SerError>;
+        type SerializeTupleStruct = ser::Impossible<(), SerError>;
+        type SerializeTupleVariant = ser::Impossible<(), SerError>;
+        type SerializeMap = ser::Impossible<(), SerError>;
+        type SerializeStruct = &'a mut UnitVariantCollector;
+        type SerializeStructVariant = ser::Impossible<(), SerError>;
+
+        ignore_primitives!(
+            serialize_bool(bool),
+            serialize_i8(i8),
+            serialize_i16(i16),
+            serialize_i32(i32),
+            serialize_i64(i64),
+            serialize_u8(u8),
+            serialize_u16(u16),
+            serialize_u32(u32),
+            serialize_u64(u64),
+            serialize_f32(f32),
+            serialize_f64(f64),
+            serialize_char(char),
+            serialize_str(&str),
+            serialize_bytes(&[u8]),
+        );
+
+        fn serialize_none(self) -> Result<(), SerError> {
+            Ok(())
+        }
+
+        fn serialize_some<T: ?Sized + serde::Serialize>(self, v: &T) -> Result<(), SerError> {
+            v.serialize(self)
+        }
+
+        fn serialize_unit(self) -> Result<(), SerError> {
+            Ok(())
+        }
+
+        fn serialize_unit_struct(self, _: &'static str) -> Result<(), SerError> {
+            Ok(())
+        }
+
+        fn serialize_unit_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            variant: &'static str,
+        ) -> Result<(), SerError> {
+            self.variants.push((self.current_field, variant));
+            Ok(())
+        }
+
+        fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
+            self,
+            _: &'static str,
+            v: &T,
+        ) -> Result<(), SerError> {
+            v.serialize(self)
+        }
+
+        fn serialize_newtype_variant<T: ?Sized + serde::Serialize>(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: &T,
+        ) -> Result<(), SerError> {
+            Err(SerError("unsupported".to_owned()))
+        }
+
+        fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
+            Ok(self)
+        }
+
+        fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, SerError> {
+            Err(SerError("unsupported".to_owned()))
+        }
+
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleStruct, SerError> {
+            Err(SerError("unsupported".to_owned()))
+        }
+
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleVariant, SerError> {
+            Err(SerError("unsupported".to_owned()))
+        }
+
+        fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, SerError> {
+            Err(SerError("unsupported".to_owned()))
+        }
+
+        fn serialize_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStruct, SerError> {
+            Ok(self)
+        }
+
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStructVariant, SerError> {
+            Err(SerError("unsupported".to_owned()))
+        }
+    }
+
+    #[test]
+    fn wasm_router_supports_bus_mode_serialization_and_smaller_cycles_table() {
+        // Confirm serde emits exact enum variant names across all modes, including Bus.
+        for (mode, expected_variant) in [
+            (TransitMode::Tube, "Tube"),
+            (TransitMode::Elizabeth, "Elizabeth"),
+            (TransitMode::Overground, "Overground"),
+            (TransitMode::Dlr, "Dlr"),
+            (TransitMode::NationalRail, "NationalRail"),
+            (TransitMode::Bus, "Bus"),
+        ] {
+            assert_eq!(
+                UnitVariantCollector::collect(&mode),
+                vec![(None, expected_variant)]
+            );
+        }
+
+        // Build a bus-enabled timetable with 2 rail stops (0..=1) and 1 appended bus stop (2).
+        let mut b = TimetableBuilder::new();
+        let hub = b.add_stop("Victoria Station");
+        let rail_stop = b.add_stop("Brixton Underground");
+        let bus_stop = b.add_stop("Battersea Park Bus");
+
+        let tube = b.add_route("Victoria Line", TransitMode::Tube, 1, vec![rail_stop, hub]);
+        b.add_trip(tube, WINDOW_WEEKDAY_AM, 0, vec![520, 530], vec![520, 530]);
+
+        let bus = b.add_route("Route 44", TransitMode::Bus, 44, vec![bus_stop, hub]);
+        b.add_trip(bus, WINDOW_WEEKDAY_AM, 0, vec![512, 530], vec![512, 530]);
+
+        let timetable = b.build().expect("valid bus-enabled timetable");
+        assert_eq!(timetable.num_stops(), 3);
+
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![150],
+            delay_quantiles_s: vec![0, 0, 60, 120, 180, 240, 300, 420, 540],
+        };
+
+        let rail_hex = 0x8919_5da0_0000_0001u64;
+        let bus_hex = 0x8919_5da0_0000_0002u64;
+
+        // Walk table covers all 3 stops (including the bus stop at index 2).
+        let walks = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex, bus_hex],
+            station_edge_offsets: vec![0, 0, 1, 2],
+            edge_hex_ids: vec![0, 1],
+            edge_walk_mins: vec![5, 3],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex, bus_hex],
+            median_rent_gbp: vec![2000, 1800],
+            median_rent_1bed_gbp: vec![1700, 1550],
+            median_rent_2bed_gbp: vec![2300, 2050],
+            median_rent_3bed_gbp: vec![2900, 2600],
+            median_price_k_gbp: vec![550, 500],
+            price_sales_count: vec![10, 8],
+            last_sold_days: vec![20_000, 20_010],
+        };
+
+        let mut router = WasmRouter::from_snapshot_slices(
+            &timetable.to_bytes().unwrap(),
+            &delays.to_bytes().unwrap(),
+            &walks.to_bytes().unwrap(),
+            &rents.to_bytes().unwrap(),
+        )
+        .expect("construct bus-enabled WasmRouter");
+
+        // Cycling table only covers rail stops (2 < 3 timetable stops).
+        let cycles = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex],
+            station_edge_offsets: vec![0, 0, 1],
+            edge_hex_ids: vec![0],
+            edge_walk_mins: vec![2],
+        };
+        assert!(cycles.num_stations() < timetable.num_stops());
+        router
+            .load_cycles_slice(&cycles.to_bytes().unwrap())
+            .expect("smaller h3_cycles.bin must load cleanly against bus-enabled timetable");
+        assert!(router.has_cycles());
+
+        // Explain the bus-served hex via Walk and WalkOrCycle and verify serialized mode.
+        let walk_exp = router
+            .compute_hex_explanation(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
+            .expect("explain bus hex");
+        assert_eq!(
+            walk_exp.best_station_name.as_deref(),
+            Some("Battersea Park Bus")
+        );
+        assert_eq!(walk_exp.legs.len(), 1);
+        assert_eq!(walk_exp.legs[0].mode, Some(TransitMode::Bus));
+        assert_eq!(
+            walk_exp.dominant_risk.as_ref().map(|r| r.mode),
+            Some(TransitMode::Bus)
+        );
+
+        assert_eq!(
+            UnitVariantCollector::collect(&walk_exp.legs[0]),
+            vec![(Some("kind"), "Transit"), (Some("mode"), "Bus")]
+        );
+        assert_eq!(
+            UnitVariantCollector::collect(&walk_exp),
+            vec![
+                (Some("kind"), "Transit"),
+                (Some("mode"), "Bus"),
+                (Some("mode"), "Bus"),
+            ]
+        );
+
+        // Cycle-only mode still serves rail_hex while WalkOrCycle serves both rail and bus hexes.
+        let cycle_iso = router
+            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15)
+            .expect("cycle isochrone");
+        assert_eq!(cycle_iso.num_hexes, 1);
+        assert!(cycle_iso.scheduled_mins[0] < UNREACHABLE);
+
+        let union_exp = router
+            .compute_hex_explanation_with_access(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .expect("union explain bus hex");
+        assert_eq!(union_exp.access_mode.as_deref(), Some("walk"));
+        assert_eq!(union_exp.legs.len(), 1);
+        assert_eq!(union_exp.legs[0].mode, Some(TransitMode::Bus));
     }
 }
