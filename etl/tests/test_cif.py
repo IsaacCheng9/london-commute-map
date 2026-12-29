@@ -17,8 +17,9 @@ from commute_etl.cif import (
     merge_stop_times,
     normalize_station_name,
 )
+from commute_etl.delays import WINDOW_SATURDAY_LATE
 from commute_etl.snapshot import parse_timetable_binary
-from commute_etl.timetable import build_timetable
+from commute_etl.timetable import _select_trips, build_timetable
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 
 WEEKDAY = date(2027, 1, 19)  # Tuesday
@@ -695,6 +696,103 @@ def test_midnight_rollover_and_max_stop_time_cap(tmp_path: Path) -> None:
         ("crs:SVG", 1455, 1456),
         ("crs:KGX", 1480, 1480),
     ]
+
+
+def test_saturday_night_post_midnight_sunday_departures(tmp_path: Path) -> None:
+    """Emit early-Sunday departures on Saturday night with independent STP."""
+    mca = [
+        # Weekday baseline so both required days have services.
+        *_schedule(
+            "WD0001",
+            "GN",
+            [_lo_line("HATFILD", "0800"), _lt_line("KNGX", "0825")],
+            days_run="1111100",
+        ),
+        # Sunday 00:15 departure -> emitted on saturday at 1455..1480 and
+        # selected into WINDOW_SATURDAY_LATE.
+        *_schedule(
+            "SUN015",
+            "TL",
+            [_lo_line("FRNDNLT", "0015"), _lt_line("HATFILD", "0040")],
+            days_run="0000001",
+        ),
+        # Daytime Sunday 09:00 departure -> exceeds MAX_STOP_TIME_MINS (1680).
+        *_schedule(
+            "SUN090",
+            "TL",
+            [_lo_line("FRNDNLT", "0900"), _lt_line("HATFILD", "0925")],
+            days_run="0000001",
+        ),
+        # Shared UID running Saturday 23:30 and Sunday 00:15, with a Sunday-
+        # only STP C cancellation that must leave Saturday 23:30 intact.
+        *_schedule(
+            "SHARED",
+            "GN",
+            [_lo_line("KNGX", "2330"), _lt_line("HATFILD", "2355")],
+            days_run="0000010",
+            stp="P",
+        ),
+        *_schedule(
+            "SHARED",
+            "GN",
+            [_lo_line("KNGX", "0015"), _lt_line("HATFILD", "0040")],
+            days_run="0000001",
+            stp="P",
+        ),
+        _bs_line(
+            "SHARED",
+            days_run="0000001",
+            status=" ",
+            category="  ",
+            stp="C",
+        ),
+        # Shared UID running on both Saturday and early Sunday with no cancel
+        # must keep distinct trip IDs without colliding.
+        *_schedule(
+            "DUAL01",
+            "LO",
+            [_lo_line("HIGHBYA", "0020"), _lt_line("DLSTNJN", "0025")],
+            days_run="0000011",
+            stp="P",
+        ),
+    ]
+    archive = _write_cif_zip(tmp_path / "sat_next.zip", mca)
+
+    df = build_rail_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    sat = df.filter(pl.col("service_day") == "saturday")
+
+    assert set(sat["trip_id"].unique().to_list()) == {
+        "cif:SUN015:next",
+        "cif:SHARED",
+        "cif:DUAL01",
+        "cif:DUAL01:next",
+    }
+
+    sun015 = sat.filter(pl.col("trip_id") == "cif:SUN015:next")
+    assert sun015.select("station_id", "arrival_mins", "departure_mins").rows() == [
+        ("crs:ZFD", 1455, 1455),
+        ("crs:HAT", 1480, 1480),
+    ]
+
+    # Verify Sunday 00:15 enters WINDOW_SATURDAY_LATE in build_timetable.
+    selected = _select_trips(sun015)
+    assert selected["window_mask"].unique().to_list() == [WINDOW_SATURDAY_LATE]
+    payload, _ = build_timetable(sun015)
+    header = parse_timetable_binary(payload)
+    assert header.num_trips == 1
+
+    # Verify Saturday 23:30 survived the Sunday-only cancellation.
+    shared = sat.filter(pl.col("trip_id") == "cif:SHARED")
+    assert shared.select("station_id", "arrival_mins", "departure_mins").rows() == [
+        ("crs:KGX", 1410, 1410),
+        ("crs:HAT", 1435, 1435),
+    ]
+
+    # Verify same-UID Saturday 00:20 and early-Sunday 00:20 (+1440) coexist.
+    dual_sat = sat.filter(pl.col("trip_id") == "cif:DUAL01")
+    dual_next = sat.filter(pl.col("trip_id") == "cif:DUAL01:next")
+    assert dual_sat["departure_mins"].to_list() == [20, 25]
+    assert dual_next["departure_mins"].to_list() == [1460, 1465]
 
 
 def test_genuine_midnight_intermediate_call_is_retained(tmp_path: Path) -> None:

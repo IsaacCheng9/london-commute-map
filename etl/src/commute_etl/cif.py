@@ -9,7 +9,7 @@ import zipfile
 from collections import defaultdict
 from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ _MSN_NORTHING_OFFSET = 60_000
 # from the CIF "0000" absent-time marker on LI records.
 _MIDNIGHT_WORKING_TIMES = frozenset({"0000", "0000H", "2359", "2359H"})
 _PASSENGER_ACTIVITIES = frozenset({"T", "U", "D", "R"})
+_SATURDAY_NEXT_DAY = "saturday_next"
 
 # Passenger train_status codes in CIF BS records (ordinary and STP).
 _PASSENGER_STATUSES = frozenset({"P", "1"})
@@ -500,6 +501,7 @@ def _finalize_schedule(
     tiploc_crs: Mapping[str, str],
     crs_to_station: Mapping[str, StationInfo],
     in_bbox_ids: frozenset[str] | None,
+    time_offset: int = 0,
 ) -> _ResolvedTrip | None:
     """Resolve midnight rollover, map stations, and apply bbox filtering.
 
@@ -514,6 +516,8 @@ def _finalize_schedule(
         crs_to_station: CRS to StationInfo map from .MSN.
         in_bbox_ids: Precomputed set of allowed station_ids, or None when bbox
             filtering is disabled.
+        time_offset: Initial minute offset added to all stops (e.g. 1440 for
+            early-Sunday departures emitted onto Saturday late night).
 
     Returns:
         Resolved trip with >= 2 in-box stops within MAX_STOP_TIME_MINS, or
@@ -522,7 +526,14 @@ def _finalize_schedule(
     if len(pending.raw_stops) < 2:
         return None
 
-    day_offset = 0
+    first_arr, first_dep = pending.raw_stops[0][1], pending.raw_stops[0][2]
+    if (
+        first_arr + time_offset > MAX_STOP_TIME_MINS
+        or first_dep + time_offset > MAX_STOP_TIME_MINS
+    ):
+        return None
+
+    day_offset = time_offset
     prev_mins: int | None = None
     resolved_stops: list[tuple[StationInfo, int, int]] = []
 
@@ -590,11 +601,12 @@ def _prefer_candidate(
 def _record_candidate(
     slots: defaultdict[tuple[str, str], _StpSlot],
     pending: _PendingSchedule,
+    service_days: Iterable[str],
     resolved: _ResolvedTrip | None,
 ) -> None:
     """Insert a resolved trip (or suppressing None overlay) into STP slots."""
     candidate = (pending.span_days, -pending.order, resolved)
-    for service_day in pending.matched_days:
+    for service_day in service_days:
         slot = slots[service_day, pending.train_uid]
         if pending.stp_indicator == "N" and resolved is not None:
             slot.new_trips.append(resolved)
@@ -743,7 +755,10 @@ def build_rail_stop_times(
     Streams the .MCA schedule file line-by-line so full UK timetables stay
     low-memory. Applies ATOC STP precedence per (service_day, train_uid):
     C (Cancellation) cancels P/O for that UID on that date, O (Overlay)
-    overrides P (Permanent), and N (New) runs independently.
+    overrides P (Permanent), and N (New) runs independently. Early-Sunday
+    departures (00:00-04:00 on ``saturday + timedelta(days=1)``) are resolved
+    in separate Sunday STP slots and emitted under ``service_day == "saturday"``
+    with a ``+1440`` minute offset and a ``:next`` trip ID suffix.
 
     Callers must pass ordinary (non-bank-holiday) dates: BS bank holiday
     flags 'X' and 'G' indicate trains that do not run on bank holidays, so
@@ -772,9 +787,13 @@ def build_rail_stop_times(
         raise ValueError(f"{saturday} is not a Saturday")
     _validate_bbox(bbox)
 
-    target_days: tuple[tuple[str, date], ...] = (
+    required_days: tuple[tuple[str, date], ...] = (
         ("weekday", weekday),
         ("saturday", saturday),
+    )
+    target_days: tuple[tuple[str, date], ...] = (
+        *required_days,
+        (_SATURDAY_NEXT_DAY, saturday + timedelta(days=1)),
     )
 
     slots: defaultdict[tuple[str, str], _StpSlot] = defaultdict(_StpSlot)
@@ -802,15 +821,32 @@ def build_rail_stop_times(
             nonlocal current
             if current is None:
                 return
-            resolved = _finalize_schedule(
-                current,
-                tiploc_to_station=tiploc_to_station,
-                tiploc_crs=tiploc_crs,
-                crs_to_station=crs_to_station,
-                in_bbox_ids=in_bbox_ids,
+            base_days = tuple(
+                day for day in current.matched_days if day != _SATURDAY_NEXT_DAY
             )
-            if resolved is not None or current.stp_indicator == "O":
-                _record_candidate(slots, current, resolved)
+            if base_days:
+                resolved = _finalize_schedule(
+                    current,
+                    tiploc_to_station=tiploc_to_station,
+                    tiploc_crs=tiploc_crs,
+                    crs_to_station=crs_to_station,
+                    in_bbox_ids=in_bbox_ids,
+                )
+                if resolved is not None or current.stp_indicator == "O":
+                    _record_candidate(slots, current, base_days, resolved)
+            if _SATURDAY_NEXT_DAY in current.matched_days:
+                resolved_next = _finalize_schedule(
+                    current,
+                    tiploc_to_station=tiploc_to_station,
+                    tiploc_crs=tiploc_crs,
+                    crs_to_station=crs_to_station,
+                    in_bbox_ids=in_bbox_ids,
+                    time_offset=1440,
+                )
+                if resolved_next is not None or current.stp_indicator == "O":
+                    _record_candidate(
+                        slots, current, (_SATURDAY_NEXT_DAY,), resolved_next
+                    )
             current = None
 
         for raw_line in mca_lines:
@@ -933,7 +969,11 @@ def build_rail_stop_times(
     rows: list[tuple[Any, ...]] = []
     days_seen: set[str] = set()
 
-    for (service_day, train_uid), slot in sorted(slots.items()):
+    for (slot_day, train_uid), slot in sorted(slots.items()):
+        is_sat_next = slot_day == _SATURDAY_NEXT_DAY
+        emitted_day = "saturday" if is_sat_next else slot_day
+        trip_prefix = f"cif:{train_uid}:next" if is_sat_next else f"cif:{train_uid}"
+
         active_trips: list[tuple[str, _ResolvedTrip]] = []
         base_trip: _ResolvedTrip | None = None
         if not slot.cancelled:
@@ -942,23 +982,23 @@ def build_rail_stop_times(
             elif slot.permanent is not None:
                 base_trip = slot.permanent[2]
         if base_trip is not None:
-            active_trips.append((f"cif:{train_uid}", base_trip))
+            active_trips.append((trip_prefix, base_trip))
 
         for idx, new_trip in enumerate(slot.new_trips):
             if base_trip is None and len(slot.new_trips) == 1:
-                trip_id = f"cif:{train_uid}"
+                trip_id = trip_prefix
             elif base_trip is not None and len(slot.new_trips) == 1:
-                trip_id = f"cif:{train_uid}:N"
+                trip_id = f"{trip_prefix}:N"
             else:
-                trip_id = f"cif:{train_uid}:N{idx + 1}"
+                trip_id = f"{trip_prefix}:N{idx + 1}"
             active_trips.append((trip_id, new_trip))
 
         for trip_id, trip in active_trips:
-            days_seen.add(service_day)
+            days_seen.add(emitted_day)
             for seq, (station, arr_mins, dep_mins) in enumerate(trip.stops):
                 rows.append(
                     (
-                        service_day,
+                        emitted_day,
                         trip_id,
                         trip.line,
                         trip.mode,
@@ -972,7 +1012,7 @@ def build_rail_stop_times(
                     )
                 )
 
-    for service_day, day in target_days:
+    for service_day, day in required_days:
         if service_day not in days_seen:
             raise ValueError(f"No National Rail services run on {day}")
 
