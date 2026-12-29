@@ -1,0 +1,639 @@
+// @vitest-environment jsdom
+import { cellToLatLng, latLngToCell } from "h3-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ShortlistPanel,
+  buildTopAreasShortlist,
+  type ShortlistArea,
+  type ShortlistPanelViewState,
+} from "../src/ui/shortlistPanel";
+import type { HexCommuteCell } from "../src/worker/types";
+
+function makeCell(
+  lat: number,
+  lon: number,
+  overrides: Partial<HexCommuteCell> = {},
+): HexCommuteCell {
+  return {
+    h3Index: latLngToCell(lat, lon, 9),
+    scheduledMins: 30,
+    p50Mins: 34,
+    p90Mins: 40,
+    satLateMins: 52,
+    medianRentGbp: 2100,
+    medianRent1BedGbp: 1750,
+    medianRent2BedGbp: 2300,
+    medianRent3BedGbp: 2950,
+    medianPriceKGbp: 480,
+    bestStationId: "station_default",
+    bestStationName: "Default Station",
+    walkMins: 6,
+    ...overrides,
+  };
+}
+
+function makeViewState(
+  overrides: Partial<ShortlistPanelViewState> = {},
+): ShortlistPanelViewState {
+  return {
+    cells: [],
+    mode: "p90",
+    maxCutoffMins: 60,
+    maxRentGbp: null,
+    rentBedrooms: "1bed",
+    coupleMode: false,
+    loading: false,
+    selectedHexId: null,
+    inspectorOpen: false,
+    ...overrides,
+  };
+}
+
+describe("buildTopAreasShortlist", () => {
+  it("deduplicates adjacent hexes per station and picks the best representative hex for rent sort", () => {
+    const expensiveNear = makeCell(51.558, 0.068, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 36,
+      walkMins: 3,
+      medianRent1BedGbp: 1650,
+    });
+    const cheapLongerWalk = makeCell(51.561, 0.072, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 42,
+      walkMins: 9,
+      medianRent1BedGbp: 1450,
+    });
+    const cheapShorterCommute = makeCell(51.559, 0.071, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 39,
+      walkMins: 7,
+      medianRent1BedGbp: 1450,
+    });
+    const cheapShorterWalk = makeCell(51.56, 0.069, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 39,
+      walkMins: 5,
+      medianRent1BedGbp: 1450,
+    });
+    const unpricedSameStation = makeCell(51.557, 0.067, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 32,
+      walkMins: 2,
+      medianRent1BedGbp: 0,
+    });
+
+    const result = buildTopAreasShortlist(
+      [
+        expensiveNear,
+        cheapLongerWalk,
+        cheapShorterCommute,
+        cheapShorterWalk,
+        unpricedSameStation,
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "rent",
+      },
+    );
+
+    expect(result).toHaveLength(1);
+    const [picked] = result;
+    expect(picked).toBeDefined();
+    expect(picked!.hexId).toBe(cheapShorterWalk.h3Index);
+    expect(picked!.stationId).toBe("ilford");
+    expect(picked!.stationName).toBe("Ilford");
+    expect(picked!.rentGbp).toBe(1450);
+    expect(picked!.activeMins).toBe(39);
+    expect(picked!.walkMins).toBe(5);
+    const [expectedLat, expectedLon] = cellToLatLng(cheapShorterWalk.h3Index);
+    expect(picked!.lat).toBeCloseTo(expectedLat, 6);
+    expect(picked!.lon).toBeCloseTo(expectedLon, 6);
+  });
+
+  it("picks the shortest commute hex per station for commute sort and breaks ties by lowest non-zero rent then walkMins", () => {
+    const fastUnpriced = makeCell(51.539, 0.081, {
+      bestStationId: "barking",
+      bestStationName: "Barking",
+      p90Mins: 32,
+      walkMins: 2,
+      medianRent1BedGbp: 0,
+    });
+    const fastPricedLongWalk = makeCell(51.541, 0.083, {
+      bestStationId: "barking",
+      bestStationName: "Barking",
+      p90Mins: 32,
+      walkMins: 7,
+      medianRent1BedGbp: 1400,
+    });
+    const fastPricedShortWalk = makeCell(51.54, 0.082, {
+      bestStationId: "barking",
+      bestStationName: "Barking",
+      p90Mins: 32,
+      walkMins: 4,
+      medianRent1BedGbp: 1400,
+    });
+    const slowerCheaper = makeCell(51.542, 0.084, {
+      bestStationId: "barking",
+      bestStationName: "Barking",
+      p90Mins: 38,
+      walkMins: 9,
+      medianRent1BedGbp: 1250,
+    });
+
+    const result = buildTopAreasShortlist(
+      [fastUnpriced, fastPricedLongWalk, fastPricedShortWalk, slowerCheaper],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "commute",
+      },
+    );
+
+    expect(result).toHaveLength(1);
+    expect(result[0]!.hexId).toBe(fastPricedShortWalk.h3Index);
+    expect(result[0]!.activeMins).toBe(32);
+    expect(result[0]!.rentGbp).toBe(1400);
+    expect(result[0]!.walkMins).toBe(4);
+  });
+
+  it("ranks cheapest vs fastest across stations with exact tie-breaking", () => {
+    const cells: HexCommuteCell[] = [
+      makeCell(51.588, -0.02, {
+        bestStationId: "walthamstow",
+        bestStationName: "Walthamstow Central",
+        p90Mins: 30,
+        medianRent1BedGbp: 1600,
+      }),
+      makeCell(51.539, 0.081, {
+        bestStationId: "barking",
+        bestStationName: "Barking",
+        p90Mins: 42,
+        medianRent1BedGbp: 1400,
+      }),
+      makeCell(51.541, -0.004, {
+        bestStationId: "stratford",
+        bestStationName: "Stratford",
+        p90Mins: 26,
+        medianRent1BedGbp: 1950,
+      }),
+      makeCell(51.564, -0.106, {
+        bestStationId: "finsbury_park",
+        bestStationName: "Finsbury Park",
+        p90Mins: 26,
+        medianRent1BedGbp: 1850,
+      }),
+      makeCell(51.559, 0.07, {
+        bestStationId: "ilford",
+        bestStationName: "Ilford",
+        p90Mins: 30,
+        medianRent1BedGbp: 1600,
+      }),
+      makeCell(51.491, 0.068, {
+        bestStationId: "woolwich",
+        bestStationName: "Woolwich",
+        p90Mins: 35,
+        medianRent1BedGbp: 0,
+      }),
+    ];
+
+    const byRent = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "rent",
+    });
+
+    // Cheapest rent first, breaking ties by shortest commute then station name;
+    // unpriced (0) sorts after all priced stations.
+    expect(byRent.map((a) => a.stationName)).toEqual([
+      "Barking",
+      "Ilford",
+      "Walthamstow Central",
+      "Finsbury Park",
+      "Stratford",
+      "Woolwich",
+    ]);
+
+    const byCommute = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "commute",
+    });
+
+    // Shortest commute first, breaking ties by lowest non-zero rent then name.
+    expect(byCommute.map((a) => a.stationName)).toEqual([
+      "Finsbury Park",
+      "Stratford",
+      "Ilford",
+      "Walthamstow Central",
+      "Woolwich",
+      "Barking",
+    ]);
+  });
+
+  it("uses the active bedroom band and respects maxRentGbp budget caps", () => {
+    const cells: HexCommuteCell[] = [
+      makeCell(51.539, 0.081, {
+        bestStationId: "barking",
+        bestStationName: "Barking",
+        p90Mins: 40,
+        medianRentGbp: 1900,
+        medianRent1BedGbp: 1450,
+        medianRent2BedGbp: 2150,
+        medianRent3BedGbp: 2600,
+      }),
+      makeCell(51.559, 0.07, {
+        bestStationId: "ilford",
+        bestStationName: "Ilford",
+        p90Mins: 38,
+        medianRentGbp: 2050,
+        medianRent1BedGbp: 1550,
+        medianRent2BedGbp: 1950,
+        medianRent3BedGbp: 2400,
+      }),
+      makeCell(51.588, -0.02, {
+        bestStationId: "walthamstow",
+        bestStationName: "Walthamstow Central",
+        p90Mins: 28,
+        medianRentGbp: 2200,
+        medianRent1BedGbp: 1650,
+        medianRent2BedGbp: 0,
+        medianRent3BedGbp: 2800,
+      }),
+    ];
+
+    const twoBedCapped = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 2000,
+      rentBedrooms: "2bed",
+      sortBy: "rent",
+    });
+
+    // Only Ilford has a non-zero 2-bed rent <= 2000 (Barking is 2150, Walthamstow is missing 0).
+    expect(twoBedCapped.map((a) => [a.stationName, a.rentGbp])).toEqual([
+      ["Ilford", 1950],
+    ]);
+
+    const allSizes = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "all",
+      sortBy: "rent",
+    });
+    expect(allSizes.map((a) => [a.stationName, a.rentGbp])).toEqual([
+      ["Barking", 1900],
+      ["Ilford", 2050],
+      ["Walthamstow Central", 2200],
+    ]);
+  });
+
+  it("filters out unreachable cells, missing station metadata, and enforces limit", () => {
+    const cells: HexCommuteCell[] = [
+      makeCell(51.501, -0.1, {
+        bestStationId: "too_slow",
+        bestStationName: "Too Slow",
+        p90Mins: 65,
+        medianRent1BedGbp: 1200,
+      }),
+      makeCell(51.505, -0.1, {
+        bestStationId: "null_time",
+        bestStationName: "Unreachable",
+        p90Mins: null,
+        medianRent1BedGbp: 1100,
+      }),
+      makeCell(51.509, -0.1, {
+        bestStationId: "",
+        bestStationName: "Missing Id",
+        p90Mins: 20,
+        medianRent1BedGbp: 1000,
+      }),
+      makeCell(51.513, -0.1, {
+        bestStationId: "missing_name",
+        bestStationName: "   ",
+        p90Mins: 20,
+        medianRent1BedGbp: 1000,
+      }),
+    ];
+
+    // Add 10 valid reachable stations.
+    for (let i = 0; i < 10; i += 1) {
+      cells.push(
+        makeCell(51.45 + i * 0.015, -0.05 + i * 0.01, {
+          bestStationId: `st_${i}`,
+          bestStationName: `Station ${i}`,
+          p90Mins: 25 + i,
+          medianRent1BedGbp: 1300 + i * 50,
+        }),
+      );
+    }
+
+    const defaultLimit = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+
+    expect(defaultLimit).toHaveLength(8);
+    expect(defaultLimit[0]!.stationName).toBe("Station 0");
+    expect(defaultLimit[7]!.stationName).toBe("Station 7");
+
+    expect(
+      buildTopAreasShortlist(cells, {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        limit: 0,
+      }),
+    ).toEqual([]);
+  });
+
+  it("returns an empty array when no cells match", () => {
+    expect(
+      buildTopAreasShortlist([], {
+        mode: "p90",
+        maxCutoffMins: 45,
+        maxRentGbp: 1800,
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("ShortlistPanel", () => {
+  let host: HTMLElement;
+
+  beforeEach(() => {
+    host = document.createElement("aside");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    host.remove();
+  });
+
+  function sampleCells(): HexCommuteCell[] {
+    return [
+      makeCell(51.539, 0.081, {
+        bestStationId: "barking",
+        bestStationName: "Barking",
+        p90Mins: 44,
+        walkMins: 6,
+        medianRent1BedGbp: 1400,
+        medianRent2BedGbp: 1850,
+      }),
+      makeCell(51.564, -0.106, {
+        bestStationId: "finsbury_park",
+        bestStationName: "Finsbury Park",
+        p90Mins: 22,
+        walkMins: 4,
+        medianRent1BedGbp: 1950,
+        medianRent2BedGbp: 2550,
+      }),
+      makeCell(51.559, 0.07, {
+        bestStationId: "ilford",
+        bestStationName: "Ilford",
+        p90Mins: 35,
+        walkMins: 5,
+        medianRent1BedGbp: 0,
+        medianRent2BedGbp: 1700,
+      }),
+    ];
+  }
+
+  it("starts collapsed by default and toggles expand/collapse with accessible attributes", () => {
+    const onExpandChange = vi.fn();
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onExpandChange,
+    });
+    panel.update(makeViewState({ cells: sampleCells() }));
+
+    const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
+    const drawer = host.querySelector<HTMLElement>(".shortlist-drawer")!;
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+
+    expect(panel.isExpanded()).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Top areas (3)");
+    expect(drawer.hidden).toBe(true);
+
+    toggle.click();
+    expect(panel.isExpanded()).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(drawer.hidden).toBe(false);
+    expect(onExpandChange).toHaveBeenLastCalledWith(true);
+
+    closeBtn.click();
+    expect(panel.isExpanded()).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(drawer.hidden).toBe(true);
+    expect(document.activeElement).toBe(toggle);
+    expect(onExpandChange).toHaveBeenLastCalledWith(false);
+
+    panel.dispose();
+  });
+
+  it("toggles between Cheapest and Fastest sorting and formats active bedroom rent", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    panel.update(makeViewState({ cells: sampleCells(), rentBedrooms: "1bed" }));
+    panel.expand();
+
+    const readRows = () =>
+      [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")].map(
+        (row) => ({
+          station: row.querySelector(".shortlist-row__station")!.textContent,
+          commute: row.querySelector(".shortlist-row__commute")!.textContent,
+          walk: row.querySelector(".shortlist-row__walk")!.textContent,
+          rent: row.querySelector(".shortlist-row__rent")!.textContent,
+        }),
+      );
+
+    expect(readRows()).toEqual([
+      {
+        station: "Barking",
+        commute: "44m",
+        walk: "6m walk",
+        rent: "\u00a31,400/mo",
+      },
+      {
+        station: "Finsbury Park",
+        commute: "22m",
+        walk: "4m walk",
+        rent: "\u00a31,950/mo",
+      },
+      {
+        station: "Ilford",
+        commute: "35m",
+        walk: "5m walk",
+        rent: "No data",
+      },
+    ]);
+
+    const sortButtons = [
+      ...host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
+    ];
+    const [cheapestBtn, fastestBtn] = sortButtons;
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
+
+    fastestBtn!.click();
+    expect(panel.getSortBy()).toBe("commute");
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(readRows().map((r) => r.station)).toEqual([
+      "Finsbury Park",
+      "Ilford",
+      "Barking",
+    ]);
+
+    // Switching to 2-bed updates displayed rent and re-ranks under Cheapest.
+    cheapestBtn!.click();
+    panel.update(makeViewState({ cells: sampleCells(), rentBedrooms: "2bed" }));
+    expect(readRows().map((r) => [r.station, r.rent])).toEqual([
+      ["Ilford", "\u00a31,700/mo"],
+      ["Barking", "\u00a31,850/mo"],
+      ["Finsbury Park", "\u00a32,550/mo"],
+    ]);
+
+    panel.dispose();
+  });
+
+  it("collapses and invokes onSelectArea with coordinates when a station row is clicked", () => {
+    const selected: ShortlistArea[] = [];
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: (area) => selected.push(area),
+    });
+    const cells = sampleCells();
+    panel.update(makeViewState({ cells, rentBedrooms: "1bed" }));
+    panel.expand();
+
+    const firstRow = host.querySelector<HTMLButtonElement>(".shortlist-row")!;
+    firstRow.click();
+
+    expect(panel.isExpanded()).toBe(false);
+    expect(selected).toHaveLength(1);
+    expect(selected[0]!.stationId).toBe("barking");
+    expect(selected[0]!.hexId).toBe(cells[0]!.h3Index);
+    expect(selected[0]!.rentGbp).toBe(1400);
+    expect(selected[0]!.activeMins).toBe(44);
+    expect(Number.isFinite(selected[0]!.lat)).toBe(true);
+    expect(Number.isFinite(selected[0]!.lon)).toBe(true);
+
+    panel.dispose();
+  });
+
+  it("closes on Escape without clobbering unrelated window Escape listeners and cleans up on dispose", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    const unrelatedEscape = vi.fn();
+    window.addEventListener("keydown", unrelatedEscape);
+
+    try {
+      panel.update(makeViewState({ cells: sampleCells() }));
+      panel.expand();
+
+      const toggle =
+        host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
+      const firstRow = host.querySelector<HTMLButtonElement>(".shortlist-row")!;
+      firstRow.focus();
+      expect(document.activeElement).toBe(firstRow);
+
+      // Escape inside drawer closes shortlist, returns focus, and stops propagation.
+      firstRow.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(panel.isExpanded()).toBe(false);
+      expect(document.activeElement).toBe(toggle);
+      expect(unrelatedEscape).not.toHaveBeenCalled();
+
+      // Escape on window while expanded also closes shortlist without firing later handlers.
+      panel.expand();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(panel.isExpanded()).toBe(false);
+      expect(unrelatedEscape).not.toHaveBeenCalled();
+
+      // Pressing Escape while collapsed passes through to unrelated window handlers.
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(unrelatedEscape).toHaveBeenCalledTimes(1);
+
+      // After dispose(), Escape does not close the panel or block window listeners.
+      panel.expand();
+      panel.dispose();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(panel.isExpanded()).toBe(true);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("keydown", unrelatedEscape);
+      panel.dispose();
+    }
+  });
+
+  it("shows loading, empty, inspector-open, and reset states cleanly", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+
+    panel.update(makeViewState({ cells: [], loading: true }));
+    expect(host.querySelector(".shortlist-toggle")!.textContent).toContain(
+      "Top areas",
+    );
+    expect(host.querySelector(".shortlist-empty")!.textContent).toContain(
+      "Updating reachable areas",
+    );
+
+    panel.update(
+      makeViewState({ cells: [], loading: false, inspectorOpen: true }),
+    );
+    expect(host.classList.contains("shortlist-panel--inspector-open")).toBe(
+      true,
+    );
+    expect(host.querySelector(".shortlist-toggle")!.textContent).toContain(
+      "Top areas (0)",
+    );
+    expect(host.querySelector(".shortlist-empty")!.textContent).toContain(
+      "No station areas match",
+    );
+
+    panel.update(makeViewState({ cells: sampleCells(), inspectorOpen: false }));
+    panel.expand();
+    host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn")[1]!.click();
+    expect(panel.getSortBy()).toBe("commute");
+    expect(panel.isExpanded()).toBe(true);
+
+    panel.reset();
+    expect(panel.getSortBy()).toBe("rent");
+    expect(panel.isExpanded()).toBe(false);
+
+    panel.dispose();
+  });
+});

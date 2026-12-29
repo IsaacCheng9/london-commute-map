@@ -3,6 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
 import {
+  MAX_RENT_UNCAPPED_GBP,
   buildHexGeoJson,
   computeReachabilitySummary,
   type MapOverlayMode,
@@ -16,6 +17,7 @@ import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ControlPanel } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import { ShortlistPanel, type ShortlistArea } from "./ui/shortlistPanel";
 import {
   LocationSearch,
   buildLocalPlaces,
@@ -242,6 +244,9 @@ function bootstrap(): void {
     onToggleDropPin: (targetMode: MapInteractionMode) => {
       const nextMode: MapInteractionMode =
         state.interactionMode === targetMode ? "inspect" : targetMode;
+      if (nextMode !== "inspect") {
+        shortlistPanel.collapse();
+      }
       setState({
         interactionMode: nextMode,
         mobileSheetExpanded:
@@ -251,7 +256,11 @@ function bootstrap(): void {
       refreshControlPanel();
     },
     onToggleMobileSheet: () => {
-      setState({ mobileSheetExpanded: !state.mobileSheetExpanded });
+      const nextExpanded = !state.mobileSheetExpanded;
+      if (nextExpanded) {
+        shortlistPanel.collapse();
+      }
+      setState({ mobileSheetExpanded: nextExpanded });
       refreshControlPanel();
     },
     onShareLink: async () => {
@@ -280,6 +289,7 @@ function bootstrap(): void {
         explanation: null,
       });
       locationSearch.clear();
+      shortlistPanel.reset();
       mapController.setInteractionMode(defaults.interactionMode);
       mapController.setOverlayMode(defaults.overlayMode);
       mapController.setSelectedHex(null);
@@ -302,6 +312,28 @@ function bootstrap(): void {
   });
 
   const bannerHost = mapEl.parentElement ?? document.body;
+  let shortlistEl = document.getElementById("shortlist-panel");
+  if (!shortlistEl) {
+    shortlistEl = document.createElement("aside");
+    shortlistEl.id = "shortlist-panel";
+    shortlistEl.setAttribute("aria-label", "Best Value Areas Shortlist");
+    bannerHost.appendChild(shortlistEl);
+  }
+  const shortlistPanel = new ShortlistPanel(shortlistEl, {
+    onSelectArea: (area: ShortlistArea) => {
+      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
+      mapController.setInteractionMode("inspect");
+      mapController.flyTo(area.lon, area.lat, 12);
+      void selectHex(area.hexId);
+    },
+    onExpandChange: (expanded: boolean) => {
+      if (expanded && state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+        refreshControlPanel();
+      }
+    },
+  });
+
   const mapPickBanner = document.createElement("div");
   mapPickBanner.className = "map-pick-banner";
   mapPickBanner.setAttribute("role", "status");
@@ -447,6 +479,21 @@ function bootstrap(): void {
     coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
   }
 
+  function refreshShortlistPanel(): void {
+    shortlistPanel.update({
+      cells: state.cells,
+      mode: state.mode,
+      maxCutoffMins: state.maxCutoffMins,
+      maxRentGbp:
+        state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
+      rentBedrooms: state.rentBedrooms,
+      coupleMode: state.coupleMode,
+      loading: state.loading,
+      selectedHexId: state.selectedHexId,
+      inspectorOpen: state.explanation !== null,
+    });
+  }
+
   function refreshControlPanel(): void {
     const summary = computeReachabilitySummary(
       state.cells,
@@ -458,6 +505,7 @@ function bootstrap(): void {
     controlPanel.update(state, summary);
     refreshCoverageBadge();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
+    refreshShortlistPanel();
     refreshMapPickBanner();
   }
 
@@ -585,6 +633,7 @@ function bootstrap(): void {
       resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
+    shortlistPanel.collapse();
     setState({
       selectedHexId: h3Index,
       explanation: null,
@@ -625,6 +674,7 @@ function bootstrap(): void {
         },
         state.rentBedrooms,
       );
+      refreshShortlistPanel();
     } catch (error) {
       if (
         current !== revision ||
