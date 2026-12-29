@@ -340,6 +340,36 @@ def test_load_hsp_delay_profiles_drops_staggered_overlapping_chunks(
     )
 
 
+def test_load_hsp_delay_profiles_drops_single_boundary_day_overlap(
+    tmp_path: Path,
+) -> None:
+    """Drop a chunk whose start date equals the previous chunk's end date."""
+    chunk_jan_5_11 = _hsp_rows(
+        chunk_from=date(2026, 1, 5),
+        chunk_to=date(2026, 1, 11),
+        matched_services=20,
+        tolerances=[(3, 16, 2, 88.9), (5, 17, 1, 94.4), (10, 18, 0, 100.0)],
+    )
+    chunk_jan_11_17 = _hsp_rows(
+        chunk_from=date(2026, 1, 11),
+        chunk_to=date(2026, 1, 17),
+        matched_services=20,
+        tolerances=[(3, 4, 16, 20.0), (5, 8, 12, 40.0), (10, 10, 10, 50.0)],
+    )
+    _write_hsp_parquet(tmp_path / "c1_jan05_11.parquet", chunk_jan_5_11)
+    _write_hsp_parquet(tmp_path / "c2_jan11_17.parquet", chunk_jan_11_17)
+
+    # Jan 11 is shared, so the second chunk overlaps and only the first counts.
+    assert hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=21) == {}
+
+    profiles = hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=20)
+    gn = profiles["Great Northern", WINDOW_WEEKDAY_AM]
+    assert gn.p_cancel_bps == 1000
+    assert gn.delay_quantiles_s == hsp_delays.fit_hsp_quantiles(
+        [(3, 16 / 18), (5, 17 / 18), (10, 1.0)]
+    )
+
+
 def test_load_hsp_delay_profiles_drops_overlapping_time_window_probes(
     tmp_path: Path,
 ) -> None:

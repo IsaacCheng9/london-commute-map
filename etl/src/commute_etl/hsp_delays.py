@@ -23,7 +23,7 @@ from commute_etl.delays import (
     _clamp_quantile_s,
     _enforce_monotonic,
 )
-from commute_etl.hsp import _parse_optional_float, _parse_rids
+from commute_etl.hsp import _parse_optional_float, _parse_optional_int, _parse_rids
 
 DEFAULT_MIN_MATCHED_SERVICES = 30
 
@@ -443,15 +443,8 @@ def _estimate_cancel_bps(
 
 def _as_non_neg_int(value: Any) -> int | None:
     """Convert a non-bool integer value to int when non-negative, else None."""
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value >= 0 else None
-    try:
-        parsed = int(value)
-    except TypeError, ValueError:
-        return None
-    return parsed if parsed >= 0 else None
+    parsed = _parse_optional_int(value)
+    return parsed if parsed is not None and parsed >= 0 else None
 
 
 def _parse_chunk_date(value: Any) -> date | None:
