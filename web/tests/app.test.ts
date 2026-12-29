@@ -3840,4 +3840,219 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(false);
     expect(window.location.search).toBe(`?hex=${h3Index}`);
   });
+
+  it("hides a stale open inspector card when a silent bus refresh fails", async () => {
+    const emptyCollection = { type: "FeatureCollection", features: [] };
+
+    for (const failStage of ["isochrone", "explain"] as const) {
+      vi.resetModules();
+      requests.length = 0;
+      listeners.clear();
+      sourceSetData.clear();
+      setFilter.mockClear();
+      window.history.replaceState(null, "", "/");
+      port = new TestWorker();
+      document.body.innerHTML =
+        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      vi.stubGlobal(
+        "Worker",
+        class {
+          constructor() {
+            return port;
+          }
+        },
+      );
+
+      await import("../src/main");
+      const initReq = next("INIT");
+      await reply({
+        type: "INIT_READY",
+        requestId: initReq.requestId,
+        engineSource: "wasm",
+        hasCycles: true,
+        hasBuses: true,
+      });
+
+      const railIsoReq = next("COMPUTE_ISOCHRONE");
+      const railResult = engine.computeIsochrone(railIsoReq.payload);
+      await reply({
+        type: "ISOCHRONE_RESULT",
+        payload: {
+          ...railResult,
+          engineSource: "wasm",
+          cells: railResult.cells.filter((cell) => cell.h3Index === h3Index),
+        },
+      });
+      listeners.get("style.load")?.({});
+
+      // Open the inspector on the rail hex before buses arrive.
+      clickMap();
+      const railExplainReq = next("EXPLAIN_HEX");
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: railExplainReq.requestId,
+        explanation: engine.explainHex(
+          railExplainReq.h3Index,
+          railExplainReq.mode,
+          railExplainReq.trip,
+          railExplainReq.pinA,
+          railExplainReq.pinB,
+        ),
+      });
+      expect(el("#inspector-card").hidden).toBe(false);
+
+      // Trigger silent bus refresh and fail either COMPUTE_ISOCHRONE or EXPLAIN_HEX.
+      await reply({ type: "BUSES_READY", available: true });
+      const busIsoReq = next("COMPUTE_ISOCHRONE");
+      if (failStage === "isochrone") {
+        await reply({
+          type: "ERROR",
+          requestId: busIsoReq.payload.requestId,
+          message: "Silent bus isochrone failed",
+        });
+        expect(el('[role="alert"]').textContent).toBe(
+          "Silent bus isochrone failed",
+        );
+      } else {
+        await reply({
+          type: "ISOCHRONE_RESULT",
+          payload: {
+            ...railResult,
+            requestId: busIsoReq.payload.requestId,
+            engineSource: "wasm",
+            cells: railResult.cells.filter((cell) => cell.h3Index === h3Index),
+          },
+        });
+        const busExplainReq = next("EXPLAIN_HEX");
+        await reply({
+          type: "ERROR",
+          requestId: busExplainReq.requestId,
+          message: "Silent bus explain failed",
+        });
+        expect(el('[role="alert"]').textContent).toBe(
+          "Silent bus explain failed",
+        );
+      }
+
+      expect(el("#inspector-card").hidden).toBe(true);
+      expect(routeLines()).toEqual(emptyCollection);
+      expect(routeStops()).toEqual(emptyCollection);
+      expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+        "==",
+        ["get", "h3Index"],
+        "",
+      ]);
+      expect(window.location.search).toBe("");
+    }
+  });
+
+  it("clears an unmatched bus-only ?hex when unchecking Include buses while buses are loading", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+    });
+
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railResult = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railResult,
+        engineSource: "wasm",
+        cells: railResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    listeners.get("style.load")?.({});
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
+
+    // Uncheck Include buses before BUSES_READY arrives.
+    const busInput = el(".bus-toggle__input") as HTMLInputElement;
+    busInput.checked = false;
+    busInput.dispatchEvent(new Event("change"));
+
+    expect(window.location.search).toBe("?buses=0");
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      "",
+    ]);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("clears an unmatched bus-only ?hex when BUSES_READY(false) arrives after rail isochrone resolves", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+    });
+
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railResult = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railResult,
+        engineSource: "wasm",
+        cells: railResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    listeners.get("style.load")?.({});
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
+
+    await reply({ type: "BUSES_READY", available: false });
+    expect(window.location.search).toBe("");
+    expect(el(".bus-toggle").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
+      "==",
+      ["get", "h3Index"],
+      "",
+    ]);
+  });
 });

@@ -53,6 +53,7 @@ export const BUS_WASM_NUM_DRAWS = 25;
 
 export interface WasmEngineOptions {
   readonly numDraws?: number;
+  readonly expectedCycleStopNames?: readonly (string | undefined)[];
 }
 
 const modes = {
@@ -289,13 +290,7 @@ export class WasmEngine {
     snapshots: RemoteSnapshotBundle,
     options?: WasmEngineOptions,
   ) {
-    const requestedDraws = options?.numDraws;
-    this.numDraws =
-      requestedDraws !== undefined &&
-      Number.isSafeInteger(requestedDraws) &&
-      requestedDraws > 0
-        ? requestedDraws
-        : DEFAULT_WASM_NUM_DRAWS;
+    this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.rents = snapshots.rents;
     this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
     this.cellTables.set("walk", this.walkTable);
@@ -310,15 +305,6 @@ export class WasmEngine {
     if (this.router.num_hexes() !== this.walkTable.hexIds.size)
       throw new Error("Walk table size mismatch.");
 
-    if (snapshots.cyclesBytes) {
-      try {
-        this.router.load_cycles(snapshots.cyclesBytes);
-      } catch {
-        // Fall back to walk-only mode if router rejects the cycling table.
-      }
-    }
-    this.hasCycles = this.router.has_cycles();
-
     const count = this.router.num_stops();
     for (let stop = 0; stop < count; stop++) {
       const name = this.router.stop_name(stop);
@@ -327,6 +313,23 @@ export class WasmEngine {
         this.stopNames.set(stop, name);
       }
     }
+
+    const expectedCycleStopNames = options?.expectedCycleStopNames;
+    const cyclesAligned =
+      expectedCycleStopNames === undefined ||
+      expectedCycleStopNames.every(
+        (expectedName, stop) =>
+          expectedName !== undefined &&
+          this.stopNames.get(stop) === expectedName,
+      );
+    if (snapshots.cyclesBytes && cyclesAligned) {
+      try {
+        this.router.load_cycles(snapshots.cyclesBytes);
+      } catch {
+        // Fall back to walk-only mode if router rejects the cycling table.
+      }
+    }
+    this.hasCycles = cyclesAligned && this.router.has_cycles();
     // Invert the station CSR once so a dropped pin needs one H3 lookup.
     // Derive each entrance station's approximate coordinate from its closest
     // mapped hex so route overlays work without changing snapshot formats.
@@ -395,6 +398,10 @@ export class WasmEngine {
         this.stopCoordsByName.set(name, coords);
       }
     }
+  }
+
+  public stopName(stop: number): string | undefined {
+    return this.stopNames.get(stop);
   }
 
   private lookupBaseStopCoords(

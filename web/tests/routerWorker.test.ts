@@ -4325,4 +4325,222 @@ describe("routerWorker message handler", () => {
       p90Mins: 26,
     });
   });
+
+  it("verifies rail-entrance stop-name alignment before loading cycles onto busEngine", async () => {
+    const busOnlyHex = "89194e699d7ffff";
+    const cyclesBytes = buildLcmw(
+      [first, second],
+      [0, 1, 2],
+      [0, 1],
+      [5, 6],
+    );
+    const cycles = parseH3WalksBinary(cyclesBytes.buffer as ArrayBuffer);
+
+    const runScenario = async (busStopNames: readonly string[]) => {
+      const railBundle: RemoteSnapshotBundle = {
+        ...makeMockBundle(),
+        cyclesBytes,
+        cycles,
+        manifest: {
+          schemaVersion: 1,
+          snapshotId: "2026-12-29",
+          builtAtUtc: "2026-12-29T00:00:00Z",
+          modes: ["Tube", "Bus"],
+          coverageNote: "Rail + cycles + buses",
+          stations: 2,
+          hexes: 2,
+          delayProfiles: 14,
+          hasBuses: true,
+        },
+      };
+      const busBundle: RemoteBusSnapshotBundle = {
+        timetableBytes: new Uint8Array(40),
+        walksBytes: new Uint8Array(48),
+        timetable: { ...railBundle.timetable, numStops: 3 },
+        walks: {
+          header: {
+            magic: "LCMW",
+            version: 1,
+            flags: 0,
+            numHexes: 3,
+            numStations: 3,
+            numEdges: 4,
+          },
+          hexH3Indices: [first, second, busOnlyHex],
+          stationEdgeOffsets: new Uint32Array([0, 2, 3, 4]),
+          edgeHexIds: new Uint16Array([0, 1, 1, 2]),
+          edgeWalkMins: new Uint8Array([4, 4, 7, 3]),
+        },
+      };
+
+      let railCyclesLoaded = false;
+      const railRouter = {
+        num_stops: () => 2,
+        num_hexes: () => 2,
+        stop_name: (id: number) =>
+          ["Canary Wharf", "King's Cross St. Pancras"][id],
+        load_cycles: vi.fn(() => {
+          railCyclesLoaded = true;
+        }),
+        has_cycles: () => railCyclesLoaded,
+        hex_h3_indices_for_access: vi.fn(() =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        ),
+        query_isochrone_with_access: vi.fn((..._args: unknown[]) => ({
+          num_hexes: 2,
+          scheduled_mins: [25, 14],
+          p50_mins: [27, 16],
+          p90_mins: [32, 20],
+        })),
+        explain_hex_with_access: vi.fn(),
+      };
+
+      let busCyclesLoaded = false;
+      const busRouter = {
+        num_stops: () => busStopNames.length,
+        num_hexes: () => 3,
+        stop_name: (id: number) => busStopNames[id],
+        load_cycles: vi.fn(() => {
+          busCyclesLoaded = true;
+        }),
+        has_cycles: () => busCyclesLoaded,
+        hex_h3_indices_for_access: vi.fn((mode: number) =>
+          mode === 0
+            ? BigUint64Array.from([
+                BigInt(`0x${first}`),
+                BigInt(`0x${second}`),
+                BigInt(`0x${busOnlyHex}`),
+              ])
+            : BigUint64Array.from([
+                BigInt(`0x${first}`),
+                BigInt(`0x${second}`),
+              ]),
+        ),
+        query_isochrone_with_access: vi.fn(
+          (
+            _stop: number,
+            _dir: number,
+            _time: number,
+            _mask: number,
+            _draws: number,
+            _seed: bigint,
+            mode: number,
+          ) => {
+            const n = mode === 0 ? 3 : 2;
+            return {
+              num_hexes: n,
+              scheduled_mins: Array(n).fill(18),
+              p50_mins: Array(n).fill(20),
+              p90_mins: Array(n).fill(24),
+            };
+          },
+        ),
+        explain_hex_with_access: vi.fn(),
+      };
+
+      const fromSnapshots = vi
+        .fn()
+        .mockReturnValueOnce(railRouter)
+        .mockReturnValueOnce(busRouter);
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: async () => railBundle,
+        loadBusSnapshots: async () => busBundle,
+        importWasm: async () => ({
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: fromSnapshots },
+        }),
+      });
+
+      await handler({
+        type: "INIT",
+        requestId: 1,
+        config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          requestId: 2,
+          mode: "p90",
+          trip: "morning",
+          pinA: kingsCrossPin,
+          pinB: null,
+          maxCutoffMins: 60,
+          accessMode: "cycle",
+          includeBuses: true,
+        },
+      });
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          requestId: 3,
+          mode: "p90",
+          trip: "morning",
+          pinA: kingsCrossPin,
+          pinB: null,
+          maxCutoffMins: 60,
+          accessMode: "cycle",
+          includeBuses: false,
+        },
+      });
+
+      return { messages, railRouter, busRouter };
+    };
+
+    // Aligned rail entrance stop IDs 0..1 load cycles onto busEngine.
+    const aligned = await runScenario([
+      "Canary Wharf",
+      "King's Cross St. Pancras",
+      "Dalston Junction (Bus)",
+    ]);
+    expect(aligned.messages[0]).toMatchObject({
+      type: "INIT_READY",
+      hasCycles: true,
+      hasBuses: true,
+    });
+    expect(aligned.messages[1]).toEqual({
+      type: "BUSES_READY",
+      available: true,
+    });
+    expect(aligned.busRouter.load_cycles).toHaveBeenCalledWith(cyclesBytes);
+    // busEngine ran cycle mode (accessModeCode = 1) with 25 draws.
+    expect(aligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(
+      25,
+    );
+    expect(aligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[6]).toBe(
+      1,
+    );
+
+    // Misaligned rail entrance stop IDs 0..1 skip load_cycles on busEngine
+    // and safely fall back to walk mode (accessModeCode = 0) on busEngine.
+    const misaligned = await runScenario([
+      "King's Cross St. Pancras",
+      "Canary Wharf",
+      "Dalston Junction (Bus)",
+    ]);
+    expect(misaligned.messages[0]).toMatchObject({
+      type: "INIT_READY",
+      hasCycles: true,
+      hasBuses: true,
+    });
+    expect(misaligned.messages[1]).toEqual({
+      type: "BUSES_READY",
+      available: true,
+    });
+    expect(misaligned.busRouter.load_cycles).not.toHaveBeenCalled();
+    expect(
+      misaligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[4],
+    ).toBe(25);
+    expect(
+      misaligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[6],
+    ).toBe(0);
+    // Rail-only queries with includeBuses: false continue using cycle mode on railEngine.
+    expect(
+      misaligned.railRouter.query_isochrone_with_access.mock.calls[0]?.[6],
+    ).toBe(1);
+  });
 });

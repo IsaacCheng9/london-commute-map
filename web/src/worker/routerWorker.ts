@@ -136,12 +136,22 @@ export function createRouterWorkerHandler(
     baseUrl: string,
     bindings: WasmRouterBindings,
     snapshots: RemoteSnapshotBundle,
+    sourceRailEngine: WasmEngine,
   ): Promise<void> {
     try {
       const bus = await loadBusSnapshots(baseUrl);
       if (generation !== initGeneration) {
         return;
       }
+      const hasVerifiableCycles =
+        Boolean(snapshots.cyclesBytes && snapshots.cycles) &&
+        sourceRailEngine.hasCycles;
+      const expectedCycleStopNames = hasVerifiableCycles
+        ? Array.from(
+            { length: snapshots.cycles!.header.numStations },
+            (_, stop) => sourceRailEngine.stopName(stop),
+          )
+        : undefined;
       const nextBusEngine = new WasmEngine(
         bindings,
         {
@@ -150,12 +160,15 @@ export function createRouterWorkerHandler(
           walksBytes: bus.walksBytes,
           timetable: bus.timetable,
           walks: bus.walks,
+          ...(hasVerifiableCycles
+            ? {}
+            : { cyclesBytes: undefined, cycles: undefined }),
         },
-        { numDraws: BUS_WASM_NUM_DRAWS },
+        {
+          numDraws: BUS_WASM_NUM_DRAWS,
+          ...(expectedCycleStopNames ? { expectedCycleStopNames } : {}),
+        },
       );
-      if (generation !== initGeneration) {
-        return;
-      }
       busEngine = nextBusEngine;
       deps.postMessage({
         type: "BUSES_READY",
@@ -184,7 +197,6 @@ export function createRouterWorkerHandler(
             return;
           }
           railEngine = initResult.railEngine;
-          busEngine = null;
           activeSource = initResult.source;
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
@@ -198,6 +210,7 @@ export function createRouterWorkerHandler(
           });
           if (
             initResult.hasBuses &&
+            initResult.railEngine &&
             initResult.baseUrl &&
             initResult.bindings &&
             initResult.snapshots
@@ -207,6 +220,7 @@ export function createRouterWorkerHandler(
               initResult.baseUrl,
               initResult.bindings,
               initResult.snapshots,
+              initResult.railEngine,
             );
           }
           return;

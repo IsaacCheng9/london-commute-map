@@ -213,6 +213,9 @@ function bootstrap(): void {
       if (state.busesReady) {
         void recomputeIsochrone();
       } else {
+        if (!includeBuses) {
+          clearUnmatchedSelectedHex();
+        }
         refreshControlPanel();
       }
     },
@@ -487,6 +490,20 @@ function bootstrap(): void {
     }
   });
 
+  function clearUnmatchedSelectedHex(): void {
+    if (
+      state.loading ||
+      state.selectedHexId === null ||
+      state.cells.some((cell) => cell.h3Index === state.selectedHexId)
+    ) {
+      return;
+    }
+    setState({ selectedHexId: null, explanation: null });
+    mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
+    inspectorCard.hide();
+  }
+
   function setState(patch: Partial<AppState>): void {
     state = { ...state, ...patch };
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
@@ -643,9 +660,13 @@ function bootstrap(): void {
       setState({
         loading: false,
         selectedHexId: null,
+        explanation: null,
         routingError:
           error instanceof Error ? error.message : "Routing failed.",
       });
+      mapController.setSelectedHex(null);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
       refreshControlPanel();
     }
   }
@@ -745,11 +766,13 @@ function bootstrap(): void {
         return;
       setState({
         selectedHexId: null,
+        explanation: null,
         routingError:
           error instanceof Error ? error.message : "Route details unavailable.",
       });
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
+      inspectorCard.hide();
       refreshControlPanel();
     }
   }
@@ -767,21 +790,12 @@ function bootstrap(): void {
       }
       return;
     }
-    const missingSelected =
-      !state.loading &&
-      state.selectedHexId !== null &&
-      !state.cells.some((cell) => cell.h3Index === state.selectedHexId);
     setState({
       hasBuses: false,
       busesLoading: false,
       busesReady: false,
-      ...(missingSelected ? { selectedHexId: null, explanation: null } : {}),
     });
-    if (missingSelected) {
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-    }
+    clearUnmatchedSelectedHex();
     refreshControlPanel();
   });
 
