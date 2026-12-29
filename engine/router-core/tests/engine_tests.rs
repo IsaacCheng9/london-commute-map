@@ -11,7 +11,8 @@ use router_core::monte_carlo::{
 };
 use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult,
-    RaptorScratch, TRIP_CANCELLED, UNREACHABLE, run_raptor, run_raptor_durations_into,
+    RaptorScratch, SAME_STOP_BUS_TRANSFER_MINS, SAME_STOP_RAIL_TRANSFER_MINS, TRIP_CANCELLED,
+    UNREACHABLE, run_raptor, run_raptor_durations_into,
 };
 use router_core::snapshot::{
     DelayTable, HexRentRecord, MAGIC_RENTS, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE,
@@ -1210,6 +1211,23 @@ fn assert_reconstructed_invariants(
                 pair[0].to_stop_id, pair[1].from_stop_id,
                 "stop {stop_id} has disconnected leg endpoints: {legs:?}"
             );
+            if pair[0].kind == LegKind::Transit && pair[1].kind == LegKind::Transit {
+                let min_buf = if pair[0].mode == Some(TransitMode::Bus)
+                    || pair[1].mode == Some(TransitMode::Bus)
+                {
+                    SAME_STOP_BUS_TRANSFER_MINS
+                } else {
+                    SAME_STOP_RAIL_TRANSFER_MINS
+                };
+                let arr = pair[0].arrival_mins.expect("transit leg has arrival_mins");
+                let dep = pair[1]
+                    .departure_mins
+                    .expect("transit leg has departure_mins");
+                assert!(
+                    dep >= arr + min_buf,
+                    "stop {stop_id}: same-stop transit transfer gap ({arr} -> {dep}) < {min_buf}m: {legs:?}"
+                );
+            }
         }
 
         match res.mode {
@@ -2334,4 +2352,923 @@ fn bus_route_roundtrips_and_explains_with_bus_mode() {
     assert_eq!(exp.legs[0].mode, Some(TransitMode::Bus));
     let risk = exp.dominant_risk.expect("bus leg has non-zero delay risk");
     assert_eq!(risk.mode, TransitMode::Bus);
+}
+
+#[test]
+fn same_stop_transfer_buffers_enforce_mode_thresholds() {
+    assert_eq!(SAME_STOP_RAIL_TRANSFER_MINS, 1);
+    assert_eq!(SAME_STOP_BUS_TRANSFER_MINS, 3);
+
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+    let cases = [
+        (
+            TransitMode::Bus,
+            TransitMode::Bus,
+            SAME_STOP_BUS_TRANSFER_MINS,
+        ),
+        (
+            TransitMode::Tube,
+            TransitMode::Tube,
+            SAME_STOP_RAIL_TRANSFER_MINS,
+        ),
+        (
+            TransitMode::NationalRail,
+            TransitMode::Elizabeth,
+            SAME_STOP_RAIL_TRANSFER_MINS,
+        ),
+        (
+            TransitMode::Bus,
+            TransitMode::Tube,
+            SAME_STOP_BUS_TRANSFER_MINS,
+        ),
+        (
+            TransitMode::Tube,
+            TransitMode::Bus,
+            SAME_STOP_BUS_TRANSFER_MINS,
+        ),
+    ];
+
+    for (mode_a, mode_b, min_buf) in cases {
+        for gap in 0..=min_buf {
+            let mut b = TimetableBuilder::new();
+            let s0 = b.add_stop("Origin");
+            let mid = b.add_stop("Shared Stop");
+            let s2 = b.add_stop("Dest");
+
+            let r1 = b.add_route("Leg 1", mode_a, 1, vec![s0, mid]);
+            b.add_trip(
+                r1,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![500, 510],
+                vec![500, 510],
+            );
+            let dep2 = 510 + gap;
+            let arr2 = dep2 + 10;
+            let r2 = b.add_route("Leg 2", mode_b, 2, vec![mid, s2]);
+            b.add_trip(
+                r2,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![dep2, arr2],
+                vec![dep2, arr2],
+            );
+            let tt = b.build().unwrap();
+
+            let expected_reachable = gap >= min_buf;
+
+            // ArriveBy.
+            let target_arr = [s2];
+            let q_arr = RaptorQuery::arrive_by(&target_arr, 540, WINDOW_WEEKDAY_AM);
+            let res_arr = run_raptor(&tt, &q_arr, None).unwrap();
+            assert_reconstructed_invariants(&res_arr, &target_arr, &tt, &delays);
+            if expected_reachable {
+                assert_eq!(res_arr.durations[usize::from(s0)], 40);
+                let legs = res_arr.reconstruct_legs(s0, &tt, &delays);
+                assert_eq!(legs.len(), 2);
+            } else {
+                assert_eq!(
+                    res_arr.durations[usize::from(s0)],
+                    UNREACHABLE,
+                    "ArriveBy {mode_a}->{mode_b} with gap={gap}m must be rejected"
+                );
+            }
+
+            // DepartAfter.
+            let target_dep = [s0];
+            let q_dep = RaptorQuery::depart_after(&target_dep, 500, WINDOW_WEEKDAY_AM);
+            let res_dep = run_raptor(&tt, &q_dep, None).unwrap();
+            assert_reconstructed_invariants(&res_dep, &target_dep, &tt, &delays);
+            if expected_reachable {
+                assert_eq!(res_dep.durations[usize::from(s2)], arr2 - 500);
+                let legs = res_dep.reconstruct_legs(s2, &tt, &delays);
+                assert_eq!(legs.len(), 2);
+            } else {
+                assert_eq!(
+                    res_dep.durations[usize::from(s2)],
+                    UNREACHABLE,
+                    "DepartAfter {mode_a}->{mode_b} with gap={gap}m must be rejected"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_footpath_and_round0_seed_incur_no_extra_transfer_buffer() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // 1. Round 0 seed incurs 0 extra buffer for both Bus and Tube at exact query.time_mins.
+    for mode in [TransitMode::Bus, TransitMode::Tube] {
+        let mut b = TimetableBuilder::new();
+        let a = b.add_stop("A");
+        let c = b.add_stop("C");
+        let r = b.add_route("Direct", mode, 1, vec![a, c]);
+        b.add_trip(
+            r,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 515],
+            vec![500, 515],
+        );
+        let tt = b.build().unwrap();
+
+        let target_arr = [c];
+        let res_arr = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&target_arr, 515, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(res_arr.durations[usize::from(a)], 15);
+        assert_reconstructed_invariants(&res_arr, &target_arr, &tt, &delays);
+
+        let target_dep = [a];
+        let res_dep = run_raptor(
+            &tt,
+            &RaptorQuery::depart_after(&target_dep, 500, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(res_dep.durations[usize::from(c)], 15);
+        assert_reconstructed_invariants(&res_dep, &target_dep, &tt, &delays);
+    }
+
+    // 2. Explicit footpath transfer (walk_mins = 2) requires 0 extra slack beyond walk_mins.
+    for (mode_a, mode_b) in [
+        (TransitMode::Bus, TransitMode::Bus),
+        (TransitMode::Bus, TransitMode::Tube),
+        (TransitMode::Tube, TransitMode::Bus),
+    ] {
+        let mut b = TimetableBuilder::new();
+        let s0 = b.add_stop("S0");
+        let s1 = b.add_stop("S1");
+        let s2 = b.add_stop("S2");
+        let s3 = b.add_stop("S3");
+        b.add_transfer(s1, s2, 2);
+
+        let r1 = b.add_route("Leg 1", mode_a, 1, vec![s0, s1]);
+        b.add_trip(
+            r1,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 510],
+            vec![500, 510],
+        );
+        // Departs S2 at exact 510 + 2 = 512 (zero extra buffer beyond walk_mins).
+        let r2 = b.add_route("Leg 2", mode_b, 2, vec![s2, s3]);
+        b.add_trip(
+            r2,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![512, 525],
+            vec![512, 525],
+        );
+        let tt = b.build().unwrap();
+
+        let target_arr = [s3];
+        let res_arr = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&target_arr, 525, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(res_arr.durations[usize::from(s0)], 25);
+        let arr_legs = res_arr.reconstruct_legs(s0, &tt, &delays);
+        assert_eq!(arr_legs.len(), 3);
+        assert_eq!(arr_legs[1].kind, LegKind::Transfer);
+        assert_eq!(arr_legs[1].duration_mins, 2);
+        assert_reconstructed_invariants(&res_arr, &target_arr, &tt, &delays);
+
+        let target_dep = [s0];
+        let res_dep = run_raptor(
+            &tt,
+            &RaptorQuery::depart_after(&target_dep, 500, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(res_dep.durations[usize::from(s3)], 25);
+        let dep_legs = res_dep.reconstruct_legs(s3, &tt, &delays);
+        assert_eq!(dep_legs.len(), 3);
+        assert_eq!(dep_legs[1].kind, LegKind::Transfer);
+        assert_eq!(dep_legs[1].duration_mins, 2);
+        assert_reconstructed_invariants(&res_dep, &target_dep, &tt, &delays);
+    }
+}
+
+#[test]
+fn dominance_prefers_unbuffered_footpath_over_faster_buffered_transit_and_reconstructs_transfer() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // Case 1: ArriveBy (unperturbed + perturbed).
+    // Stop S has two ways to reach Dest by 09:00 (540):
+    //   - Fast Bus (S -> Dest): sched 08:30 (510) -> 08:40 (520) with 0m delay,
+    //     giving effective bus limit 510 - 3 = 507.
+    //   - Footpath S -> RailStop (4m walk) + Tube (RailStop -> Dest, 08:32 -> 08:40):
+    //     gives walk_or_seed[S] = 512 - 4 = 508, with 0 extra buffer (limit 508).
+    // Feeder Bus (Origin -> S) has two trips:
+    //   - Trip 0: sched 479 -> 507 (under +1m delay: sched dep 479, eff dep 480, eff arr 508).
+    //   - Trip 1: sched 482 -> 508 (unperturbed arrival 508).
+    // Any trip arriving at S at 508 cannot connect to Fast Bus (508 > 507) and must
+    // connect via Transfer(S -> RailStop, 4m) + Tube.
+    // Meanwhile, starting directly at S (unperturbed) must use Fast Bus (510 > 508).
+    {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin");
+        let s = b.add_stop("Shared Bus Hub");
+        let rail_stop = b.add_stop("Nearby Tube");
+        let dest = b.add_stop("Dest");
+
+        b.add_transfer(s, rail_stop, 4);
+
+        let feeder = b.add_route("Feeder Bus", TransitMode::Bus, 1, vec![origin, s]);
+        // Trip 0: sched 479 -> 507 (on time arrives 507; with +1m delay arrives 508, sched dep 479).
+        b.add_trip(
+            feeder,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![479, 507],
+            vec![479, 507],
+        );
+        // Trip 1: sched 482 -> 508 (only feasible via footpath limit 508, NOT Fast Bus limit 507).
+        b.add_trip(
+            feeder,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![482, 508],
+            vec![482, 508],
+        );
+
+        let fast_bus = b.add_route("Fast Bus", TransitMode::Bus, 2, vec![s, dest]);
+        // Trip 2: sched 510 -> 520 (0m delay; effective bus limit 510 - 3 = 507).
+        b.add_trip(
+            fast_bus,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![510, 520],
+            vec![510, 520],
+        );
+
+        let tube = b.add_route("Tube", TransitMode::Tube, 3, vec![rail_stop, dest]);
+        // Trip 3: sched 512 -> 520 (walk_or_seed[S] = 512 - 4 = 508).
+        b.add_trip(
+            tube,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![512, 520],
+            vec![512, 520],
+        );
+
+        let tt = b.build().unwrap();
+        let target = [dest];
+        let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+
+        // Unperturbed: S's own best is Fast Bus (dep 510), while Origin takes Trip 1 (dep 482,
+        // arr 508) -> Transfer (S -> rail_stop, 4m) -> Tube (512 -> 520).
+        let res = run_raptor(&tt, &query, None).unwrap();
+        assert_eq!(res.best_times[usize::from(s)], 510);
+        assert_eq!(res.best_times[usize::from(origin)], 482);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+        let s_legs = res.reconstruct_legs(s, &tt, &delays);
+        assert_eq!(s_legs.len(), 1);
+        assert_eq!(s_legs[0].route_name.as_deref(), Some("Fast Bus"));
+
+        let origin_legs = res.reconstruct_legs(origin, &tt, &delays);
+        assert_eq!(origin_legs.len(), 3);
+        assert_eq!(origin_legs[0].route_name.as_deref(), Some("Feeder Bus"));
+        assert_eq!(origin_legs[0].departure_mins, Some(482));
+        assert_eq!(origin_legs[0].arrival_mins, Some(508));
+        assert_eq!(origin_legs[1].kind, LegKind::Transfer);
+        assert_eq!(origin_legs[1].from_stop_id, s);
+        assert_eq!(origin_legs[1].to_stop_id, rail_stop);
+        assert_eq!(origin_legs[1].duration_mins, 4);
+        assert_eq!(origin_legs[2].route_name.as_deref(), Some("Tube"));
+        assert_eq!(origin_legs[2].departure_mins, Some(512));
+
+        // Perturbed ArriveBy: cancel Trip 1, delay Trip 0 by +1m (sched dep 479, eff arr 508),
+        // delay Tube by +0m (walk_or_seed[S] = 508), and keep Fast Bus at 510 (eff limit 507).
+        // Origin must report scheduled departure 479 (duration 540 - 479 = 61) and reconstruct
+        // Feeder Bus (479 -> 508) -> Transfer (4m) -> Tube (512 -> 520).
+        let res_pert = run_raptor(&tt, &query, Some(&[1, TRIP_CANCELLED, 0, 0])).unwrap();
+        assert_eq!(res_pert.best_times[usize::from(origin)], 479);
+        assert_eq!(res_pert.durations[usize::from(origin)], 61);
+        assert_reconstructed_invariants(&res_pert, &target, &tt, &delays);
+
+        let pert_legs = res_pert.reconstruct_legs(origin, &tt, &delays);
+        assert_eq!(pert_legs.len(), 3);
+        assert_eq!(pert_legs[0].route_name.as_deref(), Some("Feeder Bus"));
+        assert_eq!(pert_legs[0].departure_mins, Some(479));
+        assert_eq!(pert_legs[0].arrival_mins, Some(508));
+        assert_eq!(pert_legs[1].kind, LegKind::Transfer);
+        assert_eq!(pert_legs[1].from_stop_id, s);
+        assert_eq!(pert_legs[1].to_stop_id, rail_stop);
+        assert_eq!(pert_legs[2].route_name.as_deref(), Some("Tube"));
+        assert_eq!(pert_legs[2].departure_mins, Some(512));
+    }
+
+    // Case 2: DepartAfter.
+    // Origin -> S via Fast Bus arrives 510 (bus_transit = 510, eff limit 513).
+    // Origin -> RailStop via Tube arrives 508 + Transfer(RailStop -> S, 4m) = 512
+    //   (walk_or_seed[S] = 512, eff limit 512 < 513!).
+    // Onward Bus (S -> Dest) departs 512 -> 525: cannot connect from Fast Bus (510 + 3 = 513 > 512),
+    // MUST connect from Transfer(RailStop -> S)!
+    // Meanwhile, S itself has best_times[S] = 510 via Fast Bus.
+    {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin");
+        let rail_stop = b.add_stop("Rail Stop");
+        let s = b.add_stop("Shared Bus Hub");
+        let dest = b.add_stop("Dest");
+
+        b.add_transfer(rail_stop, s, 4);
+
+        let fast_bus = b.add_route("Fast Bus", TransitMode::Bus, 1, vec![origin, s]);
+        b.add_trip(
+            fast_bus,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 510],
+            vec![500, 510],
+        );
+
+        let tube = b.add_route("Tube", TransitMode::Tube, 2, vec![origin, rail_stop]);
+        b.add_trip(
+            tube,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 508],
+            vec![500, 508],
+        );
+
+        let onward = b.add_route("Onward Bus", TransitMode::Bus, 3, vec![s, dest]);
+        b.add_trip(
+            onward,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![512, 525],
+            vec![512, 525],
+        );
+
+        let tt = b.build().unwrap();
+        let target = [origin];
+        let query = RaptorQuery::depart_after(&target, 500, WINDOW_WEEKDAY_AM);
+        let res = run_raptor(&tt, &query, None).unwrap();
+
+        assert_eq!(res.best_times[usize::from(s)], 510);
+        assert_eq!(res.best_times[usize::from(dest)], 525);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+        let s_legs = res.reconstruct_legs(s, &tt, &delays);
+        assert_eq!(s_legs.len(), 1);
+        assert_eq!(s_legs[0].route_name.as_deref(), Some("Fast Bus"));
+
+        let dest_legs = res.reconstruct_legs(dest, &tt, &delays);
+        assert_eq!(dest_legs.len(), 3);
+        assert_eq!(dest_legs[0].route_name.as_deref(), Some("Tube"));
+        assert_eq!(dest_legs[1].kind, LegKind::Transfer);
+        assert_eq!(dest_legs[1].from_stop_id, rail_stop);
+        assert_eq!(dest_legs[1].to_stop_id, s);
+        assert_eq!(dest_legs[1].duration_mins, 4);
+        assert_eq!(dest_legs[2].route_name.as_deref(), Some("Onward Bus"));
+        assert_eq!(dest_legs[2].departure_mins, Some(512));
+    }
+}
+
+#[test]
+fn dominance_re_marks_stop_when_slower_rail_or_walk_wins_effective_limit() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // Multi-round RailTransit vs BusTransit dominance (DepartAfter):
+    //   Round 1: Fast Bus reaches S at 510 (bus_transit = 510 -> rail limit 513).
+    //   Round 1: Tube A reaches Mid at 505.
+    //   Round 2: Tube B (Mid -> S, 506 -> 511) reaches S at 511 (slower than best[S] = 510,
+    //     yet improves rail limit from 513 to 511 + 1 = 512). S must be marked for Round 3.
+    //   Round 3: Tube C (S -> Dest, 512 -> 520) boards at 512 via Tube B (Round 2).
+    {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin");
+        let mid = b.add_stop("Mid");
+        let s = b.add_stop("S");
+        let dest = b.add_stop("Dest");
+
+        let fast_bus = b.add_route("Fast Bus", TransitMode::Bus, 1, vec![origin, s]);
+        b.add_trip(
+            fast_bus,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 510],
+            vec![500, 510],
+        );
+
+        let tube_a = b.add_route("Tube A", TransitMode::Tube, 2, vec![origin, mid]);
+        b.add_trip(
+            tube_a,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 505],
+            vec![500, 505],
+        );
+
+        let tube_b = b.add_route("Tube B", TransitMode::Tube, 3, vec![mid, s]);
+        b.add_trip(
+            tube_b,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![506, 511],
+            vec![506, 511],
+        );
+
+        let tube_c = b.add_route("Tube C", TransitMode::Tube, 4, vec![s, dest]);
+        b.add_trip(
+            tube_c,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![512, 520],
+            vec![512, 520],
+        );
+
+        let tt = b.build().unwrap();
+        let target = [origin];
+        let res = run_raptor(
+            &tt,
+            &RaptorQuery::depart_after(&target, 500, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(res.best_times[usize::from(s)], 510);
+        assert_eq!(res.best_times[usize::from(dest)], 520);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+        let dest_legs = res.reconstruct_legs(dest, &tt, &delays);
+        assert_eq!(dest_legs.len(), 3);
+        assert_eq!(dest_legs[0].route_name.as_deref(), Some("Tube A"));
+        assert_eq!(dest_legs[1].route_name.as_deref(), Some("Tube B"));
+        assert_eq!(dest_legs[2].route_name.as_deref(), Some("Tube C"));
+    }
+
+    // Cross-round WalkOrSeed (Round 2) winning over BusTransit (Round 1) in ArriveBy:
+    //   Round 1: Bus 2 (S -> Dest, 537 -> 540) commits bus_transit[S] = 537 (best[S] = 537,
+    //     prev_bus_limit[S] = 537 - 3 = 534). Tube 1 (Mid -> Dest, 538 -> 540) marks Mid.
+    //   Round 2: Feeder Bus (Origin -> S, 520 -> 535) fails against prev_bus_limit[S] = 534,
+    //     leaving Origin unsettled. Tube 2 (Peer -> Mid, 536 -> 537) + Transfer (S -> Peer, 1m)
+    //     sets walk_or_seed[S] = 535 (slower than best[S] = 537, yet better than bt_any = 534).
+    //     commit_round_limits must update prev_bus_limit[S] to 535 (not let bt_any clobber it)
+    //     and re-mark S for Round 3.
+    //   Round 3: Feeder Bus (Origin -> S, 520 -> 535) connects to Round 2 Transfer (535).
+    {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin");
+        let s = b.add_stop("S");
+        let peer = b.add_stop("Peer");
+        let mid = b.add_stop("Mid");
+        let dest = b.add_stop("Dest");
+        b.add_transfer(s, peer, 1);
+
+        let bus2 = b.add_route("Bus 2", TransitMode::Bus, 1, vec![s, dest]);
+        b.add_trip(
+            bus2,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![537, 540],
+            vec![537, 540],
+        );
+
+        let tube1 = b.add_route("Tube 1", TransitMode::Tube, 2, vec![mid, dest]);
+        b.add_trip(
+            tube1,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![538, 540],
+            vec![538, 540],
+        );
+
+        let tube2 = b.add_route("Tube 2", TransitMode::Tube, 3, vec![peer, mid]);
+        b.add_trip(
+            tube2,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![536, 537],
+            vec![536, 537],
+        );
+
+        let feeder = b.add_route("Feeder Bus", TransitMode::Bus, 4, vec![origin, s]);
+        b.add_trip(
+            feeder,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![520, 535],
+            vec![520, 535],
+        );
+
+        let tt = b.build().unwrap();
+        let target = [dest];
+        let res = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(res.best_times[usize::from(s)], 537);
+        assert_eq!(res.best_times[usize::from(origin)], 520);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+        let s_legs = res.reconstruct_legs(s, &tt, &delays);
+        assert_eq!(s_legs.len(), 1);
+        assert_eq!(s_legs[0].route_name.as_deref(), Some("Bus 2"));
+
+        let origin_legs = res.reconstruct_legs(origin, &tt, &delays);
+        assert_eq!(origin_legs.len(), 4);
+        assert_eq!(origin_legs[0].route_name.as_deref(), Some("Feeder Bus"));
+        assert_eq!(origin_legs[0].departure_mins, Some(520));
+        assert_eq!(origin_legs[0].arrival_mins, Some(535));
+        assert_eq!(origin_legs[1].kind, LegKind::Transfer);
+        assert_eq!(origin_legs[1].from_stop_id, s);
+        assert_eq!(origin_legs[1].to_stop_id, peer);
+        assert_eq!(origin_legs[1].duration_mins, 1);
+        assert_eq!(origin_legs[2].route_name.as_deref(), Some("Tube 2"));
+        assert_eq!(origin_legs[3].route_name.as_deref(), Some("Tube 1"));
+    }
+
+    // DepartAfter bus-only limit improvement (rail_improved = false, bus_improved = true):
+    //   Round 1: Tube Direct reaches S at 510 (rail limit 511, bus limit 513).
+    //     Tube A reaches Mid at 505.
+    //   Round 2: Tube B (Mid -> Peer, 506 -> 510) + Transfer (Peer -> S, 2m) reaches S at 512.
+    //     At S, rail_lim remains 511 (rail_improved = false), while bus_lim improves from 513
+    //     to 512 (bus_improved = true), so S must be re-marked for Round 3.
+    //   Round 3: Onward Bus (S -> Dest, 512 -> 525) boards at 512 via the Round 2 footpath.
+    {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin");
+        let mid = b.add_stop("Mid");
+        let peer = b.add_stop("Peer");
+        let s = b.add_stop("S");
+        let dest = b.add_stop("Dest");
+        b.add_transfer(peer, s, 2);
+
+        let tube_direct = b.add_route("Tube Direct", TransitMode::Tube, 1, vec![origin, s]);
+        b.add_trip(
+            tube_direct,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 510],
+            vec![500, 510],
+        );
+
+        let tube_a = b.add_route("Tube A", TransitMode::Tube, 2, vec![origin, mid]);
+        b.add_trip(
+            tube_a,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 505],
+            vec![500, 505],
+        );
+
+        let tube_b = b.add_route("Tube B", TransitMode::Tube, 3, vec![mid, peer]);
+        b.add_trip(
+            tube_b,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![506, 510],
+            vec![506, 510],
+        );
+
+        let onward_bus = b.add_route("Onward Bus", TransitMode::Bus, 4, vec![s, dest]);
+        b.add_trip(
+            onward_bus,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![512, 525],
+            vec![512, 525],
+        );
+
+        let tt = b.build().unwrap();
+        let target = [origin];
+        let res = run_raptor(
+            &tt,
+            &RaptorQuery::depart_after(&target, 500, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(res.best_times[usize::from(s)], 510);
+        assert_eq!(res.best_times[usize::from(dest)], 525);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+        let s_legs = res.reconstruct_legs(s, &tt, &delays);
+        assert_eq!(s_legs.len(), 1);
+        assert_eq!(s_legs[0].route_name.as_deref(), Some("Tube Direct"));
+
+        let dest_legs = res.reconstruct_legs(dest, &tt, &delays);
+        assert_eq!(dest_legs.len(), 4);
+        assert_eq!(dest_legs[0].route_name.as_deref(), Some("Tube A"));
+        assert_eq!(dest_legs[1].route_name.as_deref(), Some("Tube B"));
+        assert_eq!(dest_legs[2].kind, LegKind::Transfer);
+        assert_eq!(dest_legs[2].from_stop_id, peer);
+        assert_eq!(dest_legs[2].to_stop_id, s);
+        assert_eq!(dest_legs[2].duration_mins, 2);
+        assert_eq!(dest_legs[3].route_name.as_deref(), Some("Onward Bus"));
+        assert_eq!(dest_legs[3].departure_mins, Some(512));
+    }
+}
+
+#[test]
+fn same_round_slower_channel_does_not_overwrite_peer_transit_source_for_footpath() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // Test both channel orders so the slower channel is always scanned second in Round 1,
+    // improving its own mode channel from UNREACHABLE without beating transit[peer].
+    for (fast_mode, slow_mode) in [
+        (TransitMode::Tube, TransitMode::Bus),
+        (TransitMode::Bus, TransitMode::Tube),
+    ] {
+        // DepartAfter: Fast reaches Peer at 508, Slow reaches Peer at 510, then 2m walk to Dest.
+        {
+            let mut b = TimetableBuilder::new();
+            let origin = b.add_stop("Origin");
+            let peer = b.add_stop("Peer");
+            let dest = b.add_stop("Dest");
+            b.add_transfer(peer, dest, 2);
+
+            let fast = b.add_route("Fast", fast_mode, 1, vec![origin, peer]);
+            b.add_trip(
+                fast,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![500, 508],
+                vec![500, 508],
+            );
+
+            let slow = b.add_route("Slow", slow_mode, 2, vec![origin, peer]);
+            b.add_trip(
+                slow,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![500, 510],
+                vec![500, 510],
+            );
+
+            let tt = b.build().unwrap();
+            let target = [origin];
+            let res = run_raptor(
+                &tt,
+                &RaptorQuery::depart_after(&target, 500, WINDOW_WEEKDAY_AM),
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(res.best_times[usize::from(dest)], 510);
+            assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+            let legs = res.reconstruct_legs(dest, &tt, &delays);
+            assert_eq!(legs.len(), 2);
+            assert_eq!(legs[0].route_name.as_deref(), Some("Fast"));
+            assert_eq!(legs[0].mode, Some(fast_mode));
+            assert_eq!(legs[0].arrival_mins, Some(508));
+            assert_eq!(legs[1].kind, LegKind::Transfer);
+            assert_eq!(legs[1].from_stop_id, peer);
+            assert_eq!(legs[1].to_stop_id, dest);
+            assert_eq!(legs[1].duration_mins, 2);
+        }
+
+        // ArriveBy: Fast departs Peer at 510, Slow departs Peer at 508, with 2m walk from Origin.
+        {
+            let mut b = TimetableBuilder::new();
+            let origin = b.add_stop("Origin");
+            let peer = b.add_stop("Peer");
+            let dest = b.add_stop("Dest");
+            b.add_transfer(origin, peer, 2);
+
+            let fast = b.add_route("Fast", fast_mode, 1, vec![peer, dest]);
+            b.add_trip(
+                fast,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![510, 520],
+                vec![510, 520],
+            );
+
+            let slow = b.add_route("Slow", slow_mode, 2, vec![peer, dest]);
+            b.add_trip(
+                slow,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![508, 520],
+                vec![508, 520],
+            );
+
+            let tt = b.build().unwrap();
+            let target = [dest];
+            let res = run_raptor(
+                &tt,
+                &RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM),
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(res.best_times[usize::from(origin)], 508);
+            assert_reconstructed_invariants(&res, &target, &tt, &delays);
+
+            let legs = res.reconstruct_legs(origin, &tt, &delays);
+            assert_eq!(legs.len(), 2);
+            assert_eq!(legs[0].kind, LegKind::Transfer);
+            assert_eq!(legs[0].from_stop_id, origin);
+            assert_eq!(legs[0].to_stop_id, peer);
+            assert_eq!(legs[0].duration_mins, 2);
+            assert_eq!(legs[1].route_name.as_deref(), Some("Fast"));
+            assert_eq!(legs[1].mode, Some(fast_mode));
+            assert_eq!(legs[1].departure_mins, Some(510));
+        }
+    }
+}
+
+#[test]
+fn same_stop_transfer_buffer_handles_timestamp_underflow_and_overflow() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // 1. ArriveBy underflow edge cases at timestamps 0..=3.
+    {
+        let mut b = TimetableBuilder::new();
+        let a = b.add_stop("A");
+        let mid = b.add_stop("Mid");
+        let dst = b.add_stop("Dst");
+
+        // Bus A -> Mid (0 -> 0) and Bus Mid -> Dst (2 -> 2): 2 < 3 buffer must NOT underflow.
+        let r1 = b.add_route("Bus 1", TransitMode::Bus, 1, vec![a, mid]);
+        b.add_trip(
+            r1,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![0, 0],
+            vec![0, 0],
+        );
+        let r2 = b.add_route("Bus 2", TransitMode::Bus, 2, vec![mid, dst]);
+        b.add_trip(
+            r2,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![2, 2],
+            vec![2, 2],
+        );
+        let tt = b.build().unwrap();
+
+        let target = [dst];
+        let res = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&target, 2, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(res.best_times[usize::from(mid)], 2);
+        assert_eq!(res.durations[usize::from(a)], UNREACHABLE);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+    }
+
+    // ArriveBy at timestamp 1 for rail: Rail Mid -> Dst (1 -> 1) yields rail limit 0,
+    // so Rail A -> Mid (0 -> 0) connects cleanly while Bus A -> Mid (0 -> 0) does not.
+    {
+        let mut b = TimetableBuilder::new();
+        let a_rail = b.add_stop("A Rail");
+        let a_bus = b.add_stop("A Bus");
+        let mid = b.add_stop("Mid");
+        let dst = b.add_stop("Dst");
+
+        let r_rail = b.add_route("Rail 1", TransitMode::Tube, 1, vec![a_rail, mid]);
+        b.add_trip(
+            r_rail,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![0, 0],
+            vec![0, 0],
+        );
+        let r_bus = b.add_route("Bus 1", TransitMode::Bus, 2, vec![a_bus, mid]);
+        b.add_trip(
+            r_bus,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![0, 0],
+            vec![0, 0],
+        );
+        let r_next = b.add_route("Rail 2", TransitMode::Tube, 3, vec![mid, dst]);
+        b.add_trip(
+            r_next,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![1, 1],
+            vec![1, 1],
+        );
+        let tt = b.build().unwrap();
+
+        let target = [dst];
+        let res = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&target, 1, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(res.durations[usize::from(a_rail)], 1);
+        assert_eq!(res.durations[usize::from(a_bus)], UNREACHABLE);
+        assert_reconstructed_invariants(&res, &target, &tt, &delays);
+    }
+
+    // 2. DepartAfter overflow edge cases near UNREACHABLE (via large perturbation delays).
+    {
+        let mut b = TimetableBuilder::new();
+        let a = b.add_stop("A");
+        let mid = b.add_stop("Mid");
+        let dst_rail = b.add_stop("Dst Rail");
+        let dst_bus = b.add_stop("Dst Bus");
+
+        let r1 = b.add_route("Rail 1", TransitMode::Tube, 1, vec![a, mid]);
+        b.add_trip(
+            r1,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![10, 10],
+            vec![10, 10],
+        );
+        let r2 = b.add_route("Rail 2", TransitMode::Tube, 2, vec![mid, dst_rail]);
+        b.add_trip(
+            r2,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![11, 11],
+            vec![11, 11],
+        );
+        let r3 = b.add_route("Bus 2", TransitMode::Bus, 3, vec![mid, dst_bus]);
+        b.add_trip(
+            r3,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![13, 13],
+            vec![13, 13],
+        );
+        let tt = b.build().unwrap();
+
+        let target = [a];
+        let query = RaptorQuery::depart_after(&target, 0, WINDOW_WEEKDAY_AM);
+
+        // Shift Trip 0 arrival at Mid to UNREACHABLE - 4:
+        //   rail limit = UNREACHABLE - 3, bus limit = UNREACHABLE - 1.
+        // Shift Trip 1 and Trip 2 to UNREACHABLE - 1 (last valid timestamp): both connect!
+        let d_base = UNREACHABLE - 14;
+        let res_ok = run_raptor(&tt, &query, Some(&[d_base, d_base + 2, d_base])).unwrap();
+        assert_eq!(res_ok.best_times[usize::from(mid)], UNREACHABLE - 4);
+        assert_eq!(res_ok.best_times[usize::from(dst_rail)], UNREACHABLE - 1);
+        assert_eq!(res_ok.best_times[usize::from(dst_bus)], UNREACHABLE - 1);
+        assert_reconstructed_invariants(&res_ok, &target, &tt, &delays);
+
+        // Shift Trip 0 arrival at Mid to UNREACHABLE - 2:
+        //   rail limit = UNREACHABLE - 1 (Trip 1 at UNREACHABLE - 1 connects),
+        //   bus limit overflows to UNREACHABLE (Trip 2 at UNREACHABLE - 1 must NOT connect!).
+        let d_rail_only = UNREACHABLE - 12;
+        let res_rail_only = run_raptor(
+            &tt,
+            &query,
+            Some(&[d_rail_only, d_rail_only, UNREACHABLE - 14]),
+        )
+        .unwrap();
+        assert_eq!(res_rail_only.best_times[usize::from(mid)], UNREACHABLE - 2);
+        assert_eq!(
+            res_rail_only.best_times[usize::from(dst_rail)],
+            UNREACHABLE - 1
+        );
+        assert_eq!(res_rail_only.durations[usize::from(dst_bus)], UNREACHABLE);
+        assert_reconstructed_invariants(&res_rail_only, &target, &tt, &delays);
+
+        // Shift Trip 0 arrival at Mid to UNREACHABLE - 1:
+        //   both rail limit (+1 == UNREACHABLE) and bus limit (+3 overflows) become UNREACHABLE.
+        let d_max = UNREACHABLE - 11;
+        let res_none = run_raptor(&tt, &query, Some(&[d_max, d_rail_only, d_base])).unwrap();
+        assert_eq!(res_none.best_times[usize::from(mid)], UNREACHABLE - 1);
+        assert_eq!(res_none.durations[usize::from(dst_rail)], UNREACHABLE);
+        assert_eq!(res_none.durations[usize::from(dst_bus)], UNREACHABLE);
+        assert_reconstructed_invariants(&res_none, &target, &tt, &delays);
+    }
 }

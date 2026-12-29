@@ -8,7 +8,11 @@
 //! Trips and interchanges always use effective (delayed) times. Arrive-By
 //! results additionally assume the traveller turns up for the scheduled
 //! departure of their first trip, so a late first trip never shortens the
-//! reported duration.
+//! reported duration. Same-stop transit-to-transit interchanges enforce
+//! minimum transfer buffers ([`SAME_STOP_RAIL_TRANSFER_MINS`] between non-bus
+//! routes, [`SAME_STOP_BUS_TRANSFER_MINS`] when either leg is a bus), whereas
+//! Round 0 target seeding and explicit footpath transfers incur no extra
+//! buffer.
 
 use std::fmt;
 
@@ -22,6 +26,12 @@ pub const UNREACHABLE: u16 = u16::MAX;
 pub const TRIP_CANCELLED: u16 = u16::MAX;
 /// Default maximum number of transit rounds (legs) explored by RAPTOR.
 pub const DEFAULT_MAX_ROUNDS: u8 = 4;
+/// Minimum same-stop transit-to-transit interchange buffer in minutes between
+/// non-bus routes sharing a stop.
+pub const SAME_STOP_RAIL_TRANSFER_MINS: u16 = 1;
+/// Minimum same-stop transit-to-transit interchange buffer in minutes when
+/// either the arriving or connecting route is a bus.
+pub const SAME_STOP_BUS_TRANSFER_MINS: u16 = 3;
 
 /// Routing query direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -175,11 +185,46 @@ impl TripPerturbation {
     }
 }
 
-/// Parent of the best transit-only (or seed) time at a stop in one round.
+/// Channel through which a stop's label was reached, determining which
+/// same-stop interchange buffer applies to a subsequent transit leg.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReachChannel {
+    /// Round 0 target seed or explicit footpath transfer (0 min extra buffer).
+    WalkOrSeed,
+    /// Non-bus transit leg (1 min buffer to rail, 3 min to bus).
+    RailTransit,
+    /// Bus transit leg (3 min buffer to any mode).
+    BusTransit,
+}
+
+/// Transit-or-seed source at a transfer peer stop within the same round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransitSource {
+    None,
+    Seed,
+    Rail,
+    Bus,
+}
+
+/// Round and channel that supplied an effective connection limit at a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConnectSource {
+    round: u8,
+    channel: ReachChannel,
+}
+
+impl ConnectSource {
+    const NONE: Self = Self {
+        round: 0,
+        channel: ReachChannel::WalkOrSeed,
+    };
+}
+
+/// Parent of the best transit arrival or departure on one mode channel at a
+/// stop in one round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TransitParent {
     None,
-    Seed,
     Transit {
         route_id: u16,
         trip_id: u32,
@@ -187,36 +232,48 @@ enum TransitParent {
         alight_stop: u16,
         dep_mins: u16,
         arr_mins: u16,
+        prev_round: u8,
+        prev_channel: ReachChannel,
     },
 }
 
-/// Parent of the best overall time at a stop in one round.
+/// Parent of the best `WalkOrSeed` time at a stop in one round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LabelParent {
-    /// The overall time did not improve in this round.
+enum WalkOrSeedParent {
+    /// The `WalkOrSeed` channel did not improve in this round.
     None,
-    /// Follow the [`TransitParent`] of the same stop and round.
-    Transit,
-    /// Walk to or from `peer_stop`, then follow its [`TransitParent`] in the
-    /// same round so that footpaths never chain.
-    Transfer { peer_stop: u16, walk_mins: u8 },
+    /// Round 0 target stop seed.
+    Seed,
+    /// Walk to or from `peer_stop`, then follow `peer_source` at `peer_stop`
+    /// in the same round so that footpaths never chain.
+    Transfer {
+        peer_stop: u16,
+        walk_mins: u8,
+        peer_source: TransitSource,
+    },
 }
 
 /// Parent pointers for one set of [`Labels`], indexed by round then stop.
 #[derive(Debug, Clone)]
 struct ParentTables {
-    transit: Vec<TransitParent>,
-    label: Vec<LabelParent>,
+    walk_or_seed: Vec<WalkOrSeedParent>,
+    rail_transit: Vec<TransitParent>,
+    bus_transit: Vec<TransitParent>,
     best_round: Vec<u8>,
+    best_channel: Vec<ReachChannel>,
+    transit_source: Vec<TransitSource>,
 }
 
 impl ParentTables {
     fn new(num_stops: usize, max_rounds: u8) -> Self {
         let slots = (usize::from(max_rounds) + 1) * num_stops;
         Self {
-            transit: vec![TransitParent::None; slots],
-            label: vec![LabelParent::None; slots],
+            walk_or_seed: vec![WalkOrSeedParent::None; slots],
+            rail_transit: vec![TransitParent::None; slots],
+            bus_transit: vec![TransitParent::None; slots],
             best_round: vec![0; num_stops],
+            best_channel: vec![ReachChannel::WalkOrSeed; num_stops],
+            transit_source: vec![TransitSource::None; num_stops],
         }
     }
 }
@@ -291,44 +348,67 @@ impl RaptorResult {
             .as_ref()
             .unwrap_or(&self.routing_parents);
         let mut round = usize::from(parents.best_round[stop_idx]);
+        let mut channel = parents.best_channel[stop_idx];
         let mut current = stop_id;
         let max_steps = usize::from(self.max_rounds) + 1;
 
         for _ in 0..max_steps {
-            let slot = round * self.num_stops + usize::from(current);
-            if let LabelParent::Transfer {
-                peer_stop,
-                walk_mins,
-            } = parents.label[slot]
-            {
-                let (from_stop, to_stop) = match self.mode {
-                    QueryMode::ArriveBy => (current, peer_stop),
-                    QueryMode::DepartAfter => (peer_stop, current),
-                };
-                legs.push(JourneyLeg {
-                    kind: LegKind::Transfer,
-                    route_name: None,
-                    mode: None,
-                    from_stop_id: from_stop,
-                    from_stop_name: timetable.stop_name(usize::from(from_stop)).to_owned(),
-                    to_stop_id: to_stop,
-                    to_stop_name: timetable.stop_name(usize::from(to_stop)).to_owned(),
-                    departure_mins: None,
-                    arrival_mins: None,
-                    duration_mins: u16::from(walk_mins),
-                    delay_profile_id: None,
-                    p_cancel_bps: 0,
-                    p50_delay_s: 0,
-                    p90_delay_s: 0,
-                });
-                current = peer_stop;
-            }
+            let transit_parent = match channel {
+                ReachChannel::WalkOrSeed => {
+                    let slot = round * self.num_stops + usize::from(current);
+                    match parents.walk_or_seed[slot] {
+                        WalkOrSeedParent::None | WalkOrSeedParent::Seed => break,
+                        WalkOrSeedParent::Transfer {
+                            peer_stop,
+                            walk_mins,
+                            peer_source,
+                        } => {
+                            let (from_stop, to_stop) = match self.mode {
+                                QueryMode::ArriveBy => (current, peer_stop),
+                                QueryMode::DepartAfter => (peer_stop, current),
+                            };
+                            legs.push(JourneyLeg {
+                                kind: LegKind::Transfer,
+                                route_name: None,
+                                mode: None,
+                                from_stop_id: from_stop,
+                                from_stop_name: timetable
+                                    .stop_name(usize::from(from_stop))
+                                    .to_owned(),
+                                to_stop_id: to_stop,
+                                to_stop_name: timetable.stop_name(usize::from(to_stop)).to_owned(),
+                                departure_mins: None,
+                                arrival_mins: None,
+                                duration_mins: u16::from(walk_mins),
+                                delay_profile_id: None,
+                                p_cancel_bps: 0,
+                                p50_delay_s: 0,
+                                p90_delay_s: 0,
+                            });
+                            current = peer_stop;
+                            // Resolve `current` strictly from its same-round transit
+                            // parent so footpaths never chain within a round.
+                            let peer_slot = round * self.num_stops + usize::from(current);
+                            match peer_source {
+                                TransitSource::None | TransitSource::Seed => break,
+                                TransitSource::Rail => parents.rail_transit[peer_slot],
+                                TransitSource::Bus => parents.bus_transit[peer_slot],
+                            }
+                        }
+                    }
+                }
+                ReachChannel::RailTransit => {
+                    let slot = round * self.num_stops + usize::from(current);
+                    parents.rail_transit[slot]
+                }
+                ReachChannel::BusTransit => {
+                    let slot = round * self.num_stops + usize::from(current);
+                    parents.bus_transit[slot]
+                }
+            };
 
-            // Resolve `current` strictly from its transit parent after any
-            // same-round transfer so footpaths never chain within a round.
-            let transit_slot = round * self.num_stops + usize::from(current);
-            match parents.transit[transit_slot] {
-                TransitParent::None | TransitParent::Seed => break,
+            match transit_parent {
+                TransitParent::None => break,
                 TransitParent::Transit {
                     route_id,
                     trip_id,
@@ -336,6 +416,8 @@ impl RaptorResult {
                     alight_stop,
                     dep_mins,
                     arr_mins,
+                    prev_round,
+                    prev_channel,
                 } => {
                     let profile_raw = timetable.trip_delay_profile_id[trip_id as usize];
                     let (delay_profile_id, p_cancel_bps, p50_delay_s, p90_delay_s) = if profile_raw
@@ -376,17 +458,11 @@ impl RaptorResult {
                         QueryMode::DepartAfter => board_stop,
                     };
                     // Only the first leg can follow the scheduled departure. The
-                    // rest follow the latest prior round that improved the time
-                    // used to check this interchange.
+                    // rest follow the exact routing round and channel that
+                    // satisfied the interchange buffer.
                     parents = &self.routing_parents;
-                    let next_round = (0..round).rev().find(|r| {
-                        parents.label[r * self.num_stops + usize::from(next_stop)]
-                            != LabelParent::None
-                    });
-                    let Some(r) = next_round else {
-                        break;
-                    };
-                    round = r;
+                    round = usize::from(prev_round);
+                    channel = prev_channel;
                     current = next_stop;
                 }
             }
@@ -400,6 +476,8 @@ impl RaptorResult {
 }
 
 /// Return whether `candidate` beats `current` in the direction of `mode`.
+///
+/// Callers must ensure `candidate != UNREACHABLE`.
 #[inline]
 fn improves(mode: QueryMode, candidate: u16, current: u16) -> bool {
     current == UNREACHABLE
@@ -409,19 +487,53 @@ fn improves(mode: QueryMode, candidate: u16, current: u16) -> bool {
         }
 }
 
-/// Best known times per stop, keeping transit-only times apart from overall
-/// times.
+/// Return whether `candidate` is reachable and beats `current` in the
+/// direction of `mode`.
+#[inline]
+fn improves_reachable(mode: QueryMode, candidate: u16, current: u16) -> bool {
+    candidate != UNREACHABLE && improves(mode, candidate, current)
+}
+
+/// Shift `time_mins` by `buffer` minutes away from the connection point
+/// (earlier for `ArriveBy`, later for `DepartAfter`), returning `UNREACHABLE`
+/// on underflow, overflow, or `UNREACHABLE` input.
+#[inline]
+fn apply_buffer(mode: QueryMode, time_mins: u16, buffer: u16) -> u16 {
+    if time_mins == UNREACHABLE {
+        return UNREACHABLE;
+    }
+    match mode {
+        QueryMode::ArriveBy => time_mins.checked_sub(buffer).unwrap_or(UNREACHABLE),
+        QueryMode::DepartAfter => time_mins
+            .checked_add(buffer)
+            .filter(|&t| t < UNREACHABLE)
+            .unwrap_or(UNREACHABLE),
+    }
+}
+
+/// Best known times per stop, separating unbuffered walks/seeds from rail and
+/// bus transit channels so same-stop interchange buffers never introduce
+/// dominance errors.
 ///
 /// A walk may only follow a trip or a target stop, never another walk. A
 /// faster walk to a stop must therefore not hide the slower trip there that
-/// can still precede an onward walk.
+/// can still precede an onward walk. Similarly, a faster buffered transit
+/// arrival must not hide a slightly slower unbuffered footpath transfer (or a
+/// rail arrival with a 1-min buffer must not be hidden by a bus arrival with a
+/// 3-min buffer).
 #[derive(Debug, Clone)]
 struct Labels {
     best: Vec<u16>,
+    walk_or_seed: Vec<u16>,
+    rail_transit: Vec<u16>,
+    bus_transit: Vec<u16>,
     transit: Vec<u16>,
-    /// Round of the last transit improvement, used to queue each stop once.
-    transit_round: Vec<u8>,
+    /// Round tag of the last `transit` improvement, used to queue each stop once.
+    transit_round: Vec<u16>,
     transit_updates: Vec<u16>,
+    /// Round tag of the last channel improvement, used to recompute limits once.
+    channel_round: Vec<u16>,
+    channel_updates: Vec<u16>,
     parents: Option<ParentTables>,
 }
 
@@ -429,9 +541,14 @@ impl Labels {
     fn new(num_stops: usize) -> Self {
         Self {
             best: vec![UNREACHABLE; num_stops],
+            walk_or_seed: vec![UNREACHABLE; num_stops],
+            rail_transit: vec![UNREACHABLE; num_stops],
+            bus_transit: vec![UNREACHABLE; num_stops],
             transit: vec![UNREACHABLE; num_stops],
-            transit_round: vec![0; num_stops],
+            transit_round: vec![u16::MAX; num_stops],
             transit_updates: Vec::with_capacity(num_stops),
+            channel_round: vec![u16::MAX; num_stops],
+            channel_updates: Vec::with_capacity(num_stops),
             parents: None,
         }
     }
@@ -439,69 +556,108 @@ impl Labels {
     /// Clear all times, then seed `target_stops` at `time_mins` in round 0.
     fn seed(&mut self, target_stops: &[u16], time_mins: u16) {
         self.best.fill(UNREACHABLE);
+        self.walk_or_seed.fill(UNREACHABLE);
+        self.rail_transit.fill(UNREACHABLE);
+        self.bus_transit.fill(UNREACHABLE);
         self.transit.fill(UNREACHABLE);
-        self.transit_round.fill(0);
+        self.transit_round.fill(u16::MAX);
+        self.channel_round.fill(u16::MAX);
         self.transit_updates.clear();
-        self.transit_updates.extend_from_slice(target_stops);
+        self.channel_updates.clear();
         for &stop_id in target_stops {
             let stop = usize::from(stop_id);
             self.best[stop] = time_mins;
+            self.walk_or_seed[stop] = time_mins;
             self.transit[stop] = time_mins;
+            if self.transit_round[stop] != 0 {
+                self.transit_round[stop] = 0;
+                self.transit_updates.push(stop_id);
+            }
+            if self.channel_round[stop] != 0 {
+                self.channel_round[stop] = 0;
+                self.channel_updates.push(stop_id);
+            }
             if let Some(parents) = &mut self.parents {
-                parents.transit[stop] = TransitParent::Seed;
-                parents.label[stop] = LabelParent::Transit;
+                parents.walk_or_seed[stop] = WalkOrSeedParent::Seed;
+                parents.best_round[stop] = 0;
+                parents.best_channel[stop] = ReachChannel::WalkOrSeed;
+                parents.transit_source[stop] = TransitSource::Seed;
             }
         }
     }
 
-    /// Record a trip reaching `stop_id`, returning whether the overall time
-    /// improved.
+    /// Record a trip reaching `stop_id` on either the rail or bus channel.
     #[inline]
     fn offer_transit(
         &mut self,
         mode: QueryMode,
         round: u8,
         stop_id: u16,
+        is_bus: bool,
         time_mins: u16,
         parent: impl FnOnce() -> TransitParent,
-    ) -> bool {
+    ) {
         let stop = usize::from(stop_id);
-        if !improves(mode, time_mins, self.transit[stop]) {
-            return false;
+        let channel_best = if is_bus {
+            &mut self.bus_transit[stop]
+        } else {
+            &mut self.rail_transit[stop]
+        };
+        if !improves(mode, time_mins, *channel_best) {
+            return;
         }
-        self.transit[stop] = time_mins;
-        if self.transit_round[stop] != round {
-            self.transit_round[stop] = round;
-            self.transit_updates.push(stop_id);
+        *channel_best = time_mins;
+
+        let r_tag = u16::from(round);
+        if self.channel_round[stop] != r_tag {
+            self.channel_round[stop] = r_tag;
+            self.channel_updates.push(stop_id);
         }
-        let improved = improves(mode, time_mins, self.best[stop]);
-        if improved {
-            self.best[stop] = time_mins;
-        }
-        if let Some(parents) = &mut self.parents {
-            let slot = usize::from(round) * self.best.len() + stop;
-            parents.transit[slot] = parent();
-            if improved {
-                parents.label[slot] = LabelParent::Transit;
-                parents.best_round[stop] = round;
+
+        let transit_improved = improves(mode, time_mins, self.transit[stop]);
+        if transit_improved {
+            self.transit[stop] = time_mins;
+            if self.transit_round[stop] != r_tag {
+                self.transit_round[stop] = r_tag;
+                self.transit_updates.push(stop_id);
             }
         }
-        improved
+
+        let best_improved = improves(mode, time_mins, self.best[stop]);
+        if best_improved {
+            self.best[stop] = time_mins;
+        }
+
+        if let Some(parents) = &mut self.parents {
+            let slot = usize::from(round) * self.best.len() + stop;
+            let (reach_channel, transit_source) = if is_bus {
+                parents.bus_transit[slot] = parent();
+                (ReachChannel::BusTransit, TransitSource::Bus)
+            } else {
+                parents.rail_transit[slot] = parent();
+                (ReachChannel::RailTransit, TransitSource::Rail)
+            };
+            if transit_improved {
+                parents.transit_source[stop] = transit_source;
+            }
+            if best_improved {
+                parents.best_round[stop] = round;
+                parents.best_channel[stop] = reach_channel;
+            }
+        }
     }
 
-    /// Relax footpaths from the transit-only times improved in `round`,
-    /// calling `on_improved` for each stop whose overall time improves.
-    fn relax_footpaths(
-        &mut self,
-        timetable: &Timetable,
-        mode: QueryMode,
-        round: u8,
-        mut on_improved: impl FnMut(u16),
-    ) {
+    /// Relax footpaths from the transit-only times improved in `round`.
+    fn relax_footpaths(&mut self, timetable: &Timetable, mode: QueryMode, round: u8) {
         let round_offset = usize::from(round) * self.best.len();
+        let r_tag = u16::from(round);
         for &peer_stop in &self.transit_updates {
             let peer = usize::from(peer_stop);
             let peer_time = self.transit[peer];
+            let peer_source = self
+                .parents
+                .as_ref()
+                .map_or(TransitSource::None, |p| p.transit_source[peer]);
             let (stops, walks) = match mode {
                 QueryMode::ArriveBy => timetable.transfers_to(peer),
                 QueryMode::DepartAfter => timetable.transfers_from(peer),
@@ -516,15 +672,27 @@ impl Labels {
                     continue;
                 };
                 let stop = usize::from(stop_id);
-                if improves(mode, time_mins, self.best[stop]) {
+                if !improves(mode, time_mins, self.walk_or_seed[stop]) {
+                    continue;
+                }
+                self.walk_or_seed[stop] = time_mins;
+                if self.channel_round[stop] != r_tag {
+                    self.channel_round[stop] = r_tag;
+                    self.channel_updates.push(stop_id);
+                }
+                let best_improved = improves(mode, time_mins, self.best[stop]);
+                if best_improved {
                     self.best[stop] = time_mins;
-                    on_improved(stop_id);
-                    if let Some(parents) = &mut self.parents {
-                        parents.label[round_offset + stop] = LabelParent::Transfer {
-                            peer_stop,
-                            walk_mins,
-                        };
+                }
+                if let Some(parents) = &mut self.parents {
+                    parents.walk_or_seed[round_offset + stop] = WalkOrSeedParent::Transfer {
+                        peer_stop,
+                        walk_mins,
+                        peer_source,
+                    };
+                    if best_improved {
                         parents.best_round[stop] = round;
+                        parents.best_channel[stop] = ReachChannel::WalkOrSeed;
                     }
                 }
             }
@@ -541,11 +709,17 @@ pub struct RaptorScratch {
     /// Arrive-By only: times reported to the traveller, which use the
     /// scheduled departure of the first trip and never affect feasibility.
     reported: Labels,
-    prev_round: Vec<u16>,
+    /// Effective connection limit at each stop for a connecting non-bus route.
+    prev_rail_limit: Vec<u16>,
+    /// Effective connection limit at each stop for a connecting bus route.
+    prev_bus_limit: Vec<u16>,
+    /// Parent source for `prev_rail_limit` (used only when parents are tracked).
+    prev_rail_source: Vec<ConnectSource>,
+    /// Parent source for `prev_bus_limit` (used only when parents are tracked).
+    prev_bus_source: Vec<ConnectSource>,
     marked_stops: Vec<u16>,
     next_marked: Vec<u16>,
     prev_stop_mark_gen: Vec<u32>,
-    curr_stop_mark_gen: Vec<u32>,
     route_touch_gen: Vec<u32>,
     touched_routes: Vec<u16>,
     gen_counter: u32,
@@ -559,11 +733,13 @@ impl RaptorScratch {
         Self {
             routing: Labels::new(num_stops),
             reported: Labels::new(num_stops),
-            prev_round: vec![UNREACHABLE; num_stops],
+            prev_rail_limit: vec![UNREACHABLE; num_stops],
+            prev_bus_limit: vec![UNREACHABLE; num_stops],
+            prev_rail_source: Vec::new(),
+            prev_bus_source: Vec::new(),
             marked_stops: Vec::with_capacity(num_stops),
             next_marked: Vec::with_capacity(num_stops),
             prev_stop_mark_gen: vec![0; num_stops],
-            curr_stop_mark_gen: vec![0; num_stops],
             route_touch_gen: vec![0; num_routes],
             touched_routes: Vec::with_capacity(num_routes),
             gen_counter: 0,
@@ -571,12 +747,12 @@ impl RaptorScratch {
     }
 
     fn ensure_capacity(&mut self, num_stops: usize, num_routes: usize) {
-        if self.prev_round.len() != num_stops {
+        if self.prev_rail_limit.len() != num_stops {
             self.routing = Labels::new(num_stops);
             self.reported = Labels::new(num_stops);
-            self.prev_round.resize(num_stops, UNREACHABLE);
+            self.prev_rail_limit.resize(num_stops, UNREACHABLE);
+            self.prev_bus_limit.resize(num_stops, UNREACHABLE);
             self.prev_stop_mark_gen.resize(num_stops, 0);
-            self.curr_stop_mark_gen.resize(num_stops, 0);
         }
         if self.route_touch_gen.len() != num_routes {
             self.route_touch_gen.resize(num_routes, 0);
@@ -589,7 +765,6 @@ impl RaptorScratch {
         let needed = 1u32 + 2u32 * u32::from(max_rounds);
         if self.gen_counter > u32::MAX - needed {
             self.prev_stop_mark_gen.fill(0);
-            self.curr_stop_mark_gen.fill(0);
             self.route_touch_gen.fill(0);
             self.gen_counter = 0;
         }
@@ -599,11 +774,79 @@ impl RaptorScratch {
         self.gen_counter = self.gen_counter.wrapping_add(1);
         if self.gen_counter == 0 {
             self.prev_stop_mark_gen.fill(0);
-            self.curr_stop_mark_gen.fill(0);
             self.route_touch_gen.fill(0);
             self.gen_counter = 1;
         }
         self.gen_counter
+    }
+
+    /// Recompute buffered rail and bus connection limits for stops whose
+    /// channels changed in `round`, marking every stop whose effective rail
+    /// or bus limit improved for the next round.
+    fn commit_round_limits(&mut self, mode: QueryMode, round: u8, mark_gen: u32) {
+        self.next_marked.clear();
+        let track_parents = self.routing.parents.is_some();
+        for &stop_id in &self.routing.channel_updates {
+            let stop = usize::from(stop_id);
+            let w = self.routing.walk_or_seed[stop];
+            let rt = self.routing.rail_transit[stop];
+            let bt = self.routing.bus_transit[stop];
+
+            let rt_rail = apply_buffer(mode, rt, SAME_STOP_RAIL_TRANSFER_MINS);
+            let rt_bus = apply_buffer(mode, rt, SAME_STOP_BUS_TRANSFER_MINS);
+            let bt_any = apply_buffer(mode, bt, SAME_STOP_BUS_TRANSFER_MINS);
+
+            let mut rail_lim = w;
+            let mut rail_ch = ReachChannel::WalkOrSeed;
+            if improves_reachable(mode, rt_rail, rail_lim) {
+                rail_lim = rt_rail;
+                rail_ch = ReachChannel::RailTransit;
+            }
+            if improves_reachable(mode, bt_any, rail_lim) {
+                rail_lim = bt_any;
+                rail_ch = ReachChannel::BusTransit;
+            }
+
+            let mut bus_lim = w;
+            let mut bus_ch = ReachChannel::WalkOrSeed;
+            if improves_reachable(mode, rt_bus, bus_lim) {
+                bus_lim = rt_bus;
+                bus_ch = ReachChannel::RailTransit;
+            }
+            if improves_reachable(mode, bt_any, bus_lim) {
+                bus_lim = bt_any;
+                bus_ch = ReachChannel::BusTransit;
+            }
+
+            let rail_improved = improves_reachable(mode, rail_lim, self.prev_rail_limit[stop]);
+            let bus_improved = improves_reachable(mode, bus_lim, self.prev_bus_limit[stop]);
+            // Earlier channel values were already folded into prev_*_limit, so
+            // any strict improvement must come from a channel written in `round`.
+            if rail_improved {
+                self.prev_rail_limit[stop] = rail_lim;
+                if track_parents {
+                    self.prev_rail_source[stop] = ConnectSource {
+                        round,
+                        channel: rail_ch,
+                    };
+                }
+            }
+            if bus_improved {
+                self.prev_bus_limit[stop] = bus_lim;
+                if track_parents {
+                    self.prev_bus_source[stop] = ConnectSource {
+                        round,
+                        channel: bus_ch,
+                    };
+                }
+            }
+            if rail_improved || bus_improved {
+                self.prev_stop_mark_gen[stop] = mark_gen;
+                self.next_marked.push(stop_id);
+            }
+        }
+        self.routing.channel_updates.clear();
+        std::mem::swap(&mut self.marked_stops, &mut self.next_marked);
     }
 }
 
@@ -690,36 +933,33 @@ fn run_raptor_core(
     scratch.ensure_capacity(num_stops, num_routes);
     scratch.reset_generations_if_needed(query.max_rounds);
 
+    scratch.prev_rail_limit.fill(UNREACHABLE);
+    scratch.prev_bus_limit.fill(UNREACHABLE);
+    let track_parents = scratch.routing.parents.is_some();
+    if track_parents {
+        scratch
+            .prev_rail_source
+            .resize(num_stops, ConnectSource::NONE);
+        scratch
+            .prev_bus_source
+            .resize(num_stops, ConnectSource::NONE);
+        scratch.prev_rail_source.fill(ConnectSource::NONE);
+        scratch.prev_bus_source.fill(ConnectSource::NONE);
+    }
+
     scratch.marked_stops.clear();
     scratch.next_marked.clear();
 
     // Round 0: seed target stops and relax initial footpaths.
     let mut prev_mark_gen = scratch.next_generation();
     scratch.routing.seed(query.target_stops, query.time_mins);
-    for &stop_id in query.target_stops {
-        let stop = usize::from(stop_id);
-        if scratch.prev_stop_mark_gen[stop] != prev_mark_gen {
-            scratch.prev_stop_mark_gen[stop] = prev_mark_gen;
-            scratch.marked_stops.push(stop_id);
-        }
-    }
-    scratch
-        .routing
-        .relax_footpaths(timetable, query.mode, 0, |stop_id| {
-            let stop = usize::from(stop_id);
-            if scratch.prev_stop_mark_gen[stop] != prev_mark_gen {
-                scratch.prev_stop_mark_gen[stop] = prev_mark_gen;
-                scratch.marked_stops.push(stop_id);
-            }
-        });
+    scratch.routing.relax_footpaths(timetable, query.mode, 0);
     if query.mode == QueryMode::ArriveBy {
         scratch.reported.seed(query.target_stops, query.time_mins);
-        scratch
-            .reported
-            .relax_footpaths(timetable, query.mode, 0, |_| {});
+        scratch.reported.relax_footpaths(timetable, query.mode, 0);
+        scratch.reported.channel_updates.clear();
     }
-
-    scratch.prev_round.copy_from_slice(&scratch.routing.best);
+    scratch.commit_round_limits(query.mode, 0, prev_mark_gen);
 
     // Transit rounds 1..=max_rounds.
     for round in 1..=query.max_rounds {
@@ -740,9 +980,6 @@ fn run_raptor_core(
             }
         }
 
-        let curr_mark_gen = scratch.next_generation();
-        scratch.next_marked.clear();
-
         for route_idx in 0..scratch.touched_routes.len() {
             let route_id = scratch.touched_routes[route_idx];
             let r = usize::from(route_id);
@@ -750,6 +987,12 @@ fn run_raptor_core(
             if route_stops.len() < 2 {
                 continue;
             }
+            let is_bus = timetable.route_transit_mode(r) == TransitMode::Bus;
+            let (prev_limits, prev_sources) = if is_bus {
+                (&scratch.prev_bus_limit, &scratch.prev_bus_source)
+            } else {
+                (&scratch.prev_rail_limit, &scratch.prev_rail_source)
+            };
 
             match query.mode {
                 QueryMode::ArriveBy => {
@@ -776,6 +1019,7 @@ fn run_raptor_core(
                         let (arrs, deps) = timetable.trip_stop_times(trip_id);
                         let mut alight_pos: Option<usize> = None;
                         let mut alight_arr: u16 = 0;
+                        let mut alight_source = ConnectSource::NONE;
 
                         for pos in (0..=latest_pos).rev() {
                             let stop_u16 = route_stops[pos];
@@ -786,7 +1030,7 @@ fn run_raptor_core(
                             {
                                 let sched_dep = deps[pos];
                                 let eff_dep = sched_dep.saturating_add(delay);
-                                if eff_dep <= query.time_mins {
+                                if eff_dep < UNREACHABLE && eff_dep <= query.time_mins {
                                     let parent = |dep_mins| TransitParent::Transit {
                                         route_id,
                                         trip_id: trip_id as u32,
@@ -794,36 +1038,39 @@ fn run_raptor_core(
                                         alight_stop: route_stops[ap],
                                         dep_mins,
                                         arr_mins: alight_arr,
+                                        prev_round: alight_source.round,
+                                        prev_channel: alight_source.channel,
                                     };
                                     scratch.reported.offer_transit(
                                         query.mode,
                                         round,
                                         stop_u16,
+                                        is_bus,
                                         sched_dep,
                                         || parent(sched_dep),
                                     );
-                                    if scratch.routing.offer_transit(
+                                    scratch.routing.offer_transit(
                                         query.mode,
                                         round,
                                         stop_u16,
+                                        is_bus,
                                         eff_dep,
                                         || parent(eff_dep),
-                                    ) && scratch.curr_stop_mark_gen[stop] != curr_mark_gen
-                                    {
-                                        scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
-                                        scratch.next_marked.push(stop_u16);
-                                    }
+                                    );
                                 }
                             }
 
                             if alight_pos.is_none() {
-                                let limit = scratch.prev_round[stop];
+                                let limit = prev_limits[stop];
                                 let raw_arr = arrs[pos];
                                 if limit != UNREACHABLE && raw_arr != NOT_SERVED {
                                     let eff_arr = raw_arr.saturating_add(delay);
                                     if eff_arr < UNREACHABLE && eff_arr <= limit {
                                         alight_pos = Some(pos);
                                         alight_arr = eff_arr;
+                                        if track_parents {
+                                            alight_source = prev_sources[stop];
+                                        }
                                     }
                                 }
                             }
@@ -855,6 +1102,7 @@ fn run_raptor_core(
                         let (arrs, deps) = timetable.trip_stop_times(trip_id);
                         let mut board_pos: Option<usize> = None;
                         let mut board_dep: u16 = 0;
+                        let mut board_source = ConnectSource::NONE;
 
                         for pos in earliest_pos..route_stops.len() {
                             let stop_u16 = route_stops[pos];
@@ -864,11 +1112,12 @@ fn run_raptor_core(
                                 && arrs[pos] != NOT_SERVED
                             {
                                 let eff_arr = arrs[pos].saturating_add(delay);
-                                if eff_arr < UNREACHABLE
-                                    && scratch.routing.offer_transit(
+                                if eff_arr < UNREACHABLE {
+                                    scratch.routing.offer_transit(
                                         query.mode,
                                         round,
                                         stop_u16,
+                                        is_bus,
                                         eff_arr,
                                         || TransitParent::Transit {
                                             route_id,
@@ -877,23 +1126,24 @@ fn run_raptor_core(
                                             alight_stop: stop_u16,
                                             dep_mins: board_dep,
                                             arr_mins: eff_arr,
+                                            prev_round: board_source.round,
+                                            prev_channel: board_source.channel,
                                         },
-                                    )
-                                    && scratch.curr_stop_mark_gen[stop] != curr_mark_gen
-                                {
-                                    scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
-                                    scratch.next_marked.push(stop_u16);
+                                    );
                                 }
                             }
 
                             if board_pos.is_none() {
-                                let avail = scratch.prev_round[stop];
+                                let avail = prev_limits[stop];
                                 let raw_dep = deps[pos];
                                 if avail != UNREACHABLE && raw_dep != NOT_SERVED {
                                     let eff_dep = raw_dep.saturating_add(delay);
                                     if eff_dep < UNREACHABLE && avail <= eff_dep {
                                         board_pos = Some(pos);
                                         board_dep = eff_dep;
+                                        if track_parents {
+                                            board_source = prev_sources[stop];
+                                        }
                                     }
                                 }
                             }
@@ -905,25 +1155,16 @@ fn run_raptor_core(
 
         scratch
             .routing
-            .relax_footpaths(timetable, query.mode, round, |stop_id| {
-                let stop = usize::from(stop_id);
-                if scratch.curr_stop_mark_gen[stop] != curr_mark_gen {
-                    scratch.curr_stop_mark_gen[stop] = curr_mark_gen;
-                    scratch.next_marked.push(stop_id);
-                }
-            });
+            .relax_footpaths(timetable, query.mode, round);
         if query.mode == QueryMode::ArriveBy {
             scratch
                 .reported
-                .relax_footpaths(timetable, query.mode, round, |_| {});
+                .relax_footpaths(timetable, query.mode, round);
+            scratch.reported.channel_updates.clear();
         }
 
-        scratch.prev_round.copy_from_slice(&scratch.routing.best);
-        std::mem::swap(&mut scratch.marked_stops, &mut scratch.next_marked);
-        std::mem::swap(
-            &mut scratch.prev_stop_mark_gen,
-            &mut scratch.curr_stop_mark_gen,
-        );
+        let curr_mark_gen = scratch.next_generation();
+        scratch.commit_round_limits(query.mode, round, curr_mark_gen);
         prev_mark_gen = curr_mark_gen;
     }
 
@@ -990,5 +1231,53 @@ mod tests {
         assert_eq!(durations[usize::from(a)], 0);
         assert_eq!(durations[usize::from(b_stop)], 10);
         assert_eq!(durations[usize::from(c)], 25);
+    }
+
+    #[test]
+    fn apply_buffer_handles_underflow_overflow_and_unreachable() {
+        // ArriveBy underflow bounds.
+        assert_eq!(
+            apply_buffer(QueryMode::ArriveBy, UNREACHABLE, 0),
+            UNREACHABLE
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::ArriveBy, UNREACHABLE, 1),
+            UNREACHABLE
+        );
+        assert_eq!(apply_buffer(QueryMode::ArriveBy, 0, 0), 0);
+        assert_eq!(apply_buffer(QueryMode::ArriveBy, 0, 1), UNREACHABLE);
+        assert_eq!(apply_buffer(QueryMode::ArriveBy, 1, 1), 0);
+        assert_eq!(apply_buffer(QueryMode::ArriveBy, 2, 3), UNREACHABLE);
+        assert_eq!(apply_buffer(QueryMode::ArriveBy, 3, 3), 0);
+
+        // DepartAfter overflow and UNREACHABLE sentinel bounds.
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE, 0),
+            UNREACHABLE
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 1, 0),
+            UNREACHABLE - 1
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 1, 1),
+            UNREACHABLE
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 2, 1),
+            UNREACHABLE - 1
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 3, 3),
+            UNREACHABLE
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 2, 3),
+            UNREACHABLE
+        );
+        assert_eq!(
+            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 4, 3),
+            UNREACHABLE - 1
+        );
     }
 }

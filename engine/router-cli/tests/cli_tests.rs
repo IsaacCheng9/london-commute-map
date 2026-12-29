@@ -91,7 +91,7 @@ fn validate_reports_scheduled_and_saturday_late_times_for_every_journey() {
             " 29m (23:59)",
         ),
         ("5 Paddington -> Bank ArriveBy 18m ", " 23m (23:53)"),
-        ("6 Victoria -> Canary Wharf ArriveBy 15m ", " 27m (23:57)"),
+        ("6 Victoria -> Canary Wharf ArriveBy 18m ", " 27m (23:57)"),
         ("7 Old Street -> Paddington ArriveBy 17m ", " 44m (24:14)"),
         ("8 St Albans -> King's Cross ArriveBy 30m ", " 29m (23:59)"),
         ("9 Reading -> Paddington ArriveBy 30m ", " 35m (24:05)"),
