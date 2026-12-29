@@ -198,6 +198,58 @@ class TestOsmExtraction:
         assert graph.coords == {}
         assert graph.adj == {}
 
+    def test_extract_walk_graph_triangle_loop_insertion_branches(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Cover all _add_edge insertion branches with a three-way triangle."""
+        n1 = (51.5308, -0.1238)
+        n2 = (51.5322, -0.1238)
+        n3 = (51.5308, -0.1215)
+
+        # Way 10 inserts (1, 2) with both endpoints unseen.
+        # Way 11 inserts (3, 2) with unseen u=3 connecting to existing v=2.
+        # Way 12 inserts (1, 3) between two already-present nodes.
+        osm_path = _write_osm_xml(
+            tmp_path / "triangle.osm",
+            f"""
+            <node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>
+            <node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>
+            <node id="3" lat="{n3[0]:.7f}" lon="{n3[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="11">
+              <nd ref="3"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="12">
+              <nd ref="1"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        graph = walks.extract_walk_graph(osm_path)
+
+        walk_speed_mps = walks.DEFAULT_WALK_SPEED_KMH * (1000.0 / 3600.0)
+        w12 = walks.haversine_m(*n1, *n2) / walk_speed_mps
+        w23 = walks.haversine_m(*n2, *n3) / walk_speed_mps
+        w13 = walks.haversine_m(*n1, *n3) / walk_speed_mps
+
+        assert graph.ways_parsed == 3
+        assert set(graph.coords) == {1, 2, 3}
+        assert len(graph.adj[1]) == 2
+        assert len(graph.adj[2]) == 2
+        assert len(graph.adj[3]) == 2
+        assert dict(graph.adj[1]) == pytest.approx({2: w12, 3: w13})
+        assert dict(graph.adj[2]) == pytest.approx({1: w12, 3: w23})
+        assert dict(graph.adj[3]) == pytest.approx({2: w23, 1: w13})
+
     def test_extract_walk_graph_missing_file_raises(self, tmp_path: Path) -> None:
         """Raise FileNotFoundError when the OSM path does not exist."""
         with pytest.raises(FileNotFoundError, match="OSM file not found"):
@@ -982,6 +1034,10 @@ class TestMultiOsmExtracts:
         n4 = (_offset_lat_m(base_lat, 720.0), base_lon)  # 9 min north.
         n5 = (base_lat, _offset_lon_m(base_lat, base_lon, 400.0))  # 5 min east.
         n6 = (_offset_lat_m(base_lat, 720.0), _offset_lon_m(base_lat, base_lon, 400.0))
+        n7 = (
+            _offset_lat_m(base_lat, 480.0),
+            _offset_lon_m(base_lat, base_lon, -240.0),
+        )
 
         nodes_xml = {
             1: f'<node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>',
@@ -990,11 +1046,13 @@ class TestMultiOsmExtracts:
             4: f'<node id="4" lat="{n4[0]:.7f}" lon="{n4[1]:.7f}"/>',
             5: f'<node id="5" lat="{n5[0]:.7f}" lon="{n5[1]:.7f}"/>',
             6: f'<node id="6" lat="{n6[0]:.7f}" lon="{n6[1]:.7f}"/>',
+            7: f'<node id="7" lat="{n7[0]:.7f}" lon="{n7[1]:.7f}"/>',
         }
 
         # Way 100 (1-2-3) is fully duplicated across both extracts.
-        # Way 101 (2-3-4) crosses the border: extract A clips out node 4, while
-        # extract B clips out node 2, so segment (3, 4) stitches cleanly at 3.
+        # Way 104 (7-3-4) crosses the border with opposite ends clipped:
+        # extract A has nodes 7 and 3 without 4, while extract B has nodes 3
+        # and 4 without 7, and neither segment appears in any other way.
         extract_a = _write_osm_xml(
             tmp_path / "extract_a.osm",
             f"""
@@ -1002,14 +1060,15 @@ class TestMultiOsmExtracts:
             {nodes_xml[2]}
             {nodes_xml[3]}
             {nodes_xml[5]}
+            {nodes_xml[7]}
             <way id="100">
               <nd ref="1"/>
               <nd ref="2"/>
               <nd ref="3"/>
               <tag k="highway" v="footway"/>
             </way>
-            <way id="101">
-              <nd ref="2"/>
+            <way id="104">
+              <nd ref="7"/>
               <nd ref="3"/>
               <nd ref="4"/>
               <tag k="highway" v="footway"/>
@@ -1035,8 +1094,8 @@ class TestMultiOsmExtracts:
               <nd ref="3"/>
               <tag k="highway" v="footway"/>
             </way>
-            <way id="101">
-              <nd ref="2"/>
+            <way id="104">
+              <nd ref="7"/>
               <nd ref="3"/>
               <nd ref="4"/>
               <tag k="highway" v="footway"/>
@@ -1057,14 +1116,15 @@ class TestMultiOsmExtracts:
             {nodes_xml[4]}
             {nodes_xml[5]}
             {nodes_xml[6]}
+            {nodes_xml[7]}
             <way id="100">
               <nd ref="1"/>
               <nd ref="2"/>
               <nd ref="3"/>
               <tag k="highway" v="footway"/>
             </way>
-            <way id="101">
-              <nd ref="2"/>
+            <way id="104">
+              <nd ref="7"/>
               <nd ref="3"/>
               <nd ref="4"/>
               <tag k="highway" v="footway"/>
@@ -1088,8 +1148,10 @@ class TestMultiOsmExtracts:
 
         assert g_merged.coords == g_combined.coords
         assert g_reversed.coords == g_combined.coords
-        assert g_merged.ways_parsed == g_combined.ways_parsed
-        assert g_reversed.ways_parsed == g_combined.ways_parsed
+        assert g_combined.ways_parsed == 4
+        assert g_merged.ways_parsed == 4
+        assert g_reversed.ways_parsed == 4
+        assert set(dict(g_merged.adj[3])) == {2, 4, 7}
 
         # Verify zero duplicate neighbor entries and exact edge-weight parity.
         for graph in (g_merged, g_reversed, g_combined):
@@ -1150,6 +1212,7 @@ class TestMultiOsmExtracts:
 
         for pair in ([steps_osm, ramp_osm], [ramp_osm, steps_osm]):
             graph = walks.extract_walk_graph(pair)
+            assert graph.ways_parsed == 2
             assert len(graph.adj[1]) == 1
             assert len(graph.adj[2]) == 1
             # Footway takes 120 s (vs 150 s with steps penalty).

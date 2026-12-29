@@ -386,7 +386,7 @@ class _WalkGraphHandler(osmium.SimpleHandler):
 
         highway = w.tags.get("highway")
         multiplier = self._steps_penalty if highway == "steps" else 1.0
-        added_edge = False
+        has_segment = False
 
         prev_ref: int | None = None
         prev_lat = 0.0
@@ -400,6 +400,7 @@ class _WalkGraphHandler(osmium.SimpleHandler):
             lat = float(node.location.lat)
             lon = float(node.location.lon)
             if prev_ref is not None and ref != prev_ref:
+                has_segment = True
                 dist_m = haversine_m(prev_lat, prev_lon, lat, lon)
                 walk_s = (dist_m / self._walk_speed_mps) * multiplier
                 if self._add_edge(prev_ref, ref, walk_s):
@@ -407,12 +408,11 @@ class _WalkGraphHandler(osmium.SimpleHandler):
                         self.coords[prev_ref] = (prev_lat, prev_lon)
                     if ref not in self.coords:
                         self.coords[ref] = (lat, lon)
-                    added_edge = True
             prev_ref = ref
             prev_lat = lat
             prev_lon = lon
 
-        if added_edge:
+        if has_segment:
             if self._seen_way_ids is None:
                 self.ways_parsed += 1
             else:
