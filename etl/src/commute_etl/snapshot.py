@@ -1360,12 +1360,6 @@ def build_snapshot(
                     f"Pre-built cycles station count ({cycles_table.num_stations}) "
                     f"exceeds timetable stop count ({timetable_header.num_stops})"
                 )
-            if cycles_table.num_stations != walks_table.num_stations:
-                raise ValueError(
-                    f"Pre-built cycles station count ({cycles_table.num_stations}) "
-                    f"does not match h3_walks.bin num_stations "
-                    f"({walks_table.num_stations})"
-                )
 
         # 4. Build, copy, or emit 0-hex rents.bin.
         if postcodes_path is not None:
@@ -1515,12 +1509,12 @@ def publish_snapshot(
 ) -> SnapshotPublishResult:
     """Validate and upload a snapshot directory to Cloudflare R2.
 
-    Uploads the four binary assets before `manifest.json` and verifies each
+    Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
 
     Args:
-        snapshot_dir: Directory containing the five snapshot artefacts.
+        snapshot_dir: Directory containing the snapshot artefacts.
         prefix: R2 key prefix (default 'snapshots').
         update_latest: Also upload the bundle under `<prefix>/latest/` with
             short mutable cache headers (`public, max-age=300`).
@@ -1886,7 +1880,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--out-dir",
         type=Path,
         required=True,
-        help="Output directory for the five snapshot files.",
+        help="Output directory for the snapshot files.",
     )
     build_parser.add_argument(
         "--snapshot-id",
@@ -1919,7 +1913,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "publish",
         help="Validate and publish a snapshot directory to Cloudflare R2.",
         description=(
-            "Validate all five snapshot files and upload them to Cloudflare R2 "
+            "Validate the snapshot files and upload them to Cloudflare R2 "
             "under <prefix>/<snapshotId>/ and optionally <prefix>/latest/."
         ),
     )
@@ -1938,7 +1932,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
     publish_parser.add_argument(
         "--update-latest",
         action="store_true",
-        help="Also publish all five files to <prefix>/latest/ with short cache.",
+        help="Also publish the snapshot files to <prefix>/latest/ with short cache.",
     )
     publish_parser.add_argument(
         "--dry-run",

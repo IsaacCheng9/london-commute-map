@@ -1037,7 +1037,7 @@ def refresh_snapshot(
     """Gather inputs, build a validated snapshot bundle, and publish it to R2.
 
     Args:
-        out_dir: Local output directory for the five snapshot artefacts.
+        out_dir: Local output directory for the snapshot artefacts.
         snapshot_id: Safe version slug; defaults to today's UTC YYYY-MM-DD.
         weekday: Optional ordinary weekday override (YYYY-MM-DD).
         saturday: Optional ordinary Saturday override (YYYY-MM-DD).
@@ -1603,7 +1603,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--update-latest",
         action="store_true",
-        help="Also publish all five files under <prefix>/latest/.",
+        help="Also publish the snapshot files under <prefix>/latest/.",
     )
     parser.add_argument(
         "--dry-run",
