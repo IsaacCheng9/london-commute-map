@@ -189,11 +189,10 @@ _PERIOD_BEFORE_YEAR_PREFIX_RE = re.compile(
 _BARE_PERIOD_BEFORE_FY_RE = re.compile(
     r"^(\d{1,2})([\s_-]+)(\d{2,4})\s*([/\-])\s*(\d{2,4})$"
 )
-_FY_BEFORE_PERIOD_RE = re.compile(
-    r"^(\d{2,4})\s*([/\-])\s*(\d{2,4})([\s/_,-]+)"
-    r"(?:(period|p)\s*[-_.]?\s*)?(\d{1,2})$",
-    re.IGNORECASE,
-)
+_UK_DATE_RE = re.compile(r"^(\d{1,2})([/\-])(\d{1,2})\2(\d{4})$")
+# Skip open-ended placeholder intervals (e.g. 31/12/9999) in status logs.
+_MAX_SERVICE_STATUS_INTERVAL_DAYS = 366
+_MAX_SERVICE_STATUS_INTERVAL_S = _MAX_SERVICE_STATUS_INTERVAL_DAYS * 86_400
 _TABULAR_SUFFIXES: frozenset[str] = frozenset({".csv", ".parquet", ".pq"})
 _KNOWN_TFL_LINES: frozenset[str] = frozenset(_LINE_ALIASES.values())
 _COMBINED_CIRCLE_HC_LINES: tuple[str, str] = ("Circle", "Hammersmith & City")
@@ -763,13 +762,13 @@ def _normalize_financial_year(raw_start: str, raw_end: str) -> tuple[int, int] |
 
 
 def _period_sort_key(value: Any) -> tuple[tuple[int, int | str], ...]:
-    """Build a chronological sort key for period and financial-year labels.
+    """Build a chronological sort key for period and date labels.
 
-    Detects period-before-year formats (e.g. 'P01 2025/26', '01 2025/26',
-    '01_25/26', 'P1 2025-26', 'Period 1 2025/26') and year-before-period
-    formats (e.g. '2025/26 P01', '25/26 P01') so the 4-digit financial year
-    sorts before the period number, while delegating other labels (e.g.
-    '2026-01-15', 'P1'..'P13') to `_natural_sort_key`.
+    Normalises period-before-year labels (e.g. 'P01 2025/26', '01 2025/26',
+    '01_25/26', 'P1 2025-26', 'Period 1 2025/26') and UK 'DD/MM/YYYY' dates
+    so the 4-digit year sorts first, while delegating year-first and plain
+    labels (e.g. '2025/26 P01', '2026-01-15', 'P1'..'P13') to
+    `_natural_sort_key`.
     """
     if value is None:
         return ()
@@ -805,16 +804,19 @@ def _period_sort_key(value: Any) -> tuple[tuple[int, int | str], ...]:
             if fy is not None:
                 return ((0, fy[0]), (0, fy[1]), (0, period_num))
 
-    match = _FY_BEFORE_PERIOD_RE.match(text)
+    match = _UK_DATE_RE.match(text)
     if match is not None:
-        raw_start, fy_sep, raw_end, sep, prefix, raw_period = match.groups()
-        # Avoid mistaking hyphenated YY-MM-DD dates for FY-before-period.
-        if not (
-            prefix is None and len(raw_start) == 2 and sep == "-" and fy_sep == "-"
-        ):
-            fy = _normalize_financial_year(raw_start, raw_end)
-            if fy is not None:
-                return ((0, fy[0]), (0, fy[1]), (0, int(raw_period)))
+        day, month, year = (
+            int(match.group(1)),
+            int(match.group(3)),
+            int(match.group(4)),
+        )
+        try:
+            date(year, month, day)
+        except ValueError:
+            pass
+        else:
+            return ((0, year), (0, month), (0, day))
 
     return _natural_sort_key(text)
 
@@ -1139,7 +1141,7 @@ def _merge_date_spans(
     merged: list[tuple[date, date]] = [ordered[0]]
     for start_d, end_d in ordered[1:]:
         prev_start, prev_end = merged[-1]
-        if start_d <= prev_end + timedelta(days=1):
+        if (start_d - prev_end).days <= 1:
             merged[-1] = (prev_start, max(prev_end, end_d))
         else:
             merged.append((start_d, end_d))
@@ -1200,6 +1202,8 @@ def _build_window_slices(
                 slices[WINDOW_SATURDAY_LATE].append(
                     (day, sat_start.timestamp(), sat_end.timestamp())
                 )
+            if day == span_end:
+                break
             day += timedelta(days=1)
 
     return slices
@@ -1365,6 +1369,7 @@ def load_tfl_service_status_profiles(
     file_spans: list[tuple[date, date]] = []
     line_date_spans: dict[str, tuple[date, date]] = {}
     valid_intervals = 0
+    extreme_interval_count = 0
     unknown_status_count = 0
     unknown_status_samples: list[str] = []
     unknown_status_seen: set[str] = set()
@@ -1429,6 +1434,9 @@ def load_tfl_service_status_profiles(
                     end_ts = folded_end
             if end_ts <= start_ts:
                 continue
+            if end_ts - start_ts > _MAX_SERVICE_STATUS_INTERVAL_S:
+                extreme_interval_count += 1
+                continue
 
             try:
                 lines = _expand_line_names(raw_line_str)
@@ -1467,6 +1475,12 @@ def load_tfl_service_status_profiles(
         print(
             f"warning: skipped {unknown_status_count} TfL service status "
             f"row(s) with unrecognised status labels (samples: {samples})",
+            file=sys.stderr,
+        )
+    if extreme_interval_count > 0:
+        print(
+            f"warning: skipped {extreme_interval_count} TfL service status "
+            f"row(s) longer than {_MAX_SERVICE_STATUS_INTERVAL_DAYS} days",
             file=sys.stderr,
         )
 

@@ -2,7 +2,7 @@
 
 import json
 import struct
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -1549,8 +1549,10 @@ def test_period_and_financial_year_multi_year_sorting_operated_and_ejt(
     assert ejt_profiles["Victoria"].delay_quantiles_s == fit_ejt_quantiles(2.0)
 
 
-def test_period_sort_key_handles_mixed_and_standard_formats() -> None:
-    """Order period-before-year, year-before-period, ISO dates, and P1..P13."""
+def test_period_sort_key_handles_mixed_and_standard_formats(
+    tmp_path: Path,
+) -> None:
+    """Order period-before-year, year-before-period, ISO/UK dates, and P1..P13."""
     mixed = [
         "P01 2025/26",
         "P13 2023/24",
@@ -1568,13 +1570,65 @@ def test_period_sort_key_handles_mixed_and_standard_formats() -> None:
     assert ordered[2] == "2024/25 P13"
     assert ordered[-1] == "2025/26 P02"
 
-    # ISO dates and plain P1..P13 retain natural chronological order.
-    iso_dates = ["2026-01-15", "2025-12-01", "2026-02-01"]
+    # Year-before-period formats sort chronologically via natural sort.
+    year_first = ["2025/26 P10", "2025/26 P02", "2024/25 P13", "2025/26 P01"]
+    assert sorted(year_first, key=delays._period_sort_key) == [
+        "2024/25 P13",
+        "2025/26 P01",
+        "2025/26 P02",
+        "2025/26 P10",
+    ]
+
+    # ISO dates (including MM == (YYYY % 100) + 1 such as 2011-12-01) sort
+    # chronologically without being misparsed as financial years.
+    iso_dates = [
+        "2026-01-15",
+        "2011-12-01",
+        "2011-01-15",
+        "2011-11-30",
+        "2012-01-01",
+        "2025-12-01",
+        "2026-02-01",
+    ]
     assert sorted(iso_dates, key=delays._period_sort_key) == [
+        "2011-01-15",
+        "2011-11-30",
+        "2011-12-01",
+        "2012-01-01",
         "2025-12-01",
         "2026-01-15",
         "2026-02-01",
     ]
+    assert delays._period_sort_key("2011-12-01") == delays._natural_sort_key(
+        "2011-12-01"
+    )
+
+    # UK DD/MM/YYYY (and DD-MM-YYYY) dates sort chronologically, not by day.
+    uk_dates = ["01/02/2025", "15/01/2025", "31/12/2024", "28/02/2025", "05-03-2025"]
+    assert sorted(uk_dates, key=delays._period_sort_key) == [
+        "31/12/2024",
+        "15/01/2025",
+        "01/02/2025",
+        "28/02/2025",
+        "05-03-2025",
+    ]
+    uk_csv = tmp_path / "uk_dates.csv"
+    uk_csv.write_text(
+        "Date,Victoria\n28/01/2025,80.0%\n01/02/2025,96.0%\n05/03/2025,98.0%\n",
+        encoding="utf-8",
+    )
+    assert load_tfl_operated_pct(uk_csv, recent_periods=2) == {
+        "Victoria": pytest.approx(97.0)
+    }
+
+    # Hyphenated DD-MM-YY strings are not misparsed as financial years.
+    for token in ("01-02-03", "01-02-04", "05-24-25"):
+        assert delays._period_sort_key(token) == delays._natural_sort_key(token)
+    assert sorted(["01-02-04", "01-02-03"], key=delays._period_sort_key) == [
+        "01-02-03",
+        "01-02-04",
+    ]
+
     plain_periods = ["P10", "P2", "P1", "P13"]
     assert sorted(plain_periods, key=delays._period_sort_key) == [
         "P1",
@@ -1836,3 +1890,33 @@ def test_tfl_service_status_native_datetimes_and_numeric_severities(
     cen_am = utc_profiles["Central", WINDOW_WEEKDAY_AM]
     assert cen_am.p_cancel_bps == 300
     assert cen_am.delay_quantiles_s == (300,) * 9
+
+
+def test_tfl_service_status_skips_extreme_intervals_without_overflow(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Skip intervals longer than 366 days and avoid date.max OverflowError."""
+    csv_path = tmp_path / "extreme_intervals.csv"
+    csv_path.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        # Valid Mon 2025-01-06 AM: 120m Minor Delays in 240m -> 150 bps.
+        "Victoria,06/01/2025 07:00:00,06/01/2025 09:00:00,Minor Delays\n"
+        # Open-ended 31/12/9999 placeholder must be skipped cleanly.
+        "Victoria,06/01/2025 07:00:00,31/12/9999 23:59:59,Severe Delays\n"
+        # 367-day Service Closed interval must also be skipped cleanly.
+        "Victoria,06/01/2025 00:00:00,08/01/2026 00:00:00,Service Closed\n",
+        encoding="utf-8",
+    )
+
+    profiles = load_tfl_service_status_profiles(csv_path)
+    vic_am = profiles["Victoria", WINDOW_WEEKDAY_AM]
+    assert vic_am.p_cancel_bps == 150
+    assert vic_am.delay_quantiles_s == (0, 0, 0, 300, 300, 300, 300, 300, 300)
+
+    stderr = capsys.readouterr().err
+    assert "warning: skipped 2" in stderr
+    assert "366 days" in stderr
+
+    # Direct date.max spans also terminate without OverflowError.
+    max_slices = delays._build_window_slices([(date(9999, 12, 30), date(9999, 12, 31))])
+    assert len(max_slices[WINDOW_WEEKDAY_AM]) == 2

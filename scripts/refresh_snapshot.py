@@ -929,6 +929,7 @@ def resolve_delay_source(
         return local_path, f"local:{local_path.name}"
     if not local_path.is_file():
         raise ValueError(f"{label} file does not exist: {local_path}")
+    _resolve_tabular_files(local_path, label=label)
     return local_path, f"local:{local_path.name}"
 
 
@@ -1135,6 +1136,7 @@ def refresh_snapshot(
         local_operated = Path(operated_spec)
         if not local_operated.is_file():
             raise ValueError(f"--tfl-operated file does not exist: {local_operated}")
+        _resolve_tabular_files(local_operated, label="--tfl-operated")
 
     rents_r2_key = (
         _parse_r2_spec(rents_bin, default_key=f"{clean_prefix}/latest/rents.bin")

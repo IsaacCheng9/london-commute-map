@@ -1933,6 +1933,20 @@ def test_resolve_delay_source_local_url_and_r2(tmp_path: Path) -> None:
             allow_dir=False,
         )
 
+    # Unsupported extension is rejected when allow_dir=False.
+    bad_local = tmp_path / "operated.xlsx"
+    bad_local.write_bytes(b"not-a-csv")
+    with pytest.raises(ValueError, match="Unsupported input format"):
+        rs.resolve_delay_source(
+            spec=str(bad_local),
+            label="--tfl-operated",
+            default_filename="tfl_operated.csv",
+            staging_subdir="op",
+            staging_dir=tmp_path / "stage2b",
+            store=None,
+            allow_dir=False,
+        )
+
     # HTTP(S) URL download preserves extension or uses fallback filename.
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"Line,Service Operated %\nDLR,98.0%\n")
@@ -2108,6 +2122,9 @@ def test_refresh_snapshot_fails_fast_on_invalid_performance_sources(
         requested_urls.append(str(request.url))
         raise AssertionError(f"Unexpected HTTP download: {request.url}")
 
+    bad_operated = tmp_path / "operated.xlsx"
+    bad_operated.write_bytes(b"not-a-csv")
+
     store, _ = _make_store()
     with httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client:
         for kwargs, match in (
@@ -2118,6 +2135,10 @@ def test_refresh_snapshot_fails_fast_on_invalid_performance_sources(
             (
                 {"tfl_operated": str(tmp_path / "missing_op.csv")},
                 "--tfl-operated file does not exist",
+            ),
+            (
+                {"tfl_operated": str(bad_operated)},
+                "Unsupported input format",
             ),
             (
                 {"tfl_service_status": "r2://missing/status.csv"},
