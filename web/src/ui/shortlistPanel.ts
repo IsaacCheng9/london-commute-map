@@ -7,6 +7,7 @@ import {
   type HexCommuteCell,
   type ReliabilityMode,
   type RentBedroomBand,
+  type ResolvedAccessMode,
 } from "../worker/types";
 import { formatHousing } from "./housing";
 
@@ -19,6 +20,7 @@ export interface ShortlistArea {
   readonly isApproximateStation: boolean;
   readonly activeMins: number;
   readonly walkMins: number | null;
+  readonly accessMode: ResolvedAccessMode | null;
   readonly rentGbp: number;
   readonly lat: number;
   readonly lon: number;
@@ -58,6 +60,7 @@ interface CandidateArea {
   readonly isApproximateStation: boolean;
   readonly activeMins: number;
   readonly walkMins: number | null;
+  readonly accessMode: ResolvedAccessMode | null;
   readonly walkSort: number;
   readonly rentGbp: number;
 }
@@ -176,6 +179,12 @@ export function buildTopAreasShortlist(
       cell.walkMins <= activeMins
         ? cell.walkMins
         : null;
+    const accessMode: ResolvedAccessMode | null =
+      walkMins === null
+        ? null
+        : cell.accessMode === "cycle"
+          ? "cycle"
+          : "walk";
 
     const candidate: CandidateArea = {
       hexId: cell.h3Index,
@@ -184,6 +193,7 @@ export function buildTopAreasShortlist(
       isApproximateStation,
       activeMins,
       walkMins,
+      accessMode,
       walkSort: walkMins ?? Number.POSITIVE_INFINITY,
       rentGbp,
     };
@@ -207,6 +217,7 @@ export function buildTopAreasShortlist(
       isApproximateStation: item.isApproximateStation,
       activeMins: item.activeMins,
       walkMins: item.walkMins,
+      accessMode: item.accessMode,
       rentGbp: item.rentGbp,
       lat,
       lon,
@@ -337,9 +348,17 @@ export class ShortlistPanel {
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
 
     // Close an expanded drawer on Escape without clobbering unrelated window
-    // Escape handlers (inspector or map-pick mode).
+    // Escape handlers (inspector or map-pick mode). Ignore Escape if the
+    // drawer is hidden via attribute or media query.
     this.onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && this.expanded) {
+      if (
+        event.key === "Escape" &&
+        this.expanded &&
+        !this.root.hidden &&
+        !this.drawerEl.hidden &&
+        getComputedStyle(this.root).display !== "none" &&
+        getComputedStyle(this.drawerEl).display !== "none"
+      ) {
         event.preventDefault();
         event.stopImmediatePropagation();
         const focusInside =
@@ -517,7 +536,8 @@ export class ShortlistPanel {
 
         const walkEl = document.createElement("span");
         walkEl.className = "shortlist-row__walk";
-        walkEl.textContent = `${area.walkMins}m walk`;
+        const accessUnit = area.accessMode === "cycle" ? "cycle" : "walk";
+        walkEl.textContent = `${area.walkMins}m ${accessUnit}`;
 
         metaEl.append(sepEl, walkEl);
       }

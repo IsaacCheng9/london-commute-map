@@ -8,6 +8,7 @@ import {
 } from "./directWalk";
 import {
   formatH3Index,
+  parseH3WalksBinary,
   type RemoteSnapshotBundle,
   type RentSnapshot,
 } from "./snapshotClient";
@@ -238,7 +239,14 @@ export class WasmEngine {
     readonly [number, number]
   >();
   private readonly rentIds = new Map<string, number>();
-  private readonly nearest = new Map<number, { stop: number; walk: number }>();
+  private readonly nearestWalk = new Map<
+    string,
+    { stop: number; mins: number }
+  >();
+  private readonly nearestCycle = new Map<
+    string,
+    { stop: number; mins: number }
+  >();
   private readonly cellTables = new Map<AccessMode, AccessCellTable>();
   private readonly walkTable: AccessCellTable;
   private cached?: {
@@ -294,8 +302,10 @@ export class WasmEngine {
       ) {
         const id = walks.edgeHexIds[i]!;
         const walk = walks.edgeWalkMins[i]!;
-        if (walk < (this.nearest.get(id)?.walk ?? Infinity))
-          this.nearest.set(id, { stop, walk });
+        const h3 = walks.hexH3Indices[id];
+        if (h3 && walk < (this.nearestWalk.get(h3)?.mins ?? Infinity)) {
+          this.nearestWalk.set(h3, { stop, mins: walk });
+        }
         if (walk < bestWalk) {
           bestWalk = walk;
           bestHexId = id;
@@ -309,6 +319,32 @@ export class WasmEngine {
           this.stopCoords.set(stop, coords);
           const name = this.router.stop_name(stop);
           if (name) this.stopCoordsByName.set(name, coords);
+        }
+      }
+    }
+    if (this.hasCycles) {
+      let cyclesSnapshot = snapshots.cycles;
+      if (!cyclesSnapshot && snapshots.cyclesBytes) {
+        try {
+          cyclesSnapshot = parseH3WalksBinary(snapshots.cyclesBytes);
+        } catch {
+          // Ignore malformed or stub cycle bytes; nearestCycle stays empty.
+        }
+      }
+      if (cyclesSnapshot) {
+        for (let stop = 0; stop < cyclesSnapshot.header.numStations; stop++) {
+          for (
+            let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
+            i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
+            i++
+          ) {
+            const id = cyclesSnapshot.edgeHexIds[i]!;
+            const mins = cyclesSnapshot.edgeWalkMins[i]!;
+            const h3 = cyclesSnapshot.hexH3Indices[id];
+            if (h3 && mins < (this.nearestCycle.get(h3)?.mins ?? Infinity)) {
+              this.nearestCycle.set(h3, { stop, mins });
+            }
+          }
         }
       }
     }
@@ -407,8 +443,7 @@ export class WasmEngine {
 
   private resolve(pin: PinInput): Target {
     const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
-    const id = this.walkTable.hexIds.get(latLngToCell(pin.lat, pin.lng, 9));
-    const edge = id === undefined ? undefined : this.nearest.get(id);
+    const edge = this.nearestWalk.get(latLngToCell(pin.lat, pin.lng, 9));
     const stop = hub ? this.stops.get(hub.timetableStation) : edge?.stop;
     const name = stop === undefined ? undefined : this.router.stop_name(stop);
     if (stop === undefined || !name) {
@@ -421,7 +456,7 @@ export class WasmEngine {
       stop,
       snappedStationId: String(stop),
       snappedStationName: name,
-      snapWalkMins: hub ? 0 : edge!.walk,
+      snapWalkMins: hub ? 0 : edge!.mins,
     };
   }
 
@@ -437,16 +472,36 @@ export class WasmEngine {
     };
   }
 
-  private nearestStation(id: number): {
+  private nearestStation(
+    h3Index: string,
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): {
     nearestStationId?: string;
     nearestStationName?: string;
   } {
-    const nearest = this.nearest.get(id);
-    if (!nearest) return {};
-    const stationName = this.stopNames.get(nearest.stop)?.trim();
+    const walk =
+      accessMode === "walk" || accessMode === "both"
+        ? this.nearestWalk.get(h3Index)
+        : undefined;
+    const cycle =
+      accessMode === "cycle" || accessMode === "both"
+        ? this.nearestCycle.get(h3Index)
+        : undefined;
+    const validWalk = walk && walk.mins <= maxAccessMins ? walk : undefined;
+    const validCycle = cycle && cycle.mins <= maxAccessMins ? cycle : undefined;
+    // Break equal-duration ties in favour of walking to match router-core.
+    const chosen =
+      validWalk && validCycle
+        ? validWalk.mins <= validCycle.mins
+          ? validWalk
+          : validCycle
+        : (validWalk ?? validCycle);
+    if (!chosen) return {};
+    const stationName = this.stopNames.get(chosen.stop)?.trim();
     if (!stationName) return {};
     return {
-      nearestStationId: String(nearest.stop),
+      nearestStationId: String(chosen.stop),
       nearestStationName: stationName,
     };
   }
@@ -603,7 +658,7 @@ export class WasmEngine {
       h3Index,
       ...lookup(id),
       ...this.housing(h3Index),
-      ...this.nearestStation(id),
+      ...this.nearestStation(h3Index, accessMode, maxAccessMins),
     }));
     return {
       requestId: request.requestId,

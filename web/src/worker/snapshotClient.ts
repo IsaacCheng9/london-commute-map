@@ -88,6 +88,7 @@ export interface RemoteSnapshotBundle {
   readonly timetable: TimetableHeader;
   readonly delays: DelaysHeader;
   readonly walks: H3WalkSnapshot;
+  readonly cycles?: H3WalkSnapshot;
   readonly rents: RentSnapshot;
   readonly manifest?: SnapshotManifest;
 }
@@ -579,12 +580,12 @@ async function fetchOptionalManifest(
 async function fetchOptionalCycles(
   url: string,
   fetchImpl: typeof fetch,
-): Promise<Uint8Array | undefined> {
+): Promise<{ bytes: Uint8Array; snapshot: H3WalkSnapshot } | undefined> {
   // Missing or malformed cycling access tables degrade gracefully to walk-only.
   try {
     const bytes = await fetchBinaryAsset(url, fetchImpl);
-    parseH3WalksBinary(bytes);
-    return bytes;
+    const snapshot = parseH3WalksBinary(bytes);
+    return { bytes, snapshot };
   } catch {
     return undefined;
   }
@@ -615,7 +616,7 @@ export async function loadRemoteSnapshots(
     walksBytes,
     rentsBytes,
     manifest,
-    cyclesBytes,
+    cyclesResult,
   ] = await Promise.all([
     fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
     fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
@@ -635,10 +636,11 @@ export async function loadRemoteSnapshots(
     delaysBytes,
     walksBytes,
     rentsBytes,
-    ...(cyclesBytes ? { cyclesBytes } : {}),
+    ...(cyclesResult ? { cyclesBytes: cyclesResult.bytes } : {}),
     timetable,
     delays,
     walks,
+    ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
     ...(manifest ? { manifest } : {}),
   };

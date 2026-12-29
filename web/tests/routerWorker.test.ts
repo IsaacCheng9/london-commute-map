@@ -2813,17 +2813,23 @@ describe("routerWorker message handler", () => {
       num_stops: () => 3,
       num_hexes: () => 1,
       stop_name: (id: number) => stopNames[id],
-      query_isochrone: vi.fn(() => ({
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
         num_hexes: 1,
         scheduled_mins: [22],
         p50_mins: [25],
         p90_mins: [30],
       })),
-      explain_hex: vi.fn((hexId: number) => ({
+      explain_hex_with_access: vi.fn((hexId: number) => ({
         hex_index: BigInt(hexId),
         h3_index: BigInt("0x" + second),
         best_station_name: "Fast Express",
         walk_mins: 7,
+        access_mode: "walk",
         scheduled_mins: 22,
         p50_mins: 25,
         p90_mins: 30,
@@ -2885,7 +2891,207 @@ describe("routerWorker message handler", () => {
       isApproximateStation: true,
       activeMins: 30,
       walkMins: null,
+      accessMode: null,
       rentGbp: 1550,
     });
+  });
+
+  it("populates nearestStation metadata across walk, cycle, and both modes while respecting maxAccessMins", () => {
+    const base = makeMockBundle();
+    const cycleOnlyHex = "89194ad1687ffff";
+    // Build a valid LCMW binary for cyclesBytes so WasmEngine parses it when
+    // snapshots.cycles is omitted.
+    const buildLcmw = (
+      hexes: readonly string[],
+      offsets: readonly number[],
+      edgeHexIds: readonly number[],
+      edgeMins: readonly number[],
+    ): Uint8Array => {
+      const numHexes = hexes.length;
+      const numStations = offsets.length - 1;
+      const numEdges = edgeHexIds.length;
+      const buf = new ArrayBuffer(
+        20 + 8 * numHexes + 4 * (numStations + 1) + 3 * numEdges,
+      );
+      const view = new DataView(buf);
+      const bytes = new Uint8Array(buf);
+      bytes.set([76, 67, 77, 87], 0); // "LCMW"
+      view.setUint16(4, 1, true);
+      view.setUint16(6, 0, true);
+      view.setUint32(8, numHexes, true);
+      view.setUint32(12, numStations, true);
+      view.setUint32(16, numEdges, true);
+      hexes.forEach((h, i) =>
+        view.setBigUint64(20 + i * 8, BigInt(`0x${h}`), true),
+      );
+      const offsetsStart = 20 + 8 * numHexes;
+      offsets.forEach((off, i) =>
+        view.setUint32(offsetsStart + i * 4, off, true),
+      );
+      const hexIdsStart = offsetsStart + 4 * (numStations + 1);
+      edgeHexIds.forEach((id, i) =>
+        view.setUint16(hexIdsStart + i * 2, id, true),
+      );
+      const minsStart = hexIdsStart + 2 * numEdges;
+      edgeMins.forEach((m, i) => view.setUint8(minsStart + i, m));
+      return bytes;
+    };
+
+    const walkHexes = [first, second];
+    const cycleHexes = [first, cycleOnlyHex, second].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const firstCycleIdx = cycleHexes.indexOf(first);
+    const cycleOnlyIdx = cycleHexes.indexOf(cycleOnlyHex);
+    const secondCycleIdx = cycleHexes.indexOf(second);
+
+    // Stations:
+    // - 0 ("Barking"):
+    //     walk: first (12m), second (6m)
+    //     cycle: cycleOnlyHex (8m)
+    // - 1 ("Stratford"):
+    //     walk: (none)
+    //     cycle: first (5m), second (6m)
+    // - 2 ("King's Cross St. Pancras"): destination hub
+    const cyclesBytes = buildLcmw(
+      cycleHexes,
+      [0, 1, 3, 3],
+      [cycleOnlyIdx, firstCycleIdx, secondCycleIdx],
+      [8, 5, 6],
+    );
+
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      cyclesBytes,
+      timetable: { ...base.timetable, numStops: 3 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 2,
+          numStations: 3,
+          numEdges: 2,
+        },
+        hexH3Indices: walkHexes,
+        stationEdgeOffsets: new Uint32Array([0, 2, 2, 2]),
+        edgeHexIds: new Uint16Array([0, 1]),
+        edgeWalkMins: new Uint8Array([12, 6]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 3 },
+        hexH3Indices: cycleHexes,
+        medianRentGbp: new Uint16Array([1800, 1700, 2100]),
+        medianRent1BedGbp: new Uint16Array([1500, 1400, 1800]),
+        medianRent2BedGbp: new Uint16Array([2000, 1900, 2300]),
+        medianRent3BedGbp: new Uint16Array([2500, 2400, 2800]),
+        medianPriceKGbp: new Uint16Array([400, 380, 500]),
+      },
+    };
+
+    const stopNames = ["Barking", "Stratford", "King's Cross St. Pancras"];
+    let loadedCycles = false;
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(() => {
+        loadedCycles = true;
+      }),
+      has_cycles: () => loadedCycles,
+      hex_h3_indices_for_access: vi.fn((mode: number) =>
+        BigUint64Array.from(
+          (mode === 0 ? walkHexes : cycleHexes).map((h) => BigInt(`0x${h}`)),
+        ),
+      ),
+      query_isochrone_with_access: vi.fn(
+        (
+          _stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          mode: number,
+        ) => {
+          const n = mode === 0 ? walkHexes.length : cycleHexes.length;
+          return {
+            num_hexes: n,
+            scheduled_mins: Array(n).fill(20),
+            p50_mins: Array(n).fill(22),
+            p90_mins: Array(n).fill(26),
+          };
+        },
+      ),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    // 1. Walk mode with maxAccessMins=10 excludes first (walk 12m) and keeps second (walk 6m).
+    const walkResp = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 10,
+    });
+    const walkByH3 = new Map(walkResp.cells.map((c) => [c.h3Index, c]));
+    expect(walkByH3.get(first)?.nearestStationName).toBeUndefined();
+    expect(walkByH3.get(second)?.nearestStationName).toBe("Barking");
+
+    // 2. Cycle mode with maxAccessMins=7 keeps first (5m Stratford) and second (6m Stratford),
+    //    and excludes cycleOnlyHex (8m Barking).
+    const cycleResp = wasmEngine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "cycle",
+      maxAccessMins: 7,
+    });
+    const cycleByH3 = new Map(cycleResp.cells.map((c) => [c.h3Index, c]));
+    expect(cycleByH3.get(first)?.nearestStationName).toBe("Stratford");
+    expect(cycleByH3.get(second)?.nearestStationName).toBe("Stratford");
+    expect(cycleByH3.get(cycleOnlyHex)?.nearestStationName).toBeUndefined();
+
+    // 3. Both mode with maxAccessMins=10:
+    //    - first: walk 12m (>10 excluded), cycle 5m -> Stratford
+    //    - cycleOnlyHex: cycle 8m -> Barking
+    //    - second: walk 6m vs cycle 6m -> walk wins tie -> Barking
+    const bothResp = wasmEngine.computeIsochrone({
+      requestId: 3,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+      accessMode: "both",
+      maxAccessMins: 10,
+    });
+    const bothByH3 = new Map(bothResp.cells.map((c) => [c.h3Index, c]));
+    expect(bothByH3.get(first)?.nearestStationName).toBe("Stratford");
+    expect(bothByH3.get(cycleOnlyHex)?.nearestStationName).toBe("Barking");
+    expect(bothByH3.get(second)?.nearestStationName).toBe("Barking");
+
+    const shortlist = buildTopAreasShortlist(bothResp.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+    expect(shortlist.map((item) => item.stationName).sort()).toEqual([
+      "Barking",
+      "Stratford",
+    ]);
   });
 });

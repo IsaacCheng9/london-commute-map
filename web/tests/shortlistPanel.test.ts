@@ -849,4 +849,95 @@ describe("ShortlistPanel", () => {
 
     panel.dispose();
   });
+
+  it("labels cycle rows as Nm cycle and walk rows as Nm walk", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    const cycleCell = makeCell(51.539, 0.081, {
+      bestStationId: "barking",
+      bestStationName: "Barking",
+      p90Mins: 34,
+      walkMins: 12,
+      accessMode: "cycle",
+      medianRent1BedGbp: 1400,
+    });
+    const walkCell = makeCell(51.559, 0.07, {
+      bestStationId: "ilford",
+      bestStationName: "Ilford",
+      p90Mins: 38,
+      walkMins: 7,
+      accessMode: "walk",
+      medianRent1BedGbp: 1550,
+    });
+
+    const shortlist = buildTopAreasShortlist([cycleCell, walkCell], {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+    });
+    expect(shortlist[0]).toMatchObject({
+      stationName: "Barking",
+      walkMins: 12,
+      accessMode: "cycle",
+    });
+    expect(shortlist[1]).toMatchObject({
+      stationName: "Ilford",
+      walkMins: 7,
+      accessMode: "walk",
+    });
+
+    panel.update(makeViewState({ cells: [cycleCell, walkCell] }));
+    panel.expand();
+
+    const walkLabels = [
+      ...host.querySelectorAll(".shortlist-row__walk"),
+    ].map((node) => node.textContent);
+    expect(walkLabels).toEqual(["12m cycle", "7m walk"]);
+
+    panel.dispose();
+  });
+
+  it("ignores Escape when the shortlist drawer or root is hidden", () => {
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    const unrelatedEscape = vi.fn();
+    window.addEventListener("keydown", unrelatedEscape);
+
+    try {
+      panel.update(makeViewState({ cells: sampleCells() }));
+      panel.expand();
+      const drawer = host.querySelector<HTMLElement>("#shortlist-drawer")!;
+
+      // 1. Drawer element hidden directly -> Escape passes through without collapsing.
+      drawer.hidden = true;
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(panel.isExpanded()).toBe(true);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(1);
+      drawer.hidden = false;
+
+      // 2. Root hidden via display: none (e.g. narrow media query) -> Escape passes through.
+      host.style.display = "none";
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(panel.isExpanded()).toBe(true);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
+      host.style.display = "";
+
+      // 3. Visible again -> Escape collapses and stops propagation normally.
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(panel.isExpanded()).toBe(false);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("keydown", unrelatedEscape);
+      panel.dispose();
+    }
+  });
 });

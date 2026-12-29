@@ -758,7 +758,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?a=farringdon&couple=1&b=stratford");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -2461,6 +2461,34 @@ describe("application routing and map interactions", () => {
     expect(mobileToggle.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("collapses an open shortlist drawer when selecting a hex directly on the map", async () => {
+    const toggle = el(".shortlist-toggle");
+    const drawer = el("#shortlist-drawer");
+
+    toggle.click();
+    expect(drawer.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    clickMap();
+    expect(drawer.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(drawer.hidden).toBe(true);
+  });
+
   it("throws when #shortlist-panel mount node is missing", async () => {
     vi.resetModules();
     document.body.innerHTML =
@@ -2684,7 +2712,7 @@ describe("station access mode and max access time app wiring", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
