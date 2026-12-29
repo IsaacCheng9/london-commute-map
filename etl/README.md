@@ -220,7 +220,7 @@ Area codes must match those in the postcode lookup, including the LSOA and MSOA 
 | `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
 | `Record Status` | `record_status` | Exclude deletions (D) when present |
 
-Each hex records its winning sold-price sample size (`price_sales_count`, clamped to `65535`) and latest sale date (`last_sold_days`, days since `1970-01-01` UTC, clamped to `65535`) from the same geography level that supplied `median_price_k_gbp` (`0` when no price qualifies or no valid transfer date is present); fallback geographies are deduplicated per hex, so each qualifying LSOA, MSOA or LAD counts once with sales counts summed across qualifying areas.
+Each hex records its winning sold-price sample size (`price_sales_count`, clamped to `65535`) and latest sale date (`last_sold_days`, days since `1970-01-01` UTC, clamped to `65535`) from the same geography level that supplied `median_price_k_gbp` (`0` when no price qualifies or no valid transfer date is present); fallback prices are weighted by postcode count (matching ONS rents), while fallback geographies are deduplicated per hex before summing sales counts so each qualifying LSOA, MSOA or LAD's sales count once.
 
 </details>
 

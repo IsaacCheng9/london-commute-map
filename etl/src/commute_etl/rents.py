@@ -902,9 +902,10 @@ def _aggregate_ppd_prices_by_hex(
 
     Hexes (and fallback geographies) with fewer than `min_ppd_sales`
     transactions fall back to the next coarser level (`hex -> lsoa -> msoa ->
-    lad`) so thin hexes do not surface single-sale outliers. Fallback
-    geographies are deduplicated per `(hex_h3, geo_col)` before aggregating so
-    multiple postcodes in the same area never double-count its sales, and
+    lad`) so thin hexes do not surface single-sale outliers. Fallback median
+    prices are weighted by postcode count (matching ONS rents), while
+    fallback geographies are deduplicated per `(hex_h3, geo_col)` before
+    summing sales counts so each qualifying LSOA, MSOA, or LAD counts once.
     `(median_price_raw, price_sales_count_raw, last_sold_date)` are selected
     atomically from the same winning level.
 
@@ -948,20 +949,26 @@ def _aggregate_ppd_prices_by_hex(
         stats: pl.DataFrame,
         suffix: str,
     ) -> pl.DataFrame:
-        # Deduplicate (hex_h3, geo_col) before summing counts so multiple
+        # Weight fallback prices by postcode count (matching ONS rents), but
+        # deduplicate (hex_h3, geo_col) before summing counts so multiple
         # postcodes in the same area never double-count that area's sales.
-        return (
+        by_postcode = (
             postcodes.select("hex_h3", geo_col)
             .filter(pl.col(geo_col).is_not_null())
-            .unique(subset=["hex_h3", geo_col])
             .join(stats, on=geo_col, how="inner")
+        )
+        prices = by_postcode.group_by("hex_h3").agg(
+            pl.col(f"_price_{suffix}").median().alias(f"_price_{suffix}")
+        )
+        meta = (
+            by_postcode.unique(subset=["hex_h3", geo_col])
             .group_by("hex_h3")
             .agg(
-                pl.col(f"_price_{suffix}").median().alias(f"_price_{suffix}"),
                 pl.col(f"_n_{suffix}").sum().alias(f"_n_{suffix}"),
                 pl.col(f"_date_{suffix}").max().alias(f"_date_{suffix}"),
             )
         )
+        return prices.join(meta, on="hex_h3", how="inner")
 
     hex_direct = _level_stats("hex_h3", "hex")
     lsoa_fb = _hex_fallback("lsoa21cd", _level_stats("lsoa21cd", "lsoa"), "lsoa")
