@@ -14,7 +14,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import polars as pl
@@ -302,6 +302,20 @@ class _RequestTracker:
     resumed_chunks: int = 0
     total_rows: int = 0
     checkpoint_paths: list[Path] = field(default_factory=list)
+
+
+class _CountingHttpClient:
+    """Proxy counting every live HTTP attempt sent through an httpx.Client."""
+
+    def __init__(self, client: httpx.Client, tracker: _RequestTracker) -> None:
+        self._client = client
+        self._tracker = tracker
+
+    def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """Forward an HTTP request while recording the live attempt."""
+        self._tracker.requests_used += 1
+        self._tracker.sent_http_request = True
+        return self._client.request(method, url, **kwargs)
 
 
 def _validate_crs(value: str, field_name: str) -> str:
@@ -1070,6 +1084,41 @@ def _validate_max_requests(max_requests: int | None) -> int | None:
     return max_requests
 
 
+def _validate_retry_options(
+    max_retries: int,
+    base_backoff_s: float,
+    max_backoff_s: float,
+) -> None:
+    """Validate retry count and backoff parameters before any HTTP call."""
+    if (
+        isinstance(max_retries, bool)
+        or not isinstance(max_retries, int)
+        or max_retries < 0
+    ):
+        raise ValueError(
+            f"max_retries must be a non-negative integer, got {max_retries!r}"
+        )
+    if (
+        isinstance(base_backoff_s, bool)
+        or not isinstance(base_backoff_s, (int, float))
+        or not math.isfinite(base_backoff_s)
+        or base_backoff_s < 0
+    ):
+        raise ValueError(
+            "base_backoff_s must be a non-negative finite number, "
+            f"got {base_backoff_s!r}"
+        )
+    if (
+        isinstance(max_backoff_s, bool)
+        or not isinstance(max_backoff_s, (int, float))
+        or not math.isfinite(max_backoff_s)
+        or max_backoff_s < 0
+    ):
+        raise ValueError(
+            f"max_backoff_s must be a non-negative finite number, got {max_backoff_s!r}"
+        )
+
+
 def probe_service_metrics(
     query: HspQuery,
     *,
@@ -1121,6 +1170,7 @@ def probe_service_metrics(
     """
     if isinstance(delay_s, bool) or not math.isfinite(delay_s) or delay_s < 0:
         raise ValueError(f"delay_s must be a non-negative finite number, got {delay_s}")
+    _validate_retry_options(max_retries, base_backoff_s, max_backoff_s)
 
     resolved_key = resolve_api_key(api_key)
     resolved_url = resolve_base_url(base_url)
@@ -1141,6 +1191,9 @@ def probe_service_metrics(
         nullcontext(client) if client is not None else httpx.Client(timeout=timeout_s)
     )
     with client_ctx as active_client:
+        counting_client = cast(
+            httpx.Client, _CountingHttpClient(active_client, tracker)
+        )
         for chunk_from, chunk_to in chunks:
             checkpoint_path = checkpoint_path_for_chunk(
                 out_dir, query, chunk_from, chunk_to
@@ -1166,9 +1219,14 @@ def probe_service_metrics(
             if tracker.sent_http_request and delay_s > 0:
                 sleep(delay_s)
 
+            effective_max_retries = max_retries
+            if tracker.max_requests is not None:
+                remaining_budget = tracker.max_requests - tracker.requests_used
+                effective_max_retries = min(max_retries, remaining_budget - 1)
+
             payload = build_request_payload(query, chunk_from, chunk_to)
             retry_kwargs: dict[str, Any] = {
-                "max_retries": max_retries,
+                "max_retries": effective_max_retries,
                 "base_backoff_s": base_backoff_s,
                 "max_backoff_s": max_backoff_s,
                 "sleep": sleep,
@@ -1178,10 +1236,8 @@ def probe_service_metrics(
             if jitter is not None:
                 retry_kwargs["jitter"] = jitter
 
-            tracker.requests_used += 1
-            tracker.sent_http_request = True
             response = request_with_retry(
-                active_client,
+                counting_client,
                 "POST",
                 resolved_url,
                 **retry_kwargs,
@@ -1289,6 +1345,7 @@ def backfill_service_metrics(
     iter_date_chunks(parsed_from, parsed_to, chunk_days=chunk_days)
     if isinstance(delay_s, bool) or not math.isfinite(delay_s) or delay_s < 0:
         raise ValueError(f"delay_s must be a non-negative finite number, got {delay_s}")
+    _validate_retry_options(max_retries, base_backoff_s, max_backoff_s)
     validated_max_requests = _validate_max_requests(max_requests)
     resolved_key = resolve_api_key(api_key)
     resolved_url = resolve_base_url(base_url)
@@ -1353,22 +1410,11 @@ def backfill_service_metrics(
                         jitter=jitter,
                         _tracker=tracker,
                     )
-                except httpx.HTTPStatusError as exc:
-                    if exc.response.status_code in _AUTH_ERROR_STATUS_CODES:
-                        raise
-                    if not continue_on_error:
-                        raise
-                    errors.append(
-                        HspBackfillError(
-                            from_loc=q_from,
-                            to_loc=q_to,
-                            window=window_spec.name,
-                            message=str(exc),
-                        )
-                    )
-                    continue
                 except (httpx.HTTPError, ValueError) as exc:
-                    if not continue_on_error:
+                    if (
+                        isinstance(exc, httpx.HTTPStatusError)
+                        and exc.response.status_code in _AUTH_ERROR_STATUS_CODES
+                    ) or not continue_on_error:
                         raise
                     errors.append(
                         HspBackfillError(

@@ -36,6 +36,7 @@ def _hsp_rows(
     pta: str = "0808",
     toc_code: str = "GN",
     matched_services: int = 40,
+    rids: list[str] | None = None,
     tolerances: list[tuple[int, int | None, int | None, float | None]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build HSP_METRICS_SCHEMA-conforming rows for one service observation."""
@@ -65,7 +66,7 @@ def _hsp_rows(
                 "gbtt_pta": pta,
                 "toc_code": toc_code,
                 "matched_services": matched_services,
-                "rids": [],
+                "rids": list(rids) if rids is not None else [],
                 "tolerance_value": tol_val,
                 "num_tolerance": num_tol,
                 "num_not_tolerance": num_not_tol,
@@ -242,6 +243,122 @@ def test_load_hsp_delay_profiles_no_double_counting_and_min_threshold(
     assert gn.line == "Great Northern"
     assert gn.window_mask == WINDOW_WEEKDAY_AM
     assert gn.source == "hsp"
+
+
+def test_load_hsp_delay_profiles_drops_contained_partial_chunks(
+    tmp_path: Path,
+) -> None:
+    """Drop partial date chunks superseded by a wider chunk for the same query."""
+    # Partial chunk [Jan 5..7] (15 services, 0% on-time) is strictly contained
+    # inside full chunk [Jan 5..11] (20 services, 80%/90%/95% on-time).
+    partial_rows = _hsp_rows(
+        chunk_from=date(2026, 1, 5),
+        chunk_to=date(2026, 1, 7),
+        matched_services=15,
+        tolerances=[(3, 0, 15, 0.0), (5, 0, 15, 0.0), (10, 0, 15, 0.0)],
+    )
+    full_rows = _hsp_rows(
+        chunk_from=date(2026, 1, 5),
+        chunk_to=date(2026, 1, 11),
+        matched_services=20,
+        tolerances=[(3, 16, 4, 80.0), (5, 18, 2, 90.0), (10, 19, 1, 95.0)],
+    )
+    _write_hsp_parquet(tmp_path / "partial.parquet", partial_rows)
+    _write_hsp_parquet(tmp_path / "full.parquet", full_rows)
+
+    # Total matched is 20 (NOT 15 + 20 = 35), so min_matched_services=30 skips.
+    assert hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=30) == {}
+
+    # At min_matched_services=20, only the full chunk contributes to the CDF.
+    profiles = hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=20)
+    gn = profiles["Great Northern", WINDOW_WEEKDAY_AM]
+    assert gn.delay_quantiles_s == hsp_delays.fit_hsp_quantiles(
+        [(3, 0.80), (5, 0.90), (10, 0.95)]
+    )
+
+
+def test_load_hsp_delay_profiles_deduplicates_shared_rids_across_corridors(
+    tmp_path: Path,
+) -> None:
+    """Count distinct RIDs across corridors so shared trains do not inflate."""
+    shared_rids = [f"202601{day:02d}7100001" for day in range(1, 21)]
+    hat_rows = _hsp_rows(
+        from_loc="HAT",
+        to_loc="KGX",
+        matched_services=20,
+        rids=shared_rids,
+        tolerances=[(3, 16, 4, 80.0), (5, 18, 2, 90.0), (10, 19, 1, 95.0)],
+    )
+    svg_rows = _hsp_rows(
+        from_loc="SVG",
+        to_loc="KGX",
+        matched_services=20,
+        rids=shared_rids,
+        tolerances=[(3, 16, 4, 80.0), (5, 18, 2, 90.0), (10, 19, 1, 95.0)],
+    )
+    _write_hsp_parquet(tmp_path / "hat_kgx.parquet", hat_rows)
+    _write_hsp_parquet(tmp_path / "svg_kgx.parquet", svg_rows)
+
+    # Same 20 trains observed on two corridors -> only 20 distinct RIDs (< 30).
+    assert hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=30) == {}
+
+    # Adding 15 new distinct RIDs brings the unique train count to 35 (>= 30).
+    extra_rids = [f"202601{day:02d}7200002" for day in range(1, 16)]
+    extra_rows = _hsp_rows(
+        from_loc="SVG",
+        to_loc="KGX",
+        ptd="0812",
+        pta="0838",
+        matched_services=15,
+        rids=extra_rids,
+        tolerances=[(3, 12, 3, 80.0), (5, 13, 2, 86.7), (10, 15, 0, 100.0)],
+    )
+    _write_hsp_parquet(tmp_path / "extra.parquet", extra_rows)
+
+    profiles = hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=30)
+    assert list(profiles) == [("Great Northern", WINDOW_WEEKDAY_AM)]
+
+
+def test_load_hsp_delay_profiles_combines_count_and_percent_only_rows(
+    tmp_path: Path,
+) -> None:
+    """Combine count-bearing and percent-only rows via weighted pseudo-counts."""
+    count_rows = _hsp_rows(
+        toc_code="GN",
+        from_loc="HAT",
+        to_loc="KGX",
+        ptd="0742",
+        pta="0808",
+        matched_services=5,
+        tolerances=[
+            (3, 5, 0, 100.0),
+            (5, 5, 0, 100.0),
+            (10, 5, 0, 100.0),
+        ],
+    )
+    pct_only_rows = _hsp_rows(
+        toc_code="GN",
+        from_loc="SVG",
+        to_loc="KGX",
+        ptd="0812",
+        pta="0838",
+        matched_services=95,
+        tolerances=[
+            (3, None, None, 40.0),
+            (5, None, None, 60.0),
+            (10, None, None, 80.0),
+        ],
+    )
+    path = _write_hsp_parquet(tmp_path / "mixed.parquet", count_rows + pct_only_rows)
+
+    profiles = hsp_delays.load_hsp_delay_profiles(path, min_matched_services=30)
+    gn = profiles["Great Northern", WINDOW_WEEKDAY_AM]
+    # Combined F(3m) = (5 * 1.0 + 95 * 0.40) / 100 = 0.43 (not 1.0),
+    # F(5m) = (5 * 1.0 + 95 * 0.60) / 100 = 0.62,
+    # F(10m) = (5 * 1.0 + 95 * 0.80) / 100 = 0.81.
+    expected = hsp_delays.fit_hsp_quantiles([(3, 0.43), (5, 0.62), (10, 0.81)])
+    assert gn.delay_quantiles_s == expected
+    assert gn.delay_quantiles_s[2] > 180
 
 
 def test_load_hsp_delay_profiles_cancellation_extraction_and_tail_floor(

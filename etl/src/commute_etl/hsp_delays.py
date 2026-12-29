@@ -3,6 +3,7 @@
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,18 @@ _REQUIRED_COLUMNS: frozenset[str] = frozenset(
 type _ServiceObsKey = tuple[
     Any,
     Any,
+    Any,
+    Any,
+    Any,
+    Any,
+    Any,
+    Any,
+    Any,
+    Any,
+    Any,
+    str,
+]
+type _ServiceBaseKey = tuple[
     Any,
     Any,
     Any,
@@ -471,6 +484,88 @@ def _as_finite_float(value: Any) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
+def _parse_chunk_date(value: Any) -> date | None:
+    """Convert a Parquet chunk date cell into a datetime.date if valid."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_rids(value: Any) -> list[str]:
+    """Extract non-empty stripped RID strings from a Parquet rids cell."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return [cleaned] if cleaned else []
+    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        out: list[str] = []
+        for item in value:
+            if isinstance(item, str):
+                cleaned = item.strip()
+                if cleaned:
+                    out.append(cleaned)
+        return out
+    return []
+
+
+def _surviving_service_keys(
+    keys: Iterable[_ServiceObsKey],
+) -> set[_ServiceObsKey]:
+    """Drop chunks whose date range is contained in another chunk's range.
+
+    Groups observations by query/service identity excluding chunk dates and
+    discards any chunk whose ``[chunk_from_date, chunk_to_date]`` interval is
+    contained within another chunk for the same service.
+    """
+    grouped: defaultdict[
+        _ServiceBaseKey, list[tuple[_ServiceObsKey, tuple[date, date] | None]]
+    ] = defaultdict(list)
+    for key in keys:
+        base_key: _ServiceBaseKey = (
+            key[0],
+            key[1],
+            key[4],
+            key[5],
+            key[6],
+            key[7],
+            key[8],
+            key[9],
+            key[10],
+            key[11],
+        )
+        start = _parse_chunk_date(key[2])
+        end = _parse_chunk_date(key[3])
+        date_range = (
+            (start, end)
+            if start is not None and end is not None and start <= end
+            else None
+        )
+        grouped[base_key].append((key, date_range))
+
+    surviving: set[_ServiceObsKey] = set()
+    for entries in grouped.values():
+        valid_ranges = [rng for _, rng in entries if rng is not None]
+        for key, rng in entries:
+            if rng is None:
+                surviving.add(key)
+                continue
+            c_from, c_to = rng
+            if not any(
+                o_from <= c_from and c_to <= o_to and (o_from, o_to) != rng
+                for o_from, o_to in valid_ranges
+            ):
+                surviving.add(key)
+    return surviving
+
+
 def load_hsp_delay_profiles(
     hsp_path: Path,
     *,
@@ -515,6 +610,7 @@ def load_hsp_delay_profiles(
     # Per (line, window_mask):
     # - service_matched: svc_key -> deduplicated matched_services
     # - service_reported: svc_key -> max observed (num_tol + num_not_tol)
+    # - service_rids: svc_key -> distinct non-empty RIDs observed
     # - tol_counts: tol_min -> {svc_key: (num_tol, num_not_tol)}
     # - tol_percents: tol_min -> {svc_key: (percent_tolerance, matched)}
     service_matched_by_lw: defaultdict[tuple[str, int], dict[_ServiceObsKey, int]] = (
@@ -523,6 +619,9 @@ def load_hsp_delay_profiles(
     service_reported_by_lw: defaultdict[tuple[str, int], dict[_ServiceObsKey, int]] = (
         defaultdict(dict)
     )
+    service_rids_by_lw: defaultdict[
+        tuple[str, int], defaultdict[_ServiceObsKey, set[str]]
+    ] = defaultdict(lambda: defaultdict(set))
     tol_counts_by_lw: defaultdict[
         tuple[str, int], defaultdict[int, dict[_ServiceObsKey, tuple[int, int]]]
     ] = defaultdict(lambda: defaultdict(dict))
@@ -548,6 +647,7 @@ def load_hsp_delay_profiles(
             )
 
         has_pct_col = "percent_tolerance" in df.columns
+        has_rids_col = "rids" in df.columns
         for row in df.iter_rows(named=True):
             raw_toc = row["toc_code"]
             if not isinstance(raw_toc, str) or not raw_toc.strip():
@@ -585,6 +685,11 @@ def load_hsp_delay_profiles(
             if prev_matched is None or matched > prev_matched:
                 service_matched_by_lw[lw_key][svc_key] = matched
 
+            if has_rids_col:
+                row_rids = _extract_rids(row["rids"])
+                if row_rids:
+                    service_rids_by_lw[lw_key][svc_key].update(row_rids)
+
             tol_min = _as_non_neg_int(row["tolerance_value"])
             if tol_min is None:
                 continue
@@ -608,8 +713,25 @@ def load_hsp_delay_profiles(
     profiles: dict[tuple[str, int], DelayProfile] = {}
     for lw_key in sorted(service_matched_by_lw):
         line, window_mask = lw_key
-        svc_matched = service_matched_by_lw[lw_key]
-        total_matched = sum(svc_matched.values())
+        raw_svc_matched = service_matched_by_lw[lw_key]
+        surviving_keys = _surviving_service_keys(raw_svc_matched)
+        svc_matched = {k: v for k, v in raw_svc_matched.items() if k in surviving_keys}
+        svc_reported = {
+            k: v
+            for k, v in service_reported_by_lw[lw_key].items()
+            if k in surviving_keys
+        }
+
+        distinct_rids: set[str] = set()
+        fallback_matched = 0
+        svc_rids = service_rids_by_lw[lw_key]
+        for svc_key, matched in svc_matched.items():
+            rids = svc_rids.get(svc_key)
+            if rids:
+                distinct_rids.update(rids)
+            else:
+                fallback_matched += matched
+        total_matched = len(distinct_rids) + fallback_matched
         if total_matched < min_matched_services:
             continue
 
@@ -625,30 +747,29 @@ def load_hsp_delay_profiles(
 
         for tol_min in thresholds:
             count_entries = tol_counts.get(tol_min)
-            sum_in = 0
-            sum_obs = 0
-            if count_entries:
-                for num_tol, num_not_tol in count_entries.values():
-                    sum_in += num_tol
-                    sum_obs += num_tol + num_not_tol
-
-            if sum_obs > 0:
-                valid_thresholds.append(tol_min)
-                raw_probs.append(sum_in / sum_obs)
-                weights.append(float(sum_obs))
-                continue
-
             pct_entries = tol_pcts.get(tol_min)
+            eff_in = 0.0
+            eff_obs = 0.0
+            counted_keys: set[_ServiceObsKey] = set()
+            if count_entries:
+                for svc_key, (num_tol, num_not_tol) in count_entries.items():
+                    if svc_key not in surviving_keys:
+                        continue
+                    counted_keys.add(svc_key)
+                    eff_in += num_tol
+                    eff_obs += num_tol + num_not_tol
+
             if pct_entries:
-                w_sum = 0.0
-                w_tot = 0
-                for pct, weight in pct_entries.values():
-                    w_sum += pct * weight
-                    w_tot += weight
-                if w_tot > 0:
-                    valid_thresholds.append(tol_min)
-                    raw_probs.append((w_sum / w_tot) / 100.0)
-                    weights.append(float(w_tot))
+                for svc_key, (pct, weight) in pct_entries.items():
+                    if svc_key not in surviving_keys or svc_key in counted_keys:
+                        continue
+                    eff_in += max(0.0, min(1.0, pct / 100.0)) * weight
+                    eff_obs += weight
+
+            if eff_obs > 0.0:
+                valid_thresholds.append(tol_min)
+                raw_probs.append(eff_in / eff_obs)
+                weights.append(eff_obs)
 
         if not valid_thresholds:
             continue
@@ -658,7 +779,7 @@ def load_hsp_delay_profiles(
         quantiles_s = fit_hsp_quantiles(cdf_knots)
         p_cancel_bps = _estimate_cancel_bps(
             service_matched=svc_matched,
-            service_reported=service_reported_by_lw[lw_key],
+            service_reported=svc_reported,
             t_max_min=valid_thresholds[-1],
             f_max=mono_probs[-1],
         )

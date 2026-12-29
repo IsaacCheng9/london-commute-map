@@ -1755,6 +1755,42 @@ def test_backfill_max_requests_stops_mid_run_and_resumes_cleanly(
             )
 
 
+@pytest.mark.parametrize("budget", [1, 2])
+def test_backfill_max_requests_caps_retry_attempts(
+    budget: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Count every HTTP retry attempt against max_requests."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    corridors = (("HAT", "KGX"), ("RDG", "PAD"))
+    seen: list[httpx.Request] = []
+
+    def always_503(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(503, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(always_503)) as client:
+        res = hsp.backfill_service_metrics(
+            from_date="2026-01-05",
+            to_date="2026-01-11",
+            corridors=corridors,
+            windows=("weekday_am",),
+            out_dir=tmp_path / f"budget_{budget}",
+            max_requests=budget,
+            max_retries=5,
+            continue_on_error=True,
+            client=client,
+            sleep=lambda _d: None,
+            jitter=lambda d: d,
+        )
+
+    assert len(seen) == budget
+    assert res.stopped_early is True
+    assert res.fetched_chunks == 0
+    assert len(res.errors) == 1
+
+
 def test_backfill_continue_on_error_records_failures_but_fails_fast_on_auth(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1830,6 +1866,96 @@ def test_backfill_continue_on_error_records_failures_but_fails_fast_on_auth(
             )
         assert exc_info.value.response.status_code == auth_status
         assert len(seen_auth) == 1
+
+
+def test_backfill_continue_on_error_handles_connect_json_and_validates_retries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Handle transport/JSON failures under continue_on_error; reject bad retries."""
+    monkeypatch.setenv("RDM_HSP_API_KEY", "test-key")
+    corridors = (("HAT", "KGX"), ("RDG", "PAD"))
+
+    # (a) httpx.ConnectError on corridor 1 while corridor 2 succeeds.
+    connect_client = _make_client(
+        [
+            httpx.ConnectError("network down"),
+            httpx.Response(200, json=_sample_hsp_payload(matched="5")),
+        ]
+    )
+    with connect_client:
+        connect_res = hsp.backfill_service_metrics(
+            from_date="2026-01-05",
+            to_date="2026-01-11",
+            corridors=corridors,
+            windows=("weekday_am",),
+            out_dir=tmp_path / "connect",
+            max_retries=0,
+            continue_on_error=True,
+            client=connect_client,
+            sleep=lambda _d: None,
+        )
+
+    assert connect_res.fetched_chunks == 1
+    assert connect_res.queries_completed == 1
+    assert len(connect_res.errors) == 1
+    assert connect_res.errors[0].from_loc == "HAT"
+    assert "network down" in connect_res.errors[0].message
+
+    # (b) Malformed non-JSON HTTP 200 response on corridor 1 while corridor 2 succeeds.
+    malformed_client = _make_client(
+        [
+            httpx.Response(
+                200,
+                content=b"<html>gateway error</html>",
+                headers={"content-type": "text/html"},
+            ),
+            httpx.Response(200, json=_sample_hsp_payload(matched="5")),
+        ]
+    )
+    with malformed_client:
+        json_res = hsp.backfill_service_metrics(
+            from_date="2026-01-05",
+            to_date="2026-01-11",
+            corridors=corridors,
+            windows=("weekday_am",),
+            out_dir=tmp_path / "malformed_json",
+            max_retries=0,
+            continue_on_error=True,
+            client=malformed_client,
+            sleep=lambda _d: None,
+        )
+
+    assert json_res.fetched_chunks == 1
+    assert json_res.queries_completed == 1
+    assert len(json_res.errors) == 1
+    assert json_res.errors[0].from_loc == "HAT"
+
+    # (c) Invalid retry config raises ValueError even when continue_on_error=True.
+    seen_bad: list[httpx.Request] = []
+    bad_client = _make_client([], seen_bad)
+    with bad_client:
+        for bad_kwargs, match in (
+            ({"max_retries": -1}, "max_retries"),
+            ({"max_retries": True}, "max_retries"),
+            ({"base_backoff_s": -0.5}, "base_backoff_s"),
+            ({"base_backoff_s": float("nan")}, "base_backoff_s"),
+            ({"max_backoff_s": -1.0}, "max_backoff_s"),
+            ({"max_backoff_s": float("inf")}, "max_backoff_s"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                hsp.backfill_service_metrics(
+                    from_date="2026-01-05",
+                    to_date="2026-01-11",
+                    corridors=corridors,
+                    windows=("weekday_am",),
+                    out_dir=tmp_path / "bad_retry",
+                    continue_on_error=True,
+                    client=bad_client,
+                    sleep=lambda _d: None,
+                    **bad_kwargs,  # type: ignore[arg-type]
+                )
+    assert seen_bad == []
 
 
 def test_cli_hsp_backfill_end_to_end_and_error_codes(
