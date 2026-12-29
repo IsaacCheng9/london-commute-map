@@ -142,6 +142,8 @@ fn small_rents() -> RentTable {
         median_rent_2bed_gbp: vec![2_100, 0],
         median_rent_3bed_gbp: vec![2_700, 0],
         median_price_k_gbp: vec![500, 0],
+        price_sales_count: vec![14, 0],
+        last_sold_days: vec![20_100, 0],
     }
 }
 
@@ -196,14 +198,21 @@ fn timetable_bytes_match_shared_golden_file() {
     assert_eq!(b.build().unwrap().to_bytes().unwrap(), golden);
 }
 
-/// The Python writer in `etl/` is tested against the same LCMR v2 file,
-/// guaranteeing byte-for-byte compatibility across Rust and Python.
+/// The shared legacy LCMR v2 golden file (also tested in `etl/` and `web/`)
+/// must decode compatibly with zeroed sold-price sample metadata.
 #[test]
 fn rent_v2_bytes_match_shared_golden_file() {
     let golden = include_bytes!("golden/rents_v2.bin");
-    let rents = small_rents();
-    assert_eq!(rents.to_bytes().unwrap(), golden);
-    assert_eq!(RentTable::from_bytes(golden).unwrap(), rents);
+    let expected = RentTable {
+        price_sales_count: vec![0, 0],
+        last_sold_days: vec![0, 0],
+        ..small_rents()
+    };
+    let decoded = RentTable::from_bytes(golden).unwrap();
+    assert_eq!(decoded, expected);
+    let record = decoded.lookup_bands(H3_LOW).unwrap();
+    assert_eq!(record.price_sales_count, None);
+    assert_eq!(record.last_sold_days, None);
 }
 
 /// The Python writer in `etl/` and TypeScript reader in `web/` are tested
@@ -285,7 +294,7 @@ fn walk_bytes_report_exact_corruption() {
 #[test]
 fn rent_bytes_report_exact_corruption() {
     let valid = small_rents().to_bytes().unwrap();
-    assert_eq!(valid.len(), 48);
+    assert_eq!(valid.len(), 56);
     assert_wrong_lengths_rejected(RentTable::from_bytes, &valid);
 
     // Header 0, H3 cells 12.
@@ -298,25 +307,34 @@ fn rent_bytes_report_exact_corruption() {
                 4,
                 &[0, 0],
                 SnapshotError::UnsupportedVersion {
-                    expected: 2,
+                    expected: 3,
                     actual: 0,
                 },
             ),
             (
                 4,
-                &[3, 0],
+                &[4, 0],
                 SnapshotError::UnsupportedVersion {
-                    expected: 2,
-                    actual: 3,
+                    expected: 3,
+                    actual: 4,
                 },
             ),
-            // Patching a v2 payload's version byte down to 1 fails exact v1 length (36 != 48).
+            // Patching a v3 payload's version byte down to 1 fails exact v1 length (36 != 56).
             (
                 4,
                 &[1, 0],
                 SnapshotError::LengthMismatch {
                     expected: 36,
-                    actual: 48,
+                    actual: 56,
+                },
+            ),
+            // Patching a v3 payload's version byte down to 2 fails exact v2 length (48 != 56).
+            (
+                4,
+                &[2, 0],
+                SnapshotError::LengthMismatch {
+                    expected: 48,
+                    actual: 56,
                 },
             ),
             (6, &[1, 0], SnapshotError::UnsupportedRentFlags { flags: 1 }),
@@ -593,6 +611,14 @@ fn in_memory_tables_report_exact_length_and_count_errors() {
             (
                 |t| t.median_price_k_gbp.truncate(1),
                 bad_length("median_price_k_gbp", 2, 1),
+            ),
+            (
+                |t| t.price_sales_count.truncate(1),
+                bad_length("price_sales_count", 2, 1),
+            ),
+            (
+                |t| t.last_sold_days.truncate(1),
+                bad_length("last_sold_days", 2, 1),
             ),
         ],
     );

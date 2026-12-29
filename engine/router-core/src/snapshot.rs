@@ -19,8 +19,10 @@ pub const MAGIC_DELAYS: [u8; 4] = *b"LCMD";
 pub const SNAPSHOT_VERSION: u16 = 1;
 /// Legacy `rents.bin` (`LCMR`) format version without bedroom rent bands.
 pub const RENTS_VERSION_V1: u16 = 1;
-/// Current canonical `rents.bin` (`LCMR`) format version with bedroom rent bands.
+/// Legacy `rents.bin` (`LCMR`) format version with bedroom rent bands but without sold-price sample metadata.
 pub const RENTS_VERSION_V2: u16 = 2;
+/// Current canonical `rents.bin` (`LCMR`) format version with bedroom rent bands and sold-price sample metadata.
+pub const RENTS_VERSION_V3: u16 = 3;
 
 /// Maximum number of H3 hexes supported by `u16` hex indexing.
 pub const MAX_HEXES: usize = 65_535;
@@ -754,9 +756,10 @@ impl WalkTable {
     }
 }
 
-/// Decoded rent bands and sale price for a single H3 hex.
+/// Decoded rent bands, sale price, and sold-price sample metadata for a single H3 hex.
 ///
 /// Zero entries in `rents.bin` represent missing data and are returned as `None`.
+/// `last_sold_days` stores days since 1970-01-01 UTC (`0` decoded as `None`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HexRentRecord {
@@ -765,6 +768,8 @@ pub struct HexRentRecord {
     pub median_rent_2bed_gbp: Option<u16>,
     pub median_rent_3bed_gbp: Option<u16>,
     pub median_price_k_gbp: Option<u16>,
+    pub price_sales_count: Option<u16>,
+    pub last_sold_days: Option<u16>,
 }
 
 /// Decoded `rents.bin` H3 hex rent and property price snapshot.
@@ -777,6 +782,8 @@ pub struct RentTable {
     pub median_rent_2bed_gbp: Vec<u16>,
     pub median_rent_3bed_gbp: Vec<u16>,
     pub median_price_k_gbp: Vec<u16>,
+    pub price_sales_count: Vec<u16>,
+    pub last_sold_days: Vec<u16>,
 }
 
 impl RentTable {
@@ -793,6 +800,8 @@ impl RentTable {
             ("median_rent_2bed_gbp", &self.median_rent_2bed_gbp),
             ("median_rent_3bed_gbp", &self.median_rent_3bed_gbp),
             ("median_price_k_gbp", &self.median_price_k_gbp),
+            ("price_sales_count", &self.price_sales_count),
+            ("last_sold_days", &self.last_sold_days),
         ] {
             if values.len() != num_hexes {
                 return Err(SnapshotError::InvalidArrayLength {
@@ -805,11 +814,11 @@ impl RentTable {
         Ok(())
     }
 
-    /// Decodes a `RentTable` from canonical `LCMR` v2 or legacy `LCMR` v1 bytes.
+    /// Decodes a `RentTable` from canonical `LCMR` v3 or legacy `LCMR` v1/v2 bytes.
     ///
-    /// Legacy v1 payloads omit the three bedroom-band arrays and decode with
-    /// `0` (missing) for every hex in `median_rent_1bed_gbp`,
-    /// `median_rent_2bed_gbp`, and `median_rent_3bed_gbp`.
+    /// Legacy v2 payloads omit `price_sales_count` and `last_sold_days` and
+    /// decode both arrays as `0` (missing). Legacy v1 payloads also omit the
+    /// three bedroom-band arrays and decode them as `0`.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SnapshotError> {
         let mut reader = ByteReader::new(bytes);
         reader.read_magic(MAGIC_RENTS)?;
@@ -817,9 +826,10 @@ impl RentTable {
         let bytes_per_hex = match version {
             RENTS_VERSION_V1 => 12usize,
             RENTS_VERSION_V2 => 18usize,
+            RENTS_VERSION_V3 => 22usize,
             other => {
                 return Err(SnapshotError::UnsupportedVersion {
-                    expected: RENTS_VERSION_V2,
+                    expected: RENTS_VERSION_V3,
                     actual: other,
                 });
             }
@@ -842,7 +852,7 @@ impl RentTable {
         let hex_h3_indices = reader.read_vec_u64(num_hexes, "hex_h3_indices")?;
         let median_rent_gbp = reader.read_vec_u16(num_hexes, "median_rent_gbp")?;
         let (median_rent_1bed_gbp, median_rent_2bed_gbp, median_rent_3bed_gbp) =
-            if version == RENTS_VERSION_V2 {
+            if version >= RENTS_VERSION_V2 {
                 (
                     reader.read_vec_u16(num_hexes, "median_rent_1bed_gbp")?,
                     reader.read_vec_u16(num_hexes, "median_rent_2bed_gbp")?,
@@ -852,6 +862,14 @@ impl RentTable {
                 (vec![0; num_hexes], vec![0; num_hexes], vec![0; num_hexes])
             };
         let median_price_k_gbp = reader.read_vec_u16(num_hexes, "median_price_k_gbp")?;
+        let (price_sales_count, last_sold_days) = if version == RENTS_VERSION_V3 {
+            (
+                reader.read_vec_u16(num_hexes, "price_sales_count")?,
+                reader.read_vec_u16(num_hexes, "last_sold_days")?,
+            )
+        } else {
+            (vec![0; num_hexes], vec![0; num_hexes])
+        };
 
         debug_assert_eq!(reader.position(), bytes.len());
 
@@ -863,24 +881,26 @@ impl RentTable {
             median_rent_2bed_gbp,
             median_rent_3bed_gbp,
             median_price_k_gbp,
+            price_sales_count,
+            last_sold_days,
         };
         table.validate()?;
         Ok(table)
     }
 
-    /// Encodes this `RentTable` into canonical `LCMR` v2 `rents.bin` bytes.
+    /// Encodes this `RentTable` into canonical `LCMR` v3 `rents.bin` bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, SnapshotError> {
         self.validate()?;
         let num_hexes = self.hex_h3_indices.len();
         let total_len = checked_add(
             12,
-            checked_mul(18, num_hexes, "rents body bytes")?,
+            checked_mul(22, num_hexes, "rents body bytes")?,
             "rents.bin total bytes",
         )?;
 
         let mut out = Vec::with_capacity(total_len);
         out.extend_from_slice(&MAGIC_RENTS);
-        out.extend_from_slice(&RENTS_VERSION_V2.to_le_bytes());
+        out.extend_from_slice(&RENTS_VERSION_V3.to_le_bytes());
         out.extend_from_slice(&self.flags.to_le_bytes());
         out.extend_from_slice(&u32_from_usize(num_hexes, "num_hexes")?.to_le_bytes());
 
@@ -902,6 +922,12 @@ impl RentTable {
         for &price in &self.median_price_k_gbp {
             out.extend_from_slice(&price.to_le_bytes());
         }
+        for &count in &self.price_sales_count {
+            out.extend_from_slice(&count.to_le_bytes());
+        }
+        for &days in &self.last_sold_days {
+            out.extend_from_slice(&days.to_le_bytes());
+        }
 
         debug_assert_eq!(out.len(), total_len);
         Ok(out)
@@ -919,7 +945,7 @@ impl RentTable {
         Some((record.median_rent_gbp, record.median_price_k_gbp))
     }
 
-    /// Looks up all rent bands and sale price for an H3 index.
+    /// Looks up all rent bands, sale price, and sold-price sample metadata for an H3 index.
     /// Zero values indicate missing data and are returned as `None`.
     pub fn lookup_bands(&self, h3_index: u64) -> Option<HexRentRecord> {
         let idx = self.hex_h3_indices.binary_search(&h3_index).ok()?;
@@ -930,6 +956,8 @@ impl RentTable {
             median_rent_2bed_gbp: nonzero(self.median_rent_2bed_gbp[idx]),
             median_rent_3bed_gbp: nonzero(self.median_rent_3bed_gbp[idx]),
             median_price_k_gbp: nonzero(self.median_price_k_gbp[idx]),
+            price_sales_count: nonzero(self.price_sales_count[idx]),
+            last_sold_days: nonzero(self.last_sold_days[idx]),
         })
     }
 }

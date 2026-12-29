@@ -819,6 +819,8 @@ pub fn build_london_validation_fixture() -> LondonFixture {
     let mut median_rent_2bed_gbp = Vec::with_capacity(num_stations);
     let mut median_rent_3bed_gbp = Vec::with_capacity(num_stations);
     let mut median_price_k_gbp = Vec::with_capacity(num_stations);
+    let mut price_sales_count = Vec::with_capacity(num_stations);
+    let mut last_sold_days = Vec::with_capacity(num_stations);
     for (index, (h3, station, rent, price)) in cells.into_iter().enumerate() {
         let (rent_1bed, rent_2bed, rent_3bed) = bedroom_rents_from_all(rent);
         station_hex[usize::from(station)] = index;
@@ -828,6 +830,8 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         median_rent_2bed_gbp.push(rent_2bed);
         median_rent_3bed_gbp.push(rent_3bed);
         median_price_k_gbp.push(price);
+        price_sales_count.push(12 + index as u16);
+        last_sold_days.push(20_000 + (index as u16) * 15);
     }
     let hex = |station: u16| station_hex[usize::from(station)];
 
@@ -868,6 +872,8 @@ pub fn build_london_validation_fixture() -> LondonFixture {
         median_rent_2bed_gbp,
         median_rent_3bed_gbp,
         median_price_k_gbp,
+        price_sales_count,
+        last_sold_days,
     };
     rents
         .validate()
@@ -1219,15 +1225,21 @@ pub fn build_benchmark_fixture(
     let mut median_rent_2bed_gbp = Vec::with_capacity(num_hexes);
     let mut median_rent_3bed_gbp = Vec::with_capacity(num_hexes);
     let mut median_price_k_gbp = Vec::with_capacity(num_hexes);
+    let mut price_sales_count = Vec::with_capacity(num_hexes);
+    let mut last_sold_days = Vec::with_capacity(num_hexes);
     for _ in 0..num_hexes {
         let rent = 1400 + rng.next_bounded_u16(1800);
         let (rent_1bed, rent_2bed, rent_3bed) = bedroom_rents_from_all(rent);
         let price_k = 380 + rng.next_bounded_u16(750);
+        let sales_count = 1 + rng.next_bounded_u16(40);
+        let sold_days = 19_500 + rng.next_bounded_u16(1_000);
         median_rent_gbp.push(rent);
         median_rent_1bed_gbp.push(rent_1bed);
         median_rent_2bed_gbp.push(rent_2bed);
         median_rent_3bed_gbp.push(rent_3bed);
         median_price_k_gbp.push(price_k);
+        price_sales_count.push(sales_count);
+        last_sold_days.push(sold_days);
     }
     let rents = RentTable {
         flags: 0,
@@ -1237,6 +1249,8 @@ pub fn build_benchmark_fixture(
         median_rent_2bed_gbp,
         median_rent_3bed_gbp,
         median_price_k_gbp,
+        price_sales_count,
+        last_sold_days,
     };
     rents.validate().expect("benchmark rents must be valid");
 

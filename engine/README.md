@@ -31,7 +31,7 @@ The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` on p
 
 ## Data File Formats
 
-The engine reads four files. This section is the reference for all of them. Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `2` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
+The engine reads four files. This section is the reference for all of them. Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `3` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
 
 | File | Name | Header | Contents | Built by |
 | --- | --- | --- | --- | --- |
@@ -86,7 +86,7 @@ An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling
 
 ### `rents.bin`
 
-The header continues with a `u32` count of hexagons. Writers emit `version = 2` (18 bytes per hexagon):
+The header continues with a `u32` count of hexagons. Writers emit `version = 3` (22 bytes per hexagon):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -96,8 +96,10 @@ The header continues with a `u32` count of hexagons. Writers emit `version = 2` 
 | `median_rent_2bed_gbp` | `u16` | 2-bedroom monthly rent in pounds, or `0` if unknown |
 | `median_rent_3bed_gbp` | `u16` | 3-bedroom monthly rent in pounds, or `0` if unknown |
 | `median_price_k_gbp` | `u16` | Sale price in thousands of pounds, or `0` if unknown |
+| `price_sales_count` | `u16` | Number of sales in the median price sample, or `0` if unknown |
+| `last_sold_days` | `u16` | Most recent sale date in days since 1970-01-01 UTC, or `0` if unknown |
 
-Decoders also accept legacy `version = 1` files (12 bytes per hexagon, containing only `hex_h3_indices`, `median_rent_gbp` and `median_price_k_gbp`) and fill the three bedroom-band arrays with `0`.
+Decoders also accept legacy `version = 2` files (18 bytes per hexagon, omitting `price_sales_count` and `last_sold_days`) and legacy `version = 1` files (12 bytes per hexagon, containing only `hex_h3_indices`, `median_rent_gbp` and `median_price_k_gbp`), filling omitted arrays with `0`.
 
 ## Development
 

@@ -311,6 +311,8 @@ pub struct HexExplanation {
     pub median_rent_2bed_gbp: Option<u16>,
     pub median_rent_3bed_gbp: Option<u16>,
     pub median_price_k_gbp: Option<u16>,
+    pub price_sales_count: Option<u16>,
+    pub last_sold_days: Option<u16>,
     pub legs: Vec<JourneyLeg>,
     pub dominant_risk: Option<ReliabilityRisk>,
 }
@@ -814,6 +816,8 @@ fn build_hex_explanation(
     let median_rent_2bed_gbp = rent_record.and_then(|r| r.median_rent_2bed_gbp);
     let median_rent_3bed_gbp = rent_record.and_then(|r| r.median_rent_3bed_gbp);
     let median_price_k_gbp = rent_record.and_then(|r| r.median_price_k_gbp);
+    let price_sales_count = rent_record.and_then(|r| r.price_sales_count);
+    let last_sold_days = rent_record.and_then(|r| r.last_sold_days);
 
     let (best_station_id, best_station_name, walk_mins, legs) = match best_station {
         Some((station_id, walk)) => {
@@ -845,6 +849,8 @@ fn build_hex_explanation(
         median_rent_2bed_gbp,
         median_rent_3bed_gbp,
         median_price_k_gbp,
+        price_sales_count,
+        last_sold_days,
         legs,
         dominant_risk,
     }
