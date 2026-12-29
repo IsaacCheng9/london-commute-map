@@ -2249,11 +2249,7 @@ def build_tfl_delays(
             "Provide at least one of --ejt, --tfl-service-status, "
             "--tfl-operated, --tfl-statuses, --tfl-arrivals, or --hsp"
         )
-    if (
-        isinstance(min_live_samples, bool)
-        or not isinstance(min_live_samples, int)
-        or min_live_samples < 1
-    ):
+    if min_live_samples < 1:
         raise ValueError(f"min_live_samples must be >= 1, got {min_live_samples}")
     if (
         isinstance(min_hsp_services, bool)

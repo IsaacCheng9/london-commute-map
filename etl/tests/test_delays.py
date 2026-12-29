@@ -2128,7 +2128,7 @@ def test_build_tfl_delays_hsp_precedence_with_tfl_sources_and_live_polls(
 def test_build_tfl_delays_live_arrivals_only_inherits_hsp_over_service_status(
     tmp_path: Path,
 ) -> None:
-    """Prefer HSP over --tfl-service-status for p_cancel_bps on live arrivals."""
+    """Prefer window HSP over WINDOW_ALL HSP and service status on arrivals."""
     am_start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 
     # Live arrivals meet min_live_samples=50 with no live statuses.
@@ -2149,9 +2149,10 @@ def test_build_tfl_delays_live_arrivals_only_inherits_hsp_over_service_status(
         encoding="utf-8",
     )
 
-    # Window-specific HSP for Elizabeth AM (TOC 'XR') with 4/40 cancelled = 1000 bps.
+    # Window-specific HSP for Elizabeth AM (TOC 'XR', 4/40 cancelled = 1000 bps)
+    # alongside all-day WINDOW_ALL HSP (8/40 cancelled = 2000 bps).
     hsp_pq = _write_hsp_parquet(
-        tmp_path / "hsp_am.parquet",
+        tmp_path / "hsp.parquet",
         _make_hsp_rows(
             from_loc="RDG",
             to_loc="PAD",
@@ -2165,16 +2166,31 @@ def test_build_tfl_delays_live_arrivals_only_inherits_hsp_over_service_status(
                 (5, 32, 4, 80.0),
                 (10, 34, 2, 85.0),
             ],
+        )
+        + _make_hsp_rows(
+            from_loc="RDG",
+            to_loc="PAD",
+            from_time="0000",
+            to_time="2359",
+            days="WEEKDAY",
+            toc_code="XR",
+            matched_services=40,
+            tolerances=[
+                (3, 24, 8, 60.0),
+                (5, 28, 4, 70.0),
+                (10, 30, 2, 75.0),
+            ],
         ),
     )
 
-    hsp_expected = hsp_delays.load_hsp_delay_profiles(hsp_pq)[
-        "Elizabeth", WINDOW_WEEKDAY_AM
-    ]
+    hsp_profiles = hsp_delays.load_hsp_delay_profiles(hsp_pq)
+    hsp_expected = hsp_profiles["Elizabeth", WINDOW_WEEKDAY_AM]
+    hsp_all_expected = hsp_profiles["Elizabeth", WINDOW_ALL]
     status_expected = load_tfl_service_status_profiles(status_csv)[
         "Elizabeth", WINDOW_WEEKDAY_AM
     ]
     assert hsp_expected.p_cancel_bps != status_expected.p_cancel_bps
+    assert hsp_expected.p_cancel_bps != hsp_all_expected.p_cancel_bps
     expected_quantiles = delays._load_live_arrival_stats(
         [arrivals_pq], min_live_samples=50
     )["Elizabeth", WINDOW_WEEKDAY_AM].quantiles_s

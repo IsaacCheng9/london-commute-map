@@ -1940,20 +1940,20 @@ def test_build_snapshot_cif_and_hsp_validation_and_collision_guards(
     stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
     osm = _write_sample_osm(tmp_path / "london.osm")
     cif_zip = _write_sample_cif_zip(tmp_path / "rail.zip")
-    hsp_pq = _write_sample_hsp_parquet(tmp_path / "hsp.parquet")
     a_dir = tmp_path / "some_dir"
     a_dir.mkdir()
 
-    # Invalid --min-hsp-services.
+    # Invalid --min-hsp-services fails pre-build even without --hsp.
+    bad_min_dir = tmp_path / "h1"
     for bad_min in (0, -3, True, False):
         with pytest.raises(ValueError, match="min_hsp_services"):
             build_snapshot(
-                out_dir=tmp_path / "h1",
+                out_dir=bad_min_dir,
                 stop_times_path=stop_times,
                 osm_path=osm,
-                hsp_path=hsp_pq,
                 min_hsp_services=bad_min,
             )
+        assert not bad_min_dir.exists()
 
     # Invalid --hsp path.
     with pytest.raises(ValueError, match="HSP path does not exist"):
