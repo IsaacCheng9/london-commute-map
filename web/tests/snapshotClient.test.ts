@@ -6,6 +6,8 @@ import {
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
   LCMR_HEADER_BYTES,
+  LCMR_VERSION_V1,
+  LCMR_VERSION_V2,
   LCMT_HEADER_BYTES,
   LCMW_HEADER_BYTES,
   loadRemoteSnapshots,
@@ -85,7 +87,7 @@ function buildRawLcmr(params: {
   const bytes = new Uint8Array(buf);
   const view = new DataView(buf);
   writeAscii(bytes, 0, "LCMR");
-  view.setUint16(4, params.version ?? 1, true);
+  view.setUint16(4, params.version ?? LCMR_VERSION_V1, true);
   view.setUint16(6, params.flags ?? 0, true);
   view.setUint32(8, n, true);
 
@@ -99,6 +101,45 @@ function buildRawLcmr(params: {
   const priceStart = rentStart + 2 * n;
   for (let i = 0; i < n; i += 1) {
     view.setUint16(priceStart + i * 2, params.medianPriceKGbp[i]!, true);
+  }
+  return buf;
+}
+
+function buildRawLcmrV2(params: {
+  h3Values: readonly bigint[];
+  medianRentGbp: readonly number[];
+  medianRent1BedGbp: readonly number[];
+  medianRent2BedGbp: readonly number[];
+  medianRent3BedGbp: readonly number[];
+  medianPriceKGbp: readonly number[];
+  version?: number;
+  flags?: number;
+}): ArrayBuffer {
+  const n = params.h3Values.length;
+  const buf = new ArrayBuffer(LCMR_HEADER_BYTES + 18 * n);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  writeAscii(bytes, 0, "LCMR");
+  view.setUint16(4, params.version ?? LCMR_VERSION_V2, true);
+  view.setUint16(6, params.flags ?? 0, true);
+  view.setUint32(8, n, true);
+
+  for (let i = 0; i < n; i += 1) {
+    view.setBigUint64(12 + i * 8, params.h3Values[i]!, true);
+  }
+  const columns = [
+    params.medianRentGbp,
+    params.medianRent1BedGbp,
+    params.medianRent2BedGbp,
+    params.medianRent3BedGbp,
+    params.medianPriceKGbp,
+  ];
+  let offset = 12 + 8 * n;
+  for (const col of columns) {
+    for (let i = 0; i < n; i += 1) {
+      view.setUint16(offset + i * 2, col[i]!, true);
+    }
+    offset += 2 * n;
   }
   return buf;
 }
@@ -144,7 +185,7 @@ function buildRawLcmw(params: {
   return buf;
 }
 
-describe("snapshotClient v1 binary parsers", () => {
+describe("snapshotClient binary parsers", () => {
   const sortedHexes = [
     latLngToCell(51.5308, -0.1238, 9),
     latLngToCell(51.764, -0.2165, 9),
@@ -152,7 +193,7 @@ describe("snapshotClient v1 binary parsers", () => {
   ].sort((a, b) => (BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1));
   const sortedBigInts = sortedHexes.map((hex) => BigInt(`0x${hex}`));
 
-  it("parses valid empty 12-byte LCMR and 24-byte 1-hex LCMR", () => {
+  it("parses valid empty 12-byte LCMR v1 and 24-byte 1-hex LCMR v1 with zero-filled bedroom arrays", () => {
     const emptyBuf = buildRawLcmr({
       h3Values: [],
       medianRentGbp: [],
@@ -168,6 +209,9 @@ describe("snapshotClient v1 binary parsers", () => {
     });
     expect(emptyParsed.hexH3Indices).toEqual([]);
     expect(Array.from(emptyParsed.medianRentGbp)).toEqual([]);
+    expect(Array.from(emptyParsed.medianRent1BedGbp)).toEqual([]);
+    expect(Array.from(emptyParsed.medianRent2BedGbp)).toEqual([]);
+    expect(Array.from(emptyParsed.medianRent3BedGbp)).toEqual([]);
     expect(Array.from(emptyParsed.medianPriceKGbp)).toEqual([]);
 
     const oneHexBuf = buildRawLcmr({
@@ -180,7 +224,89 @@ describe("snapshotClient v1 binary parsers", () => {
     expect(oneParsed.header.numHexes).toBe(1);
     expect(oneParsed.hexH3Indices).toEqual([sortedHexes[0]]);
     expect(Array.from(oneParsed.medianRentGbp)).toEqual([2450]);
+    expect(Array.from(oneParsed.medianRent1BedGbp)).toEqual([0]);
+    expect(Array.from(oneParsed.medianRent2BedGbp)).toEqual([0]);
+    expect(Array.from(oneParsed.medianRent3BedGbp)).toEqual([0]);
     expect(Array.from(oneParsed.medianPriceKGbp)).toEqual([0]);
+  });
+
+  it("parses valid empty 12-byte and multi-hex LCMR v2 buffers", () => {
+    const emptyV2 = buildRawLcmrV2({
+      h3Values: [],
+      medianRentGbp: [],
+      medianRent1BedGbp: [],
+      medianRent2BedGbp: [],
+      medianRent3BedGbp: [],
+      medianPriceKGbp: [],
+    });
+    expect(emptyV2.byteLength).toBe(12);
+    const parsedEmpty = parseRentsBinary(emptyV2);
+    expect(parsedEmpty.header).toEqual({
+      magic: "LCMR",
+      version: LCMR_VERSION_V2,
+      flags: 0,
+      numHexes: 0,
+    });
+    expect(parsedEmpty.hexH3Indices).toEqual([]);
+    expect(Array.from(parsedEmpty.medianRentGbp)).toEqual([]);
+    expect(Array.from(parsedEmpty.medianRent1BedGbp)).toEqual([]);
+    expect(Array.from(parsedEmpty.medianRent2BedGbp)).toEqual([]);
+    expect(Array.from(parsedEmpty.medianRent3BedGbp)).toEqual([]);
+    expect(Array.from(parsedEmpty.medianPriceKGbp)).toEqual([]);
+
+    const multiV2 = buildRawLcmrV2({
+      h3Values: sortedBigInts,
+      medianRentGbp: [2100, 1450, 2950],
+      medianRent1BedGbp: [1600, 1100, 2200],
+      medianRent2BedGbp: [2150, 1500, 3000],
+      medianRent3BedGbp: [2850, 0, 3900],
+      medianPriceKGbp: [540, 390, 810],
+    });
+    expect(multiV2.byteLength).toBe(LCMR_HEADER_BYTES + 18 * 3);
+    const parsed = parseRentsBinary(multiV2);
+    expect(parsed.header).toEqual({
+      magic: "LCMR",
+      version: LCMR_VERSION_V2,
+      flags: 0,
+      numHexes: 3,
+    });
+    expect(parsed.hexH3Indices).toEqual(sortedHexes);
+    expect(Array.from(parsed.medianRentGbp)).toEqual([2100, 1450, 2950]);
+    expect(Array.from(parsed.medianRent1BedGbp)).toEqual([1600, 1100, 2200]);
+    expect(Array.from(parsed.medianRent2BedGbp)).toEqual([2150, 1500, 3000]);
+    expect(Array.from(parsed.medianRent3BedGbp)).toEqual([2850, 0, 3900]);
+    expect(Array.from(parsed.medianPriceKGbp)).toEqual([540, 390, 810]);
+  });
+
+  it("decodes the shared Rust/Python LCMR v2 golden file identically", async () => {
+    const nodeFsModule = "node:fs";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: URL): Uint8Array;
+    };
+    const goldenUrl = new URL(
+      "../../engine/router-core/tests/golden/rents_v2.bin",
+      import.meta.url,
+    );
+    const raw = readFileSync(goldenUrl);
+    const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+
+    expect(bytes.byteLength).toBe(LCMR_HEADER_BYTES + 18 * 2);
+    const parsed = parseRentsBinary(bytes);
+    expect(parsed.header).toEqual({
+      magic: "LCMR",
+      version: LCMR_VERSION_V2,
+      flags: 0,
+      numHexes: 2,
+    });
+    expect(parsed.hexH3Indices).toEqual([
+      "89194ad1683ffff",
+      "89194ad229bffff",
+    ]);
+    expect(Array.from(parsed.medianRentGbp)).toEqual([2000, 0]);
+    expect(Array.from(parsed.medianRent1BedGbp)).toEqual([1550, 0]);
+    expect(Array.from(parsed.medianRent2BedGbp)).toEqual([2100, 0]);
+    expect(Array.from(parsed.medianRent3BedGbp)).toEqual([2700, 0]);
+    expect(Array.from(parsed.medianPriceKGbp)).toEqual([500, 0]);
   });
 
   it("parses valid empty 24-byte LCMW and multi-station CSR LCMW", () => {
@@ -307,6 +433,67 @@ describe("snapshotClient v1 binary parsers", () => {
     const rentWithExtra = new Uint8Array(25);
     rentWithExtra.set(validRent);
     expect(() => parseRentsBinary(rentWithExtra)).toThrow(/byte length/i);
+
+    // Unsupported LCMR versions, non-zero flags, and truncated/overlong v2 buffers
+    for (const badVersion of [0, 3]) {
+      expect(() =>
+        parseRentsBinary(
+          buildRawLcmrV2({
+            h3Values: [sortedBigInts[0]!],
+            medianRentGbp: [2000],
+            medianRent1BedGbp: [1550],
+            medianRent2BedGbp: [2100],
+            medianRent3BedGbp: [2700],
+            medianPriceKGbp: [500],
+            version: badVersion,
+          }),
+        ),
+      ).toThrow(/version/i);
+    }
+    expect(() =>
+      parseRentsBinary(
+        buildRawLcmr({
+          h3Values: [sortedBigInts[0]!],
+          medianRentGbp: [2000],
+          medianPriceKGbp: [500],
+          flags: 1,
+        }),
+      ),
+    ).toThrow(/flags/i);
+    expect(() =>
+      parseRentsBinary(
+        buildRawLcmrV2({
+          h3Values: [sortedBigInts[0]!],
+          medianRentGbp: [2000],
+          medianRent1BedGbp: [1550],
+          medianRent2BedGbp: [2100],
+          medianRent3BedGbp: [2700],
+          medianPriceKGbp: [500],
+          flags: 1,
+        }),
+      ),
+    ).toThrow(/flags/i);
+
+    const validRentV2 = new Uint8Array(
+      buildRawLcmrV2({
+        h3Values: [sortedBigInts[0]!],
+        medianRentGbp: [2000],
+        medianRent1BedGbp: [1550],
+        medianRent2BedGbp: [2100],
+        medianRent3BedGbp: [2700],
+        medianPriceKGbp: [500],
+      }),
+    );
+    expect(validRentV2.byteLength).toBe(30);
+    expect(() => parseRentsBinary(validRentV2.subarray(0, 29))).toThrow(
+      /byte length/i,
+    );
+    expect(() => parseRentsBinary(validRentV2.subarray(0, 24))).toThrow(
+      /byte length/i,
+    );
+    const rentV2WithExtra = new Uint8Array(31);
+    rentV2WithExtra.set(validRentV2);
+    expect(() => parseRentsBinary(rentV2WithExtra)).toThrow(/byte length/i);
 
     // Non-ascending / duplicate hex_h3_indices in LCMR and LCMW
     expect(() =>
@@ -450,6 +637,56 @@ describe("snapshotClient v1 binary parsers", () => {
     expect(bundle.rents.header.numHexes).toBe(2);
     expect(Array.from(bundle.rents.medianRentGbp)).toEqual([1320, 2780]);
     expect(bundle.manifest).toBeUndefined();
+  });
+
+  it("loads and validates remote R2 snapshots when rents.bin is LCMR v2", async () => {
+    const assets: Record<string, ArrayBuffer> = {
+      "https://r2.example.test/v2/timetable.bin": buildRawLcmt({
+        numStops: 10,
+        numRoutes: 4,
+        numTrips: 120,
+        numRouteStops: 40,
+        numStopTimes: 2400,
+        numTransfers: 8,
+        numStopRoutes: 18,
+      }),
+      "https://r2.example.test/v2/delays.bin": buildRawLcmd(5),
+      "https://r2.example.test/v2/h3_walks.bin": buildRawLcmw({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        stationEdgeOffsets: [0, 1, 2],
+        edgeHexIds: [0, 1],
+        edgeWalkMins: [4, 9],
+      }),
+      "https://r2.example.test/v2/rents.bin": buildRawLcmrV2({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        medianRentGbp: [1320, 2780],
+        medianRent1BedGbp: [1050, 2100],
+        medianRent2BedGbp: [1380, 2850],
+        medianRent3BedGbp: [1750, 3600],
+        medianPriceKGbp: [365, 760],
+      }),
+    };
+
+    const mockFetch: typeof fetch = async (input) => {
+      const data = assets[String(input)];
+      if (!data) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(data.slice(0), { status: 200 });
+    };
+
+    const bundle = await loadRemoteSnapshots(
+      "https://r2.example.test/v2",
+      mockFetch,
+    );
+
+    expect(bundle.rents.header.version).toBe(LCMR_VERSION_V2);
+    expect(bundle.rents.header.numHexes).toBe(2);
+    expect(Array.from(bundle.rents.medianRentGbp)).toEqual([1320, 2780]);
+    expect(Array.from(bundle.rents.medianRent1BedGbp)).toEqual([1050, 2100]);
+    expect(Array.from(bundle.rents.medianRent2BedGbp)).toEqual([1380, 2850]);
+    expect(Array.from(bundle.rents.medianRent3BedGbp)).toEqual([1750, 3600]);
+    expect(Array.from(bundle.rents.medianPriceKGbp)).toEqual([365, 760]);
   });
 });
 

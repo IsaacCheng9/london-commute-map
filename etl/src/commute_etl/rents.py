@@ -23,10 +23,27 @@ from h3.api import basic_int as h3_int
 from commute_etl.walks import WALKS_MAGIC, read_walks_bin
 
 RENTS_BIN_MAGIC = b"LCMR"
-RENTS_BIN_VERSION = 1
+RENTS_BIN_VERSION_V1 = 1
+RENTS_BIN_VERSION_V2 = 2
+RENTS_BIN_VERSION = RENTS_BIN_VERSION_V2
+RENTS_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
+    {RENTS_BIN_VERSION_V1, RENTS_BIN_VERSION_V2}
+)
 RENTS_BIN_FLAGS = 0
 RENTS_BIN_HEADER_STRUCT = struct.Struct("<4sHHI")
 RENTS_BIN_HEADER_SIZE = RENTS_BIN_HEADER_STRUCT.size
+
+RENT_BAND_COLUMNS: tuple[str, ...] = (
+    "median_rent_gbp",
+    "median_rent_1bed_gbp",
+    "median_rent_2bed_gbp",
+    "median_rent_3bed_gbp",
+)
+BEDROOM_RENT_COLUMNS: tuple[str, ...] = (
+    "median_rent_1bed_gbp",
+    "median_rent_2bed_gbp",
+    "median_rent_3bed_gbp",
+)
 
 H3_RESOLUTION = 9
 U16_MAX = 65535
@@ -54,13 +71,75 @@ PPD_HEADERLESS_COLUMNS: tuple[str, ...] = (
 )
 
 ONS_SUPPRESSED_MARKERS: frozenset[str] = frozenset(
-    {"", "..", ":", "-", "NA", "N/A", "NULL", "[C]", "[X]", "[Z]"}
+    {
+        "",
+        "..",
+        ":",
+        "-",
+        "NA",
+        "N/A",
+        "NULL",
+        "[C]",
+        "[X]",
+        "[Z]",
+        "[U]",
+        "[LOW]",
+        "SUPPRESSED",
+    }
 )
 
 RENTS_SCHEMA: dict[str, pl.DataType] = {
     "hex_h3": pl.UInt64(),
     "median_rent_gbp": pl.UInt16(),
+    "median_rent_1bed_gbp": pl.UInt16(),
+    "median_rent_2bed_gbp": pl.UInt16(),
+    "median_rent_3bed_gbp": pl.UInt16(),
     "median_price_k_gbp": pl.UInt16(),
+}
+
+_ONS_BEDROOM_RENT_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "median_rent_1bed_gbp": (
+        "median_rent_1bed_gbp",
+        "rent_1bed_gbp",
+        "rent_1bed",
+        "1bed_rent",
+        "one_bed_rent",
+        "one_bedroom_rent",
+        "median_rent_one_bed",
+        "one_bedroom",
+        "1_bedroom",
+        "one_bed",
+        "1_bed",
+        "1bed",
+    ),
+    "median_rent_2bed_gbp": (
+        "median_rent_2bed_gbp",
+        "rent_2bed_gbp",
+        "rent_2bed",
+        "2bed_rent",
+        "two_bed_rent",
+        "two_bedrooms_rent",
+        "median_rent_two_bed",
+        "two_bedrooms",
+        "2_bedrooms",
+        "two_bed",
+        "2_bed",
+        "2bed",
+    ),
+    "median_rent_3bed_gbp": (
+        "median_rent_3bed_gbp",
+        "rent_3bed_gbp",
+        "rent_3bed",
+        "3bed_rent",
+        "three_bed_rent",
+        "three_bedrooms_rent",
+        "median_rent_three_bed",
+        "three_bedrooms",
+        "3_bedrooms",
+        "three_bed",
+        "3_bed",
+        "3bed",
+    ),
 }
 
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -431,18 +510,48 @@ def _load_postcodes(path: Path) -> pl.DataFrame:
     ).select("postcode_norm", "hex_h3", "lsoa21cd", "msoa21cd", "ladcd")
 
 
+def _parse_ons_rent_col_expr(raw: pl.DataFrame, col_name: str, alias: str) -> pl.Expr:
+    """Parse one ONS rent column into positive finite Float64 values or null."""
+    if raw.schema[col_name].is_numeric():
+        parsed = pl.col(col_name).cast(pl.Float64, strict=False)
+    else:
+        rent_str = (
+            pl.col(col_name)
+            .cast(pl.Utf8)
+            .str.strip_chars()
+            .str.replace_all("\u00a3", "")
+            .str.replace_all(",", "")
+            .str.strip_chars()
+            .str.to_uppercase()
+        )
+        parsed = (
+            pl.when(rent_str.is_in(ONS_SUPPRESSED_MARKERS))
+            .then(None)
+            .otherwise(rent_str)
+            .cast(pl.Float64, strict=False)
+        )
+    return (
+        pl.when(parsed.is_finite() & (parsed > 0.0))
+        .then(parsed)
+        .otherwise(None)
+        .alias(alias)
+    )
+
+
 def _load_ons_rents(path: Path) -> pl.DataFrame:
     """Load ONS Private Rental Market Statistics as an area_code lookup table.
 
-    Handles suppressed ONS markers ('..', ':', '-', etc.) as nulls and
-    deduplicates multiple entries per area_code using the median rent.
+    Handles suppressed ONS markers ('..', ':', '-', '[c]', etc.) as nulls and
+    deduplicates multiple entries per area_code using the median rent for each
+    available band (`median_rent_gbp` plus optional 1-bed, 2-bed, and 3-bed).
 
     Args:
         path: Path to tidy ONS rentals CSV or Parquet file.
 
     Returns:
-        DataFrame with unique `area_code` (Utf8) and positive
-        `median_rent_gbp` (Float64).
+        DataFrame with unique `area_code` (Utf8) and Float64 columns
+        `median_rent_gbp`, `median_rent_1bed_gbp`, `median_rent_2bed_gbp`,
+        and `median_rent_3bed_gbp` (null where missing).
 
     Raises:
         ValueError: If required geography or rent columns are missing.
@@ -476,39 +585,33 @@ def _load_ons_rents(path: Path) -> pl.DataFrame:
             [_normalize_geo_code_expr(col) for col in geo_cols]
         ).alias("area_code")
 
-    if raw.schema[rent_col].is_numeric():
-        rent_expr = pl.col(rent_col).cast(pl.Float64, strict=False)
-    else:
-        rent_str = (
-            pl.col(rent_col)
-            .cast(pl.Utf8)
-            .str.strip_chars()
-            .str.replace_all(",", "")
-            .str.to_uppercase()
-        )
-        rent_expr = (
-            pl.when(rent_str.is_in(ONS_SUPPRESSED_MARKERS))
-            .then(None)
-            .otherwise(rent_str)
-            .cast(pl.Float64, strict=False)
-        )
-
-    cleaned = raw.select(
+    select_exprs: list[pl.Expr] = [
         area_expr,
-        rent_expr.alias("median_rent_gbp"),
-    ).filter(
-        pl.col("area_code").is_not_null()
-        & pl.col("median_rent_gbp").is_finite()
-        & (pl.col("median_rent_gbp") > 0.0)
+        _parse_ons_rent_col_expr(raw, rent_col, "median_rent_gbp"),
+    ]
+    for band_col in BEDROOM_RENT_COLUMNS:
+        src_col = _resolve_column(raw.columns, _ONS_BEDROOM_RENT_CANDIDATES[band_col])
+        if src_col is not None and src_col != rent_col:
+            select_exprs.append(_parse_ons_rent_col_expr(raw, src_col, band_col))
+        else:
+            select_exprs.append(pl.lit(None, dtype=pl.Float64).alias(band_col))
+
+    any_valid_rent = pl.any_horizontal(
+        [pl.col(col).is_not_null() for col in RENT_BAND_COLUMNS]
+    )
+    cleaned = raw.select(select_exprs).filter(
+        pl.col("area_code").is_not_null() & any_valid_rent
     )
 
+    empty_schema: dict[str, pl.DataType] = {
+        "area_code": pl.Utf8(),
+        **{col: pl.Float64() for col in RENT_BAND_COLUMNS},
+    }
     if cleaned.height == 0:
-        return pl.DataFrame(
-            schema={"area_code": pl.Utf8(), "median_rent_gbp": pl.Float64()}
-        )
+        return pl.DataFrame(schema=empty_schema)
 
     return cleaned.group_by("area_code").agg(
-        pl.col("median_rent_gbp").median().alias("median_rent_gbp")
+        [pl.col(col).median().alias(col) for col in RENT_BAND_COLUMNS]
     )
 
 
@@ -697,25 +800,41 @@ def _aggregate_ons_rents_by_hex(
 ) -> pl.DataFrame:
     """Join ONS area rents onto H3 hexes with LSOA -> MSOA -> LAD fallback.
 
+    Each rent band (overall, 1-bed, 2-bed, 3-bed) falls back independently
+    through LSOA -> MSOA -> LAD using hex-level medians at each geography.
+
     Args:
         postcodes: Postcode lookup with hex_h3, lsoa21cd, msoa21cd, ladcd.
-        ons_rents: Deduplicated ONS lookup with area_code and median_rent_gbp.
+        ons_rents: Deduplicated ONS lookup with area_code and rent bands.
 
     Returns:
-        DataFrame with `hex_h3` (UInt64) and `median_rent_raw` (Float64).
+        DataFrame with `hex_h3` (UInt64) and `{band}_raw` (Float64) columns.
     """
+    empty_schema: dict[str, pl.DataType] = {
+        "hex_h3": pl.UInt64(),
+        **{f"{col}_raw": pl.Float64() for col in RENT_BAND_COLUMNS},
+    }
     if ons_rents.height == 0 or postcodes.height == 0:
-        return pl.DataFrame(
-            schema={"hex_h3": pl.UInt64(), "median_rent_raw": pl.Float64()}
-        )
+        return pl.DataFrame(schema=empty_schema)
 
     lsoa_rents = ons_rents.rename(
-        {"area_code": "lsoa21cd", "median_rent_gbp": "_rent_lsoa"}
+        {
+            "area_code": "lsoa21cd",
+            **{col: f"_{col}_lsoa" for col in RENT_BAND_COLUMNS},
+        }
     )
     msoa_rents = ons_rents.rename(
-        {"area_code": "msoa21cd", "median_rent_gbp": "_rent_msoa"}
+        {
+            "area_code": "msoa21cd",
+            **{col: f"_{col}_msoa" for col in RENT_BAND_COLUMNS},
+        }
     )
-    lad_rents = ons_rents.rename({"area_code": "ladcd", "median_rent_gbp": "_rent_lad"})
+    lad_rents = ons_rents.rename(
+        {
+            "area_code": "ladcd",
+            **{col: f"_{col}_lad" for col in RENT_BAND_COLUMNS},
+        }
+    )
 
     joined = (
         postcodes.select("hex_h3", "lsoa21cd", "msoa21cd", "ladcd")
@@ -724,20 +843,21 @@ def _aggregate_ons_rents_by_hex(
         .join(lad_rents, on="ladcd", how="left")
     )
 
-    return (
-        joined.group_by("hex_h3")
-        .agg(
-            pl.col("_rent_lsoa").median().alias("_hex_lsoa"),
-            pl.col("_rent_msoa").median().alias("_hex_msoa"),
-            pl.col("_rent_lad").median().alias("_hex_lad"),
-        )
-        .select(
-            "hex_h3",
-            pl.coalesce(["_hex_lsoa", "_hex_msoa", "_hex_lad"]).alias(
-                "median_rent_raw"
-            ),
-        )
-    )
+    agg_exprs = [
+        pl.col(f"_{col}_{level}").median().alias(f"_hex_{col}_{level}")
+        for col in RENT_BAND_COLUMNS
+        for level in ("lsoa", "msoa", "lad")
+    ]
+    select_exprs: list[pl.Expr] = [
+        pl.col("hex_h3"),
+        *(
+            pl.coalesce(
+                [f"_hex_{col}_lsoa", f"_hex_{col}_msoa", f"_hex_{col}_lad"]
+            ).alias(f"{col}_raw")
+            for col in RENT_BAND_COLUMNS
+        ),
+    ]
+    return joined.group_by("hex_h3").agg(agg_exprs).select(select_exprs)
 
 
 def _aggregate_ppd_prices_by_hex(
@@ -852,8 +972,10 @@ def build_rents_table(
             falling back to a coarser geography (must be >= 1).
 
     Returns:
-        DataFrame with strictly ascending unique `hex_h3` (UInt64),
-        `median_rent_gbp` (UInt16), and `median_price_k_gbp` (UInt16).
+        DataFrame with strictly ascending unique `hex_h3` (UInt64) and UInt16
+        columns `median_rent_gbp`, `median_rent_1bed_gbp`,
+        `median_rent_2bed_gbp`, `median_rent_3bed_gbp`, and
+        `median_price_k_gbp`.
 
     Raises:
         ValueError: If neither ons_rents_path nor ppd_path is provided, if
@@ -885,7 +1007,10 @@ def build_rents_table(
         base = base.join(rents_by_hex, on="hex_h3", how="left")
     else:
         base = base.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("median_rent_raw")
+            [
+                pl.lit(None, dtype=pl.Float64).alias(f"{col}_raw")
+                for col in RENT_BAND_COLUMNS
+            ]
         )
 
     if ppd is not None:
@@ -900,7 +1025,10 @@ def build_rents_table(
 
     return base.select(
         pl.col("hex_h3").cast(pl.UInt64),
-        _encode_u16_expr("median_rent_raw", scale=1.0).alias("median_rent_gbp"),
+        *(
+            _encode_u16_expr(f"{col}_raw", scale=1.0).alias(col)
+            for col in RENT_BAND_COLUMNS
+        ),
         _encode_u16_expr("median_price_raw", scale=1000.0).alias("median_price_k_gbp"),
     ).sort("hex_h3")
 
@@ -966,26 +1094,32 @@ def _staged_output(path: Path) -> Generator[Path]:
 
 
 def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
-    """Write an LCMR v1 binary snapshot atomically to disk.
+    """Write an LCMR v2 binary snapshot atomically to disk.
 
     Format (little-endian, tightly packed):
-      - Header (12 bytes, <4sHHI): magic b'LCMR', version 1, flags 0, num_hexes
+      - Header (12 bytes, <4sHHI): magic b'LCMR', version 2, flags 0, num_hexes
       - hex_h3_indices: num_hexes * u64 (strictly ascending unique)
       - median_rent_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
+      - median_rent_1bed_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
+      - median_rent_2bed_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
+      - median_rent_3bed_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
       - median_price_k_gbp: num_hexes * u16 (0 = missing, 1..=65535 clamped)
+
+    Optional bedroom columns absent from `table` default to 0 for every hex so
+    callers passing legacy 3-column tables remain compatible.
 
     Args:
         table: DataFrame with `hex_h3`, `median_rent_gbp`, and
-            `median_price_k_gbp` columns.
+            `median_price_k_gbp` columns plus optional bedroom rent columns.
         path: Destination path for `rents.bin`.
 
     Returns:
         Exact number of bytes written.
 
     Raises:
-        ValueError: If columns are missing, H3 Res-9 cells are invalid or
-            not strictly ascending, row count exceeds u32, or metrics are
-            negative/infinite.
+        ValueError: If required columns are missing, H3 Res-9 cells are
+            invalid or not strictly ascending, row count exceeds u32, or
+            metrics are negative/infinite.
     """
     required = ("hex_h3", "median_rent_gbp", "median_price_k_gbp")
     missing = [col for col in required if col not in table.columns]
@@ -1016,6 +1150,14 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
         _encode_u16_scalar(v, field_name="median_rent_gbp")
         for v in table["median_rent_gbp"].to_list()
     ]
+    bed_rents: dict[str, list[int]] = {}
+    for col in BEDROOM_RENT_COLUMNS:
+        if col in table.columns:
+            bed_rents[col] = [
+                _encode_u16_scalar(v, field_name=col) for v in table[col].to_list()
+            ]
+        else:
+            bed_rents[col] = [0] * num_hexes
     prices = [
         _encode_u16_scalar(v, field_name="median_price_k_gbp")
         for v in table["median_price_k_gbp"].to_list()
@@ -1023,7 +1165,7 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
 
     header = RENTS_BIN_HEADER_STRUCT.pack(
         RENTS_BIN_MAGIC,
-        RENTS_BIN_VERSION,
+        RENTS_BIN_VERSION_V2,
         RENTS_BIN_FLAGS,
         num_hexes,
     )
@@ -1031,6 +1173,8 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
     if num_hexes > 0:
         payload.extend(struct.pack(f"<{num_hexes}Q", *hex_indices))
         payload.extend(struct.pack(f"<{num_hexes}H", *rents))
+        for col in BEDROOM_RENT_COLUMNS:
+            payload.extend(struct.pack(f"<{num_hexes}H", *bed_rents[col]))
         payload.extend(struct.pack(f"<{num_hexes}H", *prices))
 
     with _staged_output(path) as tmp_path:
@@ -1040,14 +1184,18 @@ def write_rents_bin(table: pl.DataFrame, path: Path) -> int:
 
 
 def read_rents_bin(path: Path) -> pl.DataFrame:
-    """Read and validate an LCMR v1 binary snapshot into a Polars DataFrame.
+    """Read and validate an LCMR v1 or v2 binary snapshot into a DataFrame.
+
+    Legacy LCMR v1 files decode with 0 for `median_rent_1bed_gbp`,
+    `median_rent_2bed_gbp`, and `median_rent_3bed_gbp`.
 
     Args:
         path: Path to an existing `rents.bin` file.
 
     Returns:
         DataFrame with schema `hex_h3` (UInt64), `median_rent_gbp` (UInt16),
-        and `median_price_k_gbp` (UInt16).
+        `median_rent_1bed_gbp` (UInt16), `median_rent_2bed_gbp` (UInt16),
+        `median_rent_3bed_gbp` (UInt16), and `median_price_k_gbp` (UInt16).
 
     Raises:
         ValueError: If the header or length is invalid, or H3 Res-9 cells
@@ -1065,17 +1213,18 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
         raise ValueError(
             f"Invalid rents.bin magic: expected {RENTS_BIN_MAGIC!r}, got {magic!r}"
         )
-    if version != RENTS_BIN_VERSION:
+    if version not in RENTS_BIN_SUPPORTED_VERSIONS:
         raise ValueError(
-            f"Unsupported rents.bin version: expected {RENTS_BIN_VERSION}, "
-            f"got {version}"
+            f"Unsupported rents.bin version: expected {RENTS_BIN_VERSION_V1} "
+            f"or {RENTS_BIN_VERSION_V2}, got {version}"
         )
     if flags != RENTS_BIN_FLAGS:
         raise ValueError(
             f"Unsupported rents.bin flags: expected {RENTS_BIN_FLAGS}, got {flags}"
         )
 
-    expected_bytes = RENTS_BIN_HEADER_SIZE + num_hexes * 12
+    bytes_per_hex = 12 if version == RENTS_BIN_VERSION_V1 else 18
+    expected_bytes = RENTS_BIN_HEADER_SIZE + num_hexes * bytes_per_hex
     if len(data) != expected_bytes:
         raise ValueError(
             f"Invalid rents.bin length for {num_hexes} hexes: "
@@ -1087,7 +1236,6 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
 
     hex_offset = RENTS_BIN_HEADER_SIZE
     rent_offset = hex_offset + num_hexes * 8
-    price_offset = rent_offset + num_hexes * 2
 
     hex_indices = struct.unpack_from(f"<{num_hexes}Q", data, hex_offset)
     for idx, cell in enumerate(hex_indices):
@@ -1102,12 +1250,35 @@ def read_rents_bin(path: Path) -> pl.DataFrame:
             )
 
     rents = struct.unpack_from(f"<{num_hexes}H", data, rent_offset)
+    if version == RENTS_BIN_VERSION_V2:
+        rent_1bed_offset = rent_offset + num_hexes * 2
+        rent_2bed_offset = rent_1bed_offset + num_hexes * 2
+        rent_3bed_offset = rent_2bed_offset + num_hexes * 2
+        price_offset = rent_3bed_offset + num_hexes * 2
+        rents_1bed = struct.unpack_from(f"<{num_hexes}H", data, rent_1bed_offset)
+        rents_2bed = struct.unpack_from(f"<{num_hexes}H", data, rent_2bed_offset)
+        rents_3bed = struct.unpack_from(f"<{num_hexes}H", data, rent_3bed_offset)
+    else:
+        zeros = (0,) * num_hexes
+        rents_1bed = zeros
+        rents_2bed = zeros
+        rents_3bed = zeros
+        price_offset = rent_offset + num_hexes * 2
     prices = struct.unpack_from(f"<{num_hexes}H", data, price_offset)
 
     return pl.DataFrame(
         {
             "hex_h3": pl.Series("hex_h3", hex_indices, dtype=pl.UInt64),
             "median_rent_gbp": pl.Series("median_rent_gbp", rents, dtype=pl.UInt16),
+            "median_rent_1bed_gbp": pl.Series(
+                "median_rent_1bed_gbp", rents_1bed, dtype=pl.UInt16
+            ),
+            "median_rent_2bed_gbp": pl.Series(
+                "median_rent_2bed_gbp", rents_2bed, dtype=pl.UInt16
+            ),
+            "median_rent_3bed_gbp": pl.Series(
+                "median_rent_3bed_gbp", rents_3bed, dtype=pl.UInt16
+            ),
             "median_price_k_gbp": pl.Series(
                 "median_price_k_gbp", prices, dtype=pl.UInt16
             ),
@@ -1168,7 +1339,7 @@ def build_rents_snapshot(
 
     Args:
         postcodes_path: Path to postcode-to-geography CSV or Parquet file.
-        out_path: Destination path for the LCMR v1 binary snapshot.
+        out_path: Destination path for the LCMR v2 binary snapshot.
         ons_rents_path: Optional path to ONS private rents CSV or Parquet file.
         ppd_path: Optional path to HM Land Registry PPD CSV or Parquet file.
         parquet_out_path: Optional destination path for ZSTD Parquet output.
@@ -1309,11 +1480,11 @@ def register_rents_commands(subparsers: Any) -> None:
 
     build_parser = rents_subparsers.add_parser(
         "build",
-        help="Build rents.bin (LCMR v1) from ONS rents and/or HM Land Registry PPD.",
+        help="Build rents.bin (LCMR v2) from ONS rents and/or HM Land Registry PPD.",
         description=(
             "Project UK postcodes to H3 Res-9, join ONS private rentals and "
             "HM Land Registry Price Paid Data with geographic fallbacks, and "
-            "write an LCMR v1 rents.bin snapshot."
+            "write an LCMR v2 rents.bin snapshot."
         ),
     )
     build_parser.add_argument(
@@ -1338,7 +1509,7 @@ def register_rents_commands(subparsers: Any) -> None:
         "--out",
         type=Path,
         required=True,
-        help="Output path for the LCMR v1 rents.bin binary snapshot.",
+        help="Output path for the LCMR v2 rents.bin binary snapshot.",
     )
     build_parser.add_argument(
         "--parquet-out",

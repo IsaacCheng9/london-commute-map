@@ -12,8 +12,9 @@ use router_core::raptor::{
     RaptorScratch, TRIP_CANCELLED, UNREACHABLE, run_raptor, run_raptor_durations_into,
 };
 use router_core::snapshot::{
-    DelayTable, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE, RentTable, SnapshotError,
-    Timetable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
+    DelayTable, HexRentRecord, MAGIC_RENTS, MAX_HEXES, MAX_ROUTES, MAX_STOPS, NO_DELAY_PROFILE,
+    RENTS_VERSION_V1, RENTS_VERSION_V2, RentTable, SnapshotError, Timetable, TransitMode,
+    WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM, WalkTable,
 };
 
 #[test]
@@ -30,9 +31,22 @@ fn snapshot_binary_round_trips_all_four_formats() {
     assert_eq!(walks_decoded, fx.walks);
 
     let rent_bytes = fx.rents.to_bytes().expect("encode rents");
-    assert_eq!(rent_bytes.len(), 12 + 12 * fx.rents.num_hexes());
+    assert_eq!(rent_bytes.len(), 12 + 18 * fx.rents.num_hexes());
+    assert_eq!(
+        u16::from_le_bytes([rent_bytes[4], rent_bytes[5]]),
+        RENTS_VERSION_V2
+    );
     let rents_decoded = RentTable::from_bytes(&rent_bytes).expect("decode rents");
     assert_eq!(rents_decoded, fx.rents);
+
+    // Verify fixture bedroom bands satisfy 1-bed < all <= 2-bed < 3-bed.
+    for i in 0..fx.rents.num_hexes() {
+        let r_all = fx.rents.median_rent_gbp[i];
+        let r_1 = fx.rents.median_rent_1bed_gbp[i];
+        let r_2 = fx.rents.median_rent_2bed_gbp[i];
+        let r_3 = fx.rents.median_rent_3bed_gbp[i];
+        assert!(r_1 > 0 && r_1 < r_all && r_all <= r_2 && r_2 < r_3);
+    }
 
     let delay_bytes = fx.delays.to_bytes().expect("encode delays");
     assert_eq!(delay_bytes.len(), 12 + 20 * fx.delays.num_profiles());
@@ -133,6 +147,51 @@ fn walk_v1_rejects_flags_and_non_increasing_station_edges() {
         assert!(walks.to_bytes().is_err());
         assert!(WalkTable::from_bytes(&bytes).is_err());
     }
+}
+
+#[test]
+fn rent_table_decodes_legacy_v1_with_zero_bedroom_bands() {
+    let h0 = 0x0891_94ad_1683_ffffu64;
+    let h1 = 0x0891_94ad_229b_ffffu64;
+
+    let mut v1_bytes = Vec::with_capacity(12 + 12 * 2);
+    v1_bytes.extend_from_slice(&MAGIC_RENTS);
+    v1_bytes.extend_from_slice(&RENTS_VERSION_V1.to_le_bytes());
+    v1_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v1_bytes.extend_from_slice(&2u32.to_le_bytes());
+    v1_bytes.extend_from_slice(&h0.to_le_bytes());
+    v1_bytes.extend_from_slice(&h1.to_le_bytes());
+    v1_bytes.extend_from_slice(&2400u16.to_le_bytes());
+    v1_bytes.extend_from_slice(&0u16.to_le_bytes());
+    v1_bytes.extend_from_slice(&650u16.to_le_bytes());
+    v1_bytes.extend_from_slice(&500u16.to_le_bytes());
+
+    let decoded = RentTable::from_bytes(&v1_bytes).expect("decode legacy LCMR v1");
+    assert_eq!(decoded.flags, 0);
+    assert_eq!(decoded.hex_h3_indices, vec![h0, h1]);
+    assert_eq!(decoded.median_rent_gbp, vec![2400, 0]);
+    assert_eq!(decoded.median_rent_1bed_gbp, vec![0, 0]);
+    assert_eq!(decoded.median_rent_2bed_gbp, vec![0, 0]);
+    assert_eq!(decoded.median_rent_3bed_gbp, vec![0, 0]);
+    assert_eq!(decoded.median_price_k_gbp, vec![650, 500]);
+
+    assert_eq!(decoded.lookup_h3(h0), Some((Some(2400), Some(650))));
+    assert_eq!(
+        decoded.lookup_bands(h0),
+        Some(HexRentRecord {
+            median_rent_gbp: Some(2400),
+            median_rent_1bed_gbp: None,
+            median_rent_2bed_gbp: None,
+            median_rent_3bed_gbp: None,
+            median_price_k_gbp: Some(650),
+        })
+    );
+    assert_eq!(decoded.lookup_h3(h1), Some((None, Some(500))));
+
+    // Re-encoding upgrades to canonical LCMR v2.
+    let v2_bytes = decoded.to_bytes().expect("re-encode as v2");
+    assert_eq!(v2_bytes.len(), 12 + 18 * 2);
+    assert_eq!(RentTable::from_bytes(&v2_bytes).unwrap(), decoded);
 }
 
 #[test]
@@ -517,6 +576,10 @@ fn hex_projection_dual_pin_and_explainability() {
     assert_eq!(explanation.walk_mins, Some(5));
     assert_eq!(explanation.scheduled_mins, hex_kgx.scheduled_mins[hat_hex]);
     assert_eq!(explanation.median_rent_gbp, Some(1450));
+    assert_eq!(explanation.median_rent_1bed_gbp, Some(1130));
+    assert_eq!(explanation.median_rent_2bed_gbp, Some(1520));
+    assert_eq!(explanation.median_rent_3bed_gbp, Some(1960));
+    assert_eq!(explanation.median_price_k_gbp, Some(410));
     assert_eq!(explanation.legs.len(), 1);
     let risk = explanation
         .dominant_risk
@@ -1226,6 +1289,36 @@ fn snapshot_validation_rejects_csr_eof_count_length_and_cross_table_errors() {
         bad_rent_len.validate(),
         Err(SnapshotError::InvalidArrayLength {
             field: "median_rent_gbp",
+            ..
+        })
+    ));
+
+    let mut bad_1bed_len = fx.rents.clone();
+    bad_1bed_len.median_rent_1bed_gbp.pop();
+    assert!(matches!(
+        bad_1bed_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "median_rent_1bed_gbp",
+            ..
+        })
+    ));
+
+    let mut bad_2bed_len = fx.rents.clone();
+    bad_2bed_len.median_rent_2bed_gbp.pop();
+    assert!(matches!(
+        bad_2bed_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "median_rent_2bed_gbp",
+            ..
+        })
+    ));
+
+    let mut bad_3bed_len = fx.rents.clone();
+    bad_3bed_len.median_rent_3bed_gbp.pop();
+    assert!(matches!(
+        bad_3bed_len.validate(),
+        Err(SnapshotError::InvalidArrayLength {
+            field: "median_rent_3bed_gbp",
             ..
         })
     ));

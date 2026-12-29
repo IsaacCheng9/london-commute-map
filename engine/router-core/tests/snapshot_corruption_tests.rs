@@ -137,6 +137,9 @@ fn small_rents() -> RentTable {
         flags: 0,
         hex_h3_indices: vec![H3_LOW, H3_HIGH],
         median_rent_gbp: vec![2_000, 0],
+        median_rent_1bed_gbp: vec![1_550, 0],
+        median_rent_2bed_gbp: vec![2_100, 0],
+        median_rent_3bed_gbp: vec![2_700, 0],
         median_price_k_gbp: vec![500, 0],
     }
 }
@@ -192,6 +195,16 @@ fn timetable_bytes_match_shared_golden_file() {
     assert_eq!(b.build().unwrap().to_bytes().unwrap(), golden);
 }
 
+/// The Python writer in `etl/` is tested against the same LCMR v2 file,
+/// guaranteeing byte-for-byte compatibility across Rust and Python.
+#[test]
+fn rent_v2_bytes_match_shared_golden_file() {
+    let golden = include_bytes!("golden/rents_v2.bin");
+    let rents = small_rents();
+    assert_eq!(rents.to_bytes().unwrap(), golden);
+    assert_eq!(RentTable::from_bytes(golden).unwrap(), rents);
+}
+
 #[test]
 fn walk_bytes_report_exact_corruption() {
     let valid = small_walks().to_bytes().unwrap();
@@ -237,7 +250,7 @@ fn walk_bytes_report_exact_corruption() {
 #[test]
 fn rent_bytes_report_exact_corruption() {
     let valid = small_rents().to_bytes().unwrap();
-    assert_eq!(valid.len(), 36);
+    assert_eq!(valid.len(), 48);
     assert_wrong_lengths_rejected(RentTable::from_bytes, &valid);
 
     // Header 0, H3 cells 12.
@@ -246,7 +259,32 @@ fn rent_bytes_report_exact_corruption() {
         &valid,
         &[
             (0, b"XXXX", bad_magic(MAGIC_RENTS)),
-            (4, &[2, 0], bad_version()),
+            (
+                4,
+                &[0, 0],
+                SnapshotError::UnsupportedVersion {
+                    expected: 2,
+                    actual: 0,
+                },
+            ),
+            (
+                4,
+                &[3, 0],
+                SnapshotError::UnsupportedVersion {
+                    expected: 2,
+                    actual: 3,
+                },
+            ),
+            // Patching a v2 payload's version byte down to 1 fails exact v1 length (36 != 48).
+            (
+                4,
+                &[1, 0],
+                SnapshotError::LengthMismatch {
+                    expected: 36,
+                    actual: 48,
+                },
+            ),
+            (6, &[1, 0], SnapshotError::UnsupportedRentFlags { flags: 1 }),
             (
                 20,
                 &H3_LOW.to_le_bytes(),
@@ -498,8 +536,24 @@ fn in_memory_tables_report_exact_length_and_count_errors() {
         RentTable::validate,
         &[
             (
+                |t| t.flags = 1,
+                SnapshotError::UnsupportedRentFlags { flags: 1 },
+            ),
+            (
                 |t| t.median_rent_gbp.truncate(1),
                 bad_length("median_rent_gbp", 2, 1),
+            ),
+            (
+                |t| t.median_rent_1bed_gbp.truncate(1),
+                bad_length("median_rent_1bed_gbp", 2, 1),
+            ),
+            (
+                |t| t.median_rent_2bed_gbp.truncate(1),
+                bad_length("median_rent_2bed_gbp", 2, 1),
+            ),
+            (
+                |t| t.median_rent_3bed_gbp.truncate(1),
+                bad_length("median_rent_3bed_gbp", 2, 1),
             ),
             (
                 |t| t.median_price_k_gbp.truncate(1),

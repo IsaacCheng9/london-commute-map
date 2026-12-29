@@ -343,9 +343,19 @@ def test_prepare_ons_rents_grouped_super_header_and_csv_long_category(
     out_grouped = tmp_path / "grouped.parquet"
     res_grouped = housing_prep.prepare_ons_rents(xlsx_path, out_grouped)
     assert res_grouped.rent_column == "All categories - Median"
+    assert res_grouped.bedroom_columns == ("median_rent_1bed_gbp",)
     df_grouped = pl.read_parquet(out_grouped)
     assert df_grouped.to_dicts() == [
-        {"area_code": "E01000001", "median_rent_gbp": 2350.0}
+        {
+            "area_code": "E01000001",
+            "median_rent_gbp": 2350.0,
+            "median_rent_1bed_gbp": 1700.0,
+        },
+        {
+            "area_code": "E01000002",
+            "median_rent_gbp": None,
+            "median_rent_1bed_gbp": 1600.0,
+        },
     ]
 
     csv_path = tmp_path / "ons_long.csv"
@@ -1493,8 +1503,13 @@ def test_grouped_super_header_preserves_unique_columns_and_respects_omitted_rows
     res = housing_prep.prepare_ons_rents(xlsx_grouped, out_grouped)
     assert res.area_column == "Area code"
     assert res.rent_column == "All categories - Median"
+    assert res.bedroom_columns == ("median_rent_1bed_gbp",)
     assert pl.read_parquet(out_grouped).to_dicts() == [
-        {"area_code": "E09000033", "median_rent_gbp": 2850.0}
+        {
+            "area_code": "E09000033",
+            "median_rent_gbp": 2850.0,
+            "median_rent_1bed_gbp": 2100.0,
+        }
     ]
 
     # Omitted blank XML row (row 2 absent between r="1" and r="3") must prevent
@@ -1710,3 +1725,388 @@ def test_read_xlsx_sheet_rows_rejects_negative_shared_string_index(
 
     with pytest.raises(ValueError, match="Invalid sharedStrings index '-1'"):
         housing_prep.prepare_ons_rents(xlsx_path, tmp_path / "out.parquet")
+
+
+def test_prepare_ons_rents_wide_pipr_bedroom_bands_and_four_bed_exclusion(
+    tmp_path: Path,
+) -> None:
+    """Extract 1/2/3-bed PIPR wide columns without blending 4+ into 3-bed."""
+    xlsx_path = tmp_path / "pipr_bedrooms.xlsx"
+    _write_minimal_xlsx(
+        xlsx_path,
+        [
+            (
+                "Table 2",
+                [
+                    ["Table 2: Monthly rental prices by bedroom category"],
+                    [],
+                    [
+                        "Time period",
+                        "Area code",
+                        "Area name",
+                        "Index one bed",
+                        "Rental price",
+                        "Rental price one bed",
+                        "Rental price two bed",
+                        "Rental price three bed",
+                        "Rental price four or more bed",
+                    ],
+                    [
+                        "Dec-24",
+                        "E09000033",
+                        "Westminster",
+                        120.0,
+                        3000,
+                        2300,
+                        3100,
+                        4200,
+                        5900,
+                    ],
+                    [
+                        "Jan-25",
+                        "E09000033",
+                        "Westminster",
+                        122.0,
+                        3100,
+                        2400,
+                        3200,
+                        "[c]",
+                        6100,
+                    ],
+                    [
+                        "Jan-25",
+                        "E09000007",
+                        "Camden",
+                        118.0,
+                        2500,
+                        1950,
+                        2600,
+                        3400,
+                        4800,
+                    ],
+                ],
+            )
+        ],
+    )
+
+    out_pq = tmp_path / "pipr_beds.parquet"
+    res = housing_prep.prepare_ons_rents(xlsx_path, out_pq)
+    assert res.rent_column == "Rental price"
+    assert res.bedroom_columns == (
+        "median_rent_1bed_gbp",
+        "median_rent_2bed_gbp",
+        "median_rent_3bed_gbp",
+    )
+    df = pl.read_parquet(out_pq)
+    assert df.columns == [
+        "area_code",
+        "median_rent_gbp",
+        "median_rent_1bed_gbp",
+        "median_rent_2bed_gbp",
+        "median_rent_3bed_gbp",
+    ]
+    assert df.to_dicts() == [
+        {
+            "area_code": "E09000007",
+            "median_rent_gbp": 2500.0,
+            "median_rent_1bed_gbp": 1950.0,
+            "median_rent_2bed_gbp": 2600.0,
+            "median_rent_3bed_gbp": 3400.0,
+        },
+        {
+            "area_code": "E09000033",
+            "median_rent_gbp": 3100.0,
+            "median_rent_1bed_gbp": 2400.0,
+            "median_rent_2bed_gbp": 3200.0,
+            # Suppressed Jan-25 3-bed falls back to Dec-24 (4200), not 4+ (6100).
+            "median_rent_3bed_gbp": 4200.0,
+        },
+    ]
+
+    # Explicit --rent-column override keeps single-column output.
+    override_pq = tmp_path / "override.parquet"
+    res_override = housing_prep.prepare_ons_rents(
+        xlsx_path,
+        override_pq,
+        rent_column="Rental price two bed",
+    )
+    assert res_override.bedroom_columns == ()
+    assert pl.read_parquet(override_pq).columns == ["area_code", "median_rent_gbp"]
+
+
+def test_prepare_ons_rents_grouped_prms_mean_vs_median_and_three_plus(
+    tmp_path: Path,
+) -> None:
+    """Prefer Median over Mean in grouped super-headers and map 3+ to 3-bed."""
+    xlsx_path = tmp_path / "prms_grouped_beds.xlsx"
+    _write_minimal_xlsx(
+        xlsx_path,
+        [
+            (
+                "Summary",
+                [
+                    [
+                        "",
+                        "One bedroom",
+                        "",
+                        "Two bedrooms",
+                        "",
+                        "Three or more bedrooms",
+                        "",
+                        "All categories",
+                        "",
+                    ],
+                    [
+                        "Area code",
+                        "Mean",
+                        "Median",
+                        "Mean",
+                        "Median",
+                        "Mean",
+                        "Median",
+                        "Mean",
+                        "Median",
+                    ],
+                    ["E09000033", 2500, 2350, 3400, 3150, 4800, 4300, 3200, 2950],
+                ],
+            )
+        ],
+    )
+    out_pq = tmp_path / "prms_beds.parquet"
+    res = housing_prep.prepare_ons_rents(xlsx_path, out_pq)
+    assert res.rent_column == "All categories - Median"
+    assert res.bedroom_columns == (
+        "median_rent_1bed_gbp",
+        "median_rent_2bed_gbp",
+        "median_rent_3bed_gbp",
+    )
+    assert pl.read_parquet(out_pq).to_dicts() == [
+        {
+            "area_code": "E09000033",
+            "median_rent_gbp": 2950.0,
+            "median_rent_1bed_gbp": 2350.0,
+            "median_rent_2bed_gbp": 3150.0,
+            "median_rent_3bed_gbp": 4300.0,
+        }
+    ]
+
+
+def test_prepare_ons_rents_long_format_bedroom_categories_into_rents_build(
+    tmp_path: Path,
+) -> None:
+    """Pivot long-format ONS bedroom rows and propagate into LCMR v2."""
+    csv_path = tmp_path / "ons_long_beds.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Period,Area code,Bedroom category,Median",
+                "Apr 2023 to Mar 2024,E09000033,All categories,2600",
+                "Apr 2023 to Mar 2024,E09000033,Three bedrooms,3900",
+                "Apr 2024 to Mar 2025,E09000033,Room,1150",
+                "Apr 2024 to Mar 2025,E09000033,All categories,2850",
+                "Apr 2024 to Mar 2025,E09000033,One bedroom,2150",
+                "Apr 2024 to Mar 2025,E09000033,Two bedrooms,2950",
+                "Apr 2024 to Mar 2025,E09000033,Three bedrooms,4100",
+                "Apr 2024 to Mar 2025,E09000033,Four or more bedrooms,5600",
+                "Apr 2024 to Mar 2025,E09000007,All categories,2400",
+                "Apr 2024 to Mar 2025,E09000007,One bedroom,1900",
+                "Apr 2024 to Mar 2025,E09000007,Two bedrooms,[c]",
+                "Apr 2024 to Mar 2025,E09000007,Three or more bedrooms,3350",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ons_out = tmp_path / "ons_beds.parquet"
+    res = housing_prep.prepare_ons_rents(csv_path, ons_out)
+    assert res.latest_period == "2025-03-01"
+    assert res.bedroom_columns == (
+        "median_rent_1bed_gbp",
+        "median_rent_2bed_gbp",
+        "median_rent_3bed_gbp",
+    )
+
+    df = pl.read_parquet(ons_out)
+    assert df.to_dicts() == [
+        {
+            "area_code": "E09000007",
+            "median_rent_gbp": 2400.0,
+            "median_rent_1bed_gbp": 1900.0,
+            "median_rent_2bed_gbp": None,
+            "median_rent_3bed_gbp": 3350.0,
+        },
+        {
+            "area_code": "E09000033",
+            "median_rent_gbp": 2850.0,
+            "median_rent_1bed_gbp": 2150.0,
+            "median_rent_2bed_gbp": 2950.0,
+            "median_rent_3bed_gbp": 4100.0,
+        },
+    ]
+
+    # Feed prepared bedroom Parquet straight into rents.build_rents_snapshot.
+    origin = h3.latlng_to_cell(51.5074, -0.1278, 9)
+    cells = sorted(h3.grid_disk(origin, 1), key=h3.str_to_int)
+    h0, h1 = int(h3.str_to_int(cells[0])), int(h3.str_to_int(cells[1]))
+    lat0, lon0 = h3.cell_to_latlng(cells[0])
+    lat1, lon1 = h3.cell_to_latlng(cells[1])
+
+    postcodes_csv = tmp_path / "postcodes.csv"
+    postcodes_csv.write_text(
+        "\n".join(
+            [
+                "postcode,lat,lon,lsoa21cd,ladcd",
+                f"SW1A 1AA,{lat0},{lon0},L1,E09000033",
+                f"NW1 1AA,{lat1},{lon1},L2,E09000007",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rents_bin = tmp_path / "rents.bin"
+    build_res = rents.build_rents_snapshot(
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_out,
+        out_path=rents_bin,
+    )
+    assert build_res.bytes_written == 12 + 2 * 18
+    loaded = rents.read_rents_bin(rents_bin)
+    by_hex = {row["hex_h3"]: row for row in loaded.to_dicts()}
+    assert by_hex[h0] == {
+        "hex_h3": h0,
+        "median_rent_gbp": 2850,
+        "median_rent_1bed_gbp": 2150,
+        "median_rent_2bed_gbp": 2950,
+        "median_rent_3bed_gbp": 4100,
+        "median_price_k_gbp": 0,
+    }
+    assert by_hex[h1] == {
+        "hex_h3": h1,
+        "median_rent_gbp": 2400,
+        "median_rent_1bed_gbp": 1900,
+        "median_rent_2bed_gbp": 0,
+        "median_rent_3bed_gbp": 3350,
+        "median_price_k_gbp": 0,
+    }
+
+
+def test_prepare_ons_rents_explicit_rent_column_on_long_format_categories(
+    tmp_path: Path,
+) -> None:
+    """Keep only 'All categories' rows when --rent-column overrides long CSV."""
+    csv_path = tmp_path / "ons_long_override.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Period,Area code,Bedroom category,Median,Upper quartile",
+                "Apr 2024 to Mar 2025,E09000033,All categories,2850,3400",
+                "Apr 2024 to Mar 2025,E09000033,One bedroom,2150,2500",
+                "Apr 2024 to Mar 2025,E09000033,Two bedrooms,2950,3600",
+                "Apr 2024 to Mar 2025,E09000033,Three bedrooms,4100,4900",
+                "Apr 2024 to Mar 2025,E09000007,All categories,2400,2900",
+                "Apr 2024 to Mar 2025,E09000007,One bedroom,1900,2200",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ons_override.parquet"
+    result = housing_prep.prepare_ons_rents(
+        csv_path,
+        out_pq,
+        rent_column="Upper quartile",
+    )
+    assert result.rent_column == "Upper quartile"
+    assert result.bedroom_columns == ()
+    df = pl.read_parquet(out_pq)
+    assert df.columns == ["area_code", "median_rent_gbp"]
+    assert df.to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2900.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3400.0},
+    ]
+
+
+def test_prepare_ons_rents_wide_table_with_hyphenated_category_column(
+    tmp_path: Path,
+) -> None:
+    """Filter hybrid wide+category tables consistently with hyphen/underscore."""
+    csv_path = tmp_path / "ons_wide_with_category.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Area code,Property type,Rental price,Rental price one bed,"
+                "Rental price two bed",
+                "E09000033,all-categories,3100,2400,3200",
+                "E09000033,Detached,5500,4000,5200",
+                "E09000007,all_property_types,2500,1950,2600",
+                "E09000007,Flat,2200,1700,2300",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ons_wide_cat.parquet"
+    result = housing_prep.prepare_ons_rents(csv_path, out_pq)
+    assert result.bedroom_columns == (
+        "median_rent_1bed_gbp",
+        "median_rent_2bed_gbp",
+    )
+    assert pl.read_parquet(out_pq).to_dicts() == [
+        {
+            "area_code": "E09000007",
+            "median_rent_gbp": 2500.0,
+            "median_rent_1bed_gbp": 1950.0,
+            "median_rent_2bed_gbp": 2600.0,
+        },
+        {
+            "area_code": "E09000033",
+            "median_rent_gbp": 3100.0,
+            "median_rent_1bed_gbp": 2400.0,
+            "median_rent_2bed_gbp": 3200.0,
+        },
+    ]
+
+    # Explicit --rent-column uses the same category normalisation.
+    override_pq = tmp_path / "ons_wide_cat_override.parquet"
+    res_override = housing_prep.prepare_ons_rents(
+        csv_path,
+        override_pq,
+        rent_column="Rental price",
+    )
+    assert res_override.bedroom_columns == ()
+    assert pl.read_parquet(override_pq).to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2500.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3100.0},
+    ]
+
+
+def test_prepare_ons_rents_long_format_unrecognised_categories_fallback(
+    tmp_path: Path,
+) -> None:
+    """Fall back to overall median when long-format categories match no band."""
+    csv_path = tmp_path / "ons_unrecognised_cats.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "Area code,Property type,Median",
+                "E09000033,Detached,4000",
+                "E09000033,Terraced,3000",
+                "E09000007,Flat,2200",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_pq = tmp_path / "ons_unrecognised.parquet"
+    result = housing_prep.prepare_ons_rents(csv_path, out_pq)
+    assert result.bedroom_columns == ()
+    df = pl.read_parquet(out_pq)
+    assert df.columns == ["area_code", "median_rent_gbp"]
+    assert df.to_dicts() == [
+        {"area_code": "E09000007", "median_rent_gbp": 2200.0},
+        {"area_code": "E09000033", "median_rent_gbp": 3500.0},
+    ]

@@ -1,6 +1,8 @@
 export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR";
 
 export const SNAPSHOT_FORMAT_VERSION = 1;
+export const LCMR_VERSION_V1 = 1;
+export const LCMR_VERSION_V2 = 2;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -58,6 +60,9 @@ export interface RentSnapshot {
   readonly header: RentsHeader;
   readonly hexH3Indices: readonly string[];
   readonly medianRentGbp: Uint16Array;
+  readonly medianRent1BedGbp: Uint16Array;
+  readonly medianRent2BedGbp: Uint16Array;
+  readonly medianRent3BedGbp: Uint16Array;
   readonly medianPriceKGbp: Uint16Array;
 }
 
@@ -106,6 +111,7 @@ function parseCommonPrefix(
   bytes: Uint8Array,
   expectedMagic: SnapshotMagic,
   minHeaderBytes: number,
+  supportedVersions: readonly number[] = [SNAPSHOT_FORMAT_VERSION],
 ): { view: DataView; version: number; flags: number } {
   if (bytes.byteLength < minHeaderBytes) {
     throw new Error(
@@ -122,9 +128,13 @@ function parseCommonPrefix(
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = view.getUint16(4, true);
-  if (version !== SNAPSHOT_FORMAT_VERSION) {
+  if (!supportedVersions.includes(version)) {
+    const expectedLabel =
+      supportedVersions.length === 1
+        ? `${supportedVersions[0]}`
+        : supportedVersions.join(" or ");
     throw new Error(
-      `Unsupported ${expectedMagic} snapshot version: expected ${SNAPSHOT_FORMAT_VERSION}, got ${version}.`,
+      `Unsupported ${expectedMagic} snapshot version: expected ${expectedLabel}, got ${version}.`,
     );
   }
 
@@ -136,6 +146,18 @@ function parseCommonPrefix(
   }
 
   return { view, version, flags };
+}
+
+function readUint16Column(
+  view: DataView,
+  byteOffset: number,
+  count: number,
+): Uint16Array {
+  const out = new Uint16Array(count);
+  for (let i = 0; i < count; i += 1) {
+    out[i] = view.getUint16(byteOffset + i * 2, true);
+  }
+  return out;
 }
 
 /**
@@ -302,7 +324,7 @@ export function parseH3WalksBinary(
 }
 
 /**
- * Parse and validate an LCMR (rents.bin) v1 columnar binary snapshot.
+ * Parse and validate an LCMR (rents.bin) v1 or v2 columnar binary snapshot.
  */
 export function parseRentsBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -312,13 +334,15 @@ export function parseRentsBinary(
     bytes,
     "LCMR",
     LCMR_HEADER_BYTES,
+    [LCMR_VERSION_V1, LCMR_VERSION_V2],
   );
 
   const numHexes = view.getUint32(8, true);
-  const expectedLength = LCMR_HEADER_BYTES + 12 * numHexes;
+  const bytesPerHex = version === LCMR_VERSION_V2 ? 18 : 12;
+  const expectedLength = LCMR_HEADER_BYTES + bytesPerHex * numHexes;
   if (bytes.byteLength !== expectedLength) {
     throw new Error(
-      `LCMR byte length mismatch: expected ${expectedLength} bytes for ${numHexes} hexes, got ${bytes.byteLength}.`,
+      `LCMR v${version} byte length mismatch: expected ${expectedLength} bytes for ${numHexes} hexes, got ${bytes.byteLength}.`,
     );
   }
 
@@ -335,17 +359,27 @@ export function parseRentsBinary(
     hexH3Indices.push(formatH3Index(h3Value));
   }
 
-  const rentStart = LCMR_HEADER_BYTES + 8 * numHexes;
-  const medianRentGbp = new Uint16Array(numHexes);
-  for (let i = 0; i < numHexes; i += 1) {
-    medianRentGbp[i] = view.getUint16(rentStart + i * 2, true);
+  let offset = LCMR_HEADER_BYTES + 8 * numHexes;
+  const medianRentGbp = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+
+  let medianRent1BedGbp: Uint16Array;
+  let medianRent2BedGbp: Uint16Array;
+  let medianRent3BedGbp: Uint16Array;
+  if (version === LCMR_VERSION_V2) {
+    medianRent1BedGbp = readUint16Column(view, offset, numHexes);
+    offset += 2 * numHexes;
+    medianRent2BedGbp = readUint16Column(view, offset, numHexes);
+    offset += 2 * numHexes;
+    medianRent3BedGbp = readUint16Column(view, offset, numHexes);
+    offset += 2 * numHexes;
+  } else {
+    medianRent1BedGbp = new Uint16Array(numHexes);
+    medianRent2BedGbp = new Uint16Array(numHexes);
+    medianRent3BedGbp = new Uint16Array(numHexes);
   }
 
-  const priceStart = rentStart + 2 * numHexes;
-  const medianPriceKGbp = new Uint16Array(numHexes);
-  for (let i = 0; i < numHexes; i += 1) {
-    medianPriceKGbp[i] = view.getUint16(priceStart + i * 2, true);
-  }
+  const medianPriceKGbp = readUint16Column(view, offset, numHexes);
 
   return {
     header: {
@@ -356,6 +390,9 @@ export function parseRentsBinary(
     },
     hexH3Indices,
     medianRentGbp,
+    medianRent1BedGbp,
+    medianRent2BedGbp,
+    medianRent3BedGbp,
     medianPriceKGbp,
   };
 }
@@ -527,8 +564,8 @@ async function fetchOptionalManifest(
 }
 
 /**
- * Load and validate the four v1 binary snapshot files and optional manifest.json
- * from an R2 base URL.
+ * Load and validate the four binary snapshot files (v1 timetable/delays/walks,
+ * v1 or v2 rents) and optional manifest.json from an R2 base URL.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,

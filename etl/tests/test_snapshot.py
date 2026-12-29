@@ -327,6 +327,9 @@ def test_build_snapshot_with_prebuilt_walks_and_rents(tmp_path: Path) -> None:
             {
                 "hex_h3": [h3_cell],
                 "median_rent_gbp": [2500],
+                "median_rent_1bed_gbp": [1950],
+                "median_rent_2bed_gbp": [2600],
+                "median_rent_3bed_gbp": [3300],
                 "median_price_k_gbp": [650],
             },
             schema=RENTS_SCHEMA,

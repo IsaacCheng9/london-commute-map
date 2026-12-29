@@ -194,6 +194,9 @@ pub struct HexExplanation {
     pub p50_mins: u16,
     pub p90_mins: u16,
     pub median_rent_gbp: Option<u16>,
+    pub median_rent_1bed_gbp: Option<u16>,
+    pub median_rent_2bed_gbp: Option<u16>,
+    pub median_rent_3bed_gbp: Option<u16>,
     pub median_price_k_gbp: Option<u16>,
     pub legs: Vec<JourneyLeg>,
     pub dominant_risk: Option<ReliabilityRisk>,
@@ -584,9 +587,12 @@ pub fn explain_hex_from_results(
         }
     }
 
-    let (median_rent_gbp, median_price_k_gbp) = rents
-        .and_then(|r| r.lookup_h3(h3_index))
-        .unwrap_or((None, None));
+    let rent_record = rents.and_then(|r| r.lookup_bands(h3_index));
+    let median_rent_gbp = rent_record.and_then(|r| r.median_rent_gbp);
+    let median_rent_1bed_gbp = rent_record.and_then(|r| r.median_rent_1bed_gbp);
+    let median_rent_2bed_gbp = rent_record.and_then(|r| r.median_rent_2bed_gbp);
+    let median_rent_3bed_gbp = rent_record.and_then(|r| r.median_rent_3bed_gbp);
+    let median_price_k_gbp = rent_record.and_then(|r| r.median_price_k_gbp);
 
     let (best_station_id, best_station_name, walk_mins, legs) = match best_station {
         Some((station_id, walk)) => {
@@ -613,6 +619,9 @@ pub fn explain_hex_from_results(
         p50_mins: best_p50_total,
         p90_mins: best_p90_total,
         median_rent_gbp,
+        median_rent_1bed_gbp,
+        median_rent_2bed_gbp,
+        median_rent_3bed_gbp,
         median_price_k_gbp,
         legs,
         dominant_risk,
