@@ -3,11 +3,13 @@
 #![forbid(unsafe_code)]
 
 use router_core::monte_carlo::{
-    HexExplanation, MonteCarloHexResult, combine_dual_hex_results, explain_hex,
-    project_monte_carlo_to_hexes, run_monte_carlo_sequential,
+    AccessMode, AccessUnionIndex, HexExplanation, MonteCarloHexResult, combine_dual_hex_results,
+    explain_hex, explain_hex_with_max_walk, explain_union_hex, project_monte_carlo_to_hexes,
+    project_monte_carlo_to_hexes_with_max_walk, project_monte_carlo_to_union_hexes,
+    run_monte_carlo_sequential,
 };
 use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryMode, RaptorQuery};
-use router_core::snapshot::{DelayTable, RentTable, Timetable, WalkTable};
+use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
 use wasm_bindgen::prelude::*;
 
 /// Stateful WebAssembly router holding decoded binary snapshots in linear memory.
@@ -17,6 +19,8 @@ pub struct WasmRouter {
     delays: DelayTable,
     walks: WalkTable,
     rents: RentTable,
+    cycles: Option<WalkTable>,
+    union_index: Option<AccessUnionIndex>,
 }
 
 impl WasmRouter {
@@ -44,7 +48,266 @@ impl WasmRouter {
             delays,
             walks,
             rents,
+            cycles: None,
+            union_index: None,
         })
+    }
+
+    /// Decode and validate an optional `h3_cycles.bin` table and precompute the
+    /// walk-and-cycle H3 union index.
+    pub fn load_cycles_slice(&mut self, cycles_bytes: &[u8]) -> Result<(), String> {
+        let cycles = WalkTable::from_bytes(cycles_bytes).map_err(|e| format!("cycles: {e}"))?;
+        cycles
+            .validate_against_timetable(&self.timetable)
+            .map_err(|e| format!("cycles/timetable mismatch: {e}"))?;
+        let union_index = AccessUnionIndex::build(&self.walks, &cycles);
+        self.cycles = Some(cycles);
+        self.union_index = Some(union_index);
+        Ok(())
+    }
+
+    fn resolve_access_mode(&self, access_mode: u8) -> Result<AccessMode, String> {
+        let parsed = AccessMode::from_u8(access_mode).ok_or_else(|| {
+            format!("invalid access_mode {access_mode} (expected 0=Walk, 1=Cycle, 2=WalkOrCycle)")
+        })?;
+        if parsed != AccessMode::Walk && self.cycles.is_none() {
+            return Err("cycling table not loaded; call load_cycles() first".to_owned());
+        }
+        Ok(parsed)
+    }
+
+    fn resolve_access_and_max(
+        &self,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<AccessMode, String> {
+        if max_access_mins > MAX_WALK_MINS {
+            return Err(format!(
+                "max_access_mins {max_access_mins} exceeds maximum {MAX_WALK_MINS}"
+            ));
+        }
+        self.resolve_access_mode(access_mode)
+    }
+
+    /// Return the number of H3 hexes for the requested access mode.
+    pub fn compute_num_hexes_for_access(&self, access_mode: u8) -> Result<usize, String> {
+        match self.resolve_access_mode(access_mode)? {
+            AccessMode::Walk => Ok(self.walks.num_hexes()),
+            AccessMode::Cycle => Ok(self.cycles.as_ref().map_or(0, WalkTable::num_hexes)),
+            AccessMode::WalkOrCycle => Ok(self
+                .union_index
+                .as_ref()
+                .map_or(0, AccessUnionIndex::num_hexes)),
+        }
+    }
+
+    /// Return the sorted H3 cell indices for the requested access mode.
+    pub fn compute_hex_h3_indices_for_access(&self, access_mode: u8) -> Result<Vec<u64>, String> {
+        match self.resolve_access_mode(access_mode)? {
+            AccessMode::Walk => Ok(self.walks.hex_h3_indices.clone()),
+            AccessMode::Cycle => Ok(self
+                .cycles
+                .as_ref()
+                .map_or_else(Vec::new, |c| c.hex_h3_indices.clone())),
+            AccessMode::WalkOrCycle => Ok(self
+                .union_index
+                .as_ref()
+                .map_or_else(Vec::new, |u| u.hex_h3_indices.clone())),
+        }
+    }
+
+    /// Run a single-pin Monte Carlo isochrone query with custom access mode and
+    /// maximum access-time cutoff.
+    pub fn compute_isochrone_with_access(
+        &self,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<MonteCarloHexResult, String> {
+        let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
+        let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
+        let query = RaptorQuery {
+            target_stops: &[target_stop_id],
+            mode: query_mode,
+            time_mins,
+            max_rounds: DEFAULT_MAX_ROUNDS,
+            window_mask,
+        };
+        let station_res =
+            run_monte_carlo_sequential(&self.timetable, &self.delays, &query, num_draws, seed)
+                .map_err(|e| e.to_string())?;
+
+        match access {
+            AccessMode::Walk => Ok(project_monte_carlo_to_hexes_with_max_walk(
+                &station_res,
+                &self.walks,
+                max_access_mins,
+            )),
+            AccessMode::Cycle => {
+                let cycles = self
+                    .cycles
+                    .as_ref()
+                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
+                Ok(project_monte_carlo_to_hexes_with_max_walk(
+                    &station_res,
+                    cycles,
+                    max_access_mins,
+                ))
+            }
+            AccessMode::WalkOrCycle => {
+                let cycles = self
+                    .cycles
+                    .as_ref()
+                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
+                let union_index = self
+                    .union_index
+                    .as_ref()
+                    .ok_or_else(|| "cycling union index not initialised".to_owned())?;
+                Ok(project_monte_carlo_to_union_hexes(
+                    &station_res,
+                    &self.walks,
+                    cycles,
+                    union_index,
+                    max_access_mins,
+                    max_access_mins,
+                ))
+            }
+        }
+    }
+
+    /// Run a dual-pin couple overlap query (`max(pin_a, pin_b)` per hex) with
+    /// custom access mode and maximum access-time cutoff.
+    pub fn compute_dual_isochrone_with_access(
+        &self,
+        target_stop_a: u16,
+        target_stop_b: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<MonteCarloHexResult, String> {
+        let pin_a = self.compute_isochrone_with_access(
+            target_stop_a,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            access_mode,
+            max_access_mins,
+        )?;
+        let pin_b = self.compute_isochrone_with_access(
+            target_stop_b,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            access_mode,
+            max_access_mins,
+        )?;
+        combine_dual_hex_results(&pin_a, &pin_b).map_err(|e| e.to_string())
+    }
+
+    /// Explain a single hex under the requested access mode and maximum access
+    /// time, indexing into `compute_hex_h3_indices_for_access(access_mode)`.
+    pub fn compute_hex_explanation_with_access(
+        &self,
+        hex_index: u32,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<HexExplanation, String> {
+        let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
+        let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
+        let query = RaptorQuery {
+            target_stops: &[target_stop_id],
+            mode: query_mode,
+            time_mins,
+            max_rounds: DEFAULT_MAX_ROUNDS,
+            window_mask,
+        };
+
+        match access {
+            AccessMode::Walk => {
+                let mut exp = explain_hex_with_max_walk(
+                    hex_index as usize,
+                    &self.timetable,
+                    &self.delays,
+                    &self.walks,
+                    Some(&self.rents),
+                    &query,
+                    num_draws,
+                    seed,
+                    max_access_mins,
+                )
+                .map_err(|e| e.to_string())?;
+                if exp.best_station_id.is_some() {
+                    exp.access_mode = Some("walk".to_owned());
+                }
+                Ok(exp)
+            }
+            AccessMode::Cycle => {
+                let cycles = self
+                    .cycles
+                    .as_ref()
+                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
+                let mut exp = explain_hex_with_max_walk(
+                    hex_index as usize,
+                    &self.timetable,
+                    &self.delays,
+                    cycles,
+                    Some(&self.rents),
+                    &query,
+                    num_draws,
+                    seed,
+                    max_access_mins,
+                )
+                .map_err(|e| e.to_string())?;
+                if exp.best_station_id.is_some() {
+                    exp.access_mode = Some("cycle".to_owned());
+                }
+                Ok(exp)
+            }
+            AccessMode::WalkOrCycle => {
+                let cycles = self
+                    .cycles
+                    .as_ref()
+                    .ok_or_else(|| "cycling table not loaded".to_owned())?;
+                let union_index = self
+                    .union_index
+                    .as_ref()
+                    .ok_or_else(|| "cycling union index not initialised".to_owned())?;
+                explain_union_hex(
+                    hex_index as usize,
+                    &self.timetable,
+                    &self.delays,
+                    &self.walks,
+                    cycles,
+                    union_index,
+                    Some(&self.rents),
+                    &query,
+                    num_draws,
+                    seed,
+                    max_access_mins,
+                    max_access_mins,
+                )
+                .map_err(|e| e.to_string())
+            }
+        }
     }
 
     /// Runs a single-pin Monte Carlo isochrone query and projects results to H3 hexes.
@@ -238,13 +501,134 @@ impl WasmRouter {
         serde::Serialize::serialize(&result, &serializer)
             .map_err(|err| JsValue::from_str(&err.to_string()))
     }
+
+    /// Decode and load an optional `h3_cycles.bin` (`LCMW` v1) access table.
+    #[wasm_bindgen]
+    pub fn load_cycles(&mut self, cycles_bytes: &[u8]) -> Result<(), JsValue> {
+        self.load_cycles_slice(cycles_bytes)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// Return `true` when an optional cycling access table has been loaded.
+    #[wasm_bindgen]
+    pub fn has_cycles(&self) -> bool {
+        self.cycles.is_some()
+    }
+
+    /// Return the H3 hex count for `access_mode` (`0 = Walk`, `1 = Cycle`, `2 = WalkOrCycle`).
+    #[wasm_bindgen]
+    pub fn num_hexes_for_access(&self, access_mode: u8) -> Result<usize, JsValue> {
+        self.compute_num_hexes_for_access(access_mode)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// Return sorted H3 Resolution-9 cell IDs as a JS `BigUint64Array` for `access_mode`.
+    #[wasm_bindgen]
+    pub fn hex_h3_indices_for_access(&self, access_mode: u8) -> Result<Vec<u64>, JsValue> {
+        self.compute_hex_h3_indices_for_access(access_mode)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// Run a single-pin Monte Carlo isochrone query with custom access mode and
+    /// maximum access time in minutes (`0..=30`).
+    #[wasm_bindgen]
+    pub fn query_isochrone_with_access(
+        &self,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<JsValue, JsValue> {
+        let result = self
+            .compute_isochrone_with_access(
+                target_stop_id,
+                mode,
+                time_mins,
+                window_mask,
+                num_draws,
+                seed,
+                access_mode,
+                max_access_mins,
+            )
+            .map_err(|err| JsValue::from_str(&err))?;
+        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+
+    /// Run a dual-pin couple overlap query (`max(a, b)` per hex) with custom
+    /// access mode and maximum access time in minutes (`0..=30`).
+    #[wasm_bindgen]
+    pub fn query_dual_isochrone_with_access(
+        &self,
+        target_stop_a: u16,
+        target_stop_b: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<JsValue, JsValue> {
+        let result = self
+            .compute_dual_isochrone_with_access(
+                target_stop_a,
+                target_stop_b,
+                mode,
+                time_mins,
+                window_mask,
+                num_draws,
+                seed,
+                access_mode,
+                max_access_mins,
+            )
+            .map_err(|err| JsValue::from_str(&err))?;
+        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+
+    /// Explain a single hex under `access_mode` and `max_access_mins`, where
+    /// `hex_index` indexes into `hex_h3_indices_for_access(access_mode)`.
+    #[wasm_bindgen]
+    pub fn explain_hex_with_access(
+        &self,
+        hex_index: u32,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<JsValue, JsValue> {
+        let result = self
+            .compute_hex_explanation_with_access(
+                hex_index,
+                target_stop_id,
+                mode,
+                time_mins,
+                window_mask,
+                num_draws,
+                seed,
+                access_mode,
+                max_access_mins,
+            )
+            .map_err(|err| JsValue::from_str(&err))?;
+        let serializer =
+            serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
+        serde::Serialize::serialize(&result, &serializer)
+            .map_err(|err| JsValue::from_str(&err.to_string()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use router_core::fixtures::build_london_validation_fixture;
     use router_core::raptor::UNREACHABLE;
-    use router_core::snapshot::WINDOW_WEEKDAY_AM;
+    use router_core::snapshot::{WINDOW_WEEKDAY_AM, WalkTable};
 
     use super::WasmRouter;
 
@@ -308,6 +692,339 @@ mod tests {
             )
             .unwrap();
         assert_eq!(exp.best_station_name.as_deref(), Some("Hatfield"));
+        assert_eq!(exp.access_mode, None);
         assert!(exp.dominant_risk.is_some());
+    }
+
+    #[test]
+    fn wasm_router_access_modes_and_max_access_filtering() {
+        let fx = build_london_validation_fixture();
+        let mut router = WasmRouter::from_snapshot_slices(
+            &fx.timetable.to_bytes().unwrap(),
+            &fx.delays.to_bytes().unwrap(),
+            &fx.walks.to_bytes().unwrap(),
+            &fx.rents.to_bytes().unwrap(),
+        )
+        .expect("construct WasmRouter");
+
+        let kgx = fx.journeys[0].destination_stop;
+        let pad = fx.journeys[8].destination_stop;
+        let hat_stop = usize::from(fx.journeys[0].origin_stop);
+        let hat_walk_hex_idx = fx.journeys[0].origin_hex_index;
+        let hat_h3 = fx.walks.hex_h3_indices[hat_walk_hex_idx];
+
+        assert!(!router.has_cycles());
+        assert_eq!(
+            router.compute_num_hexes_for_access(0).unwrap(),
+            fx.walks.num_hexes()
+        );
+        assert_eq!(
+            router.compute_hex_h3_indices_for_access(0).unwrap(),
+            fx.walks.hex_h3_indices
+        );
+
+        // Cycle modes fail cleanly before load_cycles is called.
+        for bad_mode in [1u8, 2u8] {
+            assert!(
+                router
+                    .compute_num_hexes_for_access(bad_mode)
+                    .unwrap_err()
+                    .contains("cycling table not loaded")
+            );
+            assert!(
+                router
+                    .compute_hex_h3_indices_for_access(bad_mode)
+                    .unwrap_err()
+                    .contains("cycling table not loaded")
+            );
+            assert!(
+                router
+                    .compute_isochrone_with_access(
+                        kgx,
+                        0,
+                        540,
+                        WINDOW_WEEKDAY_AM,
+                        10,
+                        42,
+                        bad_mode,
+                        15
+                    )
+                    .unwrap_err()
+                    .contains("cycling table not loaded")
+            );
+        }
+
+        // Invalid access_mode and max_access_mins > 30 are rejected.
+        assert!(
+            router
+                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 3, 15)
+                .unwrap_err()
+                .contains("invalid access_mode")
+        );
+        assert!(
+            router
+                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 0, 31)
+                .unwrap_err()
+                .contains("max_access_mins")
+        );
+
+        // Reject malformed cycles bytes and station count overflow.
+        assert!(router.load_cycles_slice(b"BAD").is_err());
+        let too_many_stations = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![hat_h3],
+            station_edge_offsets: vec![0; fx.timetable.num_stops() + 2],
+            edge_hex_ids: Vec::new(),
+            edge_walk_mins: Vec::new(),
+        };
+        assert!(
+            router
+                .load_cycles_slice(&too_many_stations.to_bytes().unwrap())
+                .unwrap_err()
+                .contains("cycles/timetable mismatch")
+        );
+
+        // Max-walk filtering on Walk mode (Hatfield walk edge is 5m).
+        let walk_30 = router
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 30)
+            .unwrap();
+        let legacy = router
+            .compute_isochrone(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
+            .unwrap();
+        assert_eq!(walk_30, legacy);
+
+        let walk_4 = router
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 4)
+            .unwrap();
+        assert_eq!(walk_4.scheduled_mins[hat_walk_hex_idx], UNREACHABLE);
+        let walk_4_exp = router
+            .compute_hex_explanation_with_access(
+                hat_walk_hex_idx as u32,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                0,
+                4,
+            )
+            .unwrap();
+        assert_eq!(walk_4_exp.scheduled_mins, UNREACHABLE);
+        assert_eq!(walk_4_exp.access_mode, None);
+
+        // Build a synthetic cycling table with:
+        // - hat_h3 at 2m cycle (faster than 5m walk)
+        // - second_h3 (another fixture hex) at 12m cycle (slower than walk)
+        // - outer_h3 (cycle-only hex not in walks) at 8m cycle from Hatfield.
+        let second_walk_idx = fx.journeys[1].origin_hex_index;
+        let second_stop = usize::from(fx.journeys[1].origin_stop);
+        let second_h3 = fx.walks.hex_h3_indices[second_walk_idx];
+        let outer_h3 = fx.walks.hex_h3_indices.iter().copied().max().unwrap() + 1;
+
+        let mut cycle_hexes = vec![hat_h3, second_h3, outer_h3];
+        cycle_hexes.sort_unstable();
+        let hat_c_id = cycle_hexes.binary_search(&hat_h3).unwrap() as u16;
+        let second_c_id = cycle_hexes.binary_search(&second_h3).unwrap() as u16;
+        let outer_c_id = cycle_hexes.binary_search(&outer_h3).unwrap() as u16;
+
+        let num_stations = fx.timetable.num_stops();
+        let mut offsets = Vec::with_capacity(num_stations + 1);
+        let mut edge_hex_ids = Vec::new();
+        let mut edge_walk_mins = Vec::new();
+        offsets.push(0u32);
+        for st in 0..num_stations {
+            let mut edges: Vec<(u16, u8)> = Vec::new();
+            if st == hat_stop {
+                edges.push((hat_c_id, 2));
+                edges.push((outer_c_id, 8));
+            }
+            if st == second_stop {
+                edges.push((second_c_id, 12));
+            }
+            edges.sort_unstable_by_key(|&(id, _)| id);
+            for (id, mins) in edges {
+                edge_hex_ids.push(id);
+                edge_walk_mins.push(mins);
+            }
+            offsets.push(edge_hex_ids.len() as u32);
+        }
+
+        let cycles = WalkTable {
+            flags: 0,
+            hex_h3_indices: cycle_hexes.clone(),
+            station_edge_offsets: offsets,
+            edge_hex_ids,
+            edge_walk_mins,
+        };
+        router
+            .load_cycles_slice(&cycles.to_bytes().unwrap())
+            .expect("load valid cycles table");
+        assert!(router.has_cycles());
+
+        assert_eq!(router.compute_num_hexes_for_access(1).unwrap(), 3);
+        assert_eq!(
+            router.compute_hex_h3_indices_for_access(1).unwrap(),
+            cycle_hexes
+        );
+        let union_hexes = router.compute_hex_h3_indices_for_access(2).unwrap();
+        assert_eq!(union_hexes.len(), fx.walks.num_hexes() + 1);
+        assert_eq!(
+            router.compute_num_hexes_for_access(2).unwrap(),
+            union_hexes.len()
+        );
+        assert!(union_hexes.is_sorted_by(|a, b| a < b));
+
+        // Cycle mode (1) queries and explains Hatfield at 2m cycle access.
+        let cycle_iso = router
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15)
+            .unwrap();
+        assert_eq!(cycle_iso.num_hexes, 3);
+        assert_eq!(
+            cycle_iso.scheduled_mins[usize::from(hat_c_id)],
+            walk_30.scheduled_mins[hat_walk_hex_idx] - 3
+        );
+        assert_eq!(
+            cycle_iso.scheduled_mins[usize::from(outer_c_id)],
+            walk_30.scheduled_mins[hat_walk_hex_idx] + 3
+        );
+        let cycle_exp = router
+            .compute_hex_explanation_with_access(
+                u32::from(hat_c_id),
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                1,
+                15,
+            )
+            .unwrap();
+        assert_eq!(cycle_exp.access_mode.as_deref(), Some("cycle"));
+        assert_eq!(cycle_exp.walk_mins, Some(2));
+        assert_eq!(
+            cycle_exp.scheduled_mins,
+            cycle_iso.scheduled_mins[usize::from(hat_c_id)]
+        );
+
+        // WalkOrCycle mode (2) picks cycle where faster, walk where faster, and reaches outer_h3.
+        let union_iso = router
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .unwrap();
+        assert_eq!(union_iso.num_hexes, union_hexes.len());
+
+        let hat_union_idx = union_hexes.binary_search(&hat_h3).unwrap();
+        let second_union_idx = union_hexes.binary_search(&second_h3).unwrap();
+        let outer_union_idx = union_hexes.binary_search(&outer_h3).unwrap();
+
+        let hat_union_exp = router
+            .compute_hex_explanation_with_access(
+                hat_union_idx as u32,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                2,
+                15,
+            )
+            .unwrap();
+        assert_eq!(hat_union_exp.access_mode.as_deref(), Some("cycle"));
+        assert_eq!(hat_union_exp.walk_mins, Some(2));
+        assert_eq!(
+            hat_union_exp.scheduled_mins,
+            union_iso.scheduled_mins[hat_union_idx]
+        );
+
+        let second_union_exp = router
+            .compute_hex_explanation_with_access(
+                second_union_idx as u32,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                2,
+                15,
+            )
+            .unwrap();
+        assert_eq!(second_union_exp.access_mode.as_deref(), Some("walk"));
+        assert_eq!(
+            second_union_exp.scheduled_mins,
+            union_iso.scheduled_mins[second_union_idx]
+        );
+
+        let outer_union_exp = router
+            .compute_hex_explanation_with_access(
+                outer_union_idx as u32,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                2,
+                15,
+            )
+            .unwrap();
+        assert_eq!(outer_union_exp.access_mode.as_deref(), Some("cycle"));
+        assert_eq!(outer_union_exp.walk_mins, Some(8));
+        assert_eq!(
+            outer_union_exp.scheduled_mins,
+            union_iso.scheduled_mins[outer_union_idx]
+        );
+
+        // Dual isochrone across all three access modes matches elementwise max(pin_a, pin_b).
+        for access_mode in [0u8, 1u8, 2u8] {
+            let a = router
+                .compute_isochrone_with_access(
+                    kgx,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    10,
+                    42,
+                    access_mode,
+                    15,
+                )
+                .unwrap();
+            let b = router
+                .compute_isochrone_with_access(
+                    pad,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    10,
+                    42,
+                    access_mode,
+                    15,
+                )
+                .unwrap();
+            let dual = router
+                .compute_dual_isochrone_with_access(
+                    kgx,
+                    pad,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    10,
+                    42,
+                    access_mode,
+                    15,
+                )
+                .unwrap();
+            assert_eq!(dual.num_hexes, a.num_hexes);
+            for (combined, lhs, rhs) in [
+                (&dual.scheduled_mins, &a.scheduled_mins, &b.scheduled_mins),
+                (&dual.p50_mins, &a.p50_mins, &b.p50_mins),
+                (&dual.p90_mins, &a.p90_mins, &b.p90_mins),
+            ] {
+                let expected: Vec<u16> = lhs.iter().zip(rhs).map(|(&x, &y)| x.max(y)).collect();
+                assert_eq!(combined, &expected);
+            }
+        }
     }
 }

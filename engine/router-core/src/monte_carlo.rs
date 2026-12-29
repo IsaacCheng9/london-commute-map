@@ -4,12 +4,15 @@
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
+use std::cmp::Ordering;
+
 use crate::raptor::{
     JourneyLeg, LegKind, QueryError, RaptorQuery, RaptorResult, RaptorScratch, TRIP_CANCELLED,
     UNREACHABLE, run_raptor, run_raptor_durations_into,
 };
 use crate::snapshot::{
-    DelayTable, MAX_CANCEL_BPS, NO_DELAY_PROFILE, RentTable, Timetable, TransitMode, WalkTable,
+    DelayTable, MAX_CANCEL_BPS, MAX_WALK_MINS, NO_DELAY_PROFILE, RentTable, Timetable, TransitMode,
+    WalkTable,
 };
 
 /// Default number of Monte Carlo perturbation draws.
@@ -181,6 +184,109 @@ pub struct ReliabilityRisk {
     pub summary: String,
 }
 
+/// Access mode used to project per-station transit times onto H3 hexes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[repr(u8)]
+pub enum AccessMode {
+    /// Walk-only access using `h3_walks.bin`.
+    Walk = 0,
+    /// Cycle-only access using `h3_cycles.bin`.
+    Cycle = 1,
+    /// Best of walking or cycling per hex using both tables.
+    WalkOrCycle = 2,
+}
+
+impl AccessMode {
+    /// Convert a raw numeric mode (`0 = Walk`, `1 = Cycle`, `2 = WalkOrCycle`).
+    pub const fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Walk),
+            1 => Some(Self::Cycle),
+            2 => Some(Self::WalkOrCycle),
+            _ => None,
+        }
+    }
+
+    /// Return the lowercase label for this access mode.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Walk => "walk",
+            Self::Cycle => "cycle",
+            Self::WalkOrCycle => "walk_or_cycle",
+        }
+    }
+}
+
+/// Precomputed sorted H3 union index mapping two access tables (`walks` and
+/// `cycles`) onto a shared dense hex index space in `O(H_w + H_c)` time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessUnionIndex {
+    /// Strictly ascending unique H3 Resolution-9 indices across both tables.
+    pub hex_h3_indices: Vec<u64>,
+    /// Map from each `walks` hex index to its index in `hex_h3_indices`.
+    pub walk_hex_to_union: Vec<usize>,
+    /// Map from each `cycles` hex index to its index in `hex_h3_indices`.
+    pub cycle_hex_to_union: Vec<usize>,
+}
+
+impl AccessUnionIndex {
+    /// Build the sorted union of H3 cells across `walks` and `cycles`.
+    pub fn build(walks: &WalkTable, cycles: &WalkTable) -> Self {
+        let w_hexes = &walks.hex_h3_indices;
+        let c_hexes = &cycles.hex_h3_indices;
+        let mut hex_h3_indices = Vec::with_capacity(w_hexes.len().max(c_hexes.len()));
+        let mut walk_hex_to_union = Vec::with_capacity(w_hexes.len());
+        let mut cycle_hex_to_union = Vec::with_capacity(c_hexes.len());
+
+        let mut wi = 0usize;
+        let mut ci = 0usize;
+        while wi < w_hexes.len() && ci < c_hexes.len() {
+            let union_idx = hex_h3_indices.len();
+            match w_hexes[wi].cmp(&c_hexes[ci]) {
+                Ordering::Less => {
+                    hex_h3_indices.push(w_hexes[wi]);
+                    walk_hex_to_union.push(union_idx);
+                    wi += 1;
+                }
+                Ordering::Greater => {
+                    hex_h3_indices.push(c_hexes[ci]);
+                    cycle_hex_to_union.push(union_idx);
+                    ci += 1;
+                }
+                Ordering::Equal => {
+                    hex_h3_indices.push(w_hexes[wi]);
+                    walk_hex_to_union.push(union_idx);
+                    cycle_hex_to_union.push(union_idx);
+                    wi += 1;
+                    ci += 1;
+                }
+            }
+        }
+        while wi < w_hexes.len() {
+            walk_hex_to_union.push(hex_h3_indices.len());
+            hex_h3_indices.push(w_hexes[wi]);
+            wi += 1;
+        }
+        while ci < c_hexes.len() {
+            cycle_hex_to_union.push(hex_h3_indices.len());
+            hex_h3_indices.push(c_hexes[ci]);
+            ci += 1;
+        }
+
+        Self {
+            hex_h3_indices,
+            walk_hex_to_union,
+            cycle_hex_to_union,
+        }
+    }
+
+    /// Return the total number of unique H3 cells in the union.
+    pub const fn num_hexes(&self) -> usize {
+        self.hex_h3_indices.len()
+    }
+}
+
 /// Full door-to-door explanation for a single H3 hex.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -190,6 +296,11 @@ pub struct HexExplanation {
     pub best_station_id: Option<u16>,
     pub best_station_name: Option<String>,
     pub walk_mins: Option<u8>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub access_mode: Option<String>,
     pub scheduled_mins: u16,
     pub p50_mins: u16,
     pub p90_mins: u16,
@@ -383,41 +494,149 @@ pub fn run_monte_carlo(
     }
 }
 
-/// Projects per-station transit times onto H3 hexes in a single CSR pass:
-/// `hex_time[h] = min_{(s, w) -> h} (station_mins[s] + w)`.
-pub fn project_to_hexes(station_mins: &[u16], walks: &WalkTable) -> Vec<u16> {
-    let mut hex_mins = vec![UNREACHABLE; walks.num_hexes()];
-    let station_count = walks.num_stations().min(station_mins.len());
+fn project_table_into(
+    station_mins: &[u16],
+    table: &WalkTable,
+    max_access_mins: u8,
+    hex_remap: Option<&[usize]>,
+    out_hex_mins: &mut [u16],
+) {
+    let station_count = table.num_stations().min(station_mins.len());
 
     for (station_id, &transit_mins) in station_mins[..station_count].iter().enumerate() {
         if transit_mins == UNREACHABLE {
             continue;
         }
-        let (hex_ids, walk_mins) = walks.station_edges(station_id);
-        for (&hex_id, &walk) in hex_ids.iter().zip(walk_mins.iter()) {
+        let (hex_ids, access_mins) = table.station_edges(station_id);
+        for (&hex_id, &access) in hex_ids.iter().zip(access_mins.iter()) {
+            if access > max_access_mins {
+                continue;
+            }
             let total = transit_mins
-                .saturating_add(u16::from(walk))
+                .saturating_add(u16::from(access))
                 .min(UNREACHABLE - 1);
-            let slot = &mut hex_mins[usize::from(hex_id)];
+            let dst_idx = match hex_remap {
+                Some(map) => map[usize::from(hex_id)],
+                None => usize::from(hex_id),
+            };
+            let slot = &mut out_hex_mins[dst_idx];
             if total < *slot {
                 *slot = total;
             }
         }
     }
+}
 
+/// Project per-station transit times onto H3 hexes in a single CSR pass,
+/// skipping any access edge exceeding `max_walk_mins`:
+/// `hex_time[h] = min_{(s, w) -> h, w <= max_walk_mins} (station_mins[s] + w)`.
+pub fn project_to_hexes_with_max_walk(
+    station_mins: &[u16],
+    walks: &WalkTable,
+    max_walk_mins: u8,
+) -> Vec<u16> {
+    let mut hex_mins = vec![UNREACHABLE; walks.num_hexes()];
+    project_table_into(station_mins, walks, max_walk_mins, None, &mut hex_mins);
     hex_mins
 }
 
-/// Projects scheduled, P50, and P90 station times onto H3 hexes.
+/// Project per-station transit times onto H3 hexes in a single CSR pass:
+/// `hex_time[h] = min_{(s, w) -> h} (station_mins[s] + w)`.
+pub fn project_to_hexes(station_mins: &[u16], walks: &WalkTable) -> Vec<u16> {
+    project_to_hexes_with_max_walk(station_mins, walks, MAX_WALK_MINS)
+}
+
+/// Project scheduled, P50, and P90 station times onto H3 hexes, filtering
+/// out access edges exceeding `max_walk_mins`.
+pub fn project_monte_carlo_to_hexes_with_max_walk(
+    station_result: &MonteCarloStationResult,
+    walks: &WalkTable,
+    max_walk_mins: u8,
+) -> MonteCarloHexResult {
+    MonteCarloHexResult {
+        scheduled_mins: project_to_hexes_with_max_walk(
+            &station_result.scheduled_mins,
+            walks,
+            max_walk_mins,
+        ),
+        p50_mins: project_to_hexes_with_max_walk(&station_result.p50_mins, walks, max_walk_mins),
+        p90_mins: project_to_hexes_with_max_walk(&station_result.p90_mins, walks, max_walk_mins),
+        num_hexes: walks.num_hexes(),
+    }
+}
+
+/// Project scheduled, P50, and P90 station times onto H3 hexes.
 pub fn project_monte_carlo_to_hexes(
     station_result: &MonteCarloStationResult,
     walks: &WalkTable,
 ) -> MonteCarloHexResult {
+    project_monte_carlo_to_hexes_with_max_walk(station_result, walks, MAX_WALK_MINS)
+}
+
+/// Project per-station transit times onto the union of `walks` and `cycles`,
+/// taking elementwise `min(walk_total, cycle_total)` per hex with separate
+/// maximum access time filters for each table.
+pub fn project_to_union_hexes(
+    station_mins: &[u16],
+    walks: &WalkTable,
+    cycles: &WalkTable,
+    union_index: &AccessUnionIndex,
+    max_walk_mins: u8,
+    max_cycle_mins: u8,
+) -> Vec<u16> {
+    let mut hex_mins = vec![UNREACHABLE; union_index.num_hexes()];
+    project_table_into(
+        station_mins,
+        walks,
+        max_walk_mins,
+        Some(&union_index.walk_hex_to_union),
+        &mut hex_mins,
+    );
+    project_table_into(
+        station_mins,
+        cycles,
+        max_cycle_mins,
+        Some(&union_index.cycle_hex_to_union),
+        &mut hex_mins,
+    );
+    hex_mins
+}
+
+/// Project scheduled, P50, and P90 station times onto the walk-and-cycle union.
+pub fn project_monte_carlo_to_union_hexes(
+    station_result: &MonteCarloStationResult,
+    walks: &WalkTable,
+    cycles: &WalkTable,
+    union_index: &AccessUnionIndex,
+    max_walk_mins: u8,
+    max_cycle_mins: u8,
+) -> MonteCarloHexResult {
     MonteCarloHexResult {
-        scheduled_mins: project_to_hexes(&station_result.scheduled_mins, walks),
-        p50_mins: project_to_hexes(&station_result.p50_mins, walks),
-        p90_mins: project_to_hexes(&station_result.p90_mins, walks),
-        num_hexes: walks.num_hexes(),
+        scheduled_mins: project_to_union_hexes(
+            &station_result.scheduled_mins,
+            walks,
+            cycles,
+            union_index,
+            max_walk_mins,
+            max_cycle_mins,
+        ),
+        p50_mins: project_to_union_hexes(
+            &station_result.p50_mins,
+            walks,
+            cycles,
+            union_index,
+            max_walk_mins,
+            max_cycle_mins,
+        ),
+        p90_mins: project_to_union_hexes(
+            &station_result.p90_mins,
+            walks,
+            cycles,
+            union_index,
+            max_walk_mins,
+            max_cycle_mins,
+        ),
+        num_hexes: union_index.num_hexes(),
     }
 }
 
@@ -494,51 +713,30 @@ pub fn identify_dominant_risk(legs: &[JourneyLeg]) -> Option<ReliabilityRisk> {
     })
 }
 
-/// Explains the best route, walk time, scheduled/P50/P90 breakdown, legs, and
-/// dominant reliability risk for a single hex index.
-pub fn explain_hex(
-    hex_index: usize,
-    timetable: &Timetable,
-    delays: &DelayTable,
-    walks: &WalkTable,
-    rents: Option<&RentTable>,
-    query: &RaptorQuery<'_>,
-    num_draws: u16,
-    seed: u64,
-) -> Result<HexExplanation, QueryError> {
-    if hex_index >= walks.num_hexes() {
-        return Err(QueryError::HexOutOfBounds {
-            hex_index,
-            num_hexes: walks.num_hexes(),
-        });
-    }
-
-    let scheduled_run = run_raptor(timetable, query, None)?;
-    let mc = run_monte_carlo(timetable, delays, query, num_draws, seed)?;
-    Ok(explain_hex_from_results(
-        hex_index,
-        timetable,
-        delays,
-        walks,
-        rents,
-        &scheduled_run,
-        &mc,
-    ))
+#[derive(Debug, Clone, Copy)]
+struct HexAccessBest {
+    best_station: Option<(u16, u8)>,
+    scheduled_mins: u16,
+    p50_mins: u16,
+    p90_mins: u16,
 }
 
-/// Explains a single hex using precomputed scheduled RAPTOR and Monte Carlo results.
-pub fn explain_hex_from_results(
-    hex_index: usize,
-    timetable: &Timetable,
-    delays: &DelayTable,
-    walks: &WalkTable,
-    rents: Option<&RentTable>,
-    scheduled_run: &RaptorResult,
+impl HexAccessBest {
+    const UNREACHABLE: Self = Self {
+        best_station: None,
+        scheduled_mins: UNREACHABLE,
+        p50_mins: UNREACHABLE,
+        p90_mins: UNREACHABLE,
+    };
+}
+
+fn best_access_for_hex(
+    target_hex: u16,
+    table: &WalkTable,
     mc: &MonteCarloStationResult,
-) -> HexExplanation {
-    let h3_index = walks.hex_h3_indices[hex_index];
-    let target_hex = hex_index as u16;
-    let station_count = walks.num_stations().min(mc.scheduled_mins.len());
+    max_access_mins: u8,
+) -> HexAccessBest {
+    let station_count = table.num_stations().min(mc.scheduled_mins.len());
 
     let mut best_station: Option<(u16, u8)> = None;
     let mut best_sched_total = UNREACHABLE;
@@ -546,12 +744,12 @@ pub fn explain_hex_from_results(
     let mut best_p90_total = UNREACHABLE;
 
     for station_id in 0..station_count {
-        let (hex_ids, walk_mins) = walks.station_edges(station_id);
-        for (&hid, &walk) in hex_ids.iter().zip(walk_mins.iter()) {
-            if hid != target_hex {
+        let (hex_ids, access_mins) = table.station_edges(station_id);
+        for (&hid, &access) in hex_ids.iter().zip(access_mins.iter()) {
+            if hid != target_hex || access > max_access_mins {
                 continue;
             }
-            let w = u16::from(walk);
+            let w = u16::from(access);
             let s_total = if mc.scheduled_mins[station_id] == UNREACHABLE {
                 UNREACHABLE
             } else {
@@ -582,11 +780,32 @@ pub fn explain_hex_from_results(
             }
             if s_total < best_sched_total {
                 best_sched_total = s_total;
-                best_station = Some((station_id as u16, walk));
+                best_station = Some((station_id as u16, access));
             }
         }
     }
 
+    HexAccessBest {
+        best_station,
+        scheduled_mins: best_sched_total,
+        p50_mins: best_p50_total,
+        p90_mins: best_p90_total,
+    }
+}
+
+fn build_hex_explanation(
+    hex_index: usize,
+    h3_index: u64,
+    best_station: Option<(u16, u8)>,
+    access_mode: Option<String>,
+    scheduled_mins: u16,
+    p50_mins: u16,
+    p90_mins: u16,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    rents: Option<&RentTable>,
+    scheduled_run: &RaptorResult,
+) -> HexExplanation {
     let rent_record = rents.and_then(|r| r.lookup_bands(h3_index));
     let median_rent_gbp = rent_record.and_then(|r| r.median_rent_gbp);
     let median_rent_1bed_gbp = rent_record.and_then(|r| r.median_rent_1bed_gbp);
@@ -615,9 +834,10 @@ pub fn explain_hex_from_results(
         best_station_id,
         best_station_name,
         walk_mins,
-        scheduled_mins: best_sched_total,
-        p50_mins: best_p50_total,
-        p90_mins: best_p90_total,
+        access_mode,
+        scheduled_mins,
+        p50_mins,
+        p90_mins,
         median_rent_gbp,
         median_rent_1bed_gbp,
         median_rent_2bed_gbp,
@@ -626,4 +846,210 @@ pub fn explain_hex_from_results(
         legs,
         dominant_risk,
     }
+}
+
+/// Explain the best route, walk time, scheduled/P50/P90 breakdown, legs, and
+/// dominant reliability risk for a single hex index, ignoring access edges
+/// exceeding `max_walk_mins`.
+pub fn explain_hex_with_max_walk(
+    hex_index: usize,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    walks: &WalkTable,
+    rents: Option<&RentTable>,
+    query: &RaptorQuery<'_>,
+    num_draws: u16,
+    seed: u64,
+    max_walk_mins: u8,
+) -> Result<HexExplanation, QueryError> {
+    if hex_index >= walks.num_hexes() {
+        return Err(QueryError::HexOutOfBounds {
+            hex_index,
+            num_hexes: walks.num_hexes(),
+        });
+    }
+
+    let scheduled_run = run_raptor(timetable, query, None)?;
+    let mc = run_monte_carlo(timetable, delays, query, num_draws, seed)?;
+    Ok(explain_hex_from_results_with_max_walk(
+        hex_index,
+        timetable,
+        delays,
+        walks,
+        rents,
+        &scheduled_run,
+        &mc,
+        max_walk_mins,
+    ))
+}
+
+/// Explain the best route, walk time, scheduled/P50/P90 breakdown, legs, and
+/// dominant reliability risk for a single hex index.
+pub fn explain_hex(
+    hex_index: usize,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    walks: &WalkTable,
+    rents: Option<&RentTable>,
+    query: &RaptorQuery<'_>,
+    num_draws: u16,
+    seed: u64,
+) -> Result<HexExplanation, QueryError> {
+    explain_hex_with_max_walk(
+        hex_index,
+        timetable,
+        delays,
+        walks,
+        rents,
+        query,
+        num_draws,
+        seed,
+        MAX_WALK_MINS,
+    )
+}
+
+/// Explain a single hex using precomputed scheduled RAPTOR and Monte Carlo
+/// results, ignoring access edges exceeding `max_walk_mins`.
+pub fn explain_hex_from_results_with_max_walk(
+    hex_index: usize,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    walks: &WalkTable,
+    rents: Option<&RentTable>,
+    scheduled_run: &RaptorResult,
+    mc: &MonteCarloStationResult,
+    max_walk_mins: u8,
+) -> HexExplanation {
+    let h3_index = walks.hex_h3_indices[hex_index];
+    let best = best_access_for_hex(hex_index as u16, walks, mc, max_walk_mins);
+    build_hex_explanation(
+        hex_index,
+        h3_index,
+        best.best_station,
+        None,
+        best.scheduled_mins,
+        best.p50_mins,
+        best.p90_mins,
+        timetable,
+        delays,
+        rents,
+        scheduled_run,
+    )
+}
+
+/// Explain a single hex using precomputed scheduled RAPTOR and Monte Carlo results.
+pub fn explain_hex_from_results(
+    hex_index: usize,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    walks: &WalkTable,
+    rents: Option<&RentTable>,
+    scheduled_run: &RaptorResult,
+    mc: &MonteCarloStationResult,
+) -> HexExplanation {
+    explain_hex_from_results_with_max_walk(
+        hex_index,
+        timetable,
+        delays,
+        walks,
+        rents,
+        scheduled_run,
+        mc,
+        MAX_WALK_MINS,
+    )
+}
+
+/// Explain a single hex in the walk-and-cycle union, selecting the faster of
+/// walk vs cycle (breaking ties in favour of walk) and populating `access_mode`.
+pub fn explain_union_hex(
+    union_hex_index: usize,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    walks: &WalkTable,
+    cycles: &WalkTable,
+    union_index: &AccessUnionIndex,
+    rents: Option<&RentTable>,
+    query: &RaptorQuery<'_>,
+    num_draws: u16,
+    seed: u64,
+    max_walk_mins: u8,
+    max_cycle_mins: u8,
+) -> Result<HexExplanation, QueryError> {
+    if union_hex_index >= union_index.num_hexes() {
+        return Err(QueryError::HexOutOfBounds {
+            hex_index: union_hex_index,
+            num_hexes: union_index.num_hexes(),
+        });
+    }
+
+    let scheduled_run = run_raptor(timetable, query, None)?;
+    let mc = run_monte_carlo(timetable, delays, query, num_draws, seed)?;
+    Ok(explain_union_hex_from_results(
+        union_hex_index,
+        timetable,
+        delays,
+        walks,
+        cycles,
+        union_index,
+        rents,
+        &scheduled_run,
+        &mc,
+        max_walk_mins,
+        max_cycle_mins,
+    ))
+}
+
+/// Explain a single hex in the walk-and-cycle union using precomputed scheduled
+/// RAPTOR and Monte Carlo results.
+pub fn explain_union_hex_from_results(
+    union_hex_index: usize,
+    timetable: &Timetable,
+    delays: &DelayTable,
+    walks: &WalkTable,
+    cycles: &WalkTable,
+    union_index: &AccessUnionIndex,
+    rents: Option<&RentTable>,
+    scheduled_run: &RaptorResult,
+    mc: &MonteCarloStationResult,
+    max_walk_mins: u8,
+    max_cycle_mins: u8,
+) -> HexExplanation {
+    let h3_index = union_index.hex_h3_indices[union_hex_index];
+    let walk_best = walks
+        .find_hex_index(h3_index)
+        .map_or(HexAccessBest::UNREACHABLE, |id| {
+            best_access_for_hex(id as u16, walks, mc, max_walk_mins)
+        });
+    let cycle_best = cycles
+        .find_hex_index(h3_index)
+        .map_or(HexAccessBest::UNREACHABLE, |id| {
+            best_access_for_hex(id as u16, cycles, mc, max_cycle_mins)
+        });
+
+    let scheduled_mins = walk_best.scheduled_mins.min(cycle_best.scheduled_mins);
+    let p50_mins = walk_best.p50_mins.min(cycle_best.p50_mins);
+    let p90_mins = walk_best.p90_mins.min(cycle_best.p90_mins);
+
+    // Prefer walking when walk and cycle achieve the exact same scheduled total.
+    let (best_station, access_mode) = if cycle_best.scheduled_mins < walk_best.scheduled_mins {
+        (cycle_best.best_station, Some("cycle".to_owned()))
+    } else if walk_best.best_station.is_some() {
+        (walk_best.best_station, Some("walk".to_owned()))
+    } else {
+        (None, None)
+    };
+
+    build_hex_explanation(
+        union_hex_index,
+        h3_index,
+        best_station,
+        access_mode,
+        scheduled_mins,
+        p50_mins,
+        p90_mins,
+        timetable,
+        delays,
+        rents,
+        scheduled_run,
+    )
 }

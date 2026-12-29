@@ -4,8 +4,10 @@ use router_core::fixtures::{
     TimetableBuilder, build_benchmark_fixture, build_london_validation_fixture,
 };
 use router_core::monte_carlo::{
-    DEFAULT_NUM_DRAWS, combine_dual_pins, explain_hex, project_monte_carlo_to_hexes,
-    project_to_hexes, run_monte_carlo, run_monte_carlo_sequential,
+    AccessMode, AccessUnionIndex, DEFAULT_NUM_DRAWS, combine_dual_pins, explain_hex,
+    explain_hex_with_max_walk, explain_union_hex, project_monte_carlo_to_hexes,
+    project_monte_carlo_to_hexes_with_max_walk, project_monte_carlo_to_union_hexes,
+    project_to_hexes, project_to_hexes_with_max_walk, run_monte_carlo, run_monte_carlo_sequential,
 };
 use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult,
@@ -1722,4 +1724,193 @@ fn london_validation_fixture_covers_all_office_hubs_across_all_windows() {
         any_pm_differs_from_am,
         "weekday PM hex durations should differ from weekday AM on at least one hub"
     );
+}
+
+#[test]
+fn max_walk_filtering_matches_projection_and_explanation_1_to_1() {
+    let mut b = TimetableBuilder::new();
+    let s0 = b.add_stop("Fast Station");
+    let s1 = b.add_stop("Slow Station");
+    let dst = b.add_stop("Central Hub");
+    // Fast Station -> Central Hub: 08:50 -> 09:00 (10m transit).
+    let r0 = b.add_route("Fast Line", TransitMode::Tube, 1, vec![s0, dst]);
+    b.add_trip(
+        r0,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![530, 540],
+        vec![530, 540],
+    );
+    // Slow Station -> Central Hub: 08:35 -> 09:00 (25m transit).
+    let r1 = b.add_route("Slow Line", TransitMode::Tube, 2, vec![s1, dst]);
+    b.add_trip(
+        r1,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![515, 540],
+        vec![515, 540],
+    );
+    let tt = b.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // Hex 0: S0 walk 15m (total 25m) vs S1 walk 5m (total 30m).
+    // Hex 1: S0 walk 25m (total 35m), no S1 edge.
+    // Hex 2: S0 walk 0m (total 10m).
+    let walks = WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![
+            0x0891_94ad_1000_ffff,
+            0x0891_94ad_2000_ffff,
+            0x0891_94ad_3000_ffff,
+        ],
+        station_edge_offsets: vec![0, 3, 4, 4],
+        edge_hex_ids: vec![0, 1, 2, 0],
+        edge_walk_mins: vec![15, 25, 0, 5],
+    };
+    walks.validate().unwrap();
+
+    let target = [dst];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let mc = run_monte_carlo_sequential(&tt, &delays, &query, 10, 7).unwrap();
+
+    // Unfiltered (30m) matches legacy project_to_hexes identically.
+    assert_eq!(
+        project_to_hexes_with_max_walk(&mc.scheduled_mins, &walks, 30),
+        project_to_hexes(&mc.scheduled_mins, &walks)
+    );
+    assert_eq!(
+        project_to_hexes_with_max_walk(&mc.scheduled_mins, &walks, 30),
+        vec![25, 35, 10]
+    );
+
+    // At max_walk_mins = 10: Hex 0 falls back to S1 (30m, 5m walk); Hex 1 is pruned.
+    let proj_10 = project_monte_carlo_to_hexes_with_max_walk(&mc, &walks, 10);
+    assert_eq!(proj_10.scheduled_mins, vec![30, UNREACHABLE, 10]);
+
+    let exp0 = explain_hex_with_max_walk(0, &tt, &delays, &walks, None, &query, 10, 7, 10).unwrap();
+    assert_eq!(exp0.best_station_id, Some(s1));
+    assert_eq!(exp0.best_station_name.as_deref(), Some("Slow Station"));
+    assert_eq!(exp0.walk_mins, Some(5));
+    assert_eq!(exp0.scheduled_mins, proj_10.scheduled_mins[0]);
+    assert_eq!(exp0.p50_mins, proj_10.p50_mins[0]);
+    assert_eq!(exp0.p90_mins, proj_10.p90_mins[0]);
+    assert_eq!(exp0.legs.len(), 1);
+    assert_eq!(exp0.legs[0].from_stop_id, s1);
+
+    let exp1 = explain_hex_with_max_walk(1, &tt, &delays, &walks, None, &query, 10, 7, 10).unwrap();
+    assert_eq!(exp1.best_station_id, None);
+    assert_eq!(exp1.scheduled_mins, UNREACHABLE);
+    assert_eq!(exp1.p50_mins, UNREACHABLE);
+    assert_eq!(exp1.p90_mins, UNREACHABLE);
+    assert_eq!(exp1.legs, [] as [JourneyLeg; 0]);
+
+    // At max_walk_mins = 0: only Hex 2 remains reachable.
+    let proj_0 = project_monte_carlo_to_hexes_with_max_walk(&mc, &walks, 0);
+    assert_eq!(proj_0.scheduled_mins, vec![UNREACHABLE, UNREACHABLE, 10]);
+    let exp2 = explain_hex_with_max_walk(2, &tt, &delays, &walks, None, &query, 10, 7, 0).unwrap();
+    assert_eq!(exp2.best_station_id, Some(s0));
+    assert_eq!(exp2.walk_mins, Some(0));
+    assert_eq!(exp2.scheduled_mins, 10);
+}
+
+#[test]
+fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
+    assert_eq!(AccessMode::from_u8(0), Some(AccessMode::Walk));
+    assert_eq!(AccessMode::from_u8(1), Some(AccessMode::Cycle));
+    assert_eq!(AccessMode::from_u8(2), Some(AccessMode::WalkOrCycle));
+    assert_eq!(AccessMode::from_u8(3), None);
+    assert_eq!(AccessMode::Walk.as_str(), "walk");
+    assert_eq!(AccessMode::Cycle.as_str(), "cycle");
+
+    let mut b = TimetableBuilder::new();
+    let st = b.add_stop("Origin");
+    let dst = b.add_stop("Dest");
+    let r = b.add_route("Line", TransitMode::Tube, 1, vec![st, dst]);
+    b.add_trip(
+        r,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![520, 540],
+        vec![520, 540],
+    );
+    let tt = b.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    let h0 = 0x0891_94ad_1000_ffffu64;
+    let h1 = 0x0891_94ad_2000_ffffu64;
+    let h2 = 0x0891_94ad_3000_ffffu64;
+    let h3 = 0x0891_94ad_4000_ffffu64;
+    let h4 = 0x0891_94ad_5000_ffffu64;
+
+    // Walks covers H0 (4m), H1 (15m), H3 (8m).
+    let walks = WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![h0, h1, h3],
+        station_edge_offsets: vec![0, 3, 3],
+        edge_hex_ids: vec![0, 1, 2],
+        edge_walk_mins: vec![4, 15, 8],
+    };
+    // Cycles covers H1 (6m -> faster), H2 (10m -> cycle-only), H3 (8m -> tie), H4 (20m).
+    let cycles = WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![h1, h2, h3, h4],
+        station_edge_offsets: vec![0, 4, 4],
+        edge_hex_ids: vec![0, 1, 2, 3],
+        edge_walk_mins: vec![6, 10, 8, 20],
+    };
+    walks.validate().unwrap();
+    cycles.validate().unwrap();
+
+    let union = AccessUnionIndex::build(&walks, &cycles);
+    assert_eq!(union.hex_h3_indices, vec![h0, h1, h2, h3, h4]);
+    assert_eq!(union.walk_hex_to_union, vec![0, 1, 3]);
+    assert_eq!(union.cycle_hex_to_union, vec![1, 2, 3, 4]);
+
+    let target = [dst];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let mc = run_monte_carlo_sequential(&tt, &delays, &query, 10, 99).unwrap();
+
+    // Transit is 20m; filter walks at 15m and cycles at 15m (pruning H4's 20m cycle).
+    let proj = project_monte_carlo_to_union_hexes(&mc, &walks, &cycles, &union, 15, 15);
+    assert_eq!(proj.num_hexes, 5);
+    assert_eq!(proj.scheduled_mins, vec![24, 26, 30, 28, UNREACHABLE]);
+
+    let expected_modes = [
+        (0, Some("walk"), Some(4)),
+        (1, Some("cycle"), Some(6)),
+        (2, Some("cycle"), Some(10)),
+        (3, Some("walk"), Some(8)), // Tie broken in favour of walk.
+        (4, None, None),
+    ];
+    for (idx, expected_mode, expected_access_mins) in expected_modes {
+        let exp = explain_union_hex(
+            idx, &tt, &delays, &walks, &cycles, &union, None, &query, 10, 99, 15, 15,
+        )
+        .unwrap();
+        assert_eq!(exp.h3_index, union.hex_h3_indices[idx]);
+        assert_eq!(exp.access_mode.as_deref(), expected_mode);
+        assert_eq!(exp.walk_mins, expected_access_mins);
+        assert_eq!(exp.scheduled_mins, proj.scheduled_mins[idx]);
+        assert_eq!(exp.p50_mins, proj.p50_mins[idx]);
+        assert_eq!(exp.p90_mins, proj.p90_mins[idx]);
+    }
+
+    // Out-of-bounds union hex index returns HexOutOfBounds.
+    assert!(matches!(
+        explain_union_hex(
+            5, &tt, &delays, &walks, &cycles, &union, None, &query, 10, 99, 15, 15,
+        ),
+        Err(QueryError::HexOutOfBounds {
+            hex_index: 5,
+            num_hexes: 5,
+        })
+    ));
 }
