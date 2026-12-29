@@ -135,10 +135,8 @@ def _schedule(
 
 def _default_msn_lines() -> list[str]:
     """Return sample .MSN lines covering London commuter belt and Scotland."""
-    header = (
-        "A    FILE-SPEC=05 1.00 28/12/26 12.00.00   01"
-        "                 VG   99999   99999"
-    )
+    # Real ATOC .MSN headers place FILE-SPEC= at column index 30.
+    header = f"A{' ' * 29}FILE-SPEC=05 1.00 28/12/26 12.00.00   01           VG   99999"
     return [
         header,
         # King's Cross: E=530100, N=183000 -> 15301, 61830 (~51.531, -0.124).
@@ -223,13 +221,17 @@ def test_parse_msn_grid_coord_and_cif_date() -> None:
     assert _parse_msn_grid_coord("00000", offset=_MSN_NORTHING_OFFSET) is None
     assert _parse_msn_grid_coord("     ", offset=_MSN_EASTING_OFFSET) is None
 
-    # Real ATOC .MSN station lines verify easting 10000 / northing 60000 offsets.
+    # Real ATOC .MSN lines verify easting 10000 / northing 60000 offsets, and
+    # a FILE-SPEC= header at column index 30 is skipped even with digits in
+    # the coordinate columns.
     tiploc_map, _ = _parse_msn_records(
         [
+            f"A{' ' * 29}FILE-SPEC=05 1.00     15266 61813 5",
             "A    LONDON PADDINGTON             3PADTON PAD   PAD15266 6181315",
             "A    ABERDEEN                      2ABRDEENABD   ABD13942 68058 5",
         ]
     )
+    assert set(tiploc_map) == {"PADTON", "ABRDEEN"}
     assert tiploc_map["PADTON"].lat == pytest.approx(51.5164, abs=0.0005)
     assert tiploc_map["PADTON"].lon == pytest.approx(-0.1768, abs=0.0005)
     assert tiploc_map["ABRDEEN"].lat == pytest.approx(57.1431, abs=0.0005)

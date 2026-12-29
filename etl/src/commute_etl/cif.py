@@ -16,7 +16,7 @@ from typing import Any
 import polars as pl
 from pyproj import Transformer
 
-from commute_etl.rents import _is_same_file
+from commute_etl.rents import _is_same_file, _parse_iso_date
 from commute_etl.tfl import _write_parquet_atomic
 from commute_etl.timetable import MAX_STOP_TIME_MINS
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
@@ -93,7 +93,6 @@ TOC_NAMES: Mapping[str, str] = {
     "XC": "CrossCountry",
 }
 
-_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SPACE_RE = re.compile(r"\s+")
 _WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z]+)*")
 _LOWERCASE_CONNECTORS = frozenset(
@@ -171,28 +170,6 @@ class _StpSlot:
     overlay: tuple[int, int, _ResolvedTrip | None] | None = None
     permanent: tuple[int, int, _ResolvedTrip | None] | None = None
     new_trips: list[_ResolvedTrip] = field(default_factory=list)
-
-
-def _parse_iso_date(value: str) -> date:
-    """Parse a strict YYYY-MM-DD date string for CLI arguments.
-
-    Args:
-        value: Raw CLI date string.
-
-    Returns:
-        Parsed date instance.
-
-    Raises:
-        argparse.ArgumentTypeError: If value is not a valid YYYY-MM-DD date.
-    """
-    if not _ISO_DATE_RE.fullmatch(value):
-        raise argparse.ArgumentTypeError(f"Invalid date {value!r}: expected YYYY-MM-DD")
-    try:
-        return date.fromisoformat(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"Invalid date {value!r}: expected YYYY-MM-DD"
-        ) from exc
 
 
 def normalize_station_name(raw: str) -> str:
@@ -302,7 +279,7 @@ def _parse_msn_records(
         if len(line) < 63 or not line.startswith("A"):
             continue
         # Skip the ATOC .MSN header line, which also begins with 'A'.
-        if line[5:15] == "FILE-SPEC=":
+        if "FILE-SPEC=" in line[:45]:
             continue
 
         tiploc = line[36:43].strip()
