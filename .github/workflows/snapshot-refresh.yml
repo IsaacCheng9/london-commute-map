@@ -31,6 +31,16 @@ on:
         required: false
         type: string
         default: "snapshots"
+      tfl_service_status:
+        description: "Optional TfL Service Status Messages CSV/Parquet (URL or r2://<key>)"
+        required: false
+        type: string
+        default: ""
+      tfl_operated:
+        description: "Optional TfL Service Operated % CSV/Parquet (URL or r2://<key>)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -83,6 +93,8 @@ jobs:
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days || '28' }}
           SNAPSHOT_PREFIX: ${{ inputs.prefix || 'snapshots' }}
+          TFL_SERVICE_STATUS_SOURCE: ${{ inputs.tfl_service_status || vars.TFL_SERVICE_STATUS_SOURCE || '' }}
+          TFL_OPERATED_SOURCE: ${{ inputs.tfl_operated || vars.TFL_OPERATED_SOURCE || '' }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -99,6 +111,14 @@ jobs:
 
           if [ -n "$SNAPSHOT_ID" ]; then
             args+=(--snapshot-id "$SNAPSHOT_ID")
+          fi
+
+          if [ -n "$TFL_SERVICE_STATUS_SOURCE" ]; then
+            args+=(--tfl-service-status "$TFL_SERVICE_STATUS_SOURCE")
+          fi
+
+          if [ -n "$TFL_OPERATED_SOURCE" ]; then
+            args+=(--tfl-operated "$TFL_OPERATED_SOURCE")
           fi
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then

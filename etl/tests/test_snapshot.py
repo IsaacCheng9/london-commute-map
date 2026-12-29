@@ -12,7 +12,7 @@ import h3
 import polars as pl
 import pytest
 
-from commute_etl import r2, snapshot
+from commute_etl import cli, r2, snapshot
 from commute_etl.delays import parse_delays_binary
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
@@ -1377,3 +1377,92 @@ def test_publish_snapshot_uses_r2_store_from_env_by_default(
         *(f"snapshots/env-v1/{name}" for name in SNAPSHOT_BINARY_FILES),
         "snapshots/env-v1/manifest.json",
     ]
+
+
+def test_build_snapshot_wires_tfl_service_status_and_operated_cli_and_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wire --tfl-service-status and --tfl-operated through snapshot build."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    status_dir = tmp_path / "service_status"
+    status_dir.mkdir()
+    (status_dir / "lu.csv").write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Victoria,05/01/2026 07:00:00,05/01/2026 08:00:00,Minor Delays\n",
+        encoding="utf-8",
+    )
+    operated_csv = tmp_path / "operated.csv"
+    operated_csv.write_text(
+        "Line,Service Operated %\nVictoria,96.5%\nDLR,98.0%\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "snap_perf"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        tfl_service_status_path=status_dir,
+        tfl_operated_path=operated_csv,
+        osm_path=osm,
+        snapshot_id="perf-v1",
+    )
+    # Victoria gets AM + PM from service status; DLR gets line-wide operated.
+    assert result.delays_num_profiles == 3
+    assert result.manifest.delay_profiles == 3
+    assert "delay profiles" in result.manifest.coverage_note
+    # Both Victoria AM and DLR Saturday trips received non-sentinel profile IDs.
+    tt_bytes = (out_dir / "timetable.bin").read_bytes()
+    assert struct.pack("<H", 0xFFFF) not in tt_bytes[36:]
+
+    # CLI wiring accepts --tfl-service-status and --tfl-operated.
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli_out = tmp_path / "snap_perf_cli"
+    code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(stop_times),
+            "--tfl-service-status",
+            str(status_dir),
+            "--tfl-operated",
+            str(operated_csv),
+            "--osm",
+            str(osm),
+            "--out-dir",
+            str(cli_out),
+            "--snapshot-id",
+            "perf-cli",
+        ]
+    )
+    assert code == 0
+    assert validate_snapshot_dir(cli_out).delays_num_profiles == 3
+
+    # Validation guards reject missing paths and directory for --tfl-operated.
+    with pytest.raises(ValueError, match="--tfl-service-status path does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "bad1",
+            stop_times_path=stop_times,
+            tfl_service_status_path=tmp_path / "missing.csv",
+            osm_path=osm,
+        )
+    with pytest.raises(ValueError, match="--tfl-operated is a directory"):
+        build_snapshot(
+            out_dir=tmp_path / "bad2",
+            stop_times_path=stop_times,
+            tfl_operated_path=status_dir,
+            osm_path=osm,
+        )
+    collide_dir = tmp_path / "bad3"
+    collide_dir.mkdir()
+    collide_file = collide_dir / "delays.bin"
+    collide_file.write_text("Line,Service Operated %\nDLR,98.0%\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=collide_dir,
+            stop_times_path=stop_times,
+            tfl_operated_path=collide_file,
+            osm_path=osm,
+        )
