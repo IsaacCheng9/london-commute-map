@@ -23,6 +23,8 @@ from commute_etl.delays import (
     fit_ejt_quantiles,
     load_delay_profiles,
     load_ejt_profiles,
+    load_tfl_operated_pct,
+    load_tfl_service_status_profiles,
     normalize_line_name,
     parse_delays_binary,
     serialize_delays,
@@ -273,6 +275,11 @@ def test_parse_delays_binary_rejects_corrupt_payloads(raw: bytes, match: str) ->
         ("W&C", "Waterloo & City"),
         ("Waterloo and City line", "Waterloo & City"),
         ("waterloo-city", "Waterloo & City"),
+        ("overground", "Overground"),
+        ("Overground", "Overground"),
+        ("London Overground", "Overground"),
+        ("london-overground", "Overground"),
+        ("London Overground line", "Overground"),
     ],
 )
 def test_normalize_line_name(raw: str, expected: str) -> None:
@@ -1087,3 +1094,336 @@ def test_live_loaders_filter_out_of_window_observations(tmp_path: Path) -> None:
             tfl_arrivals_path=arrivals_pq,
             min_live_samples=50,
         )
+
+
+def test_tfl_service_status_csv_parquet_dir_and_combined_ch_expansion(
+    tmp_path: Path,
+) -> None:
+    """Parse Service Status CSV/Parquet/dirs, expand C&H, and avoid double count."""
+    status_dir = tmp_path / "service_status"
+    status_dir.mkdir()
+
+    # Single weekday (Mon 2026-01-05, GMT): AM 06:00-10:00 (240m),
+    # PM 16:00-21:00 (300m).
+    # Victoria AM: Minor Delays 07:00-09:00 overlapped by Severe 08:00-08:30.
+    # Net: 120m Good, 90m Minor (0.03, 300s), 30m Severe (0.15, 900s).
+    # Weighted cancel = (90*0.03 + 30*0.15) / 240 = 0.03 -> 300 bps.
+    csv_path = status_dir / "part1.csv"
+    csv_path.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status,Status Message Details\n"
+        "Victoria,05/01/2026 07:00:00,05/01/2026 09:00:00,Minor Delays,Signal fault\n"
+        "Victoria,05/01/2026 08:00,05/01/2026 08:30,Severe Delays,Escalated\n"
+        "C&H,2026-01-05 16:00:00,2026-01-05 18:30:00,Part Suspended,Track fault\n"
+        "Circle & Hammersmith,2026-01-05 18:30:00,2026-01-05 19:00:00,"
+        "Reduced Service,Recovery\n"
+        # Reversed and malformed rows should be skipped cleanly.
+        "Victoria,05/01/2026 09:00:00,05/01/2026 08:00:00,Suspended,Reversed\n"
+        "Victoria,not-a-date,05/01/2026 09:30:00,Suspended,Malformed\n",
+        encoding="utf-8",
+    )
+
+    # Second file (Parquet) with alternate column aliases and ISO-8601 UTC times.
+    pq_path = status_dir / "part2.parquet"
+    pl.DataFrame(
+        [
+            {
+                "line_name": "H&C / Circle",
+                "start_time": "2026-01-05T06:00:00Z",
+                "end_time": "2026-01-05T07:00:00Z",
+                "severity": "Planned Work",
+            },
+            {
+                "line_name": "Circle and Hammersmith & City",
+                "start_time": "2026-01-05T06:30:00Z",
+                "end_time": "2026-01-05T07:00:00Z",
+                "severity": "Not Running",
+            },
+            {
+                "line_name": "Hammersmith & City and Circle",
+                "start_time": "2026-01-05T09:00:00Z",
+                "end_time": "2026-01-05T09:30:00Z",
+                "severity": "Special Service",
+            },
+        ]
+    ).write_parquet(pq_path)
+
+    profiles = load_tfl_service_status_profiles(status_dir)
+    assert ("Victoria", WINDOW_WEEKDAY_AM) in profiles
+    assert ("Victoria", WINDOW_WEEKDAY_PM) in profiles
+    assert ("Circle", WINDOW_WEEKDAY_AM) in profiles
+    assert ("Hammersmith & City", WINDOW_WEEKDAY_AM) in profiles
+    assert ("Circle", WINDOW_WEEKDAY_PM) in profiles
+    assert ("Hammersmith & City", WINDOW_WEEKDAY_PM) in profiles
+    # Monday-only span has no Saturday Late window.
+    assert ("Victoria", WINDOW_SATURDAY_LATE) not in profiles
+
+    vic_am = profiles["Victoria", WINDOW_WEEKDAY_AM]
+    assert vic_am.source == "tfl_service_status"
+    assert vic_am.p_cancel_bps == 300
+    # 50% Good (0), 37.5% Minor (300), 12.5% Severe (900).
+    assert vic_am.delay_quantiles_s == (0, 0, 0, 300, 300, 300, 900, 900, 900)
+
+    vic_pm = profiles["Victoria", WINDOW_WEEKDAY_PM]
+    assert vic_pm.p_cancel_bps == 0
+    assert vic_pm.delay_quantiles_s == (0,) * 9
+
+    # Circle and Hammersmith & City must get identical profiles from combined labels.
+    assert (
+        profiles["Circle", WINDOW_WEEKDAY_AM].p_cancel_bps
+        == profiles["Hammersmith & City", WINDOW_WEEKDAY_AM].p_cancel_bps
+    )
+    assert (
+        profiles["Circle", WINDOW_WEEKDAY_AM].delay_quantiles_s
+        == profiles["Hammersmith & City", WINDOW_WEEKDAY_AM].delay_quantiles_s
+    )
+    # AM: 30m Planned Work (0.5), 30m Not Running (1.0), 30m Special (0.1), 150m Good.
+    expected_ch_am_bps = round(((30 * 0.5 + 30 * 1.0 + 30 * 0.1) / 240) * 10_000)
+    assert profiles["Circle", WINDOW_WEEKDAY_AM].p_cancel_bps == expected_ch_am_bps
+    # PM (300m): 150m Part Suspended (0.5), 30m Reduced (0.25), 120m Good.
+    expected_ch_pm_bps = round(((150 * 0.5 + 30 * 0.25) / 300) * 10_000)
+    assert profiles["Circle", WINDOW_WEEKDAY_PM].p_cancel_bps == expected_ch_pm_bps
+
+
+def test_tfl_service_status_dst_transitions_and_service_closed_exclusion(
+    tmp_path: Path,
+) -> None:
+    """Handle Europe/London DST nights accurately and exclude Service Closed."""
+    # Spring-forward night: Sat 2026-03-28 22:30 GMT -> Sun 2026-03-29 03:00 BST
+    # is 210 actual minutes (01:00-02:00 does not exist).
+    spring_csv = tmp_path / "spring.csv"
+    spring_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        # Central: 23:30 GMT -> 02:30 BST = 120 actual mins Severe Delays.
+        "Central,28/03/2026 23:30:00,29/03/2026 02:30:00,Severe Delays\n"
+        # Bakerloo: 22:30-23:30 Minor Delays (60m), 00:30-03:00 Service Closed (90m).
+        # Operating minutes = 210 - 90 = 120m -> 60/120 * 0.03 = 150 bps.
+        "Bakerloo,28/03/2026 22:30:00,28/03/2026 23:30:00,Minor Delays\n"
+        "Bakerloo,29/03/2026 00:30:00,29/03/2026 03:00:00,Service Closed\n",
+        encoding="utf-8",
+    )
+    spring_profiles = load_tfl_service_status_profiles(spring_csv)
+    cen_spring = spring_profiles["Central", WINDOW_SATURDAY_LATE]
+    assert cen_spring.p_cancel_bps == round((120 / 210) * 0.15 * MAX_CANCEL_BPS)
+    bak_spring = spring_profiles["Bakerloo", WINDOW_SATURDAY_LATE]
+    assert bak_spring.p_cancel_bps == round((60 / 120) * 0.03 * MAX_CANCEL_BPS)
+
+    # Fall-back night: Sat 2026-10-24 22:30 BST -> Sun 2026-10-25 03:00 GMT
+    # is 330 actual minutes (01:00-02:00 occurs twice).
+    autumn_csv = tmp_path / "autumn.csv"
+    autumn_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        # 23:30 BST -> 02:30 GMT = 240 actual mins Suspended (1.0).
+        "Jubilee,24/10/2026 23:30:00,25/10/2026 02:30:00,Suspended\n"
+        # Ambiguous naive fall-back interval: 01:45 BST -> 01:15 GMT = 30 mins.
+        "Victoria,25/10/2026 01:45:00,25/10/2026 01:15:00,Closed\n",
+        encoding="utf-8",
+    )
+    autumn_profiles = load_tfl_service_status_profiles(autumn_csv)
+    jub_autumn = autumn_profiles["Jubilee", WINDOW_SATURDAY_LATE]
+    assert jub_autumn.p_cancel_bps == round((240 / 330) * 1.0 * MAX_CANCEL_BPS)
+    vic_autumn = autumn_profiles["Victoria", WINDOW_SATURDAY_LATE]
+    assert vic_autumn.p_cancel_bps == round((30 / 330) * 1.0 * MAX_CANCEL_BPS)
+
+    # Sunday early-morning-only interval (00:30-01:30) still maps to Saturday Late.
+    sun_early_csv = tmp_path / "sun_early.csv"
+    sun_early_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Northern,11/01/2026 00:30:00,11/01/2026 01:30:00,Bus Service\n",
+        encoding="utf-8",
+    )
+    sun_profiles = load_tfl_service_status_profiles(sun_early_csv)
+    assert set(sun_profiles) == {("Northern", WINDOW_SATURDAY_LATE)}
+    assert sun_profiles["Northern", WINDOW_SATURDAY_LATE].p_cancel_bps == round(
+        (60 / 270) * 0.25 * MAX_CANCEL_BPS
+    )
+
+
+@pytest.mark.parametrize(
+    ("csv_text", "match"),
+    [
+        ("Line,Start Date/Time,End Date/Time,Service Status\n", "zero valid"),
+        (
+            "Line,Start Date/Time,Service Status\n"
+            "Victoria,05/01/2026 08:00,Minor Delays\n",
+            "missing required columns",
+        ),
+        (
+            "Line,Start Date/Time,End Date/Time,Service Status\n"
+            "Victoria,05/01/2026 09:00,05/01/2026 08:00,Minor Delays\n"
+            "Victoria,bad-ts,05/01/2026 09:00,Minor Delays\n",
+            "zero valid",
+        ),
+        (
+            "Line,Start Date/Time,End Date/Time,Service Status\n"
+            "Victoria,05/01/2026 01:00,05/01/2026 05:00,Service Closed\n",
+            "zero valid",
+        ),
+    ],
+)
+def test_tfl_service_status_invalid_inputs_raise_value_error(
+    tmp_path: Path, csv_text: str, match: str
+) -> None:
+    """Reject empty, missing-column, closed-only, or all-malformed inputs."""
+    bad = tmp_path / "bad_status.csv"
+    bad.write_text(csv_text, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        load_tfl_service_status_profiles(bad)
+
+
+def test_tfl_operated_long_and_wide_formats_recent_periods_and_dlr(
+    tmp_path: Path,
+) -> None:
+    """Parse long and wide Service Operated % CSV/Parquet with recent slicing."""
+    long_csv = tmp_path / "operated_long.csv"
+    long_csv.write_text(
+        "Line Name,Financial Year,Period,Service Operated %\n"
+        "Victoria,2023/24,P01,80.0%\n"
+        "Victoria,2025/26,P02,97.0%\n"
+        "Victoria,2025/26,P10,99.0%\n"
+        "Victoria,2025/26,P11,N/A\n"
+        "DLR,2025/26,P02,98.0\n"
+        "DLR,2025/26,P10,98.4%\n"
+        "All Underground,2025/26,P10,95.0%\n",
+        encoding="utf-8",
+    )
+    long_res = load_tfl_operated_pct(long_csv, recent_periods=2)
+    assert long_res == {"DLR": 98.2, "Victoria": 98.0}
+
+    wide_csv = tmp_path / "operated_wide.csv"
+    wide_csv.write_text(
+        "Financial Year,Period,Victoria,Bakerloo,C&H,DLR,"
+        "All Underground,Network,Total,LU Total\n"
+        "2023/24,P01,82.0%,85.0%,80.0%,90.0%,84.0%,84.0%,84.0%,84.0%\n"
+        "2025/26,P02,96.0%,94.0%,92.0%,98.0%,95.0%,95.0%,95.0%,95.0%\n"
+        "2025/26,P10,98.0%,-,-,99.0%,96.0%,96.0%,96.0%,96.0%\n"
+        "2025/26,P11,..,96.0%,94.0%,,96.0%,96.0%,96.0%,96.0%\n",
+        encoding="utf-8",
+    )
+    wide_res = load_tfl_operated_pct(wide_csv, recent_periods=2)
+    assert sorted(wide_res) == [
+        "Bakerloo",
+        "Circle",
+        "DLR",
+        "Hammersmith & City",
+        "Victoria",
+    ]
+    assert wide_res["Victoria"] == 97.0
+    assert wide_res["Bakerloo"] == 95.0
+    assert wide_res["Circle"] == 93.0
+    assert wide_res["Hammersmith & City"] == 93.0
+    assert wide_res["DLR"] == 98.5
+
+    # Parquet wide table yields identical values.
+    wide_pq = tmp_path / "operated_wide.parquet"
+    pl.read_csv(wide_csv, infer_schema_length=None).write_parquet(wide_pq)
+    assert load_tfl_operated_pct(wide_pq, recent_periods=2) == wide_res
+
+
+@pytest.mark.parametrize(
+    ("csv_text", "match"),
+    [
+        ("Line,Service Operated %\n", "is empty"),
+        ("Period,Foo,Bar\nP01,95.0,96.0\n", "neither long format"),
+        ("Line,Service Operated %\nVictoria,105.0%\n", "out of \\[0, 100\\]"),
+        ("Line,Service Operated %\nVictoria,-1.0\n", "out of \\[0, 100\\]"),
+        ("Line,Service Operated %\nVictoria,-\nDLR,..\n", "no valid percentage"),
+    ],
+)
+def test_tfl_operated_invalid_inputs_raise_value_error(
+    tmp_path: Path, csv_text: str, match: str
+) -> None:
+    """Reject empty, unrecognised, out-of-range, or all-suppressed operated tables."""
+    bad = tmp_path / "bad_operated.csv"
+    bad.write_text(csv_text, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        load_tfl_operated_pct(bad)
+
+
+def test_build_tfl_delays_precedence_live_status_ejt_operated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify precedence: live > tfl_service_status > ejt > tfl_operated."""
+    # Operated % covers Victoria (96.0% -> 400 bps), Central (95.0% -> 500 bps),
+    # and DLR (98.0% -> 200 bps, unoperated 2% -> implied EJT 1.0m).
+    operated_csv = tmp_path / "operated.csv"
+    operated_csv.write_text(
+        "Period,Victoria,Central,DLR,Piccadilly\n2025/26 P10,96.0%,95.0%,98.0%,40.0%\n",
+        encoding="utf-8",
+    )
+    # EJT covers Central only.
+    ejt_csv = tmp_path / "ejt.csv"
+    ejt_csv.write_text(
+        "line,ejt_mins,operated_pct\nCentral,4.0,95.5\n", encoding="utf-8"
+    )
+    # Service Status covers Victoria on Mon 2026-01-05:
+    # AM has 60m Minor Delays -> status cancel = 60/240 * 0.03 = 75 bps (< 400 bps
+    # from operated %, so operated % floors Victoria AM/PM to 400 bps!).
+    status_csv = tmp_path / "service_status.csv"
+    status_csv.write_text(
+        "Line,Start Date/Time,End Date/Time,Service Status\n"
+        "Victoria,05/01/2026 07:00:00,05/01/2026 08:00:00,Minor Delays\n",
+        encoding="utf-8",
+    )
+    # Live statuses cover Victoria AM with 50 polls (10 Severe -> 300 bps).
+    live_pq = tmp_path / "live_statuses.parquet"
+    _make_status_frame(
+        line_id="victoria",
+        line_name="Victoria",
+        start_utc=datetime(2026, 1, 5, 8, 0, tzinfo=UTC),
+        severities=[10] * 40 + [6] * 10,
+    ).write_parquet(live_pq)
+
+    out_bin = tmp_path / "delays.bin"
+    result = build_tfl_delays(
+        out_path=out_bin,
+        ejt_path=ejt_csv,
+        tfl_service_status_path=status_csv,
+        tfl_operated_path=operated_csv,
+        tfl_statuses_path=live_pq,
+        min_live_samples=50,
+    )
+    by_key = {(p.line, p.window_mask): p for p in result.profiles}
+
+    # 1. Victoria AM: live overrides tfl_service_status.
+    assert by_key["Victoria", WINDOW_WEEKDAY_AM].source == "live"
+    assert by_key["Victoria", WINDOW_WEEKDAY_AM].p_cancel_bps == 300
+    # 2. Victoria PM: tfl_service_status, floored by operated % (400 bps).
+    assert by_key["Victoria", WINDOW_WEEKDAY_PM].source == "tfl_service_status"
+    assert by_key["Victoria", WINDOW_WEEKDAY_PM].p_cancel_bps == 400
+    # Victoria has service_status so it does not emit a separate tfl_operated row.
+    assert ("Victoria", WINDOW_ALL) not in by_key
+    # 3. Central: EJT overrides tfl_operated.
+    assert by_key["Central", WINDOW_ALL].source == "ejt"
+    assert by_key["Central", WINDOW_ALL].p_cancel_bps == 450
+    # 4. DLR & Piccadilly: tfl_operated fallback (Piccadilly EJT proxy capped at 15m).
+    dlr = by_key["DLR", WINDOW_ALL]
+    assert dlr.source == "tfl_operated"
+    assert dlr.p_cancel_bps == 200
+    assert dlr.delay_quantiles_s == fit_ejt_quantiles(1.0)
+    picc = by_key["Piccadilly", WINDOW_ALL]
+    assert picc.source == "tfl_operated"
+    assert picc.p_cancel_bps == 6000
+    assert picc.delay_quantiles_s == fit_ejt_quantiles(15.0)
+
+    # CLI wiring works end-to-end with --tfl-service-status and --tfl-operated.
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli_out = tmp_path / "cli_delays.bin"
+    code = cli.main(
+        [
+            "delays",
+            "build",
+            "--tfl-service-status",
+            str(status_csv),
+            "--tfl-operated",
+            str(operated_csv),
+            "--out",
+            str(cli_out),
+        ]
+    )
+    assert code == 0
+    stdout = capsys.readouterr().out
+    assert "tfl_service_status" in stdout
+    assert "tfl_operated" in stdout
+    assert parse_delays_binary(cli_out.read_bytes()).num_profiles == 5

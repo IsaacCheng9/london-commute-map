@@ -1,16 +1,17 @@
 """Build the `delays.bin` (LCMD v1) reliability snapshot from TfL data."""
 
 import argparse
+import bisect
 import contextlib
 import json
 import math
 import re
 import struct
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -79,6 +80,10 @@ _EJT_LOGNORMAL_SIGMA = 0.85
 # is absent, capped below severe-disruption levels.
 _EJT_FALLBACK_CANCEL_BPS_PER_MIN = 35.0
 _EJT_FALLBACK_CANCEL_MAX_BPS = 1500
+# Conservative EJT proxy when only Service Operated % is available (e.g. DLR):
+# 0.5 EJT minutes per percentage point unoperated, capped at 15 minutes.
+_OPERATED_EJT_MINS_PER_UNOPERATED_PCT = 0.5
+_OPERATED_MAX_EJT_MINS = 15.0
 
 # Ignore artificial gaps across service-day boundaries in arrival headways.
 _MAX_HEADWAY_S = 3600
@@ -114,8 +119,9 @@ _LINE_ALIASES: dict[str, str] = {
     "w and c": "Waterloo & City",
     "elizabeth": "Elizabeth",
     "elizabeth-line": "Elizabeth",
-    "london overground": "London Overground",
-    "london-overground": "London Overground",
+    "overground": "Overground",
+    "london overground": "Overground",
+    "london-overground": "Overground",
     "liberty": "Liberty",
     "lioness": "Lioness",
     "mildmay": "Mildmay",
@@ -133,21 +139,84 @@ _EJT_VALUE_ALIASES: tuple[str, ...] = (
     "ejt",
 )
 _EJT_OPERATED_ALIASES: tuple[str, ...] = (
+    "service_operated_pct",
     "scheduled_operated_pct",
     "pct_scheduled_operated",
     "operated_pct",
+    "service_operated",
 )
 _EJT_YEAR_ALIASES: tuple[str, ...] = ("financial_year", "year")
-_EJT_PERIOD_ALIASES: tuple[str, ...] = ("period", "reporting_period", "date")
+_EJT_PERIOD_ALIASES: tuple[str, ...] = (
+    "period",
+    "reporting_period",
+    "period_and_financial_year",
+    "financial_year_and_period",
+    "date",
+)
+
+_SERVICE_STATUS_LINE_ALIASES: tuple[str, ...] = ("line", "line_name")
+_SERVICE_STATUS_START_ALIASES: tuple[str, ...] = (
+    "start_date_time",
+    "start_datetime",
+    "start_time",
+    "start",
+)
+_SERVICE_STATUS_END_ALIASES: tuple[str, ...] = (
+    "end_date_time",
+    "end_datetime",
+    "end_time",
+    "end",
+)
+_SERVICE_STATUS_TEXT_ALIASES: tuple[str, ...] = (
+    "service_status",
+    "status",
+    "status_description",
+    "severity",
+)
 
 _STATUS_SEVERITY_ALIASES: tuple[str, ...] = ("severity_code", "status_severity")
-_LINE_SUFFIX_RE = re.compile(r"(?:^|\s+)line$", re.IGNORECASE)
+_LINE_SUFFIX_RE = re.compile(r"(?:^|\s+)lines?$", re.IGNORECASE)
 _SPACE_RE = re.compile(r"\s+")
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
+_TABULAR_SUFFIXES: frozenset[str] = frozenset({".csv", ".parquet", ".pq"})
+_KNOWN_TFL_LINES: frozenset[str] = frozenset(_LINE_ALIASES.values())
+_COMBINED_CIRCLE_HC_LINES: tuple[str, str] = ("Circle", "Hammersmith & City")
+_COMBINED_CIRCLE_HC_ALIASES: frozenset[str] = frozenset(
+    {"c&h", "c & h", "c and h", "c/h", "c / h"}
+)
+_SUMMARY_LINE_KEYS: frozenset[str] = frozenset(
+    {
+        "all_underground",
+        "all_lines",
+        "all_lu",
+        "network",
+        "network_total",
+        "total",
+        "lu_total",
+        "underground_total",
+        "london_underground",
+        "london_underground_total",
+        "grand_total",
+    }
+)
+_SUPPRESSED_CELL_TOKENS: frozenset[str] = frozenset(
+    {"", "-", "--", "..", "...", "n/a", "na", "null", "none", "*"}
+)
+_LOCAL_TIMESTAMP_FORMATS: tuple[str, ...] = (
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%d-%m-%Y %H:%M:%S",
+    "%d-%m-%Y %H:%M",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d %H:%M",
+)
 
 # Non-operating TfL statusSeverity codes (normal overnight closures) excluded
 # from live reliability samples so closed hours do not dilute active service.
 _NON_OPERATING_SEVERITIES = frozenset({20})  # Service Closed
+_NON_OPERATING_STATUS_TEXTS: frozenset[str] = frozenset({"service closed"})
 
 # Map TfL Unified API statusSeverity codes to (cancel weight, implied delay s).
 # Good Service (10) and non-delay informational codes (e.g. 17-19) resolve to
@@ -165,6 +234,30 @@ _SEVERITY_IMPACTS: dict[int, tuple[float, int]] = {
     9: (0.03, 300),  # Minor Delays
     11: (0.50, 1200),  # Part Closed
     16: (1.00, 1800),  # Not Running
+}
+
+# Map normalised TfL Service Status text to the same impact scale as
+# _SEVERITY_IMPACTS.
+_STATUS_TEXT_IMPACTS: dict[str, tuple[float, int]] = {
+    "good service": (0.0, 0),
+    "no issues": (0.0, 0),
+    "information": (0.0, 0),
+    "minor delays": (0.03, 300),
+    "severe delays": (0.15, 900),
+    "reduced service": (0.25, 720),
+    "bus service": (0.25, 720),
+    "replacement bus": (0.25, 720),
+    "part suspended": (0.50, 1200),
+    "part closure": (0.50, 1200),
+    "part closed": (0.50, 1200),
+    "planned closure": (0.50, 1200),
+    "planned work": (0.50, 1200),
+    "planned works": (0.50, 1200),
+    "suspended": (1.00, 1800),
+    "closed": (1.00, 1800),
+    "not running": (1.00, 1800),
+    "no service": (1.00, 1800),
+    "special service": (0.10, 480),
 }
 
 
@@ -254,6 +347,48 @@ def normalize_line_name(raw: str) -> str:
         return _LINE_ALIASES[hyphen_free]
 
     return stripped
+
+
+def _expand_line_names(raw: str) -> tuple[str, ...]:
+    """Expand combined TfL line labels into canonical line names.
+
+    TfL performance tables often report Circle and Hammersmith & City jointly
+    (e.g. 'C&H', 'Circle & Hammersmith', 'H&C / Circle', or 'Circle and
+    Hammersmith & City'). Single line labels resolve via `normalize_line_name`.
+
+    Args:
+        raw: Raw line label from a TfL table or column header.
+
+    Returns:
+        Non-empty tuple of canonical line names.
+
+    Raises:
+        ValueError: If raw is empty or whitespace-only.
+    """
+    collapsed = _SPACE_RE.sub(" ", raw.strip())
+    if not collapsed:
+        raise ValueError("Line name must not be empty")
+    stripped = _LINE_SUFFIX_RE.sub("", collapsed).strip()
+    if not stripped:
+        raise ValueError(f"Line name must not be empty: {raw!r}")
+
+    lower = stripped.lower()
+    if lower in _COMBINED_CIRCLE_HC_ALIASES:
+        return _COMBINED_CIRCLE_HC_LINES
+    if "circle" in lower and (
+        "hammersmith" in lower
+        or "h&c" in lower
+        or "h & c" in lower
+        or "h and c" in lower
+    ):
+        return _COMBINED_CIRCLE_HC_LINES
+    return (normalize_line_name(stripped),)
+
+
+def _is_summary_line_label(raw: str) -> bool:
+    """Return True when a line label or wide column represents a network total."""
+    key = _normalize_col_key(raw)
+    return key in _SUMMARY_LINE_KEYS or key.startswith("all_") or key.endswith("_total")
 
 
 def _validate_int_in_range(value: Any, *, low: int, high: int, label: str) -> int:
@@ -725,6 +860,603 @@ def load_ejt_profiles(
         )
 
     return profiles
+
+
+def _resolve_tabular_files(source: Path | Sequence[Path], *, label: str) -> list[Path]:
+    """Expand one or more CSV/Parquet files or directories into sorted paths.
+
+    Args:
+        source: Single file/directory path or sequence of paths.
+        label: Option label for error messages.
+
+    Returns:
+        Sorted list of `.csv`, `.parquet`, or `.pq` file paths.
+
+    Raises:
+        ValueError: If a path does not exist, has an unsupported extension, or
+            a directory contains no CSV/Parquet files.
+    """
+    roots = [source] if isinstance(source, Path) else list(source)
+    files: list[Path] = []
+    for root in roots:
+        if not root.exists():
+            raise ValueError(f"{label} path does not exist: {root}")
+        if root.is_dir():
+            matched = sorted(
+                p
+                for p in root.rglob("*")
+                if p.is_file() and p.suffix.lower() in _TABULAR_SUFFIXES
+            )
+            if not matched:
+                raise ValueError(
+                    f"No CSV or Parquet files found under {label} directory: {root}"
+                )
+            files.extend(matched)
+        else:
+            if root.suffix.lower() not in _TABULAR_SUFFIXES:
+                raise ValueError(
+                    f"Unsupported input format for {root}: expected .csv or .parquet"
+                )
+            files.append(root)
+    if not files:
+        raise ValueError(f"No CSV or Parquet files provided for {label}")
+    return files
+
+
+def _parse_london_timestamp(raw: Any) -> tuple[datetime, bool] | None:
+    """Parse a CSV/Parquet timestamp into Europe/London time.
+
+    Naive timestamps are assumed to be Europe/London local time. Returns
+    `(dt_london, was_naive)` or None if raw is blank or malformed.
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, datetime):
+        if raw.tzinfo is None:
+            return raw.replace(tzinfo=_LONDON_TZ), True
+        return raw.astimezone(_LONDON_TZ), False
+    if not isinstance(raw, str):
+        return None
+
+    text = raw.strip()
+    if not text:
+        return None
+
+    parsed: datetime | None = None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        for fmt in _LOCAL_TIMESTAMP_FORMATS:
+            try:
+                parsed = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+    if parsed is None:
+        return None
+
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=_LONDON_TZ), True
+    return parsed.astimezone(_LONDON_TZ), False
+
+
+def _parse_service_status_impact(raw: Any) -> tuple[float, int] | str | None:
+    """Map a Service Status cell to an impact tuple, 'closed', or None."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        if raw in _NON_OPERATING_SEVERITIES:
+            return "closed"
+        return _severity_impact(raw)
+
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        code = int(text)
+        if code in _NON_OPERATING_SEVERITIES:
+            return "closed"
+        return _severity_impact(code)
+
+    normalised = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    if not normalised:
+        return None
+    if normalised in _NON_OPERATING_STATUS_TEXTS:
+        return "closed"
+    return _STATUS_TEXT_IMPACTS.get(normalised)
+
+
+def _build_window_slices(
+    min_start_ts: float,
+    max_end_ts: float,
+) -> dict[int, list[tuple[float, float]]]:
+    """Build exact UTC (start, end) slices for commute windows in a date span.
+
+    Computes weekday AM (06:00-10:00), weekday PM (16:00-21:00), and Saturday
+    late (Sat 22:30-Sun 03:00) boundaries in Europe/London time before
+    converting to UTC so spring-forward and fall-back DST nights have exact
+    elapsed durations.
+    """
+    min_local = datetime.fromtimestamp(min_start_ts, tz=UTC).astimezone(_LONDON_TZ)
+    # Subtract 1 us so an interval ending at 00:00:00 stays on the prior day.
+    max_local = datetime.fromtimestamp(
+        max(min_start_ts, max_end_ts - 1e-6), tz=UTC
+    ).astimezone(_LONDON_TZ)
+    start_day = min_local.date()
+    end_day = max_local.date()
+
+    slices: dict[int, list[tuple[float, float]]] = {
+        WINDOW_WEEKDAY_AM: [],
+        WINDOW_WEEKDAY_PM: [],
+        WINDOW_SATURDAY_LATE: [],
+    }
+
+    # Include the Saturday-late window when data starts in Sunday 00:00-03:00.
+    if start_day.weekday() == 6 and min_local.hour < 3:
+        sat = start_day - timedelta(days=1)
+        sat_start = datetime(
+            sat.year, sat.month, sat.day, 22, 30, tzinfo=_LONDON_TZ
+        ).astimezone(UTC)
+        sat_end = datetime(
+            start_day.year, start_day.month, start_day.day, 3, 0, tzinfo=_LONDON_TZ
+        ).astimezone(UTC)
+        slices[WINDOW_SATURDAY_LATE].append(
+            (sat_start.timestamp(), sat_end.timestamp())
+        )
+
+    day: date = start_day
+    while day <= end_day:
+        wd = day.weekday()
+        if wd < 5:
+            am_start = datetime(
+                day.year, day.month, day.day, 6, 0, tzinfo=_LONDON_TZ
+            ).astimezone(UTC)
+            am_end = datetime(
+                day.year, day.month, day.day, 10, 0, tzinfo=_LONDON_TZ
+            ).astimezone(UTC)
+            pm_start = datetime(
+                day.year, day.month, day.day, 16, 0, tzinfo=_LONDON_TZ
+            ).astimezone(UTC)
+            pm_end = datetime(
+                day.year, day.month, day.day, 21, 0, tzinfo=_LONDON_TZ
+            ).astimezone(UTC)
+            slices[WINDOW_WEEKDAY_AM].append((am_start.timestamp(), am_end.timestamp()))
+            slices[WINDOW_WEEKDAY_PM].append((pm_start.timestamp(), pm_end.timestamp()))
+        elif wd == 5:
+            next_day = day + timedelta(days=1)
+            sat_start = datetime(
+                day.year, day.month, day.day, 22, 30, tzinfo=_LONDON_TZ
+            ).astimezone(UTC)
+            sat_end = datetime(
+                next_day.year, next_day.month, next_day.day, 3, 0, tzinfo=_LONDON_TZ
+            ).astimezone(UTC)
+            slices[WINDOW_SATURDAY_LATE].append(
+                (sat_start.timestamp(), sat_end.timestamp())
+            )
+        day += timedelta(days=1)
+
+    return slices
+
+
+def _weighted_quantiles(duration_by_delay: Mapping[int, float]) -> tuple[int, ...]:
+    """Compute the 9 LCMD delay quantiles from a duration-weighted distribution."""
+    items = sorted(
+        (delay_s, dur) for delay_s, dur in duration_by_delay.items() if dur > 0.0
+    )
+    total = sum(dur for _, dur in items)
+    if total <= 0.0:
+        return (0,) * DELAY_QUANTILE_COUNT
+
+    quantiles: list[int] = []
+    for pct in DELAY_PERCENTILES:
+        target = (pct / 100.0) * total
+        cumulative = 0.0
+        chosen = items[-1][0]
+        for delay_s, dur in items:
+            cumulative += dur
+            if cumulative >= target - 1e-9:
+                chosen = delay_s
+                break
+        quantiles.append(_clamp_quantile_s(chosen))
+    return _enforce_monotonic(quantiles)
+
+
+def _aggregate_window_intervals(
+    *,
+    window_slices: Sequence[tuple[float, float]],
+    window_ends: Sequence[float],
+    disruptions: Sequence[tuple[float, float, tuple[float, int]]],
+    closed_intervals: Sequence[tuple[float, float]],
+) -> tuple[int, tuple[int, ...]] | None:
+    """Sweep overlapping intervals inside one window to compute cancel & delays.
+
+    Overlapping disruptions take the worst (highest-impact) status per instant
+    so concurrent alerts never double-count duration. Overnight `Service Closed`
+    intervals are excluded from the operating-window denominator when no active
+    disruption covers the same instant.
+
+    Returns:
+        `(p_cancel_bps, delay_quantiles_s)` or None if no operating minutes
+        remain in the window.
+    """
+    if not window_slices:
+        return None
+    total_window_duration = sum(end - start for start, end in window_slices)
+    if total_window_duration <= 0.0:
+        return None
+
+    events: list[tuple[float, int, tuple[float, int] | None]] = []
+    for start_ts, end_ts, impact in disruptions:
+        idx = bisect.bisect_right(window_ends, start_ts)
+        while idx < len(window_slices):
+            w_start, w_end = window_slices[idx]
+            if w_start >= end_ts:
+                break
+            clip_start = max(start_ts, w_start)
+            clip_end = min(end_ts, w_end)
+            if clip_end > clip_start:
+                events.append((clip_start, 1, impact))
+                events.append((clip_end, -1, impact))
+            idx += 1
+
+    for start_ts, end_ts in closed_intervals:
+        idx = bisect.bisect_right(window_ends, start_ts)
+        while idx < len(window_slices):
+            w_start, w_end = window_slices[idx]
+            if w_start >= end_ts:
+                break
+            clip_start = max(start_ts, w_start)
+            clip_end = min(end_ts, w_end)
+            if clip_end > clip_start:
+                events.append((clip_start, 1, None))
+                events.append((clip_end, -1, None))
+            idx += 1
+
+    events.sort(key=lambda ev: ev[0])
+    active_impacts: Counter[tuple[float, int]] = Counter()
+    active_closed = 0
+    duration_by_impact: defaultdict[tuple[float, int], float] = defaultdict(float)
+    disrupted_duration = 0.0
+    closed_duration = 0.0
+    prev_t: float | None = None
+
+    ev_idx = 0
+    num_events = len(events)
+    while ev_idx < num_events:
+        t = events[ev_idx][0]
+        if prev_t is not None and t > prev_t:
+            dt = t - prev_t
+            if active_impacts:
+                worst = max(active_impacts)
+                duration_by_impact[worst] += dt
+                disrupted_duration += dt
+            elif active_closed > 0:
+                closed_duration += dt
+        while ev_idx < num_events and events[ev_idx][0] == t:
+            _, delta, impact = events[ev_idx]
+            if impact is None:
+                active_closed += delta
+            else:
+                new_count = active_impacts[impact] + delta
+                if new_count <= 0:
+                    active_impacts.pop(impact, None)
+                else:
+                    active_impacts[impact] = new_count
+            ev_idx += 1
+        prev_t = t
+
+    operating_duration = total_window_duration - closed_duration
+    if operating_duration <= 1e-9:
+        return None
+
+    good_duration = max(0.0, operating_duration - disrupted_duration)
+    if good_duration > 0.0:
+        duration_by_impact[(0.0, 0)] += good_duration
+
+    weighted_cancel = (
+        sum(cancel_w * dur for (cancel_w, _), dur in duration_by_impact.items())
+        / operating_duration
+    )
+    duration_by_delay: defaultdict[int, float] = defaultdict(float)
+    for (_, delay_s), dur in duration_by_impact.items():
+        duration_by_delay[delay_s] += dur
+
+    return (
+        _clamp_cancel_bps(weighted_cancel * MAX_CANCEL_BPS),
+        _weighted_quantiles(duration_by_delay),
+    )
+
+
+def load_tfl_service_status_profiles(
+    source: Path | Sequence[Path],
+) -> dict[tuple[str, int], DelayProfile]:
+    """Load TfL Trains Service Status Messages into per-window DelayProfiles.
+
+    Reads one or more CSV or Parquet files (or directories of files) containing
+    historical TfL status intervals, expands combined labels such as 'C&H' into
+    both 'Circle' and 'Hammersmith & City', excludes 'Service Closed' overnight
+    closures, and computes duration-weighted disruption statistics per
+    `(line, window_mask)` across the operating days spanned by the dataset.
+
+    Args:
+        source: Single CSV/Parquet file, directory of files, or sequence of
+            paths.
+
+    Returns:
+        Mapping from `(line, window_mask)` to DelayProfile with
+        `source='tfl_service_status'`.
+
+    Raises:
+        ValueError: If paths are missing/unsupported, required columns are
+            missing, or zero valid operating intervals exist across the input.
+    """
+    files = _resolve_tabular_files(source, label="--tfl-service-status")
+    disruptions_by_line: defaultdict[
+        str, list[tuple[float, float, tuple[float, int]]]
+    ] = defaultdict(list)
+    closed_by_line: defaultdict[str, list[tuple[float, float]]] = defaultdict(list)
+    seen_lines: set[str] = set()
+    min_start_ts: float | None = None
+    max_end_ts: float | None = None
+    valid_intervals = 0
+
+    for path in files:
+        df = _read_tabular(path)
+        if df.is_empty():
+            continue
+
+        line_col = _find_column(df.columns, _SERVICE_STATUS_LINE_ALIASES)
+        start_col = _find_column(df.columns, _SERVICE_STATUS_START_ALIASES)
+        end_col = _find_column(df.columns, _SERVICE_STATUS_END_ALIASES)
+        status_col = _find_column(df.columns, _SERVICE_STATUS_TEXT_ALIASES)
+        if (
+            line_col is None
+            or start_col is None
+            or end_col is None
+            or status_col is None
+        ):
+            raise ValueError(
+                f"TfL service status table {path} is missing required columns "
+                f"(need line, start, end, and service_status; got {df.columns})"
+            )
+
+        for row in df.iter_rows(named=True):
+            raw_line = row[line_col]
+            if raw_line is None or not str(raw_line).strip():
+                continue
+            raw_line_str = str(raw_line).strip()
+            if _is_summary_line_label(raw_line_str):
+                continue
+
+            impact = _parse_service_status_impact(row[status_col])
+            if impact is None:
+                continue
+
+            start_parsed = _parse_london_timestamp(row[start_col])
+            end_parsed = _parse_london_timestamp(row[end_col])
+            if start_parsed is None or end_parsed is None:
+                continue
+            start_dt, _ = start_parsed
+            end_dt, end_naive = end_parsed
+            start_ts = start_dt.astimezone(UTC).timestamp()
+            end_ts = end_dt.astimezone(UTC).timestamp()
+            if end_ts <= start_ts and end_naive:
+                folded_end = end_dt.replace(fold=1).astimezone(UTC).timestamp()
+                if folded_end > start_ts:
+                    end_ts = folded_end
+            if end_ts <= start_ts:
+                continue
+
+            try:
+                lines = _expand_line_names(raw_line_str)
+            except ValueError:
+                continue
+
+            if impact == "closed":
+                for line in lines:
+                    closed_by_line[line].append((start_ts, end_ts))
+                continue
+
+            assert isinstance(impact, tuple)
+            valid_intervals += 1
+            if min_start_ts is None or start_ts < min_start_ts:
+                min_start_ts = start_ts
+            if max_end_ts is None or end_ts > max_end_ts:
+                max_end_ts = end_ts
+            for line in lines:
+                seen_lines.add(line)
+                if impact != (0.0, 0):
+                    disruptions_by_line[line].append((start_ts, end_ts, impact))
+
+    if valid_intervals == 0 or min_start_ts is None or max_end_ts is None:
+        raise ValueError(
+            "TfL service status input contains zero valid operating intervals"
+        )
+
+    window_slices = _build_window_slices(min_start_ts, max_end_ts)
+    window_ends_by_mask = {
+        mask: [end for _, end in slices] for mask, slices in window_slices.items()
+    }
+
+    profiles: dict[tuple[str, int], DelayProfile] = {}
+    for line in sorted(seen_lines):
+        line_disruptions = disruptions_by_line.get(line, ())
+        line_closed = closed_by_line.get(line, ())
+        for window_mask in (
+            WINDOW_WEEKDAY_AM,
+            WINDOW_SATURDAY_LATE,
+            WINDOW_WEEKDAY_PM,
+        ):
+            agg = _aggregate_window_intervals(
+                window_slices=window_slices[window_mask],
+                window_ends=window_ends_by_mask[window_mask],
+                disruptions=line_disruptions,
+                closed_intervals=line_closed,
+            )
+            if agg is None:
+                continue
+            p_cancel_bps, quantiles_s = agg
+            profiles[line, window_mask] = DelayProfile(
+                key=f"{line}:{_WINDOW_NAMES[window_mask]}",
+                line=line,
+                window_mask=window_mask,
+                p_cancel_bps=p_cancel_bps,
+                delay_quantiles_s=quantiles_s,
+                source="tfl_service_status",
+            )
+
+    return profiles
+
+
+def _parse_optional_operated_pct(value: Any, *, field: str) -> float | None:
+    """Parse an optional percentage in [0, 100], skipping suppressed cells."""
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip().lower() in _SUPPRESSED_CELL_TOKENS:
+        return None
+    parsed = _parse_float(value, field=field, allow_percent=True)
+    if parsed < 0.0 or parsed > 100.0:
+        raise ValueError(f"{field} out of [0, 100]: {parsed}")
+    return parsed
+
+
+def load_tfl_operated_pct(
+    operated_path: Path,
+    *,
+    recent_periods: int = DEFAULT_RECENT_EJT_PERIODS,
+) -> dict[str, float]:
+    """Load TfL Service Operated % from a long or wide CSV/Parquet table.
+
+    Supports both long tables (line + operated_pct columns with optional
+    financial_year/period/date columns) and wide tables (period/date columns
+    plus one column per line, ignoring summary columns like 'All Underground',
+    'Network', 'Total', or 'LU Total'). Aggregates the most recent
+    `recent_periods` non-suppressed periods per line via median.
+
+    Args:
+        operated_path: Path to a `.csv`, `.parquet`, or `.pq` file.
+        recent_periods: Maximum most-recent periods to aggregate per line.
+
+    Returns:
+        Mapping from canonical line name to median operated percentage in
+        `[0.0, 100.0]`.
+
+    Raises:
+        ValueError: If the table is empty, unrecognised, has out-of-range
+            percentages, or yields zero valid values.
+    """
+    if recent_periods < 1:
+        raise ValueError(f"recent_periods must be >= 1, got {recent_periods}")
+
+    df = _read_tabular(operated_path)
+    if df.is_empty():
+        raise ValueError(f"Service Operated table is empty: {operated_path}")
+
+    line_col = _find_column(df.columns, _EJT_LINE_ALIASES)
+    operated_col = _find_column(df.columns, _EJT_OPERATED_ALIASES)
+    year_col = _find_column(df.columns, _EJT_YEAR_ALIASES)
+    period_col = _find_column(df.columns, _EJT_PERIOD_ALIASES)
+
+    records_by_line: defaultdict[str, list[tuple[tuple[Any, ...], float]]] = (
+        defaultdict(list)
+    )
+
+    if line_col is not None and operated_col is not None:
+        # Long format: one row per (line, period).
+        for row_idx, row in enumerate(df.iter_rows(named=True)):
+            raw_line = row[line_col]
+            if raw_line is None or not str(raw_line).strip():
+                continue
+            raw_line_str = str(raw_line).strip()
+            if _is_summary_line_label(raw_line_str):
+                continue
+            operated_pct = _parse_optional_operated_pct(
+                row[operated_col], field=f"{operated_col} (row {row_idx})"
+            )
+            if operated_pct is None:
+                continue
+
+            order_key: list[Any] = []
+            if year_col is not None:
+                order_key.append(_natural_sort_key(row[year_col]))
+            if period_col is not None:
+                order_key.append(_natural_sort_key(row[period_col]))
+            order_key.append(row_idx)
+            key_tuple = tuple(order_key)
+            for line in _expand_line_names(raw_line_str):
+                records_by_line[line].append((key_tuple, operated_pct))
+    else:
+        # Wide format: columns correspond to individual TfL lines.
+        reserved_cols = {col for col in (year_col, period_col) if col is not None}
+        wide_line_cols: list[tuple[str, tuple[str, ...]]] = []
+        for col in df.columns:
+            if col in reserved_cols or _is_summary_line_label(col):
+                continue
+            try:
+                expanded = _expand_line_names(col)
+            except ValueError:
+                continue
+            if all(name in _KNOWN_TFL_LINES for name in expanded):
+                wide_line_cols.append((col, expanded))
+
+        if not wide_line_cols:
+            raise ValueError(
+                f"Service Operated table {operated_path} matches neither long "
+                f"format (line + operated_pct) nor wide format (TfL line "
+                f"columns); got {df.columns}"
+            )
+
+        for row_idx, row in enumerate(df.iter_rows(named=True)):
+            order_key = []
+            if year_col is not None:
+                order_key.append(_natural_sort_key(row[year_col]))
+            if period_col is not None:
+                order_key.append(_natural_sort_key(row[period_col]))
+            order_key.append(row_idx)
+            key_tuple = tuple(order_key)
+
+            for col, lines in wide_line_cols:
+                operated_pct = _parse_optional_operated_pct(
+                    row[col], field=f"{col} (row {row_idx})"
+                )
+                if operated_pct is None:
+                    continue
+                for line in lines:
+                    records_by_line[line].append((key_tuple, operated_pct))
+
+    if not records_by_line:
+        raise ValueError(
+            f"Service Operated table {operated_path} contains no valid "
+            "percentage values"
+        )
+
+    has_period_cols = year_col is not None or period_col is not None
+    result: dict[str, float] = {}
+    for line, items in sorted(records_by_line.items()):
+        if has_period_cols:
+            items.sort(key=lambda item: item[0])
+            items = items[-recent_periods:]
+        values = sorted(item[1] for item in items)
+        result[line] = _percentile(values, 50.0)
+    return result
+
+
+def _build_operated_profile(line: str, operated_pct: float) -> DelayProfile:
+    """Build a conservative line-wide DelayProfile from Service Operated %."""
+    unoperated_pct = max(0.0, 100.0 - operated_pct)
+    p_cancel_bps = _clamp_cancel_bps(unoperated_pct * 100.0)
+    implied_ejt_mins = min(
+        unoperated_pct * _OPERATED_EJT_MINS_PER_UNOPERATED_PCT,
+        _OPERATED_MAX_EJT_MINS,
+    )
+    return DelayProfile(
+        key=f"{line}:{_WINDOW_NAMES[WINDOW_ALL]}",
+        line=line,
+        window_mask=WINDOW_ALL,
+        p_cancel_bps=p_cancel_bps,
+        delay_quantiles_s=fit_ejt_quantiles(implied_ejt_mins),
+        source="tfl_operated",
+    )
 
 
 def _resolve_parquet_files(source: Path | Sequence[Path], *, label: str) -> list[Path]:
@@ -1227,29 +1959,44 @@ def build_tfl_delays(
     *,
     out_path: Path,
     ejt_path: Path | None = None,
+    tfl_service_status_path: Path | Sequence[Path] | None = None,
+    tfl_operated_path: Path | None = None,
     tfl_statuses_path: Path | Sequence[Path] | None = None,
     tfl_arrivals_path: Path | Sequence[Path] | None = None,
     profiles_out_path: Path | None = None,
     min_live_samples: int = DEFAULT_MIN_LIVE_SAMPLES,
     recent_ejt_periods: int = DEFAULT_RECENT_EJT_PERIODS,
 ) -> DelaysBuildResult:
-    """Build `delays.bin` (LCMD v1) from TfL EJT tables and/or live Parquet.
+    """Build `delays.bin` (LCMD v1) from TfL performance and live datasets.
 
-    When `--ejt` is supplied alongside live `tfl poll` Parquet archives, each
-    `(line, window)` meeting `min_live_samples` emits a `source='live'` profile
-    while lines/windows below the threshold fall back to their line-wide
-    `source='ejt'` profile (`window_mask=0`).
+    Precedence per `(line, window_mask)` from highest empirical fidelity to
+    coarsest prior:
+      1. Live `tfl poll` statuses/arrivals (`source='live'`), when sample count
+         reaches `min_live_samples`.
+      2. Historical `--tfl-service-status` (`source='tfl_service_status'`), per
+         `(line, window_mask)`. When `--tfl-operated` also supplies an operated
+         percentage for the same line, `p_cancel_bps` is floored at
+         `max(status_cancel_bps, operated_cancel_bps)`.
+      3. `--ejt` (`source='ejt'`), emitted as a line-wide `window_mask=0`
+         profile.
+      4. `--tfl-operated` alone (`source='tfl_operated'`), emitted as a
+         line-wide `window_mask=0` profile only for lines lacking both EJT and
+         historical service-status profiles (e.g. DLR).
 
     Args:
         out_path: Destination path for `delays.bin`.
         ejt_path: Optional CSV or Parquet TfL EJT / Lost Customer Hours table.
+        tfl_service_status_path: Optional CSV/Parquet file or directory of TfL
+            Trains Service Status Messages.
+        tfl_operated_path: Optional long or wide CSV/Parquet TfL Service
+            Operated % table.
         tfl_statuses_path: Optional live `tfl poll` statuses Parquet file/dir.
         tfl_arrivals_path: Optional live `tfl poll` arrivals Parquet file/dir.
         profiles_out_path: Optional `.parquet` or `.json` profile mapping path.
         min_live_samples: Minimum observations per `(line, window)` required
             before emitting a live profile.
         recent_ejt_periods: Maximum recent periods to aggregate per line in
-            multi-period EJT tables.
+            multi-period EJT and Service Operated % tables.
 
     Returns:
         DelaysBuildResult with written paths, profiles, and byte count.
@@ -1258,9 +2005,16 @@ def build_tfl_delays(
         ValueError: If no inputs are given, parameters or data are invalid,
             paths collide, or zero profiles are produced.
     """
-    if ejt_path is None and tfl_statuses_path is None and tfl_arrivals_path is None:
+    if (
+        ejt_path is None
+        and tfl_service_status_path is None
+        and tfl_operated_path is None
+        and tfl_statuses_path is None
+        and tfl_arrivals_path is None
+    ):
         raise ValueError(
-            "Provide at least one of --ejt, --tfl-statuses, or --tfl-arrivals"
+            "Provide at least one of --ejt, --tfl-service-status, "
+            "--tfl-operated, --tfl-statuses, or --tfl-arrivals"
         )
     if min_live_samples < 1:
         raise ValueError(f"min_live_samples must be >= 1, got {min_live_samples}")
@@ -1268,6 +2022,16 @@ def build_tfl_delays(
     input_paths: list[Path] = []
     if ejt_path is not None:
         input_paths.append(ejt_path)
+
+    service_status_files: list[Path] = []
+    if tfl_service_status_path is not None:
+        service_status_files = _resolve_tabular_files(
+            tfl_service_status_path, label="--tfl-service-status"
+        )
+        input_paths.extend(service_status_files)
+
+    if tfl_operated_path is not None:
+        input_paths.append(tfl_operated_path)
 
     status_files: list[Path] = []
     if tfl_statuses_path is not None:
@@ -1287,9 +2051,23 @@ def build_tfl_delays(
         input_paths=input_paths,
     )
 
+    operated_pct_by_line: dict[str, float] = (
+        load_tfl_operated_pct(tfl_operated_path, recent_periods=recent_ejt_periods)
+        if tfl_operated_path is not None
+        else {}
+    )
+    operated_cancel_bps: dict[str, int] = {
+        line: _clamp_cancel_bps((100.0 - pct) * 100.0)
+        for line, pct in operated_pct_by_line.items()
+    }
     ejt_profiles: dict[str, DelayProfile] = (
         load_ejt_profiles(ejt_path, recent_periods=recent_ejt_periods)
         if ejt_path is not None
+        else {}
+    )
+    service_status_profiles: dict[tuple[str, int], DelayProfile] = (
+        load_tfl_service_status_profiles(service_status_files)
+        if service_status_files
         else {}
     )
     status_stats = _load_live_status_stats(status_files) if status_files else {}
@@ -1299,10 +2077,37 @@ def build_tfl_delays(
         else {}
     )
 
-    combined: dict[tuple[str, int], DelayProfile] = {
-        (line, WINDOW_ALL): profile for line, profile in ejt_profiles.items()
-    }
+    service_status_lines = {line for line, _ in service_status_profiles}
+    combined: dict[tuple[str, int], DelayProfile] = {}
 
+    # 4. Coarsest prior: Service Operated % alone for lines without EJT or
+    # historical service-status data (e.g. DLR).
+    for line, operated_pct in operated_pct_by_line.items():
+        if line not in ejt_profiles and line not in service_status_lines:
+            combined[line, WINDOW_ALL] = _build_operated_profile(line, operated_pct)
+
+    # 3. EJT line-wide priors.
+    for line, profile in ejt_profiles.items():
+        combined[line, WINDOW_ALL] = profile
+
+    # 2. Historical TfL Service Status Messages per (line, window_mask),
+    # flooring cancellation probability with Service Operated % when available.
+    calibrated_status_profiles: dict[tuple[str, int], DelayProfile] = {}
+    for (line, window_mask), profile in service_status_profiles.items():
+        op_bps = operated_cancel_bps.get(line)
+        if op_bps is not None and op_bps > profile.p_cancel_bps:
+            profile = DelayProfile(
+                key=profile.key,
+                line=profile.line,
+                window_mask=profile.window_mask,
+                p_cancel_bps=op_bps,
+                delay_quantiles_s=profile.delay_quantiles_s,
+                source=profile.source,
+            )
+        calibrated_status_profiles[line, window_mask] = profile
+        combined[line, window_mask] = profile
+
+    # 1. Live `tfl poll` statuses and arrivals override when >= min_live_samples.
     for line, window_mask in sorted(set(status_stats) | set(arrival_stats)):
         s_stat = status_stats.get((line, window_mask))
         a_stat = arrival_stats.get((line, window_mask))
@@ -1324,12 +2129,17 @@ def build_tfl_delays(
             quantiles_s = s_stat.quantiles_s
         else:
             assert a_stat is not None
+            hist_status = calibrated_status_profiles.get((line, window_mask))
             ejt_fallback = ejt_profiles.get(line)
-            p_cancel_bps = (
-                ejt_fallback.p_cancel_bps
-                if ejt_fallback is not None
-                else a_stat.fallback_cancel_bps
-            )
+            op_fallback = operated_cancel_bps.get(line)
+            if hist_status is not None:
+                p_cancel_bps = hist_status.p_cancel_bps
+            elif ejt_fallback is not None:
+                p_cancel_bps = ejt_fallback.p_cancel_bps
+            elif op_fallback is not None:
+                p_cancel_bps = op_fallback
+            else:
+                p_cancel_bps = a_stat.fallback_cancel_bps
             quantiles_s = a_stat.quantiles_s
 
         window_name = _WINDOW_NAMES.get(window_mask, f"window_{window_mask}")
@@ -1347,7 +2157,7 @@ def build_tfl_delays(
     )
     if not ordered:
         raise ValueError(
-            "No delay profiles produced (no EJT lines and no live "
+            "No delay profiles produced (no historical profiles and no live "
             f"(line, window) reached min_live_samples={min_live_samples})"
         )
 
@@ -1391,6 +2201,8 @@ def _run_delays_build(args: argparse.Namespace) -> int:
         result = build_tfl_delays(
             out_path=args.out,
             ejt_path=args.ejt,
+            tfl_service_status_path=args.tfl_service_status,
+            tfl_operated_path=args.tfl_operated,
             tfl_statuses_path=args.tfl_statuses,
             tfl_arrivals_path=args.tfl_arrivals,
             profiles_out_path=args.profiles_out,
@@ -1400,11 +2212,27 @@ def _run_delays_build(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    live_count = sum(1 for p in result.profiles if p.source == "live")
-    ejt_count = len(result.profiles) - live_count
+    counts = Counter(p.source for p in result.profiles)
+    live_count = counts.get("live", 0)
+    ejt_count = counts.get("ejt", 0)
+    status_count = counts.get("tfl_service_status", 0)
+    operated_count = counts.get("tfl_operated", 0)
+    if status_count == 0 and operated_count == 0:
+        breakdown = f"{ejt_count} ejt, {live_count} live"
+    else:
+        parts: list[str] = []
+        if ejt_count:
+            parts.append(f"{ejt_count} ejt")
+        if status_count:
+            parts.append(f"{status_count} tfl_service_status")
+        if operated_count:
+            parts.append(f"{operated_count} tfl_operated")
+        parts.append(f"{live_count} live")
+        breakdown = ", ".join(parts)
+
     summary = (
         f"Built {result.out_path}: {len(result.profiles)} profiles "
-        f"({ejt_count} ejt, {live_count} live, {result.bytes_written} bytes)"
+        f"({breakdown}, {result.bytes_written} bytes)"
     )
     if result.profiles_path is not None:
         summary += f", profiles -> {result.profiles_path}"
@@ -1422,8 +2250,9 @@ def register_delays_commands(subparsers: Any) -> None:
         "delays",
         help="Build the delays.bin reliability snapshot from TfL data.",
         description=(
-            "Build the LCMD v1 delays.bin snapshot from TfL Excess Journey "
-            "Time (EJT) tables and optional live `tfl poll` Parquet archives."
+            "Build the LCMD v1 delays.bin snapshot from TfL performance "
+            "datasets (Service Status Messages, Service Operated %, EJT) and "
+            "optional live `tfl poll` Parquet archives."
         ),
     )
     delays_parser.set_defaults(
@@ -1435,8 +2264,9 @@ def register_delays_commands(subparsers: Any) -> None:
         "build",
         help="Build delays.bin (LCMD v1) and optional profile mapping table.",
         description=(
-            "Build LCMD v1 delays.bin from TfL EJT / Lost Customer Hours "
-            "tables and/or live `tfl poll` statuses and arrivals Parquet."
+            "Build LCMD v1 delays.bin from TfL performance datasets "
+            "(Service Status Messages, Service Operated %, EJT) and/or live "
+            "`tfl poll` statuses and arrivals Parquet."
         ),
     )
     build_parser.add_argument(
@@ -1444,6 +2274,21 @@ def register_delays_commands(subparsers: Any) -> None:
         type=Path,
         default=None,
         help="Optional CSV or Parquet TfL EJT / Lost Customer Hours table.",
+    )
+    build_parser.add_argument(
+        "--tfl-service-status",
+        type=Path,
+        default=None,
+        help=(
+            "Optional CSV/Parquet file or directory of TfL Trains Service "
+            "Status Messages."
+        ),
+    )
+    build_parser.add_argument(
+        "--tfl-operated",
+        type=Path,
+        default=None,
+        help="Optional long or wide CSV/Parquet TfL Service Operated %% table.",
     )
     build_parser.add_argument(
         "--tfl-statuses",
@@ -1463,7 +2308,7 @@ def register_delays_commands(subparsers: Any) -> None:
         default=DEFAULT_MIN_LIVE_SAMPLES,
         help=(
             "Minimum live observations per (line, window) before overriding "
-            f"EJT (default: {DEFAULT_MIN_LIVE_SAMPLES})."
+            f"historical priors (default: {DEFAULT_MIN_LIVE_SAMPLES})."
         ),
     )
     build_parser.add_argument(
