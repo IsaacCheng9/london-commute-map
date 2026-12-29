@@ -82,7 +82,9 @@ def _bus_xml(
     mode: str = "bus",
     root_attrs: str = "",
     run_times: tuple[str, ...] | None = None,
-    use_wgs84: bool = False,
+    from_waits: tuple[str, ...] | None = None,
+    to_waits: tuple[str, ...] | None = None,
+    serviced_orgs: str = "",
 ) -> str:
     """Build a minimal valid TransXChange bus XML document."""
     if journeys is None:
@@ -97,14 +99,7 @@ def _bus_xml(
     points_parts: list[str] = []
     for atco, name, x, y in stops:
         safe_name = name.replace("&", "&amp;")
-        if use_wgs84:
-            # Treat x/y as microdegrees when testing WGS84 location parsing.
-            loc = (
-                f"<Latitude>{x / 1e6:.6f}</Latitude>"
-                f"<Longitude>{y / 1e6:.6f}</Longitude>"
-            )
-        else:
-            loc = f"<Easting>{x}</Easting><Northing>{y}</Northing>"
+        loc = f"<Easting>{x}</Easting><Northing>{y}</Northing>"
         points_parts.append(
             f"<StopPoint><AtcoCode>{atco}</AtcoCode>"
             f"<Descriptor><CommonName>{safe_name}</CommonName></Descriptor>"
@@ -114,19 +109,35 @@ def _bus_xml(
     links_parts: list[str] = []
     for idx in range(len(stops) - 1):
         rt = run_times[idx] if run_times is not None else "PT3M"
+        fw = (
+            f"<WaitTime>{from_waits[idx]}</WaitTime>"
+            if from_waits is not None and from_waits[idx]
+            else ""
+        )
+        tw = (
+            f"<WaitTime>{to_waits[idx]}</WaitTime>"
+            if to_waits is not None and to_waits[idx]
+            else ""
+        )
         links_parts.append(
             f'<JourneyPatternTimingLink id="TL{idx}">'
-            f"<From><StopPointRef>{stops[idx][0]}</StopPointRef></From>"
-            f"<To><StopPointRef>{stops[idx + 1][0]}</StopPointRef></To>"
+            f"<From><StopPointRef>{stops[idx][0]}</StopPointRef>{fw}</From>"
+            f"<To><StopPointRef>{stops[idx + 1][0]}</StopPointRef>{tw}</To>"
             f"<RunTime>{rt}</RunTime>"
             "</JourneyPatternTimingLink>"
         )
 
     mode_xml = f"<Mode>{mode}</Mode>" if mode else ""
     end_xml = f"<EndDate>{end}</EndDate>" if end else ""
+    so_xml = (
+        f"<ServicedOrganisations>{serviced_orgs}</ServicedOrganisations>"
+        if serviced_orgs
+        else ""
+    )
     return (
         '<?xml version="1.0" encoding="utf-8"?>'
         f'<TransXChange xmlns="http://www.transxchange.org.uk/" {root_attrs}>'
+        f"{so_xml}"
         f"<StopPoints>{''.join(points_parts)}</StopPoints>"
         "<JourneyPatternSections>"
         f'<JourneyPatternSection id="S1">{"".join(links_parts)}'
@@ -471,50 +482,266 @@ def test_parse_tfl_bus_network_drops_degenerate_single_hex_trips(
         parse_tfl_bus_network(flat_zip, weekday=WEEKDAY, saturday=SATURDAY)
 
 
-def test_parse_tfl_bus_network_frequency_and_wgs84_and_parallel(
+def test_parse_tfl_bus_network_per_window_dedup_and_bank_holiday_skip(
     tmp_path: Path,
 ) -> None:
-    """Expand Frequency journeys, parse WGS84 stops, and match parallel output."""
-    xml_dir = tmp_path / "many_bus_xmls"
+    """Keep weekday and Saturday-late trips across handovers and ignore HolidaysOnly."""
+    xml_dir = tmp_path / "handover_xmls"
     xml_dir.mkdir()
-    wgs_stops = (
-        ("4900W1", "Westminster Bridge", 51_500_700, -124_600),
-        ("4900W2", "Trafalgar Square", 51_508_000, -128_100),
+
+    # 1. Newer bank-holiday-only XML must NOT wipe out an active regular line.
+    (xml_dir / "tfl_40-38-_-y05-100.xml").write_text(
+        _bus_xml(
+            line="38",
+            start="2026-12-19",
+            end="2027-12-31",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_WEEKDAYS}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ38_WD</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>08:00:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
     )
-    freq_journey = (
-        f"<VehicleJourney><OperatingProfile>{_WEEKDAYS}</OperatingProfile>"
-        "<VehicleJourneyCode>VJ_FREQ</VehicleJourneyCode>"
+    holidays_only = "<RegularDayType><HolidaysOnly/></RegularDayType>"
+    (xml_dir / "tfl_40-38-_-y05-200.xml").write_text(
+        _bus_xml(
+            line="38",
+            start="2027-01-10",
+            end="2027-12-31",
+            profile=holidays_only,
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{holidays_only}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ38_BH</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>08:30:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+
+    # 2. Schedule handover: File 1 ends Friday 2027-01-22 (weekday trips),
+    # File 2 starts Saturday 2027-01-23 (Saturday-late trips, distinct stops).
+    file1_stops = (
+        ("490000100A", "King's Cross Road", 530280, 182980),
+        ("490000200A", "Angel Islington", 531520, 183160),
+    )
+    file2_stops = (
+        ("490000200A", "Angel Islington", 531520, 183160),
+        ("490000300A", "Dalston Junction", 533600, 184770),
+    )
+    (xml_dir / "tfl_8-279-_-y05-62022.xml").write_text(
+        _bus_xml(
+            line="279",
+            stops=file1_stops,
+            start="2026-12-19",
+            end="2027-01-22",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_WEEKDAYS}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ279_WD</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>08:10:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+    (xml_dir / "tfl_8-279-_-y05-62023.xml").write_text(
+        _bus_xml(
+            line="279",
+            stops=file2_stops,
+            start="2027-01-23",
+            end="2027-12-23",
+            journeys=(
+                f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
+                "<VehicleJourneyCode>VJ279_SAT</VehicleJourneyCode>"
+                "<JourneyPatternRef>JP1</JourneyPatternRef>"
+                "<DepartureTime>23:10:00</DepartureTime></VehicleJourney>"
+            ),
+        ),
+        encoding="utf-8",
+    )
+
+    net = parse_tfl_bus_network(xml_dir, weekday=WEEKDAY, saturday=SATURDAY)
+
+    assert net.lines == ("279", "38")
+    trips_38 = [t for t in net.trips if t.line == "38"]
+    assert [(t.window_mask, t.arrivals[0]) for t in trips_38] == [
+        (WINDOW_WEEKDAY_AM, 8 * 60),
+    ]
+    trips_279 = sorted(
+        (t.window_mask, t.arrivals[0]) for t in net.trips if t.line == "279"
+    )
+    assert trips_279 == [
+        (WINDOW_WEEKDAY_AM, 8 * 60 + 10),
+        (WINDOW_SATURDAY_LATE, 23 * 60 + 10),
+    ]
+    # Both File 1's and File 2's stops must be present in clusters.
+    cluster_names = {c.name for c in net.clusters}
+    assert {
+        "King's Cross Road (Bus)",
+        "Angel Islington (Bus)",
+        "Dalston Junction (Bus)",
+    } <= cluster_names
+
+
+def test_parse_tfl_bus_network_respects_serviced_organisation_day_type(
+    tmp_path: Path,
+) -> None:
+    """Filter school-day vs school-holiday journeys via ServicedOrganisationDayType."""
+    serviced_orgs = (
+        "<ServicedOrganisation>"
+        "<OrganisationCode>SOId_XX-school</OrganisationCode>"
+        "<Holidays>"
+        "<DateRange>"
+        "<StartDate>2027-02-15</StartDate>"
+        "<EndDate>2027-02-19</EndDate>"
+        "</DateRange>"
+        "</Holidays>"
+        "</ServicedOrganisation>"
+    )
+    school_day_profile = (
+        f"{_WEEKDAYS}"
+        "<ServicedOrganisationDayType>"
+        "<DaysOfNonOperation><Holidays>"
+        "<ServicedOrganisationRef>SOId_XX-school</ServicedOrganisationRef>"
+        "</Holidays></DaysOfNonOperation>"
+        "</ServicedOrganisationDayType>"
+    )
+    school_hol_profile = (
+        f"{_WEEKDAYS}"
+        "<ServicedOrganisationDayType>"
+        "<DaysOfOperation><Holidays>"
+        "<ServicedOrganisationRef>SOId_XX-school</ServicedOrganisationRef>"
+        "</Holidays></DaysOfOperation>"
+        "</ServicedOrganisationDayType>"
+    )
+    journeys = (
+        f"<VehicleJourney><OperatingProfile>{school_day_profile}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_TERM</VehicleJourneyCode>"
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
-        "<DepartureTime>08:00:00</DepartureTime>"
-        "<Frequency>"
-        "<EndTime>08:20:00</EndTime>"
-        "<Interval><ScheduledFrequency>PT10M</ScheduledFrequency></Interval>"
-        "</Frequency>"
+        "<DepartureTime>08:00:00</DepartureTime></VehicleJourney>"
+        f"<VehicleJourney><OperatingProfile>{school_hol_profile}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_HOL</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>08:15:00</DepartureTime></VehicleJourney>"
+        f"<VehicleJourney><OperatingProfile>{_WEEKDAYS}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_ALL</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>08:30:00</DepartureTime></VehicleJourney>"
+    )
+    xml_dir = tmp_path / "school_xmls"
+    xml_dir.mkdir()
+    (xml_dir / "tfl_16-EL1-_-y05-60065.xml").write_text(
+        _bus_xml(line="EL1", journeys=journeys, serviced_orgs=serviced_orgs),
+        encoding="utf-8",
+    )
+
+    # Term-time weekday (2027-01-19): school-day + regular only.
+    term_net = parse_tfl_bus_network(
+        xml_dir, weekday=date(2027, 1, 19), saturday=date(2027, 1, 23)
+    )
+    assert sorted(t.arrivals[0] for t in term_net.trips) == [
+        8 * 60,
+        8 * 60 + 30,
+    ]
+
+    # School-holiday weekday (2027-02-16): school-holiday + regular only.
+    hol_net = parse_tfl_bus_network(
+        xml_dir, weekday=date(2027, 2, 16), saturday=date(2027, 2, 20)
+    )
+    assert sorted(t.arrivals[0] for t in hol_net.trips) == [
+        8 * 60 + 15,
+        8 * 60 + 30,
+    ]
+
+
+def test_parse_tfl_bus_network_vj_timing_overrides_and_mid_route_waits(
+    tmp_path: Path,
+) -> None:
+    """Apply VehicleJourneyTimingLink overrides and mid-route From/To WaitTime."""
+    three_stops = (
+        ("490000100A", "King's Cross Road", 530280, 182980),
+        ("490000200A", "Angel Islington", 531520, 183160),
+        ("490000300A", "Dalston Junction", 533600, 184770),
+    )
+    journeys = (
+        # Base journey: TL0=4m + 2m To/WaitTime, TL1=1m From/WaitTime + 5m run.
+        f"<VehicleJourney><OperatingProfile>{_WEEKDAYS}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_BASE</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>08:00:00</DepartureTime></VehicleJourney>"
+        # Overridden journey: TL1 run overridden to 8m and From/WaitTime to 2m.
+        f"<VehicleJourney><OperatingProfile>{_WEEKDAYS}</OperatingProfile>"
+        "<VehicleJourneyCode>VJ_OV</VehicleJourneyCode>"
+        "<JourneyPatternRef>JP1</JourneyPatternRef>"
+        "<DepartureTime>08:20:00</DepartureTime>"
+        "<VehicleJourneyTimingLink>"
+        "<JourneyPatternTimingLinkRef>TL1</JourneyPatternTimingLinkRef>"
+        "<From><WaitTime>PT2M</WaitTime></From>"
+        "<RunTime>PT8M</RunTime>"
+        "</VehicleJourneyTimingLink>"
         "</VehicleJourney>"
     )
+    xml_dir = tmp_path / "timing_xmls"
+    xml_dir.mkdir()
+    (xml_dir / "tfl_40-145-_-y05-1.xml").write_text(
+        _bus_xml(
+            line="145",
+            stops=three_stops,
+            run_times=("PT4M", "PT5M"),
+            from_waits=("", "PT1M"),
+            to_waits=("PT2M", ""),
+            journeys=journeys,
+        ),
+        encoding="utf-8",
+    )
+
+    net = parse_tfl_bus_network(xml_dir, weekday=WEEKDAY, saturday=SATURDAY)
+    trips = sorted(net.trips, key=lambda t: t.arrivals[0])
+    assert len(trips) == 2
+
+    # Base: 08:00 -> 08:04 arr / 08:07 dep (2m + 1m wait) -> 08:12 arr.
+    assert trips[0].arrivals == (480, 484, 492)
+    assert trips[0].departures == (480, 487, 492)
+
+    # Overridden: 08:20 -> 08:24 arr / 08:28 dep (2m + 2m wait) -> 08:36 arr.
+    assert trips[1].arrivals == (500, 504, 516)
+    assert trips[1].departures == (500, 508, 516)
+
+
+def test_parse_tfl_bus_network_parallel_matches_sequential(
+    tmp_path: Path,
+) -> None:
+    """Match parallel streaming output to sequential across dir and nested zip."""
+    xml_dir = tmp_path / "many_bus_xmls"
+    xml_dir.mkdir()
+    bus_docs: dict[str, str] = {}
     # Write 16 distinct lines to trigger ProcessPoolExecutor path (>= 16 files).
     for idx in range(16):
-        (xml_dir / f"tfl_40-B{idx:02d}-_-y05-1.xml").write_text(
-            _bus_xml(
-                line=f"B{idx:02d}",
-                stops=wgs_stops,
-                journeys=freq_journey,
-                use_wgs84=True,
-                end="",
-            ),
-            encoding="utf-8",
-        )
+        name = f"tfl_40-B{idx:02d}-_-y05-1.xml"
+        xml_text = _bus_xml(line=f"B{idx:02d}", end="")
+        (xml_dir / name).write_text(xml_text, encoding="utf-8")
+        bus_docs[name] = xml_text
 
-    seq = parse_tfl_bus_network(
+    seq_dir = parse_tfl_bus_network(
         xml_dir, weekday=WEEKDAY, saturday=SATURDAY, max_workers=1
     )
-    par = parse_tfl_bus_network(
+    par_dir = parse_tfl_bus_network(
         xml_dir, weekday=WEEKDAY, saturday=SATURDAY, max_workers=2
     )
-    assert seq == par
-    assert len(seq.lines) == 16
-    # Each line has 3 frequency departures: 08:00, 08:10, 08:20.
-    assert len(seq.trips) == 16 * 3
+    assert seq_dir == par_dir
+    assert len(seq_dir.lines) == 16
+    assert len(seq_dir.trips) == 16
+
+    nested_zip = _write_nested_tfl_archive(tmp_path / "nested.zip", bus_docs)
+    seq_zip = parse_tfl_bus_network(
+        nested_zip, weekday=WEEKDAY, saturday=SATURDAY, max_workers=1
+    )
+    par_zip = parse_tfl_bus_network(
+        nested_zip, weekday=WEEKDAY, saturday=SATURDAY, max_workers=2
+    )
+    assert seq_zip == par_zip == seq_dir
 
 
 def test_build_buses_timetable_layout_transfers_and_delay_profiles() -> None:

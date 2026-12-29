@@ -1397,7 +1397,7 @@ def build_snapshot(
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
         # 1. Build or emit delays.bin (appending calibrated bus profiles when
-        # building buses).
+        # building or bundling buses).
         has_delay_inputs = any(
             p is not None
             for p in (
@@ -1409,6 +1409,7 @@ def build_snapshot(
                 hsp_path,
             )
         )
+        include_bus_delays = build_buses or buses_timetable_bin_path is not None
         delay_profile_map: dict[tuple[str, int], int] | None = None
         if has_delay_inputs:
             delays_result = build_tfl_delays(
@@ -1423,16 +1424,16 @@ def build_snapshot(
             )
             all_delay_profiles = (
                 append_bus_delay_profiles(delays_result.profiles)
-                if build_buses
+                if include_bus_delays
                 else delays_result.profiles
             )
-            if build_buses:
+            if include_bus_delays:
                 staged_delays.write_bytes(serialize_delays(all_delay_profiles))
             delay_profile_map = {
                 (profile.line, profile.window_mask): idx
                 for idx, profile in enumerate(all_delay_profiles)
             }
-        elif build_buses:
+        elif include_bus_delays:
             all_delay_profiles = bus_delay_profiles()
             staged_delays.write_bytes(serialize_delays(all_delay_profiles))
             delay_profile_map = {

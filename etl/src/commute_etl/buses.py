@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import concurrent.futures
-import io
 import math
 import os
 import re
+import shutil
+import tempfile
 import zipfile
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from typing import TypeVar
 from xml.etree import ElementTree as ET
 
 import h3
@@ -80,6 +82,11 @@ _SUNDAY_POST_MIDNIGHT_CUTOFF_S = 3 * 3600
 
 # Only spawn worker processes when enough XML files amortise startup cost.
 _PARALLEL_XML_THRESHOLD = 16
+_XML_CHUNK_SIZE = 8
+
+type _DateRange = tuple[date, date]
+type _ServicedOrgMap = dict[str, tuple[tuple[_DateRange, ...], tuple[_DateRange, ...]]]
+_TChunk = TypeVar("_TChunk")
 
 _BUS_DAY_TAGS: dict[str, frozenset[int]] = {
     **_BASE_DAY_TAGS,
@@ -101,10 +108,8 @@ class _RawBusStop:
     """Raw bus stop location extracted from a TransXChange XML document."""
 
     name: str
-    easting: float | None = None
-    northing: float | None = None
-    lat: float | None = None
-    lon: float | None = None
+    easting: float
+    northing: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,8 +129,10 @@ class _ParsedBusFile:
 
     line: str
     sort_key: tuple[date, str, str, int, int, str]
-    stops: dict[str, _RawBusStop]
-    trips: tuple[_RawBusTrip, ...]
+    weekday_stops: dict[str, _RawBusStop]
+    saturday_late_stops: dict[str, _RawBusStop]
+    weekday_trips: tuple[_RawBusTrip, ...]
+    saturday_late_trips: tuple[_RawBusTrip, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,15 +202,55 @@ def _parse_time_s(value: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
-def _bus_profile_runs_on(profile: ET.Element, day: date) -> bool:
+def _parse_date_ranges(element: ET.Element, path: str) -> tuple[_DateRange, ...]:
+    """Extract inclusive `(StartDate, EndDate)` pairs under `path/DateRange`."""
+    ranges: list[_DateRange] = []
+    for date_range in element.iterfind(f"{path}/t:DateRange", _TXC_NS):
+        raw_start = _clean_text(date_range.findtext("t:StartDate", namespaces=_TXC_NS))
+        if not raw_start:
+            continue
+        raw_end = _clean_text(date_range.findtext("t:EndDate", namespaces=_TXC_NS))
+        start_d = date.fromisoformat(raw_start)
+        end_d = date.fromisoformat(raw_end) if raw_end else start_d
+        ranges.append((start_d, end_d))
+    return tuple(ranges)
+
+
+def _extract_serviced_organisations(root: ET.Element) -> _ServicedOrgMap:
+    """Parse `<ServicedOrganisations>` into `code -> (working_days, holidays)`."""
+    orgs: _ServicedOrgMap = {}
+    for org in root.iterfind("t:ServicedOrganisations/t:ServicedOrganisation", _TXC_NS):
+        code = _clean_text(org.findtext("t:OrganisationCode", namespaces=_TXC_NS))
+        if not code:
+            continue
+        working_days = _parse_date_ranges(org, "t:WorkingDays")
+        holidays = _parse_date_ranges(org, "t:Holidays")
+        orgs[code] = (working_days, holidays)
+    return orgs
+
+
+def _day_in_date_ranges(day: date, ranges: Sequence[_DateRange]) -> bool:
+    """Return True if `day` falls within any inclusive `(start, end)` range."""
+    return any(start_d <= day <= end_d for start_d, end_d in ranges)
+
+
+def _bus_profile_runs_on(
+    profile: ET.Element,
+    day: date,
+    serviced_orgs: Mapping[str, tuple[tuple[_DateRange, ...], tuple[_DateRange, ...]]]
+    | None = None,
+) -> bool:
     """Check whether a bus OperatingProfile runs on an ordinary calendar date.
 
-    Extends rail day-of-week matching with `MondayToSaturday` and ignores
-    bank-holiday-only regular profiles.
+    Extends rail day-of-week matching with `MondayToSaturday`, ignores
+    bank-holiday-only regular profiles, and enforces `<ServicedOrganisationDayType>`
+    school-term / holiday operating rules when present.
 
     Args:
         profile: TransXChange OperatingProfile element.
         day: Target calendar date.
+        serviced_orgs: Optional mapping from `OrganisationCode` to
+            `(working_day_ranges, holiday_ranges)`.
 
     Returns:
         True if the profile operates on `day`.
@@ -212,12 +259,65 @@ def _bus_profile_runs_on(profile: ET.Element, day: date) -> bool:
         return False
     if _in_date_ranges(profile, "t:SpecialDaysOperation/t:DaysOfOperation", day):
         return True
+
+    runs_regular = False
     for element in profile.iterfind("t:RegularDayType/t:DaysOfWeek/*", _TXC_NS):
         tag = element.tag.rpartition("}")[2]
         days = _BUS_DAY_TAGS.get(tag)
         if days is not None and day.weekday() in days:
-            return True
-    return False
+            runs_regular = True
+            break
+    if not runs_regular:
+        return False
+
+    so_day_type = profile.find("t:ServicedOrganisationDayType", _TXC_NS)
+    if so_day_type is None:
+        return True
+
+    orgs = serviced_orgs or {}
+
+    for ref_elem in so_day_type.iterfind(
+        "t:DaysOfNonOperation/t:Holidays/t:ServicedOrganisationRef", _TXC_NS
+    ):
+        org_ranges = orgs.get(_clean_text(ref_elem.text))
+        if org_ranges is not None and _day_in_date_ranges(day, org_ranges[1]):
+            return False
+    for ref_elem in so_day_type.iterfind(
+        "t:DaysOfNonOperation/t:WorkingDays/t:ServicedOrganisationRef", _TXC_NS
+    ):
+        org_ranges = orgs.get(_clean_text(ref_elem.text))
+        if org_ranges is not None and _day_in_date_ranges(day, org_ranges[0]):
+            return False
+
+    op_holiday_refs = [
+        code
+        for el in so_day_type.iterfind(
+            "t:DaysOfOperation/t:Holidays/t:ServicedOrganisationRef", _TXC_NS
+        )
+        if (code := _clean_text(el.text))
+    ]
+    op_working_refs = [
+        code
+        for el in so_day_type.iterfind(
+            "t:DaysOfOperation/t:WorkingDays/t:ServicedOrganisationRef", _TXC_NS
+        )
+        if (code := _clean_text(el.text))
+    ]
+    if op_holiday_refs or op_working_refs:
+        matched_holiday = any(
+            (org_ranges := orgs.get(code)) is not None
+            and _day_in_date_ranges(day, org_ranges[1])
+            for code in op_holiday_refs
+        )
+        matched_working = any(
+            (org_ranges := orgs.get(code)) is not None
+            and _day_in_date_ranges(day, org_ranges[0])
+            for code in op_working_refs
+        )
+        if not (matched_holiday or matched_working):
+            return False
+
+    return True
 
 
 def _parse_optional_duration_s(value: str | None) -> int:
@@ -227,64 +327,35 @@ def _parse_optional_duration_s(value: str | None) -> int:
     return _parse_duration_s(value.strip())
 
 
-def _extract_location(
+def _extract_osgb_location(
     location: ET.Element | None,
-) -> tuple[float | None, float | None, float | None, float | None]:
-    """Extract (easting, northing, lat, lon) from a TransXChange Location."""
+) -> tuple[float, float] | None:
+    """Extract validated OSGB36 `(easting, northing)` from a Location element."""
     if location is None:
-        return None, None, None, None
-
-    containers = [location]
-    translation = location.find("t:Translation", _TXC_NS)
-    if translation is not None:
-        containers.append(translation)
-
-    easting: float | None = None
-    northing: float | None = None
-    lat: float | None = None
-    lon: float | None = None
-
-    for container in containers:
-        if easting is None or northing is None:
-            raw_e = container.findtext("t:Easting", namespaces=_TXC_NS)
-            raw_n = container.findtext("t:Northing", namespaces=_TXC_NS)
-            if raw_e and raw_n:
-                try:
-                    e_val = float(raw_e)
-                    n_val = float(raw_n)
-                except ValueError:
-                    e_val = n_val = math.nan
-                if (
-                    math.isfinite(e_val)
-                    and math.isfinite(n_val)
-                    and _MIN_EASTING <= e_val <= _MAX_EASTING
-                    and _MIN_NORTHING <= n_val <= _MAX_NORTHING
-                ):
-                    easting, northing = e_val, n_val
-        if lat is None or lon is None:
-            raw_lat = container.findtext("t:Latitude", namespaces=_TXC_NS)
-            raw_lon = container.findtext("t:Longitude", namespaces=_TXC_NS)
-            if raw_lat and raw_lon:
-                try:
-                    lat_val = float(raw_lat)
-                    lon_val = float(raw_lon)
-                except ValueError:
-                    lat_val = lon_val = math.nan
-                if (
-                    math.isfinite(lat_val)
-                    and math.isfinite(lon_val)
-                    and -90.0 <= lat_val <= 90.0
-                    and -180.0 <= lon_val <= 180.0
-                ):
-                    lat, lon = lat_val, lon_val
-
-    return easting, northing, lat, lon
+        return None
+    raw_e = location.findtext("t:Easting", namespaces=_TXC_NS)
+    raw_n = location.findtext("t:Northing", namespaces=_TXC_NS)
+    if not raw_e or not raw_n:
+        return None
+    try:
+        e_val = float(raw_e)
+        n_val = float(raw_n)
+    except ValueError:
+        return None
+    if (
+        math.isfinite(e_val)
+        and math.isfinite(n_val)
+        and _MIN_EASTING <= e_val <= _MAX_EASTING
+        and _MIN_NORTHING <= n_val <= _MAX_NORTHING
+    ):
+        return e_val, n_val
+    return None
 
 
 def _extract_stop_points(
     root: ET.Element, used_stop_refs: set[str]
 ) -> dict[str, _RawBusStop]:
-    """Extract stop names and coordinates for refs used by selected trips."""
+    """Extract OSGB36 stop names and coordinates for refs used by selected trips."""
     stops: dict[str, _RawBusStop] = {}
     if not used_stop_refs:
         return stops
@@ -297,32 +368,12 @@ def _extract_stop_points(
             point.findtext("t:Descriptor/t:CommonName", namespaces=_TXC_NS)
         )
         location = point.find("t:Place/t:Location", _TXC_NS)
-        if location is None:
-            location = point.find("t:Location", _TXC_NS)
-        easting, northing, lat, lon = _extract_location(location)
-        if easting is not None or lat is not None:
+        coords = _extract_osgb_location(location)
+        if coords is not None:
             stops[atco] = _RawBusStop(
                 name=name or atco,
-                easting=easting,
-                northing=northing,
-                lat=lat,
-                lon=lon,
-            )
-
-    for annotated in root.iterfind("t:StopPoints/t:AnnotatedStopPointRef", _TXC_NS):
-        atco = _clean_text(annotated.findtext("t:StopPointRef", namespaces=_TXC_NS))
-        if not atco or atco not in used_stop_refs or atco in stops:
-            continue
-        name = _clean_text(annotated.findtext("t:CommonName", namespaces=_TXC_NS))
-        location = annotated.find("t:Location", _TXC_NS)
-        easting, northing, lat, lon = _extract_location(location)
-        if easting is not None or lat is not None:
-            stops[atco] = _RawBusStop(
-                name=name or atco,
-                easting=easting,
-                northing=northing,
-                lat=lat,
-                lon=lon,
+                easting=coords[0],
+                northing=coords[1],
             )
 
     return stops
@@ -443,41 +494,13 @@ def _compute_relative_calls(
     return tuple(calls)
 
 
-def _expand_departure_times_s(journey: ET.Element) -> tuple[list[int], int]:
-    """Expand a VehicleJourney departure time (and Frequency) in seconds."""
+def _parse_departure_time_s(journey: ET.Element) -> tuple[int, int] | None:
+    """Parse a VehicleJourney departure time and day shift into seconds."""
     raw_dep = journey.findtext("t:DepartureTime", namespaces=_TXC_NS)
     if not raw_dep:
-        return [], 0
+        return None
     shift = int(journey.findtext("t:DepartureDayShift", "0", _TXC_NS))
-    base_s = _parse_time_s(raw_dep)
-    start_s = shift * 86_400 + base_s
-
-    freq_elem = journey.find("t:Frequency", _TXC_NS)
-    if freq_elem is None:
-        return [start_s], shift
-
-    raw_end = freq_elem.findtext("t:EndTime", namespaces=_TXC_NS)
-    raw_interval = freq_elem.findtext(
-        "t:Interval/t:ScheduledFrequency", namespaces=_TXC_NS
-    )
-    if not raw_end or not raw_interval:
-        return [start_s], shift
-
-    step_s = _parse_duration_s(raw_interval.strip())
-    if step_s <= 0:
-        return [start_s], shift
-
-    end_base_s = _parse_time_s(raw_end)
-    end_s = shift * 86_400 + end_base_s
-    if end_s < start_s:
-        end_s += 86_400
-
-    departures: list[int] = []
-    cur_s = start_s
-    while cur_s <= end_s:
-        departures.append(cur_s)
-        cur_s += step_s
-    return departures, shift
+    return shift * 86_400 + _parse_time_s(raw_dep), shift
 
 
 def _extract_vj_overrides(
@@ -497,6 +520,8 @@ def _extract_vj_overrides(
         raw_run = link.findtext("t:RunTime", namespaces=_TXC_NS)
         raw_from_wait = link.findtext("t:From/t:WaitTime", namespaces=_TXC_NS)
         raw_to_wait = link.findtext("t:To/t:WaitTime", namespaces=_TXC_NS)
+        if not (raw_run or raw_from_wait or raw_to_wait):
+            continue
         overrides[ref] = (
             _parse_duration_s(raw_run.strip()) if raw_run else None,
             _parse_duration_s(raw_from_wait.strip()) if raw_from_wait else None,
@@ -506,21 +531,23 @@ def _extract_vj_overrides(
 
 
 def _parse_bus_xml_bytes(
-    item: tuple[str, bytes, date, date],
+    filename: str,
+    xml_bytes: bytes,
+    weekday: date,
+    saturday: date,
 ) -> _ParsedBusFile | None:
     """Parse one TfL bus TransXChange XML payload for weekday and Saturday.
 
-    Designed as a top-level function so `ProcessPoolExecutor` can dispatch it
-    across worker processes when parsing full Greater London TfL archives.
-
     Args:
-        item: Tuple of `(filename, xml_bytes, weekday, saturday)`.
+        filename: Logical XML filename (used in sort key tie-breaking).
+        xml_bytes: Raw XML bytes of one TransXChange document.
+        weekday: Target ordinary Monday to Friday date.
+        saturday: Target ordinary Saturday date.
 
     Returns:
-        `_ParsedBusFile` when the document is a bus service active on at least
-        one target date, or None when skipped/inactive.
+        `_ParsedBusFile` when the document has at least one active weekday or
+        Saturday-late bus trip, or None when skipped/inactive.
     """
-    filename, xml_bytes, weekday, saturday = item
     sunday = saturday + timedelta(days=1)
 
     try:
@@ -563,6 +590,10 @@ def _parse_bus_xml_bytes(
     if not default_line:
         return None
 
+    pattern_links = _build_pattern_link_specs(root)
+    if not pattern_links:
+        return None
+
     modification_dt = root.attrib.get("ModificationDateTime", "")
     creation_dt = root.attrib.get("CreationDateTime", "")
     raw_rev = root.attrib.get("RevisionNumber", "")
@@ -579,62 +610,37 @@ def _parse_bus_xml_bytes(
         filename,
     )
 
-    pattern_links = _build_pattern_link_specs(root)
-    if not pattern_links:
-        return _ParsedBusFile(
-            line=default_line,
-            sort_key=sort_key,
-            stops={},
-            trips=(),
-        )
+    serviced_orgs = _extract_serviced_organisations(root)
     default_calls_cache: dict[str, tuple[tuple[str, int, int], ...]] = {}
-
     service_profile = service.find("t:OperatingProfile", _TXC_NS)
-    # First pass index for VehicleJourneyRef inheritance.
-    vj_ref_info: dict[str, tuple[str, str]] = {}
-    journeys = list(root.iterfind("t:VehicleJourneys/t:VehicleJourney", _TXC_NS))
-    for journey in journeys:
-        vj_code = _clean_text(
-            journey.findtext("t:VehicleJourneyCode", namespaces=_TXC_NS)
-        )
-        jp_ref = _clean_text(
-            journey.findtext("t:JourneyPatternRef", namespaces=_TXC_NS)
-        )
-        line_ref = _clean_text(journey.findtext("t:LineRef", namespaces=_TXC_NS))
-        if vj_code and jp_ref:
-            vj_ref_info[vj_code] = (jp_ref, line_ref)
 
-    trips: list[_RawBusTrip] = []
-    used_stop_refs: set[str] = set()
+    weekday_trips: list[_RawBusTrip] = []
+    saturday_late_trips: list[_RawBusTrip] = []
+    weekday_stop_refs: set[str] = set()
+    saturday_late_stop_refs: set[str] = set()
 
-    for journey in journeys:
+    for journey in root.iterfind("t:VehicleJourneys/t:VehicleJourney", _TXC_NS):
         profile = journey.find("t:OperatingProfile", _TXC_NS)
         if profile is None:
             profile = service_profile
         if profile is None:
             continue
 
-        runs_weekday = weekday_in_period and _bus_profile_runs_on(profile, weekday)
-        runs_saturday = saturday_in_period and _bus_profile_runs_on(profile, saturday)
-        runs_sunday = sunday_in_period and _bus_profile_runs_on(profile, sunday)
+        runs_weekday = weekday_in_period and _bus_profile_runs_on(
+            profile, weekday, serviced_orgs
+        )
+        runs_saturday = saturday_in_period and _bus_profile_runs_on(
+            profile, saturday, serviced_orgs
+        )
+        runs_sunday = sunday_in_period and _bus_profile_runs_on(
+            profile, sunday, serviced_orgs
+        )
         if not (runs_weekday or runs_saturday or runs_sunday):
             continue
 
         jp_ref = _clean_text(
             journey.findtext("t:JourneyPatternRef", namespaces=_TXC_NS)
         )
-        line_ref = _clean_text(journey.findtext("t:LineRef", namespaces=_TXC_NS))
-        if not jp_ref:
-            vj_ref = _clean_text(
-                journey.findtext("t:VehicleJourneyRef", namespaces=_TXC_NS)
-            )
-            inherited = vj_ref_info.get(vj_ref)
-            if inherited is None:
-                continue
-            jp_ref, inherited_line_ref = inherited
-            if not line_ref:
-                line_ref = inherited_line_ref
-
         links = pattern_links.get(jp_ref)
         if not links:
             continue
@@ -652,76 +658,99 @@ def _parse_bus_xml_bytes(
         if len(rel_calls) < 2:
             continue
 
-        departures_s, shift = _expand_departure_times_s(journey)
-        if not departures_s:
+        parsed_dep = _parse_departure_time_s(journey)
+        if parsed_dep is None:
             continue
+        dep_s, shift = parsed_dep
 
+        line_ref = _clean_text(journey.findtext("t:LineRef", namespaces=_TXC_NS))
         trip_line = lines_by_id.get(line_ref, default_line)
         stop_refs = tuple(ref for ref, _, _ in rel_calls)
         first_rel_dep_s = rel_calls[0][2]
         last_rel_arr_s = rel_calls[-1][1]
 
-        for dep_s in departures_s:
-            first_dep_min = (dep_s + first_rel_dep_s) // 60
-            last_arr_min = (dep_s + last_rel_arr_s) // 60
-            selected_windows: list[tuple[int, int]] = []
+        first_dep_min = (dep_s + first_rel_dep_s) // 60
+        last_arr_min = (dep_s + last_rel_arr_s) // 60
 
-            if runs_weekday:
-                wd_mask = 0
-                if (
-                    first_dep_min <= _WEEKDAY_AM_END_MINS
-                    and last_arr_min >= _WEEKDAY_AM_START_MINS
-                ):
-                    wd_mask |= WINDOW_WEEKDAY_AM
-                if (
-                    first_dep_min <= _WEEKDAY_PM_END_MINS
-                    and last_arr_min >= _WEEKDAY_PM_START_MINS
-                ):
-                    wd_mask |= WINDOW_WEEKDAY_PM
-                if wd_mask:
-                    selected_windows.append((dep_s, wd_mask))
-
+        if runs_weekday:
+            wd_mask = 0
             if (
-                runs_saturday
-                and first_dep_min <= _SATURDAY_LATE_END_MINS
-                and last_arr_min >= _SATURDAY_LATE_START_MINS
+                first_dep_min <= _WEEKDAY_AM_END_MINS
+                and last_arr_min >= _WEEKDAY_AM_START_MINS
             ):
-                selected_windows.append((dep_s, WINDOW_SATURDAY_LATE))
-
-            if runs_sunday and shift == 0 and dep_s <= _SUNDAY_POST_MIDNIGHT_CUTOFF_S:
-                shifted_dep_s = dep_s + 86_400
-                shifted_first_min = (shifted_dep_s + first_rel_dep_s) // 60
-                shifted_last_min = (shifted_dep_s + last_rel_arr_s) // 60
-                if (
-                    shifted_first_min <= _SATURDAY_LATE_END_MINS
-                    and shifted_last_min >= _SATURDAY_LATE_START_MINS
-                ):
-                    selected_windows.append((shifted_dep_s, WINDOW_SATURDAY_LATE))
-
-            for start_s, window_mask in selected_windows:
-                arr_mins = tuple(
-                    (start_s + rel_arr_s) // 60 for _, rel_arr_s, _ in rel_calls
-                )
-                dep_mins = tuple(
-                    (start_s + rel_dep_s) // 60 for _, _, rel_dep_s in rel_calls
-                )
-                trips.append(
+                wd_mask |= WINDOW_WEEKDAY_AM
+            if (
+                first_dep_min <= _WEEKDAY_PM_END_MINS
+                and last_arr_min >= _WEEKDAY_PM_START_MINS
+            ):
+                wd_mask |= WINDOW_WEEKDAY_PM
+            if wd_mask:
+                weekday_trips.append(
                     _RawBusTrip(
                         line=trip_line,
-                        window_mask=window_mask,
+                        window_mask=wd_mask,
                         stop_refs=stop_refs,
-                        arrivals=arr_mins,
-                        departures=dep_mins,
+                        arrivals=tuple(
+                            (dep_s + rel_arr_s) // 60 for _, rel_arr_s, _ in rel_calls
+                        ),
+                        departures=tuple(
+                            (dep_s + rel_dep_s) // 60 for _, _, rel_dep_s in rel_calls
+                        ),
                     )
                 )
-                used_stop_refs.update(stop_refs)
+                weekday_stop_refs.update(stop_refs)
 
-    stops = _extract_stop_points(root, used_stop_refs)
+        sat_starts: list[int] = []
+        if (
+            runs_saturday
+            and first_dep_min <= _SATURDAY_LATE_END_MINS
+            and last_arr_min >= _SATURDAY_LATE_START_MINS
+        ):
+            sat_starts.append(dep_s)
+
+        if runs_sunday and shift == 0 and dep_s <= _SUNDAY_POST_MIDNIGHT_CUTOFF_S:
+            shifted_dep_s = dep_s + 86_400
+            shifted_first_min = (shifted_dep_s + first_rel_dep_s) // 60
+            shifted_last_min = (shifted_dep_s + last_rel_arr_s) // 60
+            if (
+                shifted_first_min <= _SATURDAY_LATE_END_MINS
+                and shifted_last_min >= _SATURDAY_LATE_START_MINS
+            ):
+                sat_starts.append(shifted_dep_s)
+
+        for start_s in sat_starts:
+            saturday_late_trips.append(
+                _RawBusTrip(
+                    line=trip_line,
+                    window_mask=WINDOW_SATURDAY_LATE,
+                    stop_refs=stop_refs,
+                    arrivals=tuple(
+                        (start_s + rel_arr_s) // 60 for _, rel_arr_s, _ in rel_calls
+                    ),
+                    departures=tuple(
+                        (start_s + rel_dep_s) // 60 for _, _, rel_dep_s in rel_calls
+                    ),
+                )
+            )
+            saturday_late_stop_refs.update(stop_refs)
+
+    if not weekday_trips and not saturday_late_trips:
+        return None
+
+    all_stops = _extract_stop_points(root, weekday_stop_refs | saturday_late_stop_refs)
+    weekday_stops = {
+        ref: all_stops[ref] for ref in weekday_stop_refs if ref in all_stops
+    }
+    saturday_late_stops = {
+        ref: all_stops[ref] for ref in saturday_late_stop_refs if ref in all_stops
+    }
     return _ParsedBusFile(
         line=default_line,
         sort_key=sort_key,
-        stops=stops,
-        trips=tuple(trips),
+        weekday_stops=weekday_stops,
+        saturday_late_stops=saturday_late_stops,
+        weekday_trips=tuple(weekday_trips),
+        saturday_late_trips=tuple(saturday_late_trips),
     )
 
 
@@ -736,32 +765,88 @@ def _is_skipped_archive_entry(name: str) -> bool:
     )
 
 
-def _load_bus_xml_blobs(archive_or_dir: Path) -> list[tuple[str, bytes]]:
-    """Collect `(name, xml_bytes)` pairs from a TfL archive, bus zip, or dir.
+def _parse_bus_dir_chunk(
+    chunk: tuple[Path, tuple[str, ...], date, date],
+) -> list[_ParsedBusFile]:
+    """Stream-parse a chunk of XML files from a directory one file at a time."""
+    base_dir, rel_paths, weekday, saturday = chunk
+    results: list[_ParsedBusFile] = []
+    for rel in rel_paths:
+        parsed = _parse_bus_xml_bytes(
+            rel, (base_dir / rel).read_bytes(), weekday, saturday
+        )
+        if parsed is not None:
+            results.append(parsed)
+    return results
 
-    Supports:
-      - A directory of TransXChange `.xml` files (recursive), excluding
-        `*replacement*` paths.
-      - TfL's outer `journey-planner-timetables.zip` containing one or more
-        nested `*bus*.zip` archives (excluding `*replacement*`).
-      - A flat `.zip` archive of bus `.xml` files (excluding `*replacement*`).
+
+def _parse_bus_zip_chunk(
+    chunk: tuple[Path, str, tuple[str, ...], date, date],
+) -> list[_ParsedBusFile]:
+    """Stream-parse a chunk of XML entries from a zip archive one at a time."""
+    zip_path, prefix, xml_names, weekday, saturday = chunk
+    results: list[_ParsedBusFile] = []
+    with zipfile.ZipFile(zip_path) as zf:
+        for xml_name in xml_names:
+            label = f"{prefix}!{xml_name}" if prefix else xml_name
+            parsed = _parse_bus_xml_bytes(label, zf.read(xml_name), weekday, saturday)
+            if parsed is not None:
+                results.append(parsed)
+    return results
+
+
+def _parse_bus_source_streaming(
+    archive_or_dir: Path,
+    *,
+    weekday: date,
+    saturday: date,
+    max_workers: int | None = None,
+) -> list[_ParsedBusFile]:
+    """Parse bus XMLs lazily from a directory, flat zip, or nested TfL archive.
+
+    Streams one XML document at a time per worker instead of decompressing the
+    full multi-gigabyte archive into RAM. For nested archives like TfL's
+    `journey-planner-timetables.zip`, each matching inner `*bus*.zip` is copied
+    to a temporary directory so workers read entries directly from disk.
 
     Args:
         archive_or_dir: Path to TfL zip archive, bus zip, or XML directory.
+        weekday: Target ordinary Monday to Friday date.
+        saturday: Target ordinary Saturday date.
+        max_workers: Optional worker process count override.
 
     Returns:
-        Sorted list of `(entry_name, xml_bytes)` tuples.
+        List of active `_ParsedBusFile` results in deterministic input order.
 
     Raises:
-        ValueError: If `archive_or_dir` does not exist or contains no bus XMLs.
+        ValueError: If `archive_or_dir` does not exist, is unsupported, or
+            contains no bus XML files.
     """
     if not archive_or_dir.exists():
         raise ValueError(f"Bus timetable source does not exist: {archive_or_dir}")
 
-    blobs: list[tuple[str, bytes]] = []
+    def _run_chunks(
+        worker_fn: Callable[[_TChunk], list[_ParsedBusFile]],
+        chunks: Sequence[_TChunk],
+        total_xmls: int,
+    ) -> list[_ParsedBusFile]:
+        parsed_files: list[_ParsedBusFile] = []
+        use_pool = total_xmls >= _PARALLEL_XML_THRESHOLD and max_workers != 1
+        if use_pool:
+            workers = (
+                max_workers if max_workers is not None else min(os.cpu_count() or 1, 8)
+            )
+            with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+                for batch in pool.map(worker_fn, chunks):
+                    parsed_files.extend(batch)
+        else:
+            for chunk in chunks:
+                parsed_files.extend(worker_fn(chunk))
+        return parsed_files
+
     if archive_or_dir.is_dir():
-        xml_files = sorted(
-            path
+        rel_paths = sorted(
+            path.relative_to(archive_or_dir).as_posix()
             for path in archive_or_dir.rglob("*")
             if path.is_file()
             and path.suffix.lower() == ".xml"
@@ -769,78 +854,103 @@ def _load_bus_xml_blobs(archive_or_dir: Path) -> list[tuple[str, bytes]]:
                 path.relative_to(archive_or_dir).as_posix()
             )
         )
-        for path in xml_files:
-            rel = path.relative_to(archive_or_dir).as_posix()
-            blobs.append((rel, path.read_bytes()))
-    elif archive_or_dir.is_file():
-        with zipfile.ZipFile(archive_or_dir) as outer:
-            nested_bus_zips = sorted(
-                name
-                for name in outer.namelist()
-                if name.lower().endswith(".zip")
-                and "bus" in Path(name).name.lower()
-                and not _is_skipped_archive_entry(name)
+        if not rel_paths:
+            raise ValueError(f"No TfL bus timetables found in {archive_or_dir}")
+        dir_chunks = [
+            (
+                archive_or_dir,
+                tuple(rel_paths[idx : idx + _XML_CHUNK_SIZE]),
+                weekday,
+                saturday,
             )
-            if nested_bus_zips:
-                for nested_name in nested_bus_zips:
-                    with zipfile.ZipFile(io.BytesIO(outer.read(nested_name))) as inner:
+            for idx in range(0, len(rel_paths), _XML_CHUNK_SIZE)
+        ]
+        return _run_chunks(_parse_bus_dir_chunk, dir_chunks, len(rel_paths))
+
+    if not archive_or_dir.is_file():
+        raise ValueError(
+            f"Bus timetable source is not a file or directory: {archive_or_dir}"
+        )
+
+    with zipfile.ZipFile(archive_or_dir) as outer:
+        nested_bus_zips = sorted(
+            name
+            for name in outer.namelist()
+            if name.lower().endswith(".zip")
+            and "bus" in Path(name).name.lower()
+            and not _is_skipped_archive_entry(name)
+        )
+        if nested_bus_zips:
+            with tempfile.TemporaryDirectory(prefix="commute-etl-buses-") as tmp_str:
+                tmp_dir = Path(tmp_str)
+                zip_chunks: list[tuple[Path, str, tuple[str, ...], date, date]] = []
+                total_xmls = 0
+                for idx, nested_name in enumerate(nested_bus_zips):
+                    inner_path = tmp_dir / f"bus_part_{idx}.zip"
+                    with outer.open(nested_name) as src, inner_path.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    with zipfile.ZipFile(inner_path) as inner:
                         xml_names = sorted(
                             name
                             for name in inner.namelist()
                             if name.lower().endswith(".xml")
                             and not _is_skipped_archive_entry(name)
                         )
-                        for xml_name in xml_names:
-                            blobs.append(
-                                (f"{nested_name}!{xml_name}", inner.read(xml_name))
+                    total_xmls += len(xml_names)
+                    for pos in range(0, len(xml_names), _XML_CHUNK_SIZE):
+                        zip_chunks.append(
+                            (
+                                inner_path,
+                                nested_name,
+                                tuple(xml_names[pos : pos + _XML_CHUNK_SIZE]),
+                                weekday,
+                                saturday,
                             )
-            else:
-                xml_names = sorted(
-                    name
-                    for name in outer.namelist()
-                    if name.lower().endswith(".xml")
-                    and not _is_skipped_archive_entry(name)
-                )
-                for xml_name in xml_names:
-                    blobs.append((xml_name, outer.read(xml_name)))
-    else:
-        raise ValueError(
-            f"Bus timetable source is not a file or directory: {archive_or_dir}"
+                        )
+                if total_xmls == 0:
+                    raise ValueError(f"No TfL bus timetables found in {archive_or_dir}")
+                return _run_chunks(_parse_bus_zip_chunk, zip_chunks, total_xmls)
+
+        xml_names = sorted(
+            name
+            for name in outer.namelist()
+            if name.lower().endswith(".xml") and not _is_skipped_archive_entry(name)
         )
 
-    if not blobs:
+    if not xml_names:
         raise ValueError(f"No TfL bus timetables found in {archive_or_dir}")
-    return blobs
+    flat_chunks = [
+        (
+            archive_or_dir,
+            "",
+            tuple(xml_names[pos : pos + _XML_CHUNK_SIZE]),
+            weekday,
+            saturday,
+        )
+        for pos in range(0, len(xml_names), _XML_CHUNK_SIZE)
+    ]
+    return _run_chunks(_parse_bus_zip_chunk, flat_chunks, len(xml_names))
 
 
 def _project_bus_stops(
     raw_stops: Mapping[str, _RawBusStop],
 ) -> dict[str, tuple[int, str, float, float]]:
-    """Project raw bus stops to `(h3_int, clean_name, lat, lon)`."""
-    osgb_codes: list[str] = []
-    osgb_e: list[float] = []
-    osgb_n: list[float] = []
-    wgs84_coords: dict[str, tuple[float, float]] = {}
-
-    for code, stop in raw_stops.items():
-        if stop.lat is not None and stop.lon is not None:
-            wgs84_coords[code] = (stop.lat, stop.lon)
-        elif stop.easting is not None and stop.northing is not None:
-            osgb_codes.append(code)
-            osgb_e.append(stop.easting)
-            osgb_n.append(stop.northing)
-
-    if osgb_codes:
-        to_wgs84 = Transformer.from_crs("EPSG:27700", "EPSG:4326", always_xy=True)
-        lons, lats = to_wgs84.transform(osgb_e, osgb_n)
-        for code, lat, lon in zip(osgb_codes, lats, lons, strict=True):
-            if math.isfinite(lat) and math.isfinite(lon):
-                wgs84_coords[code] = (float(lat), float(lon))
+    """Project OSGB36 raw bus stops to `(h3_int, clean_name, lat, lon)`."""
+    if not raw_stops:
+        return {}
+    codes = list(raw_stops)
+    eastings = [raw_stops[code].easting for code in codes]
+    northings = [raw_stops[code].northing for code in codes]
+    to_wgs84 = Transformer.from_crs("EPSG:27700", "EPSG:4326", always_xy=True)
+    lons, lats = to_wgs84.transform(eastings, northings)
 
     projected: dict[str, tuple[int, str, float, float]] = {}
-    for code, (lat, lon) in wgs84_coords.items():
-        cell_int = h3.str_to_int(h3.latlng_to_cell(lat, lon, H3_RESOLUTION))
-        projected[code] = (cell_int, raw_stops[code].name, lat, lon)
+    for code, lat, lon in zip(codes, lats, lons, strict=True):
+        if math.isfinite(lat) and math.isfinite(lon):
+            cell_int = h3.str_to_int(
+                h3.latlng_to_cell(float(lat), float(lon), H3_RESOLUTION)
+            )
+            projected[code] = (cell_int, raw_stops[code].name, float(lat), float(lon))
     return projected
 
 
@@ -863,12 +973,13 @@ def parse_tfl_bus_network(
 
     Reads bus TransXChange XML files from TfL's journey-planner archive
     (nested `*bus*.zip` excluding `*replacement*`), a flat bus `.zip`, or a
-    directory of `.xml` files. Deduplicates each bus line to its single latest
-    active XML file, filters trips to weekday AM (`06:00-10:00`), weekday PM
-    (`16:00-21:00`), and Saturday late (`22:30-03:00`, including Sunday
-    `00:00-03:00` shifted `+1440`), snaps stops to H3 Res-9 cells, and
-    collapses consecutive calls in the same H3 cell (keeping first arrival and
-    last departure, dropping degenerate `<2`-stop trips).
+    directory of `.xml` files. Deduplicates each bus line separately for
+    weekday and Saturday-late windows to its latest active XML file, filters
+    trips to weekday AM (`06:00-10:00`), weekday PM (`16:00-21:00`), and
+    Saturday late (`22:30-03:00`, including Sunday `00:00-03:00` shifted
+    `+1440`), snaps stops to H3 Res-9 cells, and collapses consecutive calls in
+    the same H3 cell (keeping first arrival and last departure, dropping
+    degenerate `<2`-stop trips).
 
     Args:
         archive_or_dir: Path to TfL timetable zip, bus zip, or XML directory.
@@ -889,43 +1000,62 @@ def parse_tfl_bus_network(
     if saturday.weekday() != 5:
         raise ValueError(f"{saturday} is not a Saturday")
 
-    blobs = _load_bus_xml_blobs(archive_or_dir)
-    work_items = [(name, payload, weekday, saturday) for name, payload in blobs]
+    parsed_files = _parse_bus_source_streaming(
+        archive_or_dir,
+        weekday=weekday,
+        saturday=saturday,
+        max_workers=max_workers,
+    )
 
-    parsed_files: list[_ParsedBusFile] = []
-    use_pool = len(work_items) >= _PARALLEL_XML_THRESHOLD and max_workers != 1
-    if use_pool:
-        workers = (
-            max_workers if max_workers is not None else min(os.cpu_count() or 1, 8)
-        )
-        with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
-            for parsed in pool.map(_parse_bus_xml_bytes, work_items, chunksize=8):
-                if parsed is not None:
-                    parsed_files.append(parsed)
-    else:
-        for item in work_items:
-            parsed = _parse_bus_xml_bytes(item)
-            if parsed is not None:
-                parsed_files.append(parsed)
-
-    # Deduplicate each bus line to its single latest active XML file.
-    latest_by_line: dict[str, _ParsedBusFile] = {}
+    # Deduplicate each bus line separately for weekday and Saturday-late so a
+    # weekend schedule handover never wipes out weekday trips (and vice versa).
+    latest_weekday_by_line: dict[str, _ParsedBusFile] = {}
+    latest_sat_late_by_line: dict[str, _ParsedBusFile] = {}
     for parsed in parsed_files:
         line_key = parsed.line.upper()
-        existing = latest_by_line.get(line_key)
-        if existing is None or parsed.sort_key > existing.sort_key:
-            latest_by_line[line_key] = parsed
+        if parsed.weekday_trips:
+            existing_wd = latest_weekday_by_line.get(line_key)
+            if existing_wd is None or parsed.sort_key > existing_wd.sort_key:
+                latest_weekday_by_line[line_key] = parsed
+        if parsed.saturday_late_trips:
+            existing_sat = latest_sat_late_by_line.get(line_key)
+            if existing_sat is None or parsed.sort_key > existing_sat.sort_key:
+                latest_sat_late_by_line[line_key] = parsed
 
-    if not latest_by_line:
+    all_line_keys = sorted(set(latest_weekday_by_line) | set(latest_sat_late_by_line))
+    if not all_line_keys:
         raise ValueError(
             f"No active TfL bus timetables for weekday {weekday} or Saturday {saturday}"
         )
 
-    # Collect raw stops and trips only from the deduplicated winning files.
+    # Collect trips and stops from each winning (line, window) slice.
+    winning_slices: list[
+        tuple[
+            tuple[date, str, str, int, int, str],
+            tuple[_RawBusTrip, ...],
+            dict[str, _RawBusStop],
+        ]
+    ] = []
+    for line_key in all_line_keys:
+        wd_file = latest_weekday_by_line.get(line_key)
+        if wd_file is not None:
+            winning_slices.append(
+                (wd_file.sort_key, wd_file.weekday_trips, wd_file.weekday_stops)
+            )
+        sat_file = latest_sat_late_by_line.get(line_key)
+        if sat_file is not None:
+            winning_slices.append(
+                (
+                    sat_file.sort_key,
+                    sat_file.saturday_late_trips,
+                    sat_file.saturday_late_stops,
+                )
+            )
+
+    # Merge raw stops from oldest to newest revision so newer metadata wins.
     all_raw_stops: dict[str, _RawBusStop] = {}
-    selected_files = [latest_by_line[key] for key in sorted(latest_by_line)]
-    for parsed in selected_files:
-        all_raw_stops.update(parsed.stops)
+    for _, _, stops_map in sorted(winning_slices, key=lambda item: item[0]):
+        all_raw_stops.update(stops_map)
 
     projected_stops = _project_bus_stops(all_raw_stops)
 
@@ -935,8 +1065,8 @@ def parse_tfl_bus_network(
     ] = []
     used_stop_codes_by_hex: defaultdict[int, set[str]] = defaultdict(set)
 
-    for parsed in selected_files:
-        for trip in parsed.trips:
+    for _, trips_seq, _ in winning_slices:
+        for trip in trips_seq:
             collapsed_hexes: list[int] = []
             collapsed_arrs: list[int] = []
             collapsed_deps: list[int] = []
