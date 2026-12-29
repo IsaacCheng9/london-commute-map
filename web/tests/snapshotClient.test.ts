@@ -185,7 +185,7 @@ function buildRawLcmw(params: {
   return buf;
 }
 
-describe("snapshotClient v1 binary parsers", () => {
+describe("snapshotClient binary parsers", () => {
   const sortedHexes = [
     latLngToCell(51.5308, -0.1238, 9),
     latLngToCell(51.764, -0.2165, 9),
