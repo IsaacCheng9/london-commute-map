@@ -12,6 +12,7 @@ import {
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
+  type RentBedroomBand,
   type WeekdayTrip,
 } from "../worker/types";
 import { createInitialAppState, type AppState } from "./appState";
@@ -116,6 +117,40 @@ function parseOverlayMode(raw: string | null): MapOverlayMode | null {
   return OVERLAY_MODES.includes(trimmed as MapOverlayMode)
     ? (trimmed as MapOverlayMode)
     : null;
+}
+
+function parseRentBedroomBand(raw: string | null): RentBedroomBand | null {
+  if (raw === null) {
+    return null;
+  }
+  switch (raw.trim().toLowerCase()) {
+    case "1":
+    case "1bed":
+      return "1bed";
+    case "2":
+    case "2bed":
+      return "2bed";
+    case "3":
+    case "3bed":
+      return "3bed";
+    case "all":
+      return "all";
+    default:
+      return null;
+  }
+}
+
+function formatRentBedroomParam(band: RentBedroomBand): string {
+  switch (band) {
+    case "1bed":
+      return "1";
+    case "2bed":
+      return "2";
+    case "3bed":
+      return "3";
+    case "all":
+      return "all";
+  }
 }
 
 function parseBooleanFlag(raw: string | null): boolean | null {
@@ -300,6 +335,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MIN_RENT_GBP,
     MAX_RENT_GBP,
   );
+  const rentBedrooms = parseRentBedroomBand(params.get("beds"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
   const pinA = parsePin(params.get("a"), params.get("al"));
@@ -315,6 +351,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     satLateDepartMins: satLateDepartMins ?? base.satLateDepartMins,
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
+    rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     overlayMode: overlayMode ?? base.overlayMode,
     coupleMode: coupleMode ?? base.coupleMode,
     pinA: pinA ?? base.pinA,
@@ -362,6 +399,10 @@ export function serializeUrlState(state: AppState): string {
   );
   if (cutoff !== DEFAULT_STATE.maxCutoffMins) {
     parts.push(`cutoff=${cutoff}`);
+  }
+
+  if (state.rentBedrooms !== DEFAULT_STATE.rentBedrooms) {
+    parts.push(`beds=${formatRentBedroomParam(state.rentBedrooms)}`);
   }
 
   const rent = clamp(Math.round(state.maxRentGbp), MIN_RENT_GBP, MAX_RENT_GBP);

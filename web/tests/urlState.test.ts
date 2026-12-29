@@ -9,13 +9,17 @@ import {
 } from "../src/state/urlState";
 import {
   DEFAULT_COMMUTE_TIMES,
+  DEFAULT_RENT_BEDROOM_BAND,
   EVENING_DEPART_OPTIONS,
   MORNING_ARRIVE_OPTIONS,
   SAT_LATE_DEPART_OPTIONS,
   formatClockMins,
   formatReliabilityLabel,
+  formatRentBedroomMetricLabel,
+  formatRentBedroomShortLabel,
   formatWeekdayTripLabel,
   getOfficeHub,
+  getRentForBand,
   hubToPinInput,
 } from "../src/worker/types";
 
@@ -374,5 +378,77 @@ describe("urlState", () => {
     expect(formatReliabilityLabel("p90", { satLateDepartMins: 1440 })).toBe(
       "P90",
     );
+  });
+
+  it("serializes non-default bedroom bands, parses aliases, and rejects invalid values", () => {
+    const base = createInitialAppState();
+    expect(base.rentBedrooms).toBe(DEFAULT_RENT_BEDROOM_BAND);
+    expect(base.rentBedrooms).toBe("1bed");
+    expect(serializeUrlState(base)).toBe("");
+
+    expect(serializeUrlState(withPatch({ rentBedrooms: "2bed" }))).toBe(
+      "?beds=2",
+    );
+    expect(serializeUrlState(withPatch({ rentBedrooms: "3bed" }))).toBe(
+      "?beds=3",
+    );
+    expect(serializeUrlState(withPatch({ rentBedrooms: "all" }))).toBe(
+      "?beds=all",
+    );
+
+    expect(parseUrlState("?beds=1", withPatch({ rentBedrooms: "3bed" })).rentBedrooms).toBe(
+      "1bed",
+    );
+    expect(parseUrlState("?beds=1bed", withPatch({ rentBedrooms: "all" })).rentBedrooms).toBe(
+      "1bed",
+    );
+    expect(parseUrlState("?beds=2", base).rentBedrooms).toBe("2bed");
+    expect(parseUrlState("?beds=2BED", base).rentBedrooms).toBe("2bed");
+    expect(parseUrlState("?beds=3", base).rentBedrooms).toBe("3bed");
+    expect(parseUrlState("?beds=3bed", base).rentBedrooms).toBe("3bed");
+    expect(parseUrlState("?beds=ALL", base).rentBedrooms).toBe("all");
+
+    for (const invalid of ["?beds=0", "?beds=4", "?beds=studio", "?beds="]) {
+      expect(parseUrlState(invalid, base)).toEqual(base);
+    }
+
+    const combined = withPatch({
+      rentBedrooms: "2bed",
+      maxRentGbp: 2400,
+      overlayMode: "rent",
+    });
+    const qs = serializeUrlState(combined);
+    expect(qs).toBe("?beds=2&rent=2400&overlay=rent");
+    expect(parseUrlState(qs, base)).toEqual(combined);
+  });
+
+  it("formats bedroom band labels and reads exact band rent without falling back to all", () => {
+    expect(formatRentBedroomShortLabel("1bed")).toBe("1-bed");
+    expect(formatRentBedroomShortLabel("2bed")).toBe("2-bed");
+    expect(formatRentBedroomShortLabel("3bed")).toBe("3-bed");
+    expect(formatRentBedroomShortLabel("all")).toBe("All");
+
+    expect(formatRentBedroomMetricLabel("1bed")).toBe("1-Bed");
+    expect(formatRentBedroomMetricLabel("2bed")).toBe("2-Bed");
+    expect(formatRentBedroomMetricLabel("3bed")).toBe("3-Bed");
+    expect(formatRentBedroomMetricLabel("all")).toBe("All-Sizes");
+
+    const v2Cell = {
+      medianRentGbp: 2200,
+      medianRent1BedGbp: 1720,
+      medianRent2BedGbp: 2310,
+      medianRent3BedGbp: 2970,
+    };
+    expect(getRentForBand(v2Cell, "1bed")).toBe(1720);
+    expect(getRentForBand(v2Cell, "2bed")).toBe(2310);
+    expect(getRentForBand(v2Cell, "3bed")).toBe(2970);
+    expect(getRentForBand(v2Cell, "all")).toBe(2200);
+
+    // Legacy v1 cells without bedroom bands return 0 rather than substituting all-sizes rent.
+    const v1Cell = { medianRentGbp: 2200 };
+    expect(getRentForBand(v1Cell, "1bed")).toBe(0);
+    expect(getRentForBand(v1Cell, "2bed")).toBe(0);
+    expect(getRentForBand(v1Cell, "3bed")).toBe(0);
+    expect(getRentForBand(v1Cell, "all")).toBe(2200);
   });
 });

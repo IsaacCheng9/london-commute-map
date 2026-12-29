@@ -2,6 +2,7 @@ import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import {
   DEFAULT_COMMUTE_TIMES,
+  DEFAULT_RENT_BEDROOM_BAND,
   getOfficeHub,
   hubToPinInput,
   type EngineSource,
@@ -9,6 +10,7 @@ import {
   type HexExplanation,
   type PinInput,
   type ReliabilityMode,
+  type RentBedroomBand,
   type ResolvedPin,
   type WeekdayTrip,
 } from "../worker/types";
@@ -21,6 +23,7 @@ export interface AppState {
   readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
+  readonly rentBedrooms: RentBedroomBand;
   readonly overlayMode: MapOverlayMode;
   readonly coupleMode: boolean;
   readonly pinA: PinInput;
@@ -48,6 +51,7 @@ export function createInitialAppState(): AppState {
     satLateDepartMins: DEFAULT_COMMUTE_TIMES.satLateDepartMins,
     maxCutoffMins: 60,
     maxRentGbp: 4000,
+    rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     overlayMode: "commute",
     coupleMode: false,
     pinA: hubToPinInput(getOfficeHub("kings_cross")),

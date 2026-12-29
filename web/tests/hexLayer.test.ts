@@ -151,7 +151,16 @@ describe("hexLayer", () => {
   });
 
   it("shows missing rents only when uncapped and never counts them as affordable", () => {
-    const cells = [{ ...isochrone.cells[0]!, medianRentGbp: 0, p90Mins: 23 }];
+    const cells = [
+      {
+        ...isochrone.cells[0]!,
+        medianRentGbp: 0,
+        medianRent1BedGbp: 0,
+        medianRent2BedGbp: 0,
+        medianRent3BedGbp: 0,
+        p90Mins: 23,
+      },
+    ];
     for (const maxRentGbp of [1900, 4000]) {
       const summary = computeReachabilitySummary(cells, "p90", 60, maxRentGbp);
       expect(summary.affordableHexes).toBe(0);
@@ -163,12 +172,22 @@ describe("hexLayer", () => {
 
   it("keeps unreachable, rent-excluded and missing-rent cells distinct", () => {
     const base = isochrone.cells[0]!;
-    const feature = (p90Mins: number | null, medianRentGbp: number, cap = 4000) =>
-      buildHexGeoJson([{ ...base, p90Mins, medianRentGbp }], {
-        mode: "p90",
-        maxCutoffMins: 60,
-        maxRentGbp: cap,
-      }).features[0]!.properties;
+    const feature = (p90Mins: number | null, rentGbp: number, cap = 4000) =>
+      buildHexGeoJson(
+        [
+          {
+            ...base,
+            p90Mins,
+            medianRentGbp: rentGbp,
+            medianRent1BedGbp: rentGbp,
+          },
+        ],
+        {
+          mode: "p90",
+          maxCutoffMins: 60,
+          maxRentGbp: cap,
+        },
+      ).features[0]!.properties;
     const paint = (overlay: MapOverlayMode, props: HexFeatureProperties) => ({
       color: evaluate(getHexFillColorExpression(overlay), props),
       opacity: evaluate(getHexFillOpacityExpression(overlay), props),
@@ -229,6 +248,7 @@ describe("hexLayer", () => {
       p90Mins: 32,
       satLateMins: 35,
       medianRentGbp: 4850,
+      medianRent1BedGbp: 4150,
     };
 
     const uncappedGeoJson = buildHexGeoJson([luxuryCell], {
@@ -262,5 +282,63 @@ describe("hexLayer", () => {
     );
     expect(cappedSummary.affordableHexes).toBe(0);
     expect(cappedSummary.reachableHexes).toBe(0);
+  });
+
+  it("switches GeoJSON active rent and budget filtering across bedroom bands without falling back to all", () => {
+    const baseCell = isochrone.cells[0]!;
+    const cell = {
+      ...baseCell,
+      scheduledMins: 20,
+      p50Mins: 22,
+      p90Mins: 25,
+      satLateMins: 30,
+      medianRentGbp: 2200,
+      medianRent1BedGbp: 1700,
+      medianRent2BedGbp: 2300,
+      medianRent3BedGbp: 3000,
+    };
+
+    const expectations = [
+      { band: "1bed" as const, rent: 1700, inBudgetAt2250: true },
+      { band: "all" as const, rent: 2200, inBudgetAt2250: true },
+      { band: "2bed" as const, rent: 2300, inBudgetAt2250: false },
+      { band: "3bed" as const, rent: 3000, inBudgetAt2250: false },
+    ];
+
+    for (const { band, rent, inBudgetAt2250 } of expectations) {
+      const geojson = buildHexGeoJson([cell], {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: 2250,
+        rentBedrooms: band,
+      });
+      const props = geojson.features[0]!.properties;
+      expect(props.medianRentGbp).toBe(rent);
+      expect(props.rentBedrooms).toBe(band);
+      expect(props.withinBudget).toBe(inBudgetAt2250);
+
+      const summary = computeReachabilitySummary([cell], "p90", 60, 2250, band);
+      expect(summary.affordableHexes).toBe(inBudgetAt2250 ? 1 : 0);
+      expect(summary.reachableHexes).toBe(inBudgetAt2250 ? 1 : 0);
+    }
+
+    // Legacy v1 cell with 0 for 1-bed must report 0 (not substitute all-sizes 2200).
+    const v1Cell = {
+      ...cell,
+      medianRent1BedGbp: 0,
+      medianRent2BedGbp: 0,
+      medianRent3BedGbp: 0,
+    };
+    const v1GeoJson = buildHexGeoJson([v1Cell], {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+      rentBedrooms: "1bed",
+    });
+    expect(v1GeoJson.features[0]!.properties.medianRentGbp).toBe(0);
+    expect(
+      computeReachabilitySummary([v1Cell], "p90", 60, 4000, "1bed")
+        .affordableHexes,
+    ).toBe(0);
   });
 });
