@@ -1369,9 +1369,11 @@ class TestMultiOsmExtracts:
         with pytest.raises(ValueError, match="At least one OSM file path"):
             walks.build_walks([], stations_csv, out_bin)
 
-        # Bare string rejected so it is never iterated as characters.
+        # Bare string and sequences containing non-Path items are rejected.
         with pytest.raises(TypeError, match="Path"):
             walks.extract_walk_graph(str(osm_a))  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="Path"):
+            walks.extract_walk_graph([osm_a, str(osm_b)])  # type: ignore[arg-type]
 
         # One missing file among multiple.
         missing_osm = tmp_path / "missing.osm"
@@ -1383,6 +1385,13 @@ class TestMultiOsmExtracts:
         osm_dir.mkdir()
         with pytest.raises(ValueError, match="directory"):
             walks.build_walks([osm_a, osm_dir], stations_csv, out_bin)
+
+        # Non-regular file (FIFO) passed as one --osm input.
+        if hasattr(os, "mkfifo"):
+            fifo_path = tmp_path / "extract.fifo"
+            os.mkfifo(fifo_path)
+            with pytest.raises(ValueError, match="not a regular file"):
+                walks.extract_walk_graph([osm_a, fifo_path])
 
         # Binary output colliding with second --osm input (and via symlink).
         with pytest.raises(ValueError, match="overwrite input"):

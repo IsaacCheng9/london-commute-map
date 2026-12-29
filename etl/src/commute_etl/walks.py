@@ -7,7 +7,6 @@ import os
 import struct
 import sys
 import tempfile
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -422,31 +421,6 @@ class _WalkGraphHandler(osmium.SimpleHandler):
                     self.ways_parsed += 1
 
 
-def _is_same_file(left: Path, right: Path) -> bool:
-    """Return True if two paths name the same file, even before it exists.
-
-    Compare file identity when both paths exist. When neither exists, compare
-    their names ignoring case and Unicode normalisation, then their parents,
-    because the filesystem may treat such names as aliases.
-
-    Args:
-        left: First path to compare.
-        right: Second path to compare.
-
-    Returns:
-        True if writing to one path would replace the other.
-    """
-    left, right = left.resolve(), right.resolve()
-    if left.exists() and right.exists():
-        return left.samefile(right)
-    if left.exists() or right.exists():
-        return False
-    left_name, right_name = (
-        unicodedata.normalize("NFC", path.name.casefold()) for path in (left, right)
-    )
-    return left_name == right_name and _is_same_file(left.parent, right.parent)
-
-
 def _normalize_osm_paths(osm_path: Path | Sequence[Path]) -> tuple[Path, ...]:
     """Validate and deduplicate one or more OSM input file paths.
 
@@ -509,6 +483,8 @@ def extract_walk_graph(
     underlying file are collapsed in first-seen order, OSM nodes are
     deduplicated by node ID, and undirected edges across overlapping extract
     borders are deduplicated while retaining the minimum walk time.
+    Multi-extract inputs should preserve complete border-crossing ways (such as
+    Geofabrik regional PBFs) so ways stitch across extract boundaries.
 
     Args:
         osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
@@ -1175,6 +1151,9 @@ def _validate_build_outputs(
     parquet_out: Path | None,
 ) -> None:
     """Ensure output paths are valid and do not overwrite any input file."""
+    # Import lazily to avoid a circular import because rents imports walks.
+    from commute_etl.rents import _is_same_file
+
     if out_path.is_dir():
         raise ValueError(f"Output path is a directory: {out_path}")
     if parquet_out is not None:
@@ -1207,6 +1186,8 @@ def build_walks(
 
     Duplicate references to the same OSM file are collapsed in first-seen
     order, and overlapping extracts are merged without duplicating graph edges.
+    Multi-extract inputs should preserve complete border-crossing ways (such as
+    Geofabrik regional PBFs).
 
     Args:
         osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
@@ -1287,17 +1268,9 @@ def _run_walks_build_command(args: argparse.Namespace) -> int:
     Returns:
         Exit status code (0 on success, 2 on input or validation error).
     """
-    raw_osm = args.osm
-    osm_arg: Path | Sequence[Path] = (
-        raw_osm[0]
-        if isinstance(raw_osm, list) and len(raw_osm) == 1
-        else tuple(raw_osm)
-        if isinstance(raw_osm, list)
-        else raw_osm
-    )
     try:
         result = build_walks(
-            osm_path=osm_arg,
+            osm_path=args.osm[0] if len(args.osm) == 1 else tuple(args.osm),
             stations_path=args.stations,
             out_path=args.out,
             parquet_out=args.parquet_out,
@@ -1351,8 +1324,9 @@ def register_walks_commands(subparsers: Any) -> None:
         action="append",
         required=True,
         help=(
-            "Path to an input .osm.pbf or .osm XML file "
-            "(repeatable for multiple extracts)."
+            "Path to an input .osm.pbf or .osm XML file (repeatable for "
+            "multiple extracts; multi-extract inputs should preserve complete "
+            "border-crossing ways, such as Geofabrik regional PBFs)."
         ),
     )
     build_parser.add_argument(
