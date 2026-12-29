@@ -1979,20 +1979,8 @@ select:focus-visible {
   }
 }
 
-@media (max-width: 768px) and (max-height: 500px) {
-  .coverage-badge {
-    max-width: calc(100vw - 410px);
-  }
-
-  .coverage-badge__pill {
-    max-width: 100%;
-  }
-
+@media (max-height: 500px) {
   .shortlist-panel {
-    top: 8px;
-    left: auto;
-    right: 50px;
-    width: min(344px, calc(100vw - 66px));
     gap: 4px;
   }
 
@@ -2002,11 +1990,6 @@ select:focus-visible {
   }
 
   .shortlist-drawer {
-    max-height: min(360px, calc(100vh - 122px));
-    max-height: min(
-      360px,
-      calc(100dvh - 122px - env(safe-area-inset-bottom, 0px))
-    );
     padding: 8px 10px;
     gap: 6px;
   }
@@ -2025,16 +2008,35 @@ select:focus-visible {
   }
 }
 
-@media (min-width: 769px) and (max-height: 500px) {
-  .shortlist-panel {
-    bottom: 60px;
-    right: 50px;
-    gap: 4px;
+@media (max-width: 768px) and (max-height: 500px) {
+  .coverage-badge {
+    max-width: calc(100vw - 410px);
   }
 
-  .shortlist-toggle {
-    padding: 5px 11px;
-    font-size: 0.74rem;
+  .coverage-badge__pill {
+    max-width: 100%;
+  }
+
+  .shortlist-panel {
+    top: 8px;
+    left: auto;
+    right: 50px;
+    width: min(344px, calc(100vw - 66px));
+  }
+
+  .shortlist-drawer {
+    max-height: min(360px, calc(100vh - 122px));
+    max-height: min(
+      360px,
+      calc(100dvh - 122px - env(safe-area-inset-bottom, 0px))
+    );
+  }
+}
+
+@media (min-width: 769px) and (max-height: 500px) {
+  .shortlist-panel:not(.shortlist-panel--inspector-open) {
+    bottom: 60px;
+    right: 50px;
   }
 
   .shortlist-drawer {
@@ -2043,20 +2045,5 @@ select:focus-visible {
       360px,
       calc(100dvh - 142px - env(safe-area-inset-bottom, 0px))
     );
-    padding: 8px 10px;
-    gap: 6px;
-  }
-
-  .shortlist-drawer__title {
-    font-size: 0.92rem;
-  }
-
-  .shortlist-sort__btn {
-    min-height: 26px;
-    padding: 4px 8px;
-  }
-
-  .shortlist-row {
-    padding: 5px 8px;
   }
 }

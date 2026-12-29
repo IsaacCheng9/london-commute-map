@@ -657,19 +657,15 @@ export class WasmEngine {
     const cells = table.indices.map((h3Index, id) => {
       const horizons = lookup(id);
       let station = this.nearestStation(h3Index, accessMode, maxAccessMins);
-      const reachable =
-        horizons.scheduledMins !== null ||
-        horizons.p50Mins !== null ||
-        horizons.p90Mins !== null ||
-        horizons.satLateMins !== null;
       if (
         !station.nearestStationId &&
-        reachable &&
         this.directWalkMinsFor(id, pinA, table) <= DIRECT_WALK_CAP_MINS &&
         (pinB === null ||
           this.directWalkMinsFor(id, pinB, table) <= DIRECT_WALK_CAP_MINS)
       ) {
-        station = this.formatNearestStation(this.nearestWalk.get(h3Index));
+        station = this.formatNearestStation(
+          this.nearestWalk.get(h3Index) ?? this.nearestCycle.get(h3Index),
+        );
       }
       return {
         h3Index,

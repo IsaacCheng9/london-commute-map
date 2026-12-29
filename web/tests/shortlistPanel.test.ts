@@ -523,6 +523,37 @@ describe("buildTopAreasShortlist", () => {
     expect(livStShortlist.length).toBeGreaterThan(0);
     expect(livStShortlist[0]!.stationId).toBe("liverpool_street");
   });
+
+  it("populates nearestStationId on every reachable direct-walk cell in two-workplace LondonDemoEngine mode", () => {
+    const engine = new LondonDemoEngine();
+    const response = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("bank_monument")),
+      pinB: hubToPinInput(getOfficeHub("liverpool_street")),
+      maxCutoffMins: 60,
+    });
+
+    const directWalkReachable = response.cells.filter(
+      (cell) => cell.p90Mins !== null && !cell.bestStationId,
+    );
+    expect(directWalkReachable.length).toBeGreaterThan(0);
+    for (const cell of directWalkReachable) {
+      expect(cell.nearestStationId).toBeTruthy();
+      expect(cell.nearestStationName).toBeTruthy();
+    }
+
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 15,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "commute",
+    });
+    expect(shortlist.length).toBeGreaterThan(0);
+    expect(shortlist.every((area) => area.activeMins <= 15)).toBe(true);
+  });
 });
 
 describe("ShortlistPanel", () => {

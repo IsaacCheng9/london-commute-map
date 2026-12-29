@@ -3205,4 +3205,132 @@ describe("routerWorker message handler", () => {
       rentGbp: 1950,
     });
   });
+
+  it("only applies the direct-walk nearest-station fallback in couple mode when both pins are within DIRECT_WALK_CAP_MINS", () => {
+    const base = makeMockBundle();
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    const bankPin = hubToPinInput(getOfficeHub("bank_monument"));
+    const [farringdonLat, farringdonLng] = cellToLatLng(farringdonHex);
+
+    // Sanity-check geometry: farringdonHex is within 30m walk of King's Cross
+    // and Bank, but well beyond 30m walk of Canary Wharf.
+    expect(
+      estimateDirectWalkMins(
+        farringdonLat,
+        farringdonLng,
+        kingsCrossPin.lat,
+        kingsCrossPin.lng,
+      ),
+    ).toBeLessThanOrEqual(30);
+    expect(
+      estimateDirectWalkMins(
+        farringdonLat,
+        farringdonLng,
+        bankPin.lat,
+        bankPin.lng,
+      ),
+    ).toBeLessThanOrEqual(30);
+    expect(
+      estimateDirectWalkMins(
+        farringdonLat,
+        farringdonLng,
+        canaryWharfPin.lat,
+        canaryWharfPin.lng,
+      ),
+    ).toBeGreaterThan(30);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 4 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 1,
+          numStations: 4,
+          numEdges: 1,
+        },
+        hexH3Indices: [farringdonHex],
+        stationEdgeOffsets: new Uint32Array([0, 1, 1, 1, 1]),
+        edgeHexIds: new Uint16Array([0]),
+        // 10m walk exceeds maxAccessMins=5 so normal nearestStation returns empty.
+        edgeWalkMins: new Uint8Array([10]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 1 },
+        hexH3Indices: [farringdonHex],
+        medianRentGbp: new Uint16Array([2400]),
+        medianRent1BedGbp: new Uint16Array([1950]),
+        medianRent2BedGbp: new Uint16Array([2600]),
+        medianRent3BedGbp: new Uint16Array([3200]),
+        medianPriceKGbp: new Uint16Array([620]),
+      },
+    };
+
+    const stopNames = [
+      "Farringdon",
+      "King's Cross St. Pancras",
+      "Canary Wharf",
+      "Bank",
+    ];
+    // Router returns unreachable (65535) because the station walk exceeds maxAccessMins=5.
+    const router = {
+      num_stops: () => 4,
+      num_hexes: () => 1,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${farringdonHex}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 1,
+        scheduled_mins: [65535],
+        p50_mins: [65535],
+        p90_mins: [65535],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    // Pin A (King's Cross) within cap, Pin B (Canary Wharf) outside cap ->
+    // fallback must NOT fire.
+    const oneWithinResp = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+    expect(oneWithinResp.cells).toHaveLength(1);
+    expect(oneWithinResp.cells[0]!.p90Mins).toBeNull();
+    expect(oneWithinResp.cells[0]!.nearestStationId).toBeUndefined();
+    expect(oneWithinResp.cells[0]!.nearestStationName).toBeUndefined();
+
+    // Both Pin A (King's Cross) and Pin B (Bank) within cap ->
+    // fallback DOES fire.
+    const bothWithinResp = wasmEngine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: bankPin,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 5,
+    });
+    expect(bothWithinResp.cells).toHaveLength(1);
+    expect(bothWithinResp.cells[0]!.p90Mins).toBeLessThanOrEqual(30);
+    expect(bothWithinResp.cells[0]!.nearestStationId).toBe("0");
+    expect(bothWithinResp.cells[0]!.nearestStationName).toBe("Farringdon");
+  });
 });
