@@ -42,6 +42,14 @@ export const MAX_ACCESS_MINS = 30;
 
 export const DEFAULT_MAX_ACCESS_MINS = 30;
 
+/** Clamp a requested station access limit to the supported 0..MAX_ACCESS_MINS range. */
+export function clampMaxAccessMins(value?: number): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return DEFAULT_MAX_ACCESS_MINS;
+  }
+  return Math.min(MAX_ACCESS_MINS, Math.max(0, Math.round(value)));
+}
+
 export type RentBedroomBand = "1bed" | "2bed" | "3bed" | "all";
 
 export const RENT_BEDROOM_BANDS: readonly RentBedroomBand[] = [
@@ -363,7 +371,6 @@ export interface IsochroneResponse {
   readonly engineSource: EngineSource;
   readonly pinA: ResolvedPin;
   readonly pinB: ResolvedPin | null;
-  readonly hasCycles?: boolean;
   readonly snapshotNotice?: string;
   readonly snapshotModes?: readonly string[];
 }

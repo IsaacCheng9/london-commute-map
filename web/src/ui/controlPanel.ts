@@ -104,7 +104,7 @@ function formatMobileSummary(state: AppState): string {
         : state.accessMode === "both"
           ? "walk/cycle"
           : "walk";
-    return `${base} \u00b7 <=${state.maxAccessMins}m ${unit}`;
+    return `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`;
   }
   const modeLabel = state.accessMode === "cycle" ? "Cycle" : "Walk/Cycle";
   return `${base} \u00b7 ${modeLabel}`;
@@ -956,7 +956,7 @@ export class ControlPanel {
     }
     this.maxAccessLabelEl.textContent = formatMaxAccessLabel(state.accessMode);
     this.maxAccessSlider.value = String(state.maxAccessMins);
-    this.maxAccessValueEl.textContent = `${state.maxAccessMins} min`;
+    this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
 
     for (const [band, btn] of this.rentBedroomsButtons.entries()) {
       const active = band === state.rentBedrooms;

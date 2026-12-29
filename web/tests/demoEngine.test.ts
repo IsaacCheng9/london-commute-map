@@ -944,8 +944,6 @@ describe("LondonDemoEngine", () => {
       maxAccessMins: 10,
     });
 
-    expect(walk30.hasCycles).toBe(true);
-
     const reachableCount = (cells: typeof walk30.cells) =>
       cells.filter((cell) => cell.p90Mins !== null).length;
 
@@ -1024,5 +1022,57 @@ describe("LondonDemoEngine", () => {
     expect(coupleCycle.accessMode).toBe("cycle");
     expect(coupleCycle.pinAAccessMode).toBe("cycle");
     expect(coupleCycle.pinBAccessMode).toBe("cycle");
+
+    // A hex excluded by maxAccessMins explains the access limit rather than 150-min unreachability.
+    const excludedByWalk5 = walk30.cells.find((cell) => {
+      const at5 = walk5.cells.find((c) => c.h3Index === cell.h3Index);
+      return cell.p90Mins !== null && at5?.p90Mins === null;
+    });
+    expect(excludedByWalk5).toBeDefined();
+
+    const walkLimitExp = engine.explainHex(
+      excludedByWalk5!.h3Index,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "walk",
+      5,
+    );
+    expect(walkLimitExp.p90Mins).toBeNull();
+    expect(walkLimitExp.degradationDriver).toBe(
+      "No station within your 5-minute walk limit for P90 to King's Cross.",
+    );
+
+    const cycleLimitExp = engine.explainHex(
+      excludedByWalk5!.h3Index,
+      "p90",
+      "evening",
+      pin,
+      null,
+      undefined,
+      "cycle",
+      1,
+    );
+    expect(cycleLimitExp.p90Mins).toBeNull();
+    expect(cycleLimitExp.degradationDriver).toBe(
+      "No station within your 1-minute cycle limit for P90 from King's Cross.",
+    );
+
+    const bothLimitExp = engine.explainHex(
+      excludedByWalk5!.h3Index,
+      "p90",
+      "morning",
+      pin,
+      null,
+      undefined,
+      "both",
+      0,
+    );
+    expect(bothLimitExp.p90Mins).toBeNull();
+    expect(bothLimitExp.degradationDriver).toBe(
+      "No station within your 0-minute walk or cycle limit for P90 to King's Cross.",
+    );
   });
 });

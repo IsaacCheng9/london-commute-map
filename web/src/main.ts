@@ -22,6 +22,8 @@ import {
   type SearchPlace,
 } from "./ui/search";
 import {
+  MAX_ACCESS_MINS,
+  getModeMinutes,
   hubToPinInput,
   type AccessMode,
   type OfficeHub,
@@ -331,8 +333,14 @@ function bootstrap(): void {
         return;
       }
       const h3Index = latLngToCell(place.lat, place.lng, 9);
-      const hasCell = state.cells.some((cell) => cell.h3Index === h3Index);
-      if (!hasCell) {
+      const cell = state.cells.find(
+        (candidate) => candidate.h3Index === h3Index,
+      );
+      const excludedByAccessLimit =
+        cell !== undefined &&
+        getModeMinutes(cell, state.mode) === null &&
+        state.maxAccessMins < MAX_ACCESS_MINS;
+      if (!cell || excludedByAccessLimit) {
         const accessPhrase =
           state.accessMode === "cycle"
             ? `a ${state.maxAccessMins}-minute cycle`
@@ -509,15 +517,10 @@ function bootstrap(): void {
       });
 
       if (current !== revision) return;
-      const hasCycles = result.hasCycles ?? state.hasCycles;
-      const coercedAccessMode: AccessMode =
-        !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
         engineSource: result.engineSource,
-        hasCycles,
-        accessMode: coercedAccessMode,
         resolvedPinA: result.pinA,
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,

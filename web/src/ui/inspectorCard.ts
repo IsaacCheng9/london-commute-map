@@ -375,8 +375,8 @@ export class HexInspectorCard {
     const homeAccessLabel =
       accessMode === "cycle"
         ? homebound
-          ? `Cycle ${walkMins} min from ${stationName}`
-          : `Cycle ${walkMins} min to ${stationName}`
+          ? `Cycle home from ${stationName}`
+          : `Cycle to ${stationName}`
         : homebound
           ? `Walk home from ${stationName}`
           : `Walk to ${stationName}`;

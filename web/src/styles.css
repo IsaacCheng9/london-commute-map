@@ -1417,7 +1417,11 @@ select:focus-visible {
     font-size: 0.8rem;
   }
 
-  .segmented-control--bedrooms .segmented-control__btn,
+  .segmented-control--bedrooms .segmented-control__btn {
+    min-height: 32px;
+    font-size: 0.76rem;
+  }
+
   .segmented-control--access .segmented-control__btn {
     min-height: 32px;
     font-size: 0.74rem;

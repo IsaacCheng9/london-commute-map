@@ -89,7 +89,6 @@ export interface RemoteSnapshotBundle {
   readonly delays: DelaysHeader;
   readonly walks: H3WalkSnapshot;
   readonly rents: RentSnapshot;
-  readonly cycles?: H3WalkSnapshot;
   readonly manifest?: SnapshotManifest;
 }
 
@@ -106,7 +105,7 @@ function decodeMagic(bytes: Uint8Array): string {
   );
 }
 
-function formatH3Index(value: bigint): string {
+export function formatH3Index(value: bigint): string {
   return value.toString(16).padStart(15, "0");
 }
 
@@ -580,12 +579,12 @@ async function fetchOptionalManifest(
 async function fetchOptionalCycles(
   url: string,
   fetchImpl: typeof fetch,
-): Promise<{ bytes: Uint8Array; snapshot: H3WalkSnapshot } | undefined> {
+): Promise<Uint8Array | undefined> {
   // Missing or malformed cycling access tables degrade gracefully to walk-only.
   try {
     const bytes = await fetchBinaryAsset(url, fetchImpl);
-    const snapshot = parseH3WalksBinary(bytes);
-    return { bytes, snapshot };
+    parseH3WalksBinary(bytes);
+    return bytes;
   } catch {
     return undefined;
   }
@@ -616,7 +615,7 @@ export async function loadRemoteSnapshots(
     walksBytes,
     rentsBytes,
     manifest,
-    cyclesResult,
+    cyclesBytes,
   ] = await Promise.all([
     fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
     fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
@@ -636,12 +635,11 @@ export async function loadRemoteSnapshots(
     delaysBytes,
     walksBytes,
     rentsBytes,
-    ...(cyclesResult ? { cyclesBytes: cyclesResult.bytes } : {}),
+    ...(cyclesBytes ? { cyclesBytes } : {}),
     timetable,
     delays,
     walks,
     rents,
-    ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     ...(manifest ? { manifest } : {}),
   };
 }

@@ -881,7 +881,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(slider.step).toBe("5");
     expect(slider.value).toBe("30");
     expect(sliderLabel.textContent).toBe("Max Walk to Station");
-    expect(sliderValue.textContent).toBe("30 min");
+    expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(true);
 
     // Clicking access buttons invokes onAccessModeChange.
@@ -902,7 +902,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     );
     expect(cycleBtn.getAttribute("aria-pressed")).toBe("true");
     expect(sliderLabel.textContent).toBe("Max Cycle to Station");
-    expect(sliderValue.textContent).toBe("30 min");
+    expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(false);
     expect(summaryEl.textContent).toBe(
       "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Cycle",
@@ -923,10 +923,10 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(sliderLabel.textContent).toBe("Max Walk to Station");
-    expect(sliderValue.textContent).toBe("15 min");
+    expect(sliderValue.textContent).toBe("15 mins");
     expect(resetBtn.disabled).toBe(false);
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 <=15m walk",
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226415m walk",
     );
 
     panel.update(
@@ -934,7 +934,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 <=20m cycle",
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226420m cycle",
     );
 
     panel.update(
@@ -942,7 +942,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 <=10m walk/cycle",
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226410m walk/cycle",
     );
 
     // When hasCycles is false, Cycle and Walk or Cycle are disabled with tooltip, while Walk remains enabled.

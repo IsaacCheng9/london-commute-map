@@ -12,11 +12,11 @@ To use real data files or another base map, copy `.env.example` to `.env.local` 
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_SNAPSHOT_BASE_URL` | Folder URL with all four [data files](../engine/README.md#data-file-formats), plus an optional `manifest.json` |
+| `VITE_SNAPSHOT_BASE_URL` | Folder URL with all four [data files](../engine/README.md#data-file-formats), plus an optional `manifest.json` and `h3_cycles.bin` (loaded when `manifest.json` sets `"hasCycles": true`) |
 | `VITE_WASM_URL` | The compiled engine's JavaScript file. Cloudflare Pages deploys default to `/wasm/router_wasm.js`; local dev defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
 | `VITE_PMTILES_URL` | A self-hosted [Protomaps](https://protomaps.com) base map, using tile schema v4 |
 
-When `manifest.json` is present alongside the snapshots, the panel footer shows the snapshot date, coverage summary and station/hex counts. A missing or unreadable manifest does not block loading the binary files. If the data files or engine can't be loaded, the map falls back to the demo and says so in the panel.
+When `manifest.json` is present alongside the snapshots, the panel footer shows the snapshot date, coverage summary and station/hex counts. A missing or unreadable manifest does not block loading the binary files. When `manifest.json` sets `"hasCycles": true`, the worker also fetches `h3_cycles.bin` for cycling access; if cycling data is absent or fails to load, the UI stays in walk-only mode. If the data files or engine can't be loaded, the map falls back to the demo and says so in the panel.
 
 Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles. Their [usage policy](https://operations.osmfoundation.org/policies/tiles/) allows light use, so host your own before publishing the site – see [the hosting guide](../docs/hosting.md).
 
@@ -25,12 +25,13 @@ Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles
 - **Commute times** – weekday views let you switch between arriving at work (`Arrive by` 07:30–10:00 in 15-minute steps, default 09:00) and leaving the office (`Leave at` 16:30–19:30 in 15-minute steps, default 17:30). The Saturday view leaves the office between 22:30 and 00:30 in 30-minute steps (default 23:30) and shows scheduled times. The demo has no timetable, so it uses fixed synthetic times and assumes evening trips match morning trips.
 - **P50 and P90** – depend on the engine. The demo adds fixed delays for each line, while the Rust engine runs 50 random draws with a fixed seed. Both give the same result every time.
 - **Direct-walk capping and alternatives** – door-to-door commute times are capped by a direct walk (4.8 km/h with a 1.3x street detour) whenever that walk is 30 minutes or less. Direct walks up to 35 minutes also appear as a walk-only alternative in the journey card.
+- **Station access** – switch between `Walk`, `Cycle` and `Walk or Cycle`, and cap station access time from `5–30 mins` (default 30 mins). Cycling options are disabled automatically when a snapshot has no `h3_cycles.bin`.
 - **Bedroom rent bands** – rents switch between `1-bed` (default), `2-bed`, `3-bed` and `All`, read from `LCMR` v2 `rents.bin` files (legacy v1 files populate overall rents only).
 - **Workplaces and dropped pins** – with real data, each preset office maps to a station name in `timetable.bin` (for example, Soho / Mayfair maps to Oxford Circus and King's Cross maps to King's Cross St. Pancras). A dropped pin snaps to the station with the shortest walk, and that walk is added to the journey.
 - **Location search** – matches preset office areas and loaded stations instantaneously, resolves UK postcodes and outcodes via `postcodes.io`, and searches London neighbourhoods and addresses via Photon. Results can be inspected on the map or set directly as a workplace.
 - **Route and station overlay** – clicking a neighbourhood draws its scheduled walk, transit legs and interchange stops on the map alongside the journey breakdown card.
 - **Two workplaces** – when a second workplace is enabled, each area shows the longer of the two commutes.
-- **Shareable URLs and reset** – active filters, clock times, workplaces, bedroom band, overlay mode and selected hexagon stay synced in the URL query string. `Share link` copies the current link and `Reset` restores defaults.
+- **Shareable URLs and reset** – active filters, clock times, station access (`access` and `walk` query parameters), workplaces, bedroom band, overlay mode and selected hexagon stay synced in the URL query string. `Share link` copies the current link and `Reset` restores defaults.
 - **Reliability granularity** – with real data, National Rail reliability will be per service, while TfL reliability is per line. The journey card explains this.
 
 ## Deployment

@@ -1006,19 +1006,20 @@ describe("snapshotClient manifest parsing and optional loading", () => {
           num_hexes: () => 2,
           stop_name: (id: number) =>
             ["Canary Wharf", "King's Cross St. Pancras"][id],
-          query_isochrone: vi.fn(() => ({
+          load_cycles: vi.fn(),
+          has_cycles: () => false,
+          hex_h3_indices_for_access: vi.fn(() =>
+            BigUint64Array.from(
+              baseBundle.walks.hexH3Indices.map((h) => BigInt(`0x${h}`)),
+            ),
+          ),
+          query_isochrone_with_access: vi.fn(() => ({
             num_hexes: 2,
             scheduled_mins: [15, 20],
             p50_mins: [18, 23],
             p90_mins: [25, 30],
           })),
-          query_dual_isochrone: vi.fn(() => ({
-            num_hexes: 2,
-            scheduled_mins: [15, 20],
-            p50_mins: [18, 23],
-            p90_mins: [25, 30],
-          })),
-          explain_hex: vi.fn(),
+          explain_hex_with_access: vi.fn(),
         })),
       },
     });
@@ -1162,8 +1163,9 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
     expect(withCycles.manifest?.hasCycles).toBe(true);
     expect(withCycles.cyclesBytes).toBeInstanceOf(Uint8Array);
-    expect(withCycles.cycles?.hexH3Indices).toEqual([cycleH3]);
-    expect(Array.from(withCycles.cycles?.edgeWalkMins ?? [])).toEqual([6]);
+    const parsedCycles = parseH3WalksBinary(withCycles.cyclesBytes!);
+    expect(parsedCycles.hexH3Indices).toEqual([cycleH3]);
+    expect(Array.from(parsedCycles.edgeWalkMins)).toEqual([6]);
     expect(requestedUrls).toContain("https://r2.example.test/v1/h3_cycles.bin");
 
     // Do not request h3_cycles.bin when manifest.hasCycles is false.
@@ -1186,7 +1188,6 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       },
     );
     expect(withoutCycles.cyclesBytes).toBeUndefined();
-    expect(withoutCycles.cycles).toBeUndefined();
     expect(skippedUrls).not.toContain(
       "https://r2.example.test/v1/h3_cycles.bin",
     );
@@ -1222,7 +1223,6 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       );
       expect(degraded.walks.header.numHexes).toBe(2);
       expect(degraded.cyclesBytes).toBeUndefined();
-      expect(degraded.cycles).toBeUndefined();
     }
   });
 });

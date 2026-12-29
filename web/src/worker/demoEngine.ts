@@ -8,10 +8,9 @@ import {
 } from "./directWalk";
 import {
   DEFAULT_ACCESS_MODE,
-  DEFAULT_MAX_ACCESS_MINS,
-  MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  clampMaxAccessMins,
   formatClockMins,
   formatReliabilityLabel,
   isHomebound,
@@ -98,13 +97,6 @@ const STREET_DETOUR_FACTOR = 1.25;
 const CYCLE_DETOUR_FACTOR = 1.3;
 const CYCLE_SPEED_KM_PER_HOUR = 15;
 const CYCLE_OVERHEAD_MINS = 2;
-
-function clampMaxAccessMins(value?: number): number {
-  if (value === undefined || !Number.isFinite(value)) {
-    return DEFAULT_MAX_ACCESS_MINS;
-  }
-  return Math.min(MAX_ACCESS_MINS, Math.max(0, Math.round(value)));
-}
 
 const LINES: Readonly<Record<string, LineProfile>> = {
   great_northern: {
@@ -2063,7 +2055,6 @@ export class LondonDemoEngine {
       cells,
       computeMs,
       engineSource: "demo",
-      hasCycles: true,
       pinA: resolvedA,
       pinB: resolvedB,
     };
@@ -2110,6 +2101,7 @@ export class LondonDemoEngine {
 
     if (!pinB) {
       const driver = this.buildDegradationDriver(
+        hex,
         evalA.legs,
         resolvedA.label,
         aMode,
@@ -2119,6 +2111,8 @@ export class LondonDemoEngine {
         mode,
         trip,
         resolvedTimes,
+        effectiveAccessMode,
+        resolvedMaxAccessMins,
       );
       return {
         h3Index: hex.h3Index,
@@ -2168,6 +2162,7 @@ export class LondonDemoEngine {
     const bindingTarget = bindingIsA ? resolvedA.label : resolvedB.label;
 
     const baseDriver = this.buildDegradationDriver(
+      hex,
       bindingEval.legs,
       bindingTarget,
       bindingActive,
@@ -2177,6 +2172,8 @@ export class LondonDemoEngine {
       mode,
       trip,
       resolvedTimes,
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
     );
 
     const coupleDriver = `Couple overlap is governed by ${bindingTarget}: ${baseDriver}`;
@@ -2697,7 +2694,24 @@ export class LondonDemoEngine {
     };
   }
 
+  private hasStationWithinAccessLimit(
+    hex: HexGeometryMeta,
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): boolean {
+    return hex.walks.some((walk) => {
+      if (accessMode === "walk") {
+        return walk.walkMins <= maxAccessMins;
+      }
+      if (accessMode === "cycle") {
+        return walk.cycleMins <= maxAccessMins;
+      }
+      return walk.walkMins <= maxAccessMins || walk.cycleMins <= maxAccessMins;
+    });
+  }
+
   private buildDegradationDriver(
+    hex: HexGeometryMeta,
     legs: readonly RouteLeg[],
     targetName: string,
     activeMins: number | null,
@@ -2707,9 +2721,20 @@ export class LondonDemoEngine {
     mode: ReliabilityMode,
     trip: WeekdayTrip,
     times: CommuteTimes,
+    accessMode: AccessMode,
+    maxAccessMins: number,
   ): string {
     const direction = isHomebound(mode, trip) ? "from" : "to";
     if (activeMins === null) {
+      if (!this.hasStationWithinAccessLimit(hex, accessMode, maxAccessMins)) {
+        const modeLabel =
+          accessMode === "cycle"
+            ? "cycle"
+            : accessMode === "both"
+              ? "walk or cycle"
+              : "walk";
+        return `No station within your ${maxAccessMins}-minute ${modeLabel} limit for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
+      }
       return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
     }
 

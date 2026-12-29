@@ -120,8 +120,6 @@ export function createRouterWorkerHandler(
             payload: {
               ...result,
               requestId: message.payload.requestId,
-              hasCycles:
-                result.hasCycles ?? (wasmEngine ? wasmEngine.hasCycles : true),
               snapshotNotice,
               ...(snapshotModes ? { snapshotModes } : {}),
             },

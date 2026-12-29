@@ -31,34 +31,38 @@ async function setupWasm() {
     num_stops: () => 2,
     num_hexes: () => 2,
     stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
-    query_isochrone: vi.fn((_stop: number, direction: number) =>
+    load_cycles: vi.fn(),
+    has_cycles: () => false,
+    hex_h3_indices_for_access: vi.fn(() =>
+      BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+    ),
+    query_isochrone_with_access: vi.fn((_stop: number, direction: number) =>
       times(direction),
     ),
-    query_dual_isochrone: vi.fn((_a: number, _b: number, direction: number) =>
-      times(direction),
+    explain_hex_with_access: vi.fn(
+      (id: number, stop: number, direction: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt("0x" + second),
+        best_station_name: stop ? "Victoria" : "Bank",
+        walk_mins: 5,
+        scheduled_mins: direction ? (stop ? 32 : 40) : 15,
+        p50_mins: 18,
+        p90_mins: 25,
+        dominant_risk: { summary: "Risk" },
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Victoria Line",
+            mode: "Tube" as const,
+            from_stop_name: "Victoria",
+            to_stop_name: "King's Cross",
+            duration_mins: 10,
+            p_cancel_bps: 30,
+            p90_delay_s: 120,
+          },
+        ],
+      }),
     ),
-    explain_hex: vi.fn((id: number, stop: number, direction: number) => ({
-      hex_index: BigInt(id),
-      h3_index: BigInt("0x" + second),
-      best_station_name: stop ? "Victoria" : "Bank",
-      walk_mins: 5,
-      scheduled_mins: direction ? (stop ? 32 : 40) : 15,
-      p50_mins: 18,
-      p90_mins: 25,
-      dominant_risk: { summary: "Risk" },
-      legs: [
-        {
-          kind: "Transit" as const,
-          route_name: "Victoria Line",
-          mode: "Tube" as const,
-          from_stop_name: "Victoria",
-          to_stop_name: "King's Cross",
-          duration_mins: 10,
-          p_cancel_bps: 30,
-          p90_delay_s: 120,
-        },
-      ],
-    })),
   };
   const bindings = {
     default: vi.fn(async () => undefined),
@@ -214,11 +218,11 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: { ...query, requestId: 2, maxCutoffMins: 90 },
     });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
-    expect(router.explain_hex).not.toHaveBeenCalled();
+    expect(router.explain_hex_with_access).not.toHaveBeenCalled();
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
       payload: {
@@ -249,7 +253,9 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       h3Index: second,
     });
-    expect(router.explain_hex.mock.calls).toEqual([[1, 1, 0, 540, 1, 50, 42n]]);
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 1, 0, 540, 1, 50, 42n, 0, 30],
+    ]);
     expect(messages[2]).toMatchObject({
       type: "EXPLAIN_RESULT",
       explanation: {
@@ -290,11 +296,11 @@ describe("routerWorker message handler", () => {
         payload: { ...pins, mode, requestId: 2, maxCutoffMins: 60 },
       });
     }
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n],
-      [0, 0, 540, 1, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
-      [0, 1, 1410, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [0, 0, 540, 1, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
+      [0, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     await handler({
       type: "EXPLAIN_HEX",
@@ -303,9 +309,9 @@ describe("routerWorker message handler", () => {
       requestId: 4,
       h3Index: second,
     });
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 1, 1, 1410, 2, 50, 42n],
-      [1, 0, 1, 1410, 2, 50, 42n],
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n, 0, 30],
+      [1, 0, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[3]).toMatchObject({
       type: "EXPLAIN_RESULT",
@@ -330,10 +336,10 @@ describe("routerWorker message handler", () => {
         payload: { ...query, trip, requestId: 2, maxCutoffMins: 60 },
       });
     }
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [0, 0, 536, 1, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
-      [0, 1, 1054, 4, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 536, 1, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
+      [0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -369,9 +375,9 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       h3Index: second,
     });
-    expect(router.query_isochrone).toHaveBeenCalledTimes(3);
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 0, 1, 1054, 4, 50, 42n],
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(3);
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
   });
@@ -407,13 +413,13 @@ describe("routerWorker message handler", () => {
       payload: { ...base, mode: "p90", requestId: 5 },
     });
 
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 1, 1050, 4, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
-      [1, 0, 540, 1, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 1, 1050, 4, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
+      [1, 0, 540, 1, 50, 42n, 0, 30],
     ]);
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 1, 1, 1410, 2, 50, 42n],
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 1, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -481,11 +487,11 @@ describe("routerWorker message handler", () => {
       maxCutoffMins: 60,
     } as const;
     await handler({ type: "COMPUTE_ISOCHRONE", payload });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n],
-      [0, 0, 536, 1, 50, 42n],
-      [1, 1, 1410, 2, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [0, 0, 536, 1, 50, 42n, 0, 30],
+      [1, 1, 1410, 2, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -498,9 +504,9 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: { ...payload, trip: "evening", requestId: 3 },
     });
-    expect(router.query_isochrone.mock.calls.slice(4)).toEqual([
-      [1, 1, 1050, 4, 50, 42n],
-      [0, 1, 1054, 4, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls.slice(4)).toEqual([
+      [1, 1, 1050, 4, 50, 42n, 0, 30],
+      [0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -510,7 +516,7 @@ describe("routerWorker message handler", () => {
       type: "ERROR",
       message: expect.stringContaining("Unsupported"),
     });
-    router.query_isochrone.mockImplementationOnce(() => {
+    router.query_isochrone_with_access.mockImplementationOnce(() => {
       throw "bad stop";
     });
     await handler({
@@ -654,9 +660,13 @@ describe("routerWorker message handler", () => {
       num_stops: () => 4,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
-      query_isochrone: vi.fn(() => times),
-      query_dual_isochrone: vi.fn(() => times),
-      explain_hex: vi.fn((id: number) => ({
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => times),
+      explain_hex_with_access: vi.fn((id: number) => ({
         hex_index: BigInt(id),
         h3_index: BigInt("0x" + second),
         best_station_name: "Canary Wharf",
@@ -778,9 +788,13 @@ describe("routerWorker message handler", () => {
       num_stops: () => stopNames.length,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
-      query_isochrone: vi.fn(() => times),
-      query_dual_isochrone: vi.fn(() => times),
-      explain_hex: vi.fn((id: number) => ({
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => times),
+      explain_hex_with_access: vi.fn((id: number) => ({
         hex_index: BigInt(id),
         h3_index: BigInt("0x" + second),
         best_station_name: "Canary Wharf",
@@ -967,7 +981,14 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 3,
       stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
-      query_isochrone: vi.fn((stop: number, direction: number) => {
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(
+          walkBundle.walks.hexH3Indices.map((h) => BigInt(`0x${h}`)),
+        ),
+      ),
+      query_isochrone_with_access: vi.fn((stop: number, direction: number) => {
         if (stop === 1) {
           // King's Cross:
           // hex 0 (30-min walk): sched 14 (transit faster), p50 22, p90 42 (capped -> 30), sat 65535 (rescued -> 30)
@@ -995,7 +1016,7 @@ describe("routerWorker message handler", () => {
           p90_mins: [36, 38, 44],
         };
       }),
-      explain_hex: vi.fn((id: number, stop: number, direction: number) => {
+      explain_hex_with_access: vi.fn((id: number, stop: number, direction: number) => {
         const h3 = walkBundle.walks.hexH3Indices[id]!;
         if (stop === 1 && id === 0) {
           return {
@@ -1350,9 +1371,9 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [0, 0, 506, 1, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 506, 1, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
     ]);
 
     // 2. Changing morning arrival to 08:00 (480 - 4 = 476) re-runs ONLY morning, not Saturday.
@@ -1370,10 +1391,10 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone.mock.calls).toEqual([
-      [0, 0, 506, 1, 50, 42n],
-      [0, 1, 1414, 2, 50, 42n],
-      [0, 0, 476, 1, 50, 42n],
+    expect(router.query_isochrone_with_access.mock.calls).toEqual([
+      [0, 0, 506, 1, 50, 42n, 0, 30],
+      [0, 1, 1414, 2, 50, 42n, 0, 30],
+      [0, 0, 476, 1, 50, 42n, 0, 30],
     ]);
 
     // 3. Switching to evening at 18:00 (1080 + 4 = 1084) runs ONLY evening, reusing Saturday.
@@ -1391,14 +1412,16 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone.mock.calls).toHaveLength(4);
-    expect(router.query_isochrone.mock.calls[3]).toEqual([
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(4);
+    expect(router.query_isochrone_with_access.mock.calls[3]).toEqual([
       0,
       1,
       1084,
       4,
       50,
       42n,
+      0,
+      30,
     ]);
 
     // 4. Switching to Saturday late at 00:00 (1440 + 4 = 1444) reuses morning@08:00
@@ -1417,14 +1440,16 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1440,
       },
     });
-    expect(router.query_isochrone.mock.calls).toHaveLength(5);
-    expect(router.query_isochrone.mock.calls[4]).toEqual([
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls[4]).toEqual([
       0,
       1,
       1444,
       2,
       50,
       42n,
+      0,
+      30,
     ]);
 
     // 5. Switching back to evening@18:00 hits both evening and Saturday caches with zero queries.
@@ -1442,7 +1467,7 @@ describe("routerWorker message handler", () => {
         satLateDepartMins: 1440,
       },
     });
-    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
 
     // 6. EXPLAIN_HEX forwards configured times for morning, evening, and Saturday late.
     await handler({
@@ -1482,13 +1507,13 @@ describe("routerWorker message handler", () => {
       satLateDepartMins: 1440,
     });
 
-    expect(router.explain_hex.mock.calls).toEqual([
-      [1, 0, 0, 476, 1, 50, 42n],
-      [1, 0, 1, 1084, 4, 50, 42n],
-      [1, 0, 1, 1444, 2, 50, 42n],
+    expect(router.explain_hex_with_access.mock.calls).toEqual([
+      [1, 0, 0, 476, 1, 50, 42n, 0, 30],
+      [1, 0, 1, 1084, 4, 50, 42n, 0, 30],
+      [1, 0, 1, 1444, 2, 50, 42n, 0, 30],
     ]);
     // All three explains hit the existing horizon caches.
-    expect(router.query_isochrone.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
   });
 
   it("keeps DemoEngine travel times deterministic for non-default times and formats Saturday driver copy", async () => {
@@ -1572,13 +1597,18 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
-        query_isochrone: vi.fn(() => ({
+        load_cycles: vi.fn(),
+        has_cycles: () => false,
+        hex_h3_indices_for_access: vi.fn(() =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        ),
+        query_isochrone_with_access: vi.fn(() => ({
           num_hexes: 2,
           scheduled_mins: [30, 15],
           p50_mins: [32, 18],
           p90_mins: [38, 25],
         })),
-        explain_hex: vi.fn((id: number) => ({
+        explain_hex_with_access: vi.fn((id: number) => ({
           hex_index: BigInt(id),
           h3_index: BigInt("0x" + second),
           best_station_name: "Victoria",
@@ -1741,19 +1771,18 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
-        query_isochrone: vi.fn(() => ({
+        load_cycles: vi.fn(),
+        has_cycles: () => false,
+        hex_h3_indices_for_access: vi.fn(() =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        ),
+        query_isochrone_with_access: vi.fn(() => ({
           num_hexes: 2,
           scheduled_mins: [30, 15],
           p50_mins: [32, 18],
           p90_mins: [35, 25],
         })),
-        query_dual_isochrone: vi.fn(() => ({
-          num_hexes: 2,
-          scheduled_mins: [30, 15],
-          p50_mins: [32, 18],
-          p90_mins: [35, 25],
-        })),
-        explain_hex: vi.fn(),
+        explain_hex_with_access: vi.fn(),
       };
       const messages: WorkerResponse[] = [];
       const handler = createRouterWorkerHandler({
@@ -1821,20 +1850,6 @@ describe("routerWorker message handler", () => {
     const bundle: RemoteSnapshotBundle = {
       ...makeMockBundle(),
       cyclesBytes,
-      cycles: {
-        header: {
-          magic: "LCMW",
-          version: 1,
-          flags: 0,
-          numHexes: cycleHexes.length,
-          numStations: 2,
-          numEdges: 2,
-        },
-        hexH3Indices: cycleHexes,
-        stationEdgeOffsets: new Uint32Array([0, 1, 2]),
-        edgeHexIds: new Uint16Array([0, 1]),
-        edgeWalkMins: new Uint8Array([5, 6]),
-      },
     };
 
     let cyclesLoaded = false;
@@ -1856,7 +1871,6 @@ describe("routerWorker message handler", () => {
       hex_h3_indices_for_access: vi.fn((mode: number) =>
         hexIndicesByMode(mode),
       ),
-      query_isochrone: vi.fn(),
       query_isochrone_with_access: vi.fn(
         (
           _stop: number,
@@ -1878,7 +1892,6 @@ describe("routerWorker message handler", () => {
           };
         },
       ),
-      explain_hex: vi.fn(),
       explain_hex_with_access: vi.fn(
         (
           hexIndex: number,
@@ -1967,7 +1980,6 @@ describe("routerWorker message handler", () => {
         maxAccessMins: 300,
       },
     });
-    expect(router.query_isochrone).not.toHaveBeenCalled();
     expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
       1,
       0,
@@ -1982,7 +1994,6 @@ describe("routerWorker message handler", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         requestId: 2,
-        hasCycles: true,
       },
     });
     if (messages[1]?.type === "ISOCHRONE_RESULT") {
@@ -2061,15 +2072,17 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
       has_cycles: () => false,
-      query_isochrone: vi.fn(),
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
       query_isochrone_with_access: vi.fn(() => ({
         num_hexes: 2,
         scheduled_mins: [65535, 50],
         p50_mins: [65535, 55],
         p90_mins: [65535, 60],
       })),
-      explain_hex: vi.fn(),
       explain_hex_with_access: vi.fn((hexIndex: number) => ({
         hex_index: BigInt(hexIndex),
         h3_index: BigInt(`0x${[first, second][hexIndex]!}`),
@@ -2130,7 +2143,7 @@ describe("routerWorker message handler", () => {
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
       payload: {
-        hasCycles: false,
+        requestId: 2,
       },
     });
 
@@ -2206,14 +2219,12 @@ describe("routerWorker message handler", () => {
       hex_h3_indices_for_access: vi.fn(() =>
         BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
       ),
-      query_isochrone: vi.fn(),
       query_isochrone_with_access: vi.fn(() => ({
         num_hexes: 2,
         scheduled_mins: [30, 15],
         p50_mins: [33, 18],
         p90_mins: [40, 24],
       })),
-      explain_hex: vi.fn(),
       explain_hex_with_access: vi.fn(),
     };
 
@@ -2290,7 +2301,6 @@ describe("routerWorker message handler", () => {
       load_cycles: vi.fn(),
       has_cycles: vi.fn(() => true),
       hex_h3_indices_for_access: vi.fn(() => hexes),
-      query_isochrone: vi.fn(),
       query_isochrone_with_access: vi.fn(
         (
           _stop: number,
@@ -2318,7 +2328,6 @@ describe("routerWorker message handler", () => {
           };
         },
       ),
-      explain_hex: vi.fn(),
       explain_hex_with_access: vi.fn(),
     };
 

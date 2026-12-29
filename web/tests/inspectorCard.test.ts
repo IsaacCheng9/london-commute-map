@@ -79,7 +79,9 @@ describe("HexInspectorCard access mode copy", () => {
     const morningRows = Array.from(container.querySelectorAll(".leg-item")).map(
       (node) => node.textContent ?? "",
     );
-    expect(morningRows[0]).toContain("Cycle 6 min to Hatfield");
+    expect(morningRows[0]).toContain("Cycle to Hatfield");
+    expect(morningRows[0]).toContain("6 min");
+    expect(morningRows[0]).not.toContain("Cycle 6 min");
     expect(morningRows.at(-1)).toContain("Walk to King's Cross");
 
     card.render(exp, "p90", "evening", PIN_A, null, "wasm");
@@ -90,7 +92,8 @@ describe("HexInspectorCard access mode copy", () => {
       (node) => node.textContent ?? "",
     );
     expect(eveningRows[0]).toContain("Walk to King's Cross St. Pancras");
-    expect(eveningRows.at(-1)).toContain("Cycle 6 min from Hatfield");
+    expect(eveningRows.at(-1)).toContain("Cycle home from Hatfield");
+    expect(eveningRows.at(-1)).not.toContain("Cycle 6 min");
 
     card.render(exp, "sat_late", "morning", PIN_A, null, "wasm");
     expect(container.querySelector(".inspector-card__meta")?.textContent).toContain(
@@ -99,7 +102,7 @@ describe("HexInspectorCard access mode copy", () => {
     const satRows = Array.from(container.querySelectorAll(".leg-item")).map(
       (node) => node.textContent ?? "",
     );
-    expect(satRows.at(-1)).toContain("Cycle 6 min from Hatfield");
+    expect(satRows.at(-1)).toContain("Cycle home from Hatfield");
   });
 
   it("keeps walk access labels unchanged for outbound, homebound, and direct walk-only routes", () => {
@@ -187,12 +190,12 @@ describe("HexInspectorCard access mode copy", () => {
     )!;
 
     expect(pinASection.querySelector(".leg-item")?.textContent).toContain(
-      "Cycle 5 min to Stratford",
+      "Cycle to Stratford",
     );
     expect(pinBSection.querySelector(".leg-item")?.textContent).toContain(
       "Walk to West Ham",
     );
-    expect(pinBSection.textContent).not.toContain("Cycle 11 min");
+    expect(pinBSection.textContent).not.toContain("Cycle");
 
     // Verify homebound reverses labels independently too.
     card.render(coupleExp, "p90", "evening", PIN_A, PIN_B, "wasm");
@@ -213,7 +216,7 @@ describe("HexInspectorCard access mode copy", () => {
         .querySelectorAll(".leg-item"),
     );
     expect(pinAEveningRows.at(-1)?.textContent).toContain(
-      "Cycle 5 min from Stratford",
+      "Cycle home from Stratford",
     );
     expect(pinBEveningRows.at(-1)?.textContent).toContain(
       "Walk home from West Ham",

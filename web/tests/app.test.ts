@@ -2524,4 +2524,107 @@ describe("station access mode and max access time app wiring", () => {
     expect(bothBtn.disabled).toBe(true);
     expect(cycleBtn.title).toBe("Cycling data unavailable in this snapshot");
   });
+
+  it("shows access-limit search feedback instead of opening the inspector when a cell is present with null durations under maxAccessMins < 30", async () => {
+    vi.useFakeTimers();
+    const searchLat = 51.466;
+    const searchLng = -0.068;
+    const searchedHex = latLngToCell(searchLat, searchLng, 9);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            status: 200,
+            result: {
+              postcode: "SE15 4QN",
+              latitude: searchLat,
+              longitude: searchLng,
+              admin_district: "Southwark",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+    });
+    const initialIso = next("COMPUTE_ISOCHRONE");
+    const nullCell = {
+      h3Index: searchedHex,
+      scheduledMins: null,
+      p50Mins: null,
+      p90Mins: null,
+      satLateMins: null,
+      medianRentGbp: 2000,
+      medianRent1BedGbp: 1600,
+      medianRent2BedGbp: 2100,
+      medianRent3BedGbp: 2700,
+      medianPriceKGbp: 500,
+    };
+    const baseIsoResult = engine.computeIsochrone(initialIso.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...baseIsoResult,
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+    listeners.get("style.load")?.({});
+
+    // Lower maxAccessMins to 15 while the cell remains in state.cells with null durations.
+    const slider = el("#max-access-slider") as HTMLInputElement;
+    slider.value = "15";
+    slider.dispatchEvent(new Event("input"));
+    const walk15Iso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(walk15Iso.payload),
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+
+    const searchInput = el(".search-input") as HTMLInputElement;
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+
+    expect(el(".search-feedback").textContent).toBe(
+      "No mapped station within a 15-minute walk of SE15 4QN.",
+    );
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // At maxAccessMins = 30, a present cell with null duration still opens the inspector.
+    slider.value = "30";
+    slider.dispatchEvent(new Event("input"));
+    const walk30Iso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(walk30Iso.payload),
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+
+    searchInput.value = "SE15 4QN";
+    searchInput.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(220);
+    el(".search-result__main").click();
+
+    const explainReq = next("EXPLAIN_HEX");
+    expect(explainReq.h3Index).toBe(searchedHex);
+  });
 });

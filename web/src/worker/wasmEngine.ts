@@ -6,17 +6,16 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
-import type {
-  H3WalkSnapshot,
-  RemoteSnapshotBundle,
-  RentSnapshot,
+import {
+  formatH3Index,
+  type RemoteSnapshotBundle,
+  type RentSnapshot,
 } from "./snapshotClient";
 import {
   DEFAULT_ACCESS_MODE,
-  DEFAULT_MAX_ACCESS_MINS,
-  MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  clampMaxAccessMins,
   effectiveWeekdayTrip,
   isHomebound,
   resolveCommuteTimes,
@@ -86,18 +85,16 @@ interface Router {
   num_stops(): number;
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
-  query_isochrone(stop: number, ...args: QueryArgs): Times;
-  explain_hex(hex: number, stop: number, ...args: QueryArgs): Explanation;
-  load_cycles?(cyclesBytes: Uint8Array): void;
-  has_cycles?(): boolean;
-  hex_h3_indices_for_access?(
+  load_cycles(cyclesBytes: Uint8Array): void;
+  has_cycles(): boolean;
+  hex_h3_indices_for_access(
     accessMode: number,
   ): BigUint64Array | readonly (bigint | number)[];
-  query_isochrone_with_access?(
+  query_isochrone_with_access(
     stop: number,
     ...args: [...QueryArgs, accessMode: number, maxAccessMins: number]
   ): Times;
-  explain_hex_with_access?(
+  explain_hex_with_access(
     hex: number,
     stop: number,
     ...args: [...QueryArgs, accessMode: number, maxAccessMins: number]
@@ -190,13 +187,6 @@ function stripPlatformSuffix(name: string): string | null {
   return match?.[1]?.trim() ?? null;
 }
 
-function clampMaxAccessMins(value?: number): number {
-  if (value === undefined || !Number.isFinite(value)) {
-    return DEFAULT_MAX_ACCESS_MINS;
-  }
-  return Math.min(MAX_ACCESS_MINS, Math.max(0, Math.round(value)));
-}
-
 function accessModeCode(mode: AccessMode): number {
   switch (mode) {
     case "walk":
@@ -206,10 +196,6 @@ function accessModeCode(mode: AccessMode): number {
     case "both":
       return 2;
   }
-}
-
-function formatH3Index(value: bigint): string {
-  return value.toString(16).padStart(15, "0");
 }
 
 function parseResolvedAccessMode(
@@ -254,7 +240,6 @@ export class WasmEngine {
   private readonly nearest = new Map<number, { stop: number; walk: number }>();
   private readonly cellTables = new Map<AccessMode, AccessCellTable>();
   private readonly walkTable: AccessCellTable;
-  private readonly cyclesSnapshot?: H3WalkSnapshot;
   private cached?: {
     key: string;
     sat?: { time: number; lookup: TripLookup };
@@ -265,7 +250,6 @@ export class WasmEngine {
 
   constructor(bindings: WasmRouterBindings, snapshots: RemoteSnapshotBundle) {
     this.rents = snapshots.rents;
-    this.cyclesSnapshot = snapshots.cycles;
     this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
     this.cellTables.set("walk", this.walkTable);
     this.router = bindings.WasmRouter.from_snapshots(
@@ -279,18 +263,14 @@ export class WasmEngine {
     if (this.router.num_hexes() !== this.walkTable.hexIds.size)
       throw new Error("Walk table size mismatch.");
 
-    let cyclesLoaded = false;
-    if (snapshots.cyclesBytes && this.router.load_cycles) {
+    if (snapshots.cyclesBytes) {
       try {
         this.router.load_cycles(snapshots.cyclesBytes);
-        cyclesLoaded = true;
       } catch {
-        cyclesLoaded = false;
+        // Fall back to walk-only mode if router rejects the cycling table.
       }
     }
-    this.hasCycles = this.router.has_cycles
-      ? this.router.has_cycles()
-      : cyclesLoaded;
+    this.hasCycles = this.router.has_cycles();
 
     const count = this.router.num_stops();
     for (let stop = 0; stop < count; stop++) {
@@ -412,20 +392,10 @@ export class WasmEngine {
       return existing;
     }
 
-    let indices: readonly string[];
-    if (this.router.hex_h3_indices_for_access) {
-      const raw = this.router.hex_h3_indices_for_access(
-        accessModeCode(accessMode),
-      );
-      indices = Array.from(raw, (value) => formatH3Index(BigInt(value)));
-    } else if (accessMode === "cycle" && this.cyclesSnapshot) {
-      indices = this.cyclesSnapshot.hexH3Indices;
-    } else {
-      throw new Error(
-        `Router lacks hex_h3_indices_for_access for "${accessMode}" access mode.`,
-      );
-    }
-
+    const raw = this.router.hex_h3_indices_for_access(
+      accessModeCode(accessMode),
+    );
+    const indices = Array.from(raw, (value) => formatH3Index(BigInt(value)));
     const table = buildAccessCellTable(indices);
     this.cellTables.set(accessMode, table);
     return table;
@@ -481,24 +451,12 @@ export class WasmEngine {
   ): TripLookup {
     const table = this.getCellTable(accessMode);
     const args = queryArgs(trip, target.snapWalkMins, targetTimeMins);
-    let result: Times;
-    if (this.router.query_isochrone_with_access) {
-      result = this.router.query_isochrone_with_access(
-        target.stop,
-        ...args,
-        accessModeCode(accessMode),
-        maxAccessMins,
-      );
-    } else if (
-      accessMode === "walk" &&
-      maxAccessMins === DEFAULT_MAX_ACCESS_MINS
-    ) {
-      result = this.router.query_isochrone(target.stop, ...args);
-    } else {
-      throw new Error(
-        "Loaded router-wasm does not support custom access mode or max access time.",
-      );
-    }
+    const result = this.router.query_isochrone_with_access(
+      target.stop,
+      ...args,
+      accessModeCode(accessMode),
+      maxAccessMins,
+    );
 
     const n = table.indices.length;
     if (
@@ -635,7 +593,6 @@ export class WasmEngine {
       pinB,
       cells,
       engineSource: "wasm",
-      hasCycles: this.hasCycles,
       computeMs: performance.now() - start,
     };
   }
@@ -667,25 +624,13 @@ export class WasmEngine {
         target.snapWalkMins,
         timeForWindow(activeWindow, resolvedTimes),
       );
-      let exp: Explanation;
-      if (this.router.explain_hex_with_access) {
-        exp = this.router.explain_hex_with_access(
-          id,
-          target.stop,
-          ...args,
-          accessModeCode(effectiveAccessMode),
-          resolvedMaxAccessMins,
-        );
-      } else if (
-        effectiveAccessMode === "walk" &&
-        resolvedMaxAccessMins === DEFAULT_MAX_ACCESS_MINS
-      ) {
-        exp = this.router.explain_hex(id, target.stop, ...args);
-      } else {
-        throw new Error(
-          "Loaded router-wasm does not support custom access mode or max access time.",
-        );
-      }
+      const exp = this.router.explain_hex_with_access(
+        id,
+        target.stop,
+        ...args,
+        accessModeCode(effectiveAccessMode),
+        resolvedMaxAccessMins,
+      );
       if (
         Number(exp.hex_index) !== id ||
         BigInt(exp.h3_index) !== BigInt("0x" + h3Index)
