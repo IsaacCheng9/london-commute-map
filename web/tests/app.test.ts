@@ -344,7 +344,7 @@ describe("application routing and map interactions", () => {
     );
     expect(features()[0]?.properties.h3Index).toBe(h3Index);
     expect(el(".control-panel__subtitle").textContent).toContain(
-      "reliability and housing figures are illustrative",
+      "reliability, housing and crime figures are illustrative",
     );
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
     expect(el(".pin-b-section").hidden).toBe(true);
@@ -591,7 +591,7 @@ describe("application routing and map interactions", () => {
     const card = el("#inspector-card").textContent!;
     const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
     expect(el(".inspector-disclosure").textContent).toContain(
-      "figures are illustrative",
+      "Reliability, housing and crime figures are illustrative",
     );
     expect(demoCopy).not.toMatch(
       /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,

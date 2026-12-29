@@ -232,10 +232,8 @@ function bootstrap(): void {
       refreshOpenInspector();
     },
     onOverlayModeChange: (overlayMode: MapOverlayMode) => {
-      const effectiveOverlay: MapOverlayMode =
-        !state.hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
-      setState({ overlayMode: effectiveOverlay });
-      mapController.setOverlayMode(effectiveOverlay);
+      setState({ overlayMode });
+      mapController.setOverlayMode(overlayMode);
       refreshControlPanel();
     },
     onSelectHubA: (hub: OfficeHub) => {

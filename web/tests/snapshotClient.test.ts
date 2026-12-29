@@ -1784,7 +1784,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       ),
     ).toThrow(/hex_flags/);
 
-    // monthsCovered === 0 or latestYearMonth === 0 when numHexes > 0.
+    // monthsCovered === 0 or latestYearMonth out of [2000*12, 2999*12+11] when numHexes > 0.
     expect(() =>
       parseCrimeBinary(
         buildRawLcmc({
@@ -1801,22 +1801,62 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         }),
       ),
     ).toThrow(/months_covered/);
-    expect(() =>
-      parseCrimeBinary(
-        buildRawLcmc({
-          h3Values: [sortedBigInts[0]!],
-          residentialRateX10: [500],
-          totalRateX10: [600],
-          violenceRateX10: [200],
-          asbOrderRateX10: [150],
-          burglaryRobberyRateX10: [80],
-          vehicleRateX10: [70],
-          percentileRank: [50],
-          hexFlags: [0],
-          latestYearMonth: 0,
-        }),
-      ),
-    ).toThrow(/latest_year_month/);
+    for (const badYearMonth of [0, 1, 2000 * 12 - 1, 36000]) {
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [sortedBigInts[0]!],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+            latestYearMonth: badYearMonth,
+          }),
+        ),
+      ).toThrow(/latest_year_month/);
+    }
+    for (const validYearMonth of [2000 * 12, 2999 * 12 + 11]) {
+      expect(
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [sortedBigInts[0]!],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+            latestYearMonth: validYearMonth,
+          }),
+        ).header.latestYearMonth,
+      ).toBe(validYearMonth);
+    }
+
+    // Invalid H3 cell (0n) and non-resolution-9 H3 cell (Res-8).
+    const res8BigInt = BigInt(`0x${latLngToCell(51.5308, -0.1238, 8)}`);
+    for (const badH3 of [0n, res8BigInt]) {
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [badH3],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+          }),
+        ),
+      ).toThrow(/resolution-9/);
+    }
 
     // numHexes > 65535.
     const overHexes = new ArrayBuffer(LCMC_HEADER_BYTES);
@@ -1880,7 +1920,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       },
     );
     expect(requestedUrls).toContain("https://r2.example.test/v1/crime.bin");
-    expect(withCrime.crimeBytes).toBeInstanceOf(Uint8Array);
+    expect("crimeBytes" in withCrime).toBe(false);
     expect(withCrime.crime?.hexH3Indices).toEqual(sortedHexes);
     expect(Array.from(withCrime.crime!.residentialRateX10)).toEqual([
       542, 1685,
@@ -1907,7 +1947,6 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
     expect(skippedUrls).not.toContain("https://r2.example.test/v1/crime.bin");
     expect(withoutCrime.crime).toBeUndefined();
-    expect(withoutCrime.crimeBytes).toBeUndefined();
 
     // Never fail snapshot load when crime.bin 404s, throws, or is corrupt.
     const failureModes: Array<() => Promise<Response>> = [
@@ -1939,7 +1978,6 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       );
       expect(degraded.walks.header.numHexes).toBe(2);
       expect(degraded.crime).toBeUndefined();
-      expect(degraded.crimeBytes).toBeUndefined();
     }
   });
 

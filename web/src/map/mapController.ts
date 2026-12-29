@@ -580,7 +580,6 @@ export class CommuteMapController {
 
   public setOverlayMode(mode: MapOverlayMode): void {
     this.overlayMode = mode;
-    this.lastTooltipText = "";
     if (!this.mapReady) {
       return;
     }

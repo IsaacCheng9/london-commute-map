@@ -861,7 +861,7 @@ export class ControlPanel {
 
     const isDemo = state.engineSource === "demo";
     this.subtitle.textContent = isDemo
-      ? "Demo reliability and housing figures are illustrative."
+      ? "Demo reliability, housing and crime figures are illustrative."
       : "Door-to-Door Reliability & Late-Night Isochrones";
     this.demoBadge.hidden = !isDemo;
     this.demoBadge.textContent = isDemo ? "Demo mode" : "";

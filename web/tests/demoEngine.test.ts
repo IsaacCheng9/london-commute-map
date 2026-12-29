@@ -1191,4 +1191,39 @@ describe("LondonDemoEngine", () => {
       expect(sumX10).toBe(Math.round(crime.residentialRatePer1k * 10));
     }
   });
+
+  it("assigns identical crime rates the exact same percentile rank", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const iso = engine.computeIsochrone({
+      requestId: 102,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    const percentileByRate = new Map<number, number>();
+    let tiedPairs = 0;
+    for (const cell of iso.cells) {
+      const rate = cell.crimeRatePer1k!;
+      const pct = cell.crimePercentile!;
+      const existing = percentileByRate.get(rate);
+      if (existing === undefined) {
+        percentileByRate.set(rate, pct);
+      } else {
+        tiedPairs += 1;
+        expect(pct).toBe(existing);
+      }
+    }
+    expect(tiedPairs).toBeGreaterThan(0);
+
+    // Percentiles must be non-decreasing with residential crime rate.
+    const sortedRates = [...percentileByRate.entries()].sort(
+      (a, b) => a[0] - b[0],
+    );
+    for (let i = 1; i < sortedRates.length; i += 1) {
+      expect(sortedRates[i]![1]).toBeGreaterThanOrEqual(sortedRates[i - 1]![1]);
+    }
+  });
 });

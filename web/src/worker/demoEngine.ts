@@ -90,7 +90,7 @@ interface TransitPathResult {
 }
 
 const DEMO_NOTICE =
-  `Reliability and housing figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
+  `Reliability, housing and crime figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices and crime rates. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
@@ -2039,12 +2039,25 @@ export class LondonDemoEngine {
     );
     const percentileByHex = new Map<string, number>();
     const totalCount = sortedByCrime.length;
-    for (let i = 0; i < totalCount; i += 1) {
+    let groupStart = 0;
+    while (groupStart < totalCount) {
+      const rate = sortedByCrime[groupStart]!.residentialX10;
+      let groupEnd = groupStart + 1;
+      while (
+        groupEnd < totalCount &&
+        sortedByCrime[groupEnd]!.residentialX10 === rate
+      ) {
+        groupEnd += 1;
+      }
+      // Match ETL empirical CDF ceil(100 * count_le / n) so tied rates share one rank.
       const pct = Math.min(
         100,
-        Math.max(1, Math.ceil(((i + 1) / totalCount) * 100)),
+        Math.max(1, Math.ceil((groupEnd / totalCount) * 100)),
       );
-      percentileByHex.set(sortedByCrime[i]!.h3Index, pct);
+      for (let i = groupStart; i < groupEnd; i += 1) {
+        percentileByHex.set(sortedByCrime[i]!.h3Index, pct);
+      }
+      groupStart = groupEnd;
     }
 
     const hexCells: HexGeometryMeta[] = [];

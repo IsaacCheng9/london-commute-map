@@ -1,3 +1,5 @@
+import { getResolution, isValidCell } from "h3-js";
+
 export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR" | "LCMC";
 
 export const SNAPSHOT_FORMAT_VERSION = 1;
@@ -15,6 +17,8 @@ export const LCMW_MAX_WALK_MINS = 30;
 export const LCMR_HEADER_BYTES = 12;
 export const LCMC_HEADER_BYTES = 16;
 export const LCMC_BYTES_PER_HEX = 22;
+export const LCMC_MIN_YEAR_MONTH = 2000 * 12;
+export const LCMC_MAX_YEAR_MONTH = 2999 * 12 + 11;
 export const CRIME_FLAG_HIGH_FOOTFALL = 1;
 export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
 
@@ -128,7 +132,6 @@ export interface RemoteSnapshotBundle {
   readonly walksBytes: Uint8Array;
   readonly rentsBytes: Uint8Array;
   readonly cyclesBytes?: Uint8Array;
-  readonly crimeBytes?: Uint8Array;
   readonly timetable: TimetableHeader;
   readonly delays: DelaysHeader;
   readonly walks: H3WalkSnapshot;
@@ -492,9 +495,13 @@ export function parseCrimeBinary(
       `LCMC months_covered must be >= 1 when num_hexes > 0, got ${monthsCovered}.`,
     );
   }
-  if (numHexes > 0 && latestYearMonth === 0) {
+  if (
+    numHexes > 0 &&
+    (latestYearMonth < LCMC_MIN_YEAR_MONTH ||
+      latestYearMonth > LCMC_MAX_YEAR_MONTH)
+  ) {
     throw new Error(
-      "LCMC latest_year_month must be non-zero when num_hexes > 0.",
+      `LCMC latest_year_month (${latestYearMonth}) out of range [${LCMC_MIN_YEAR_MONTH}, ${LCMC_MAX_YEAR_MONTH}] when num_hexes > 0.`,
     );
   }
 
@@ -514,8 +521,14 @@ export function parseCrimeBinary(
         `LCMC hex_h3_indices must be strictly ascending at index ${i}.`,
       );
     }
+    const h3Index = formatH3Index(h3Value);
+    if (!isValidCell(h3Index) || getResolution(h3Index) !== 9) {
+      throw new Error(
+        `LCMC hex_h3_indices[${i}] (${h3Index}) is not a valid H3 resolution-9 cell.`,
+      );
+    }
     prevH3 = h3Value;
-    hexH3Indices.push(formatH3Index(h3Value));
+    hexH3Indices.push(h3Index);
   }
 
   let offset = LCMC_HEADER_BYTES + 8 * numHexes;
@@ -832,12 +845,11 @@ async function fetchOptionalCrime(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number = DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS,
-): Promise<{ bytes: Uint8Array; snapshot: CrimeSnapshot } | undefined> {
+): Promise<CrimeSnapshot | undefined> {
   // Missing, malformed, or stalled crime tables must never block core snapshots.
   try {
     const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
-    const snapshot = parseCrimeBinary(bytes);
-    return { bytes, snapshot };
+    return parseCrimeBinary(bytes);
   } catch {
     return undefined;
   }
@@ -881,7 +893,7 @@ export async function loadRemoteSnapshots(
     rentsBytes,
     manifest,
     cyclesResult,
-    crimeResult,
+    crime,
   ] = await Promise.all([
     fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
     fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
@@ -903,13 +915,12 @@ export async function loadRemoteSnapshots(
     walksBytes,
     rentsBytes,
     ...(cyclesResult ? { cyclesBytes: cyclesResult.bytes } : {}),
-    ...(crimeResult ? { crimeBytes: crimeResult.bytes } : {}),
     timetable,
     delays,
     walks,
     ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
-    ...(crimeResult ? { crime: crimeResult.snapshot } : {}),
+    ...(crime ? { crime } : {}),
     ...(manifest ? { manifest } : {}),
   };
 }
