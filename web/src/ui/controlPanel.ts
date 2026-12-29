@@ -45,7 +45,7 @@ const COLLAPSED_DRAG_MAX_Y = 24;
 const EXPANDED_DRAG_MAX_Y = 96;
 const SUPPRESS_CLICK_TIMEOUT_MS = 400;
 const NON_DRAG_BODY_SELECTOR =
-  "input, select, textarea, button, a, [contenteditable='true']";
+  "input, select, textarea, button, a, label, [contenteditable='true']";
 
 interface SheetDragState {
   readonly source: "toggle" | "body";
@@ -56,6 +56,7 @@ interface SheetDragState {
   readonly expandedAtStart: boolean;
   maxMove: number;
   lockedVertical: boolean;
+  horizontalAborted: boolean;
 }
 
 function formatMobileSummary(state: AppState): string {
@@ -671,6 +672,12 @@ export class ControlPanel {
 
   public update(state: AppState, summary: ReachabilitySummary): void {
     this.mobileSheetExpanded = state.mobileSheetExpanded;
+    if (
+      this.activeDrag !== null &&
+      state.mobileSheetExpanded !== this.activeDrag.expandedAtStart
+    ) {
+      this.clearDragState();
+    }
     this.root.classList.toggle(
       "control-panel--expanded",
       state.mobileSheetExpanded,
@@ -1001,6 +1008,7 @@ export class ControlPanel {
       expandedAtStart: this.mobileSheetExpanded,
       maxMove: 0,
       lockedVertical: false,
+      horizontalAborted: false,
     };
     this.attachDragWindowListeners(source);
   }
@@ -1050,6 +1058,7 @@ export class ControlPanel {
     if (
       !drag ||
       drag.source !== "body" ||
+      drag.horizontalAborted ||
       !event.cancelable ||
       event.touches.length !== 1
     ) {
@@ -1091,12 +1100,20 @@ export class ControlPanel {
     if (!touch) {
       return;
     }
+    const dx = touch.clientX - drag.startX;
+    const dy = touch.clientY - drag.startY;
+    const shouldGuardBodyOverscroll =
+      drag.source === "body" &&
+      !drag.horizontalAborted &&
+      dy > 0 &&
+      Math.abs(dy) >= Math.abs(dx) &&
+      this.sheetBody.scrollTop <= 0;
     const locked = this.updateDrag(
       touch.identifier,
       touch.clientX,
       touch.clientY,
     );
-    if (locked && event.cancelable) {
+    if ((locked || shouldGuardBodyOverscroll) && event.cancelable) {
       event.preventDefault();
     }
   };
@@ -1131,7 +1148,7 @@ export class ControlPanel {
     clientY: number,
   ): boolean {
     const drag = this.activeDrag;
-    if (!drag || drag.pointerId !== pointerId) {
+    if (!drag || drag.pointerId !== pointerId || drag.horizontalAborted) {
       return false;
     }
     const dx = clientX - drag.startX;
@@ -1143,10 +1160,9 @@ export class ControlPanel {
 
     if (!drag.lockedVertical) {
       if (Math.abs(dx) >= DRAG_TAP_MAX_PX && Math.abs(dx) > Math.abs(dy)) {
-        if (drag.source === "toggle") {
-          this.armSuppressNextToggleClick();
-        }
-        this.clearDragState();
+        drag.horizontalAborted = true;
+        this.root.classList.remove("is-dragging");
+        this.root.style.transform = "";
         return false;
       }
       if (
@@ -1198,6 +1214,12 @@ export class ControlPanel {
       drag.maxMove >= DRAG_TAP_MAX_PX || Math.abs(dy) >= DRAG_TAP_MAX_PX;
 
     this.clearDragState();
+    if (drag.horizontalAborted) {
+      if (drag.source === "toggle") {
+        this.armSuppressNextToggleClick();
+      }
+      return;
+    }
     if (cancelled) {
       if (drag.source === "toggle" && wasDrag) {
         this.armSuppressNextToggleClick();

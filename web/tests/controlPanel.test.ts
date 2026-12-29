@@ -332,7 +332,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       mobileSheetExpanded: true,
     });
 
-    // Dragging on range slider, select, or button inside body does not start a sheet drag.
+    // Dragging on range slider, select, button, or label inside body does not start a sheet drag.
     const cutoffSlider = container.querySelector<HTMLInputElement>(
       "#cutoff-slider",
     )!;
@@ -340,8 +340,11 @@ describe("ControlPanel mobile bottom sheet", () => {
       "#commute-time-select",
     )!;
     const hubButton = container.querySelector<HTMLButtonElement>(".hub-chip")!;
+    const coupleLabelText = container.querySelector<HTMLElement>(
+      ".couple-toggle__label",
+    )!;
 
-    for (const target of [cutoffSlider, timeSelect, hubButton]) {
+    for (const target of [cutoffSlider, timeSelect, hubButton, coupleLabelText]) {
       target.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
       now += 30;
       window.dispatchEvent(pointerEvent("pointermove", { clientY: 380 }));
@@ -563,6 +566,72 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect(container.classList.contains("is-dragging")).toBe(false);
       expect(container.style.transform).toBe("");
       expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("arms toggle click suppression on pointer lift after a held horizontal abort", () => {
+    vi.useFakeTimers();
+    const { container, handlers, toggleBtn } = createPanel({
+      mobileSheetExpanded: false,
+    });
+
+    toggleBtn.dispatchEvent(
+      pointerEvent("pointerdown", { clientX: 160, clientY: 780 }),
+    );
+    window.dispatchEvent(
+      pointerEvent("pointermove", { clientX: 185, clientY: 780 }),
+    );
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+
+    // Hold longer than the 400ms suppression timeout before lifting.
+    vi.advanceTimersByTime(600);
+    window.dispatchEvent(
+      pointerEvent("pointerup", { clientX: 185, clientY: 780 }),
+    );
+    toggleBtn.click();
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+  });
+
+  it("clears an active drag when update() flips mobileSheetExpanded mid-drag", () => {
+    const { container, handlers, panel, state, toggleBtn } = createPanel({
+      mobileSheetExpanded: true,
+    });
+
+    toggleBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 220 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 280 }));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(60px)");
+
+    // External state flip collapses the sheet mid-drag.
+    panel.update({ ...state, mobileSheetExpanded: false }, EMPTY_SUMMARY);
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+
+    // Lifting after the external flip must not invert the toggle.
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 320 }));
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+  });
+
+  it("prevents native overscroll immediately on a 3px downward body touchmove in touch-fallback mode", () => {
+    withNoPointerEvents(() => {
+      const { container, bodyEl } = createPanel({
+        mobileSheetExpanded: true,
+      });
+
+      bodyEl.scrollTop = 0;
+      const heading = bodyEl.querySelector<HTMLElement>(
+        ".panel-section__title",
+      )!;
+      dispatchTouch(heading, "touchstart", { clientY: 300 });
+
+      const smallDownwardMove = dispatchTouch(window, "touchmove", {
+        clientY: 303,
+      });
+      expect(smallDownwardMove.defaultPrevented).toBe(true);
+      expect(container.classList.contains("is-dragging")).toBe(false);
+
+      dispatchTouch(window, "touchend", { clientY: 303 });
     });
   });
 
