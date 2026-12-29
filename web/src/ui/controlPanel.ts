@@ -10,7 +10,7 @@ import {
   type ReachabilitySummary,
 } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
-import type { AppState } from "../state/appState";
+import { createInitialAppState, type AppState } from "../state/appState";
 import {
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
@@ -32,6 +32,31 @@ import {
   type ResolvedPin,
   type WeekdayTrip,
 } from "../worker/types";
+
+const DEFAULT_APP_STATE = createInitialAppState();
+
+function isSamePinInput(a: PinInput, b: PinInput): boolean {
+  return a.hubId !== undefined && a.hubId === b.hubId;
+}
+
+/** Return true when any URL-synced setting differs from initial defaults. */
+export function hasNonDefaultState(state: AppState): boolean {
+  return (
+    state.mode !== DEFAULT_APP_STATE.mode ||
+    state.trip !== DEFAULT_APP_STATE.trip ||
+    state.morningArriveMins !== DEFAULT_APP_STATE.morningArriveMins ||
+    state.eveningDepartMins !== DEFAULT_APP_STATE.eveningDepartMins ||
+    state.satLateDepartMins !== DEFAULT_APP_STATE.satLateDepartMins ||
+    state.maxCutoffMins !== DEFAULT_APP_STATE.maxCutoffMins ||
+    state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
+    state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
+    state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
+    state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
+    !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA) ||
+    !isSamePinInput(state.pinB, DEFAULT_APP_STATE.pinB) ||
+    state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId
+  );
+}
 
 function formatWorkplaceCaption(
   pin: PinInput,
@@ -62,6 +87,8 @@ export interface ControlPanelHandlers {
   readonly onToggleCoupleMode: (enabled: boolean) => void;
   readonly onToggleDropPin: (mode: MapInteractionMode) => void;
   readonly onToggleMobileSheet: () => void;
+  readonly onShareLink: () => Promise<boolean> | boolean;
+  readonly onReset: () => void;
 }
 
 /**
@@ -78,6 +105,11 @@ export class ControlPanel {
   private readonly subtitle: HTMLElement;
   private readonly engineBadge: HTMLSpanElement;
   private readonly computeBadge: HTMLSpanElement;
+  private readonly shareBtn: HTMLButtonElement;
+  private readonly resetBtn: HTMLButtonElement;
+  private readonly shareStatusEl: HTMLSpanElement;
+  private shareFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private shareFeedbackSeq = 0;
 
   private readonly modeSlider: HTMLInputElement;
   private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
@@ -149,6 +181,9 @@ export class ControlPanel {
     this.subtitle.className = "control-panel__subtitle";
     titleWrap.append(title, this.subtitle);
 
+    const metaRow = document.createElement("div");
+    metaRow.className = "header-meta-row";
+
     const statusRow = document.createElement("div");
     statusRow.className = "status-pills";
     this.engineBadge = document.createElement("span");
@@ -157,10 +192,40 @@ export class ControlPanel {
     this.computeBadge.className = "pill pill--metric";
     statusRow.append(this.engineBadge, this.computeBadge);
 
+    const actionsRow = document.createElement("div");
+    actionsRow.className = "header-actions";
+
+    this.shareBtn = document.createElement("button");
+    this.shareBtn.type = "button";
+    this.shareBtn.className = "header-action-btn header-action-btn--share";
+    this.shareBtn.textContent = "Share link";
+    this.shareBtn.title = "Copy link to current view";
+    this.shareBtn.addEventListener("click", () => {
+      void this.handleShareClick();
+    });
+
+    this.resetBtn = document.createElement("button");
+    this.resetBtn.type = "button";
+    this.resetBtn.className = "header-action-btn header-action-btn--reset";
+    this.resetBtn.textContent = "Reset";
+    this.resetBtn.disabled = true;
+    this.resetBtn.title = "All filters are at defaults";
+    this.resetBtn.addEventListener("click", () => {
+      this.handlers.onReset();
+    });
+
+    this.shareStatusEl = document.createElement("span");
+    this.shareStatusEl.className = "sr-only";
+    this.shareStatusEl.setAttribute("role", "status");
+    this.shareStatusEl.setAttribute("aria-live", "polite");
+
+    actionsRow.append(this.shareBtn, this.resetBtn, this.shareStatusEl);
+    metaRow.append(statusRow, actionsRow);
+
     this.errorEl = document.createElement("div");
     this.errorEl.setAttribute("role", "alert");
     this.errorEl.className = "routing-error";
-    header.append(titleWrap, statusRow, this.errorEl);
+    header.append(titleWrap, metaRow, this.errorEl);
 
     this.searchContainer = document.createElement("div");
     this.searchContainer.className = "control-panel__search";
@@ -535,6 +600,12 @@ export class ControlPanel {
         ? "Routing failed"
         : `${state.computeMs.toFixed(1)} ms`;
 
+    const canReset = hasNonDefaultState(state);
+    this.resetBtn.disabled = !canReset;
+    this.resetBtn.title = canReset
+      ? "Reset filters, workplaces, and selection to defaults"
+      : "All filters are at defaults";
+
     const modeIdx = RELIABILITY_MODES.indexOf(state.mode);
     this.modeSlider.value = String(modeIdx >= 0 ? modeIdx : 0);
     for (const [mode, btn] of this.modeButtons.entries()) {
@@ -695,6 +766,55 @@ export class ControlPanel {
     this.noticeEl.textContent =
       state.snapshotNotice ??
       "Click any hexagon on the map to inspect station walks, leg delays, and rent bands.";
+  }
+
+  public dispose(): void {
+    this.shareFeedbackSeq += 1;
+    this.clearShareFeedbackTimer();
+  }
+
+  private clearShareFeedbackTimer(): void {
+    if (this.shareFeedbackTimer !== null) {
+      clearTimeout(this.shareFeedbackTimer);
+      this.shareFeedbackTimer = null;
+    }
+  }
+
+  private setShareFeedback(mode: "idle" | "copied" | "error"): void {
+    this.shareBtn.classList.toggle("is-copied", mode === "copied");
+    this.shareBtn.classList.toggle("is-error", mode === "error");
+    if (mode === "copied") {
+      this.shareBtn.textContent = "Link copied";
+      this.shareStatusEl.textContent = "Link copied to clipboard.";
+    } else if (mode === "error") {
+      this.shareBtn.textContent = "Copy failed";
+      this.shareStatusEl.textContent = "Could not copy link to clipboard.";
+    } else {
+      this.shareBtn.textContent = "Share link";
+      this.shareStatusEl.textContent = "";
+    }
+  }
+
+  private async handleShareClick(): Promise<void> {
+    this.clearShareFeedbackTimer();
+    const seq = ++this.shareFeedbackSeq;
+    let copied = false;
+    try {
+      copied = Boolean(await this.handlers.onShareLink());
+    } catch {
+      copied = false;
+    }
+    if (seq !== this.shareFeedbackSeq || !this.root.isConnected) {
+      return;
+    }
+    this.setShareFeedback(copied ? "copied" : "error");
+    this.shareFeedbackTimer = setTimeout(() => {
+      this.shareFeedbackTimer = null;
+      if (seq !== this.shareFeedbackSeq || !this.root.isConnected) {
+        return;
+      }
+      this.setShareFeedback("idle");
+    }, 2000);
   }
 
   private renderLegend(

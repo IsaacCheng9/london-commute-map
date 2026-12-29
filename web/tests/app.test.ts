@@ -13,6 +13,12 @@ import {
   type RouteLineFeatureCollection,
   type RouteStopFeatureCollection,
 } from "../src/map/mapController";
+import { createInitialAppState, type AppState } from "../src/state/appState";
+import {
+  ControlPanel,
+  hasNonDefaultState,
+  type ControlPanelHandlers,
+} from "../src/ui/controlPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
@@ -1423,6 +1429,436 @@ describe("application routing and map interactions", () => {
     bedButtons[1]!.click();
     expect(window.location.search).toBe("?beds=2&overlay=rent");
   });
+
+  it("closes the search dropdown on Escape from a focused result button without dismissing an open inspector", async () => {
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(routeLines()?.features.length).toBeGreaterThan(0);
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+    const resultsList = el(".search-results");
+
+    for (const selector of [
+      ".search-result__main",
+      ".search-result__action",
+    ]) {
+      searchInput.value = "Hatfield";
+      searchInput.dispatchEvent(new Event("input"));
+      expect(resultsList.hidden).toBe(false);
+
+      const resultBtn = el(selector) as HTMLButtonElement;
+      resultBtn.focus();
+      expect(document.activeElement).toBe(resultBtn);
+
+      resultBtn.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+      expect(resultsList.hidden).toBe(true);
+      expect(document.activeElement).toBe(searchInput);
+      expect(el("#inspector-card").hidden).toBe(false);
+      expect(routeLines()?.features.length).toBeGreaterThan(0);
+    }
+
+    // A follow-up Escape once the dropdown is closed dismisses the inspector.
+    searchInput.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(routeLines()?.features).toEqual([]);
+  });
+
+  it("copies the synced URL via Share link, shows timed feedback, and handles clipboard errors", async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+    const originalExecCommand = Object.getOwnPropertyDescriptor(
+      document,
+      "execCommand",
+    );
+    vi.useFakeTimers();
+    try {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
+      const statusEl = el(".header-actions .sr-only");
+      expect(shareBtn.textContent).toBe("Share link");
+      expect(statusEl.getAttribute("aria-live")).toBe("polite");
+
+      // Mutate state so the shared URL includes active parameters.
+      const cutoff = el("#cutoff-slider") as HTMLInputElement;
+      cutoff.value = "45";
+      cutoff.dispatchEvent(new Event("input"));
+
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining("?cutoff=45"),
+      );
+      expect(shareBtn.textContent).toBe("Link copied");
+      expect(shareBtn.classList.contains("is-copied")).toBe(true);
+      expect(statusEl.textContent).toBe("Link copied to clipboard.");
+
+      // A second click resets the 2000ms timer cleanly.
+      vi.advanceTimersByTime(1500);
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      vi.advanceTimersByTime(1000);
+      expect(shareBtn.textContent).toBe("Link copied");
+      vi.advanceTimersByTime(1000);
+      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.classList.contains("is-copied")).toBe(false);
+      expect(statusEl.textContent).toBe("");
+
+      // Falls back to execCommand when Clipboard API rejects.
+      const execCommandMock = vi.fn().mockReturnValue(true);
+      Object.defineProperty(document, "execCommand", {
+        value: execCommandMock,
+        configurable: true,
+      });
+      writeText.mockRejectedValueOnce(new Error("Permission denied"));
+      shareBtn.focus();
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(execCommandMock).toHaveBeenCalledWith("copy");
+      expect(shareBtn.textContent).toBe("Link copied");
+      expect(document.activeElement).toBe(shareBtn);
+      vi.advanceTimersByTime(2000);
+      expect(shareBtn.textContent).toBe("Share link");
+
+      // When both Clipboard API and execCommand fail, show clean error feedback.
+      writeText.mockRejectedValueOnce(new Error("Permission denied"));
+      execCommandMock.mockReturnValueOnce(false);
+      shareBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shareBtn.textContent).toBe("Copy failed");
+      expect(shareBtn.classList.contains("is-error")).toBe(true);
+      expect(statusEl.textContent).toBe("Could not copy link to clipboard.");
+
+      vi.advanceTimersByTime(2000);
+      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.classList.contains("is-error")).toBe(false);
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, "clipboard", originalClipboard);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+      if (originalExecCommand) {
+        Object.defineProperty(document, "execCommand", originalExecCommand);
+      } else {
+        delete (document as { execCommand?: unknown }).execCommand;
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  it("enables Reset when settings diverge from defaults and restores defaults while preserving engine metadata", async () => {
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(true);
+
+    // Switch to WASM with a custom snapshot notice to verify Reset preserves them.
+    el(".hub-chip:nth-child(2)").click();
+    const hubReq = next("COMPUTE_ISOCHRONE");
+    const hubResult = engine.computeIsochrone(hubReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...hubResult,
+        engineSource: "wasm",
+        snapshotNotice: "Snapshot 2026-12-28 loaded.",
+        cells: hubResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(resetBtn.disabled).toBe(false);
+
+    // Change filters, bedroom band, overlay, couple mode, search query, map-pick, and selected hex.
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+
+    const rent = el("#rent-slider") as HTMLInputElement;
+    rent.value = "2200";
+    rent.dispatchEvent(new Event("input"));
+
+    document
+      .querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Property size for monthly rent"] button',
+      )[2]!
+      .click();
+    el(".segmented-control:last-child button:last-child").click();
+    el(".couple-toggle input").click();
+    await route("wasm");
+
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+
+    const searchInput = el(
+      'input[aria-label="Search location"]',
+    ) as HTMLInputElement;
+    searchInput.value = "Hatfield";
+    searchInput.dispatchEvent(new Event("input"));
+    expect(el(".search-results").hidden).toBe(false);
+
+    // Click Reset and verify every setting, overlay, inspector, search, and URL resets.
+    resetBtn.click();
+
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(el(".pin-b-section").hidden).toBe(true);
+    expect(searchInput.value).toBe("");
+    expect(el(".search-results").hidden).toBe(true);
+    expect(routeLines()).toEqual({ type: "FeatureCollection", features: [] });
+    expect(routeStops()).toEqual({ type: "FeatureCollection", features: [] });
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      "commute-hexes-fill",
+      "fill-color",
+      getHexFillColorExpression("commute"),
+    );
+
+    const resetCompute = next("COMPUTE_ISOCHRONE");
+    expect(resetCompute.payload).toMatchObject({
+      mode: "p90",
+      trip: "morning",
+      morningArriveMins: 540,
+      eveningDepartMins: 1050,
+      satLateDepartMins: 1410,
+      maxCutoffMins: 60,
+      pinA: { hubId: "kings_cross" },
+      pinB: null,
+    });
+    expect(el(".pill--engine").textContent).toBe("WASM Engine");
+    expect(el(".panel-footnote").textContent).toBe(
+      "Snapshot 2026-12-28 loaded.",
+    );
+
+    const resetResult = engine.computeIsochrone(resetCompute.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...resetResult,
+        engineSource: "wasm",
+        cells: resetResult.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(resetBtn.disabled).toBe(true);
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
+    expect((el("#rent-slider") as HTMLInputElement).value).toBe("4000");
+    expect(
+      document
+        .querySelectorAll<HTMLButtonElement>(
+          '[aria-label="Property size for monthly rent"] button',
+        )[0]!
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(el(".pill--engine").textContent).toBe("WASM Engine");
+    expect(el(".panel-footnote").textContent).toBe(
+      "Snapshot 2026-12-28 loaded.",
+    );
+  });
+
+  it("re-disables Reset after clearing selectedHexId via inspector close, Escape, or unmapped URL hex", async () => {
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(true);
+
+    // 1. Inspector close button from default state.
+    clickMap();
+    expect(resetBtn.disabled).toBe(false);
+    const closeExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: closeExplain.requestId,
+      explanation: engine.explainHex(
+        closeExplain.h3Index,
+        closeExplain.mode,
+        closeExplain.trip,
+        closeExplain.pinA,
+        closeExplain.pinB,
+      ),
+    });
+    el(".inspector-card__close").click();
+    expect(resetBtn.disabled).toBe(true);
+
+    // 2. Window Escape keydown from default state.
+    clickMap();
+    expect(resetBtn.disabled).toBe(false);
+    const escapeExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: escapeExplain.requestId,
+      explanation: engine.explainHex(
+        escapeExplain.h3Index,
+        escapeExplain.mode,
+        escapeExplain.trip,
+        escapeExplain.pinA,
+        escapeExplain.pinB,
+      ),
+    });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(resetBtn.disabled).toBe(true);
+
+    // 3. Dropping an unmapped ?hex= after recomputeIsochrone from default state.
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    const unmappedHex = latLngToCell(51.5007, -0.1246, 9);
+    expect(unmappedHex).not.toBe(h3Index);
+    window.history.replaceState(null, "", `/?hex=${unmappedHex}`);
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const startupResetBtn = el(
+      ".header-action-btn--reset",
+    ) as HTMLButtonElement;
+    expect(startupResetBtn.disabled).toBe(false);
+
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+
+    expect(window.location.search).toBe("");
+    expect(startupResetBtn.disabled).toBe(true);
+  });
+
+  it("handles Reset clicked on a non-default URL before INIT_READY without throwing or duplicating COMPUTE_ISOCHRONE", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      "/?mode=scheduled&cutoff=45&overlay=rent&couple=1",
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    expect(requests).toHaveLength(0);
+
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+
+    // Click Reset before INIT_READY resolves; routingReady is false so no worker compute fires yet.
+    expect(() => resetBtn.click()).not.toThrow();
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
+    expect(el(".pin-b-section").hidden).toBe(true);
+
+    // Once INIT_READY resolves, a single default COMPUTE_ISOCHRONE is issued.
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    expect(requests).toHaveLength(1);
+    const computeReq = next("COMPUTE_ISOCHRONE");
+    expect(computeReq.payload).toMatchObject({
+      mode: "p90",
+      trip: "morning",
+      maxCutoffMins: 60,
+      pinA: { hubId: "kings_cross" },
+      pinB: null,
+    });
+    const result = engine.computeIsochrone(computeReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "demo",
+        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+      },
+    });
+    expect(requests).toHaveLength(0);
+    expect(resetBtn.disabled).toBe(true);
+  });
+
+  it("preserves routing error banner and failed status when Reset is clicked after INIT fails", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    window.history.replaceState(null, "", "/?cutoff=45");
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "ERROR",
+      requestId: initReq.requestId,
+      message: "WASM failed to load",
+    });
+
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    const alertEl = el('[role="alert"]');
+    expect(resetBtn.disabled).toBe(false);
+    expect(alertEl.hidden).toBe(false);
+    expect(alertEl.textContent).toBe(
+      "Routing engine unavailable: WASM failed to load",
+    );
+    expect(el(".pill--metric").textContent).toBe("Routing failed");
+
+    resetBtn.click();
+
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("");
+    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
+    expect(resetBtn.disabled).toBe(true);
+    expect(alertEl.hidden).toBe(false);
+    expect(alertEl.textContent).toBe(
+      "Routing engine unavailable: WASM failed to load",
+    );
+    expect(el(".pill--metric").textContent).toBe("Routing failed");
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {
@@ -1465,4 +1901,136 @@ describe("CommuteMapController route overlay queuing", () => {
 
     controller.dispose();
   });
+});
+
+function createControlPanelHandlers(
+  overrides: Partial<ControlPanelHandlers> = {},
+): ControlPanelHandlers {
+  return {
+    onModeChange: vi.fn(),
+    onTripChange: vi.fn(),
+    onMorningArriveChange: vi.fn(),
+    onEveningDepartChange: vi.fn(),
+    onSatLateDepartChange: vi.fn(),
+    onCutoffChange: vi.fn(),
+    onMaxRentChange: vi.fn(),
+    onRentBedroomsChange: vi.fn(),
+    onOverlayModeChange: vi.fn(),
+    onSelectHubA: vi.fn(),
+    onSelectHubB: vi.fn(),
+    onToggleCoupleMode: vi.fn(),
+    onToggleDropPin: vi.fn(),
+    onToggleMobileSheet: vi.fn(),
+    onShareLink: vi.fn(() => true),
+    onReset: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("ControlPanel.dispose()", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+  });
+
+  it("ignores pending share resolution and cancels the revert timer after dispose", async () => {
+    vi.useFakeTimers();
+
+    // Case 1: Dispose while onShareLink is still pending.
+    let resolvePendingShare: ((copied: boolean) => void) | undefined;
+    const pendingContainer = document.createElement("aside");
+    document.body.appendChild(pendingContainer);
+    const pendingPanel = new ControlPanel(
+      pendingContainer,
+      createControlPanelHandlers({
+        onShareLink: () =>
+          new Promise<boolean>((resolve) => {
+            resolvePendingShare = resolve;
+          }),
+      }),
+    );
+    expect(pendingContainer.isConnected).toBe(true);
+
+    const pendingBtn = pendingContainer.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+    const pendingStatus = pendingContainer.querySelector<HTMLSpanElement>(
+      ".header-actions .sr-only",
+    )!;
+    pendingBtn.click();
+    pendingPanel.dispose();
+    resolvePendingShare?.(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(pendingBtn.textContent).toBe("Share link");
+    expect(pendingBtn.classList.contains("is-copied")).toBe(false);
+    expect(pendingBtn.classList.contains("is-error")).toBe(false);
+    expect(pendingStatus.textContent).toBe("");
+    pendingContainer.remove();
+
+    // Case 2: Dispose while the 2000ms revert timer is active.
+    const timerContainer = document.createElement("aside");
+    document.body.appendChild(timerContainer);
+    const timerPanel = new ControlPanel(
+      timerContainer,
+      createControlPanelHandlers({
+        onShareLink: vi.fn().mockResolvedValue(true),
+      }),
+    );
+    expect(timerContainer.isConnected).toBe(true);
+
+    const timerBtn = timerContainer.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+    const timerStatus = timerContainer.querySelector<HTMLSpanElement>(
+      ".header-actions .sr-only",
+    )!;
+    timerBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(timerBtn.textContent).toBe("Link copied");
+    expect(timerBtn.classList.contains("is-copied")).toBe(true);
+    expect(timerStatus.textContent).toBe("Link copied to clipboard.");
+
+    timerPanel.dispose();
+    vi.advanceTimersByTime(2500);
+
+    expect(timerBtn.textContent).toBe("Link copied");
+    expect(timerBtn.classList.contains("is-copied")).toBe(true);
+    expect(timerBtn.classList.contains("is-error")).toBe(false);
+    expect(timerStatus.textContent).toBe("Link copied to clipboard.");
+  });
+});
+
+describe("hasNonDefaultState", () => {
+  it("returns false for createInitialAppState()", () => {
+    expect(hasNonDefaultState(createInitialAppState())).toBe(false);
+  });
+
+  const nonDefaultCases: ReadonlyArray<
+    readonly [string, Partial<AppState>]
+  > = [
+    ["mode", { mode: "scheduled" }],
+    ["trip", { trip: "evening" }],
+    ["morningArriveMins", { morningArriveMins: 510 }],
+    ["eveningDepartMins", { eveningDepartMins: 1080 }],
+    ["satLateDepartMins", { satLateDepartMins: 1440 }],
+    ["maxCutoffMins", { maxCutoffMins: 45 }],
+    ["maxRentGbp", { maxRentGbp: 2200 }],
+    ["rentBedrooms", { rentBedrooms: "2bed" }],
+    ["overlayMode", { overlayMode: "rent" }],
+    ["coupleMode", { coupleMode: true }],
+    ["pinA (different hub)", { pinA: hubToPinInput(getOfficeHub("bank_monument")) }],
+    ["pinA (custom pin)", { pinA: { lng: -0.12, lat: 51.53, label: "Custom A" } }],
+    ["pinB (different hub)", { pinB: hubToPinInput(getOfficeHub("farringdon")) }],
+    ["pinB (custom pin)", { pinB: { lng: -0.02, lat: 51.5, label: "Custom B" } }],
+    ["selectedHexId", { selectedHexId: h3Index }],
+  ];
+
+  it.each(nonDefaultCases)(
+    "returns true when %s differs from initial defaults",
+    (_label, patch) => {
+      const mutated: AppState = { ...createInitialAppState(), ...patch };
+      expect(hasNonDefaultState(mutated)).toBe(true);
+    },
+  );
 });

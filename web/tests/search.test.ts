@@ -868,4 +868,60 @@ describe("LocationSearch UI", () => {
 
     search.dispose();
   });
+
+  it("closes dropdown, returns focus to input, and stops Escape propagation from focused result buttons", () => {
+    const windowEscape = vi.fn();
+    window.addEventListener("keydown", windowEscape);
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(host, {
+      onInspectPlace: vi.fn(),
+      onSetWorkplace: vi.fn(),
+    });
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+
+    try {
+      for (const selector of [
+        ".search-result__main",
+        ".search-result__action",
+      ]) {
+        input.value = "Bank";
+        input.dispatchEvent(new Event("input"));
+        expect(resultsList.hidden).toBe(false);
+
+        const btn = host.querySelector<HTMLButtonElement>(selector)!;
+        btn.focus();
+        expect(document.activeElement).toBe(btn);
+
+        btn.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+
+        expect(resultsList.hidden).toBe(true);
+        expect(input.getAttribute("aria-expanded")).toBe("false");
+        expect(document.activeElement).toBe(input);
+        expect(windowEscape).not.toHaveBeenCalled();
+      }
+
+      // Pressing Escape again once the dropdown is closed propagates to window.
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(windowEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowEscape);
+      search.dispose();
+    }
+  });
 });
