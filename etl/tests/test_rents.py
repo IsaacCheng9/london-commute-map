@@ -2108,7 +2108,7 @@ def test_ppd_winning_level_is_atomic_and_never_mixes_fallback_date(
     assert by_hex[h_peer] == (475, 4, _days_since_epoch(date(2026, 2, 10)))
 
 
-def test_ppd_without_date_column_and_pre_epoch_dates_zero_last_sold_days(
+def test_ppd_last_sold_days_handles_missing_pre_epoch_and_far_future_dates(
     tmp_path: Path,
 ) -> None:
     """Handle absent, pre-epoch, and far-future PPD transfer dates."""
