@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_cycles:
+        description: "Build optional h3_cycles.bin cycling access shed from OSM"
+        required: false
+        type: boolean
+        default: true
       snapshot_id:
         description: "Optional snapshot ID (defaults to today UTC YYYY-MM-DD)"
         required: false
@@ -90,6 +95,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_UPDATE_LATEST: ${{ inputs.update_latest }}
+          INPUT_BUILD_CYCLES: ${{ inputs.build_cycles }}
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days || '28' }}
           SNAPSHOT_PREFIX: ${{ inputs.prefix || 'snapshots' }}
@@ -124,9 +130,11 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             dry_run="$INPUT_DRY_RUN"
             update_latest="$INPUT_UPDATE_LATEST"
+            build_cycles="$INPUT_BUILD_CYCLES"
           else
             dry_run="false"
             update_latest="true"
+            build_cycles="true"
           fi
 
           if [ "$dry_run" = "true" ]; then
@@ -135,6 +143,10 @@ jobs:
 
           if [ "$update_latest" = "true" ]; then
             args+=(--update-latest)
+          fi
+
+          if [ "$build_cycles" = "true" ]; then
+            args+=(--build-cycles)
           fi
 
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
