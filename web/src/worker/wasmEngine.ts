@@ -231,6 +231,7 @@ export class WasmEngine {
 
   private readonly router: Router;
   private readonly stops = new Map<string, number>();
+  private readonly stopNames = new Map<number, string>();
   private readonly stopCoords = new Map<number, readonly [number, number]>();
   private readonly stopCoordsByName = new Map<
     string,
@@ -275,7 +276,10 @@ export class WasmEngine {
     const count = this.router.num_stops();
     for (let stop = 0; stop < count; stop++) {
       const name = this.router.stop_name(stop);
-      if (name) this.stops.set(name, stop);
+      if (name) {
+        this.stops.set(name, stop);
+        this.stopNames.set(stop, name);
+      }
     }
     // Invert the station CSR once so a dropped pin needs one H3 lookup.
     // Derive each entrance station's approximate coordinate from its closest
@@ -433,6 +437,22 @@ export class WasmEngine {
     };
   }
 
+  private nearestStation(id: number): {
+    bestStationId?: string;
+    bestStationName?: string;
+    walkMins?: number;
+  } {
+    const nearest = this.nearest.get(id);
+    if (!nearest) return {};
+    const stationName = this.stopNames.get(nearest.stop)?.trim();
+    if (!stationName) return {};
+    return {
+      bestStationId: String(nearest.stop),
+      bestStationName: stationName,
+      walkMins: nearest.walk,
+    };
+  }
+
   private directWalkMinsFor(
     hexId: number,
     pin: PinInput,
@@ -585,6 +605,7 @@ export class WasmEngine {
       h3Index,
       ...lookup(id),
       ...this.housing(h3Index),
+      ...this.nearestStation(id),
     }));
     return {
       requestId: request.requestId,

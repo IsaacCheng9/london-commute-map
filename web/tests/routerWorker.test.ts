@@ -1,5 +1,6 @@
 import { cellToLatLng } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
+import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
@@ -12,6 +13,7 @@ import {
   hubToPinInput,
   type WorkerResponse,
 } from "../src/worker/types";
+import { WasmEngine } from "../src/worker/wasmEngine";
 
 const first = "89194ad1683ffff";
 const second = "89195da6807ffff";
@@ -234,6 +236,9 @@ describe("routerWorker message handler", () => {
             medianRentGbp: 0,
             p90Mins: null,
             satLateMins: null,
+            bestStationId: "0",
+            bestStationName: "Canary Wharf",
+            walkMins: 4,
           },
           {
             h3Index: second,
@@ -243,6 +248,9 @@ describe("routerWorker message handler", () => {
             p50Mins: 18,
             p90Mins: 25,
             satLateMins: 40,
+            bestStationId: "0",
+            bestStationName: "Canary Wharf",
+            walkMins: 4,
           },
         ],
       },
@@ -2624,6 +2632,140 @@ describe("routerWorker message handler", () => {
         bestStationName: "Victoria",
         degradationDriver: "No dominant risk reported.",
       },
+    });
+  });
+
+  it("populates nearest station metadata in WasmEngine.computeIsochrone for buildTopAreasShortlist", () => {
+    const base = makeMockBundle();
+    const unmappedHex = "89194ad328bffff";
+    // 5 hexes, 3 stations:
+    // - Stop 0 ("Barking"): hex 0 (walk 6), hex 1 (walk 3) -> deduped to 1 entry.
+    // - Stop 1 ("King's Cross St. Pancras"): hex 2 (walk 5).
+    // - Stop 2 ("   ", blank name): hex 3 (walk 2) -> metadata omitted.
+    // - hex 4 (unmappedHex): no station edges -> metadata omitted.
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 3 },
+      walks: {
+        header: {
+          ...base.walks.header,
+          numHexes: 5,
+          numStations: 3,
+          numEdges: 4,
+        },
+        hexH3Indices: [
+          first,
+          second,
+          farringdonHex,
+          walkAlternativeHex,
+          unmappedHex,
+        ],
+        stationEdgeOffsets: new Uint32Array([0, 2, 3, 4]),
+        edgeHexIds: new Uint16Array([0, 1, 2, 3]),
+        edgeWalkMins: new Uint8Array([6, 3, 5, 2]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: 4 },
+        hexH3Indices: [first, second, farringdonHex, walkAlternativeHex],
+        medianRentGbp: new Uint16Array([1800, 1750, 2400, 1300]),
+        medianRent1BedGbp: new Uint16Array([1500, 1400, 1950, 1100]),
+        medianRent2BedGbp: new Uint16Array([2000, 1900, 2600, 1500]),
+        medianRent3BedGbp: new Uint16Array([2500, 2400, 3200, 1900]),
+        medianPriceKGbp: new Uint16Array([380, 360, 620, 300]),
+      },
+    };
+
+    const stopNames = ["Barking", "King's Cross St. Pancras", "   "];
+    const times = {
+      num_hexes: 5,
+      scheduled_mins: [32, 28, 12, 18, 22],
+      p50_mins: [36, 31, 15, 20, 24],
+      p90_mins: [42, 38, 20, 25, 29],
+    };
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 5,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(
+          bundle.walks.hexH3Indices.map((h) => BigInt(`0x${h}`)),
+        ),
+      ),
+      query_isochrone_with_access: vi.fn(() => times),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const response = wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    expect(response.engineSource).toBe("wasm");
+    expect(response.cells[0]).toMatchObject({
+      h3Index: first,
+      bestStationId: "0",
+      bestStationName: "Barking",
+      walkMins: 6,
+    });
+    expect(response.cells[1]).toMatchObject({
+      h3Index: second,
+      bestStationId: "0",
+      bestStationName: "Barking",
+      walkMins: 3,
+    });
+    expect(response.cells[2]).toMatchObject({
+      h3Index: farringdonHex,
+      bestStationId: "1",
+      bestStationName: "King's Cross St. Pancras",
+      walkMins: 5,
+    });
+    // Blank stop name and unmapped hex omit station metadata cleanly.
+    expect(response.cells[3]!.bestStationId).toBeUndefined();
+    expect(response.cells[3]!.bestStationName).toBeUndefined();
+    expect(response.cells[3]!.walkMins).toBeUndefined();
+    expect(response.cells[4]!.bestStationId).toBeUndefined();
+    expect(response.cells[4]!.bestStationName).toBeUndefined();
+    expect(response.cells[4]!.walkMins).toBeUndefined();
+
+    // Feed real WasmEngine cells directly into buildTopAreasShortlist.
+    const shortlist = buildTopAreasShortlist(response.cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "rent",
+    });
+
+    expect(shortlist).toHaveLength(2);
+    expect(shortlist[0]).toMatchObject({
+      hexId: second,
+      stationId: "0",
+      stationName: "Barking",
+      activeMins: 38,
+      walkMins: 3,
+      rentGbp: 1400,
+    });
+    expect(shortlist[1]).toMatchObject({
+      hexId: farringdonHex,
+      stationId: "1",
+      stationName: "King's Cross St. Pancras",
+      activeMins: 20,
+      walkMins: 5,
+      rentGbp: 1950,
     });
   });
 });

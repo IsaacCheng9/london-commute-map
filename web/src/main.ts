@@ -491,6 +491,7 @@ function bootstrap(): void {
       loading: state.loading,
       selectedHexId: state.selectedHexId,
       inspectorOpen: state.explanation !== null,
+      mapPickActive: state.interactionMode !== "inspect",
     });
   }
 

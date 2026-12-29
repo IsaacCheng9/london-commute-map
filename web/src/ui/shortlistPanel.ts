@@ -48,6 +48,7 @@ export interface ShortlistPanelViewState {
   readonly loading: boolean;
   readonly selectedHexId: string | null;
   readonly inspectorOpen: boolean;
+  readonly mapPickActive?: boolean;
 }
 
 interface CandidateArea {
@@ -344,6 +345,11 @@ export class ShortlistPanel {
 
   public update(view: ShortlistPanelViewState): void {
     this.view = view;
+    const mapPickActive = Boolean(view.mapPickActive);
+    if (mapPickActive && this.expanded) {
+      this.collapse(false);
+    }
+    this.root.hidden = mapPickActive;
     this.root.classList.toggle(
       "shortlist-panel--inspector-open",
       view.inspectorOpen,

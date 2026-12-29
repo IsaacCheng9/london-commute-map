@@ -1173,6 +1173,10 @@ body {
   pointer-events: none;
 }
 
+.shortlist-panel[hidden] {
+  display: none;
+}
+
 .shortlist-panel--inspector-open {
   bottom: 16px;
   right: auto;
@@ -1236,7 +1240,7 @@ body {
 .shortlist-drawer {
   pointer-events: auto;
   width: 344px;
-  max-height: min(544px, calc(100vh - 132px));
+  max-height: min(544px, calc(100vh - 204px));
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -1542,6 +1546,13 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
+/* Hide centred shortlist when viewport is too narrow for all three overlays. */
+@media (max-width: 1220px) {
+  .shortlist-panel--inspector-open {
+    display: none;
+  }
+}
+
 /* Responsive Collapsible Bottom Sheet on Mobile */
 @media (max-width: 768px) {
   /* Keep attribution and scale clear of the variable-height bottom sheet. */
@@ -1728,10 +1739,6 @@ select:focus-visible {
     flex-direction: column;
     align-items: flex-end;
     gap: 6px;
-  }
-
-  .shortlist-panel--inspector-open {
-    display: none;
   }
 
   .shortlist-toggle {
