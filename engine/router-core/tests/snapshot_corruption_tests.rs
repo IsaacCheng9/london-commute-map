@@ -18,6 +18,7 @@ use router_core::snapshot::{
 
 const H3_LOW: u64 = 0x0891_94ad_1683_ffff;
 const H3_HIGH: u64 = 0x0891_94ad_229b_ffff;
+const H3_TOP: u64 = 0x0891_95da_4d8f_ffff;
 
 const NONZERO_START: &str = "first offset must be 0";
 const DECREASING: &str = "offsets must be monotonically non-decreasing";
@@ -203,6 +204,40 @@ fn rent_v2_bytes_match_shared_golden_file() {
     let rents = small_rents();
     assert_eq!(rents.to_bytes().unwrap(), golden);
     assert_eq!(RentTable::from_bytes(golden).unwrap(), rents);
+}
+
+/// The Python writer in `etl/` and TypeScript reader in `web/` are tested
+/// against the same LCMW v1 file, keeping all three languages byte-identical.
+#[test]
+fn walk_v1_bytes_match_shared_golden_file() {
+    let golden = include_bytes!("golden/walks_v1.bin");
+    let walks = WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![H3_LOW, H3_HIGH, H3_TOP],
+        station_edge_offsets: vec![0, 2, 2, 3],
+        edge_hex_ids: vec![0, 2, 1],
+        edge_walk_mins: vec![0, 12, 20],
+    };
+    assert_eq!(walks.to_bytes().unwrap(), golden);
+    assert_eq!(WalkTable::from_bytes(golden).unwrap(), walks);
+}
+
+/// The Python writer in `etl/` and TypeScript reader in `web/` are tested
+/// against the same LCMD v1 file, keeping all three languages byte-identical.
+#[test]
+fn delay_v1_bytes_match_shared_golden_file() {
+    let golden = include_bytes!("golden/delays_v1.bin");
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![0, 425],
+        delay_quantiles_s: [
+            [-45, -15, 0, 15, 30, 60, 120, 240, 480],
+            [-120, 0, 30, 90, 180, 300, 540, 900, 1_800],
+        ]
+        .concat(),
+    };
+    assert_eq!(delays.to_bytes().unwrap(), golden);
+    assert_eq!(DelayTable::from_bytes(golden).unwrap(), delays);
 }
 
 #[test]

@@ -160,6 +160,40 @@ def test_serialize_matches_router_core_lcmd_v1_layout() -> None:
     )
 
 
+def test_lcmd_v1_matches_rust_shared_golden_file() -> None:
+    """Verify Python LCMD v1 encode/decode matches the Rust golden file."""
+    golden = Path(__file__).parents[2] / "engine/router-core/tests/golden/delays_v1.bin"
+    golden_bytes = golden.read_bytes()
+    profiles = [
+        DelayProfile(
+            key="Golden0:all",
+            line="Golden0",
+            window_mask=WINDOW_ALL,
+            p_cancel_bps=0,
+            delay_quantiles_s=(-45, -15, 0, 15, 30, 60, 120, 240, 480),
+            source="ejt",
+        ),
+        DelayProfile(
+            key="Golden1:weekday_am",
+            line="Golden1",
+            window_mask=WINDOW_WEEKDAY_AM,
+            p_cancel_bps=425,
+            delay_quantiles_s=(-120, 0, 30, 90, 180, 300, 540, 900, 1800),
+            source="live",
+        ),
+    ]
+
+    parsed = parse_delays_binary(golden_bytes)
+    assert parsed.flags == 0
+    assert parsed.num_profiles == 2
+    assert parsed.p_cancel_bps == (0, 425)
+    assert parsed.delay_quantiles_s == (
+        (-45, -15, 0, 15, 30, 60, 120, 240, 480),
+        (-120, 0, 30, 90, 180, 300, 540, 900, 1800),
+    )
+    assert serialize_delays(profiles) == golden_bytes
+
+
 @pytest.mark.parametrize(
     ("p_cancel_bps", "quantiles", "match"),
     [

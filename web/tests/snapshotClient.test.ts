@@ -278,17 +278,21 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(parsed.medianPriceKGbp)).toEqual([540, 390, 810]);
   });
 
-  it("decodes the shared Rust/Python LCMR v2 golden file identically", async () => {
+  async function readGoldenFile(filename: string): Promise<Uint8Array> {
     const nodeFsModule = "node:fs";
     const { readFileSync } = (await import(nodeFsModule)) as {
       readFileSync(path: URL): Uint8Array;
     };
     const goldenUrl = new URL(
-      "../../engine/router-core/tests/golden/rents_v2.bin",
+      `../../engine/router-core/tests/golden/${filename}`,
       import.meta.url,
     );
     const raw = readFileSync(goldenUrl);
-    const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+
+  it("decodes the shared Rust/Python LCMR v2 golden file identically", async () => {
+    const bytes = await readGoldenFile("rents_v2.bin");
 
     expect(bytes.byteLength).toBe(LCMR_HEADER_BYTES + 18 * 2);
     const parsed = parseRentsBinary(bytes);
@@ -307,6 +311,59 @@ describe("snapshotClient binary parsers", () => {
     expect(Array.from(parsed.medianRent2BedGbp)).toEqual([2100, 0]);
     expect(Array.from(parsed.medianRent3BedGbp)).toEqual([2700, 0]);
     expect(Array.from(parsed.medianPriceKGbp)).toEqual([500, 0]);
+  });
+
+  it("decodes the shared Rust/Python LCMW v1 golden file identically", async () => {
+    const bytes = await readGoldenFile("walks_v1.bin");
+
+    expect(bytes.byteLength).toBe(LCMW_HEADER_BYTES + 8 * 3 + 4 * 4 + 3 * 3);
+    const parsed = parseH3WalksBinary(bytes);
+    expect(parsed.header).toEqual({
+      magic: "LCMW",
+      version: 1,
+      flags: 0,
+      numHexes: 3,
+      numStations: 3,
+      numEdges: 3,
+    });
+    expect(parsed.hexH3Indices).toEqual([
+      "89194ad1683ffff",
+      "89194ad229bffff",
+      "89195da4d8fffff",
+    ]);
+    expect(Array.from(parsed.stationEdgeOffsets)).toEqual([0, 2, 2, 3]);
+    expect(Array.from(parsed.edgeHexIds)).toEqual([0, 2, 1]);
+    expect(Array.from(parsed.edgeWalkMins)).toEqual([0, 12, 20]);
+  });
+
+  it("decodes the shared Rust/Python LCMD v1 golden file identically", async () => {
+    const bytes = await readGoldenFile("delays_v1.bin");
+
+    expect(bytes.byteLength).toBe(LCMD_HEADER_BYTES + LCMD_PROFILE_BYTES * 2);
+    expect(parseDelaysHeader(bytes)).toEqual({
+      magic: "LCMD",
+      version: 1,
+      flags: 0,
+      numProfiles: 2,
+    });
+  });
+
+  it("decodes the shared Rust/Python LCMT v1 golden file identically", async () => {
+    const bytes = await readGoldenFile("timetable.bin");
+
+    expect(bytes.byteLength).toBe(178);
+    expect(parseTimetableHeader(bytes)).toEqual({
+      magic: "LCMT",
+      version: 1,
+      flags: 0,
+      numStops: 3,
+      numRoutes: 1,
+      numTrips: 2,
+      numRouteStops: 3,
+      numStopTimes: 6,
+      numTransfers: 3,
+      numStopRoutes: 3,
+    });
   });
 
   it("parses valid empty 24-byte LCMW and multi-station CSR LCMW", () => {
