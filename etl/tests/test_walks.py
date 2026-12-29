@@ -9,7 +9,7 @@ import h3
 import polars as pl
 import pytest
 
-from commute_etl import walks
+from commute_etl import cli, walks
 
 
 def _write_osm_xml(path: Path, body: str) -> Path:
@@ -197,6 +197,116 @@ class TestOsmExtraction:
         assert graph.ways_parsed == 0
         assert graph.coords == {}
         assert graph.adj == {}
+
+    def test_extract_walk_graph_triangle_loop_insertion_branches(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Cover all _add_edge insertion branches with a three-way triangle."""
+        n1 = (51.5308, -0.1238)
+        n2 = (51.5322, -0.1238)
+        n3 = (51.5308, -0.1215)
+
+        # Way 10 inserts (1, 2) with both endpoints unseen.
+        # Way 11 inserts (3, 2) with unseen u=3 connecting to existing v=2.
+        # Way 12 inserts (1, 3) between two already-present nodes.
+        osm_path = _write_osm_xml(
+            tmp_path / "triangle.osm",
+            f"""
+            <node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>
+            <node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>
+            <node id="3" lat="{n3[0]:.7f}" lon="{n3[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="11">
+              <nd ref="3"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="12">
+              <nd ref="1"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        graph = walks.extract_walk_graph(osm_path)
+
+        walk_speed_mps = walks.DEFAULT_WALK_SPEED_KMH * (1000.0 / 3600.0)
+        w12 = walks.haversine_m(*n1, *n2) / walk_speed_mps
+        w23 = walks.haversine_m(*n2, *n3) / walk_speed_mps
+        w13 = walks.haversine_m(*n1, *n3) / walk_speed_mps
+
+        assert graph.ways_parsed == 3
+        assert set(graph.coords) == {1, 2, 3}
+        assert len(graph.adj[1]) == 2
+        assert len(graph.adj[2]) == 2
+        assert len(graph.adj[3]) == 2
+        assert dict(graph.adj[1]) == pytest.approx({2: w12, 3: w13})
+        assert dict(graph.adj[2]) == pytest.approx({1: w12, 3: w23})
+        assert dict(graph.adj[3]) == pytest.approx({2: w23, 1: w13})
+
+    def test_extract_walk_graph_improves_edge_when_u_has_higher_degree(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Improve (u, v) weight on both ends when deg(u) > deg(v)."""
+        base_lat, base_lon = 51.5308, -0.1238
+        n1 = (base_lat, base_lon)
+        n2 = (_offset_lat_m(base_lat, 160.0), base_lon)
+        n3 = (base_lat, _offset_lon_m(base_lat, base_lon, 160.0))
+        n4 = (_offset_lat_m(base_lat, -160.0), base_lon)
+
+        # Give node 1 degree 3 before re-encountering (1, 2) via a faster
+        # footway so _add_edge(1, 2, ...) takes the len(adj_u) > len(adj_v)
+        # branch and updates both adjacency lists without duplicates.
+        osm_path = _write_osm_xml(
+            tmp_path / "higher_degree_u.osm",
+            f"""
+            <node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>
+            <node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>
+            <node id="3" lat="{n3[0]:.7f}" lon="{n3[1]:.7f}"/>
+            <node id="4" lat="{n4[0]:.7f}" lon="{n4[1]:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="11">
+              <nd ref="1"/>
+              <nd ref="4"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="12">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="steps"/>
+            </way>
+            <way id="13">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        graph = walks.extract_walk_graph(osm_path)
+
+        assert graph.ways_parsed == 4
+        assert len(graph.adj[1]) == 3
+        assert len(graph.adj[2]) == 1
+        assert len({nbr for nbr, _ in graph.adj[1]}) == 3
+        assert len({nbr for nbr, _ in graph.adj[2]}) == 1
+        # Footway takes 120 s (replacing the 150 s steps edge on both ends).
+        assert dict(graph.adj[1]) == pytest.approx(
+            {2: 120.0, 3: 120.0, 4: 120.0},
+            rel=1e-3,
+        )
+        assert graph.adj[2] == [(1, pytest.approx(120.0, rel=1e-3))]
 
     def test_extract_walk_graph_missing_file_raises(self, tmp_path: Path) -> None:
         """Raise FileNotFoundError when the OSM path does not exist."""
@@ -890,3 +1000,558 @@ class TestLoadStationsAndEndToEnd:
         h3_north = h3.str_to_int(h3.latlng_to_cell(north_lat, base_lon, 9))
         assert rows[(0, h3_origin)] == 0
         assert rows[(0, h3_north)] == 5
+
+
+class TestMultiOsmExtracts:
+    """Tests for merging multiple OSM extracts and repeated --osm CLI usage."""
+
+    def test_disjoint_extracts_build_full_sheds_for_london_and_commuter_belt(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Snap and route stations across two disjoint regional OSM extracts."""
+        # Station 0: King's Cross (Greater London).
+        ldn_lat, ldn_lon = 51.5308, -0.1238
+        ldn_north = _offset_lat_m(ldn_lat, 400.0)  # 5 min at 4.8 km/h.
+        london_osm = _write_osm_xml(
+            tmp_path / "greater_london.osm",
+            f"""
+            <node id="1" lat="{ldn_lat:.7f}" lon="{ldn_lon:.7f}"/>
+            <node id="2" lat="{ldn_north:.7f}" lon="{ldn_lon:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        # Station 1: Hatfield (commuter belt outside Greater London).
+        hat_lat, hat_lon = 51.7636, -0.2165
+        hat_north = _offset_lat_m(hat_lat, 800.0)  # 10 min at 4.8 km/h.
+        east_osm = _write_osm_xml(
+            tmp_path / "east_of_england.osm",
+            f"""
+            <node id="101" lat="{hat_lat:.7f}" lon="{hat_lon:.7f}"/>
+            <node id="102" lat="{hat_north:.7f}" lon="{hat_lon:.7f}"/>
+            <way id="20">
+              <nd ref="101"/>
+              <nd ref="102"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        stations_path = tmp_path / "stations.csv"
+        stations_path.write_text(
+            "station_id,lat,lon,name\n"
+            f"0,{ldn_lat:.7f},{ldn_lon:.7f},Kings Cross\n"
+            f"1,{hat_lat:.7f},{hat_lon:.7f},Hatfield\n",
+            encoding="utf-8",
+        )
+
+        # Single London extract leaves Hatfield unsnapped (origin hex only).
+        single_res = walks.build_walks(
+            osm_path=london_osm,
+            stations_path=stations_path,
+            out_path=tmp_path / "single.bin",
+        )
+        assert single_res.snapped_stations == 1
+        assert single_res.unsnapped_stations == 1
+
+        # Merging both extracts snaps and routes both stations into one binary.
+        out_bin = tmp_path / "merged.bin"
+        merged_res = walks.build_walks(
+            osm_path=[london_osm, east_osm],
+            stations_path=stations_path,
+            out_path=out_bin,
+        )
+        assert merged_res.snapped_stations == 2
+        assert merged_res.unsnapped_stations == 0
+        assert merged_res.graph_nodes == 4
+        assert merged_res.graph_ways == 2
+
+        table = walks.read_walks_bin(out_bin)
+        ldn_origin_h3 = h3.str_to_int(h3.latlng_to_cell(ldn_lat, ldn_lon, 9))
+        ldn_north_h3 = h3.str_to_int(h3.latlng_to_cell(ldn_north, ldn_lon, 9))
+        hat_origin_h3 = h3.str_to_int(h3.latlng_to_cell(hat_lat, hat_lon, 9))
+        hat_north_h3 = h3.str_to_int(h3.latlng_to_cell(hat_north, hat_lon, 9))
+
+        assert dict(table.station_edges(0)) == {ldn_origin_h3: 0, ldn_north_h3: 5}
+        assert dict(table.station_edges(1)) == {hat_origin_h3: 0, hat_north_h3: 10}
+
+    def test_overlapping_extracts_deduplicate_edges_and_match_single_extract(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Deduplicate shared border nodes/ways and match a combined extract."""
+        base_lat, base_lon = 51.3762, -0.0982  # Croydon border area.
+        n1 = (base_lat, base_lon)
+        n2 = (_offset_lat_m(base_lat, 240.0), base_lon)  # 3 min north.
+        n3 = (_offset_lat_m(base_lat, 480.0), base_lon)  # 6 min north.
+        n4 = (_offset_lat_m(base_lat, 720.0), base_lon)  # 9 min north.
+        n5 = (base_lat, _offset_lon_m(base_lat, base_lon, 400.0))  # 5 min east.
+        n6 = (_offset_lat_m(base_lat, 720.0), _offset_lon_m(base_lat, base_lon, 400.0))
+        n7 = (
+            _offset_lat_m(base_lat, 480.0),
+            _offset_lon_m(base_lat, base_lon, -240.0),
+        )
+
+        nodes_xml = {
+            1: f'<node id="1" lat="{n1[0]:.7f}" lon="{n1[1]:.7f}"/>',
+            2: f'<node id="2" lat="{n2[0]:.7f}" lon="{n2[1]:.7f}"/>',
+            3: f'<node id="3" lat="{n3[0]:.7f}" lon="{n3[1]:.7f}"/>',
+            4: f'<node id="4" lat="{n4[0]:.7f}" lon="{n4[1]:.7f}"/>',
+            5: f'<node id="5" lat="{n5[0]:.7f}" lon="{n5[1]:.7f}"/>',
+            6: f'<node id="6" lat="{n6[0]:.7f}" lon="{n6[1]:.7f}"/>',
+            7: f'<node id="7" lat="{n7[0]:.7f}" lon="{n7[1]:.7f}"/>',
+        }
+
+        # Way 100 (1-2-3) is fully duplicated across both extracts.
+        # Way 104 (7-3-4) crosses the border with opposite ends clipped:
+        # extract A has nodes 7 and 3 without 4, while extract B has nodes 3
+        # and 4 without 7, and neither segment appears in any other way.
+        extract_a = _write_osm_xml(
+            tmp_path / "extract_a.osm",
+            f"""
+            {nodes_xml[1]}
+            {nodes_xml[2]}
+            {nodes_xml[3]}
+            {nodes_xml[5]}
+            {nodes_xml[7]}
+            <way id="100">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="104">
+              <nd ref="7"/>
+              <nd ref="3"/>
+              <nd ref="4"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="102">
+              <nd ref="1"/>
+              <nd ref="5"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+        extract_b = _write_osm_xml(
+            tmp_path / "extract_b.osm",
+            f"""
+            {nodes_xml[1]}
+            {nodes_xml[2]}
+            {nodes_xml[3]}
+            {nodes_xml[4]}
+            {nodes_xml[6]}
+            <way id="100">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="104">
+              <nd ref="7"/>
+              <nd ref="3"/>
+              <nd ref="4"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="103">
+              <nd ref="4"/>
+              <nd ref="6"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+        combined = _write_osm_xml(
+            tmp_path / "combined.osm",
+            f"""
+            {nodes_xml[1]}
+            {nodes_xml[2]}
+            {nodes_xml[3]}
+            {nodes_xml[4]}
+            {nodes_xml[5]}
+            {nodes_xml[6]}
+            {nodes_xml[7]}
+            <way id="100">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <nd ref="3"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="104">
+              <nd ref="7"/>
+              <nd ref="3"/>
+              <nd ref="4"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="102">
+              <nd ref="1"/>
+              <nd ref="5"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            <way id="103">
+              <nd ref="4"/>
+              <nd ref="6"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+
+        g_merged = walks.extract_walk_graph([extract_a, extract_b])
+        g_reversed = walks.extract_walk_graph([extract_b, extract_a])
+        g_combined = walks.extract_walk_graph(combined)
+
+        assert g_merged.coords == g_combined.coords
+        assert g_reversed.coords == g_combined.coords
+        assert g_combined.ways_parsed == 4
+        assert g_merged.ways_parsed == 4
+        assert g_reversed.ways_parsed == 4
+        assert set(dict(g_merged.adj[3])) == {2, 4, 7}
+
+        # Verify zero duplicate neighbor entries and exact edge-weight parity.
+        for graph in (g_merged, g_reversed, g_combined):
+            for node_id, edges in graph.adj.items():
+                neighbors = [nbr for nbr, _ in edges]
+                assert len(neighbors) == len(set(neighbors)), (
+                    f"duplicate edges on node {node_id}"
+                )
+        for node_id, expected_edges in g_combined.adj.items():
+            expected_map = dict(expected_edges)
+            assert dict(g_merged.adj[node_id]) == pytest.approx(expected_map)
+            assert dict(g_reversed.adj[node_id]) == pytest.approx(expected_map)
+
+        # Verify bit-for-bit identical LCMW binary output across all variants.
+        stations_path = tmp_path / "stations.csv"
+        stations_path.write_text(
+            f"station_id,lat,lon\n0,{n1[0]:.7f},{n1[1]:.7f}\n",
+            encoding="utf-8",
+        )
+        bin_merged = tmp_path / "merged.bin"
+        bin_reversed = tmp_path / "reversed.bin"
+        bin_combined = tmp_path / "combined.bin"
+
+        res_merged = walks.build_walks(
+            [extract_a, extract_b], stations_path, bin_merged
+        )
+        res_reversed = walks.build_walks(
+            [extract_b, extract_a], stations_path, bin_reversed
+        )
+        res_combined = walks.build_walks(combined, stations_path, bin_combined)
+
+        assert res_merged.table == res_combined.table
+        assert res_reversed.table == res_combined.table
+        assert bin_merged.read_bytes() == bin_combined.read_bytes()
+        assert bin_reversed.read_bytes() == bin_combined.read_bytes()
+
+    def test_parallel_ways_between_same_nodes_keep_minimum_weight(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Retain the faster edge when two ways connect the same node pair."""
+        base_lat, base_lon = 51.5308, -0.1238
+        north_lat = _offset_lat_m(base_lat, 160.0)
+        nodes = (
+            f'<node id="1" lat="{base_lat:.7f}" lon="{base_lon:.7f}"/>\n'
+            f'<node id="2" lat="{north_lat:.7f}" lon="{base_lon:.7f}"/>\n'
+        )
+        steps_osm = _write_osm_xml(
+            tmp_path / "steps.osm",
+            f'{nodes}<way id="10"><nd ref="1"/><nd ref="2"/>'
+            '<tag k="highway" v="steps"/></way>',
+        )
+        ramp_osm = _write_osm_xml(
+            tmp_path / "ramp.osm",
+            f'{nodes}<way id="11"><nd ref="1"/><nd ref="2"/>'
+            '<tag k="highway" v="footway"/></way>',
+        )
+
+        for pair in ([steps_osm, ramp_osm], [ramp_osm, steps_osm]):
+            graph = walks.extract_walk_graph(pair)
+            assert graph.ways_parsed == 2
+            assert len(graph.adj[1]) == 1
+            assert len(graph.adj[2]) == 1
+            # Footway takes 120 s (vs 150 s with steps penalty).
+            assert graph.adj[1][0] == (2, pytest.approx(120.0, rel=1e-3))
+            assert graph.adj[2][0] == (1, pytest.approx(120.0, rel=1e-3))
+
+    def test_duplicate_file_paths_are_deduplicated_before_parsing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Collapse identical resolved OSM files so each extract parses once."""
+        base_lat, base_lon = 51.5308, -0.1238
+        north_lat = _offset_lat_m(base_lat, 160.0)
+        osm_a = _write_osm_xml(
+            tmp_path / "london.osm",
+            f"""
+            <node id="1" lat="{base_lat:.7f}" lon="{base_lon:.7f}"/>
+            <node id="2" lat="{north_lat:.7f}" lon="{base_lon:.7f}"/>
+            <way id="10">
+              <nd ref="1"/>
+              <nd ref="2"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+        osm_symlink = tmp_path / "london_link.osm"
+        osm_symlink.symlink_to(osm_a)
+        osm_hardlink = tmp_path / "london_hardlink.osm"
+        osm_hardlink.hardlink_to(osm_a)
+        subdir = tmp_path / "subdir"
+        subdir.mkdir()
+        osm_parent_alias = subdir / ".." / "london.osm"
+        assert osm_hardlink.resolve() != osm_a.resolve()
+        assert str(osm_parent_alias) != str(osm_a)
+
+        parsed_files: list[str] = []
+        orig_apply = walks._WalkGraphHandler.apply_file
+
+        def spy_apply(
+            self: walks._WalkGraphHandler,
+            filename: str,
+            *args: object,
+            **kwargs: object,
+        ) -> None:
+            parsed_files.append(filename)
+            orig_apply(self, filename, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(walks._WalkGraphHandler, "apply_file", spy_apply)
+
+        graph = walks.extract_walk_graph(
+            [osm_a, osm_symlink, osm_hardlink, osm_parent_alias]
+        )
+        assert parsed_files == [str(osm_a)]
+        assert graph.ways_parsed == 1
+        assert len(graph.adj[1]) == 1
+
+    def test_cli_repeated_osm_flag_builds_merged_snapshot(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Accept repeatable --osm flags in `commute-etl walks build`."""
+        monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+        ldn_lat, ldn_lon = 51.5308, -0.1238
+        ldn_north = _offset_lat_m(ldn_lat, 400.0)
+        osm_a = _write_osm_xml(
+            tmp_path / "a.osm",
+            f"""
+            <node id="1" lat="{ldn_lat:.7f}" lon="{ldn_lon:.7f}"/>
+            <node id="2" lat="{ldn_north:.7f}" lon="{ldn_lon:.7f}"/>
+            <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="footway"/></way>
+            """,
+        )
+        hat_lat, hat_lon = 51.7636, -0.2165
+        hat_north = _offset_lat_m(hat_lat, 400.0)
+        osm_b = _write_osm_xml(
+            tmp_path / "b.osm",
+            f"""
+            <node id="101" lat="{hat_lat:.7f}" lon="{hat_lon:.7f}"/>
+            <node id="102" lat="{hat_north:.7f}" lon="{hat_lon:.7f}"/>
+            <way id="20">
+              <nd ref="101"/>
+              <nd ref="102"/>
+              <tag k="highway" v="footway"/>
+            </way>
+            """,
+        )
+        stations_csv = tmp_path / "stations.csv"
+        stations_csv.write_text(
+            "station_id,lat,lon,name\n"
+            f"0,{ldn_lat:.7f},{ldn_lon:.7f},Kings Cross\n"
+            f"1,{hat_lat:.7f},{hat_lon:.7f},Hatfield\n",
+            encoding="utf-8",
+        )
+        out_bin = tmp_path / "h3_walks.bin"
+        out_pq = tmp_path / "h3_walks.parquet"
+
+        exit_code = cli.main(
+            [
+                "walks",
+                "build",
+                "--osm",
+                str(osm_a),
+                "--osm",
+                str(osm_b),
+                "--stations",
+                str(stations_csv),
+                "--out",
+                str(out_bin),
+                "--parquet-out",
+                str(out_pq),
+            ]
+        )
+
+        assert exit_code == 0
+        output = capsys.readouterr().out
+        assert "2 stations (2 snapped, 0 unsnapped)" in output
+        assert out_bin.is_file()
+        assert out_pq.is_file()
+        table = walks.read_walks_bin(out_bin)
+        assert table.num_stations == 2
+        assert len(table.station_edges(0)) == 2
+        assert len(table.station_edges(1)) == 2
+
+    def test_multi_osm_error_paths(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Reject empty lists, missing files, directories, and output collisions."""
+        monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+        osm_a = _write_osm_xml(
+            tmp_path / "a.osm",
+            """
+            <node id="1" lat="51.5308" lon="-0.1238"/>
+            <node id="2" lat="51.5322" lon="-0.1238"/>
+            <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="footway"/></way>
+            """,
+        )
+        osm_b = _write_osm_xml(
+            tmp_path / "b.osm",
+            """
+            <node id="3" lat="51.7636" lon="-0.2165"/>
+            <node id="4" lat="51.7650" lon="-0.2165"/>
+            <way id="20"><nd ref="3"/><nd ref="4"/><tag k="highway" v="footway"/></way>
+            """,
+        )
+        osm_b_bytes = osm_b.read_bytes()
+        stations_csv = tmp_path / "stations.csv"
+        stations_csv.write_text(
+            "station_id,lat,lon\n0,51.5308,-0.1238\n",
+            encoding="utf-8",
+        )
+        out_bin = tmp_path / "h3_walks.bin"
+
+        # Empty sequence of OSM paths.
+        with pytest.raises(ValueError, match="At least one OSM file path"):
+            walks.extract_walk_graph([])
+        with pytest.raises(ValueError, match="At least one OSM file path"):
+            walks.build_walks([], stations_csv, out_bin)
+
+        # Bare string and sequences containing non-Path items are rejected.
+        with pytest.raises(TypeError, match="Path"):
+            walks.extract_walk_graph(str(osm_a))  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="Path"):
+            walks.extract_walk_graph([osm_a, str(osm_b)])  # type: ignore[arg-type]
+
+        # One missing file among multiple.
+        missing_osm = tmp_path / "missing.osm"
+        with pytest.raises(FileNotFoundError, match="OSM file not found"):
+            walks.build_walks([osm_a, missing_osm], stations_csv, out_bin)
+
+        # Directory passed as one --osm input.
+        osm_dir = tmp_path / "osm_dir"
+        osm_dir.mkdir()
+        with pytest.raises(ValueError, match="directory"):
+            walks.build_walks([osm_a, osm_dir], stations_csv, out_bin)
+
+        # Non-regular file (FIFO) passed as one --osm input.
+        if hasattr(os, "mkfifo"):
+            fifo_path = tmp_path / "extract.fifo"
+            os.mkfifo(fifo_path)
+            with pytest.raises(ValueError, match="not a regular file"):
+                walks.extract_walk_graph([osm_a, fifo_path])
+
+        # Binary output colliding with second --osm input (and via symlink).
+        with pytest.raises(ValueError, match="overwrite input"):
+            walks.build_walks([osm_a, osm_b], stations_csv, osm_b)
+
+        osm_b_link = tmp_path / "b_link.osm"
+        osm_b_link.symlink_to(osm_b)
+        with pytest.raises(ValueError, match="overwrite input"):
+            walks.build_walks([osm_a, osm_b], stations_csv, osm_b_link)
+
+        # Parquet output colliding with second --osm input.
+        with pytest.raises(ValueError, match="overwrite input"):
+            walks.build_walks(
+                [osm_a, osm_b],
+                stations_csv,
+                out_bin,
+                parquet_out=osm_b,
+            )
+
+        # Binary output colliding with Parquet output or stations input.
+        with pytest.raises(ValueError, match="must be different"):
+            walks.build_walks(
+                [osm_a, osm_b],
+                stations_csv,
+                out_bin,
+                parquet_out=out_bin,
+            )
+        with pytest.raises(ValueError, match="overwrite input"):
+            walks.build_walks([osm_a, osm_b], stations_csv, stations_csv)
+
+        # Output path is a directory.
+        out_dir = tmp_path / "out_dir"
+        out_dir.mkdir()
+        with pytest.raises(ValueError, match="directory"):
+            walks.build_walks([osm_a, osm_b], stations_csv, out_dir)
+        with pytest.raises(ValueError, match="directory"):
+            walks.build_walks(
+                [osm_a, osm_b],
+                stations_csv,
+                out_bin,
+                parquet_out=out_dir,
+            )
+
+        # CLI returns exit code 2 cleanly for directory, missing file, and collision.
+        for bad_argv, expected_err in (
+            (
+                [
+                    "walks",
+                    "build",
+                    "--osm",
+                    str(osm_a),
+                    "--osm",
+                    str(missing_osm),
+                    "--stations",
+                    str(stations_csv),
+                    "--out",
+                    str(out_bin),
+                ],
+                "OSM file not found",
+            ),
+            (
+                [
+                    "walks",
+                    "build",
+                    "--osm",
+                    str(osm_a),
+                    "--osm",
+                    str(osm_dir),
+                    "--stations",
+                    str(stations_csv),
+                    "--out",
+                    str(out_bin),
+                ],
+                "directory",
+            ),
+            (
+                [
+                    "walks",
+                    "build",
+                    "--osm",
+                    str(osm_a),
+                    "--osm",
+                    str(osm_b),
+                    "--stations",
+                    str(stations_csv),
+                    "--out",
+                    str(osm_b),
+                ],
+                "overwrite input",
+            ),
+        ):
+            code = cli.main(bad_argv)
+            assert code == 2
+            assert expected_err in capsys.readouterr().err
+
+        # Input file contents remained untouched across all collision attempts.
+        assert osm_b.read_bytes() == osm_b_bytes
