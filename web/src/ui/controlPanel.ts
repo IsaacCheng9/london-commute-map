@@ -210,8 +210,7 @@ export class ControlPanel {
 
     this.root.className = "control-panel";
 
-    this.usePointerEvents =
-      typeof window !== "undefined" && "PointerEvent" in window;
+    this.usePointerEvents = "PointerEvent" in window;
 
     // Mobile handle and summary bar.
     this.sheetToggleBtn = document.createElement("button");
@@ -658,6 +657,12 @@ export class ControlPanel {
         "pointerdown",
         this.handleBodyPointerDown,
       );
+      // Prevent iOS/Android overscroll from cancelling a downward collapse drag.
+      this.sheetBody.addEventListener(
+        "touchmove",
+        this.handleBodyTouchMoveGuard,
+        { passive: false },
+      );
     } else {
       this.sheetToggleBtn.addEventListener(
         "touchstart",
@@ -890,6 +895,10 @@ export class ControlPanel {
         "pointerdown",
         this.handleBodyPointerDown,
       );
+      this.sheetBody.removeEventListener(
+        "touchmove",
+        this.handleBodyTouchMoveGuard,
+      );
     } else {
       this.sheetToggleBtn.removeEventListener(
         "touchstart",
@@ -903,9 +912,6 @@ export class ControlPanel {
   }
 
   private isMobileSheetActive(): boolean {
-    if (typeof window === "undefined") {
-      return false;
-    }
     return window.getComputedStyle(this.sheetToggleBtn).display !== "none";
   }
 
@@ -1010,20 +1016,14 @@ export class ControlPanel {
       lockedVertical: false,
       horizontalAborted: false,
     };
-    this.attachDragWindowListeners(source);
+    this.attachDragWindowListeners();
   }
 
-  private attachDragWindowListeners(source: "toggle" | "body"): void {
+  private attachDragWindowListeners(): void {
     if (this.usePointerEvents) {
       window.addEventListener("pointermove", this.handleWindowPointerMove);
       window.addEventListener("pointerup", this.handleWindowPointerUp);
       window.addEventListener("pointercancel", this.handleWindowPointerCancel);
-      if (source === "body") {
-        // Prevent iOS/Android overscroll from cancelling a downward collapse drag.
-        window.addEventListener("touchmove", this.handleBodyTouchMoveGuard, {
-          passive: false,
-        });
-      }
     } else {
       window.addEventListener("touchmove", this.handleWindowTouchMove, {
         passive: false,
@@ -1034,13 +1034,9 @@ export class ControlPanel {
   }
 
   private detachDragWindowListeners(): void {
-    if (typeof window === "undefined") {
-      return;
-    }
     window.removeEventListener("pointermove", this.handleWindowPointerMove);
     window.removeEventListener("pointerup", this.handleWindowPointerUp);
     window.removeEventListener("pointercancel", this.handleWindowPointerCancel);
-    window.removeEventListener("touchmove", this.handleBodyTouchMoveGuard);
     window.removeEventListener("touchmove", this.handleWindowTouchMove);
     window.removeEventListener("touchend", this.handleWindowTouchEnd);
     window.removeEventListener("touchcancel", this.handleWindowTouchCancel);
@@ -1053,27 +1049,30 @@ export class ControlPanel {
     this.root.style.transform = "";
   }
 
+  private shouldGuardBodyOverscroll(
+    drag: SheetDragState,
+    clientX: number,
+    clientY: number,
+  ): boolean {
+    if (drag.source !== "body" || drag.horizontalAborted) {
+      return false;
+    }
+    const dx = clientX - drag.startX;
+    const dy = clientY - drag.startY;
+    return (
+      dy > 0 && Math.abs(dy) >= Math.abs(dx) && this.sheetBody.scrollTop <= 0
+    );
+  }
+
   private readonly handleBodyTouchMoveGuard = (event: TouchEvent): void => {
     const drag = this.activeDrag;
-    if (
-      !drag ||
-      drag.source !== "body" ||
-      drag.horizontalAborted ||
-      !event.cancelable ||
-      event.touches.length !== 1
-    ) {
+    if (!drag || !event.cancelable || event.touches.length !== 1) {
       return;
     }
     const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    const dx = touch.clientX - drag.startX;
-    const dy = touch.clientY - drag.startY;
     if (
-      dy > 0 &&
-      Math.abs(dy) >= Math.abs(dx) &&
-      this.sheetBody.scrollTop <= 0
+      touch &&
+      this.shouldGuardBodyOverscroll(drag, touch.clientX, touch.clientY)
     ) {
       event.preventDefault();
     }
@@ -1100,20 +1099,17 @@ export class ControlPanel {
     if (!touch) {
       return;
     }
-    const dx = touch.clientX - drag.startX;
-    const dy = touch.clientY - drag.startY;
-    const shouldGuardBodyOverscroll =
-      drag.source === "body" &&
-      !drag.horizontalAborted &&
-      dy > 0 &&
-      Math.abs(dy) >= Math.abs(dx) &&
-      this.sheetBody.scrollTop <= 0;
+    const guardOverscroll = this.shouldGuardBodyOverscroll(
+      drag,
+      touch.clientX,
+      touch.clientY,
+    );
     const locked = this.updateDrag(
       touch.identifier,
       touch.clientX,
       touch.clientY,
     );
-    if ((locked || shouldGuardBodyOverscroll) && event.cancelable) {
+    if ((locked || guardOverscroll) && event.cancelable) {
       event.preventDefault();
     }
   };

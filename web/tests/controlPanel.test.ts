@@ -80,14 +80,18 @@ function dispatchTouch(
     clientY,
     identifier = 7,
     cancelable = true,
+    touches,
   }: {
     clientX?: number;
     clientY: number;
     identifier?: number;
     cancelable?: boolean;
+    touches?: Array<{ identifier: number; clientX: number; clientY: number }>;
   },
 ): Event {
-  const list = makeTouchList([{ identifier, clientX, clientY } as Touch]);
+  const list = makeTouchList(
+    (touches ?? [{ identifier, clientX, clientY }]) as Touch[],
+  );
   const ev = new Event(type, { bubbles: true, cancelable });
   Object.defineProperties(ev, {
     touches: {
@@ -100,6 +104,32 @@ function dispatchTouch(
   });
   target.dispatchEvent(ev);
   return ev;
+}
+
+function extractMobileMediaBlocks(css: string): string {
+  const normalised = css.replace(/\s+/g, " ");
+  const marker = "@media (max-width: 768px) {";
+  const blocks: string[] = [];
+  let searchFrom = 0;
+  while (true) {
+    const start = normalised.indexOf(marker, searchFrom);
+    if (start === -1) {
+      break;
+    }
+    let depth = 1;
+    let i = start + marker.length;
+    while (i < normalised.length && depth > 0) {
+      if (normalised[i] === "{") {
+        depth += 1;
+      } else if (normalised[i] === "}") {
+        depth -= 1;
+      }
+      i += 1;
+    }
+    blocks.push(normalised.slice(start, i));
+    searchFrom = i;
+  }
+  return blocks.join(" ");
 }
 
 function withNoPointerEvents(fn: () => void): void {
@@ -398,9 +428,10 @@ describe("ControlPanel mobile bottom sheet", () => {
 
   it("cleans up active drag listeners and clears transform on dispose()", () => {
     const removeSpy = vi.spyOn(window, "removeEventListener");
-    const { container, handlers, panel, toggleBtn } = createPanel({
+    const { container, handlers, panel, toggleBtn, bodyEl } = createPanel({
       mobileSheetExpanded: false,
     });
+    const bodyRemoveSpy = vi.spyOn(bodyEl, "removeEventListener");
 
     toggleBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
     window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
@@ -414,6 +445,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(removeSpy).toHaveBeenCalledWith("pointerup", expect.any(Function));
     expect(removeSpy).toHaveBeenCalledWith(
       "pointercancel",
+      expect.any(Function),
+    );
+    expect(bodyRemoveSpy).toHaveBeenCalledWith(
+      "touchmove",
       expect.any(Function),
     );
 
@@ -430,14 +465,14 @@ describe("ControlPanel mobile bottom sheet", () => {
     bodyEl.scrollTop = 0;
     heading.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
 
-    const downwardAtTop = dispatchTouch(window, "touchmove", { clientY: 312 });
+    const downwardAtTop = dispatchTouch(bodyEl, "touchmove", { clientY: 312 });
     expect(downwardAtTop.defaultPrevented).toBe(true);
 
-    const upwardAtTop = dispatchTouch(window, "touchmove", { clientY: 288 });
+    const upwardAtTop = dispatchTouch(bodyEl, "touchmove", { clientY: 288 });
     expect(upwardAtTop.defaultPrevented).toBe(false);
 
     bodyEl.scrollTop = 24;
-    const downwardWhenScrolled = dispatchTouch(window, "touchmove", {
+    const downwardWhenScrolled = dispatchTouch(bodyEl, "touchmove", {
       clientY: 318,
     });
     expect(downwardWhenScrolled.defaultPrevented).toBe(false);
@@ -635,18 +670,41 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
   });
 
-  it("keeps search feedback selectable in a collapsed mobile sheet while targeting input and results to hide", () => {
+  it("keeps search feedback selectable in a collapsed mobile sheet while targeting input and results to hide", async () => {
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+    const mobileMediaCss = extractMobileMediaBlocks(stylesCss);
+
+    const hiddenSearchSelector =
+      ".control-panel:not(.control-panel--expanded) .control-panel__search:not(:has(.search-feedback:not([hidden])))";
+    const hiddenInnerSelector =
+      ".control-panel:not(.control-panel--expanded) .control-panel__search .search-box > :not(.search-feedback)";
+
+    expect(mobileMediaCss).toContain(hiddenSearchSelector);
+    expect(mobileMediaCss).toContain(hiddenInnerSelector);
+
     const { container, panel } = createPanel({ mobileSheetExpanded: false });
     const search = new LocationSearch(panel.searchContainer, {
       onInspectPlace: vi.fn(),
       onSetWorkplace: vi.fn(),
     });
     try {
-      const hiddenSearchSelector =
-        ".control-panel:not(.control-panel--expanded) .control-panel__search:not(:has(.search-feedback:not([hidden])))";
-      const hiddenInnerSelector =
-        ".control-panel:not(.control-panel--expanded) .control-panel__search .search-box > :not(.search-feedback)";
-
       // Without feedback, the collapsed hide selector matches the search container.
       expect(document.querySelector(hiddenSearchSelector)).toBe(
         panel.searchContainer,
@@ -666,5 +724,118 @@ describe("ControlPanel mobile bottom sheet", () => {
     } finally {
       search.dispose();
     }
+  });
+
+  it("clears a locked downward body drag when reversed back above the start point", () => {
+    const { container, handlers, bodyEl } = createPanel({
+      mobileSheetExpanded: true,
+    });
+    const heading = bodyEl.querySelector<HTMLElement>(".panel-section__title")!;
+
+    bodyEl.scrollTop = 0;
+    heading.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 360 }));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(60px)");
+
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 290 }));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 290 }));
+    expect(container.style.transform).toBe("");
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+  });
+
+  it("ignores a second pointer during an active drag", () => {
+    const { container, handlers, toggleBtn } = createPanel({
+      mobileSheetExpanded: false,
+    });
+
+    toggleBtn.dispatchEvent(
+      pointerEvent("pointerdown", { pointerId: 1, clientY: 780 }),
+    );
+    window.dispatchEvent(
+      pointerEvent("pointermove", { pointerId: 1, clientY: 740 }),
+    );
+    expect(container.style.transform).toBe("translateY(-40px)");
+
+    toggleBtn.dispatchEvent(
+      pointerEvent("pointerdown", { pointerId: 2, clientY: 780 }),
+    );
+    window.dispatchEvent(
+      pointerEvent("pointermove", { pointerId: 2, clientY: 680 }),
+    );
+    window.dispatchEvent(
+      pointerEvent("pointerup", { pointerId: 2, clientY: 680 }),
+    );
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(-40px)");
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+    window.dispatchEvent(
+      pointerEvent("pointerup", { pointerId: 1, clientY: 740 }),
+    );
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+    expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores non-primary mouse buttons on the toggle bar and sheet body", () => {
+    const { container, handlers, toggleBtn, bodyEl } = createPanel({
+      mobileSheetExpanded: true,
+    });
+    const heading = bodyEl.querySelector<HTMLElement>(".panel-section__title")!;
+    bodyEl.scrollTop = 0;
+
+    for (const target of [toggleBtn, heading]) {
+      target.dispatchEvent(
+        pointerEvent("pointerdown", {
+          pointerType: "mouse",
+          button: 2,
+          clientY: 240,
+        }),
+      );
+      window.dispatchEvent(
+        pointerEvent("pointermove", {
+          pointerType: "mouse",
+          button: 2,
+          clientY: 320,
+        }),
+      );
+      expect(container.classList.contains("is-dragging")).toBe(false);
+      expect(container.style.transform).toBe("");
+      window.dispatchEvent(
+        pointerEvent("pointerup", {
+          pointerType: "mouse",
+          button: 2,
+          clientY: 320,
+        }),
+      );
+    }
+
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+  });
+
+  it("ignores a multi-touch start on the toggle bar in touch-fallback mode", () => {
+    withNoPointerEvents(() => {
+      const { container, handlers, toggleBtn } = createPanel({
+        mobileSheetExpanded: false,
+      });
+
+      dispatchTouch(toggleBtn, "touchstart", {
+        clientY: 780,
+        touches: [
+          { identifier: 7, clientX: 160, clientY: 780 },
+          { identifier: 8, clientX: 200, clientY: 780 },
+        ],
+      });
+      dispatchTouch(window, "touchmove", { clientY: 720 });
+      expect(container.classList.contains("is-dragging")).toBe(false);
+      expect(container.style.transform).toBe("");
+
+      dispatchTouch(window, "touchend", { clientY: 720 });
+      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+    });
   });
 });
