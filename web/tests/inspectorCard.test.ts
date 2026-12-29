@@ -308,4 +308,38 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     expect(container.querySelector(".housing-metric__meta")).toBeNull();
   });
+
+  it("aligns housing metric rows across columns with CSS Grid subgrid", async () => {
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+
+    const housingBlock = stylesCss.match(
+      /(?:^|\n)\.inspector-housing\s*\{([^}]*)\}/,
+    );
+    expect(housingBlock).not.toBeNull();
+    expect(housingBlock?.[1]).toMatch(/\bdisplay\s*:\s*grid\b/);
+
+    const metricBlock = stylesCss.match(
+      /(?:^|\n)\.housing-metric\s*\{([^}]*)\}/,
+    );
+    expect(metricBlock).not.toBeNull();
+    expect(metricBlock?.[1]).toMatch(/\bdisplay\s*:\s*grid\b/);
+    expect(metricBlock?.[1]).toMatch(/\bgrid-template-rows\s*:\s*subgrid\b/);
+  });
 });
