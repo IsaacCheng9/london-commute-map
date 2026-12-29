@@ -8,9 +8,10 @@ from typing import Any, cast
 import polars as pl
 import pytest
 
-from commute_etl import __version__, cli, hsp, rents, snapshot, walks
+from commute_etl import __version__, cif, cli, hsp, rents, snapshot, walks
 from commute_etl.r2 import R2Config, R2Store, S3Client
 from commute_etl.tfl import DatasetCompactionResult, PollResult
+from commute_etl.transxchange import STOP_TIMES_SCHEMA
 
 
 def test_build_parser_prog_name() -> None:
@@ -1131,3 +1132,243 @@ def test_main_snapshot_publish_dispatches_and_reports_errors(
     monkeypatch.setattr(snapshot, "publish_snapshot", fail_value)
     assert cli.main(["snapshot", "publish", "--snapshot-dir", str(snap_dir)]) == 2
     assert "Missing required snapshot file" in capsys.readouterr().err
+
+
+def test_main_rail_without_subcommand_prints_help(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Print rail subcommand help when invoked as `commute-etl rail`."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    exit_code = cli.main(["rail"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "commute-etl rail" in captured.out
+    assert "timetable" in captured.out
+
+
+def test_main_rail_timetable_dispatches_and_merges(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch `rail timetable` flags, merge stop times, and write Parquet."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded: dict[str, Any] = {}
+
+    rail_df = pl.DataFrame(
+        [
+            (
+                "weekday",
+                "cif:G10001",
+                "Great Northern",
+                "National Rail",
+                0,
+                "crs:HAT",
+                "Hatfield (Herts)",
+                51.763,
+                -0.216,
+                480,
+                480,
+            ),
+            (
+                "weekday",
+                "cif:G10001",
+                "Great Northern",
+                "National Rail",
+                1,
+                "crs:KGX",
+                "London Kings Cross",
+                51.531,
+                -0.123,
+                505,
+                505,
+            ),
+        ],
+        schema=STOP_TIMES_SCHEMA,
+        orient="row",
+    )
+
+    def fake_build(archive: Path, **kwargs: Any) -> pl.DataFrame:
+        recorded["archive"] = archive
+        recorded["kwargs"] = kwargs
+        return rail_df
+
+    monkeypatch.setattr(cif, "build_rail_stop_times", fake_build)
+
+    archive = tmp_path / "cif.zip"
+    archive.write_bytes(b"placeholder")
+    msn = tmp_path / "stations.MSN"
+    msn.write_text("", encoding="utf-8")
+    existing = tmp_path / "tfl.parquet"
+    pl.DataFrame(
+        [
+            (
+                "weekday",
+                "VJ1",
+                "Victoria",
+                "tube",
+                0,
+                "940GZZLUOXC",
+                "Oxford Circus",
+                51.515,
+                -0.142,
+                480,
+                480,
+            ),
+            (
+                "weekday",
+                "VJ1",
+                "Victoria",
+                "tube",
+                1,
+                "940GZZLUVIC",
+                "Victoria",
+                51.496,
+                -0.144,
+                485,
+                485,
+            ),
+        ],
+        schema=STOP_TIMES_SCHEMA,
+        orient="row",
+    ).write_parquet(existing)
+    out = tmp_path / "out" / "stop_times.parquet"
+
+    exit_code = cli.main(
+        [
+            "rail",
+            "timetable",
+            "--archive",
+            str(archive),
+            "--msn",
+            str(msn),
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--merge-with",
+            str(existing),
+            "--no-bbox",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert exit_code == 0
+    assert recorded == {
+        "archive": archive,
+        "kwargs": {
+            "weekday": date(2027, 1, 19),
+            "saturday": date(2027, 1, 23),
+            "msn": msn,
+            "bbox": None,
+        },
+    }
+    written = pl.read_parquet(out)
+    assert written.height == 4
+    output = capsys.readouterr().out
+    assert "Rail weekday trips: National Rail 1, tube 1" in output
+    assert "Wrote 4 stop times" in output
+
+
+def test_main_rail_timetable_error_returns_exit_code_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return exit code 2 for corrupt zip, missing files, and bad merge input."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    corrupt = tmp_path / "bad.zip"
+    corrupt.write_bytes(b"corrupt")
+    out = tmp_path / "stop_times.parquet"
+
+    exit_code = cli.main(
+        [
+            "rail",
+            "timetable",
+            "--archive",
+            str(corrupt),
+            "--weekday",
+            "2027-01-19",
+            "--saturday",
+            "2027-01-23",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert exit_code == 2
+    assert "error: " in capsys.readouterr().err
+    assert not out.exists()
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(
+            [
+                "rail",
+                "timetable",
+                "--archive",
+                str(corrupt),
+                "--weekday",
+                "20270119",
+                "--saturday",
+                "2027-01-23",
+                "--out",
+                str(out),
+            ]
+        )
+    assert exc_info.value.code == 2
+
+    # Missing --merge-with file and --out overwriting --archive both return 2.
+    valid_mca = tmp_path / "tiny.MCA"
+    valid_msn = tmp_path / "tiny.MSN"
+    valid_mca.write_text("", encoding="utf-8")
+    valid_msn.write_text("", encoding="utf-8")
+    assert (
+        cli.main(
+            [
+                "rail",
+                "timetable",
+                "--archive",
+                str(valid_mca),
+                "--msn",
+                str(valid_msn),
+                "--weekday",
+                "2027-01-19",
+                "--saturday",
+                "2027-01-23",
+                "--out",
+                str(valid_mca),
+            ]
+        )
+        == 2
+    )
+    assert "overwrite the archive" in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        cif,
+        "build_rail_stop_times",
+        lambda *_args, **_kwargs: pl.DataFrame(schema=STOP_TIMES_SCHEMA),
+    )
+    assert (
+        cli.main(
+            [
+                "rail",
+                "timetable",
+                "--archive",
+                str(valid_mca),
+                "--weekday",
+                "2027-01-19",
+                "--saturday",
+                "2027-01-23",
+                "--merge-with",
+                str(tmp_path / "missing.parquet"),
+                "--out",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    assert "Merge file does not exist" in capsys.readouterr().err
