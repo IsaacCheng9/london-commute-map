@@ -401,6 +401,14 @@ function bootstrap(): void {
     }
   }
 
+  function refreshCoverageBadge(): void {
+    const suppressed =
+      state.interactionMode !== "inspect" ||
+      state.selectedHexId !== null ||
+      (inspectorEl !== null && !inspectorEl.hidden);
+    coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
+  }
+
   function refreshControlPanel(): void {
     const summary = computeReachabilitySummary(
       state.cells,
@@ -410,7 +418,7 @@ function bootstrap(): void {
       state.rentBedrooms,
     );
     controlPanel.update(state, summary);
-    coverageBadge.update(state.engineSource, state.snapshotModes);
+    refreshCoverageBadge();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshMapPickBanner();
   }
@@ -573,6 +581,7 @@ function bootstrap(): void {
         },
         state.rentBedrooms,
       );
+      refreshCoverageBadge();
     } catch (error) {
       if (
         current !== revision ||

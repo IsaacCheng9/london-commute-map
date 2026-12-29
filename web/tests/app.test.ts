@@ -120,6 +120,7 @@ function next<T extends WorkerRequest["type"]>(type: T) {
 async function route(
   engineSource: "demo" | "wasm" = "demo",
   hexes: readonly string[] = [h3Index],
+  snapshotModes?: readonly string[],
 ) {
   const { payload } = next("COMPUTE_ISOCHRONE");
   const result = engine.computeIsochrone(payload);
@@ -129,6 +130,7 @@ async function route(
     payload: {
       ...result,
       engineSource,
+      ...(snapshotModes ? { snapshotModes } : {}),
       cells: result.cells.filter((cell) => allowed.has(cell.h3Index)),
     },
   });
@@ -1929,6 +1931,171 @@ describe("application routing and map interactions", () => {
       "Routing engine unavailable: WASM failed to load",
     );
     expect(el(".pill--metric").textContent).toBe("Routing failed");
+  });
+
+  it("shows the coverage badge for partial WASM snapshots and preserves snapshotModes across Reset", async () => {
+    const badge = el(".coverage-badge");
+    expect(badge.hidden).toBe(true);
+
+    // Reply with a partial WASM snapshot to surface the badge.
+    el(".hub-chip:nth-child(2)").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+    expect(badge.hidden).toBe(false);
+    expect(el(".coverage-badge__label").textContent).toBe("Tube & DLR only");
+
+    // Resetting clears suppression and preserves snapshotModes even if the follow-up result omits them.
+    el(".pin-drop-btn").click();
+    expect(badge.hidden).toBe(true);
+
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+    resetBtn.click();
+    expect(badge.hidden).toBe(false);
+
+    await route("wasm");
+    expect(badge.hidden).toBe(false);
+    expect(el(".coverage-badge__label").textContent).toBe("Tube & DLR only");
+  });
+
+  it("suppresses the coverage badge during map-pick and hex inspection and restores it on exit unless dismissed", async () => {
+    el(".hub-chip:first-child").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+
+    const badge = el(".coverage-badge");
+    const toggleBtn = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const popover = el(".coverage-badge__popover");
+    expect(badge.hidden).toBe(false);
+
+    // Open the popover, then enter Pick on map: badge and popover both hide.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+    expect(badge.hidden).toBe(true);
+    expect(popover.hidden).toBe(true);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Cancelling map-pick restores the badge automatically with popover closed.
+    el(".map-pick-banner__cancel").click();
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+    expect(popover.hidden).toBe(true);
+
+    // Opening the inspector suppresses the badge and closes any open popover.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    clickMap();
+    expect(badge.hidden).toBe(true);
+    expect(popover.hidden).toBe(true);
+
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(badge.hidden).toBe(true);
+
+    // Closing the inspector via close button restores the badge.
+    el(".inspector-card__close").click();
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+
+    // Opening the inspector and closing via Escape also restores the badge.
+    clickMap();
+    const secondExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: secondExplain.requestId,
+      explanation: engine.explainHex(
+        secondExplain.h3Index,
+        secondExplain.mode,
+        secondExplain.trip,
+        secondExplain.pinA,
+        secondExplain.pinB,
+      ),
+    });
+    expect(badge.hidden).toBe(true);
+
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+
+    // Explicitly dismissing the badge keeps it hidden across future suppression cycles.
+    el(".coverage-badge__dismiss").click();
+    expect(badge.hidden).toBe(true);
+    el(".pin-drop-btn").click();
+    el(".map-pick-banner__cancel").click();
+    expect(badge.hidden).toBe(true);
+  });
+
+  it("closes the coverage popover on Escape without propagating to window handlers or disturbing app state", async () => {
+    el(".hub-chip:first-child").click();
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    const searchBeforeEscape = window.location.search;
+
+    const badge = el(".coverage-badge");
+    const toggleBtn = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const popover = el(".coverage-badge__popover");
+
+    const windowEscape = vi.fn();
+    window.addEventListener("keydown", windowEscape);
+    try {
+      toggleBtn.focus();
+      toggleBtn.click();
+      expect(popover.hidden).toBe(false);
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+      toggleBtn.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+      expect(popover.hidden).toBe(true);
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(badge.hidden).toBe(false);
+      expect(document.activeElement).toBe(toggleBtn);
+      expect(windowEscape).not.toHaveBeenCalled();
+      expect(cutoff.value).toBe("45");
+      expect(window.location.search).toBe(searchBeforeEscape);
+
+      // Once the popover is closed, Escape reaches window map-pick cancellation normally.
+      el(".pin-drop-btn").click();
+      expect(el(".map-pick-banner").hidden).toBe(false);
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(el(".map-pick-banner").hidden).toBe(true);
+      expect(badge.hidden).toBe(false);
+      expect(windowEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowEscape);
+    }
   });
 });
 

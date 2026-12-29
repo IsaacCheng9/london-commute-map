@@ -269,11 +269,12 @@ export class CoverageBadge {
   public update(
     engineSource: EngineSource,
     snapshotModes?: readonly string[],
+    suppressed = false,
   ): void {
     if (this.disposed) {
       return;
     }
-    if (this.dismissed) {
+    if (this.dismissed || suppressed) {
       this.setPopoverOpen(false);
       this.root.hidden = true;
       return;

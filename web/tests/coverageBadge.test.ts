@@ -218,6 +218,33 @@ describe("CoverageBadge", () => {
     }
   });
 
+  it("hides and closes the popover while suppressed, then reappears unless dismissed", () => {
+    const { badge, root, toggleBtn, dismissBtn, popover } = mountBadge();
+    badge.update("wasm", ["Tube", "DLR"]);
+    expect(root.hidden).toBe(false);
+
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+    // Suppressing hides the badge and closes the popover without dismissing it.
+    badge.update("wasm", ["Tube", "DLR"], true);
+    expect(root.hidden).toBe(true);
+    expect(popover.hidden).toBe(true);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Clearing suppression restores the badge cleanly with the popover closed.
+    badge.update("wasm", ["Tube", "DLR"], false);
+    expect(root.hidden).toBe(false);
+    expect(popover.hidden).toBe(true);
+
+    // Explicit dismissal still wins after suppression toggles.
+    dismissBtn.click();
+    badge.update("wasm", ["Tube", "DLR"], true);
+    badge.update("wasm", ["Tube", "DLR"], false);
+    expect(root.hidden).toBe(true);
+  });
+
   it("stays dismissed for the rest of the session after clicking dismiss", () => {
     const { badge, root, toggleBtn, dismissBtn, popover } = mountBadge();
     badge.update("wasm", ["Tube", "DLR"]);
