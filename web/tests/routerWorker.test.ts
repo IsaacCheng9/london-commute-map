@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
-import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import {
+  parseH3WalksBinary,
+  type RemoteSnapshotBundle,
+} from "../src/worker/snapshotClient";
 import {
   getOfficeHub,
   hubToPinInput,
@@ -2150,6 +2153,322 @@ describe("routerWorker message handler", () => {
         accessMode: "walk",
         pinAAccessMode: "walk",
         legs: [],
+      },
+    });
+  });
+
+  it("falls back to walk-only WASM mode when router.load_cycles rejects a valid h3_cycles.bin", async () => {
+    // Build a valid 1-hex, 2-station LCMW buffer that parses cleanly in TypeScript.
+    const cyclesBuf = new ArrayBuffer(20 + 8 + 12 + 2 + 1);
+    const view = new DataView(cyclesBuf);
+    const cyclesBytes = new Uint8Array(cyclesBuf);
+    cyclesBytes.set([0x4c, 0x43, 0x4d, 0x57], 0); // "LCMW"
+    view.setUint16(4, 1, true);
+    view.setUint16(6, 0, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(12, 2, true);
+    view.setUint32(16, 1, true);
+    view.setBigUint64(20, BigInt(`0x${second}`), true);
+    view.setUint32(28, 0, true);
+    view.setUint32(32, 1, true);
+    view.setUint32(36, 1, true);
+    view.setUint16(40, 0, true);
+    view.setUint8(42, 6);
+
+    const parsedCycles = parseH3WalksBinary(cyclesBytes);
+    expect(parsedCycles.hexH3Indices).toEqual([second]);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes,
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "2026-12-29",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: ["Tube"],
+        coverageNote: "Tube timetables",
+        stations: 2,
+        hexes: 2,
+        delayProfiles: 14,
+        hasCycles: true,
+      },
+    };
+
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(() => {
+        throw new Error("cycles/timetable mismatch");
+      }),
+      has_cycles: vi.fn(() => false),
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone: vi.fn(),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [30, 15],
+        p50_mins: [33, 18],
+        p90_mins: [40, 24],
+      })),
+      explain_hex: vi.fn(),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(router.load_cycles).toHaveBeenCalledWith(cyclesBytes);
+    expect(router.has_cycles).toHaveBeenCalled();
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "wasm",
+      hasCycles: false,
+    });
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode: "cycle",
+        maxAccessMins: 20,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      0,
+      20,
+    );
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        requestId: 2,
+        engineSource: "wasm",
+      },
+    });
+  });
+
+  it("invalidates WasmEngine horizon cache when maxAccessMins or accessMode changes for the same pins", async () => {
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      cyclesBytes: new Uint8Array([76, 67, 77, 87]),
+    };
+    const hexes = BigUint64Array.from([
+      BigInt(`0x${first}`),
+      BigInt(`0x${second}`),
+    ]);
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: vi.fn(() => true),
+      hex_h3_indices_for_access: vi.fn(() => hexes),
+      query_isochrone: vi.fn(),
+      query_isochrone_with_access: vi.fn(
+        (
+          _stop: number,
+          _dir: number,
+          _time: number,
+          _mask: number,
+          _draws: number,
+          _seed: bigint,
+          accessMode: number,
+          maxAccessMins: number,
+        ) => {
+          const sched =
+            accessMode === 0
+              ? maxAccessMins <= 15
+                ? 34
+                : 22
+              : accessMode === 1
+                ? 14
+                : 12;
+          return {
+            num_hexes: 2,
+            scheduled_mins: [sched + 5, sched],
+            p50_mins: [sched + 8, sched + 3],
+            p90_mins: [sched + 12, sched + 7],
+          };
+        },
+      ),
+      explain_hex: vi.fn(),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    const basePayload = {
+      mode: "scheduled" as const,
+      trip: "morning" as const,
+      pinA: kingsCrossPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    };
+
+    // 1. Initial walk @ 30 min populates morning + Saturday cache (2 calls).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 2,
+        accessMode: "walk",
+        maxAccessMins: 30,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 27 },
+          { h3Index: second, scheduledMins: 22 },
+        ],
+      },
+    });
+
+    // 2. Identical pins + accessMode + maxAccessMins hits cache (0 new calls).
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 3,
+        accessMode: "walk",
+        maxAccessMins: 30,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
+
+    // 3. Changing maxAccessMins invalidates the cache and returns updated scheduledMins.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 4,
+        accessMode: "walk",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(4);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      0,
+      15,
+    );
+    expect(messages[3]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 39 },
+          { h3Index: second, scheduledMins: 34 },
+        ],
+      },
+    });
+
+    // 4. Changing accessMode to "cycle" for the same pins invalidates cache again.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 5,
+        accessMode: "cycle",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(6);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      1,
+      15,
+    );
+    expect(messages[4]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 19 },
+          { h3Index: second, scheduledMins: 14 },
+        ],
+      },
+    });
+
+    // 5. Changing accessMode to "both" for the same pins invalidates cache again.
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...basePayload,
+        requestId: 6,
+        accessMode: "both",
+        maxAccessMins: 15,
+      },
+    });
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(8);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
+      1,
+      0,
+      540,
+      1,
+      50,
+      42n,
+      2,
+      15,
+    );
+    expect(messages[5]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        cells: [
+          { h3Index: first, scheduledMins: 17 },
+          { h3Index: second, scheduledMins: 12 },
+        ],
       },
     });
   });
