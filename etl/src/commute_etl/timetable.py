@@ -36,6 +36,8 @@ MODES: dict[str, int] = {
     "national_rail": 4,
     "national-rail": 4,
     "National Rail": 4,
+    "bus": 5,
+    "Bus": 5,
 }
 NO_DELAY_PROFILE = 0xFFFF
 NOT_SERVED = 0xFFFF
@@ -155,6 +157,19 @@ class Route:
     line_id: int
     stops: Sequence[int]
     trips: list[Trip] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class _RailNetwork:
+    """Intermediate rail network shared by timetable and bus builders."""
+
+    stations: pl.DataFrame
+    entrance_names: list[str]
+    platform_names: list[str]
+    platforms: list[list[tuple[int, int]]]
+    routes: list[Route]
+    transfers: list[tuple[int, int, int]]
+    num_lines: int
 
 
 def _offsets(lengths: Iterable[int]) -> list[int]:
@@ -493,32 +508,35 @@ def _lookup_delay_profile_id(
     return profiles.get((canonical, WINDOW_ALL), NO_DELAY_PROFILE)
 
 
-def build_timetable(
+def _build_rail_network(
     stop_times: pl.DataFrame,
     *,
     delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
-) -> tuple[bytes, pl.DataFrame]:
-    """Group stop times into routes and add walking changes.
-
-    Each station gets an entrance stop, where walks from home or the office
-    start and end, and a platform stop for each group of lines that share
-    platforms. Entrances come first, so their stop IDs match the station IDs
-    used by `commute-etl walks build`.
+    extra_entrance_slots: int = 0,
+) -> _RailNetwork:
+    """Build rail entrances, platforms, routes, and transfers.
 
     Args:
-        stop_times: Stop times from `commute-etl tfl timetable`.
+        stop_times: Stop times from `commute-etl tfl timetable` or
+            `commute-etl rail timetable`.
         delay_profiles: Optional mapping from `(line, window_mask)` or `line`
-            to `delays.bin` profile IDs (`0 <= id < 65535`). Matches
-            `(line, window_mask)` first and falls back to `(line, 0)`.
+            to `delays.bin` profile IDs (`0 <= id < 65535`).
+        extra_entrance_slots: Number of stop IDs reserved immediately after
+            rail entrances (e.g. for H3 bus stop clusters) before rail
+            platform stop IDs begin.
 
     Returns:
-        Tuple of LCMT v1 bytes and a stations table with station_id, name, lat,
-        and lon.
+        Populated `_RailNetwork` with platform stop IDs offset by
+        `len(stations) + extra_entrance_slots`.
 
     Raises:
-        ValueError: If no trip runs in any time window or a delay profile ID is
-            out of range.
+        ValueError: If no trip runs in any time window, a delay profile ID is
+            out of range, or `extra_entrance_slots` is negative.
     """
+    if extra_entrance_slots < 0:
+        raise ValueError(
+            f"extra_entrance_slots must be non-negative, got {extra_entrance_slots}"
+        )
     normalized_profiles = _normalize_delay_profiles(delay_profiles)
     selected = _select_trips(stop_times)
     if selected.is_empty():
@@ -531,7 +549,7 @@ def build_timetable(
         .with_row_index("stop_id")
     )
     entrances = dict(stations.select("station_id", "stop_id").rows())
-    stop_names = stations["station_name"].to_list()
+    entrance_names = stations["station_name"].to_list()
     line_ids = {line: i for i, line in enumerate(selected["line"].unique().sort())}
 
     lines_by_platform: defaultdict[tuple[int, str], list[str]] = defaultdict(list)
@@ -541,15 +559,17 @@ def build_timetable(
         group = "shared" if line in _SHARED_PLATFORM_LINES else line
         lines_by_platform[entrances[station], group].append(line)
 
-    platforms: list[list[tuple[int, int]]] = [[] for _ in stop_names]
+    platforms: list[list[tuple[int, int]]] = [[] for _ in entrance_names]
     platform_ids: dict[tuple[str, str], int] = {}
+    platform_names: list[str] = []
     station_codes = stations["station_id"].to_list()
+    platform_base = len(entrance_names) + extra_entrance_slots
     for (entrance, group), lines in lines_by_platform.items():
-        stop = len(stop_names)
-        access_mins = _platform_access_mins(stop_names[entrance], group)
+        stop = platform_base + len(platform_names)
+        access_mins = _platform_access_mins(entrance_names[entrance], group)
         platforms[entrance].append((stop, access_mins))
         platform_ids.update(((station_codes[entrance], line), stop) for line in lines)
-        stop_names.append(f"{stop_names[entrance]} ({', '.join(lines)})")
+        platform_names.append(f"{entrance_names[entrance]} ({', '.join(lines)})")
 
     routes: dict[tuple[str, tuple[int, ...]], Route] = {}
     trips = selected.sort("line", "service_day", "trip_id", "stop_sequence").group_by(
@@ -580,10 +600,47 @@ def build_timetable(
             )
         )
 
-    payload = serialize_timetable(
-        stop_names, list(routes.values()), _build_transfers(stations, platforms)
+    return _RailNetwork(
+        stations=stations,
+        entrance_names=entrance_names,
+        platform_names=platform_names,
+        platforms=platforms,
+        routes=list(routes.values()),
+        transfers=_build_transfers(stations, platforms),
+        num_lines=len(line_ids),
     )
-    return payload, stations.select(
+
+
+def build_timetable(
+    stop_times: pl.DataFrame,
+    *,
+    delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
+) -> tuple[bytes, pl.DataFrame]:
+    """Group stop times into routes and add walking changes.
+
+    Each station gets an entrance stop, where walks from home or the office
+    start and end, and a platform stop for each group of lines that share
+    platforms. Entrances come first, so their stop IDs match the station IDs
+    used by `commute-etl walks build`.
+
+    Args:
+        stop_times: Stop times from `commute-etl tfl timetable`.
+        delay_profiles: Optional mapping from `(line, window_mask)` or `line`
+            to `delays.bin` profile IDs (`0 <= id < 65535`). Matches
+            `(line, window_mask)` first and falls back to `(line, 0)`.
+
+    Returns:
+        Tuple of LCMT v1 bytes and a stations table with station_id, name, lat,
+        and lon.
+
+    Raises:
+        ValueError: If no trip runs in any time window or a delay profile ID is
+            out of range.
+    """
+    net = _build_rail_network(stop_times, delay_profiles=delay_profiles)
+    stop_names = [*net.entrance_names, *net.platform_names]
+    payload = serialize_timetable(stop_names, net.routes, net.transfers)
+    return payload, net.stations.select(
         station_id="stop_id", name="station_name", lat="lat", lon="lon"
     )
 

@@ -2352,3 +2352,58 @@ def test_build_tfl_delays_hsp_validation_and_collision_guards(
     )
     assert code == 2
     assert "min_hsp_services" in capsys.readouterr().err
+
+
+def test_calibrated_bus_delay_profiles_and_append() -> None:
+    """Verify calibrated Bus profiles, normalisation, binary round-trip, and append."""
+    assert normalize_line_name("bus") == "Bus"
+    assert normalize_line_name("London Buses") == "Bus"
+
+    profiles = delays.bus_delay_profiles()
+    assert len(profiles) == 3
+    by_window = {p.window_mask: p for p in profiles}
+    assert set(by_window) == {
+        WINDOW_WEEKDAY_AM,
+        WINDOW_SATURDAY_LATE,
+        WINDOW_WEEKDAY_PM,
+    }
+    # Verify calibrated cancel rates, p50, and p90 seconds match TfL priors.
+    assert by_window[WINDOW_WEEKDAY_AM].p_cancel_bps == 250
+    assert by_window[WINDOW_WEEKDAY_AM].delay_quantiles_s[2] == 120
+    assert by_window[WINDOW_WEEKDAY_AM].delay_quantiles_s[6] == 420
+    assert by_window[WINDOW_WEEKDAY_PM].p_cancel_bps == 250
+    assert by_window[WINDOW_WEEKDAY_PM].delay_quantiles_s[2] == 120
+    assert by_window[WINDOW_WEEKDAY_PM].delay_quantiles_s[6] == 360
+    assert by_window[WINDOW_SATURDAY_LATE].p_cancel_bps == 150
+    assert by_window[WINDOW_SATURDAY_LATE].delay_quantiles_s[2] == 60
+    assert by_window[WINDOW_SATURDAY_LATE].delay_quantiles_s[6] == 240
+
+    # Round-trip through LCMD v1 binary format.
+    parsed = parse_delays_binary(serialize_delays(profiles))
+    assert parsed.num_profiles == 3
+
+    # Appending preserves existing rail profile IDs and skips already-present windows.
+    rail_profile = DelayProfile(
+        key="Victoria:all",
+        line="Victoria",
+        window_mask=WINDOW_ALL,
+        p_cancel_bps=120,
+        delay_quantiles_s=(0, 0, 60, 90, 120, 180, 300, 420, 600),
+        source="ejt",
+    )
+    existing_bus_am = DelayProfile(
+        key="Bus:weekday_am",
+        line="Bus",
+        window_mask=WINDOW_WEEKDAY_AM,
+        p_cancel_bps=300,
+        delay_quantiles_s=(0, 60, 150, 180, 240, 300, 450, 600, 900),
+        source="live",
+    )
+    appended = delays.append_bus_delay_profiles((rail_profile, existing_bus_am))
+    assert appended[0] == rail_profile
+    assert appended[1] == existing_bus_am
+    assert len(appended) == 4
+    assert [p.window_mask for p in appended[2:]] == [
+        WINDOW_SATURDAY_LATE,
+        WINDOW_WEEKDAY_PM,
+    ]

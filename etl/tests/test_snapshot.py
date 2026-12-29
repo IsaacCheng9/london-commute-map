@@ -26,6 +26,9 @@ from commute_etl.snapshot import (
     LATEST_CACHE_CONTROL,
     MANIFEST_CONTENT_TYPE,
     SNAPSHOT_BINARY_FILES,
+    SNAPSHOT_BUSES_FILES,
+    SNAPSHOT_BUSES_TIMETABLE_FILE,
+    SNAPSHOT_BUSES_WALKS_FILE,
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     _derive_modes,
@@ -1066,8 +1069,12 @@ def test_parse_timetable_binary_rejects_header_and_format_errors() -> None:
     with pytest.raises(ValueError, match="num_routes exceeds u16 limit"):
         parse_timetable_binary(_pack_raw_timetable(num_routes=65536))
 
+    assert parse_timetable_binary(_pack_raw_timetable(route_mode=(5,))).route_modes == (
+        5,
+    )
+
     with pytest.raises(ValueError, match="Invalid LCMT route_mode"):
-        parse_timetable_binary(_pack_raw_timetable(route_mode=(5,)))
+        parse_timetable_binary(_pack_raw_timetable(route_mode=(6,)))
 
     with pytest.raises(ValueError, match="LCMT byte length mismatch"):
         parse_timetable_binary(_pack_raw_timetable(trailing_bytes=b"\x00"))
@@ -1234,14 +1241,15 @@ def test_validate_snapshot_dir_rejects_corrupt_files_and_station_overflow(
 
 
 def test_derive_modes_maps_timetable_route_modes_and_handles_empty() -> None:
-    """Map route_mode codes 0..=4 in canonical order and fall back when empty."""
+    """Map route_mode codes 0..=5 in canonical order and fall back when empty."""
     assert _derive_modes((), None) == DEFAULT_MODES
-    assert _derive_modes((4, 3, 2, 1, 0), None) == (
+    assert _derive_modes((5, 4, 3, 2, 1, 0), None) == (
         "Tube",
         "Elizabeth",
         "Overground",
         "DLR",
         "National Rail",
+        "Bus",
     )
     assert _derive_modes((3, 0, 3), None) == ("Tube", "DLR")
 
@@ -2645,12 +2653,19 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
         update_latest=True,
         store=store,
     )
-    assert client.delete_log == []
     versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
     latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
+    expected_bus_deletes = [
+        f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
+        f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
+        f"snapshots/latest/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
+        f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
+    ]
+    assert client.delete_log == [expected_bus_deletes]
     assert (bucket, versioned_cycles) in client.objects
     assert (bucket, latest_cycles) in client.objects
 
+    client.delete_log.clear()
     client.events.clear()
     publish_snapshot(
         snapshot_dir=walk_dir,
@@ -2659,7 +2674,9 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
         store=store,
     )
 
-    assert client.delete_log == [[versioned_cycles, latest_cycles]]
+    assert client.delete_log == [
+        [versioned_cycles, latest_cycles, *expected_bus_deletes]
+    ]
     assert (bucket, versioned_cycles) not in client.objects
     assert (bucket, latest_cycles) not in client.objects
     assert (bucket, "snapshots/2026-12-28/manifest.json") in client.objects
@@ -2715,6 +2732,7 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
         update_latest=True,
         store=store,
     )
+    client.delete_log.clear()
     publish_snapshot(
         snapshot_dir=walk_dir,
         prefix="snapshots",
@@ -2724,7 +2742,13 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
 
     versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
     latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
-    assert client.delete_log == [[versioned_cycles]]
+    assert client.delete_log == [
+        [
+            versioned_cycles,
+            f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
+            f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
+        ]
+    ]
     assert (bucket, versioned_cycles) not in client.objects
     assert (bucket, latest_cycles) in client.objects
 
@@ -2765,7 +2789,11 @@ def test_publish_snapshot_skips_cycles_deletion_for_cycles_and_dry_run(
         update_latest=True,
         store=store,
     )
-    assert client.delete_log == []
+    # Cycles-only publish must not delete h3_cycles.bin (only stale bus files).
+    assert all(
+        SNAPSHOT_CYCLES_FILE not in key for batch in client.delete_log for key in batch
+    )
+    client.delete_log.clear()
 
     uploads_before = len(client.upload_log)
     dry_result = publish_snapshot(
@@ -2817,6 +2845,7 @@ def test_publish_snapshot_failed_upload_preserves_stale_cycles(
         update_latest=True,
         store=store,
     )
+    client.delete_log.clear()
 
     # Fail on an early binary upload (before manifest.json is uploaded).
     client.head_overrides["snapshots/2026-12-28/timetable.bin"] = 1
@@ -2845,3 +2874,500 @@ def test_publish_snapshot_failed_upload_preserves_stale_cycles(
     assert client.delete_log == []
     assert (bucket, f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}") in client.objects
     assert (bucket, f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}") in client.objects
+
+
+def _write_sample_tfl_archive_with_buses(path: Path) -> Path:
+    """Write a nested TfL archive containing Tube and Bus TransXChange XML."""
+    import io
+
+    rail_xml_vic = """<?xml version="1.0" encoding="utf-8"?>
+<TransXChange xmlns="http://www.transxchange.org.uk/">
+<StopPoints>
+  <StopPoint><AtcoCode>9400ZZLUKSX5</AtcoCode>
+    <Descriptor>
+      <CommonName>King's Cross St. Pancras Underground Station</CommonName>
+    </Descriptor>
+    <Place><Location>
+      <Easting>530300</Easting><Northing>183000</Northing>
+    </Location></Place>
+  </StopPoint>
+  <StopPoint><AtcoCode>9400ZZLUEUS3</AtcoCode>
+    <Descriptor><CommonName>Euston Underground Station</CommonName></Descriptor>
+    <Place><Location>
+      <Easting>529600</Easting><Northing>182700</Northing>
+    </Location></Place>
+  </StopPoint>
+</StopPoints>
+<JourneyPatternSections><JourneyPatternSection id="S1">
+  <JourneyPatternTimingLink>
+    <From><StopPointRef>9400ZZLUKSX5</StopPointRef></From>
+    <To><StopPointRef>9400ZZLUEUS3</StopPointRef></To>
+    <RunTime>PT3M</RunTime>
+  </JourneyPatternTimingLink>
+</JourneyPatternSection></JourneyPatternSections>
+<Services><Service><ServiceCode>1-VIC</ServiceCode>
+  <Lines><Line><LineName>Victoria</LineName></Line></Lines>
+  <OperatingPeriod>
+    <StartDate>2027-01-01</StartDate><EndDate>2027-12-31</EndDate>
+  </OperatingPeriod>
+  <OperatingProfile>
+    <RegularDayType><DaysOfWeek><MondayToSunday/></DaysOfWeek></RegularDayType>
+  </OperatingProfile>
+  <StandardService><JourneyPattern id="JP1">
+    <JourneyPatternSectionRefs>S1</JourneyPatternSectionRefs>
+  </JourneyPattern></StandardService>
+</Service></Services>
+<VehicleJourneys>
+  <VehicleJourney><VehicleJourneyCode>VJ_VIC_AM</VehicleJourneyCode>
+    <JourneyPatternRef>JP1</JourneyPatternRef><DepartureTime>08:00:00</DepartureTime>
+  </VehicleJourney>
+  <VehicleJourney><VehicleJourneyCode>VJ_VIC_SAT</VehicleJourneyCode>
+    <JourneyPatternRef>JP1</JourneyPatternRef><DepartureTime>23:00:00</DepartureTime>
+  </VehicleJourney>
+</VehicleJourneys>
+</TransXChange>"""
+
+    bus_xml_38 = """<?xml version="1.0" encoding="utf-8"?>
+<TransXChange xmlns="http://www.transxchange.org.uk/">
+<StopPoints>
+  <StopPoint><AtcoCode>490000100A</AtcoCode>
+    <Descriptor><CommonName>King's Cross Road</CommonName></Descriptor>
+    <Place><Location>
+      <Easting>530290</Easting><Northing>182990</Northing>
+    </Location></Place>
+  </StopPoint>
+  <StopPoint><AtcoCode>490000300A</AtcoCode>
+    <Descriptor><CommonName>Dalston Junction</CommonName></Descriptor>
+    <Place><Location>
+      <Easting>533600</Easting><Northing>184770</Northing>
+    </Location></Place>
+  </StopPoint>
+</StopPoints>
+<JourneyPatternSections><JourneyPatternSection id="BS1">
+  <JourneyPatternTimingLink>
+    <From><StopPointRef>490000100A</StopPointRef></From>
+    <To><StopPointRef>490000300A</StopPointRef></To>
+    <RunTime>PT12M</RunTime>
+  </JourneyPatternTimingLink>
+</JourneyPatternSection></JourneyPatternSections>
+<Services><Service><ServiceCode>40-38</ServiceCode>
+  <Lines><Line><LineName>38</LineName></Line></Lines>
+  <OperatingPeriod>
+    <StartDate>2027-01-01</StartDate><EndDate>2027-12-31</EndDate>
+  </OperatingPeriod>
+  <OperatingProfile>
+    <RegularDayType><DaysOfWeek><MondayToSunday/></DaysOfWeek></RegularDayType>
+  </OperatingProfile>
+  <Mode>bus</Mode>
+  <StandardService><JourneyPattern id="BJP1">
+    <JourneyPatternSectionRefs>BS1</JourneyPatternSectionRefs>
+  </JourneyPattern></StandardService>
+</Service></Services>
+<VehicleJourneys>
+  <VehicleJourney><VehicleJourneyCode>BVJ_AM</VehicleJourneyCode>
+    <JourneyPatternRef>BJP1</JourneyPatternRef><DepartureTime>08:05:00</DepartureTime>
+  </VehicleJourney>
+  <VehicleJourney><VehicleJourneyCode>BVJ_PM</VehicleJourneyCode>
+    <JourneyPatternRef>BJP1</JourneyPatternRef><DepartureTime>17:30:00</DepartureTime>
+  </VehicleJourney>
+  <VehicleJourney><VehicleJourneyCode>BVJ_SAT</VehicleJourneyCode>
+    <JourneyPatternRef>BJP1</JourneyPatternRef><DepartureTime>23:15:00</DepartureTime>
+  </VehicleJourney>
+</VehicleJourneys>
+</TransXChange>"""
+
+    rail_buf = io.BytesIO()
+    with zipfile.ZipFile(rail_buf, "w") as inner:
+        inner.writestr("tfl_1-VIC-_-y05-1.xml", rail_xml_vic)
+    bus_buf = io.BytesIO()
+    with zipfile.ZipFile(bus_buf, "w") as inner:
+        inner.writestr("tfl_40-38-_-y05-1.xml", bus_xml_38)
+    with zipfile.ZipFile(path, "w") as outer:
+        outer.writestr("LULDLRTRAMRIVERCABLE FULL 2027.zip", rail_buf.getvalue())
+        outer.writestr("BUS FULL 2027.zip", bus_buf.getvalue())
+    return path
+
+
+def test_build_snapshot_with_buses_wires_delays_and_rent_hex_union(
+    tmp_path: Path,
+) -> None:
+    """Build snapshot with --build-buses, calibrated bus delays, and bus rent hexes."""
+    tfl_archive = _write_sample_tfl_archive_with_buses(tmp_path / "tfl_all.zip")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    ejt = _write_sample_ejt(tmp_path / "ejt.csv")
+
+    # Dalston bus stop (E=533600, N=184770 -> ~51.5462, -0.0754) is outside
+    # the rail walk shed; add a postcode there so bus-unlocked hexes get rents.
+    dalston_lat, dalston_lon = 51.5462, -0.0754
+    postcodes = tmp_path / "postcodes.csv"
+    postcodes.write_text(
+        "postcode,lat,lon,lsoa21cd\n"
+        "N1C 4AG,51.5308,-0.1238,E01000950\n"
+        f"E8 3DL,{dalston_lat},{dalston_lon},E01001750\n"
+        "SW1A 1AA,51.5014,-0.1419,E01004736\n",
+        encoding="utf-8",
+    )
+    ons_rents = tmp_path / "ons.csv"
+    ons_rents.write_text(
+        "area_code,median_rent_gbp\nE01000950,2450\nE01001750,2100\nE01004736,3100\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "snap_buses"
+
+    result = build_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        ejt_path=ejt,
+        osm_path=osm,
+        build_buses=True,
+        postcodes_path=postcodes,
+        ons_rents_path=ons_rents,
+        snapshot_id="buses-v1",
+        built_at_utc=datetime(2027, 1, 19, 8, 0, tzinfo=UTC),
+    )
+
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(
+        (*SNAPSHOT_FILES, *SNAPSHOT_BUSES_FILES)
+    )
+    assert result.manifest.has_buses is True
+    assert result.manifest.modes == ("Tube", "Bus")
+    assert result.timetable.route_modes == (0,)
+    assert result.buses_timetable is not None
+    assert result.buses_timetable.route_modes == (0, 5)
+    # 2 EJT rail profiles + 3 calibrated Bus profiles = 5 total delay profiles.
+    assert result.delays_num_profiles == 5
+    assert result.manifest.delay_profiles == 5
+    assert result.buses_num_stations == result.walks_num_stations + 2
+    assert result.buses_num_hexes > result.walks_num_hexes
+
+    raw_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert raw_manifest["hasBuses"] is True
+    assert raw_manifest["modes"] == ["Tube", "Bus"]
+
+    # Dalston bus-unlocked hex must be present in rents.bin while SW1A is excluded.
+    dalston_hex = h3.str_to_int(h3.latlng_to_cell(dalston_lat, dalston_lon, 9))
+    kx_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    sw1a_hex = h3.str_to_int(h3.latlng_to_cell(51.5014, -0.1419, 9))
+    rents_hexes = set(read_rents_bin(out_dir / "rents.bin")["hex_h3"].to_list())
+    assert dalston_hex in rents_hexes
+    assert kx_hex in rents_hexes
+    assert sw1a_hex not in rents_hexes
+
+    revalidated = validate_snapshot_dir(out_dir)
+    assert revalidated.manifest.has_buses is True
+    assert revalidated.buses_num_stations == result.buses_num_stations
+
+
+def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(
+    tmp_path: Path,
+) -> None:
+    """Support pre-built bus binaries, clean stale bus files, and reject bad combos."""
+    tfl_archive = _write_sample_tfl_archive_with_buses(tmp_path / "tfl_all.zip")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    built_dir = tmp_path / "built_buses"
+    built = build_snapshot(
+        out_dir=built_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        build_buses=True,
+        snapshot_id="buses-prebuilt-src",
+    )
+    # Without rail delay inputs, build_buses still writes 3 calibrated Bus profiles.
+    assert built.delays_num_profiles == 3
+
+    # Pre-built bus binaries generated by --build-buses round-trip cleanly
+    # because calibrated Bus delay profiles are appended for pre-built buses too.
+    prebuilt_roundtrip_out = tmp_path / "prebuilt_buses_roundtrip"
+    roundtripped = build_snapshot(
+        out_dir=prebuilt_roundtrip_out,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        buses_timetable_bin_path=built_dir / SNAPSHOT_BUSES_TIMETABLE_FILE,
+        buses_walks_bin_path=built_dir / SNAPSHOT_BUSES_WALKS_FILE,
+        snapshot_id="buses-prebuilt-roundtrip",
+    )
+    assert roundtripped.manifest.has_buses is True
+    assert roundtripped.manifest.modes == ("Tube", "Bus")
+    assert roundtripped.delays_num_profiles == 3
+    assert (prebuilt_roundtrip_out / SNAPSHOT_BUSES_TIMETABLE_FILE).read_bytes() == (
+        (built_dir / SNAPSHOT_BUSES_TIMETABLE_FILE).read_bytes()
+    )
+
+    # Pre-built bus timetable with NO_DELAY_PROFILE also validates cleanly.
+    prebuilt_bus_tt = tmp_path / "prebuilt_buses_tt.bin"
+    prebuilt_bus_tt.write_bytes(_pack_raw_timetable(route_mode=(5,)))
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    prebuilt_bus_walks = tmp_path / "prebuilt_buses_walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(2,),
+        ),
+        prebuilt_bus_walks,
+    )
+    prebuilt_out = tmp_path / "prebuilt_buses_out"
+    copied = build_snapshot(
+        out_dir=prebuilt_out,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        buses_timetable_bin_path=prebuilt_bus_tt,
+        buses_walks_bin_path=prebuilt_bus_walks,
+        snapshot_id="buses-prebuilt-ok",
+    )
+    assert copied.manifest.has_buses is True
+    assert copied.manifest.modes == ("Tube", "Bus")
+    assert (prebuilt_out / SNAPSHOT_BUSES_TIMETABLE_FILE).read_bytes() == (
+        prebuilt_bus_tt.read_bytes()
+    )
+
+    # A genuinely out-of-bounds delay profile ID (999) is still rejected.
+    oob_bus_tt = tmp_path / "prebuilt_buses_oob.bin"
+    oob_bus_tt.write_bytes(
+        _pack_raw_timetable(route_mode=(5,), trip_delay_profile_id=(999,))
+    )
+    with pytest.raises(ValueError, match="references delay profile"):
+        build_snapshot(
+            out_dir=tmp_path / "prebuilt_oob",
+            tfl_archive_path=tfl_archive,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+            buses_timetable_bin_path=oob_bus_tt,
+            buses_walks_bin_path=prebuilt_bus_walks,
+            snapshot_id="buses-prebuilt-oob",
+        )
+
+    # Rebuilding in-place without buses cleans stale bus files atomically.
+    rebuilt = build_snapshot(
+        out_dir=built_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        build_buses=False,
+        snapshot_id="rail-only-v2",
+    )
+    assert sorted(p.name for p in built_dir.iterdir()) == sorted(SNAPSHOT_FILES)
+    assert rebuilt.manifest.has_buses is False
+    assert not (built_dir / SNAPSHOT_BUSES_TIMETABLE_FILE).exists()
+    assert not (built_dir / SNAPSHOT_BUSES_WALKS_FILE).exists()
+
+    # Validation guards.
+    stop_times = _write_sample_stop_times(tmp_path / "st.parquet")
+    with pytest.raises(ValueError, match="--build-buses requires --tfl-archive"):
+        build_snapshot(
+            out_dir=tmp_path / "err1",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_buses=True,
+        )
+    dummy_bin = tmp_path / "dummy.bin"
+    dummy_bin.write_bytes(b"dummy")
+    with pytest.raises(ValueError, match="must be provided together"):
+        build_snapshot(
+            out_dir=tmp_path / "err2",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            buses_timetable_bin_path=dummy_bin,
+        )
+    with pytest.raises(ValueError, match="--build-buses cannot be combined"):
+        build_snapshot(
+            out_dir=tmp_path / "err3",
+            tfl_archive_path=tfl_archive,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            osm_path=osm,
+            build_buses=True,
+            buses_timetable_bin_path=dummy_bin,
+            buses_walks_bin_path=dummy_bin,
+        )
+
+
+def test_validate_snapshot_dir_buses_invariants(tmp_path: Path) -> None:
+    """Reject half-present bus files, hasBuses mismatches, and mode/bound errors."""
+    base_manifest = {
+        "schemaVersion": 1,
+        "snapshotId": "2027-01-19",
+        "builtAtUtc": "2027-01-19T08:00:00Z",
+        "modes": ["Tube", "Bus"],
+        "coverageNote": "Tube & Bus",
+        "stations": 2,
+        "hexes": 4,
+        "delayProfiles": 3,
+    }
+    assert parse_snapshot_manifest(base_manifest).has_buses is False
+    assert (
+        parse_snapshot_manifest({**base_manifest, "hasBuses": True}).has_buses is True
+    )
+    for bad_val in (1, "true", None, []):
+        with pytest.raises(ValueError, match="'hasBuses' must be a boolean"):
+            parse_snapshot_manifest({**base_manifest, "hasBuses": bad_val})
+
+    tfl_archive = _write_sample_tfl_archive_with_buses(tmp_path / "tfl_all.zip")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    snap_dir = tmp_path / "snap_bus_val"
+    build_snapshot(
+        out_dir=snap_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        build_buses=True,
+        snapshot_id="bus-val",
+    )
+    orig_bus_tt = (snap_dir / SNAPSHOT_BUSES_TIMETABLE_FILE).read_bytes()
+    orig_bus_walks = (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).read_bytes()
+    orig_manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    # 1. Half-present: only timetable_buses.bin exists.
+    (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).unlink()
+    with pytest.raises(ValueError, match="Incomplete bus snapshot artefacts"):
+        validate_snapshot_dir(snap_dir)
+
+    # 2. Half-present: only h3_walks_buses.bin exists.
+    (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).write_bytes(orig_bus_walks)
+    (snap_dir / SNAPSHOT_BUSES_TIMETABLE_FILE).unlink()
+    with pytest.raises(ValueError, match="Incomplete bus snapshot artefacts"):
+        validate_snapshot_dir(snap_dir)
+
+    # 3. Missing both bus files when manifest hasBuses is True.
+    (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).unlink()
+    with pytest.raises(ValueError, match="Missing required bus snapshot files"):
+        validate_snapshot_dir(snap_dir)
+
+    # 4. Unexpected bus files when manifest hasBuses is False/omitted.
+    (snap_dir / SNAPSHOT_BUSES_TIMETABLE_FILE).write_bytes(orig_bus_tt)
+    (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).write_bytes(orig_bus_walks)
+    no_buses_manifest = {k: v for k, v in orig_manifest.items() if k != "hasBuses"}
+    (snap_dir / "manifest.json").write_text(
+        json.dumps(no_buses_manifest), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Unexpected bus snapshot files"):
+        validate_snapshot_dir(snap_dir)
+
+    # 5. Bus walks num_stations < walks.num_stations.
+    (snap_dir / "manifest.json").write_text(json.dumps(orig_manifest), encoding="utf-8")
+    h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / SNAPSHOT_BUSES_WALKS_FILE,
+    )
+    with pytest.raises(ValueError, match="is less than baseline rail station count"):
+        validate_snapshot_dir(snap_dir)
+
+    # 6. Bus walks num_stations > timetable_buses.num_stops.
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(h3_cell,),
+            station_edge_offsets=(0,) + (1,) * 50,
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        ),
+        snap_dir / SNAPSHOT_BUSES_WALKS_FILE,
+    )
+    with pytest.raises(ValueError, match="exceeds bus timetable stop count"):
+        validate_snapshot_dir(snap_dir)
+
+    # 7. Rail timetable.bin must reject Bus mode (5).
+    (snap_dir / SNAPSHOT_BUSES_WALKS_FILE).write_bytes(orig_bus_walks)
+    (snap_dir / "timetable.bin").write_bytes(orig_bus_tt)
+    with pytest.raises(ValueError, match="Invalid LCMT route_mode"):
+        validate_snapshot_dir(snap_dir)
+
+
+def test_publish_snapshot_buses_upload_order_and_stale_deletion(
+    tmp_path: Path,
+) -> None:
+    """Upload bus binaries before manifest.json and delete stale bus files when off."""
+    tfl_archive = _write_sample_tfl_archive_with_buses(tmp_path / "tfl_all.zip")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    full_dir = tmp_path / "snap_full"
+    rail_dir = tmp_path / "snap_rail_only"
+
+    build_snapshot(
+        out_dir=full_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        build_cycles=True,
+        build_buses=True,
+        snapshot_id="2027-01-19",
+    )
+    build_snapshot(
+        out_dir=rail_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        build_cycles=True,
+        build_buses=False,
+        snapshot_id="2027-01-19",
+    )
+
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+
+    publish_snapshot(
+        snapshot_dir=full_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    # With both cycles and buses present, zero objects should be deleted.
+    assert client.delete_log == []
+    expected_order = (
+        *SNAPSHOT_BINARY_FILES,
+        SNAPSHOT_CYCLES_FILE,
+        *SNAPSHOT_BUSES_FILES,
+        "manifest.json",
+    )
+    assert [key for key, _ in client.upload_log] == [
+        *(f"snapshots/2027-01-19/{f}" for f in expected_order),
+        *(f"snapshots/latest/{f}" for f in expected_order),
+    ]
+
+    # Publishing rail-only (no buses) deletes stale bus keys AFTER manifest heads.
+    client.events.clear()
+    publish_snapshot(
+        snapshot_dir=rail_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    stale_bus_keys = [
+        f"snapshots/2027-01-19/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
+        f"snapshots/2027-01-19/{SNAPSHOT_BUSES_WALKS_FILE}",
+        f"snapshots/latest/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
+        f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
+    ]
+    assert client.delete_log == [stale_bus_keys]
+    for key in stale_bus_keys:
+        assert (bucket, key) not in client.objects
+
+    latest_manifest_head = client.events.index(
+        ("head", "snapshots/latest/manifest.json")
+    )
+    first_delete_idx = next(
+        idx for idx, (kind, _) in enumerate(client.events) if kind == "delete"
+    )
+    assert first_delete_idx > latest_manifest_head

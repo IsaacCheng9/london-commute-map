@@ -129,6 +129,10 @@ _LINE_ALIASES: dict[str, str] = {
     "suffragette": "Suffragette",
     "weaver": "Weaver",
     "windrush": "Windrush",
+    "bus": "Bus",
+    "buses": "Bus",
+    "london bus": "Bus",
+    "london buses": "Bus",
 }
 
 _EJT_LINE_ALIASES: tuple[str, ...] = ("line", "line_name")
@@ -288,6 +292,73 @@ class DelayProfile:
     p_cancel_bps: int
     delay_quantiles_s: tuple[int, ...]
     source: str
+
+
+# Calibrated London Bus delay profiles matching TfL published Excess Wait Time
+# and peak congestion patterns:
+# - Weekday AM: 2.5% cancel, p50 +2m (120s), p90 +7m (420s)
+# - Saturday late: 1.5% cancel, p50 +1m (60s), p90 +4m (240s)
+# - Weekday PM: 2.5% cancel, p50 +2m (120s), p90 +6m (360s)
+_BUS_DELAY_PROFILES: tuple[DelayProfile, ...] = (
+    DelayProfile(
+        key="Bus:weekday_am",
+        line="Bus",
+        window_mask=WINDOW_WEEKDAY_AM,
+        p_cancel_bps=250,
+        delay_quantiles_s=(0, 45, 120, 165, 225, 300, 420, 540, 780),
+        source="tfl_bus_calibrated",
+    ),
+    DelayProfile(
+        key="Bus:saturday_late",
+        line="Bus",
+        window_mask=WINDOW_SATURDAY_LATE,
+        p_cancel_bps=150,
+        delay_quantiles_s=(0, 20, 60, 85, 120, 170, 240, 330, 510),
+        source="tfl_bus_calibrated",
+    ),
+    DelayProfile(
+        key="Bus:weekday_pm",
+        line="Bus",
+        window_mask=WINDOW_WEEKDAY_PM,
+        p_cancel_bps=250,
+        delay_quantiles_s=(0, 45, 120, 155, 205, 270, 360, 480, 720),
+        source="tfl_bus_calibrated",
+    ),
+)
+
+
+def bus_delay_profiles() -> tuple[DelayProfile, ...]:
+    """Return calibrated London Bus delay profiles for all commute windows.
+
+    Returns:
+        Tuple of calibrated DelayProfile entries for `"Bus"` covering
+        `WINDOW_WEEKDAY_AM`, `WINDOW_SATURDAY_LATE`, and `WINDOW_WEEKDAY_PM`.
+    """
+    return _BUS_DELAY_PROFILES
+
+
+def append_bus_delay_profiles(
+    profiles: Sequence[DelayProfile],
+) -> tuple[DelayProfile, ...]:
+    """Append calibrated `"Bus"` delay profiles missing from an existing list.
+
+    Preserves the order and profile IDs of all existing rail profiles while
+    appending any missing `(Bus, window_mask)` profiles at the end.
+
+    Args:
+        profiles: Existing ordered DelayProfile sequence.
+
+    Returns:
+        New tuple containing `profiles` followed by any missing calibrated
+        bus profiles.
+    """
+    existing_keys = {(profile.line, profile.window_mask) for profile in profiles}
+    additions = tuple(
+        profile
+        for profile in _BUS_DELAY_PROFILES
+        if (profile.line, profile.window_mask) not in existing_keys
+    )
+    return (*profiles, *additions)
 
 
 @dataclass(frozen=True, slots=True)

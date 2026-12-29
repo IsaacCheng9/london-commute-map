@@ -734,3 +734,23 @@ def test_end_to_end_delays_build_wired_into_timetable_build(
         if pid != NO_DELAY_PROFILE:
             assert 0 <= pid < parsed_delays.num_profiles
             assert parsed_delays.delay_quantiles_s[pid][6] > 0
+
+
+def test_build_supports_bus_mode_and_extra_entrance_slots() -> None:
+    """Expose TransitMode::Bus (mode 5) and shifted rail platform slots."""
+    assert timetable.MODES["bus"] == 5
+    assert timetable.MODES["Bus"] == 5
+
+    rail_net = timetable._build_rail_network(
+        _trip("V1", "Victoria", [("S1", 480), ("S3", 490)]),
+        extra_entrance_slots=5,
+    )
+    assert len(rail_net.entrance_names) == 2
+    # Platform IDs begin after 2 rail entrances + 5 reserved slots = 7.
+    assert [plat_id for group in rail_net.platforms for plat_id, _ in group] == [7, 8]
+    assert rail_net.routes[0].stops == (7, 8)
+    with pytest.raises(ValueError, match="extra_entrance_slots must be non-negative"):
+        timetable._build_rail_network(
+            _trip("V1", "Victoria", [("S1", 480), ("S3", 490)]),
+            extra_entrance_slots=-1,
+        )

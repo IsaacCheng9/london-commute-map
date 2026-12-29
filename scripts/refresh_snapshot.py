@@ -41,6 +41,7 @@ from commute_etl.http import _default_jitter
 from commute_etl.r2 import R2Store
 from commute_etl.snapshot import (
     DEFAULT_SNAPSHOT_PREFIX,
+    SNAPSHOT_BUSES_TIMETABLE_FILE,
     SNAPSHOT_CYCLES_FILE,
     SnapshotPublishResult,
     _normalize_prefix,
@@ -1024,6 +1025,7 @@ def refresh_snapshot(
     osm_url: str = DEFAULT_OSM_URL,
     walks_bin: str | None = None,
     build_cycles: bool = False,
+    build_buses: bool = False,
     rents_bin: str | None = None,
     reuse_r2_rents: bool = True,
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
@@ -1057,6 +1059,8 @@ def refresh_snapshot(
             testing (R2 specifiers are rejected).
         build_cycles: Build optional `h3_cycles.bin` cycling access shed from
             the resolved OSM file (incompatible with `walks_bin`).
+        build_buses: Build optional `timetable_buses.bin` and
+            `h3_walks_buses.bin` from the resolved TfL timetable archive.
         rents_bin: Optional local path or `r2`/`r2://<key>` for `rents.bin`.
         reuse_r2_rents: Preserve `<prefix>/latest/rents.bin` from R2 when
             `rents_bin` is omitted.
@@ -1298,6 +1302,7 @@ def refresh_snapshot(
                 osm_path=resolved_osm,
                 walks_bin_path=resolved_walks_bin,
                 build_cycles=build_cycles,
+                build_buses=build_buses,
                 rents_bin_path=resolved_rents_bin,
                 snapshot_id=resolved_snapshot_id,
                 sources=sources,
@@ -1310,10 +1315,15 @@ def refresh_snapshot(
                 or "No delay profiles produced" not in str(exc)
             ):
                 raise
+            fallback_desc = (
+                "calibrated bus-only delays.bin"
+                if build_buses
+                else "0-profile delays.bin"
+            )
             logger.warning(
                 "Live TfL Parquet files have not yet reached minimum sample "
-                "thresholds for any (line, window); falling back to 0-profile "
-                "delays.bin."
+                "thresholds for any (line, window); falling back to %s.",
+                fallback_desc,
             )
             fallback_sources = _build_manifest_sources(
                 tfl_archive_source=tfl_archive_source,
@@ -1341,6 +1351,7 @@ def refresh_snapshot(
                 osm_path=resolved_osm,
                 walks_bin_path=resolved_walks_bin,
                 build_cycles=build_cycles,
+                build_buses=build_buses,
                 rents_bin_path=resolved_rents_bin,
                 snapshot_id=resolved_snapshot_id,
                 sources=fallback_sources,
@@ -1418,6 +1429,16 @@ def format_markdown_summary(result: RefreshResult) -> str:
             if manifest.has_cycles
             else ()
         ),
+        *(
+            (
+                f"| Bus H3 clusters | "
+                f"{snapshot.buses_num_stations - snapshot.walks_num_stations:,} "
+                f"({snapshot.buses_num_hexes:,} H3 hexes, "
+                f"{snapshot.buses_num_edges:,} walk edges) |",
+            )
+            if manifest.has_buses
+            else ()
+        ),
         f"| Delay profiles | {manifest.delay_profiles:,} |",
         f"| Rent hexes | {snapshot.rents_num_hexes:,} |",
         (
@@ -1430,7 +1451,10 @@ def format_markdown_summary(result: RefreshResult) -> str:
         "| File | Bytes | KiB | SHA-256 |",
         "| --- | ---: | ---: | --- |",
     ]
-    for filename in _ordered_snapshot_files(SNAPSHOT_CYCLES_FILE in snapshot.files):
+    for filename in _ordered_snapshot_files(
+        SNAPSHOT_CYCLES_FILE in snapshot.files,
+        include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in snapshot.files,
+    ):
         info = snapshot.files[filename]
         lines.append(
             f"| `{filename}` | {info.size_bytes:,} | "
@@ -1578,6 +1602,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also build optional h3_cycles.bin cycling access shed from OSM.",
     )
     parser.add_argument(
+        "--build-buses",
+        action="store_true",
+        help=(
+            "Also build optional timetable_buses.bin and h3_walks_buses.bin "
+            "from the TfL timetable archive."
+        ),
+    )
+    parser.add_argument(
         "--rents-bin",
         type=str,
         default=None,
@@ -1663,6 +1695,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             osm_url=args.osm_url,
             walks_bin=args.walks_bin,
             build_cycles=args.build_cycles,
+            build_buses=args.build_buses,
             rents_bin=args.rents_bin,
             reuse_r2_rents=not args.no_reuse_r2_rents,
             prefix=args.prefix,
