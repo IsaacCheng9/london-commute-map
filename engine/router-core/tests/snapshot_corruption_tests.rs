@@ -201,7 +201,7 @@ fn timetable_bytes_match_shared_golden_file() {
 /// The shared legacy LCMR v2 golden file (also tested in `etl/` and `web/`)
 /// must decode compatibly with zeroed sold-price sample metadata.
 #[test]
-fn rent_v2_bytes_match_shared_golden_file() {
+fn rent_v2_golden_file_decodes_compatibly() {
     let golden = include_bytes!("golden/rents_v2.bin");
     let expected = RentTable {
         price_sales_count: vec![0, 0],

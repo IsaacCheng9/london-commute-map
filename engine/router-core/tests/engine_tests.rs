@@ -299,11 +299,75 @@ fn rent_table_v3_round_trips_sales_metadata_and_decodes_zero_as_none() {
         last_sold_days: vec![20_150, 0],
     };
 
-    let bytes = rents.to_bytes().expect("encode v3");
-    assert_eq!(bytes.len(), 12 + 22 * 2);
-    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), RENTS_VERSION_V3);
+    let n = rents.num_hexes();
+    let mut expected_bytes = Vec::with_capacity(12 + 22 * n);
+    // 12-byte header: magic, version = 3, flags = 0, num_hexes = 2.
+    expected_bytes.extend_from_slice(&MAGIC_RENTS);
+    expected_bytes.extend_from_slice(&RENTS_VERSION_V3.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&(n as u32).to_le_bytes());
+    // Exact little-endian wire layout for LCMR v3 body arrays.
+    expected_bytes.extend_from_slice(&h0.to_le_bytes());
+    expected_bytes.extend_from_slice(&h1.to_le_bytes());
+    expected_bytes.extend_from_slice(&2400u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&1800u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&1850u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&2500u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&3200u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&650u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&27u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&20_150u16.to_le_bytes());
+    expected_bytes.extend_from_slice(&0u16.to_le_bytes());
 
-    let decoded = RentTable::from_bytes(&bytes).expect("decode v3");
+    let bytes = rents.to_bytes().expect("encode v3");
+    assert_eq!(bytes.len(), 12 + 22 * n);
+    assert_eq!(&bytes[0..4], &MAGIC_RENTS);
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), RENTS_VERSION_V3);
+    assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 0);
+    assert_eq!(
+        u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+        n as u32
+    );
+    assert_eq!(
+        &bytes[12..12 + 8 * n],
+        [h0.to_le_bytes(), h1.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 8 * n..12 + 10 * n],
+        [2400u16.to_le_bytes(), 1800u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 10 * n..12 + 12 * n],
+        [1850u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 12 * n..12 + 14 * n],
+        [2500u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 14 * n..12 + 16 * n],
+        [3200u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 16 * n..12 + 18 * n],
+        [650u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 18 * n..12 + 20 * n],
+        [27u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(
+        &bytes[12 + 20 * n..12 + 22 * n],
+        [20_150u16.to_le_bytes(), 0u16.to_le_bytes()].concat()
+    );
+    assert_eq!(bytes, expected_bytes);
+
+    let decoded = RentTable::from_bytes(&expected_bytes).expect("decode v3");
     assert_eq!(decoded, rents);
     assert_eq!(
         decoded.lookup_bands(h0),
