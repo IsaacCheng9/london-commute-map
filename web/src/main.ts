@@ -276,6 +276,7 @@ function bootstrap(): void {
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
     inspectorCard.hide();
+    refreshControlPanel();
   });
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -380,6 +381,7 @@ function bootstrap(): void {
         mapController.setSelectedHex(null);
         mapController.setRouteOverlay(null);
         inspectorCard.hide();
+        refreshControlPanel();
       }
     }
   });
@@ -490,6 +492,7 @@ function bootstrap(): void {
           void selectHex(state.selectedHexId);
         } else {
           setState({ selectedHexId: null });
+          refreshControlPanel();
         }
       }
     } catch (error) {

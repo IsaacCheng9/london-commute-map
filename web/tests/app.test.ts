@@ -13,6 +13,10 @@ import {
   type RouteLineFeatureCollection,
   type RouteStopFeatureCollection,
 } from "../src/map/mapController";
+import {
+  ControlPanel,
+  type ControlPanelHandlers,
+} from "../src/ui/controlPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
@@ -1683,6 +1687,70 @@ describe("application routing and map interactions", () => {
       "Snapshot 2026-12-28 loaded.",
     );
   });
+
+  it("re-disables Reset after clearing selectedHexId via inspector close, Escape, or unmapped URL hex", async () => {
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(true);
+
+    // 1. Inspector close button from default state.
+    clickMap();
+    expect(resetBtn.disabled).toBe(false);
+    const closeExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: closeExplain.requestId,
+      explanation: engine.explainHex(
+        closeExplain.h3Index,
+        closeExplain.mode,
+        closeExplain.trip,
+        closeExplain.pinA,
+        closeExplain.pinB,
+      ),
+    });
+    el(".inspector-card__close").click();
+    expect(resetBtn.disabled).toBe(true);
+
+    // 2. Window Escape keydown from default state.
+    clickMap();
+    expect(resetBtn.disabled).toBe(false);
+    const escapeExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: escapeExplain.requestId,
+      explanation: engine.explainHex(
+        escapeExplain.h3Index,
+        escapeExplain.mode,
+        escapeExplain.trip,
+        escapeExplain.pinA,
+        escapeExplain.pinB,
+      ),
+    });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(resetBtn.disabled).toBe(true);
+
+    // 3. Dropping an unmapped ?hex= after recomputeIsochrone from default state.
+    vi.resetModules();
+    requests.length = 0;
+    port = new TestWorker();
+    const unmappedHex = latLngToCell(51.5007, -0.1246, 9);
+    expect(unmappedHex).not.toBe(h3Index);
+    window.history.replaceState(null, "", `/?hex=${unmappedHex}`);
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+
+    await import("../src/main");
+    const startupResetBtn = el(
+      ".header-action-btn--reset",
+    ) as HTMLButtonElement;
+    expect(startupResetBtn.disabled).toBe(false);
+
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+
+    expect(window.location.search).toBe("");
+    expect(startupResetBtn.disabled).toBe(true);
+  });
 });
 
 describe("CommuteMapController route overlay queuing", () => {
@@ -1724,5 +1792,103 @@ describe("CommuteMapController route overlay queuing", () => {
     expect(routeStops()).toEqual(expected.stops);
 
     controller.dispose();
+  });
+});
+
+function createControlPanelHandlers(
+  overrides: Partial<ControlPanelHandlers> = {},
+): ControlPanelHandlers {
+  return {
+    onModeChange: vi.fn(),
+    onTripChange: vi.fn(),
+    onMorningArriveChange: vi.fn(),
+    onEveningDepartChange: vi.fn(),
+    onSatLateDepartChange: vi.fn(),
+    onCutoffChange: vi.fn(),
+    onMaxRentChange: vi.fn(),
+    onRentBedroomsChange: vi.fn(),
+    onOverlayModeChange: vi.fn(),
+    onSelectHubA: vi.fn(),
+    onSelectHubB: vi.fn(),
+    onToggleCoupleMode: vi.fn(),
+    onToggleDropPin: vi.fn(),
+    onToggleMobileSheet: vi.fn(),
+    onShareLink: vi.fn(() => true),
+    onReset: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("ControlPanel.dispose()", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+  });
+
+  it("ignores pending share resolution and cancels the revert timer after dispose", async () => {
+    vi.useFakeTimers();
+
+    // Case 1: Dispose while onShareLink is still pending.
+    let resolvePendingShare: ((copied: boolean) => void) | undefined;
+    const pendingContainer = document.createElement("aside");
+    document.body.appendChild(pendingContainer);
+    const pendingPanel = new ControlPanel(
+      pendingContainer,
+      createControlPanelHandlers({
+        onShareLink: () =>
+          new Promise<boolean>((resolve) => {
+            resolvePendingShare = resolve;
+          }),
+      }),
+    );
+    expect(pendingContainer.isConnected).toBe(true);
+
+    const pendingBtn = pendingContainer.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+    const pendingStatus = pendingContainer.querySelector<HTMLSpanElement>(
+      ".header-actions .sr-only",
+    )!;
+    pendingBtn.click();
+    pendingPanel.dispose();
+    resolvePendingShare?.(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(pendingBtn.textContent).toBe("Share link");
+    expect(pendingBtn.classList.contains("is-copied")).toBe(false);
+    expect(pendingBtn.classList.contains("is-error")).toBe(false);
+    expect(pendingStatus.textContent).toBe("");
+    pendingContainer.remove();
+
+    // Case 2: Dispose while the 2000ms revert timer is active.
+    const timerContainer = document.createElement("aside");
+    document.body.appendChild(timerContainer);
+    const timerPanel = new ControlPanel(
+      timerContainer,
+      createControlPanelHandlers({
+        onShareLink: vi.fn().mockResolvedValue(true),
+      }),
+    );
+    expect(timerContainer.isConnected).toBe(true);
+
+    const timerBtn = timerContainer.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+    const timerStatus = timerContainer.querySelector<HTMLSpanElement>(
+      ".header-actions .sr-only",
+    )!;
+    timerBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(timerBtn.textContent).toBe("Link copied");
+    expect(timerBtn.classList.contains("is-copied")).toBe(true);
+    expect(timerStatus.textContent).toBe("Link copied to clipboard.");
+
+    timerPanel.dispose();
+    vi.advanceTimersByTime(2500);
+
+    expect(timerBtn.textContent).toBe("Link copied");
+    expect(timerBtn.classList.contains("is-copied")).toBe(true);
+    expect(timerBtn.classList.contains("is-error")).toBe(false);
+    expect(timerStatus.textContent).toBe("Link copied to clipboard.");
   });
 });
