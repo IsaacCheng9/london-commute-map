@@ -280,6 +280,100 @@ def test_load_hsp_delay_profiles_drops_contained_partial_chunks(
     )
 
 
+def test_load_hsp_delay_profiles_drops_staggered_overlapping_chunks(
+    tmp_path: Path,
+) -> None:
+    """Drop partially overlapping staggered chunks so shared days count once."""
+    chunk_jan_5_11 = _hsp_rows(
+        chunk_from=date(2026, 1, 5),
+        chunk_to=date(2026, 1, 11),
+        matched_services=20,
+        tolerances=[(3, 14, 4, 77.8), (5, 16, 2, 88.9), (10, 17, 1, 94.4)],
+    )
+    chunk_jan_8_14 = _hsp_rows(
+        chunk_from=date(2026, 1, 8),
+        chunk_to=date(2026, 1, 14),
+        matched_services=20,
+        tolerances=[(3, 0, 10, 0.0), (5, 0, 10, 0.0), (10, 0, 10, 0.0)],
+    )
+    chunk_jan_12_18 = _hsp_rows(
+        chunk_from=date(2026, 1, 12),
+        chunk_to=date(2026, 1, 18),
+        matched_services=20,
+        tolerances=[(3, 10, 8, 55.6), (5, 14, 4, 77.8), (10, 17, 1, 94.4)],
+    )
+    chunk_jan_15_21 = _hsp_rows(
+        chunk_from=date(2026, 1, 15),
+        chunk_to=date(2026, 1, 21),
+        matched_services=20,
+        tolerances=[(3, 0, 10, 0.0), (5, 0, 10, 0.0), (10, 0, 10, 0.0)],
+    )
+
+    staggered_dir = tmp_path / "staggered"
+    _write_hsp_parquet(staggered_dir / "c1_jan05_11.parquet", chunk_jan_5_11)
+    _write_hsp_parquet(staggered_dir / "c2_jan08_14.parquet", chunk_jan_8_14)
+    _write_hsp_parquet(staggered_dir / "c3_jan12_18.parquet", chunk_jan_12_18)
+    _write_hsp_parquet(staggered_dir / "c4_jan15_21.parquet", chunk_jan_15_21)
+
+    disjoint_dir = tmp_path / "disjoint"
+    _write_hsp_parquet(disjoint_dir / "c1_jan05_11.parquet", chunk_jan_5_11)
+    _write_hsp_parquet(disjoint_dir / "c3_jan12_18.parquet", chunk_jan_12_18)
+
+    # Only Jan 5-11 and Jan 12-18 survive (40 matched services, not 80).
+    assert (
+        hsp_delays.load_hsp_delay_profiles(staggered_dir, min_matched_services=41) == {}
+    )
+
+    staggered_profiles = hsp_delays.load_hsp_delay_profiles(
+        staggered_dir, min_matched_services=40
+    )
+    disjoint_profiles = hsp_delays.load_hsp_delay_profiles(
+        disjoint_dir, min_matched_services=40
+    )
+    staggered_gn = staggered_profiles["Great Northern", WINDOW_WEEKDAY_AM]
+    disjoint_gn = disjoint_profiles["Great Northern", WINDOW_WEEKDAY_AM]
+
+    assert staggered_gn.p_cancel_bps == disjoint_gn.p_cancel_bps == 1000
+    assert staggered_gn.delay_quantiles_s == disjoint_gn.delay_quantiles_s
+    assert staggered_gn.delay_quantiles_s == hsp_delays.fit_hsp_quantiles(
+        [(3, 24 / 36), (5, 30 / 36), (10, 34 / 36)]
+    )
+
+
+def test_load_hsp_delay_profiles_drops_overlapping_time_window_probes(
+    tmp_path: Path,
+) -> None:
+    """Do not double-count overlapping time-window probes for the same service."""
+    probe_0700_0900 = _hsp_rows(
+        chunk_from=date(2026, 1, 5),
+        chunk_to=date(2026, 1, 11),
+        from_time="0700",
+        to_time="0900",
+        matched_services=20,
+        tolerances=[(3, 16, 2, 88.9), (5, 17, 1, 94.4), (10, 18, 0, 100.0)],
+    )
+    probe_0730_0930 = _hsp_rows(
+        chunk_from=date(2026, 1, 5),
+        chunk_to=date(2026, 1, 11),
+        from_time="0730",
+        to_time="0930",
+        matched_services=20,
+        tolerances=[(3, 4, 16, 20.0), (5, 8, 12, 40.0), (10, 10, 10, 50.0)],
+    )
+    _write_hsp_parquet(tmp_path / "probe_0700_0900.parquet", probe_0700_0900)
+    _write_hsp_parquet(tmp_path / "probe_0730_0930.parquet", probe_0730_0930)
+
+    # Same service on the same dates across two AM probes -> 20 matched, not 40.
+    assert hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=21) == {}
+
+    profiles = hsp_delays.load_hsp_delay_profiles(tmp_path, min_matched_services=20)
+    gn = profiles["Great Northern", WINDOW_WEEKDAY_AM]
+    assert gn.p_cancel_bps == 1000
+    assert gn.delay_quantiles_s == hsp_delays.fit_hsp_quantiles(
+        [(3, 16 / 18), (5, 17 / 18), (10, 1.0)]
+    )
+
+
 def test_load_hsp_delay_profiles_deduplicates_shared_rids_across_corridors(
     tmp_path: Path,
 ) -> None:

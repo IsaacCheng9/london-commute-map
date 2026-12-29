@@ -84,8 +84,6 @@ type _ServiceBaseKey = tuple[
     Any,
     Any,
     Any,
-    Any,
-    Any,
     str,
 ]
 
@@ -501,22 +499,24 @@ def _extract_rids(value: Any) -> list[str]:
 def _surviving_service_keys(
     keys: Iterable[_ServiceObsKey],
 ) -> set[_ServiceObsKey]:
-    """Drop chunks whose date range is contained in another chunk's range.
+    """Select non-overlapping date chunks greedily for each service identity.
 
-    Groups observations by query/service identity excluding chunk dates and
-    discards any chunk whose ``[chunk_from_date, chunk_to_date]`` interval is
-    contained within another chunk for the same service.
+    Groups observations by service identity excluding ``chunk_from_date``,
+    ``chunk_to_date``, ``from_time``, and ``to_time``. Within each group,
+    sorts valid date intervals by earliest start then longest span, and keeps
+    a chunk only when its start date is strictly after the previous kept
+    chunk's end date. This drops contained chunks, partially overlapping
+    staggered chunks, and overlapping time-window probes for the same service.
     """
     grouped: defaultdict[
         _ServiceBaseKey, list[tuple[_ServiceObsKey, tuple[date, date] | None]]
     ] = defaultdict(list)
     for key in keys:
+        days_norm = key[6].strip().upper() if isinstance(key[6], str) else key[6]
         base_key: _ServiceBaseKey = (
             key[0],
             key[1],
-            key[4],
-            key[5],
-            key[6],
+            days_norm,
             key[7],
             key[8],
             key[9],
@@ -534,17 +534,29 @@ def _surviving_service_keys(
 
     surviving: set[_ServiceObsKey] = set()
     for entries in grouped.values():
-        valid_ranges = [rng for _, rng in entries if rng is not None]
+        dated_entries: list[tuple[_ServiceObsKey, tuple[date, date]]] = []
         for key, rng in entries:
             if rng is None:
                 surviving.add(key)
-                continue
-            c_from, c_to = rng
-            if not any(
-                o_from <= c_from and c_to <= o_to and (o_from, o_to) != rng
-                for o_from, o_to in valid_ranges
-            ):
+            else:
+                dated_entries.append((key, rng))
+
+        dated_entries.sort(
+            key=lambda item: (
+                item[1][0],
+                -(item[1][1] - item[1][0]).days,
+                "" if item[0][4] is None else str(item[0][4]),
+                "" if item[0][5] is None else str(item[0][5]),
+                str(item[0][2]),
+                str(item[0][3]),
+            )
+        )
+
+        last_kept_end: date | None = None
+        for key, (c_from, c_to) in dated_entries:
+            if last_kept_end is None or c_from > last_kept_end:
                 surviving.add(key)
+                last_kept_end = c_to
     return surviving
 
 
