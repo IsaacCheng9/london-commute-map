@@ -108,6 +108,16 @@ describe("buildAirConditioningLine", () => {
     ["Beckton", ["Limehouse", "Blackwall", "Custom House"], "No"],
     ["Canary Wharf DLR", ["Stratford DLR", "Bow Church", "Canary Wharf DLR"], "No"],
     ["Woolwich Arsenal", ["Star Lane", "Canning Town DLR"], "Some trains"],
+    [
+      "Woolwich Arsenal",
+      ["Stratford International DLR", "Stratford DLR", "Canning Town DLR"],
+      "Some trains",
+    ],
+    [
+      "Stratford International",
+      ["Canning Town DLR", "Stratford DLR", "Stratford International DLR"],
+      "Some trains",
+    ],
   ])("tells the DLR trains to %s apart", (route, stops, text) => {
     const stations = stops.map((stop) => `${stop} (DLR)`);
     expect(describeLegs(ride("dlr", `DLR to ${route}`, ...stations))).toBe(text);

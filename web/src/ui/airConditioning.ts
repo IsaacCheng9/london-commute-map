@@ -18,7 +18,8 @@ type RouteAnswers = readonly (readonly [Answer, readonly string[]])[];
  * Check again by 2027-03-31: which trains have air conditioning
  *
  * By then the first new Piccadilly line trains may be running, and more of the
- * DLR's. Look at National Rail after each May and December timetable change.
+ * DLR's, and Southeastern may have listed the trains in its December timetable.
+ * Look at National Rail after each May and December timetable change.
  */
 const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
   // S7 and S8 stock have it. The older Tube trains have ventilation fans.
@@ -51,9 +52,10 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
   Weaver: "yes",
   Windrush: "yes",
   // Only the new trains have it. They run between Stratford International and
-  // Woolwich Arsenal, and between Bank and Lewisham from 10 January 2027. TfL
-  // plans none on the way to Beckton or through Bow Church before 2028, or
-  // between Bank and Woolwich Arsenal before October 2027.
+  // Woolwich Arsenal. TfL's draft dates add Bank to Lewisham from 10 January
+  // 2027 and Bank to Woolwich Arsenal from October 2027, but no trains to
+  // Beckton or through Bow Church before 2028. Leave Stratford out of the
+  // list, because the trains from Stratford International call there too.
   // https://busandtrainuser.com/2025/10/09/new-dlr-trains-at-last/
   // https://www.britishtramsonline.co.uk/news/?p=65016
   // https://uk.news.yahoo.com/tfl-confirms-timeline-fleet-54-142445657.html
@@ -63,7 +65,7 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
       [
         ...["Tower Gateway", "Blackwall", "East India", "Royal Victoria"],
         ...["Custom House", "Prince Regent", "Royal Albert", "Beckton Park"],
-        ...["Cyprus", "Gallions Reach", "Beckton", "Stratford DLR"],
+        ...["Cyprus", "Gallions Reach", "Beckton"],
         ...["Pudding Mill Lane", "Bow Church", "Devons Road"],
         ...["Langdon Park", "All Saints"],
       ],
@@ -76,10 +78,13 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
   Tram: "some",
   // https://www.c2c-online.co.uk/our-network/onboard-experience/
   c2c: "yes",
-  // Class 168 and Mark 5A trains have it. The owner of the Class 165 is said
-  // to call its system comfort cooling, and both types share most routes.
+  // Class 168 and Mark 5A trains have it. Chiltern says "air cooling" without
+  // naming a train. Sources disagree about the Class 165, which shares most
+  // routes: one says it has air conditioning and another only cooling.
   // https://www.chilternrailways.co.uk/service-quality-report-202526
   // https://www.ianvisits.co.uk/articles/chiltern-railways-unveils-first-refurbished-mark-5a-trains-ahead-of-2026-rollout-84723/
+  // https://www.chilternrailways.co.uk/hotweather
+  // https://railwaygazette.com/uk/chiltern-electrification-alternatives-studied/64119.article
   // https://www.railforums.co.uk/threads/air-con.126669/
   // https://www.chilternrailways.co.uk/sites/default/files/2026-09/Base%20May26%20WO%20Unit%20Diagrams_0.pdf
   Chiltern: "some",
@@ -101,10 +106,11 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
   // https://en.wikipedia.org/wiki/Govia_Thameslink_Railway
   Southern: "yes",
   // Class 387 and InterCity trains on the main line have it. Class 165 trains
-  // on the branches only have air cooling. Reading West gets both.
+  // on the branches only have air cooling, according to a rail forum. Reading
+  // West gets both.
   // https://www.gwr.com/freedom-of-information (which train runs each trip)
   // https://www.railwaygazette.com/passenger/gwr-finalises-thames-valley-emu-order/42618.article
-  // https://www.geminirailgroup.co.uk/case-studies/class-16x/
+  // https://www.railforums.co.uk/threads/class-165-air-conditioning.189902/
   "Great Western Railway": [
     [
       "no",
@@ -146,9 +152,10 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
   // https://en.wikipedia.org/wiki/British_Rail_Class_701
   "South Western Railway": "yes",
   // Classes 375, 377 and 707 have it, but not 376, 465 and 466. Its list of
-  // the train on each trip in May 2026 has only the first kind beyond
-  // Tunbridge Wells, Tonbridge, Otford and Strood, and only the second on the
-  // Bromley North branch and the slow line through Penge East.
+  // the train on each trip from May to October 2026 has only the first kind
+  // beyond Tunbridge Wells, Tonbridge and Otford, and from Strood towards
+  // Maidstone West. It has only the second on the Bromley North branch and the
+  // slow line through Penge East. The December list wasn't out yet.
   // https://www.southeasternrailway.co.uk/freedom-of-information
   // https://newsroom.southeasternrailway.co.uk/news/city-beam-fleet-complete
   // https://www.fromthemurkydepths.co.uk/2019/07/24/southeastern-services-to-be-significantly-cut-tomorrow-due-to-heat/
