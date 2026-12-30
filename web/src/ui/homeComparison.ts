@@ -175,9 +175,7 @@ export function describeHome(
     area.listingRentGbp !== undefined && typeof gaps.gbp === "number";
   return {
     ...words,
-    ...(usesListing && {
-      sub: [words.sub, "Listing's rent"].filter(Boolean).join(" \u00b7 "),
-    }),
+    ...(usesListing && { sub: `${words.sub} \u00b7 Listing's rent` }),
     ...(home.housingGbp === null && typeof gaps.gbp === "number"
       ? { typical: `Home uses ${beds} costs for its area` }
       : {}),

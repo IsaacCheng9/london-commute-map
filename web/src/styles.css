@@ -2734,6 +2734,8 @@ body {
 .comparison-table-wrap {
   overflow-x: auto;
   overflow-y: auto;
+  /* Chrome would come back from printing further down the table. */
+  overflow-anchor: none;
   min-height: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
