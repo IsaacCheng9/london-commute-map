@@ -17,9 +17,7 @@ export function formatHousing(value: number, unit: "/mo" | "k"): string {
     const millions = Math.round(value / 10) / 100;
     return `\u00a3${millions.toFixed(2)}M`;
   }
-  // Only a rent typed by the user has pence.
-  const minimumFractionDigits = Number.isInteger(value) ? 0 : 2;
-  return `\u00a3${value.toLocaleString("en-GB", { minimumFractionDigits })}${unit}`;
+  return `\u00a3${value.toLocaleString("en-GB")}${unit}`;
 }
 
 /** Format UTC days since 1970-01-01 as a UK short date (e.g. "14 Oct 2026"). */

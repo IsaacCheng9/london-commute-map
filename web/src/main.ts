@@ -266,7 +266,7 @@ function bootstrap(): void {
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
-    inspectorCard.hide();
+    inspectorCard.close();
   }
 
   function closeInspector(): void {
@@ -277,7 +277,7 @@ function bootstrap(): void {
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
-    inspectorCard.hide();
+    inspectorCard.close();
     refreshControlPanel();
     if (focusInInspector && isMobileViewport() && !mobileTopChrome.hidden) {
       if (!mobileShortlistChip.hidden) {
@@ -668,7 +668,7 @@ function bootstrap(): void {
       mapController.setTransitLinesVisible(defaults.showTransitLines);
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
-      inspectorCard.hide();
+      inspectorCard.close();
       if (onlyQuickTrips) {
         refreshControlPanel();
         return;
@@ -1300,7 +1300,7 @@ function bootstrap(): void {
   function showListingRents(listingRents: ListingRents): void {
     setState({ listingRents });
     inspectorCard.setListingRents(listingRents);
-    refreshComparisonPanel();
+    refreshComparisonPanel("listingRents");
   }
 
   function showHome(): void {
@@ -2021,7 +2021,9 @@ function bootstrap(): void {
     });
   }
 
-  function refreshComparisonPanel(only?: "home" | "quickTrips"): void {
+  function refreshComparisonPanel(
+    only?: "home" | "listingRents" | "quickTrips",
+  ): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = state.comparedHexIds.length > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);

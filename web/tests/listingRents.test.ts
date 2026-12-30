@@ -11,7 +11,7 @@ import {
 } from "../src/state/listingRents";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
-import type { WorkerRequest } from "../src/worker/types";
+import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 const mapData: string[] = [];
@@ -114,6 +114,7 @@ describe("a listing's rent in the app", () => {
   const requests: WorkerRequest[] = [];
   const added: [string, EventListenerOrEventListenerObject][] = [];
   let port: EventTarget;
+  let editReply: (reply: WorkerResponse) => WorkerResponse;
 
   const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
     document.querySelector<T>(selector)!;
@@ -134,7 +135,9 @@ describe("a listing's rent in the app", () => {
     const seen: WorkerRequest[] = [];
     const handle = createRouterWorkerHandler({
       postMessage: (data) =>
-        port.dispatchEvent(new MessageEvent("message", { data })),
+        port.dispatchEvent(
+          new MessageEvent("message", { data: editReply(data) }),
+        ),
       demoEngine: engine,
     });
     while (requests.length > 0) {
@@ -166,8 +169,38 @@ describe("a listing's rent in the app", () => {
 
   function typeRent(value: string) {
     if (input().parentElement!.hidden) addButton().click();
+    input().focus();
     input().value = value;
-    input().dispatchEvent(new Event("change"));
+    input().blur();
+  }
+
+  /** Press a control as a mouse does, taking the focus before the click. */
+  function press(control: HTMLElement) {
+    control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    input().dispatchEvent(new Event("change", { bubbles: true }));
+    input().blur();
+    expect(readListingRents()).toEqual({});
+    expect(control.isConnected).toBe(true);
+    control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    control.click();
+  }
+
+  /** Report a change when a focused element is removed, as Chrome does. */
+  function removeLikeChrome() {
+    for (const method of ["remove", "replaceChildren"] as const) {
+      const real: (...nodes: (Node | string)[]) => void =
+        Element.prototype[method];
+      vi.spyOn(Element.prototype, method).mockImplementation(function (
+        this: Element,
+        ...nodes: (Node | string)[]
+      ) {
+        const focused = document.activeElement!;
+        real.apply(this, nodes);
+        if (focused.isConnected) return;
+        focused.dispatchEvent(new Event("change", { bubbles: true }));
+        focused.dispatchEvent(new FocusEvent("blur"));
+      });
+    }
   }
 
   function setHome(h3Index: string, housingGbp: number | null) {
@@ -189,6 +222,8 @@ describe("a listing's rent in the app", () => {
     vi.resetModules();
     requests.length = 0;
     mapData.length = 0;
+    editReply = (data) => data;
+    removeLikeChrome();
     port = Object.assign(new EventTarget(), {
       postMessage: (message: WorkerRequest) => requests.push(message),
     });
@@ -312,6 +347,7 @@ describe("a listing's rent in the app", () => {
     await start(`?hex=${hexA}`);
     typeRent("1,650.50");
     expect(text(".housing-metric__value")).toBe("\u00a31,650.50/mo");
+    expect(input().value).toBe("1,650.50");
     const before = total();
     const label = () => text(".housing-metric__label");
     const oneBed = label();
@@ -336,10 +372,148 @@ describe("a listing's rent in the app", () => {
   it("keeps the focus and a half-typed rent when the card redraws", async () => {
     await start(`?hex=${hexA}`);
     addButton().click();
-    input().value = "1,6";
+    input().value = "165";
     chooseTwoBeds();
-    expect(input().value).toBe("1,6");
+    expect(input().value).toBe("165");
     expect(document.activeElement).toBe(input());
+    expect(readListingRents()).toEqual({});
+  });
+
+  it("lets someone keep typing when buses arrive", async () => {
+    editReply = (data) =>
+      data.type === "INIT_READY" ? { ...data, hasBuses: true } : data;
+    await start(`?hex=${hexA}`);
+    addButton().click();
+    input().value = "165";
+    let hidden = false;
+    const card = el("#inspector-card");
+    const watch = new MutationObserver(() => {
+      if (card.hidden) hidden = true;
+    });
+    watch.observe(card, { attributes: true });
+    const data = { type: "BUSES_READY", available: true };
+    port.dispatchEvent(new MessageEvent("message", { data }));
+    await answerAll();
+    expect(hidden).toBe(true);
+    expect(card.hidden).toBe(false);
+    expect(readListingRents()).toEqual({});
+    expect(input().value).toBe("165");
+    expect(document.activeElement).toBe(input());
+    // Leaving still saves it, though the browser reported it once already.
+    input().blur();
+    expect(readListingRents()).toEqual({ [hexA]: 165 });
+  });
+
+  it("does not take the focus back from another control", async () => {
+    await start(`?hex=${hexA}`);
+    addButton().click();
+    input().value = "165";
+    const slider = el("#max-access-slider") as HTMLInputElement;
+    slider.value = "15";
+    slider.dispatchEvent(new Event("input"));
+    slider.focus();
+    await answerAll();
+    expect(document.activeElement).toBe(slider);
+    expect(input().value).toBe("165");
+    expect(readListingRents()).toEqual({});
+  });
+
+  it("lands the click that leaves the field, then saves", async () => {
+    const search = `?cmp=${hexA},${hexB}&hex=${hexA}`;
+    await start(search);
+    const type = () => {
+      addButton().click();
+      input().value = "1650";
+    };
+    type();
+    press(el('[data-section="cost"] > summary'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readListingRents()).toEqual({ [hexA]: 1650 });
+    expect(el<HTMLDetailsElement>('[data-section="cost"]').open).toBe(true);
+
+    useTypical().click();
+    type();
+    const travel = el("#comparison-panel select");
+    press(travel);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(travel.isConnected).toBe(true);
+    expect(row("rent")[0]!.textContent).toContain("Listing's rent");
+
+    // Choosing another area must not lose the rent or move it there.
+    useTypical().click();
+    type();
+    press(document.querySelectorAll<HTMLElement>(".comparison-col__select")[1]!);
+    await answerAll();
+    expect(readListingRents()).toEqual({ [hexA]: 1650 });
+    expect(input().value).toBe("");
+    expect(summary()).toMatch(/^Rent /);
+  });
+
+  it("drops a press on Use typical and saves one on the close button", async () => {
+    await start(`?hex=${hexA}`);
+    addButton().click();
+    input().value = "1650";
+    press(useTypical());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readListingRents()).toEqual({});
+    expect(input().parentElement!.hidden).toBe(true);
+    addButton().click();
+    input().value = "1650";
+    press(el(".inspector-card__close"));
+    expect(readListingRents()).toEqual({ [hexA]: 1650 });
+  });
+
+  it("forgets a refused rent once its details are closed", async () => {
+    await start(`?hex=${hexA}`);
+    typeRent("lots");
+    chooseTwoBeds();
+    expect(input().value).toBe("lots");
+    el(".inspector-card__close").click();
+    await openArea(hexA);
+    expect(input().value).toBe("");
+    expect(input().parentElement!.hidden).toBe(true);
+  });
+
+  it("keeps the focus when another tab changes the rent", async () => {
+    await start(`?cmp=${hexA},${hexB}&hex=${hexA}`);
+    let gbp = 1500;
+    for (const selector of [
+      '[data-section="cost"] > summary',
+      '[data-section="cost"] select',
+      '[data-section="cost"] .fold__info',
+      ".comparison-col__remove",
+    ]) {
+      el(selector).focus();
+      const focused = document.activeElement;
+      saveListingRents({ [hexA]: (gbp += 100) });
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+      expect(summary()).toContain(gbp.toLocaleString("en-GB"));
+      expect(document.activeElement, selector).toBe(focused);
+      expect(focused).toBe(el(selector));
+    }
+  });
+
+  it("waits while only the window has lost the focus", async () => {
+    await start(`?hex=${hexA}`);
+    addButton().click();
+    input().value = "165";
+    input().dispatchEvent(new FocusEvent("blur"));
+    expect(readListingRents()).toEqual({});
+    expect(input().value).toBe("165");
+  });
+
+  it("works until a reload when storage is blocked", async () => {
+    for (const method of ["getItem", "setItem", "removeItem"] as const) {
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new DOMException("Blocked", "SecurityError");
+      });
+    }
+    await start(`?hex=${hexA}`);
+    const typical = total();
+    typeRent("1,650");
+    expect(summary()).toMatch(/^Listing's rent \u00a31,650 /);
+    useTypical().click();
+    expect(total()).toBe(typical);
   });
 
   it("compares a listing in home's own area by cost", async () => {

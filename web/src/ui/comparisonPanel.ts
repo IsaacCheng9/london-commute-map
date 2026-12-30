@@ -98,7 +98,7 @@ export interface ComparisonPanelViewState {
   readonly loading: boolean;
   readonly engineSource: EngineSource;
   /** The only rows that changed, so that the rest can stay in place. */
-  readonly only?: "home" | "quickTrips";
+  readonly only?: "home" | "listingRents" | "quickTrips";
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
@@ -753,15 +753,19 @@ export class ComparisonPanel {
   }
 
   private renderTable(view: ComparisonPanelViewState): void {
-    // Keep the current rows, buttons included, when only quick trips or home
-    // change. New quick trips go before `access`, and `home` is swapped.
+    // Keep the current rows, buttons included, when only quick trips, home or
+    // listing rents change. New quick trips go before `access`, and `swaps`
+    // names the rows to replace whole.
     const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
-    const oldHome = view.only === "home" && view.homeView?.home
-      ? this.tableWrapEl.querySelector('[data-metric="home"]')
-      : null;
-    const keepRows = access !== null || oldHome !== null;
+    const swaps =
+      view.only === "home"
+        ? ["home"]
+        : view.only === "listingRents"
+          ? ["home", "rent", "est-total"]
+          : [];
+    const keepRows = access !== null || swaps.length > 0;
     let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
     for (const cell of view.cells) {
@@ -1057,7 +1061,7 @@ export class ComparisonPanel {
           main.textContent = "No data";
           main.classList.add("is-muted");
         } else {
-          main.textContent = formatHousing(rent, "/mo");
+          main.textContent = formatMonthlyGbp(rent);
           if (bestRent !== null && rent === bestRent) {
             td.classList.add("is-best");
           }
@@ -1800,8 +1804,18 @@ export class ComparisonPanel {
       costBody.append(tr);
     }
 
-    if (oldHome) {
-      oldHome.replaceWith(table.querySelector('[data-metric="home"]')!);
+    if (swaps.length > 0) {
+      const rows = swaps.map((metric) =>
+        [this.tableWrapEl, table].map((parent) =>
+          parent.querySelector(`[data-metric="${metric}"]`),
+        ),
+      );
+      // Draw the whole table again if a row has come or gone.
+      const redraw =
+        !this.tableWrapEl.firstChild ||
+        rows.some(([old, next]) => !old !== !next);
+      if (redraw) this.renderTable({ ...view, only: undefined });
+      else for (const [old, next] of rows) old?.replaceWith(next!);
       return;
     }
     if (access) {

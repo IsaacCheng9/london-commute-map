@@ -20,15 +20,25 @@ export function buildFold(
   const fold = document.createElement("details");
   fold.className = "fold";
   fold.innerHTML = `<summary class="fold__summary"><${headingTag} class="inspector-section__title"></${headingTag}><strong class="fold__value"></strong><span class="fold__line"></span></summary><div class="fold__body"></div>`;
-  const [heading, valueEl, lineEl] = fold.firstElementChild!.children;
-  heading!.textContent = title;
-  valueEl!.textContent = value;
-  lineEl!.textContent = line;
+  setFoldSummary(fold, title, value, line);
   const body = fold.querySelector<HTMLElement>(".fold__body")!;
   // Keep the button out of the summary, which is a button itself.
   if (note) explain(body, note, title).classList.add("fold__info");
   body.append(...content);
   return fold;
+}
+
+/** Change what the heading says, without replacing it under the pointer. */
+export function setFoldSummary(
+  fold: HTMLDetailsElement,
+  ...texts: readonly [title: string, value: string, line: string]
+): void {
+  const parts = fold.firstElementChild!.children;
+  texts.forEach((text, i) => {
+    parts[i]!.textContent = text;
+  });
+  const info = fold.querySelector(":scope > .fold__body > .fold__info");
+  info?.setAttribute("aria-label", `Explain ${texts[0]}`);
 }
 
 /** Read which sections were left open, or none if storage fails. */
