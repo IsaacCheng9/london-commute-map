@@ -69,8 +69,11 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
   - Most National Rail trains use their own fares, and a trip that also uses the Tube, DLR or central Elizabeth line in Zone 1 usually costs more again. For example, at peak times Balham to Victoria is £4.60 by train, while Balham to Oxford Circus is £6.60 by train and Tube, or £3.90 by Tube alone. Some lines, such as Stratford to Liverpool Street, charge TfL's own fares instead.
   - Changing at the edge of Zone 1, such as Vauxhall, to a Tube ride that stays in Zone 1 can cost less than changing further in, mostly at peak times. That rule and a few cheaper fares around the City come from [TfL's fare finder](https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder) and not from a published table.
   - Travelcards cost the same on National Rail in Zones 1-9. Season tickets between two National Rail stations can be cheaper but aren't included, because their prices are only in a large licensed data feed.
+  - Southeastern's high-speed trains between Stratford International and St Pancras cost £7.40 each way at peak times and £5.10 off-peak. No cap or Travelcard covers them, so any Tube, bus or DLR ride is added on top.
+    - For example, five days a week from East Village to King's Cross is `Up to £320.67` a month, against £171.70 by bus and Tube. It says `Up to` at four or five days, because a season ticket may cost less.
+    - Railcards on an Oyster card cut these fares as they do on the Tube: off-peak only, or at any time for the Disabled Persons Railcard.
   - These have no price, because zone fares don't apply or can't be relied on, and the total then becomes a `Partial monthly cost` and says what it leaves out:
-    - River Bus, the Heathrow Express and the Gatwick Express, plus Southeastern's high-speed trains in older snapshots (newer ones leave them out)
+    - River Bus, the Heathrow Express and the Gatwick Express, plus Southeastern's high-speed trains to or from Ebbsfleet and the rest of Kent, where stations don't take contactless
     - The Elizabeth line to Heathrow, stations outside the zones without contactless, such as Guildford and Woking, and some routes from the others
     - A few mixes of National Rail and TfL, mostly those that avoid Zone 1
     - Routes on East Midlands Railway, such as its trains from Luton Airport Parkway to St Pancras, because we haven't confirmed that it accepts contactless

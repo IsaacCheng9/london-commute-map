@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { getRouteTravelCost, type RouteCostOptions } from "../src/ui/monthlyCost";
+import type { RouteLeg } from "../src/worker/types";
+
+const ST_PANCRAS = "King's Cross St. Pancras";
+const STRATFORD = "Stratford International";
+
+function ride(
+  fromStop: string,
+  toStop: string,
+  viaStops: readonly string[] = [],
+  mode: RouteLeg["mode"] = "national_rail",
+): RouteLeg {
+  return {
+    mode,
+    routeName:
+      mode === "tube" ? "Victoria line" : `Southeastern High Speed to ${toStop}`,
+    fromStop,
+    toStop,
+    viaStops,
+    durationMins: 10,
+    cancelRatePct: 1,
+    p90DelayMins: 2,
+  };
+}
+
+const highSpeed = ride(STRATFORD, ST_PANCRAS);
+const tube = ride(ST_PANCRAS, "Oxford Circus", ["Euston", "Warren Street"], "tube");
+const price = (legs: readonly RouteLeg[], options?: RouteCostOptions) =>
+  getRouteTravelCost(legs, 5, { officeDays: 1, ...options });
+const LATE = { morningArriveMins: 11 * 60, eveningDepartMins: 20 * 60 };
+
+describe("high-speed fares", () => {
+  it("never caps them or covers them with a Travelcard", () => {
+    // 2 x 7.40 a day for 52 weeks is 769.60, or 64.13 a month.
+    expect(price([highSpeed])).toEqual({
+      gbp: 64.13,
+      upTo: undefined,
+      note: "High-speed train, \u00a314.80 a day, not capped",
+    });
+    expect(price([highSpeed], { officeDays: 5 })).toEqual({
+      gbp: 320.67,
+      upTo: true,
+      note: "High-speed train, \u00a314.80 a day, not capped. A season ticket may cost less",
+    });
+    const home = ride(ST_PANCRAS, STRATFORD);
+    expect(price([home], { homebound: true }).gbp).toBe(64.13);
+  });
+
+  it.each([
+    ["none", LATE, 44.2],
+    // 3.35 each way off-peak, but the full fare at peak times.
+    ["anytime", LATE, 29.03],
+    ["anytime", undefined, 64.13],
+    ["senior", undefined, 64.13],
+    // 4.90 each way.
+    ["disabled", undefined, 42.47],
+  ] as const)("prices railcard %s at %o", (railcard, times, gbp) => {
+    expect(price([highSpeed], { railcard, times }).gbp).toBe(gbp);
+  });
+
+  it("adds a separate fare for the rest of the trip", () => {
+    // 2 x (7.40 + 3.10) a day is over the 8.90 daily cap for Zones 1-2.
+    expect(price([highSpeed, tube])).toEqual({
+      gbp: 91,
+      upTo: undefined,
+      note: "High-speed train, \u00a314.80 a day, not capped. Pay as you go, Zone 1",
+    });
+    expect(price([highSpeed, tube]).gbp).toBeCloseTo(
+      price([highSpeed]).gbp! + price([tube]).gbp!,
+      1,
+    );
+  });
+
+  it("charges each train by when it leaves", () => {
+    // The Tube ride before work starts at 09:35, but the train is at 09:25.
+    const times = { morningArriveMins: 9 * 60 + 45, eveningDepartMins: 20 * 60 };
+    // 7.40 + 5.10 + 3.00 + 3.00 a day.
+    expect(price([highSpeed, tube], { times }).gbp).toBe(80.17);
+  });
+
+  it.each([
+    ["Ebbsfleet International", ST_PANCRAS, [STRATFORD], "Ebbsfleet International"],
+    ["Gravesend", STRATFORD, ["Ebbsfleet International"], "Gravesend"],
+    ["Rochester", "Gravesend", ["Strood"], "Rochester"],
+  ])("gives no price from %s to %s", (from, to, via, closed) => {
+    const none = {
+      gbp: null,
+      note: `Fare not known, as ${closed} has no contactless`,
+    };
+    expect(price([ride(from, to, via)])).toEqual(none);
+    expect(price([ride(from, to, via), tube])).toEqual(none);
+  });
+});

@@ -56,8 +56,9 @@ _TFL_IDS = {
     "910GVICTRIA": "910GVICTRIC",
     "910GWATFDJ": "910GWATFJDC",
 }
-# Only high-speed trains and trains abroad use these platforms.
-_LEFT_OUT = {"910GSTFODOM", "910GSTFORDI", "910GSTPANCI", "910GEBSFDOM"}
+# Only high-speed trains, which highSpeedFares.ts prices, and trains abroad use
+# these platforms.
+_LEFT_OUT = {"910GSTFODOM", "910GSTFORDI", "910GSTPANCI"}
 _CANARY_WHARF = "910GCANWHRF"
 _ZONE_1 = ("940GZZLUOXC", "940GZZLUBNK")
 # National Rail serves the first four too, and that can make them cheaper than the

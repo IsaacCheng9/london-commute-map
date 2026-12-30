@@ -83,6 +83,8 @@ const NATIONAL_RAIL_OPERATORS: ReadonlySet<string> = new Set([
   "Great Northern",
   "South Western Railway",
   "Southeastern",
+  // Only within Kent, as highSpeedFares.ts prices the rest.
+  "Southeastern High Speed",
   "Southern",
   "Thameslink",
 ]);
@@ -195,8 +197,11 @@ export function getNationalRailException(ride: RailRide): string | null {
   if (operator === "Heathrow Express" || operator === "Gatwick Express") {
     return `Special fares apply on the ${operator}`;
   }
-  // Only Southeastern's high-speed trains use this station.
-  if (ride.stops.some((stop) => stationKey(stop) === "stratfordinternational")) {
+  // Older snapshots don't tell high-speed trains apart, but only they stop here.
+  if (
+    operator === "Southeastern" &&
+    ride.stops.some((stop) => stationKey(stop) === "stratfordinternational")
+  ) {
     return "Special fares apply on high-speed trains";
   }
   return NATIONAL_RAIL_OPERATORS.has(operator) ||
