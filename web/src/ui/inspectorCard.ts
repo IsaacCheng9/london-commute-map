@@ -936,11 +936,13 @@ export class HexInspectorCard {
     const label = document.createElement("span");
     label.className = "inspector-quick-trips__label";
     label.textContent = "Quick Trips (P90)";
-    explain(label, notes.trips);
+    explain(
+      label,
+      hasGatwick ? `${notes.trips} ${GATWICK_ESTIMATE_NOTE}` : notes.trips,
+    );
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(" \u00b7 ");
-    if (hasGatwick) value.title = GATWICK_ESTIMATE_NOTE;
     section.append(label, value);
     for (const place of places) {
       const row = document.createElement("div");

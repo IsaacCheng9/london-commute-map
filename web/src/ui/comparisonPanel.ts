@@ -1286,7 +1286,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Soho / Heathrow / Gatwick est. (P90)";
-      explain(labelTh, notes.trips);
+      explain(labelTh, `${notes.trips} ${GATWICK_ESTIMATE_NOTE}`);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1312,7 +1312,7 @@ export class ComparisonPanel {
           const heathrow = formatCompactMinutes(qt.heathrowP90Mins);
           const gatwick = formatCompactMinutes(qt.gatwickP90Mins);
           main.textContent = `${soho} / ${heathrow} / ${gatwick}`;
-          main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90 \u00b7 Gatwick est. ${gatwick}. ${GATWICK_ESTIMATE_NOTE}`;
+          main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90 \u00b7 Gatwick est. ${gatwick}`;
         }
         td.append(main);
         tr.append(td);

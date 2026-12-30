@@ -5,6 +5,7 @@ import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { notes } from "../src/ui/figureInfo";
 import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../src/worker/gatwick";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
@@ -332,8 +333,11 @@ describe("Gatwick estimate text", () => {
     expect(value.textContent).toBe(
       "Soho 24m \u00b7 Heathrow 24m \u00b7 Gatwick est. 74m",
     );
-    expect(value.title).toBe(GATWICK_ESTIMATE_NOTE);
-    expect(value.title).toContain("doesn't include National Rail delays");
+    const info = host.querySelector(".inspector-quick-trips .figure-info")!;
+    expect(info.getAttribute("aria-description")).toBe(
+      `${notes.trips} ${GATWICK_ESTIMATE_NOTE}`,
+    );
+    expect(GATWICK_ESTIMATE_NOTE).toContain("doesn't include National Rail delays");
     expect(
       [...host.querySelectorAll(".inspector-quick-trips__place")].map(
         (row) => row.textContent,
@@ -342,11 +346,11 @@ describe("Gatwick estimate text", () => {
   });
 
   it("leaves Gatwick out of area details when it has no route", () => {
-    const value = renderCard(explanation(null)).querySelector<HTMLElement>(
-      ".inspector-quick-trips__value",
-    )!;
+    const host = renderCard(explanation(null));
+    const value = host.querySelector(".inspector-quick-trips__value")!;
     expect(value.textContent).toBe("Soho 24m \u00b7 Heathrow 24m");
-    expect(value.title).toBe("");
+    const info = host.querySelector(".inspector-quick-trips .figure-info")!;
+    expect(info.getAttribute("aria-description")).toBe(notes.trips);
   });
 
   it("labels the estimate in the comparison table", () => {
@@ -355,9 +359,10 @@ describe("Gatwick estimate text", () => {
       ["Soho / Heathrow / Gatwick est. (P90)", "24m / 24m / 74m"],
     ]);
     expect(
-      root.querySelector<HTMLElement>('[data-metric="quick-trips"] td span')!
-        .title,
-    ).toContain(`Gatwick est. 74m. ${GATWICK_ESTIMATE_NOTE}`);
+      root
+        .querySelector('[data-metric="quick-trips"] .figure-info')!
+        .getAttribute("aria-description"),
+    ).toBe(`${notes.trips} ${GATWICK_ESTIMATE_NOTE}`);
     expect(rows("quick-trip-place")).toEqual([
       ["Flight (P90)", "est. 74m"],
       ["Gatwick Road (P90)", "31m"],

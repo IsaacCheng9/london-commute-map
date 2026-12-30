@@ -13,9 +13,9 @@ export const GATWICK_PIN: PinInput = {
  *
  * Only National Rail serves Gatwick and its timetables are not loaded, so add
  * the rail feed's minimum change (15, 10 and 5 minutes) less the walk out of
- * the station that the route already counts (4, 4 and 1), the longest usual gap
- * between trains and the longest usual journey: Victoria 11 + 8 + 32, London
- * Bridge 6 + 20 + 29, East Croydon 4 + 8 + 15. Train delays are not included.
+ * the station that the route already counts (4, 4 and 1), and the longest usual
+ * wait and train time together: Victoria 11 + 8 + 32, London Bridge 6 + 20 + 29,
+ * East Croydon 4 + 8 + 15. Train delays are not included.
  *
  * Sources, checked on 30 December 2026: the National Rail timetable feed
  * (RJTTF066) for direct weekday trains reaching Gatwick between 08:00 and
