@@ -34,7 +34,7 @@ describe("propertyLinks", () => {
     expect(links1Bed).toEqual([
       {
         label: "Rightmove",
-        href: "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11",
+        href: "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=2250",
       },
       {
         label: "Zoopla",
@@ -47,6 +47,9 @@ describe("propertyLinks", () => {
     ]);
 
     const links2Bed = buildPropertyLinks("E14", "2bed", 2750);
+    expect(links2Bed[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=E14&minBedrooms=2&maxBedrooms=2&maxPrice=2750",
+    );
     expect(links2Bed[1]?.href).toBe(
       "https://www.zoopla.co.uk/to-rent/property/e14/?beds_min=2&beds_max=2&price_max=2750",
     );
@@ -55,11 +58,26 @@ describe("propertyLinks", () => {
     );
 
     const links3Bed = buildPropertyLinks("SE10", "3bed", 3400);
+    expect(links3Bed[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SE10&minBedrooms=3&maxBedrooms=3&maxPrice=3500",
+    );
     expect(links3Bed[1]?.href).toBe(
       "https://www.zoopla.co.uk/to-rent/property/se10/?beds_min=3&beds_max=3&price_max=3400",
     );
     expect(links3Bed[2]?.href).toBe(
       "https://www.openrent.co.uk/properties-to-rent/se10?term=SE10&bedrooms_min=3&bedrooms_max=3&prices_max=3400",
+    );
+  });
+
+  it("snaps Rightmove maxPrice up to standard monthly rent dropdown options", () => {
+    expect(buildPropertyLinks("SW11", "1bed", 1600)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=1750",
+    );
+    expect(buildPropertyLinks("SW11", "1bed", 2500)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=2500",
+    );
+    expect(buildPropertyLinks("SW11", "1bed", 2600)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=2750",
     );
   });
 
@@ -89,6 +107,9 @@ describe("propertyLinks", () => {
       "2bed",
       MAX_RENT_UNCAPPED_GBP + 500,
     );
+    expect(uncapped2Bed[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=W4&minBedrooms=2&maxBedrooms=2",
+    );
     expect(uncapped2Bed[1]?.href).toBe(
       "https://www.zoopla.co.uk/to-rent/property/w4/?beds_min=2&beds_max=2",
     );
@@ -97,6 +118,9 @@ describe("propertyLinks", () => {
     );
 
     const cappedAll = buildPropertyLinks("SW4", "all", 1900);
+    expect(cappedAll[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW4&maxPrice=2000",
+    );
     expect(cappedAll[1]?.href).toBe(
       "https://www.zoopla.co.uk/to-rent/property/sw4/?price_max=1900",
     );

@@ -6363,10 +6363,10 @@ describe("routerWorker message handler", () => {
         },
         hexH3Indices: ordered,
         boroughNameIdx: new Uint16Array(
-          ordered.map((h) => (h === homeHex ? 1 : 3)),
+          ordered.map((h) => (h === homeHex ? 3 : 4)),
         ),
         outcodeIdx: new Uint16Array(
-          ordered.map((h) => (h === homeHex ? 2 : 4)),
+          ordered.map((h) => (h === homeHex ? 1 : 2)),
         ),
         councilTaxBandDGbp: new Uint16Array(
           ordered.map((h) => (h === homeHex ? 1015 : 0)),
@@ -6392,7 +6392,7 @@ describe("routerWorker message handler", () => {
         pm25Ugm3X10: new Uint16Array(
           ordered.map((h) => (h === homeHex ? 98 : 0)),
         ),
-        stringTable: ["", "Wandsworth", "SW11", "Westminster", "W1F"],
+        stringTable: ["", "SW11", "W1F", "Wandsworth", "Westminster"],
       },
     };
 

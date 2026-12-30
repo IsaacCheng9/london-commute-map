@@ -628,6 +628,17 @@ export function parseCrimeBinary(
   };
 }
 
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const minLen = Math.min(a.byteLength, b.byteLength);
+  for (let i = 0; i < minLen; i += 1) {
+    const diff = a[i]! - b[i]!;
+    if (diff !== 0) {
+      return diff;
+    }
+  }
+  return a.byteLength - b.byteLength;
+}
+
 /**
  * Parse and validate an LCMN (neighbourhood.bin) v1 columnar binary snapshot.
  */
@@ -725,6 +736,7 @@ export function parseNeighbourhoodBinary(
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const stringTable: string[] = [];
+  let prevSlice: Uint8Array | null = null;
   for (let idx = 0; idx < strCount; idx += 1) {
     if (offset >= bytes.byteLength) {
       throw new Error(`Truncated LCMN string table at entry ${idx}.`);
@@ -734,9 +746,10 @@ export function parseNeighbourhoodBinary(
     if (offset + byteLen > bytes.byteLength) {
       throw new Error(`Truncated LCMN string entry ${idx}.`);
     }
+    const slice = bytes.subarray(offset, offset + byteLen);
     let decoded: string;
     try {
-      decoded = decoder.decode(bytes.subarray(offset, offset + byteLen));
+      decoded = decoder.decode(slice);
     } catch {
       throw new Error(`Invalid UTF-8 in LCMN string entry ${idx}.`);
     }
@@ -749,6 +762,13 @@ export function parseNeighbourhoodBinary(
       }
     } else if (decoded.length === 0) {
       throw new Error(`LCMN string_table[${idx}] must be non-empty.`);
+    } else {
+      if (idx > 1 && prevSlice !== null && compareBytes(slice, prevSlice) <= 0) {
+        throw new Error(
+          `LCMN string table must be unique and sorted at index ${idx}.`,
+        );
+      }
+      prevSlice = slice;
     }
     stringTable.push(decoded);
   }

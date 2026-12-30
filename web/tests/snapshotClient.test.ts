@@ -2195,8 +2195,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
 
     const multiBuf = buildRawLcmn({
       h3Values: sortedBigInts,
-      boroughNameIdx: [1, 3],
-      outcodeIdx: [2, 4],
+      boroughNameIdx: [4, 3],
+      outcodeIdx: [2, 1],
       councilTaxBandDGbp: [1015, 0],
       parkWalkMins: [0, NEIGHBOURHOOD_NO_DATA_U8],
       supermarketWalkMins: [2, 5],
@@ -2205,7 +2205,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       medianDownloadMbps: [0, 145],
       no2Ugm3X10: [224, 0],
       pm25Ugm3X10: [98, 106],
-      stringTable: ["", "Wandsworth", "SW11", "Tower Hamlets", "E14"],
+      stringTable: ["", "E14", "SW11", "Tower Hamlets", "Wandsworth"],
     });
     const parsed = parseNeighbourhoodBinary(multiBuf);
     expect(parsed.header.magic).toBe("LCMN");
@@ -2213,8 +2213,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(parsed.header.flags).toBe(0);
     expect(parsed.header.numHexes).toBe(2);
     expect(parsed.hexH3Indices).toEqual(sortedHexes);
-    expect(Array.from(parsed.boroughNameIdx)).toEqual([1, 3]);
-    expect(Array.from(parsed.outcodeIdx)).toEqual([2, 4]);
+    expect(Array.from(parsed.boroughNameIdx)).toEqual([4, 3]);
+    expect(Array.from(parsed.outcodeIdx)).toEqual([2, 1]);
     expect(Array.from(parsed.councilTaxBandDGbp)).toEqual([1015, 0]);
     expect(Array.from(parsed.parkWalkMins)).toEqual([
       0,
@@ -2234,16 +2234,16 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(Array.from(parsed.pm25Ugm3X10)).toEqual([98, 106]);
     expect(parsed.stringTable).toEqual([
       "",
-      "Wandsworth",
+      "E14",
       "SW11",
       "Tower Hamlets",
-      "E14",
+      "Wandsworth",
     ]);
 
     const oneHexBase = {
       h3Values: [sortedBigInts[0]!],
-      boroughNameIdx: [1],
-      outcodeIdx: [2],
+      boroughNameIdx: [2],
+      outcodeIdx: [1],
       councilTaxBandDGbp: [1015],
       parkWalkMins: [4],
       supermarketWalkMins: [2],
@@ -2252,7 +2252,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       medianDownloadMbps: [0],
       no2Ugm3X10: [224],
       pm25Ugm3X10: [98],
-      stringTable: ["", "Wandsworth", "SW11"],
+      stringTable: ["", "SW11", "Wandsworth"],
     };
 
     // Truncated header, wrong magic, version, flags.
@@ -2285,8 +2285,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       parseNeighbourhoodBinary(
         buildRawLcmn({
           h3Values: [sortedBigInts[1]!, sortedBigInts[0]!],
-          boroughNameIdx: [1, 1],
-          outcodeIdx: [2, 2],
+          boroughNameIdx: [2, 2],
+          outcodeIdx: [1, 1],
           councilTaxBandDGbp: [1015, 1015],
           parkWalkMins: [4, 4],
           supermarketWalkMins: [2, 2],
@@ -2295,7 +2295,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
           medianDownloadMbps: [0, 0],
           no2Ugm3X10: [200, 200],
           pm25Ugm3X10: [90, 90],
-          stringTable: ["", "Wandsworth", "SW11"],
+          stringTable: ["", "SW11", "Wandsworth"],
         }),
       ),
     ).toThrow(/strictly ascending/i);
@@ -2352,6 +2352,22 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         }),
       ),
     ).toThrow(/string_table\[1\]/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          stringTable: ["", "Wandsworth", "SW11"],
+        }),
+      ),
+    ).toThrow(/unique and sorted at index 2/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          stringTable: ["", "SW11", "SW11"],
+        }),
+      ),
+    ).toThrow(/unique and sorted at index 2/);
     expect(() =>
       parseNeighbourhoodBinary(
         buildRawLcmn({
@@ -2415,8 +2431,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     const assets = makeBinaryAssets();
     const nbBuf = buildRawLcmn({
       h3Values: sortedBigInts,
-      boroughNameIdx: [1, 3],
-      outcodeIdx: [2, 4],
+      boroughNameIdx: [4, 3],
+      outcodeIdx: [2, 1],
       councilTaxBandDGbp: [1015, 1740],
       parkWalkMins: [4, 5],
       supermarketWalkMins: [2, 3],
@@ -2425,7 +2441,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       medianDownloadMbps: [0, 0],
       no2Ugm3X10: [224, 251],
       pm25Ugm3X10: [98, 106],
-      stringTable: ["", "Wandsworth", "SW11", "Tower Hamlets", "E14"],
+      stringTable: ["", "E14", "SW11", "Tower Hamlets", "Wandsworth"],
     });
 
     const requestedUrls: string[] = [];
@@ -2455,10 +2471,10 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(withNb.neighbourhood?.hexH3Indices).toEqual(sortedHexes);
     expect(withNb.neighbourhood?.stringTable).toEqual([
       "",
-      "Wandsworth",
+      "E14",
       "SW11",
       "Tower Hamlets",
-      "E14",
+      "Wandsworth",
     ]);
 
     // Skip neighbourhood.bin when manifest.hasNeighbourhood is false.

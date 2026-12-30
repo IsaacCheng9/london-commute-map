@@ -8,6 +8,12 @@ export interface PropertyListingLink {
 
 const UK_OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
 
+// Standard Rightmove monthly rent dropdown options up to MAX_RENT_UNCAPPED_GBP.
+const RIGHTMOVE_MAX_PRICES = [
+  100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1250, 1300,
+  1400, 1500, 1750, 2000, 2250, 2500, 2750, 3000, 3250, 3500, 3750, 4000,
+] as const;
+
 /** Normalise and validate a UK postcode outcode (e.g. "sw4 " -> "SW4"). */
 export function normalizeOutcode(raw: string | undefined): string | null {
   if (!raw) return null;
@@ -26,6 +32,19 @@ function bedroomCountForBand(band: RentBedroomBand): number | null {
     case "all":
       return null;
   }
+}
+
+/**
+ * Snap a monthly rent cap up to the next Rightmove dropdown step so unlisted
+ * maxPrice query values are not silently ignored.
+ */
+function snapRightmoveMaxPrice(maxRentGbp: number): number {
+  for (const step of RIGHTMOVE_MAX_PRICES) {
+    if (step >= maxRentGbp) {
+      return step;
+    }
+  }
+  return RIGHTMOVE_MAX_PRICES[RIGHTMOVE_MAX_PRICES.length - 1]!;
 }
 
 /**
@@ -51,7 +70,16 @@ export function buildPropertyLinks(
       ? Math.round(maxRentGbp)
       : null;
 
-  const rightmoveHref = `https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=${encodeURIComponent(cleaned)}`;
+  const rightmoveParams = new URLSearchParams();
+  rightmoveParams.set("searchLocation", cleaned);
+  if (beds !== null) {
+    rightmoveParams.set("minBedrooms", String(beds));
+    rightmoveParams.set("maxBedrooms", String(beds));
+  }
+  if (cappedRent !== null) {
+    rightmoveParams.set("maxPrice", String(snapRightmoveMaxPrice(cappedRent)));
+  }
+  const rightmoveHref = `https://www.rightmove.co.uk/property-to-rent/search.html?${rightmoveParams.toString()}`;
 
   const zooplaParams = new URLSearchParams();
   if (beds !== null) {

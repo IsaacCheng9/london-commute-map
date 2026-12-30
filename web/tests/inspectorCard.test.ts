@@ -1526,7 +1526,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       expect(a.rel).toBe("noopener noreferrer");
     }
     expect(links[0]?.href).toBe(
-      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11",
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=2500",
     );
     expect(links[1]?.href).toBe(
       "https://www.zoopla.co.uk/to-rent/property/sw11/?beds_min=1&beds_max=1&price_max=2500",
