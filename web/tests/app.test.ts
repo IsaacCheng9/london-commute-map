@@ -6629,6 +6629,14 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
 
     // Transit network loaded once from INIT_READY and initially visible per ?lines=1.
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "transit-network-lines",
+        layout: expect.objectContaining({
+          visibility: "visible",
+        }),
+      }),
+    );
     expect(
       sourceSetData.get("transit-network-lines")?.mock.calls.at(-1)?.[0],
     ).toEqual(demoOverlay.lines);

@@ -627,6 +627,158 @@ describe("transitNetwork", () => {
     expect(upminsterStation?.properties.color).toBe(TFL_LINE_COLORS.district);
   });
 
+  it("sums trip counts across multiple routes on the same line before applying thresholds", () => {
+    const stopNames = [
+      "Earl's Court",
+      "High Street Kensington",
+      "Kensington (Olympia) (District)",
+      "Hammersmith",
+      "Aldgate East",
+      "Barking",
+      "Upminster",
+    ];
+    const coords = new Map<string, readonly [number, number]>([
+      ["Earl's Court", [-0.1933, 51.492]],
+      ["High Street Kensington", [-0.1925, 51.5009]],
+      ["Kensington (Olympia)", [-0.21, 51.4976]],
+      ["Hammersmith", [-0.2244, 51.4936]],
+      ["Aldgate East", [-0.0726, 51.5154]],
+      ["Barking", [0.0809, 51.5396]],
+      ["Upminster", [0.251, 51.559]],
+    ]);
+
+    const lcmt = buildLcmtV1(stopNames, [
+      // District trunk: 400 trips.
+      {
+        name: "District line to High Street Kensington",
+        mode: 0,
+        lineId: 0,
+        stops: [0, 1],
+        trips: makeTrips(400, 2),
+      },
+      // Unshared District branch split across two directions: 2/400 (0.5%) and 3/400 (0.75%)
+      // are each below 1%, but summed 5/400 (1.25%) exceeds 1% -> retained.
+      {
+        name: "District line to Kensington (Olympia)",
+        mode: 0,
+        lineId: 0,
+        stops: [0, 2],
+        trips: makeTrips(2, 2),
+      },
+      {
+        name: "District line to Earl's Court",
+        mode: 0,
+        lineId: 0,
+        stops: [2, 0],
+        trips: makeTrips(3, 2),
+      },
+      // Dominant District service on Barking-Upminster: 150 trips.
+      {
+        name: "District line to Upminster",
+        mode: 0,
+        lineId: 0,
+        stops: [5, 6],
+        trips: makeTrips(150, 2),
+      },
+      // Hammersmith & City trunk: 165 trips.
+      {
+        name: "Hammersmith & City line to Aldgate East",
+        mode: 0,
+        lineId: 1,
+        stops: [3, 4],
+        trips: makeTrips(165, 2),
+      },
+      // Shared H&C branch split across two directions: 5/165 (3.03%) each is below 5%,
+      // but summed 10/165 (6.06%) exceeds 5% -> retained.
+      {
+        name: "Hammersmith & City line to Upminster",
+        mode: 0,
+        lineId: 1,
+        stops: [5, 6],
+        trips: makeTrips(5, 2),
+      },
+      {
+        name: "Hammersmith & City line to Barking",
+        mode: 0,
+        lineId: 1,
+        stops: [6, 5],
+        trips: makeTrips(5, 2),
+      },
+    ]);
+
+    const overlay = extractTransitNetworkFromTimetable(lcmt, coords);
+
+    expect(
+      overlay.lines.features.map((f) => ({
+        lineName: f.properties.lineName,
+        coordinates: f.geometry.coordinates,
+      })),
+    ).toEqual([
+      {
+        lineName: "District",
+        coordinates: [
+          coords.get("Earl's Court"),
+          coords.get("High Street Kensington"),
+        ],
+      },
+      {
+        lineName: "District",
+        coordinates: [
+          coords.get("Earl's Court"),
+          coords.get("Kensington (Olympia)"),
+        ],
+      },
+      {
+        lineName: "District",
+        coordinates: [coords.get("Barking"), coords.get("Upminster")],
+      },
+      {
+        lineName: "Hammersmith & City",
+        coordinates: [coords.get("Hammersmith"), coords.get("Aldgate East")],
+      },
+      {
+        lineName: "Hammersmith & City",
+        coordinates: [coords.get("Barking"), coords.get("Upminster")],
+      },
+    ]);
+  });
+
+  it("preserves full parenthesised entrance names when no platform suffix matches", () => {
+    const stopNames = [
+      "Earl's Court",
+      "Kensington (Olympia)",
+      "Kensington (Olympia) (District)",
+    ];
+    const coords = new Map<string, readonly [number, number]>([
+      ["Earl's Court", [-0.1933, 51.492]],
+      ["Kensington (Olympia)", [-0.21, 51.4976]],
+    ]);
+
+    const lcmt = buildLcmtV1(stopNames, [
+      // Entrance stop with parenthesised name directly in route_stops.
+      {
+        name: "District line to Kensington (Olympia)",
+        mode: 0,
+        lineId: 0,
+        stops: [0, 1],
+      },
+      // Opposite direction using the platform-suffixed stop name -> deduplicates onto the same station.
+      {
+        name: "District line to Earl's Court",
+        mode: 0,
+        lineId: 0,
+        stops: [2, 0],
+      },
+    ]);
+
+    const overlay = extractTransitNetworkFromTimetable(lcmt, coords);
+
+    expect(overlay.lines.features).toHaveLength(1);
+    expect(
+      overlay.stations.features.map((s) => s.properties.name).sort(),
+    ).toEqual(["Earl's Court", "Kensington (Olympia)"]);
+  });
+
   it("provides a realistic TfL Tube, DLR, Elizabeth, and Overground overlay in LondonDemoEngine", () => {
     const demo = new LondonDemoEngine();
     const overlay = demo.getTransitNetwork();

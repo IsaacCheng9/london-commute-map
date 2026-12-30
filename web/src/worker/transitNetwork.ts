@@ -569,12 +569,18 @@ export function extractTransitNetworkFromTimetable(
   } | null => {
     const rawName = stopNames[stopId];
     if (!rawName) return null;
-    const canonicalName = stripPlatformSuffix(rawName) ?? rawName.trim();
-    if (!canonicalName) return null;
-    const coords =
-      stopCoordsByName.get(canonicalName) ?? stopCoordsByName.get(rawName);
+    const stripped = stripPlatformSuffix(rawName);
+    if (stripped) {
+      const strippedCoords = stopCoordsByName.get(stripped);
+      if (strippedCoords) {
+        return { name: stripped, coords: strippedCoords };
+      }
+    }
+    const trimmed = rawName.trim();
+    if (!trimmed) return null;
+    const coords = stopCoordsByName.get(trimmed) ?? stopCoordsByName.get(rawName);
     if (!coords) return null;
-    return { name: canonicalName, coords };
+    return { name: trimmed, coords };
   };
 
   const segments: TransitSegmentInput[] = [];

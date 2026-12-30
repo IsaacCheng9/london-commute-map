@@ -8,7 +8,6 @@ import {
 } from "./directWalk";
 import {
   buildTransitNetworkOverlay,
-  type TransitNetworkMode,
   type TransitNetworkOverlay,
   type TransitSegmentInput,
 } from "./transitNetwork";
@@ -1882,7 +1881,6 @@ export class LondonDemoEngine {
   private readonly hexCells: readonly HexGeometryMeta[];
   private readonly hexById: ReadonlyMap<string, HexGeometryMeta>;
   private readonly routeCache = new Map<string, ModeRouteTable>();
-  private cachedTransitNetwork: TransitNetworkOverlay | null = null;
 
   constructor() {
     const stationMap = new Map<string, StationDef>();
@@ -2113,9 +2111,6 @@ export class LondonDemoEngine {
   }
 
   public getTransitNetwork(): TransitNetworkOverlay {
-    if (this.cachedTransitNetwork) {
-      return this.cachedTransitNetwork;
-    }
     const segments: TransitSegmentInput[] = [];
     for (const edge of EDGES) {
       const line = LINES[edge.lineId];
@@ -2135,15 +2130,14 @@ export class LondonDemoEngine {
       }
       segments.push({
         rawLineName: line.name,
-        mode: line.mode as TransitNetworkMode,
+        mode: line.mode,
         fromName: fromStation.name,
         toName: toStation.name,
         fromCoords: [fromStation.lng, fromStation.lat],
         toCoords: [toStation.lng, toStation.lat],
       });
     }
-    this.cachedTransitNetwork = buildTransitNetworkOverlay(segments);
-    return this.cachedTransitNetwork;
+    return buildTransitNetworkOverlay(segments);
   }
 
   public getStationHex(stationId: string): string | null {
