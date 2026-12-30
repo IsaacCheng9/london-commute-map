@@ -2248,8 +2248,8 @@ describe("HexInspectorCard live TfL leg badges", () => {
 describe("HexInspectorCard explanations", () => {
   it.each([
     ["Commute Times (Weekday Morning)", {}, notes.times],
-    ["Partial monthly cost", { councilTaxBandDGbp: 1015 }, costNote(false)],
-    ["Partial monthly cost", { councilTaxBandDGbp: 1015, boroughRentTrend: null }, costNote(true)],
+    ["Partial monthly cost", { councilTaxBandDGbp: 1015 }, costNote(false, false)],
+    ["Partial monthly cost", { councilTaxBandDGbp: 1015, boroughRentTrend: null }, costNote(true, false)],
     ["Neighbourhood", { gymWalkMins: 6 }, notes.amenities],
     [
       "Neighbourhood",

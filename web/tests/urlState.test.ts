@@ -805,6 +805,19 @@ describe("urlState", () => {
     expect(hasUrlState("?days=3")).toBe(true);
   });
 
+  it("round-trips the railcard, omits none, and ignores unknown ones", () => {
+    const base = createInitialAppState();
+    expect(serializeUrlState(base)).toBe("");
+    for (const railcard of ["standard", "disabled"] as const) {
+      const query = serializeUrlState(withPatch({ railcard }));
+      expect(query).toBe(`?railcard=${railcard}`);
+      expect(parseUrlState(query, base).railcard).toBe(railcard);
+    }
+    for (const invalid of ["", "yes", "toString"]) {
+      expect(parseUrlState(`?railcard=${invalid}`, base)).toEqual(base);
+    }
+  });
+
   it("round-trips Best match weight presets and custom triples via w= while omitting Balanced", () => {
     const base = createInitialAppState();
     expect(base.shortlistWeights).toEqual({

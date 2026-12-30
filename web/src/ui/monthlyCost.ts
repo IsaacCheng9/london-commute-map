@@ -1,5 +1,7 @@
 import {
+  DEFAULT_COMMUTE_TIMES,
   getMonthlyCouncilTaxGbp,
+  type CommuteTimes,
   type HexExplanation,
   type RouteLeg,
   type TransitMode,
@@ -13,10 +15,13 @@ import {
 import {
   getNationalRailException,
   getNationalRailFares,
+  type Fares,
   type PricesByZone,
   type RailRide,
 } from "./nationalRailFares";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
+import { applyRailcard, DEFAULT_RAILCARD, type Railcard } from "./railcard";
+import type { TravelOptions } from "./travelMenus";
 
 /*
  * Update every price in this file when TfL changes fares, usually each March.
@@ -59,30 +64,43 @@ export const BUS_TRAM_PASS_GBP = 100.3;
 /** Adult pay as you go bus or tram fare in GBP, from the same page and date. */
 export const BUS_TRAM_FARE_GBP = 1.85;
 
-/** Most that buses and trams cost in a day, with or without rail trips. */
+/** Most that buses and trams cost in a day, or the price of three fares. */
 export const BUS_TRAM_DAILY_CAP_GBP = 5.55;
 
 /** The Hopper fare makes more buses and trams free for an hour. */
 const HOPPER_MINS = 60;
 
 /**
- * Adult peak pay as you go fares in GBP for one TfL rail journey, by lowest
- * then highest zone travelled through.
+ * Adult pay as you go fares in GBP for one TfL rail journey, by lowest then
+ * highest zone travelled through.
  *
  * Source: Tables A1 and A4 of TfL's advice for Mayor's decision MD3464, in
  * force from 1 March 2026: https://www.london.gov.uk/media/111831/download
  * Check a pair of stations at https://tfl.gov.uk/fares/find-fares.
  */
-export const PEAK_FARE_GBP: PricesByZone = {
-  1: { 1: 3.1, 2: 3.6, 3: 3.9, 4: 4.8, 5: 5.3, 6: 5.9, 7: 7.1, 8: 8.7, 9: 8.8 },
-  2: { 2: 2.3, 3: 2.5, 4: 3.2, 5: 3.4, 6: 3.8, 7: 5.2, 8: 5.9, 9: 5.9 },
-  3: { 3: 2.3, 4: 2.5, 5: 3.2, 6: 3.4, 7: 4.2, 8: 5.1, 9: 5.3 },
-  4: { 4: 2.3, 5: 2.5, 6: 3.2, 7: 3.4, 8: 4.2, 9: 4.3 },
-  5: { 5: 2.3, 6: 2.5, 7: 3.1, 8: 3.4, 9: 3.7 },
-  6: { 6: 2.3, 7: 2.3, 8: 3.1, 9: 3.2 },
-  7: { 7: 2.1, 8: 2.3, 9: 2.4 },
-  8: { 8: 2.1, 9: 2.3 },
-  9: { 9: 2.1 },
+export const TFL_FARES: Fares = {
+  peak: {
+    1: { 1: 3.1, 2: 3.6, 3: 3.9, 4: 4.8, 5: 5.3, 6: 5.9, 7: 7.1, 8: 8.7, 9: 8.8 },
+    2: { 2: 2.3, 3: 2.5, 4: 3.2, 5: 3.4, 6: 3.8, 7: 5.2, 8: 5.9, 9: 5.9 },
+    3: { 3: 2.3, 4: 2.5, 5: 3.2, 6: 3.4, 7: 4.2, 8: 5.1, 9: 5.3 },
+    4: { 4: 2.3, 5: 2.5, 6: 3.2, 7: 3.4, 8: 4.2, 9: 4.3 },
+    5: { 5: 2.3, 6: 2.5, 7: 3.1, 8: 3.4, 9: 3.7 },
+    6: { 6: 2.3, 7: 2.3, 8: 3.1, 9: 3.2 },
+    7: { 7: 2.1, 8: 2.3, 9: 2.4 },
+    8: { 8: 2.1, 9: 2.3 },
+    9: { 9: 2.1 },
+  },
+  offPeak: {
+    1: { 1: 3, 2: 3.1, 3: 3.3, 4: 3.6, 5: 3.8, 6: 4, 7: 5.2, 8: 5.2, 9: 5.3 },
+    2: { 2: 2.2, 3: 2.3, 4: 2.4, 5: 2.5, 6: 2.6, 7: 3.7, 8: 3.8, 9: 3.8 },
+    3: { 3: 2.2, 4: 2.3, 5: 2.4, 6: 2.5, 7: 2.4, 8: 2.4, 9: 2.4 },
+    4: { 4: 2.2, 5: 2.3, 6: 2.4, 7: 2.4, 8: 2.4, 9: 2.4 },
+    5: { 5: 2.2, 6: 2.3, 7: 2.4, 8: 2.4, 9: 2.4 },
+    6: { 6: 2.2, 7: 2.1, 8: 2.3, 9: 2.4 },
+    7: { 7: 2, 8: 2.1, 9: 2.2 },
+    8: { 8: 2, 9: 2.1 },
+    9: { 9: 2 },
+  },
 };
 
 /**
@@ -100,6 +118,9 @@ export const PEAK_FARE_GBP: PricesByZone = {
 export const DAILY_CAP_GBP = [
   8.9, 8.9, 10.5, 12.8, 15.3, 16.3, 17.8, 21, 23.3,
 ] as const;
+
+/** Most that a day's off-peak trips cost, however far they go. */
+const OFF_PEAK_CAP_GBP = 16.3;
 
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
@@ -159,37 +180,85 @@ function getFareException(
   return parseInt(zone, 10) > 6 ? `Fare not confirmed for ${stop}` : null;
 }
 
-/** Return the adult peak fare for one journey, or why it has no price. */
-export function getRailFareGbp(rides: readonly RailRide[]): number | string {
-  const fares = getNationalRailFares(rides);
-  if (typeof fares === "string") return fares;
-  if (!fares) {
-    const zones = getChargedZones(rides.flatMap((ride) => ride.stops));
-    return getCheapestRange(zones, PEAK_FARE_GBP).gbp;
-  }
-  const zones = fares.stops.map((stop) => getFareZone(stop)!);
-  return getCheapestRange(zones, fares.prices).gbp + fares.extraGbp;
+/** Return the adult fare for one journey, or why it has no price. */
+export function getRailFareGbp(
+  rides: readonly RailRide[],
+  offPeak = false,
+): number | string {
+  const found = getNationalRailFares(rides);
+  if (typeof found === "string") return found;
+  const fares = found?.fares ?? TFL_FARES;
+  const zones = found
+    ? found.stops.map((stop) => getFareZone(stop)!)
+    : getChargedZones(rides.flatMap((ride) => ride.stops));
+  // Always choose the zones by peak fares. Some off-peak fares fall as zones
+  // are added, so the cheapest range could include zones the trip never uses.
+  const { gbp, low, high } = getCheapestRange(zones, fares.peak);
+  // Trips between Heathrow and Zone 1 cost the peak fare all day.
+  const peakAllDay =
+    low === 1 &&
+    rides.some((ride) => ride.stops.some((stop) => stop.startsWith("Heathrow")));
+  return offPeak && !peakAllDay ? fares.offPeak[low]![high]! : gbp;
 }
 
-/** Count the fares for buses and trams boarded at these times in minutes. */
-function countBusFares(boardings: readonly number[]): number {
+/** Keep only the bus and tram boardings, in minutes, that cost a fare. */
+function getPaidBoardings(boardings: readonly number[]): number[] {
   let hopperEnd = -Infinity;
-  return boardings.filter((mins) => {
-    if (mins < hopperEnd) return false;
-    hopperEnd = mins + HOPPER_MINS;
-    return true;
-  }).length;
+  return [...boardings]
+    .sort((a, b) => a - b)
+    .filter((mins) => {
+      if (mins < hopperEnd) return false;
+      hopperEnd = mins + HOPPER_MINS;
+      return true;
+    });
+}
+
+/** Peak fares apply on weekdays from 06:30 to 09:29 and 16:00 to 18:59. */
+function isPeak(mins: number): boolean {
+  return (mins >= 390 && mins < 570) || (mins >= 960 && mins < 1140);
+}
+
+/**
+ * Return whether a trip home comes into Zone 1 from outside, so it has no
+ * evening peak. It can end on the edge, such as at Vauxhall, if it goes through
+ * Zone 1 on the way.
+ */
+function comesIntoZone1(
+  rides: readonly RailRide[],
+  work: string,
+  home: string,
+): boolean {
+  return (
+    !getFareZone(work)!.startsWith("1") &&
+    getFareZone(home)!.startsWith("1") &&
+    rides.some((ride) => ride.stops.some((stop) => getFareZone(stop) === "1"))
+  );
+}
+
+export interface RouteCostOptions extends Partial<TravelOptions> {
+  /** When the weekday commute reaches work and leaves it. */
+  readonly times?: CommuteTimes;
+  /** Whether the legs run from work to home. */
+  readonly homebound?: boolean;
+  /** Walk between the workplace and its station, which has no leg. */
+  readonly officeWalkMins?: number;
 }
 
 /**
  * Price one person's commute on a single route for 1 to 5 days a week, using
- * pay as you go or a monthly ticket, whichever is cheaper. Assume peak fares
- * both ways and months of 52/12 weeks.
+ * pay as you go or a monthly ticket, whichever is cheaper. Charge peak or
+ * off-peak fares by when each trip starts, and assume months of 52/12 weeks.
  */
 export function getRouteTravelCost(
   legs: readonly RouteLeg[],
   walkMins: number | undefined,
-  officeDays = DEFAULT_OFFICE_DAYS,
+  {
+    officeDays = DEFAULT_OFFICE_DAYS,
+    railcard = DEFAULT_RAILCARD,
+    times = DEFAULT_COMMUTE_TIMES,
+    homebound = false,
+    officeWalkMins = 0,
+  }: RouteCostOptions = {},
 ): TravelCost {
   if (walkMins === undefined) return { gbp: null, note: "No route available" };
   const rides = legs.filter((leg) => leg.mode !== undefined);
@@ -202,20 +271,25 @@ export function getRouteTravelCost(
 
   // Changing trains keeps one fare going, but a bus or tram ride in between
   // starts another, and so does a walk to a station that TfL does not link.
-  const railJourneys: RailRide[][] = [];
+  const railJourneys: { rides: RailRide[]; start: number; end: number }[] = [];
   let lastRide: RailRide | undefined;
-  const boardings: number[] = [];
-  const homeBoardings: number[] = [];
-  let mins = 0;
+  const busRides: { start: number; end: number }[] = [];
+  // Walks have no departure time, so count back from the first timed ride.
+  const firstTimed = legs.findIndex((leg) => leg.departureMins !== undefined);
+  const routeStart = legs
+    .slice(0, Math.max(0, firstTimed))
+    .reduce(
+      (start, leg) => start - leg.durationMins,
+      legs[firstTimed]?.departureMins ?? 0,
+    );
+  let mins = routeStart;
   for (const leg of legs) {
     // Use the timetable's times when known, so that waits count.
     const start = leg.departureMins ?? mins;
     mins = start + leg.durationMins;
     if (leg.mode === "bus" || leg.mode === "tram") {
       lastRide = undefined;
-      boardings.push(start);
-      // The trip home runs in reverse, so it boards where this ride ends.
-      homeBoardings.unshift(-mins);
+      busRides.push({ start, end: mins });
     } else if (leg.mode !== undefined) {
       // Without the stops passed on the way, a ride through Zone 1 could look
       // like one that avoids it, so give no price instead of one too low.
@@ -236,8 +310,10 @@ export function getRouteTravelCost(
         );
       const unpriced = getNationalRailException(ride);
       if (unpriced) return { gbp: null, note: unpriced };
-      if (!oneFare) railJourneys.push([]);
-      railJourneys.at(-1)!.push(ride);
+      if (!oneFare) railJourneys.push({ rides: [], start, end: mins });
+      const journey = railJourneys.at(-1)!;
+      journey.rides.push(ride);
+      journey.end = mins;
       lastRide = ride;
       for (const stop of ride.stops) {
         const zone = getFareZone(stop);
@@ -256,34 +332,93 @@ export function getRouteTravelCost(
   }
 
   const railZones = railJourneys
-    .flat()
+    .flatMap((journey) => journey.rides)
     .flatMap((ride) => ride.stops.map((stop) => getFareZone(stop)!));
   const paidFor: string[] = (["bus", "tram"] as const).filter((mode) =>
     rides.some((leg) => leg.mode === mode),
   );
-  const busFares = countBusFares(boardings) + countBusFares(homeBoardings);
-  let dailyGbp = Math.min(busFares * BUS_TRAM_FARE_GBP, BUS_TRAM_DAILY_CAP_GBP);
+
+  // Work out when each ride starts from the chosen times. The trip in the other
+  // direction runs in reverse, so it starts where this one ends.
+  const getStarts = ({ start, end }: { start: number; end: number }) => {
+    const [toWork, fromWork] = homebound
+      ? [end - routeStart, start - routeStart]
+      : [mins - start, mins - end];
+    return {
+      morning: times.morningArriveMins - officeWalkMins - toWork,
+      evening: times.eveningDepartMins + officeWalkMins + fromWork,
+    };
+  };
+  const busStarts = busRides.map(getStarts);
+  const busFares = [
+    ...getPaidBoardings(busStarts.map((ride) => ride.morning)),
+    ...getPaidBoardings(busStarts.map((ride) => ride.evening)),
+  ]
+    .slice(0, Math.round(BUS_TRAM_DAILY_CAP_GBP / BUS_TRAM_FARE_GBP))
+    .map((start) => ({ gbp: BUS_TRAM_FARE_GBP, offPeak: !isPeak(start) }));
+  const trainFares: { gbp: number; offPeak: boolean }[] = [];
+  let dailyCap = Infinity;
   let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
   if (railZones.length > 0) {
-    for (const rides of railJourneys) {
-      const fare = getRailFareGbp(rides);
-      if (typeof fare === "string") return { gbp: null, note: fare };
-      dailyGbp += 2 * fare;
+    for (const journey of railJourneys) {
+      const ends = [
+        journey.rides[0]!.stops[0]!,
+        journey.rides.at(-1)!.stops.at(-1)!,
+      ] as const;
+      const [work, home] = homebound ? ends : [ends[1], ends[0]];
+      const { morning, evening } = getStarts(journey);
+      for (const offPeak of [
+        !isPeak(morning),
+        !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
+      ]) {
+        const gbp = getRailFareGbp(journey.rides, offPeak);
+        if (typeof gbp === "string") return { gbp: null, note: gbp };
+        trainFares.push({ gbp, offPeak });
+      }
     }
     // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
     const card = getCheapestRange(
       paidFor.includes("tram") ? [...railZones, "3/4/5/6"] : railZones,
       TRAVELCARD_GBP,
     );
-    const range = getCheapestRange(railZones, PEAK_FARE_GBP);
-    dailyGbp = Math.min(dailyGbp, DAILY_CAP_GBP[range.high - 1]!);
+    const range = getCheapestRange(railZones, TFL_FARES.peak);
+    dailyCap = DAILY_CAP_GBP[range.high - 1]!;
     paidFor.unshift(formatZones(range));
     ticket = { gbp: card.gbp, note: `${formatZones(card)} Travelcard` };
   }
-  const gbp = Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
-  return gbp < ticket.gbp
-    ? { gbp, note: `Pay as you go, ${paidFor.join(" + ")}` }
-    : ticket;
+
+  /** Price a month of pay as you go, with daily caps, on one railcard. */
+  const getPayAsYouGo = (card: Railcard): number => {
+    const fares = [
+      ...busFares,
+      ...trainFares.map(({ gbp, offPeak }) => ({
+        gbp: applyRailcard(gbp, offPeak, card),
+        offPeak,
+      })),
+    ];
+    const add = (offPeak: boolean) =>
+      fares
+        .filter((fare) => fare.offPeak === offPeak)
+        .reduce((total, fare) => total + fare.gbp, 0);
+    const offPeakCap = Math.min(dailyCap, OFF_PEAK_CAP_GBP);
+    const dailyGbp = Math.min(
+      add(false) + Math.min(add(true), applyRailcard(offPeakCap, true, card)),
+      applyRailcard(dailyCap, false, card),
+    );
+    return Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
+  };
+  const gbp = getPayAsYouGo(railcard);
+  const cheapest =
+    gbp < ticket.gbp
+      ? { gbp, note: `Pay as you go, ${paidFor.join(" + ")}` }
+      : ticket;
+  if (railcard === "none") return cheapest;
+  // Say when the railcard makes no difference, as it often does at peak times.
+  const saves = cheapest.gbp < Math.min(getPayAsYouGo("none"), ticket.gbp);
+  return {
+    gbp: cheapest.gbp,
+    note: cheapest.note + (saves ? " with railcard" : " (no railcard saving)"),
+  };
 }
 
 /**
@@ -293,13 +428,19 @@ export function getRouteTravelCost(
 export function getTravelCost(
   exp: HexExplanation,
   twoWorkplaces: boolean,
-  officeDays = DEFAULT_OFFICE_DAYS,
+  options?: Omit<RouteCostOptions, "officeWalkMins">,
 ): TravelCost {
-  const price = (legs: readonly RouteLeg[], walkMins: number | undefined) =>
-    getRouteTravelCost(legs, walkMins, officeDays);
-  if (!twoWorkplaces) return price(exp.legs, exp.walkMins);
-  const a = price(exp.legs, exp.pinAWalkMins);
-  const b = price(exp.pinBLegs ?? [], exp.pinBWalkMins);
+  const priceA = (walkMins: number | undefined) =>
+    getRouteTravelCost(exp.legs, walkMins, {
+      ...options,
+      officeWalkMins: exp.pinAOfficeWalkMins,
+    });
+  if (!twoWorkplaces) return priceA(exp.walkMins);
+  const a = priceA(exp.pinAWalkMins);
+  const b = getRouteTravelCost(exp.pinBLegs ?? [], exp.pinBWalkMins, {
+    ...options,
+    officeWalkMins: exp.pinBOfficeWalkMins,
+  });
   const note = `A: ${a.note} \u00b7 B: ${b.note}`;
   return a.gbp === null || b.gbp === null
     ? { gbp: null, note }

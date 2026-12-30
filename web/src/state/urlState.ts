@@ -6,6 +6,7 @@ import {
 } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import { parseOfficeDays } from "../ui/officeDays";
+import { parseRailcard } from "../ui/railcard";
 import {
   SHORTLIST_WEIGHT_PRESETS,
   getShortlistWeightPresetId,
@@ -531,7 +532,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm sat cutoff access walk buses rent beds maxCrime school days sort w overlay lines couple a al b bl hex cmp qt".split(
+  ..."mode trip am pm sat cutoff access walk buses rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
   ),
 ];
@@ -586,6 +587,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const school = params.get("school");
   const schoolKey = SCHOOL_KEYS.find((key) => key === school);
   const officeDays = parseOfficeDays(params.get("days"));
+  const railcard = parseRailcard(params.get("railcard"));
   const shortlistSort = parseShortlistSort(params.get("sort"));
   const shortlistWeights = parseShortlistWeights(params.get("w"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
@@ -614,6 +616,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     areaLimits: { ...base.areaLimits, ...parseAreaLimits(params) },
     schoolKey: schoolKey ?? base.schoolKey,
     officeDays: officeDays ?? base.officeDays,
+    railcard: railcard ?? base.railcard,
     shortlistSort: shortlistSort ?? base.shortlistSort,
     shortlistWeights: shortlistWeights ?? base.shortlistWeights,
     overlayMode: overlayMode ?? base.overlayMode,
@@ -724,6 +727,10 @@ export function serializeUrlState(state: AppState): string {
 
   if (state.officeDays !== DEFAULT_STATE.officeDays) {
     parts.push(`days=${state.officeDays}`);
+  }
+
+  if (state.railcard !== DEFAULT_STATE.railcard) {
+    parts.push(`railcard=${state.railcard}`);
   }
 
   if (

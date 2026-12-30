@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ComparisonPanel } from "../src/ui/comparisonPanel";
+import {
+  ComparisonPanel,
+  type ComparisonPanelViewState,
+} from "../src/ui/comparisonPanel";
 import {
   getFareZone,
   isOneFareChange,
@@ -9,6 +12,7 @@ import {
   OUTSIDE_ZONES,
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
+import { notes } from "../src/ui/figureInfo";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
   BUS_TRAM_DAILY_CAP_GBP,
@@ -19,11 +23,13 @@ import {
   formatMonthlyGbp,
   getCheapestRange,
   getMonthlyTotal,
+  getRailFareGbp,
   getRouteTravelCost,
   getTravelCost,
-  PEAK_FARE_GBP,
+  TFL_FARES,
   TRAVELCARD_GBP,
 } from "../src/ui/monthlyCost";
+import { applyRailcard, type Railcard } from "../src/ui/railcard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   DEFAULT_COMMUTE_TIMES,
@@ -34,6 +40,7 @@ import {
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
+  type WeekdayTrip,
 } from "../src/worker/types";
 
 function leg(
@@ -188,7 +195,7 @@ describe("getCheapestRange", () => {
   ])("prices every peak fare starting at Zone %i", (low, prices) => {
     prices.forEach((gbp, index) => {
       const zones = [String(low), String(low + index)];
-      expect(getCheapestRange(zones, PEAK_FARE_GBP).gbp).toBe(gbp);
+      expect(getCheapestRange(zones, TFL_FARES.peak).gbp).toBe(gbp);
     });
   });
 
@@ -254,6 +261,8 @@ describe("caps", () => {
     (days) => {
       const pence = (gbp: number) => Math.round(gbp * 100);
       const bus = leg("A (Bus)", "B (Bus)", [], "bus", 61);
+      // Leave at 16:00, so that trains after two long bus rides are still peak.
+      const times = { ...DEFAULT_COMMUTE_TIMES, eveningDepartMins: 960 };
       const tooHigh: string[] = [];
       let checked = 0;
       // Try up to two fares each way on buses, trams or both with every range
@@ -277,7 +286,9 @@ describe("caps", () => {
             // A month is 52/12 = 13/3 weeks, so no price ends in half a penny.
             const expected = Math.min(Math.round((weekly * 13) / 3), ticket);
             const extra =
-              pence(getRouteTravelCost(legs, 5, days).gbp!) - expected;
+              pence(
+                getRouteTravelCost(legs, 5, { officeDays: days, times }).gbp!,
+              ) - expected;
             checked += 1;
             if (extra !== 0) tooHigh.push(`${zones} ${rides.length} ${extra}`);
           };
@@ -286,7 +297,7 @@ describe("caps", () => {
           }
           for (let low = 1; low <= 9; low += 1) {
             for (let high = low; high <= 9; high += 1) {
-              const fare = 2 * pence(PEAK_FARE_GBP[low]![high]!);
+              const fare = 2 * pence(TFL_FARES.peak[low]![high]!);
               const daily = Math.min(
                 busPence + fare,
                 pence(DAILY_CAP_GBP[high - 1]!),
@@ -294,7 +305,7 @@ describe("caps", () => {
               const zones = [String(low), String(high)];
               check(
                 `${low}-${high}`,
-                [leg(ZONE_STATIONS[low - 1]!, ZONE_STATIONS[high - 1]!), ...buses],
+                [leg(ZONE_STATIONS[high - 1]!, ZONE_STATIONS[low - 1]!), ...buses],
                 Math.min(
                   days * daily,
                   pence(WEEKLY_CAPS[low - 1]![high - low]!),
@@ -342,25 +353,25 @@ describe("getRouteTravelCost", () => {
     [5, 156, "Pay as you go, Zones 1-2"],
   ])("prices %i days a week from Brixton to Victoria", (days, gbp, note) => {
     const legs = [leg("Brixton", "Victoria")];
-    expect(getRouteTravelCost(legs, 5, days)).toEqual({ gbp, note });
+    expect(getRouteTravelCost(legs, 5, { officeDays: days })).toEqual({ gbp, note });
   });
 
   it("switches to a monthly ticket only when enough days are travelled", () => {
     // 5.45 a trip meets the 8.90 daily cap, or 154.27 a month for four days.
     const mixed = [bus, leg("Brixton", "Victoria")];
-    expect(getRouteTravelCost(mixed, 5, 4)).toEqual({
+    expect(getRouteTravelCost(mixed, 5, { officeDays: 4 })).toEqual({
       gbp: 154.27,
       note: "Pay as you go, Zones 1-2 + bus",
     });
-    expect(getRouteTravelCost(mixed, 5, 5).note).toBe("Zones 1-2 Travelcard");
+    expect(getRouteTravelCost(mixed, 5, { officeDays: 5 }).note).toBe("Zones 1-2 Travelcard");
     // Two bus fares each way meet the 5.55 daily cap: 96.20 a month for four
     // days, against 100.30.
     const ride = leg("A (Bus)", "B (Bus)", [], "bus", 61);
-    expect(getRouteTravelCost([ride, ride], 5, 4)).toEqual({
+    expect(getRouteTravelCost([ride, ride], 5, { officeDays: 4 })).toEqual({
       gbp: 96.2,
       note: "Pay as you go, bus",
     });
-    expect(getRouteTravelCost([ride, ride], 5, 5).note).toBe("Bus & Tram Pass");
+    expect(getRouteTravelCost([ride, ride], 5, { officeDays: 5 }).note).toBe("Bus & Tram Pass");
   });
 
   it("uses the Travelcard when it is cheaper than pay as you go", () => {
@@ -403,7 +414,9 @@ describe("getRouteTravelCost", () => {
     // Short trips into Zone 1 can cost 3.10 instead of 3.60.
     const note = "Pay as you go, Zones 1-2";
     expect(getRouteTravelCost([leg(from, to)], 5)).toEqual({ gbp, note });
-    expect(getRouteTravelCost([leg(to, from)], 5)).toEqual({ gbp, note });
+    expect(
+      getRouteTravelCost([leg(to, from)], 5, { homebound: true }),
+    ).toEqual({ gbp, note });
   });
 
   it("uses the first and last station when a cheaper pair changes trains", () => {
@@ -453,15 +466,15 @@ describe("getRouteTravelCost", () => {
   it("charges a second fare for a walk that TfL does not link", () => {
     // 3.10 + 5.90 a trip meets the 16.30 daily cap, or 353.17 a month, so the
     // Travelcard wins. One 5.90 fare would be 255.67.
-    const home = leg("Victoria (Victoria)", "Warren Street (Victoria)");
+    const work = leg("Victoria (Victoria)", "Warren Street (Victoria)");
     const met = "(Circle, Hammersmith & City, Metropolitan)";
     const from = (stop: string) =>
       leg(`${stop} ${met}`, "Northwood Hills (Metropolitan)");
-    const legs = [home, walk, from("Great Portland Street")];
+    const legs = [work, walk, from("Great Portland Street")];
     const card = { gbp: 313.4, note: "Zones 1-6 Travelcard" };
-    expect(getRouteTravelCost(legs, 5)).toEqual(card);
-    const linked = [home, walk, from("Euston Square")];
-    expect(getRouteTravelCost(linked, 5)).toEqual({
+    expect(getRouteTravelCost(legs, 5, { homebound: true })).toEqual(card);
+    const linked = [work, walk, from("Euston Square")];
+    expect(getRouteTravelCost(linked, 5, { homebound: true })).toEqual({
       gbp: 255.67,
       note: "Pay as you go, Zones 1-6",
     });
@@ -703,7 +716,259 @@ describe("getRouteTravelCost", () => {
   });
 });
 
+describe("off-peak fares and railcards", () => {
+  const at = (morning: string, evening: string) => {
+    const mins = (time: string) => {
+      const [hours, minutes] = time.split(":").map(Number);
+      return hours! * 60 + minutes!;
+    };
+    return {
+      ...DEFAULT_COMMUTE_TIMES,
+      morningArriveMins: mins(morning),
+      eveningDepartMins: mins(evening),
+    };
+  };
+  const daily = (
+    legs: RouteLeg[],
+    options: Parameters<typeof getRouteTravelCost>[2],
+  ) => {
+    // One day a week is 52/12 days a month.
+    const { gbp } = getRouteTravelCost(legs, 5, { officeDays: 1, ...options });
+    return Math.round((gbp! * 12 * 20) / 52) / 20;
+  };
+  // Zones 1-6 cost 5.90 at peak times and 4.00 at others, and take 40 minutes.
+  const uxbridge = [leg("Uxbridge", "Victoria", [], "tube", 40)];
+
+  // The router gives rides a departure time, but not walks.
+  const untimed = (durationMins: number): RouteLeg => ({
+    ...leg("Hill", "Hill", [], "tube", durationMins),
+    mode: undefined,
+  });
+
+  // Copy of the March 2026 off-peak columns of Tables A1 and A4, apart from
+  // the fares for National Rail.
+  it.each([
+    [1, [3, 3.1, 3.3, 3.6, 3.8, 4, 5.2, 5.2, 5.3]],
+    [2, [2.2, 2.3, 2.4, 2.5, 2.6, 3.7, 3.8, 3.8]],
+    [3, [2.2, 2.3, 2.4, 2.5, 2.4, 2.4, 2.4]],
+    [4, [2.2, 2.3, 2.4, 2.4, 2.4, 2.4]],
+    [5, [2.2, 2.3, 2.4, 2.4, 2.4]],
+    [6, [2.2, 2.1, 2.3, 2.4]],
+    [7, [2, 2.1, 2.2]],
+    [8, [2, 2.1]],
+    [9, [2]],
+  ])("prices every off-peak fare starting at Zone %i", (low, prices) => {
+    prices.forEach((gbp, index) => {
+      const ride = {
+        ...{ mode: "tube" as const, routeName: "Test line" },
+        stops: [ZONE_STATIONS[low - 1]!, ZONE_STATIONS[low - 1 + index]!],
+      };
+      expect(getRailFareGbp([ride], true)).toBe(gbp);
+    });
+  });
+
+  it.each([
+    // Peak fares start at 06:30 and 16:00, and stop at 09:30 and 19:00.
+    ["09:00", "17:30", 11.8],
+    ["10:09", "17:30", 11.8],
+    ["10:10", "17:30", 9.9],
+    ["07:09", "17:30", 9.9],
+    ["07:10", "17:30", 11.8],
+    ["09:00", "18:59", 11.8],
+    ["09:00", "19:00", 9.9],
+    ["10:15", "19:00", 8],
+  ])("charges by when each trip starts for %s and %s", (am, pm, gbp) => {
+    const times = at(am, pm);
+    expect(daily(uxbridge, { times })).toBe(gbp);
+    const home = [leg("Victoria", "Uxbridge", [], "tube", 40)];
+    expect(daily(home, { times, homebound: true })).toBe(gbp);
+  });
+
+  it("counts the walk at work and the time of each separate fare", () => {
+    // A 10-minute walk means setting off by 09:20 and boarding at 19:00.
+    const walkAtWork = { officeWalkMins: 10 };
+    expect(daily(uxbridge, { times: at("10:10", "18:45"), ...walkAtWork })).toBe(11.8);
+    expect(daily(uxbridge, { times: at("10:20", "18:50"), ...walkAtWork })).toBe(8);
+    // The first train is at peak time and the second, after a bus, is not.
+    const bus = leg("A (Bus)", "B (Bus)", [], "bus", 20);
+    const legs = [leg("Morden", "Brixton"), bus, leg("Oval", "Victoria")];
+    expect(daily(legs, { times: at("09:45", "17:30") })).toBeCloseTo(
+      Math.min(3.2 + 3.1 + 1.85 + 3.2 + 3.6 + 1.85, 12.8),
+    );
+    expect(daily(legs, { times: at("09:45", "19:00") })).toBeCloseTo(
+      Math.min(3.2 + 3.1 + 1.85 + 2.4 + 3.1 + 1.85, 12.8),
+    );
+  });
+
+  it("uses the timetable's own times for waits", () => {
+    const legs = [
+      { ...leg("Uxbridge", "Baker Street"), departureMins: 565 },
+      { ...leg("Baker Street", "Victoria"), departureMins: 580 },
+    ];
+    // The trip takes 25 minutes with the wait, so it starts at 09:30 or 09:29.
+    expect(daily(legs, { times: at("09:55", "17:30") })).toBe(9.9);
+    expect(daily(legs, { times: at("09:54", "17:30") })).toBe(11.8);
+  });
+
+  it("prices a trip home the same when its first walk has no time", () => {
+    const home = [
+      untimed(2),
+      { ...leg("Victoria", "Baker Street", [], "tube", 10), departureMins: 1055 },
+      { ...leg("Baker Street", "Uxbridge", [], "tube", 30), departureMins: 1070 },
+      untimed(3),
+    ];
+    const cost = (am: string, pm: string) =>
+      daily(home, { times: at(am, pm), homebound: true });
+    expect(cost("09:00", "17:30")).toBe(11.8);
+    // The trip to work boards 45 minutes before it ends, plus a 2-minute walk.
+    expect(cost("10:16", "17:30")).toBe(11.8);
+    expect(cost("10:17", "17:30")).toBe(9.9);
+    // The trip home boards 2 minutes after leaving work.
+    expect(cost("09:00", "18:57")).toBe(11.8);
+    expect(cost("09:00", "18:58")).toBe(9.9);
+  });
+
+  it("times each fare from the right end of a trip home", () => {
+    const home = [leg("Victoria", "Brixton"), untimed(50), leg("Tooting Bec", "Morden")];
+    // Arriving at 10:20 means boarding at Morden at 09:10 for 2.50, then at
+    // Brixton at 10:10 for 3.10. The trip home costs 3.60 and 2.50.
+    expect(daily(home, { times: at("10:20", "17:30"), homebound: true })).toBe(11.7);
+  });
+
+  it("charges the peak fare all day between Heathrow and Zone 1", () => {
+    const times = at("10:15", "19:00");
+    const heathrow = (to: string) => [
+      leg("Heathrow Terminals 2 & 3 (Piccadilly)", to, [], "tube", 40),
+    ];
+    // TfL's fare finder gave 5.90 at any time, or 3.90 with either railcard.
+    expect(daily(heathrow("Green Park"), { times })).toBe(11.8);
+    for (const railcard of ["standard", "disabled"] as const) {
+      expect(daily(heathrow("Green Park"), { times, railcard })).toBe(7.8);
+    }
+    // Trips that avoid Zone 1 still have off-peak fares.
+    expect(daily(heathrow("Hammersmith"), { times })).toBe(5.2);
+  });
+
+  it("charges off-peak fares in the evening to people who live in Zone 1", () => {
+    const legs = [leg("Victoria", "Brixton")];
+    expect(daily(legs, {})).toBe(6.7);
+    expect(daily([leg("Brixton", "Victoria")], { homebound: true })).toBe(6.7);
+    // Homes on the edge count too, but only if the trip goes through Zone 1.
+    const vauxhall = (work: string, via: string[]) => [
+      leg("Vauxhall", work, via),
+    ];
+    expect(daily(vauxhall("Canary Wharf", ["Waterloo"]), {})).toBe(6.7);
+    expect(daily(vauxhall("Stockwell", []), {})).toBe(4.6);
+    // Nor does it apply to trips that start on the edge of Zone 1, or stay in
+    // Zone 1.
+    expect(daily([leg("Green Park", "Vauxhall", ["Victoria"])], {})).toBe(6.2);
+    expect(daily([leg("Victoria", "Green Park")], {})).toBe(6.2);
+  });
+
+  it.each([
+    // Most railcards cut only the off-peak trip: 4.00 becomes 2.65.
+    ["standard", "09:00", "17:30", 11.8, " (no railcard saving)"],
+    ["standard", "09:00", "19:00", 8.55, " with railcard"],
+    ["standard", "10:15", "19:00", 5.3, " with railcard"],
+    // The Disabled Persons Railcard also cuts 5.90 to 3.90.
+    ["disabled", "09:00", "17:30", 7.8, " with railcard"],
+    ["disabled", "09:00", "19:00", 6.55, " with railcard"],
+  ] as const)("prices a %s railcard for %s and %s", (railcard, am, pm, gbp, note) => {
+    const options = { railcard, times: at(am, pm) };
+    expect(daily(uxbridge, options)).toBe(gbp);
+    expect(getRouteTravelCost(uxbridge, 5, options).note).toBe(
+      `Pay as you go, Zones 1-6${note}`,
+    );
+  });
+
+  // Copy of the 2026 cap tables for each railcard:
+  // https://content.tfl.gov.uk/railcard-fares.pdf
+  // https://content.tfl.gov.uk/disabled-persons-railcard-fares.pdf
+  it("matches TfL's railcard caps", () => {
+    const caps = (offPeak: boolean, railcard: Railcard) =>
+      DAILY_CAP_GBP.map((cap) =>
+        applyRailcard(offPeak ? Math.min(cap, 16.3) : cap, offPeak, railcard),
+      );
+    const offPeak = [5.9, 5.9, 6.95, 8.5, 10.15, 10.85, 10.85, 10.85, 10.85];
+    const peak = [5.9, 5.9, 6.95, 8.5, 10.15, 10.85, 11.85, 13.95, 15.5];
+    expect(caps(true, "standard")).toEqual(offPeak);
+    expect(caps(false, "standard")).toEqual([...DAILY_CAP_GBP]);
+    expect(caps(true, "disabled")).toEqual(offPeak);
+    expect(caps(false, "disabled")).toEqual(peak);
+  });
+
+  it("caps off-peak trips on their own", () => {
+    const legs = [
+      { ...leg("Brixton", "Victoria", [], "national_rail"), routeName: "Southern to Victoria" },
+      leg("Victoria", "Oxford Circus"),
+    ];
+    // Two 5.10 fares become 3.35 each, above the 5.90 off-peak cap.
+    const times = at("10:00", "19:00");
+    expect(daily(legs, { times })).toBe(8.9);
+    expect(daily(legs, { times, railcard: "standard" })).toBe(5.9);
+    // Off-peak buses count towards the off-peak cap, but peak ones do not.
+    const withBus = [leg("A (Bus)", "B (Bus)", [], "bus", 5), ...legs];
+    expect(daily(withBus, { times, railcard: "standard" })).toBe(5.9);
+    // A day of off-peak trips stops at 16.30 however far it goes, so this is
+    // 16.30 instead of four fares of 5.30 and 3.80.
+    const far = [
+      leg("Amersham", "Victoria"),
+      leg("A (Bus)", "B (Bus)", [], "bus", 5),
+      leg("Brixton", "Amersham"),
+    ];
+    expect(daily(far, { times })).toBe(16.3);
+    // One peak fare of 5.90 is added to the off-peak one.
+    const late = at("09:00", "19:00");
+    expect(daily(legs, { times: late, railcard: "standard" })).toBe(8.9);
+  });
+
+  it("says when a railcard cannot help", () => {
+    const railcard = "disabled" as const;
+    const note = (legs: RouteLeg[], officeDays: number) =>
+      getRouteTravelCost(legs, 5, { railcard, officeDays });
+    // Buses and Travelcards have no railcard discount.
+    expect(note([leg("A (Bus)", "B (Bus)", [], "bus", 61)], 5)).toEqual({
+      gbp: 80.17,
+      note: "Pay as you go, bus (no railcard saving)",
+    });
+    expect(getRouteTravelCost([], 5, { railcard })).toEqual({
+      gbp: 0,
+      note: "No ticket needed",
+    });
+  });
+});
+
 describe("getTravelCost with two workplaces", () => {
+  it("times each trip with the walk at its own workplace", () => {
+    // Leaving at 18:50, only a walk of 10 minutes or more reaches 19:00.
+    const times = { ...DEFAULT_COMMUTE_TIMES, eveningDepartMins: 1130 };
+    const cost = (pinAOfficeWalkMins: number, pinBOfficeWalkMins: number) =>
+      getTravelCost(
+        { ...TWO_WORKPLACES, pinAOfficeWalkMins, pinBOfficeWalkMins },
+        true,
+        { times },
+      ).gbp;
+    // An off-peak trip home saves 0.50 a day for A and 0.10 for B.
+    expect(cost(0, 0)).toBeCloseTo(156 + 99.67);
+    expect(cost(10, 0)).toBeCloseTo(145.17 + 99.67);
+    expect(cost(0, 10)).toBeCloseTo(156 + 97.5);
+  });
+
+  it("counts the walk at each workplace and uses the same railcard", () => {
+    const times = {
+      ...DEFAULT_COMMUTE_TIMES,
+      eveningDepartMins: 1135,
+    };
+    const exp = {
+      ...TWO_WORKPLACES,
+      pinAOfficeWalkMins: 5,
+      pinBOfficeWalkMins: 4,
+    };
+    expect(getTravelCost(exp, true, { times, railcard: "standard" }).note).toBe(
+      "A: Pay as you go, Zones 1-2 with railcard \u00b7 B: Pay as you go, Zone 2 (no railcard saving)",
+    );
+  });
+
   it("adds the cheaper option for each workplace", () => {
     expect(getTravelCost(TWO_WORKPLACES, true)).toEqual({
       gbp: 156 + 99.67,
@@ -719,7 +984,7 @@ describe("getTravelCost with two workplaces", () => {
 
   it("uses the same number of days for both", () => {
     // 7.20 and 4.60 a day for two days a week.
-    expect(getTravelCost(TWO_WORKPLACES, true, 2).gbp).toBeCloseTo(
+    expect(getTravelCost(TWO_WORKPLACES, true, { officeDays: 2 }).gbp).toBeCloseTo(
       62.4 + 39.87,
     );
   });
@@ -796,10 +1061,15 @@ describe("monthly cost display", () => {
     document.body.innerHTML = "";
   });
 
-  function renderCard(exp: HexExplanation, pinB: ResolvedPin | null = null) {
+  function renderCard(
+    exp: HexExplanation,
+    pinB: ResolvedPin | null = null,
+    trip: WeekdayTrip = "morning",
+    times = DEFAULT_COMMUTE_TIMES,
+  ) {
     const root = document.createElement("aside");
     const card = new HexInspectorCard(root, () => {});
-    card.render(exp, "p90", "morning", PIN_A, pinB, "wasm");
+    card.render(exp, "p90", trip, PIN_A, pinB, "wasm", times);
     return {
       zone: root.querySelector(".inspector-card__zone")?.textContent,
       travel: root.querySelector(".tax-metric--travel")?.textContent,
@@ -807,7 +1077,12 @@ describe("monthly cost display", () => {
     };
   }
 
-  function renderTable(a: HexExplanation, b: HexExplanation, coupleMode = false) {
+  function renderTable(
+    a: HexExplanation,
+    b: HexExplanation,
+    coupleMode = false,
+    overrides: Partial<ComparisonPanelViewState> = {},
+  ) {
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {
       onSelectHex: vi.fn(),
@@ -832,6 +1107,7 @@ describe("monthly cost display", () => {
       inspectorOpen: false,
       loading: false,
       engineSource: "wasm",
+      ...overrides,
     });
     return (metric: string) => {
       const row = root.querySelector(`tr[data-metric="${metric}"]`)!;
@@ -849,9 +1125,46 @@ describe("monthly cost display", () => {
     expect(renderCard(explanation())).toEqual({
       zone: "Zone 2",
       travel:
-        "Travel (Adult), 5 days a week\u00a3156/moPay as you go, Zones 1-2",
+        "Travel (Adult), 5 days a week, no railcard\u00a3156/moPay as you go, Zones 1-2",
       total: "Monthly cost\u00a32,256/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
     });
+  });
+
+  it("prices both views by the chosen times and direction", () => {
+    const late = { ...DEFAULT_COMMUTE_TIMES, eveningDepartMins: 1140 };
+    const toWork = explanation();
+    // One peak fare of 3.60 and one off-peak fare of 3.10.
+    expect(renderCard(toWork, null, "morning", late).travel).toContain(
+      "\u00a3145.17/mo",
+    );
+    const row = renderTable(toWork, toWork, false, { times: late });
+    expect(row("travel").cells[0]).toContain("\u00a3145.17/mo");
+
+    // Two peak fares, as the evening trip into Zone 2 has no cheaper fare. Read
+    // the wrong way round, this would look like a home in Zone 1.
+    const toHome = explanation({ legs: [leg("Victoria", "Brixton")] });
+    expect(renderCard(toHome, null, "evening").travel).toContain("\u00a3156/mo");
+    for (const overrides of [
+      { trip: "evening" },
+      { activeMode: "sat_late" },
+    ] as const) {
+      const homeRow = renderTable(toHome, toHome, false, overrides);
+      expect(homeRow("travel").cells[0]).toContain("\u00a3156/mo");
+    }
+  });
+
+  it("explains railcards in both views only when one is chosen", () => {
+    const root = document.createElement("aside");
+    const card = new HexInspectorCard(root, () => {});
+    const explained = () => {
+      card.render(explanation(), "p90", "morning", PIN_A, null, "wasm");
+      return root
+        .querySelector('[data-section="cost"] .figure-info')!
+        .getAttribute("aria-description");
+    };
+    expect(explained()).not.toContain(notes.railcard);
+    card.setTravelOptions({ officeDays: 5, railcard: "standard" });
+    expect(explained()).toContain(notes.railcard);
   });
 
   it("never calls a partial total complete in the area details", () => {
@@ -874,7 +1187,7 @@ describe("monthly cost display", () => {
     expect(card.travel).toContain("\u00a3255.67/mo");
     const row = renderTable(TWO_WORKPLACES, TWO_WORKPLACES, true);
     expect(row("travel").label).toBe(
-      "Travel to both workplaces (adult), 5 days a week",
+      "Travel to both workplaces (adult), 5 days a week, no railcard",
     );
     expect(row("travel").cells[0]).toContain("\u00a3255.67/mo");
     expect(row("est-total").cells[0]).toContain("\u00a32,356/mo");

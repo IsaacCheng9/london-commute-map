@@ -319,7 +319,7 @@ it("fills the window with the comparison and goes back in steps", async () => {
   expect(window.location.search).toBe(link);
 
   // A refresh of the figures doesn't leave it.
-  const days = el(".comparison-panel .office-days select") as HTMLSelectElement;
+  const days = el(".comparison-panel .label-menu select") as HTMLSelectElement;
   days.value = "2";
   days.dispatchEvent(new Event("change", { bubbles: true }));
   await settle();

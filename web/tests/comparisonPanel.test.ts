@@ -8,7 +8,7 @@ import {
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
 import { costNote, notes } from "../src/ui/figureInfo";
-import { createOfficeDaysControl } from "../src/ui/officeDays";
+import { createTravelMenus } from "../src/ui/travelMenus";
 import {
   DEFAULT_COMMUTE_TIMES,
   type HexCommuteCell,
@@ -1292,7 +1292,7 @@ describe("ComparisonPanel", () => {
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
-      officeDaysControl: createOfficeDaysControl(vi.fn()),
+      travelMenus: createTravelMenus(vi.fn()),
     });
     const view = makeViewState({
       comparedExplanations: { [HEX_A]: makeExplanation(HEX_A) },
@@ -1301,7 +1301,7 @@ describe("ComparisonPanel", () => {
     panel.update(view);
     panel.update({ ...view, quickTripsOnly: true });
     const menu = root.querySelector<HTMLSelectElement>(
-      '[data-metric="travel"] .office-days select',
+      '[data-metric="travel"] .label-menu select',
     )!;
     expect(menu.selectedOptions[0]!.textContent).toBe("1 day a week");
   });
@@ -1446,7 +1446,7 @@ describe("ComparisonPanel explanations", () => {
 
   it.each([
     ["times", notes.times],
-    ["group-Monthly cost", costNote(false)],
+    ["group-Monthly cost", costNote(false, false)],
     [
       "group-Neighbourhood",
       `${notes.amenities}\n\n${notes.broadband}\n\n${notes.no2}`,

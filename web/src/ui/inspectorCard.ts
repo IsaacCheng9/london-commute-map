@@ -45,17 +45,19 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
-import {
-  DEFAULT_OFFICE_DAYS,
-  formatOfficeDays,
-  type OfficeDaysControl,
-} from "./officeDays";
+import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
+import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
+import {
+  formatTravelOptions,
+  type TravelMenus,
+  type TravelOptions,
+} from "./travelMenus";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -231,7 +233,10 @@ export class HexInspectorCard {
   private readonly sheetSwipe: SheetSwipeDismissHandle;
   private schoolKey: SchoolKey = DEFAULT_SCHOOL_KEY;
   private schoolWalks: SchoolWalks | undefined;
-  private officeDays = DEFAULT_OFFICE_DAYS;
+  private travelOptions: TravelOptions = {
+    officeDays: DEFAULT_OFFICE_DAYS,
+    railcard: DEFAULT_RAILCARD,
+  };
   private redrawCosts?: () => void;
   private readonly openFolds = readOpenFolds();
 
@@ -240,7 +245,7 @@ export class HexInspectorCard {
     onClose: () => void,
     onToggleCompare?: (h3Index: string) => void,
     schoolTrigger?: SchoolTrigger,
-    private readonly officeDaysControl?: OfficeDaysControl,
+    private readonly travelMenus?: TravelMenus,
   ) {
     this.schoolTrigger = schoolTrigger;
     this.root = container;
@@ -330,9 +335,12 @@ export class HexInspectorCard {
   }
 
   /** Update the costs in place, keeping the scroll position and focus. */
-  public setOfficeDays(days: number): void {
-    if (days === this.officeDays) return;
-    this.officeDays = days;
+  public setTravelOptions({ officeDays, railcard }: TravelOptions): void {
+    const current = this.travelOptions;
+    if (officeDays === current.officeDays && railcard === current.railcard) {
+      return;
+    }
+    this.travelOptions = { officeDays, railcard };
     const focused = document.activeElement;
     this.redrawCosts?.();
     if (focused instanceof HTMLElement && this.root.contains(focused)) {
@@ -615,6 +623,7 @@ export class HexInspectorCard {
         explanation,
         activeRent,
         pinB !== null,
+        { times: resolvedTimes, homebound },
         housingSection,
       );
     let costSection = drawCosts();
@@ -790,6 +799,7 @@ export class HexInspectorCard {
     explanation: HexExplanation,
     activeRent: number,
     twoWorkplaces: boolean,
+    trip: { readonly times: CommuteTimes; readonly homebound: boolean },
     housing: HTMLElement,
   ): HTMLElement {
     const section = document.createElement("section");
@@ -811,7 +821,7 @@ export class HexInspectorCard {
       };
       const labelEl = add(box, "span", "label", label);
       if (modifier === "tax-metric--travel") {
-        this.officeDaysControl?.(labelEl, this.officeDays);
+        this.travelMenus?.(labelEl, this.travelOptions);
       }
       const row = add(box, "div", "row");
       add(row, "strong", "value", value);
@@ -830,15 +840,26 @@ export class HexInspectorCard {
       });
     }
 
-    const travel = getTravelCost(explanation, twoWorkplaces, this.officeDays);
+    const travel = getTravelCost(explanation, twoWorkplaces, {
+      ...this.travelOptions,
+      ...trip,
+    });
     addBox(
-      `Travel${twoWorkplaces ? " to Both Workplaces" : ""} (Adult), ${formatOfficeDays(this.officeDays)}`,
+      `Travel${twoWorkplaces ? " to Both Workplaces" : ""} (Adult), ${formatTravelOptions(this.travelOptions)}`,
       travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
       { meta: travel.note },
       "tax-metric--travel",
     );
 
     const total = getMonthlyTotal(activeRent, bandD, travel.gbp);
+    // Say when the hidden total is not for the usual choices.
+    const { officeDays, railcard } = this.travelOptions;
+    const unusual = [
+      ...(officeDays === DEFAULT_OFFICE_DAYS
+        ? []
+        : [formatOfficeDays(officeDays)]),
+      ...(railcard === DEFAULT_RAILCARD ? [] : [formatRailcard(railcard)]),
+    ];
     const parts = Object.entries({
       Rent: activeRent > 0 ? activeRent : null,
       "Council tax": monthlyTax,
@@ -851,14 +872,13 @@ export class HexInspectorCard {
     const title = total?.complete === false ? "Partial monthly cost" : "Monthly cost";
     return this.fold("cost", title, {
       value: total ? formatMonthlyGbp(total.gbp) : "No total",
-      // Say when the hidden total is not for a full week in the office.
-      line:
-        parts.join(" \u00b7 ") +
-        (travel.gbp !== null && this.officeDays !== DEFAULT_OFFICE_DAYS
-          ? `, ${formatOfficeDays(this.officeDays)}`
-          : ""),
+      line: [
+        parts.join(" \u00b7 "),
+        ...(travel.gbp === null ? [] : unusual),
+      ].join(", "),
       note: costNote(
         explanation.neighbourhood?.boroughRentTrend !== undefined,
+        railcard !== DEFAULT_RAILCARD,
       ),
       content: [housing, section],
     });
