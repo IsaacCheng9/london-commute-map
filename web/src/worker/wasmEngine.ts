@@ -873,6 +873,12 @@ export class WasmEngine {
     }
 
     if (targets.length === 0) {
+      // Business parks and countryside have no homes, so the map skips them.
+      if (!walkEdge) {
+        throw new Error(
+          `The map doesn't cover ${pin.label}. Choose a supported hub or drop a pin on a mapped area.`,
+        );
+      }
       throw new Error(
         `No mapped station within a ${DEFAULT_MAX_ACCESS_MINS}-minute walk of ${pin.label}. Choose a supported hub or drop a pin closer to a station.`,
       );
