@@ -751,6 +751,32 @@ def test_select_target_dates_skips_only_optional_modes_that_always_overlap(
     ]
 
 
+def test_select_target_dates_prefers_tube_lines_over_river_bus(
+    tmp_path: Path,
+) -> None:
+    """Choose dates with every Tube line even if that loses River Bus routes."""
+
+    def river_bus(line: str) -> str:
+        return _txc_document(code=f"21-{line}", line=line, end="2027-01-05").replace(
+            "</OperatingProfile>", "</OperatingProfile><Mode>ferry</Mode>"
+        )
+
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_1-CEN-_-y05-1.xml",
+                _txc_document(code="1-CEN", line="Central", start="2027-01-06"),
+            ),
+            ("tfl_21-RB1-_-y05-1.xml", river_bus("RB1")),
+            ("tfl_21-RB2-_-y05-1.xml", river_bus("RB2")),
+        ],
+    )
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert (weekday, saturday) == (date(2027, 1, 12), date(2027, 1, 9))
+
+
 def test_select_target_dates_fails_when_tube_always_overlaps(
     tmp_path: Path,
 ) -> None:

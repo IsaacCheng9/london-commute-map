@@ -20,7 +20,7 @@ import time
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -393,8 +393,8 @@ def _warn_inactive_modes(
 ) -> None:
     """Log a warning for Trams or River Bus with no service on either date.
 
-    Dates are ranked by total active lines, so a closed or missing mode would
-    otherwise drop out of the snapshot unnoticed.
+    Dates are chosen for their Tube and DLR lines first, so a closed or missing
+    mode would otherwise drop out of the snapshot unnoticed.
     """
     for mode, label in _OPTIONAL_MODE_LABELS.items():
         if not any(
@@ -410,15 +410,23 @@ def _warn_inactive_modes(
             )
 
 
+def _split_line_count(lines: Collection[tuple[str, str]]) -> tuple[int, int]:
+    """Count (mode, line) pairs as (Tube and DLR, Tram and River Bus)."""
+    optional = sum(mode in _OPTIONAL_MODE_LABELS for mode, _ in lines)
+    return len(lines) - optional, optional
+
+
 def _active_line_count(
     services: Sequence[ArchiveService],
     day: date,
-) -> int | None:
-    """Count distinct active (mode, line) pairs on day, or None on conflicts.
+) -> tuple[int, int] | None:
+    """Count active Tube and DLR lines, then Tram and River Bus lines, on day.
 
     Matches the validation rules enforced by `build_tfl_stop_times`: no
     `(mode, line)` pair may be covered by two distinct ServiceCodes on the
-    same day. Returns 0 when no services run on day.
+    same day. Returns None on such a conflict and (0, 0) when no services run.
+    Tuples compare Tube and DLR first, so extra River Bus routes can never
+    outweigh a missing Tube line.
     """
     active_by_line: dict[tuple[str, str], set[str]] = defaultdict(set)
     for svc in services:
@@ -427,7 +435,7 @@ def _active_line_count(
             active_by_line[key].add(svc.service_code)
             if len(active_by_line[key]) > 1:
                 return None
-    return len(active_by_line)
+    return _split_line_count(active_by_line)
 
 
 def _next_day_of_week(reference: date, target_weekday: int) -> date:
@@ -478,7 +486,8 @@ def _pick_valid_date(
     Evaluates candidates in a bounded window (capping far-future EndDates at
     365 days past `max(today, window_start)`) and returns the first
     conflict-free candidate in preferred-weekday, upcoming-then-recent order
-    that achieves the maximum active line count (> 0).
+    that runs the most Tube and DLR lines, then the most Tram and River Bus
+    lines.
 
     Args:
         services: Parsed ArchiveService list from the TfL archive.
@@ -498,10 +507,10 @@ def _pick_valid_date(
         days=_MAX_DATE_SEARCH_HORIZON_DAYS
     )
     window_end = min(raw_window_end, max_window_end)
-    total_lines = len({(svc.mode, svc.line) for svc in services})
+    total_lines = _split_line_count({(svc.mode, svc.line) for svc in services})
 
     best_date: date | None = None
-    best_count = 0
+    best_count = (0, 0)
 
     for weekday_idx in preferred_weekdays:
         candidates = _candidate_dates_in_window(
