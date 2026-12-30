@@ -173,7 +173,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -809,7 +809,7 @@ describe("application routing and map interactions", () => {
       `/?mode=scheduled&trip=evening&a=bank&couple=1&b=victoria&cutoff=45&overlay=rent&hex=${h3Index}`,
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -885,7 +885,7 @@ describe("application routing and map interactions", () => {
       "/?a=farringdon&couple=1&b=london_bridge",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -941,7 +941,7 @@ describe("application routing and map interactions", () => {
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?mode=scheduled&hex=${unmappedHex}`);
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1427,7 +1427,7 @@ describe("application routing and map interactions", () => {
       "/?mode=sat_late&am=08:30&pm=1800&sat=00:00",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1610,7 +1610,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?beds=2bed&overlay=rent");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1974,7 +1974,7 @@ describe("application routing and map interactions", () => {
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?hex=${unmappedHex}`);
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const startupResetBtn = el(
@@ -2022,7 +2022,7 @@ describe("application routing and map interactions", () => {
       "/?mode=scheduled&cutoff=45&overlay=rent&couple=1",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -2073,7 +2073,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?cutoff=45");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -2730,7 +2730,16 @@ describe("application routing and map interactions", () => {
   it("throws when #shortlist-panel mount node is missing", async () => {
     vi.resetModules();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="comparison-panel"></aside>';
+    await expect(import("../src/main")).rejects.toThrow(
+      "Required application mount nodes are missing.",
+    );
+  });
+
+  it("throws when #comparison-panel mount node is missing", async () => {
+    vi.resetModules();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
     await expect(import("../src/main")).rejects.toThrow(
       "Required application mount nodes are missing.",
     );
@@ -2951,7 +2960,7 @@ describe("station access mode and max access time app wiring", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3506,7 +3515,7 @@ describe("station access mode and max access time app wiring", () => {
     sourceSetData.clear();
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3661,7 +3670,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", "/?buses=0");
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3710,7 +3719,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3789,7 +3798,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${h3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3855,7 +3864,7 @@ describe("station access mode and max access time app wiring", () => {
       window.history.replaceState(null, "", "/");
       port = new TestWorker();
       document.body.innerHTML =
-        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
       vi.stubGlobal(
         "Worker",
         class {
@@ -3957,7 +3966,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4014,7 +4023,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4067,7 +4076,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4163,7 +4172,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4210,7 +4219,7 @@ describe("station access mode and max access time app wiring", () => {
     setPaintProperty.mockClear();
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4304,7 +4313,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", "/?overlay=crime");
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4341,5 +4350,347 @@ describe("station access mode and max access time app wiring", () => {
       "fill-color",
       getHexFillColorExpression("commute"),
     );
+  });
+
+  it("pins up to 3 areas from the inspector, auto-opens on desktop on 2nd pin, syncs ?cmp=, and clears on Reset", async () => {
+    const thirdH3Index = engine.getStationHex("brixton")!;
+    const fourthH3Index = engine.getStationHex("richmond")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    // Load 4 cells so we can pin 3 and verify the 4th shows disabled Compare (3/3).
+    await route("demo", [h3Index, secondH3Index, thirdH3Index, fourthH3Index]);
+
+    const comparisonPanel = el("#comparison-panel");
+    const comparisonTray = el("#comparison-tray");
+    expect(comparisonPanel.hidden).toBe(true);
+
+    // 1. Inspect and pin 1st hex (Hatfield): pill appears, tray stays collapsed.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+
+    const compareBtn1 = el(".inspector-card__compare") as HTMLButtonElement;
+    expect(compareBtn1.textContent).toBe("+ Compare");
+    compareBtn1.click();
+    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(comparisonPanel.hidden).toBe(false);
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(comparisonTray.hidden).toBe(true);
+    expect(window.location.search).toContain(`cmp=${h3Index}`);
+    // Reused active explanation: zero extra worker calls.
+    expect(requests).toHaveLength(0);
+
+    // 2. Inspect and pin 2nd hex (Stratford): tray auto-opens on desktop.
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(comparisonTray.hidden).toBe(false);
+    expect(window.location.search).toContain(`cmp=${h3Index},${secondH3Index}`);
+
+    // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond): button disabled Compare (3/3).
+    clickedH3Index = thirdH3Index;
+    clickMap();
+    const exp3 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp3.requestId,
+      explanation: engine.explainHex(
+        exp3.h3Index,
+        exp3.mode,
+        exp3.trip,
+        exp3.pinA,
+        exp3.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+
+    clickedH3Index = fourthH3Index;
+    clickMap();
+    const exp4 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp4.requestId,
+      explanation: engine.explainHex(
+        exp4.h3Index,
+        exp4.mode,
+        exp4.trip,
+        exp4.pinA,
+        exp4.pinB,
+      ),
+    });
+    const fullBtn = el(".inspector-card__compare") as HTMLButtonElement;
+    expect(fullBtn.textContent).toBe("Compare (3/3)");
+    expect(fullBtn.disabled).toBe(true);
+
+    // Clicking a pinned column header flies to and inspects that hex using cached explanation.
+    const colSelects = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+    ];
+    expect(colSelects.map((btn) => btn.textContent)).toEqual([
+      "Hatfield",
+      "Stratford",
+      "Brixton",
+    ]);
+    colSelects[0]!.click();
+    const [expectedLat, expectedLon] = cellToLatLng(h3Index);
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        center: [expectedLon, expectedLat],
+        zoom: 12,
+      }),
+    );
+    expect(el(".inspector-card__title").textContent).toBe("Hatfield");
+    expect(requests).toHaveLength(0);
+
+    // Switching horizon recomputes and sequentially refreshes pinned explanations.
+    const p50Pill = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ][1]!;
+    p50Pill.click();
+    await route("demo", [h3Index, secondH3Index, thirdH3Index, fourthH3Index]);
+
+    // First EXPLAIN_HEX is for the selected hex (h3Index), then second & third sequentially.
+    const refresh1 = next("EXPLAIN_HEX");
+    expect(refresh1.h3Index).toBe(h3Index);
+    expect(refresh1.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refresh1.requestId,
+      explanation: engine.explainHex(
+        refresh1.h3Index,
+        refresh1.mode,
+        refresh1.trip,
+        refresh1.pinA,
+        refresh1.pinB,
+      ),
+    });
+
+    const refresh2 = next("EXPLAIN_HEX");
+    expect(refresh2.h3Index).toBe(secondH3Index);
+    expect(refresh2.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refresh2.requestId,
+      explanation: engine.explainHex(
+        refresh2.h3Index,
+        refresh2.mode,
+        refresh2.trip,
+        refresh2.pinA,
+        refresh2.pinB,
+      ),
+    });
+
+    const refresh3 = next("EXPLAIN_HEX");
+    expect(refresh3.h3Index).toBe(thirdH3Index);
+    expect(refresh3.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refresh3.requestId,
+      explanation: engine.explainHex(
+        refresh3.h3Index,
+        refresh3.mode,
+        refresh3.trip,
+        refresh3.pinA,
+        refresh3.pinB,
+      ),
+    });
+    expect(requests).toHaveLength(0);
+
+    // Reset clears pinned hexes, closes tray, and drops ?cmp= from URL.
+    el(".header-action-btn--reset").click();
+    expect(comparisonPanel.hidden).toBe(true);
+    expect(comparisonTray.hidden).toBe(true);
+    expect(window.location.search).toBe("");
+    await route();
+  });
+
+  it("restores ?cmp= from URL, removes unexplorable hexes cleanly, and never auto-opens on mobile", async () => {
+    const thirdH3Index = engine.getStationHex("brixton")!;
+    const unmappedHex = latLngToCell(51.1, -0.9, 9);
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${unmappedHex},${secondH3Index},${thirdH3Index}`,
+    );
+    // Simulate a mobile viewport (<= 768px) to verify no auto-open.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({ type: "INIT_READY", requestId: initReq.requestId, engineSource: "demo" });
+    // Note: URL was capped at 3 hexes: [h3Index, unmappedHex, secondH3Index].
+    // Return only [h3Index, secondH3Index] so unmappedHex is pruned cleanly.
+    await route("demo", [h3Index, secondH3Index]);
+
+    // Mobile viewport keeps comparison tray closed even with 2 pinned areas.
+    expect(el("#comparison-panel").hidden).toBe(false);
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(window.location.search).toBe(`?cmp=${h3Index},${secondH3Index}`);
+
+    // First pinned hex resolves; second throws an error and is removed cleanly.
+    const cmp1 = next("EXPLAIN_HEX");
+    expect(cmp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: cmp1.requestId,
+      explanation: engine.explainHex(
+        cmp1.h3Index,
+        cmp1.mode,
+        cmp1.trip,
+        cmp1.pinA,
+        cmp1.pinB,
+      ),
+    });
+
+    const cmp2 = next("EXPLAIN_HEX");
+    expect(cmp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "ERROR",
+      requestId: cmp2.requestId,
+      message: "Hex not found",
+    });
+
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(window.location.search).toBe(`?cmp=${h3Index}`);
+  });
+
+  it("refreshes pinned comparison explanations when BUSES_READY arrives", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Initial explanations for both pinned hexes.
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    // Desktop auto-opened tray with 2 pinned areas.
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // BUSES_READY triggers silent recompute and refreshes both pinned explanations.
+    await reply({ type: "BUSES_READY", available: true });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(requests).toHaveLength(0);
+    expect(el("#comparison-tray").hidden).toBe(false);
   });
 });

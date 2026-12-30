@@ -928,3 +928,68 @@ describe("HexInspectorCard Residential Crime summary", () => {
     expect(container.querySelector(".inspector-crime")).toBeNull();
   });
 });
+
+describe("HexInspectorCard Compare pin button", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("renders + Compare, Pinned checkmark, and disabled Compare (3/3) states with callbacks", () => {
+    const container = document.createElement("aside");
+    const toggled: string[] = [];
+    const card = new HexInspectorCard(
+      container,
+      () => {},
+      (hex) => toggled.push(hex),
+    );
+    const exp = makeExplanation();
+
+    // Unpinned with capacity available.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: false,
+      count: 1,
+      max: 3,
+    });
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(addBtn.textContent).toBe("+ Compare");
+    expect(addBtn.disabled).toBe(false);
+    expect(addBtn.getAttribute("aria-pressed")).toBe("false");
+    addBtn.click();
+    expect(toggled).toEqual([exp.h3Index]);
+
+    // Pinned state shows checkmark and unpins on click.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: true,
+      count: 3,
+      max: 3,
+    });
+    const pinnedBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(pinnedBtn.textContent).toBe("Pinned \u2713");
+    expect(pinnedBtn.disabled).toBe(false);
+    expect(pinnedBtn.classList.contains("is-pinned")).toBe(true);
+    expect(pinnedBtn.getAttribute("aria-pressed")).toBe("true");
+    pinnedBtn.click();
+    expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
+
+    // At 3/3 limit for another unpinned hex: disabled with explanatory tooltip.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: false,
+      count: 3,
+      max: 3,
+    });
+    const fullBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(fullBtn.textContent).toBe("Compare (3/3)");
+    expect(fullBtn.disabled).toBe(true);
+    expect(fullBtn.title).toBe(
+      "Maximum 3 areas pinned \u2013 remove one to add another",
+    );
+    fullBtn.click();
+    expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
+  });
+});

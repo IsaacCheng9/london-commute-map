@@ -146,6 +146,12 @@ function getExplanationMinutes(
   }
 }
 
+export interface InspectorCompareState {
+  readonly pinned: boolean;
+  readonly count: number;
+  readonly max: number;
+}
+
 /**
  * Floating Hex Inspector Card displaying station walk time, 4-horizon
  * reliability breakdown, rent/price context, leg-by-leg route timeline,
@@ -154,10 +160,16 @@ function getExplanationMinutes(
 export class HexInspectorCard {
   private readonly root: HTMLElement;
   private readonly onClose: () => void;
+  private readonly onToggleCompare?: (h3Index: string) => void;
 
-  constructor(container: HTMLElement, onClose: () => void) {
+  constructor(
+    container: HTMLElement,
+    onClose: () => void,
+    onToggleCompare?: (h3Index: string) => void,
+  ) {
     this.root = container;
     this.onClose = onClose;
+    this.onToggleCompare = onToggleCompare;
     this.root.className = "inspector-card";
     this.root.hidden = true;
   }
@@ -176,6 +188,7 @@ export class HexInspectorCard {
     engine: EngineSource,
     times: Partial<CommuteTimes> = DEFAULT_COMMUTE_TIMES,
     rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
+    compareState?: InspectorCompareState,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
@@ -188,6 +201,7 @@ export class HexInspectorCard {
     header.className = "inspector-card__header";
 
     const titleBlock = document.createElement("div");
+    titleBlock.className = "inspector-card__heading";
     const title = document.createElement("h2");
     title.className = "inspector-card__title";
     title.textContent = explanation.bestStationName ?? "No route available";
@@ -239,6 +253,36 @@ export class HexInspectorCard {
     meta.append(h3Tag);
     titleBlock.append(title, meta);
 
+    const actions = document.createElement("div");
+    actions.className = "inspector-card__actions";
+
+    if (this.onToggleCompare) {
+      const compare = compareState ?? { pinned: false, count: 0, max: 3 };
+      const atLimit = !compare.pinned && compare.count >= compare.max;
+      const compareBtn = document.createElement("button");
+      compareBtn.type = "button";
+      compareBtn.className = compare.pinned
+        ? "inspector-card__compare is-pinned"
+        : "inspector-card__compare";
+      compareBtn.setAttribute("aria-pressed", String(compare.pinned));
+      compareBtn.disabled = atLimit;
+      if (compare.pinned) {
+        compareBtn.textContent = "Pinned \u2713";
+        compareBtn.title = "Remove this area from comparison";
+      } else if (atLimit) {
+        compareBtn.textContent = `Compare (${compare.count}/${compare.max})`;
+        compareBtn.title =
+          "Maximum 3 areas pinned \u2013 remove one to add another";
+      } else {
+        compareBtn.textContent = "+ Compare";
+        compareBtn.title = "Pin this area for side-by-side comparison";
+      }
+      compareBtn.addEventListener("click", () => {
+        this.onToggleCompare?.(explanation.h3Index);
+      });
+      actions.append(compareBtn);
+    }
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "inspector-card__close";
@@ -246,7 +290,8 @@ export class HexInspectorCard {
     closeBtn.textContent = "\u00d7";
     closeBtn.addEventListener("click", () => this.onClose());
 
-    header.append(titleBlock, closeBtn);
+    actions.append(closeBtn);
+    header.append(titleBlock, actions);
 
     // 4-Horizon Badges
     const horizonSection = document.createElement("section");
