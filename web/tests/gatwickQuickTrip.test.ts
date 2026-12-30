@@ -557,6 +557,11 @@ describe("Gatwick text", () => {
       expect(section.querySelector(".fold__value")!.textContent).toBe(
         "Saturday by 14:00",
       );
+      // While loading, the day isn't known yet, so the view may not apply.
+      const loading = renderCard({ ...saturday, loading: true }, mode);
+      expect(
+        loading.querySelector('[data-section="quick-trips"] h3')!.textContent,
+      ).toBe("Quick Trips");
       const line = tripLine("Soho 12m", "Shoreditch 18m", "Heathrow 12m", "Gatwick 2h+");
       expect(
         section.querySelector(".inspector-quick-trips__value")!.textContent,

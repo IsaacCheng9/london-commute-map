@@ -918,10 +918,7 @@ export class HexInspectorCard {
           this.loadingFold("reliability", "Reliability", reliabilityLine),
           this.loadingFold("neighbourhood", "Neighbourhood"),
           this.loadingFold("crime", "Crime"),
-          this.loadingFold(
-            "quick-trips",
-            formatQuickTripLabel("Quick Trips", activeMode),
-          ),
+          this.loadingFold("quick-trips", "Quick Trips"),
         ]
       : [
           listingsSection ?? "",
