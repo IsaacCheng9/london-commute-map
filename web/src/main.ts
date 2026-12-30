@@ -360,6 +360,7 @@ function bootstrap(): void {
     onMaxRentChange: (maxRentGbp: number) => {
       setState({ maxRentGbp });
       refreshVisualLayers();
+      refreshOpenInspector();
     },
     onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
       if (rentBedrooms === state.rentBedrooms) {
@@ -1255,6 +1256,7 @@ function bootstrap(): void {
         satLateDepartMins: state.satLateDepartMins,
       },
       rentBedrooms: state.rentBedrooms,
+      maxRentGbp: state.maxRentGbp,
       coupleMode: state.coupleMode,
       pinALabel: state.pinA.label,
       pinBLabel: state.pinB.label,
@@ -1316,6 +1318,7 @@ function bootstrap(): void {
         count: state.comparedHexIds.length,
         max: MAX_COMPARED_HEXES,
       },
+      state.maxRentGbp,
     );
   }
 

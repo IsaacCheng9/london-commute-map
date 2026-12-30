@@ -18,6 +18,8 @@ import {
   clampMaxAccessMins,
   formatClockMins,
   formatReliabilityLabel,
+  getOfficeHub,
+  hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
   type AccessMode,
@@ -27,7 +29,9 @@ import {
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
+  type NeighbourhoodSummary,
   type PinInput,
+  type QuickCheckTrips,
   type ReliabilityMode,
   type ResolvedAccessMode,
   type ResolvedPin,
@@ -87,6 +91,7 @@ interface HexGeometryMeta {
   readonly medianRent3BedGbp: number;
   readonly medianPriceKGbp: number;
   readonly crime: CrimeSummary;
+  readonly neighbourhood?: NeighbourhoodSummary;
 }
 
 interface TransitPathResult {
@@ -180,6 +185,694 @@ const DEMO_STATION_CRIME: Readonly<Record<string, StationCrimeProfile>> = {
   potters_bar: { baseRatePer1k: 28 },
   sevenoaks: { baseRatePer1k: 27 },
   shenfield: { baseRatePer1k: 26 },
+};
+
+interface StationNeighbourhoodProfile {
+  readonly boroughName: string;
+  readonly outcode: string;
+  readonly councilTaxBandDGbp: number;
+  readonly parkWalkMins: number;
+  readonly supermarketWalkMins: number;
+  readonly gymWalkMins: number;
+  readonly gigabitPct: number;
+  readonly no2Ugm3: number;
+  readonly pm25Ugm3: number;
+}
+
+const DEMO_STATION_NEIGHBOURHOOD: Readonly<
+  Record<string, StationNeighbourhoodProfile>
+> = {
+  kings_cross: {
+    boroughName: "Camden",
+    outcode: "N1C",
+    councilTaxBandDGbp: 2102,
+    parkWalkMins: 6,
+    supermarketWalkMins: 3,
+    gymWalkMins: 3,
+    gigabitPct: 93,
+    no2Ugm3: 27.4,
+    pm25Ugm3: 11.2,
+  },
+  bank: {
+    boroughName: "City of London",
+    outcode: "EC3V",
+    councilTaxBandDGbp: 1285,
+    parkWalkMins: 8,
+    supermarketWalkMins: 2,
+    gymWalkMins: 2,
+    gigabitPct: 96,
+    no2Ugm3: 31.2,
+    pm25Ugm3: 11.8,
+  },
+  canary_wharf: {
+    boroughName: "Tower Hamlets",
+    outcode: "E14",
+    councilTaxBandDGbp: 1740,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 2,
+    gigabitPct: 97,
+    no2Ugm3: 25.1,
+    pm25Ugm3: 10.6,
+  },
+  paddington: {
+    boroughName: "Westminster",
+    outcode: "W2",
+    councilTaxBandDGbp: 1018,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 3,
+    gigabitPct: 92,
+    no2Ugm3: 28.6,
+    pm25Ugm3: 11.4,
+  },
+  victoria: {
+    boroughName: "Westminster",
+    outcode: "SW1V",
+    councilTaxBandDGbp: 1018,
+    parkWalkMins: 6,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 91,
+    no2Ugm3: 29.1,
+    pm25Ugm3: 11.5,
+  },
+  old_street: {
+    boroughName: "Islington",
+    outcode: "EC1V",
+    councilTaxBandDGbp: 2010,
+    parkWalkMins: 7,
+    supermarketWalkMins: 2,
+    gymWalkMins: 2,
+    gigabitPct: 94,
+    no2Ugm3: 28.2,
+    pm25Ugm3: 11.3,
+  },
+  stratford: {
+    boroughName: "Newham",
+    outcode: "E15",
+    councilTaxBandDGbp: 1860,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 95,
+    no2Ugm3: 24.3,
+    pm25Ugm3: 10.4,
+  },
+  farringdon: {
+    boroughName: "Islington",
+    outcode: "EC1M",
+    councilTaxBandDGbp: 2010,
+    parkWalkMins: 7,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 95,
+    no2Ugm3: 29.4,
+    pm25Ugm3: 11.5,
+  },
+  liverpool_street: {
+    boroughName: "City of London",
+    outcode: "EC2M",
+    councilTaxBandDGbp: 1285,
+    parkWalkMins: 8,
+    supermarketWalkMins: 2,
+    gymWalkMins: 2,
+    gigabitPct: 96,
+    no2Ugm3: 30.8,
+    pm25Ugm3: 11.7,
+  },
+  waterloo: {
+    boroughName: "Lambeth",
+    outcode: "SE1",
+    councilTaxBandDGbp: 1996,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 3,
+    gigabitPct: 94,
+    no2Ugm3: 27.9,
+    pm25Ugm3: 11.1,
+  },
+  london_bridge: {
+    boroughName: "Southwark",
+    outcode: "SE1",
+    councilTaxBandDGbp: 1870,
+    parkWalkMins: 6,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 95,
+    no2Ugm3: 28.5,
+    pm25Ugm3: 11.2,
+  },
+  euston: {
+    boroughName: "Camden",
+    outcode: "NW1",
+    councilTaxBandDGbp: 2102,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 3,
+    gigabitPct: 92,
+    no2Ugm3: 29.8,
+    pm25Ugm3: 11.6,
+  },
+  bond_street: {
+    boroughName: "Westminster",
+    outcode: "W1C",
+    councilTaxBandDGbp: 1018,
+    parkWalkMins: 5,
+    supermarketWalkMins: 2,
+    gymWalkMins: 2,
+    gigabitPct: 90,
+    no2Ugm3: 30.2,
+    pm25Ugm3: 11.7,
+  },
+  oxford_circus: {
+    boroughName: "Westminster",
+    outcode: "W1B",
+    councilTaxBandDGbp: 1018,
+    parkWalkMins: 6,
+    supermarketWalkMins: 2,
+    gymWalkMins: 2,
+    gigabitPct: 91,
+    no2Ugm3: 31.0,
+    pm25Ugm3: 11.8,
+  },
+  green_park: {
+    boroughName: "Westminster",
+    outcode: "W1J",
+    councilTaxBandDGbp: 1018,
+    parkWalkMins: 2,
+    supermarketWalkMins: 4,
+    gymWalkMins: 3,
+    gigabitPct: 89,
+    no2Ugm3: 27.6,
+    pm25Ugm3: 11.0,
+  },
+  whitechapel: {
+    boroughName: "Tower Hamlets",
+    outcode: "E1",
+    councilTaxBandDGbp: 1740,
+    parkWalkMins: 6,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 94,
+    no2Ugm3: 27.1,
+    pm25Ugm3: 11.0,
+  },
+  finsbury_park: {
+    boroughName: "Islington",
+    outcode: "N4",
+    councilTaxBandDGbp: 2010,
+    parkWalkMins: 3,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 90,
+    no2Ugm3: 22.8,
+    pm25Ugm3: 10.1,
+  },
+  highbury_islington: {
+    boroughName: "Islington",
+    outcode: "N1",
+    councilTaxBandDGbp: 2010,
+    parkWalkMins: 3,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 91,
+    no2Ugm3: 24.5,
+    pm25Ugm3: 10.5,
+  },
+  camden_town: {
+    boroughName: "Camden",
+    outcode: "NW1",
+    councilTaxBandDGbp: 2102,
+    parkWalkMins: 4,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 91,
+    no2Ugm3: 25.6,
+    pm25Ugm3: 10.7,
+  },
+  west_hampstead: {
+    boroughName: "Camden",
+    outcode: "NW6",
+    councilTaxBandDGbp: 2102,
+    parkWalkMins: 6,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 88,
+    no2Ugm3: 21.9,
+    pm25Ugm3: 9.8,
+  },
+  finchley_central: {
+    boroughName: "Barnet",
+    outcode: "N3",
+    councilTaxBandDGbp: 2050,
+    parkWalkMins: 5,
+    supermarketWalkMins: 4,
+    gymWalkMins: 6,
+    gigabitPct: 86,
+    no2Ugm3: 19.2,
+    pm25Ugm3: 9.2,
+  },
+  high_barnet: {
+    boroughName: "Barnet",
+    outcode: "EN5",
+    councilTaxBandDGbp: 2050,
+    parkWalkMins: 4,
+    supermarketWalkMins: 5,
+    gymWalkMins: 7,
+    gigabitPct: 84,
+    no2Ugm3: 16.8,
+    pm25Ugm3: 8.7,
+  },
+  potters_bar: {
+    boroughName: "Hertsmere",
+    outcode: "EN6",
+    councilTaxBandDGbp: 2210,
+    parkWalkMins: 5,
+    supermarketWalkMins: 5,
+    gymWalkMins: 8,
+    gigabitPct: 82,
+    no2Ugm3: 15.6,
+    pm25Ugm3: 8.4,
+  },
+  hatfield: {
+    boroughName: "Welwyn Hatfield",
+    outcode: "AL10",
+    councilTaxBandDGbp: 2180,
+    parkWalkMins: 6,
+    supermarketWalkMins: 5,
+    gymWalkMins: 7,
+    gigabitPct: 85,
+    no2Ugm3: 15.2,
+    pm25Ugm3: 8.2,
+  },
+  welwyn_garden_city: {
+    boroughName: "Welwyn Hatfield",
+    outcode: "AL8",
+    councilTaxBandDGbp: 2180,
+    parkWalkMins: 4,
+    supermarketWalkMins: 4,
+    gymWalkMins: 6,
+    gigabitPct: 86,
+    no2Ugm3: 14.4,
+    pm25Ugm3: 8.0,
+  },
+  st_albans: {
+    boroughName: "St Albans",
+    outcode: "AL1",
+    councilTaxBandDGbp: 2285,
+    parkWalkMins: 5,
+    supermarketWalkMins: 4,
+    gymWalkMins: 6,
+    gigabitPct: 87,
+    no2Ugm3: 14.9,
+    pm25Ugm3: 8.1,
+  },
+  watford_junction: {
+    boroughName: "Watford",
+    outcode: "WD17",
+    councilTaxBandDGbp: 2295,
+    parkWalkMins: 5,
+    supermarketWalkMins: 4,
+    gymWalkMins: 5,
+    gigabitPct: 88,
+    no2Ugm3: 17.4,
+    pm25Ugm3: 8.8,
+  },
+  tottenham_hale: {
+    boroughName: "Haringey",
+    outcode: "N17",
+    councilTaxBandDGbp: 2174,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 92,
+    no2Ugm3: 22.1,
+    pm25Ugm3: 9.9,
+  },
+  walthamstow_central: {
+    boroughName: "Waltham Forest",
+    outcode: "E17",
+    councilTaxBandDGbp: 2248,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 91,
+    no2Ugm3: 20.6,
+    pm25Ugm3: 9.6,
+  },
+  enfield_town: {
+    boroughName: "Enfield",
+    outcode: "EN2",
+    councilTaxBandDGbp: 2165,
+    parkWalkMins: 4,
+    supermarketWalkMins: 4,
+    gymWalkMins: 6,
+    gigabitPct: 85,
+    no2Ugm3: 17.9,
+    pm25Ugm3: 9.0,
+  },
+  hackney_central: {
+    boroughName: "Hackney",
+    outcode: "E8",
+    councilTaxBandDGbp: 1980,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 93,
+    no2Ugm3: 23.4,
+    pm25Ugm3: 10.2,
+  },
+  dalston_junction: {
+    boroughName: "Hackney",
+    outcode: "E8",
+    councilTaxBandDGbp: 1980,
+    parkWalkMins: 6,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 93,
+    no2Ugm3: 24.8,
+    pm25Ugm3: 10.4,
+  },
+  canada_water: {
+    boroughName: "Southwark",
+    outcode: "SE16",
+    councilTaxBandDGbp: 1870,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 95,
+    no2Ugm3: 23.1,
+    pm25Ugm3: 10.1,
+  },
+  greenwich: {
+    boroughName: "Greenwich",
+    outcode: "SE10",
+    councilTaxBandDGbp: 2056,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 91,
+    no2Ugm3: 21.4,
+    pm25Ugm3: 9.7,
+  },
+  woolwich: {
+    boroughName: "Greenwich",
+    outcode: "SE18",
+    councilTaxBandDGbp: 2056,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 92,
+    no2Ugm3: 20.8,
+    pm25Ugm3: 9.6,
+  },
+  abbey_wood: {
+    boroughName: "Greenwich",
+    outcode: "SE2",
+    councilTaxBandDGbp: 2056,
+    parkWalkMins: 4,
+    supermarketWalkMins: 5,
+    gymWalkMins: 7,
+    gigabitPct: 87,
+    no2Ugm3: 18.6,
+    pm25Ugm3: 9.2,
+  },
+  ilford: {
+    boroughName: "Redbridge",
+    outcode: "IG1",
+    councilTaxBandDGbp: 2176,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 89,
+    no2Ugm3: 21.5,
+    pm25Ugm3: 9.8,
+  },
+  romford: {
+    boroughName: "Havering",
+    outcode: "RM1",
+    councilTaxBandDGbp: 2315,
+    parkWalkMins: 6,
+    supermarketWalkMins: 4,
+    gymWalkMins: 5,
+    gigabitPct: 86,
+    no2Ugm3: 18.9,
+    pm25Ugm3: 9.3,
+  },
+  barking: {
+    boroughName: "Barking and Dagenham",
+    outcode: "IG11",
+    councilTaxBandDGbp: 2095,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 90,
+    no2Ugm3: 21.8,
+    pm25Ugm3: 9.9,
+  },
+  shenfield: {
+    boroughName: "Brentwood",
+    outcode: "CM15",
+    councilTaxBandDGbp: 2235,
+    parkWalkMins: 6,
+    supermarketWalkMins: 5,
+    gymWalkMins: 8,
+    gigabitPct: 81,
+    no2Ugm3: 14.2,
+    pm25Ugm3: 8.1,
+  },
+  clapham_junction: {
+    boroughName: "Wandsworth",
+    outcode: "SW11",
+    councilTaxBandDGbp: 1015,
+    parkWalkMins: 4,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 92,
+    no2Ugm3: 22.6,
+    pm25Ugm3: 9.9,
+  },
+  brixton: {
+    boroughName: "Lambeth",
+    outcode: "SW9",
+    councilTaxBandDGbp: 1996,
+    parkWalkMins: 5,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 93,
+    no2Ugm3: 24.1,
+    pm25Ugm3: 10.3,
+  },
+  balham: {
+    boroughName: "Wandsworth",
+    outcode: "SW12",
+    councilTaxBandDGbp: 1015,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 90,
+    no2Ugm3: 20.4,
+    pm25Ugm3: 9.5,
+  },
+  tooting_broadway: {
+    boroughName: "Wandsworth",
+    outcode: "SW17",
+    councilTaxBandDGbp: 1015,
+    parkWalkMins: 6,
+    supermarketWalkMins: 2,
+    gymWalkMins: 4,
+    gigabitPct: 89,
+    no2Ugm3: 21.1,
+    pm25Ugm3: 9.6,
+  },
+  wimbledon: {
+    boroughName: "Merton",
+    outcode: "SW19",
+    councilTaxBandDGbp: 2084,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 88,
+    no2Ugm3: 18.7,
+    pm25Ugm3: 9.1,
+  },
+  peckham_rye: {
+    boroughName: "Southwark",
+    outcode: "SE15",
+    councilTaxBandDGbp: 1870,
+    parkWalkMins: 4,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 92,
+    no2Ugm3: 22.3,
+    pm25Ugm3: 9.9,
+  },
+  lewisham: {
+    boroughName: "Lewisham",
+    outcode: "SE13",
+    councilTaxBandDGbp: 2162,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 91,
+    no2Ugm3: 22.9,
+    pm25Ugm3: 10.0,
+  },
+  east_croydon: {
+    boroughName: "Croydon",
+    outcode: "CR0",
+    councilTaxBandDGbp: 2480,
+    parkWalkMins: 6,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 90,
+    no2Ugm3: 20.5,
+    pm25Ugm3: 9.4,
+  },
+  bromley_south: {
+    boroughName: "Bromley",
+    outcode: "BR1",
+    councilTaxBandDGbp: 2045,
+    parkWalkMins: 4,
+    supermarketWalkMins: 4,
+    gymWalkMins: 5,
+    gigabitPct: 87,
+    no2Ugm3: 17.6,
+    pm25Ugm3: 8.9,
+  },
+  surbiton: {
+    boroughName: "Kingston upon Thames",
+    outcode: "KT6",
+    councilTaxBandDGbp: 2450,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 86,
+    no2Ugm3: 17.1,
+    pm25Ugm3: 8.8,
+  },
+  guildford: {
+    boroughName: "Guildford",
+    outcode: "GU1",
+    councilTaxBandDGbp: 2340,
+    parkWalkMins: 4,
+    supermarketWalkMins: 4,
+    gymWalkMins: 5,
+    gigabitPct: 84,
+    no2Ugm3: 14.8,
+    pm25Ugm3: 8.1,
+  },
+  sevenoaks: {
+    boroughName: "Sevenoaks",
+    outcode: "TN13",
+    councilTaxBandDGbp: 2310,
+    parkWalkMins: 4,
+    supermarketWalkMins: 5,
+    gymWalkMins: 7,
+    gigabitPct: 80,
+    no2Ugm3: 13.6,
+    pm25Ugm3: 7.9,
+  },
+  hammersmith: {
+    boroughName: "Hammersmith and Fulham",
+    outcode: "W6",
+    councilTaxBandDGbp: 1452,
+    parkWalkMins: 4,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 93,
+    no2Ugm3: 24.4,
+    pm25Ugm3: 10.3,
+  },
+  shepherds_bush: {
+    boroughName: "Hammersmith and Fulham",
+    outcode: "W12",
+    councilTaxBandDGbp: 1452,
+    parkWalkMins: 5,
+    supermarketWalkMins: 2,
+    gymWalkMins: 3,
+    gigabitPct: 92,
+    no2Ugm3: 24.9,
+    pm25Ugm3: 10.4,
+  },
+  ealing_broadway: {
+    boroughName: "Ealing",
+    outcode: "W5",
+    councilTaxBandDGbp: 1968,
+    parkWalkMins: 3,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 89,
+    no2Ugm3: 20.1,
+    pm25Ugm3: 9.4,
+  },
+  richmond: {
+    boroughName: "Richmond upon Thames",
+    outcode: "TW9",
+    councilTaxBandDGbp: 2334,
+    parkWalkMins: 3,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 87,
+    no2Ugm3: 17.8,
+    pm25Ugm3: 8.9,
+  },
+  twickenham: {
+    boroughName: "Richmond upon Thames",
+    outcode: "TW1",
+    councilTaxBandDGbp: 2334,
+    parkWalkMins: 4,
+    supermarketWalkMins: 4,
+    gymWalkMins: 6,
+    gigabitPct: 86,
+    no2Ugm3: 17.2,
+    pm25Ugm3: 8.8,
+  },
+  harrow_on_the_hill: {
+    boroughName: "Harrow",
+    outcode: "HA1",
+    councilTaxBandDGbp: 2336,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 5,
+    gigabitPct: 87,
+    no2Ugm3: 18.4,
+    pm25Ugm3: 9.1,
+  },
+  slough: {
+    boroughName: "Slough",
+    outcode: "SL1",
+    councilTaxBandDGbp: 2240,
+    parkWalkMins: 6,
+    supermarketWalkMins: 4,
+    gymWalkMins: 5,
+    gigabitPct: 88,
+    no2Ugm3: 19.6,
+    pm25Ugm3: 9.3,
+  },
+  maidenhead: {
+    boroughName: "Windsor and Maidenhead",
+    outcode: "SL6",
+    councilTaxBandDGbp: 1890,
+    parkWalkMins: 5,
+    supermarketWalkMins: 4,
+    gymWalkMins: 6,
+    gigabitPct: 85,
+    no2Ugm3: 15.8,
+    pm25Ugm3: 8.4,
+  },
+  reading: {
+    boroughName: "Reading",
+    outcode: "RG1",
+    councilTaxBandDGbp: 2390,
+    parkWalkMins: 5,
+    supermarketWalkMins: 3,
+    gymWalkMins: 4,
+    gigabitPct: 90,
+    no2Ugm3: 16.9,
+    pm25Ugm3: 8.6,
+  },
 };
 
 const LINES: Readonly<Record<string, LineProfile>> = {
@@ -1939,6 +2632,7 @@ export class LondonDemoEngine {
       readonly burglaryRobberyX10: number;
       readonly vehicleX10: number;
       readonly highFootfall: boolean;
+      readonly neighbourhood?: NeighbourhoodSummary;
     }
 
     const rawHexes: RawDemoHex[] = [];
@@ -2023,6 +2717,75 @@ export class LondonDemoEngine {
         Math.round(residentialX10 * (1 + extraTheftFactor)),
       );
 
+      const nbProfile = DEMO_STATION_NEIGHBOURHOOD[primary.station.id];
+      let neighbourhood: NeighbourhoodSummary | undefined;
+      if (nbProfile) {
+        const distMinsOffset = Math.round(primary.distM / 450);
+        const parkWalkMins = Math.max(
+          1,
+          Math.min(
+            20,
+            nbProfile.parkWalkMins +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_park`) * 3),
+          ),
+        );
+        const supermarketWalkMins = Math.max(
+          1,
+          Math.min(
+            18,
+            nbProfile.supermarketWalkMins +
+              distMinsOffset +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_shop`) * 2),
+          ),
+        );
+        const gymWalkMins = Math.max(
+          1,
+          Math.min(
+            20,
+            nbProfile.gymWalkMins +
+              distMinsOffset +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_gym`) * 2),
+          ),
+        );
+        const gigabitPct = Math.max(
+          50,
+          Math.min(
+            100,
+            Math.round(
+              nbProfile.gigabitPct +
+                deterministicUnitNoise(`${h3Index}:nb_giga`) * 6,
+            ),
+          ),
+        );
+        const no2Ugm3 =
+          Math.round(
+            Math.max(
+              8,
+              nbProfile.no2Ugm3 +
+                deterministicUnitNoise(`${h3Index}:nb_no2`) * 2.4,
+            ) * 10,
+          ) / 10;
+        const pm25Ugm3 =
+          Math.round(
+            Math.max(
+              5,
+              nbProfile.pm25Ugm3 +
+                deterministicUnitNoise(`${h3Index}:nb_pm25`) * 0.8,
+            ) * 10,
+          ) / 10;
+        neighbourhood = {
+          boroughName: nbProfile.boroughName,
+          outcode: nbProfile.outcode,
+          councilTaxBandDGbp: nbProfile.councilTaxBandDGbp,
+          parkWalkMins,
+          supermarketWalkMins,
+          gymWalkMins,
+          gigabitPct,
+          no2Ugm3,
+          pm25Ugm3,
+        };
+      }
+
       // Match the illustrative bedroom rent ratios in router-core fixtures.rs.
       rawHexes.push({
         h3Index,
@@ -2041,6 +2804,7 @@ export class LondonDemoEngine {
         burglaryRobberyX10,
         vehicleX10,
         highFootfall,
+        ...(neighbourhood !== undefined ? { neighbourhood } : {}),
       });
     }
 
@@ -2097,6 +2861,9 @@ export class LondonDemoEngine {
           monthsCovered: DEMO_CRIME_MONTHS_COVERED,
           latestYearMonth: DEMO_CRIME_LATEST_YEAR_MONTH,
         },
+        ...(raw.neighbourhood !== undefined
+          ? { neighbourhood: raw.neighbourhood }
+          : {}),
       };
       hexCells.push(meta);
       hexById.set(raw.h3Index, meta);
@@ -2346,6 +3113,11 @@ export class LondonDemoEngine {
       resolvedA.lat,
     ];
     const priceSample = this.demoPriceSample(hex.h3Index);
+    const quickTrips = this.quickCheckTrips(
+      hex,
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
+    );
 
     if (!pinB) {
       const driver = this.buildDegradationDriver(
@@ -2383,6 +3155,10 @@ export class LondonDemoEngine {
         medianPriceKGbp: hex.medianPriceKGbp,
         ...priceSample,
         crime: hex.crime,
+        ...(hex.neighbourhood !== undefined
+          ? { neighbourhood: hex.neighbourhood }
+          : {}),
+        quickTrips,
         homeCoords,
         officeCoords,
         legs: evalA.legs,
@@ -2452,6 +3228,10 @@ export class LondonDemoEngine {
       medianPriceKGbp: hex.medianPriceKGbp,
       ...priceSample,
       crime: hex.crime,
+      ...(hex.neighbourhood !== undefined
+        ? { neighbourhood: hex.neighbourhood }
+        : {}),
+      quickTrips,
       homeCoords,
       officeCoords,
       pinBOfficeCoords: [resolvedB.lng, resolvedB.lat],
@@ -2479,6 +3259,66 @@ export class LondonDemoEngine {
     return {
       priceSalesCount: 8 + Math.floor(countUnit * 35),
       lastSoldDays: DEMO_LAST_SOLD_BASE_DAYS + Math.floor(dateUnit * 91),
+    };
+  }
+
+  private quickCheckTrips(
+    hex: HexGeometryMeta,
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): QuickCheckTrips {
+    const sohoPin = this.resolvePin(hubToPinInput(getOfficeHub("soho_mayfair")));
+    const sohoTables = this.getTablesForTarget(
+      sohoPin.snappedStationId,
+      "morning",
+    );
+    const sohoP90Mins = this.evaluateHexForPin(
+      hex,
+      sohoPin,
+      sohoTables,
+      "p90",
+      accessMode,
+      maxAccessMins,
+    ).p90Mins;
+
+    // Estimate Heathrow P90 via West London rail hubs plus typical Elizabeth/Piccadilly leg.
+    const gateways: readonly (readonly [string, number])[] = [
+      ["paddington", 22],
+      ["ealing_broadway", 18],
+      ["hammersmith", 34],
+    ];
+    let bestHeathrow: number | null = null;
+    for (const [stationId, airportLegMins] of gateways) {
+      const station = this.stationMap.get(stationId);
+      if (!station) continue;
+      const gatewayPin: ResolvedPin = {
+        lng: station.lng,
+        lat: station.lat,
+        label: station.name,
+        snappedStationId: station.id,
+        snappedStationName: station.name,
+        snapWalkMins: 0,
+      };
+      const gatewayTables = this.getTablesForTarget(station.id, "morning");
+      const toGateway = this.evaluateHexForPin(
+        hex,
+        gatewayPin,
+        gatewayTables,
+        "p90",
+        accessMode,
+        maxAccessMins,
+      ).p90Mins;
+      if (toGateway !== null) {
+        const candidate = toGateway + airportLegMins;
+        if (bestHeathrow === null || candidate < bestHeathrow) {
+          bestHeathrow = candidate;
+        }
+      }
+    }
+
+    return {
+      heathrowP90Mins: bestHeathrow,
+      sohoP90Mins,
     };
   }
 

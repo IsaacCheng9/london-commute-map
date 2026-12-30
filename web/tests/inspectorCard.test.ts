@@ -1441,3 +1441,169 @@ describe("HexInspectorCard mobile bottom sheet swipe-to-dismiss", () => {
     card.dispose();
   });
 });
+
+describe("HexInspectorCard neighbourhood details, quick trips, and property links", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("renders borough/outcode, council tax, est. monthly total, neighbourhood, quick trips, and listing links", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      bestStationName: "Clapham Junction",
+      medianRent1BedGbp: 2100,
+      neighbourhood: {
+        boroughName: "Wandsworth",
+        outcode: "SW11",
+        councilTaxBandDGbp: 1015,
+        parkWalkMins: 0,
+        supermarketWalkMins: 2,
+        gymWalkMins: 6,
+        gigabitPct: 92,
+        no2Ugm3: 22.4,
+        pm25Ugm3: 9.8,
+      },
+      quickTrips: {
+        sohoP90Mins: 24,
+        heathrowP90Mins: 52,
+      },
+    });
+
+    card.render(
+      exp,
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+      undefined,
+      "1bed",
+      undefined,
+      2500,
+    );
+
+    expect(container.querySelector(".inspector-card__area")?.textContent).toBe(
+      "Wandsworth \u00b7 SW11",
+    );
+
+    const taxSection = container.querySelector(".inspector-tax")!;
+    expect(taxSection.textContent).toContain("Council Tax (Band D)");
+    expect(taxSection.textContent).toContain("\u00a385/mo \u00b7 \u00a31,015/yr");
+    expect(taxSection.textContent).toContain("Est. Monthly Total");
+    expect(taxSection.textContent).toContain("\u00a32,185/mo");
+
+    expect(
+      container.querySelector('[data-neighbourhood-row="amenities"]')
+        ?.textContent,
+    ).toContain("Park <1m \u00b7 Shop 2m \u00b7 Gym 6m");
+
+    const broadbandText =
+      container.querySelector('[data-neighbourhood-row="broadband"]')
+        ?.textContent ?? "";
+    expect(broadbandText).toContain("Gigabit 92%");
+    expect(broadbandText).not.toContain("Mbps");
+
+    expect(
+      container.querySelector('[data-neighbourhood-row="air"]')?.textContent,
+    ).toContain("NO\u2082 22.4 \u00b7 PM2.5 9.8 \u00b5g/m\u00b3");
+
+    expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
+      "Soho 24m \u00b7 Heathrow 52m",
+    );
+
+    const links = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>(".listing-pill"),
+    );
+    expect(links.map((a) => a.textContent)).toEqual([
+      "Rightmove",
+      "Zoopla",
+      "OpenRent",
+    ]);
+    for (const a of links) {
+      expect(a.target).toBe("_blank");
+      expect(a.rel).toBe("noopener noreferrer");
+    }
+    expect(links[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=2500",
+    );
+    expect(links[1]?.href).toBe(
+      "https://www.zoopla.co.uk/to-rent/property/sw11/?beds_min=1&beds_max=1&price_max=2500",
+    );
+    expect(links[2]?.href).toBe(
+      "https://www.openrent.co.uk/properties-to-rent/sw11?term=SW11&bedrooms_min=1&bedrooms_max=1&prices_max=2500",
+    );
+
+    card.dispose();
+  });
+
+  it("shows median Mbps only when > 0, omits Est. Monthly Total without rent, and hides empty blocks", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({
+        medianRent1BedGbp: 0,
+        neighbourhood: {
+          councilTaxBandDGbp: 2010,
+          gigabitPct: 88,
+          medianDownloadMbps: 145,
+        },
+        quickTrips: {
+          sohoP90Mins: 19,
+          heathrowP90Mins: null,
+        },
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+
+    expect(container.querySelector(".inspector-card__area")).toBeNull();
+    expect(container.querySelector(".tax-metric--total")).toBeNull();
+    expect(container.querySelector(".inspector-tax")?.textContent).toContain(
+      "\u00a3168/mo \u00b7 \u00a32,010/yr",
+    );
+    expect(
+      container.querySelector('[data-neighbourhood-row="broadband"]')
+        ?.textContent,
+    ).toContain("Gigabit 88% \u00b7 145 Mbps median");
+    expect(
+      container.querySelector('[data-neighbourhood-row="amenities"]'),
+    ).toBeNull();
+    expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
+    expect(
+      container.querySelector(".inspector-quick-trips__value")?.textContent,
+    ).toBe("Soho 19m");
+    expect(container.querySelector(".inspector-listings")).toBeNull();
+
+    // medianDownloadMbps === 0 omits Mbps and both-null quickTrips hides the bar.
+    card.render(
+      makeExplanation({
+        neighbourhood: {
+          gigabitPct: 75,
+          medianDownloadMbps: 0,
+        },
+        quickTrips: {
+          sohoP90Mins: null,
+          heathrowP90Mins: null,
+        },
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    const gigaOnly =
+      container.querySelector('[data-neighbourhood-row="broadband"]')
+        ?.textContent ?? "";
+    expect(gigaOnly).toContain("Gigabit 75%");
+    expect(gigaOnly).not.toContain("Mbps");
+    expect(container.querySelector(".inspector-quick-trips")).toBeNull();
+
+    card.dispose();
+  });
+});

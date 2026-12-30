@@ -9,17 +9,22 @@ import {
   LCMC_VERSION_V1,
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
+  LCMN_BYTES_PER_HEX,
+  LCMN_HEADER_BYTES,
+  LCMN_VERSION_V1,
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
   LCMR_VERSION_V3,
   LCMT_HEADER_BYTES,
   LCMW_HEADER_BYTES,
+  NEIGHBOURHOOD_NO_DATA_U8,
   loadRemoteBusSnapshots,
   loadRemoteSnapshots,
   parseCrimeBinary,
   parseDelaysHeader,
   parseH3WalksBinary,
+  parseNeighbourhoodBinary,
   parseRentsBinary,
   parseSnapshotManifest,
   parseTimetableHeader,
@@ -290,6 +295,94 @@ function buildRawLcmc(params: {
   for (let i = 0; i < n; i += 1) {
     view.setUint8(offset + i, params.hexFlags[i]!);
   }
+  return buf;
+}
+
+function buildRawLcmn(params: {
+  h3Values: readonly bigint[];
+  boroughNameIdx: readonly number[];
+  outcodeIdx: readonly number[];
+  councilTaxBandDGbp: readonly number[];
+  parkWalkMins: readonly number[];
+  supermarketWalkMins: readonly number[];
+  gymWalkMins: readonly number[];
+  gigabitPct: readonly number[];
+  medianDownloadMbps: readonly number[];
+  no2Ugm3X10: readonly number[];
+  pm25Ugm3X10: readonly number[];
+  stringTable: readonly string[];
+  version?: number;
+  flags?: number;
+  rawStringTableBytes?: Uint8Array;
+}): ArrayBuffer {
+  const n = params.h3Values.length;
+  let strBytes: Uint8Array;
+  if (params.rawStringTableBytes) {
+    strBytes = params.rawStringTableBytes;
+  } else {
+    const encoder = new TextEncoder();
+    const encoded = params.stringTable.map((s) => encoder.encode(s));
+    const totalStrLen =
+      2 + encoded.reduce((sum, item) => sum + 1 + item.byteLength, 0);
+    strBytes = new Uint8Array(totalStrLen);
+    const strView = new DataView(strBytes.buffer);
+    strView.setUint16(0, encoded.length, true);
+    let pos = 2;
+    for (const item of encoded) {
+      strBytes[pos] = item.byteLength;
+      pos += 1;
+      strBytes.set(item, pos);
+      pos += item.byteLength;
+    }
+  }
+
+  const totalBytes =
+    LCMN_HEADER_BYTES + LCMN_BYTES_PER_HEX * n + strBytes.byteLength;
+  const buf = new ArrayBuffer(totalBytes);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  writeAscii(bytes, 0, "LCMN");
+  view.setUint16(4, params.version ?? LCMN_VERSION_V1, true);
+  view.setUint16(6, params.flags ?? 0, true);
+  view.setUint32(8, n, true);
+  view.setUint32(12, strBytes.byteLength, true);
+
+  for (let i = 0; i < n; i += 1) {
+    view.setBigUint64(LCMN_HEADER_BYTES + i * 8, params.h3Values[i]!, true);
+  }
+  let offset = LCMN_HEADER_BYTES + 8 * n;
+  for (const col of [
+    params.boroughNameIdx,
+    params.outcodeIdx,
+    params.councilTaxBandDGbp,
+  ]) {
+    for (let i = 0; i < n; i += 1) {
+      view.setUint16(offset + i * 2, col[i]!, true);
+    }
+    offset += 2 * n;
+  }
+  for (const col of [
+    params.parkWalkMins,
+    params.supermarketWalkMins,
+    params.gymWalkMins,
+    params.gigabitPct,
+  ]) {
+    for (let i = 0; i < n; i += 1) {
+      view.setUint8(offset + i, col[i]!);
+    }
+    offset += n;
+  }
+  for (const col of [
+    params.medianDownloadMbps,
+    params.no2Ugm3X10,
+    params.pm25Ugm3X10,
+  ]) {
+    for (let i = 0; i < n; i += 1) {
+      view.setUint16(offset + i * 2, col[i]!, true);
+    }
+    offset += 2 * n;
+  }
+  bytes.set(strBytes, offset);
   return buf;
 }
 
@@ -2071,5 +2164,448 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(fromStalledBody.walks.header.numHexes).toBe(2);
     expect(fromStalledBody.crime).toBeUndefined();
     expect(stalledBodySignal?.aborted).toBe(true);
+  });
+
+  it("parses valid empty and multi-hex LCMN v1 buffers and rejects corrupt payloads", () => {
+    const emptyBuf = buildRawLcmn({
+      h3Values: [],
+      boroughNameIdx: [],
+      outcodeIdx: [],
+      councilTaxBandDGbp: [],
+      parkWalkMins: [],
+      supermarketWalkMins: [],
+      gymWalkMins: [],
+      gigabitPct: [],
+      medianDownloadMbps: [],
+      no2Ugm3X10: [],
+      pm25Ugm3X10: [],
+      stringTable: [""],
+    });
+    expect(emptyBuf.byteLength).toBe(LCMN_HEADER_BYTES + 3);
+    const parsedEmpty = parseNeighbourhoodBinary(emptyBuf);
+    expect(parsedEmpty.header).toEqual({
+      magic: "LCMN",
+      version: LCMN_VERSION_V1,
+      flags: 0,
+      numHexes: 0,
+      stringTableBytes: 3,
+    });
+    expect(parsedEmpty.hexH3Indices).toEqual([]);
+    expect(parsedEmpty.stringTable).toEqual([""]);
+
+    const multiBuf = buildRawLcmn({
+      h3Values: sortedBigInts,
+      boroughNameIdx: [4, 3],
+      outcodeIdx: [2, 1],
+      councilTaxBandDGbp: [1015, 0],
+      parkWalkMins: [0, NEIGHBOURHOOD_NO_DATA_U8],
+      supermarketWalkMins: [2, 5],
+      gymWalkMins: [6, NEIGHBOURHOOD_NO_DATA_U8],
+      gigabitPct: [92, NEIGHBOURHOOD_NO_DATA_U8],
+      medianDownloadMbps: [0, 145],
+      no2Ugm3X10: [224, 0],
+      pm25Ugm3X10: [98, 106],
+      stringTable: ["", "E14", "SW11", "Tower Hamlets", "Wandsworth"],
+    });
+    const parsed = parseNeighbourhoodBinary(multiBuf);
+    expect(parsed.header.magic).toBe("LCMN");
+    expect(parsed.header.version).toBe(1);
+    expect(parsed.header.flags).toBe(0);
+    expect(parsed.header.numHexes).toBe(2);
+    expect(parsed.hexH3Indices).toEqual(sortedHexes);
+    expect(Array.from(parsed.boroughNameIdx)).toEqual([4, 3]);
+    expect(Array.from(parsed.outcodeIdx)).toEqual([2, 1]);
+    expect(Array.from(parsed.councilTaxBandDGbp)).toEqual([1015, 0]);
+    expect(Array.from(parsed.parkWalkMins)).toEqual([
+      0,
+      NEIGHBOURHOOD_NO_DATA_U8,
+    ]);
+    expect(Array.from(parsed.supermarketWalkMins)).toEqual([2, 5]);
+    expect(Array.from(parsed.gymWalkMins)).toEqual([
+      6,
+      NEIGHBOURHOOD_NO_DATA_U8,
+    ]);
+    expect(Array.from(parsed.gigabitPct)).toEqual([
+      92,
+      NEIGHBOURHOOD_NO_DATA_U8,
+    ]);
+    expect(Array.from(parsed.medianDownloadMbps)).toEqual([0, 145]);
+    expect(Array.from(parsed.no2Ugm3X10)).toEqual([224, 0]);
+    expect(Array.from(parsed.pm25Ugm3X10)).toEqual([98, 106]);
+    expect(parsed.stringTable).toEqual([
+      "",
+      "E14",
+      "SW11",
+      "Tower Hamlets",
+      "Wandsworth",
+    ]);
+
+    const oneHexBase = {
+      h3Values: [sortedBigInts[0]!],
+      boroughNameIdx: [2],
+      outcodeIdx: [1],
+      councilTaxBandDGbp: [1015],
+      parkWalkMins: [4],
+      supermarketWalkMins: [2],
+      gymWalkMins: [6],
+      gigabitPct: [92],
+      medianDownloadMbps: [0],
+      no2Ugm3X10: [224],
+      pm25Ugm3X10: [98],
+      stringTable: ["", "SW11", "Wandsworth"],
+    };
+
+    // Truncated header, wrong magic, version, flags.
+    expect(() => parseNeighbourhoodBinary(new Uint8Array(12))).toThrow(
+      /too short/i,
+    );
+    expect(() => parseNeighbourhoodBinary(buildRawLcmd(1))).toThrow(
+      /mismatch/i,
+    );
+    expect(() =>
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 2 })),
+    ).toThrow(/version/i);
+    expect(() =>
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, flags: 1 })),
+    ).toThrow(/flags/i);
+
+    // Truncated and extra trailing bytes.
+    const validBytes = new Uint8Array(multiBuf);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        validBytes.subarray(0, validBytes.byteLength - 1),
+      ),
+    ).toThrow(/byte length/i);
+    const extraBytes = new Uint8Array(validBytes.byteLength + 1);
+    extraBytes.set(validBytes);
+    expect(() => parseNeighbourhoodBinary(extraBytes)).toThrow(/byte length/i);
+
+    // Non-ascending / duplicate H3 and non-Res-9 H3.
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          h3Values: [sortedBigInts[1]!, sortedBigInts[0]!],
+          boroughNameIdx: [2, 2],
+          outcodeIdx: [1, 1],
+          councilTaxBandDGbp: [1015, 1015],
+          parkWalkMins: [4, 4],
+          supermarketWalkMins: [2, 2],
+          gymWalkMins: [6, 6],
+          gigabitPct: [90, 90],
+          medianDownloadMbps: [0, 0],
+          no2Ugm3X10: [200, 200],
+          pm25Ugm3X10: [90, 90],
+          stringTable: ["", "SW11", "Wandsworth"],
+        }),
+      ),
+    ).toThrow(/strictly ascending/i);
+    const res8BigInt = BigInt(`0x${latLngToCell(51.5308, -0.1238, 8)}`);
+    for (const badH3 of [0n, res8BigInt]) {
+      expect(() =>
+        parseNeighbourhoodBinary(
+          buildRawLcmn({ ...oneHexBase, h3Values: [badH3] }),
+        ),
+      ).toThrow(/resolution-9/);
+    }
+
+    // gigabitPct > 100 and != 255 rejected.
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({ ...oneHexBase, gigabitPct: [101] }),
+      ),
+    ).toThrow(/gigabit_pct/);
+
+    // Out-of-range boroughNameIdx / outcodeIdx.
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({ ...oneHexBase, boroughNameIdx: [3] }),
+      ),
+    ).toThrow(/borough_name_idx/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({ ...oneHexBase, outcodeIdx: [3] }),
+      ),
+    ).toThrow(/outcode_idx/);
+
+    // Empty / invalid string table variants.
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          rawStringTableBytes: new Uint8Array([0, 0]),
+        }),
+      ),
+    ).toThrow(/count must be >= 1/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          stringTable: ["NonEmpty0", "Wandsworth", "SW11"],
+        }),
+      ),
+    ).toThrow(/string_table\[0\]/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 1, entry 0 = 3-byte UTF-8 BOM (must not be silently stripped to "")
+          rawStringTableBytes: new Uint8Array([1, 0, 3, 0xef, 0xbb, 0xbf]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/string_table\[0\]/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          stringTable: ["", "", "SW11"],
+        }),
+      ),
+    ).toThrow(/string_table\[1\]/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          stringTable: ["", "Wandsworth", "SW11"],
+        }),
+      ),
+    ).toThrow(/unique and sorted at index 2/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          stringTable: ["", "SW11", "SW11"],
+        }),
+      ),
+    ).toThrow(/unique and sorted at index 2/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 1, entry 0 = "", plus 1 trailing byte inside stringTableBytes
+          rawStringTableBytes: new Uint8Array([1, 0, 0, 99]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/trailing bytes/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 2, entry 0 = "", entry 1 = invalid UTF-8 [0xff]
+          rawStringTableBytes: new Uint8Array([2, 0, 0, 1, 0xff]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/UTF-8/i);
+    // string_table_bytes < 2 and num_hexes > 65535.
+    const shortStrBuf = new ArrayBuffer(LCMN_HEADER_BYTES + 1);
+    writeAscii(new Uint8Array(shortStrBuf), 0, "LCMN");
+    const shortStrView = new DataView(shortStrBuf);
+    shortStrView.setUint16(4, 1, true);
+    shortStrView.setUint16(6, 0, true);
+    shortStrView.setUint32(8, 0, true);
+    shortStrView.setUint32(12, 1, true);
+    expect(() => parseNeighbourhoodBinary(shortStrBuf)).toThrow(
+      /string_table_bytes/,
+    );
+
+    const tooManyHexesBuf = new ArrayBuffer(LCMN_HEADER_BYTES);
+    writeAscii(new Uint8Array(tooManyHexesBuf), 0, "LCMN");
+    const tooManyHexesView = new DataView(tooManyHexesBuf);
+    tooManyHexesView.setUint16(4, LCMN_VERSION_V1, true);
+    tooManyHexesView.setUint16(6, 0, true);
+    tooManyHexesView.setUint32(8, 65536, true);
+    tooManyHexesView.setUint32(12, 3, true);
+    expect(() => parseNeighbourhoodBinary(tooManyHexesBuf)).toThrow(
+      /num_hexes exceeds u16 index limit/,
+    );
+
+    // Truncated string table (stringCount exceeds remaining entries) and truncated entry byteLen.
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 3, entry 0 = "", no bytes left for entry 1
+          rawStringTableBytes: new Uint8Array([3, 0, 0]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/Truncated LCMN string table at entry 1/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 2, entry 0 = "", entry 1 declares 5 bytes with only 2 present
+          rawStringTableBytes: new Uint8Array([2, 0, 0, 5, 0x41, 0x42]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/Truncated LCMN string entry 1/);
+  });
+
+  it("validates optional hasNeighbourhood on manifest.json and loads neighbourhood.bin gracefully", async () => {
+    expect(
+      parseSnapshotManifest({
+        ...validManifestInput,
+        hasNeighbourhood: true,
+      }).hasNeighbourhood,
+    ).toBe(true);
+    expect(
+      parseSnapshotManifest({
+        ...validManifestInput,
+        hasNeighbourhood: false,
+      }).hasNeighbourhood,
+    ).toBe(false);
+    expect(
+      "hasNeighbourhood" in parseSnapshotManifest(validManifestInput),
+    ).toBe(false);
+    for (const invalid of ["true", 1, null, {}]) {
+      expect(() =>
+        parseSnapshotManifest({
+          ...validManifestInput,
+          hasNeighbourhood: invalid,
+        }),
+      ).toThrow(/Invalid snapshot manifest.*"hasNeighbourhood"/);
+    }
+
+    const assets = makeBinaryAssets();
+    const nbBuf = buildRawLcmn({
+      h3Values: sortedBigInts,
+      boroughNameIdx: [4, 3],
+      outcodeIdx: [2, 1],
+      councilTaxBandDGbp: [1015, 1740],
+      parkWalkMins: [4, 5],
+      supermarketWalkMins: [2, 3],
+      gymWalkMins: [6, 2],
+      gigabitPct: [92, 97],
+      medianDownloadMbps: [0, 0],
+      no2Ugm3X10: [224, 251],
+      pm25Ugm3X10: [98, 106],
+      stringTable: ["", "E14", "SW11", "Tower Hamlets", "Wandsworth"],
+    });
+
+    const requestedUrls: string[] = [];
+    const withNb = await loadRemoteSnapshots(
+      "https://r2.example.test/v1/",
+      async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasNeighbourhood: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/neighbourhood.bin") {
+          return new Response(nbBuf.slice(0), { status: 200 });
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(requestedUrls).toContain(
+      "https://r2.example.test/v1/neighbourhood.bin",
+    );
+    expect(withNb.neighbourhood?.hexH3Indices).toEqual(sortedHexes);
+    expect(withNb.neighbourhood?.stringTable).toEqual([
+      "",
+      "E14",
+      "SW11",
+      "Tower Hamlets",
+      "Wandsworth",
+    ]);
+
+    // Skip neighbourhood.bin when manifest.hasNeighbourhood is false.
+    const skippedUrls: string[] = [];
+    const withoutNb = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input) => {
+        const url = String(input);
+        skippedUrls.push(url);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasNeighbourhood: false }),
+            { status: 200 },
+          );
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(skippedUrls).not.toContain(
+      "https://r2.example.test/v1/neighbourhood.bin",
+    );
+    expect(withoutNb.neighbourhood).toBeUndefined();
+
+    // 404, network error, corrupt payload, and timeout degrade gracefully.
+    const failureModes: Array<() => Promise<Response>> = [
+      async () => new Response(null, { status: 404 }),
+      async () => {
+        throw new Error("Network reset");
+      },
+      async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+    ];
+    for (const respondNb of failureModes) {
+      const degraded = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input) => {
+          const url = String(input);
+          if (url === "https://r2.example.test/v1/manifest.json") {
+            return new Response(
+              JSON.stringify({
+                ...validManifestInput,
+                hasNeighbourhood: true,
+              }),
+              { status: 200 },
+            );
+          }
+          if (url === "https://r2.example.test/v1/neighbourhood.bin") {
+            return respondNb();
+          }
+          const data = assets[url];
+          return data
+            ? new Response(data.slice(0), { status: 200 })
+            : new Response(null, { status: 404 });
+        },
+      );
+      expect(degraded.walks.header.numHexes).toBe(2);
+      expect(degraded.neighbourhood).toBeUndefined();
+    }
+
+    let stalledSignal: AbortSignal | undefined;
+    const fromTimeout = await loadRemoteSnapshots(
+      "https://r2.example.test/v1",
+      async (input, init) => {
+        const url = String(input);
+        if (url === "https://r2.example.test/v1/manifest.json") {
+          return new Response(
+            JSON.stringify({ ...validManifestInput, hasNeighbourhood: true }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://r2.example.test/v1/neighbourhood.bin") {
+          stalledSignal = init?.signal ?? undefined;
+          return new Promise<Response>(() => {});
+        }
+        const data = assets[url];
+        return data
+          ? new Response(data.slice(0), { status: 200 })
+          : new Response(null, { status: 404 });
+      },
+      { optionalNeighbourhoodTimeoutMs: 25 },
+    );
+    expect(fromTimeout.walks.header.numHexes).toBe(2);
+    expect(fromTimeout.neighbourhood).toBeUndefined();
+    expect(stalledSignal?.aborted).toBe(true);
   });
 });

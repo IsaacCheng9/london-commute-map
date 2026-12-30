@@ -12,6 +12,8 @@ import {
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import {
+  DEFAULT_COMMUTE_TIMES,
+  getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
   type WorkerResponse,
@@ -6315,5 +6317,252 @@ describe("routerWorker message handler", () => {
         },
       ]);
     }
+  });
+
+  it("attaches decoded LCMN neighbourhood metadata and lazily caches quickTrips in WasmEngine", () => {
+    const sohoHex = latLngToCell(51.5136, -0.1365, 9);
+    const homeHex = latLngToCell(51.4641, -0.1703, 9);
+    const heathrowHex = latLngToCell(51.4713, -0.4524, 9);
+    const ordered = [sohoHex, homeHex, heathrowHex].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const sohoIdx = ordered.indexOf(sohoHex);
+    const homeIdx = ordered.indexOf(homeHex);
+    const heathrowIdx = ordered.indexOf(heathrowHex);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      walks: {
+        header: {
+          magic: "LCMW",
+          version: 1,
+          flags: 0,
+          numHexes: 3,
+          numStations: 3,
+          numEdges: 3,
+        },
+        hexH3Indices: ordered,
+        stationEdgeOffsets: new Uint32Array([0, 1, 2, 3]),
+        edgeHexIds: new Uint16Array([sohoIdx, homeIdx, heathrowIdx]),
+        edgeWalkMins: new Uint8Array([3, 4, 5]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 1, flags: 0, numHexes: 3 },
+        hexH3Indices: ordered,
+        medianRentGbp: new Uint16Array([2600, 2100, 1900]),
+        medianRent1BedGbp: new Uint16Array([2100, 1750, 1550]),
+        medianRent2BedGbp: new Uint16Array([2700, 2250, 2000]),
+        medianRent3BedGbp: new Uint16Array([3500, 2900, 2600]),
+        medianPriceKGbp: new Uint16Array([900, 620, 500]),
+        priceSalesCount: new Uint16Array([0, 0, 0]),
+        lastSoldDays: new Uint16Array([0, 0, 0]),
+      },
+      neighbourhood: {
+        header: {
+          magic: "LCMN",
+          version: 1,
+          flags: 0,
+          numHexes: 3,
+          stringTableBytes: 34,
+        },
+        hexH3Indices: ordered,
+        boroughNameIdx: new Uint16Array(
+          ordered.map((h) => (h === homeHex ? 3 : h === sohoHex ? 4 : 0)),
+        ),
+        outcodeIdx: new Uint16Array(
+          ordered.map((h) => (h === homeHex ? 1 : h === sohoHex ? 2 : 0)),
+        ),
+        councilTaxBandDGbp: new Uint16Array(
+          ordered.map((h) => (h === homeHex ? 1015 : 0)),
+        ),
+        parkWalkMins: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 4 : 255)),
+        ),
+        supermarketWalkMins: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 2 : 255)),
+        ),
+        gymWalkMins: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 6 : 255)),
+        ),
+        gigabitPct: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 92 : 255)),
+        ),
+        medianDownloadMbps: new Uint16Array(
+          ordered.map((h) => (h === sohoHex ? 180 : 0)),
+        ),
+        no2Ugm3X10: new Uint16Array(
+          ordered.map((h) => (h === homeHex ? 224 : 0)),
+        ),
+        pm25Ugm3X10: new Uint16Array(
+          ordered.map((h) => (h === homeHex ? 98 : 0)),
+        ),
+        stringTable: ["", "SW11", "W1F", "Wandsworth", "Westminster"],
+      },
+    };
+
+    const queryIso = vi.fn((stop: number) => ({
+      num_hexes: 3,
+      scheduled_mins: ordered.map((_, idx) =>
+        stop === 0
+          ? idx === sohoIdx
+            ? 4
+            : 18
+          : stop === 2
+            ? idx === heathrowIdx
+              ? 6
+              : 41
+            : 14,
+      ),
+      p50_mins: ordered.map((_, idx) =>
+        stop === 0
+          ? idx === sohoIdx
+            ? 5
+            : 21
+          : stop === 2
+            ? idx === heathrowIdx
+              ? 7
+              : 46
+            : 16,
+      ),
+      p90_mins: ordered.map((_, idx) =>
+        stop === 0
+          ? idx === sohoIdx
+            ? 7
+            : 26
+          : stop === 2
+            ? idx === heathrowIdx
+              ? 9
+              : 52
+            : 20,
+      ),
+    }));
+    const explainHex = vi.fn((id: number) => ({
+      hex_index: BigInt(id),
+      h3_index: BigInt(`0x${ordered[id]!}`),
+      best_station_name: "Clapham Junction",
+      walk_mins: 4,
+      scheduled_mins: 18,
+      p50_mins: 21,
+      p90_mins: 26,
+      legs: [],
+    }));
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 3,
+      stop_name: (id: number) =>
+        [
+          "Oxford Circus",
+          "King's Cross St. Pancras",
+          "Heathrow Terminals 2 & 3",
+        ][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(ordered.map((h) => BigInt(`0x${h}`))),
+      ),
+      query_isochrone_with_access: queryIso,
+      explain_hex_with_access: explainHex,
+    };
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    // Zero startup queries for quickTrips.
+    expect(queryIso).not.toHaveBeenCalled();
+
+    const pinA = hubToPinInput(getOfficeHub("kings_cross"));
+    wasmEngine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    // computeIsochrone only runs morning + Saturday for pinA (2 calls), never quickTrips.
+    expect(queryIso).toHaveBeenCalledTimes(2);
+
+    // First explainHex computes Soho (stop 0, 3m snap walk) and Heathrow (stop 2, 5m snap walk) once.
+    const exp1 = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
+    expect(queryIso).toHaveBeenCalledTimes(4);
+    const sohoCall = queryIso.mock.calls[2] as unknown[];
+    expect(sohoCall.slice(0, 4)).toEqual([
+      0,
+      0,
+      DEFAULT_COMMUTE_TIMES.morningArriveMins - 3,
+      1,
+    ]);
+    const heathrowCall = queryIso.mock.calls[3] as unknown[];
+    expect(heathrowCall.slice(0, 4)).toEqual([
+      2,
+      0,
+      DEFAULT_COMMUTE_TIMES.morningArriveMins - 5,
+      1,
+    ]);
+    expect(exp1.neighbourhood).toEqual({
+      boroughName: "Wandsworth",
+      outcode: "SW11",
+      councilTaxBandDGbp: 1015,
+      parkWalkMins: 4,
+      supermarketWalkMins: 2,
+      gymWalkMins: 6,
+      gigabitPct: 92,
+      no2Ugm3: 22.4,
+      pm25Ugm3: 9.8,
+    });
+    expect("medianDownloadMbps" in exp1.neighbourhood!).toBe(false);
+    expect(exp1.quickTrips).toEqual({
+      sohoP90Mins: 26 + 3,
+      heathrowP90Mins: 52 + 5,
+    });
+
+    // Second explainHex with the same access settings reuses the cached quickTrips lookup.
+    const exp2 = wasmEngine.explainHex(sohoHex, "p90", "morning", pinA, null);
+    expect(queryIso).toHaveBeenCalledTimes(4);
+    expect(exp2.neighbourhood).toEqual({
+      boroughName: "Westminster",
+      outcode: "W1F",
+      medianDownloadMbps: 180,
+    });
+    expect(exp2.quickTrips?.sohoP90Mins).toBeLessThanOrEqual(10);
+    expect(exp2.quickTrips?.heathrowP90Mins).toBe(52 + 5);
+
+    // Changing maxAccessMins replaces the single active quickTrips cache slot.
+    wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 15);
+    expect(queryIso).toHaveBeenCalledTimes(8);
+    wasmEngine.explainHex(sohoHex, "p90", "morning", pinA, null, undefined, "walk", 15);
+    expect(queryIso).toHaveBeenCalledTimes(8);
+    // Returning to 30m recomputes rather than keeping an unbounded map of past limits.
+    wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 30);
+    expect(queryIso).toHaveBeenCalledTimes(12);
+  });
+
+  it("provides deterministic neighbourhood metadata and quickTrips in LondonDemoEngine", () => {
+    const demo = new LondonDemoEngine();
+    const claphamHex = demo.getStationHex("clapham_junction")!;
+    const pinA = hubToPinInput(getOfficeHub("kings_cross"));
+    const exp1 = demo.explainHex(claphamHex, "p90", "morning", pinA, null);
+    const exp2 = demo.explainHex(claphamHex, "p90", "morning", pinA, null);
+
+    expect(exp1.neighbourhood).toEqual(exp2.neighbourhood);
+    expect(exp1.neighbourhood?.boroughName).toBe("Wandsworth");
+    expect(exp1.neighbourhood?.outcode).toBe("SW11");
+    expect(exp1.neighbourhood?.councilTaxBandDGbp).toBe(1015);
+    expect(getMonthlyCouncilTaxGbp(exp1.neighbourhood?.councilTaxBandDGbp)).toBe(85);
+    expect(getMonthlyCouncilTaxGbp(undefined)).toBeNull();
+    expect(getMonthlyCouncilTaxGbp(0)).toBeNull();
+    expect(exp1.neighbourhood?.parkWalkMins).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.supermarketWalkMins).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.gymWalkMins).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.gigabitPct).toBeGreaterThanOrEqual(50);
+    expect(exp1.neighbourhood?.no2Ugm3).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.pm25Ugm3).toBeGreaterThan(0);
+    expect(exp1.quickTrips).toEqual(exp2.quickTrips);
+    expect(exp1.quickTrips?.sohoP90Mins).toBeGreaterThan(0);
+    expect(exp1.quickTrips?.heathrowP90Mins).toBeGreaterThan(0);
   });
 });

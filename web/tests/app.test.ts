@@ -6707,4 +6707,83 @@ describe("station access mode and max access time app wiring", () => {
       "none",
     );
   });
+
+  it("renders neighbourhood details, quick trips, and live-updated listing links in the inspector", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    clickedH3Index = h3Index;
+    window.history.replaceState(null, "", "/");
+
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    port = new TestWorker();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route();
+    listeners.get("style.load")?.({});
+
+    clickMap();
+    const q = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
+    });
+
+    expect(el(".inspector-card__area").textContent).toContain("AL10");
+    expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
+    expect(el(".inspector-tax").textContent).toContain("Est. Monthly Total");
+    expect(el(".inspector-neighbourhood").textContent).toContain("Gigabit");
+    expect(el(".inspector-quick-trips").textContent).toContain("Soho");
+    expect(el(".inspector-quick-trips").textContent).toContain("Heathrow");
+
+    // Pin the area and expand the comparison tray so both listing surfaces are live.
+    el(".inspector-card__compare").click();
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    const zooplaLink = () =>
+      Array.from(
+        document.querySelectorAll<HTMLAnchorElement>(".listing-pill"),
+      ).find((a) => a.textContent === "Zoopla")!;
+    const comparisonZooplaLink = () =>
+      Array.from(
+        document.querySelectorAll<HTMLAnchorElement>(".comparison-listing-link"),
+      ).find((a) => a.textContent === "Zoopla")!;
+
+    // Default maxRentGbp is 4000 (uncapped), so price_max is omitted.
+    expect(zooplaLink().href).toBe(
+      "https://www.zoopla.co.uk/to-rent/property/al10/?beds_min=1&beds_max=1",
+    );
+    expect(comparisonZooplaLink().href).toBe(
+      "https://www.zoopla.co.uk/to-rent/property/al10/?beds_min=1&beds_max=1",
+    );
+
+    // Lowering the rent slider updates both the inspector and comparison tray Zoopla links live.
+    const rentSlider = el("#rent-slider") as HTMLInputElement;
+    rentSlider.value = "2100";
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(zooplaLink().href).toBe(
+      "https://www.zoopla.co.uk/to-rent/property/al10/?beds_min=1&beds_max=1&price_max=2100",
+    );
+    expect(comparisonZooplaLink().href).toBe(
+      "https://www.zoopla.co.uk/to-rent/property/al10/?beds_min=1&beds_max=1&price_max=2100",
+    );
+  });
 });

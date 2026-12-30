@@ -1,12 +1,19 @@
 import { getResolution, isValidCell } from "h3-js";
 
-export type SnapshotMagic = "LCMT" | "LCMD" | "LCMW" | "LCMR" | "LCMC";
+export type SnapshotMagic =
+  | "LCMT"
+  | "LCMD"
+  | "LCMW"
+  | "LCMR"
+  | "LCMC"
+  | "LCMN";
 
 export const SNAPSHOT_FORMAT_VERSION = 1;
 export const LCMR_VERSION_V1 = 1;
 export const LCMR_VERSION_V2 = 2;
 export const LCMR_VERSION_V3 = 3;
 export const LCMC_VERSION_V1 = 1;
+export const LCMN_VERSION_V1 = 1;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -21,6 +28,10 @@ export const LCMC_MIN_YEAR_MONTH = 2000 * 12;
 export const LCMC_MAX_YEAR_MONTH = 2999 * 12 + 11;
 export const CRIME_FLAG_HIGH_FOOTFALL = 1;
 export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
+export const LCMN_HEADER_BYTES = 16;
+export const LCMN_BYTES_PER_HEX = 24;
+export const NEIGHBOURHOOD_NO_DATA_U8 = 255;
+export const DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS = 8000;
 
 export interface TimetableHeader {
   readonly magic: "LCMT";
@@ -100,6 +111,30 @@ export interface CrimeSnapshot {
   readonly hexFlags: Uint8Array;
 }
 
+export interface NeighbourhoodHeader {
+  readonly magic: "LCMN";
+  readonly version: number;
+  readonly flags: number;
+  readonly numHexes: number;
+  readonly stringTableBytes: number;
+}
+
+export interface NeighbourhoodSnapshot {
+  readonly header: NeighbourhoodHeader;
+  readonly hexH3Indices: readonly string[];
+  readonly boroughNameIdx: Uint16Array;
+  readonly outcodeIdx: Uint16Array;
+  readonly councilTaxBandDGbp: Uint16Array;
+  readonly parkWalkMins: Uint8Array;
+  readonly supermarketWalkMins: Uint8Array;
+  readonly gymWalkMins: Uint8Array;
+  readonly gigabitPct: Uint8Array;
+  readonly medianDownloadMbps: Uint16Array;
+  readonly no2Ugm3X10: Uint16Array;
+  readonly pm25Ugm3X10: Uint16Array;
+  readonly stringTable: readonly string[];
+}
+
 export interface SnapshotManifest {
   readonly schemaVersion: 1;
   readonly snapshotId: string;
@@ -112,6 +147,7 @@ export interface SnapshotManifest {
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
+  readonly hasNeighbourhood?: boolean;
   readonly sources?: Readonly<Record<string, string>>;
 }
 
@@ -124,6 +160,7 @@ export interface RemoteBusSnapshotBundle {
 
 export interface LoadRemoteSnapshotsOptions {
   readonly optionalCrimeTimeoutMs?: number;
+  readonly optionalNeighbourhoodTimeoutMs?: number;
 }
 
 export interface RemoteSnapshotBundle {
@@ -138,6 +175,7 @@ export interface RemoteSnapshotBundle {
   readonly cycles?: H3WalkSnapshot;
   readonly rents: RentSnapshot;
   readonly crime?: CrimeSnapshot;
+  readonly neighbourhood?: NeighbourhoodSnapshot;
   readonly manifest?: SnapshotManifest;
 }
 
@@ -590,6 +628,193 @@ export function parseCrimeBinary(
   };
 }
 
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const minLen = Math.min(a.byteLength, b.byteLength);
+  for (let i = 0; i < minLen; i += 1) {
+    const diff = a[i]! - b[i]!;
+    if (diff !== 0) {
+      return diff;
+    }
+  }
+  return a.byteLength - b.byteLength;
+}
+
+/**
+ * Parse and validate an LCMN (neighbourhood.bin) v1 columnar binary snapshot.
+ */
+export function parseNeighbourhoodBinary(
+  buffer: ArrayBuffer | Uint8Array,
+): NeighbourhoodSnapshot {
+  const bytes = toBytes(buffer);
+  const { view, version, flags } = parseCommonPrefix(
+    bytes,
+    "LCMN",
+    LCMN_HEADER_BYTES,
+    [LCMN_VERSION_V1],
+  );
+
+  const numHexes = view.getUint32(8, true);
+  if (numHexes > LCMW_MAX_HEXES) {
+    throw new Error(
+      `LCMN num_hexes exceeds u16 index limit (${LCMW_MAX_HEXES}): got ${numHexes}.`,
+    );
+  }
+
+  const stringTableBytes = view.getUint32(12, true);
+  if (stringTableBytes < 2) {
+    throw new Error(
+      `LCMN string_table_bytes must be >= 2, got ${stringTableBytes}.`,
+    );
+  }
+
+  const expectedLength =
+    LCMN_HEADER_BYTES + LCMN_BYTES_PER_HEX * numHexes + stringTableBytes;
+  if (bytes.byteLength !== expectedLength) {
+    throw new Error(
+      `LCMN v${version} byte length mismatch: expected ${expectedLength} bytes for ${numHexes} hexes, got ${bytes.byteLength}.`,
+    );
+  }
+
+  const hexH3Indices: string[] = [];
+  let prevH3 = 0n;
+  for (let i = 0; i < numHexes; i += 1) {
+    const h3Value = view.getBigUint64(LCMN_HEADER_BYTES + i * 8, true);
+    if (i > 0 && h3Value <= prevH3) {
+      throw new Error(
+        `LCMN hex_h3_indices must be strictly ascending at index ${i}.`,
+      );
+    }
+    const h3Index = formatH3Index(h3Value);
+    if (!isValidCell(h3Index) || getResolution(h3Index) !== 9) {
+      throw new Error(
+        `LCMN hex_h3_indices[${i}] (${h3Index}) is not a valid H3 resolution-9 cell.`,
+      );
+    }
+    prevH3 = h3Value;
+    hexH3Indices.push(h3Index);
+  }
+
+  let offset = LCMN_HEADER_BYTES + 8 * numHexes;
+  const boroughNameIdx = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const outcodeIdx = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const councilTaxBandDGbp = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+
+  const parkWalkMins = bytes.slice(offset, offset + numHexes);
+  offset += numHexes;
+  const supermarketWalkMins = bytes.slice(offset, offset + numHexes);
+  offset += numHexes;
+  const gymWalkMins = bytes.slice(offset, offset + numHexes);
+  offset += numHexes;
+
+  const gigabitPct = new Uint8Array(numHexes);
+  for (let i = 0; i < numHexes; i += 1) {
+    const pct = view.getUint8(offset + i);
+    if (pct > 100 && pct !== NEIGHBOURHOOD_NO_DATA_U8) {
+      throw new Error(
+        `LCMN gigabit_pct[${i}] (${pct}) must be 0..=100 or ${NEIGHBOURHOOD_NO_DATA_U8}.`,
+      );
+    }
+    gigabitPct[i] = pct;
+  }
+  offset += numHexes;
+
+  const medianDownloadMbps = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const no2Ugm3X10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+  const pm25Ugm3X10 = readUint16Column(view, offset, numHexes);
+  offset += 2 * numHexes;
+
+  const strCount = view.getUint16(offset, true);
+  offset += 2;
+  if (strCount < 1) {
+    throw new Error("LCMN string table count must be >= 1.");
+  }
+
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const stringTable: string[] = [];
+  let prevSlice: Uint8Array | null = null;
+  for (let idx = 0; idx < strCount; idx += 1) {
+    if (offset >= bytes.byteLength) {
+      throw new Error(`Truncated LCMN string table at entry ${idx}.`);
+    }
+    const byteLen = bytes[offset]!;
+    offset += 1;
+    if (offset + byteLen > bytes.byteLength) {
+      throw new Error(`Truncated LCMN string entry ${idx}.`);
+    }
+    const slice = bytes.subarray(offset, offset + byteLen);
+    let decoded: string;
+    try {
+      decoded = decoder.decode(slice);
+    } catch {
+      throw new Error(`Invalid UTF-8 in LCMN string entry ${idx}.`);
+    }
+    offset += byteLen;
+    if (idx === 0) {
+      if (decoded !== "") {
+        throw new Error(
+          `LCMN string_table[0] must be empty, got "${decoded}".`,
+        );
+      }
+    } else if (decoded.length === 0) {
+      throw new Error(`LCMN string_table[${idx}] must be non-empty.`);
+    } else {
+      if (idx > 1 && prevSlice !== null && compareBytes(slice, prevSlice) <= 0) {
+        throw new Error(
+          `LCMN string table must be unique and sorted at index ${idx}.`,
+        );
+      }
+      prevSlice = slice;
+    }
+    stringTable.push(decoded);
+  }
+
+  if (offset !== bytes.byteLength) {
+    throw new Error(
+      `LCMN string table has ${bytes.byteLength - offset} trailing bytes.`,
+    );
+  }
+
+  for (let i = 0; i < numHexes; i += 1) {
+    if (boroughNameIdx[i]! >= strCount) {
+      throw new Error(
+        `LCMN borough_name_idx[${i}] (${boroughNameIdx[i]}) out of range for string table count ${strCount}.`,
+      );
+    }
+    if (outcodeIdx[i]! >= strCount) {
+      throw new Error(
+        `LCMN outcode_idx[${i}] (${outcodeIdx[i]}) out of range for string table count ${strCount}.`,
+      );
+    }
+  }
+
+  return {
+    header: {
+      magic: "LCMN",
+      version,
+      flags,
+      numHexes,
+      stringTableBytes,
+    },
+    hexH3Indices,
+    boroughNameIdx,
+    outcodeIdx,
+    councilTaxBandDGbp,
+    parkWalkMins,
+    supermarketWalkMins,
+    gymWalkMins,
+    gigabitPct,
+    medianDownloadMbps,
+    no2Ugm3X10,
+    pm25Ugm3X10,
+    stringTable,
+  };
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -688,6 +913,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hasCrime = raw.hasCrime;
   }
 
+  let hasNeighbourhood: boolean | undefined;
+  if (raw.hasNeighbourhood !== undefined) {
+    if (typeof raw.hasNeighbourhood !== "boolean") {
+      throw new Error(
+        'Invalid snapshot manifest: "hasNeighbourhood" must be a boolean.',
+      );
+    }
+    hasNeighbourhood = raw.hasNeighbourhood;
+  }
+
   let sources: Record<string, string> | undefined;
   if (raw.sources !== undefined) {
     if (!isPlainObject(raw.sources)) {
@@ -723,6 +958,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(hasCycles !== undefined ? { hasCycles } : {}),
     ...(hasBuses !== undefined ? { hasBuses } : {}),
     ...(hasCrime !== undefined ? { hasCrime } : {}),
+    ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
     ...(sources ? { sources } : {}),
   };
 }
@@ -850,10 +1086,24 @@ async function fetchOptionalCrime(
   }
 }
 
+async function fetchOptionalNeighbourhood(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number = DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS,
+): Promise<NeighbourhoodSnapshot | undefined> {
+  // Missing, malformed, or stalled neighbourhood tables must never block core snapshots.
+  try {
+    const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
+    return parseNeighbourhoodBinary(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Load and validate the four binary snapshot files (v1 timetable/delays/walks,
- * v1, v2, or v3 rents), optional manifest.json, optional h3_cycles.bin, and
- * optional crime.bin from an R2 base URL.
+ * v1, v2, or v3 rents), optional manifest.json, optional h3_cycles.bin,
+ * optional crime.bin, and optional neighbourhood.bin from an R2 base URL.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,
@@ -863,6 +1113,9 @@ export async function loadRemoteSnapshots(
   const trimmed = baseUrl.replace(/\/+$/, "");
   const optionalCrimeTimeoutMs =
     options?.optionalCrimeTimeoutMs ?? DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS;
+  const optionalNeighbourhoodTimeoutMs =
+    options?.optionalNeighbourhoodTimeoutMs ??
+    DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS;
   const manifestPromise = fetchOptionalManifest(
     `${trimmed}/manifest.json`,
     fetchImpl,
@@ -881,6 +1134,15 @@ export async function loadRemoteSnapshots(
         )
       : undefined,
   );
+  const neighbourhoodPromise = manifestPromise.then((manifest) =>
+    manifest?.hasNeighbourhood === true
+      ? fetchOptionalNeighbourhood(
+          `${trimmed}/neighbourhood.bin`,
+          fetchImpl,
+          optionalNeighbourhoodTimeoutMs,
+        )
+      : undefined,
+  );
   const [
     timetableBytes,
     delaysBytes,
@@ -889,6 +1151,7 @@ export async function loadRemoteSnapshots(
     manifest,
     cyclesResult,
     crime,
+    neighbourhood,
   ] = await Promise.all([
     fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
     fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
@@ -897,6 +1160,7 @@ export async function loadRemoteSnapshots(
     manifestPromise,
     cyclesPromise,
     crimePromise,
+    neighbourhoodPromise,
   ]);
 
   const timetable = parseTimetableHeader(timetableBytes);
@@ -916,6 +1180,7 @@ export async function loadRemoteSnapshots(
     ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
     ...(crime ? { crime } : {}),
+    ...(neighbourhood ? { neighbourhood } : {}),
     ...(manifest ? { manifest } : {}),
   };
 }

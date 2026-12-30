@@ -1,3 +1,4 @@
+import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import {
   DIRECT_WALK_ALTERNATIVE_MINS,
   DIRECT_WALK_CAP_MINS,
@@ -10,6 +11,7 @@ import {
   formatClockMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
+  getMonthlyCouncilTaxGbp,
   getRentForBand,
   isHomebound,
   resolveCommuteTimes,
@@ -17,6 +19,8 @@ import {
   type CrimeSummary,
   type EngineSource,
   type HexExplanation,
+  type NeighbourhoodSummary,
+  type QuickCheckTrips,
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedAccessMode,
@@ -26,6 +30,7 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 import { formatHousing, formatSoldPriceSample } from "./housing";
+import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
@@ -152,6 +157,10 @@ function formatMinutes(value: number | null): string {
   return value === null ? "Unreachable" : `${value} min`;
 }
 
+function formatAmenityWalkMins(mins: number): string {
+  return mins === 0 ? "<1m" : `${mins}m`;
+}
+
 function getExplanationMinutes(
   exp: HexExplanation,
   mode: ReliabilityMode,
@@ -224,6 +233,7 @@ export class HexInspectorCard {
     times: Partial<CommuteTimes> = DEFAULT_COMMUTE_TIMES,
     rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
     compareState?: InspectorCompareState,
+    maxRentGbp: number = MAX_RENT_UNCAPPED_GBP,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
@@ -293,6 +303,18 @@ export class HexInspectorCard {
     walkTag.textContent = headerDirectWalkOnly
       ? `${explanation.walkMins} min direct walk${homebound ? " home" : ""}`
       : `${explanation.walkMins} min ${headerAccessMode === "cycle" ? "cycle" : "walk"} ${homebound ? "home" : "to station"}`;
+
+    const areaParts = [
+      explanation.neighbourhood?.boroughName?.trim(),
+      normalizeOutcode(explanation.neighbourhood?.outcode) ??
+        explanation.neighbourhood?.outcode?.trim(),
+    ].filter((part): part is string => Boolean(part));
+    if (areaParts.length > 0) {
+      const areaTag = document.createElement("span");
+      areaTag.className = "inspector-card__area";
+      areaTag.textContent = areaParts.join(" \u00b7 ");
+      meta.append(areaTag);
+    }
 
     const h3Tag = document.createElement("code");
     h3Tag.className = "h3-chip";
@@ -410,12 +432,10 @@ export class HexInspectorCard {
     rentLabel.textContent = demo
       ? `Illustrative ${bedroomLabel} Rent`
       : `${bedroomLabel} Median Rent`;
+    const activeRent = getRentForBand(explanation, rentBedrooms);
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
-    rentVal.textContent = formatHousing(
-      getRentForBand(explanation, rentBedrooms),
-      "/mo",
-    );
+    rentVal.textContent = formatHousing(activeRent, "/mo");
     rentBox.append(rentLabel, rentVal);
 
     const priceBox = document.createElement("div");
@@ -447,6 +467,24 @@ export class HexInspectorCard {
     }
 
     housingSection.append(rentBox, priceBox);
+
+    const taxSection = explanation.neighbourhood
+      ? this.renderCouncilTaxSection(explanation.neighbourhood, activeRent)
+      : null;
+
+    const neighbourhoodSection = explanation.neighbourhood
+      ? this.renderNeighbourhoodSection(explanation.neighbourhood, demo)
+      : null;
+
+    const quickTripsSection = explanation.quickTrips
+      ? this.renderQuickTripsSection(explanation.quickTrips)
+      : null;
+
+    const listingsSection = this.renderListingsSection(
+      explanation.neighbourhood?.outcode,
+      rentBedrooms,
+      maxRentGbp,
+    );
 
     const crimeSection = explanation.crime
       ? this.renderCrimeSection(explanation.crime, demo)
@@ -513,6 +551,10 @@ export class HexInspectorCard {
     const bodySections: HTMLElement[] = [
       horizonSection,
       housingSection,
+      ...(taxSection ? [taxSection] : []),
+      ...(neighbourhoodSection ? [neighbourhoodSection] : []),
+      ...(quickTripsSection ? [quickTripsSection] : []),
+      ...(listingsSection ? [listingsSection] : []),
       ...(crimeSection ? [crimeSection] : []),
       driverSection,
       legsSection,
@@ -575,6 +617,265 @@ export class HexInspectorCard {
         closeBtn.focus();
       }
     }
+  }
+
+  private renderCouncilTaxSection(
+    neighbourhood: NeighbourhoodSummary,
+    activeRent: number,
+  ): HTMLElement | null {
+    const bandD = neighbourhood.councilTaxBandDGbp;
+    const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
+    if (bandD === undefined || monthlyTax === null) {
+      return null;
+    }
+    const hasRent = Number.isFinite(activeRent) && activeRent > 0;
+
+    const section = document.createElement("section");
+    section.className = hasRent
+      ? "inspector-section inspector-tax"
+      : "inspector-section inspector-tax inspector-tax--single";
+
+    const taxBox = document.createElement("div");
+    taxBox.className = "tax-metric";
+    const taxLabel = document.createElement("span");
+    taxLabel.className = "tax-metric__label";
+    taxLabel.textContent = "Council Tax (Band D)";
+    const taxValueRow = document.createElement("div");
+    taxValueRow.className = "tax-metric__row";
+    const taxMonthly = document.createElement("strong");
+    taxMonthly.className = "tax-metric__value";
+    taxMonthly.textContent = `\u00a3${monthlyTax.toLocaleString("en-GB")}/mo`;
+    const taxAnnual = document.createElement("span");
+    taxAnnual.className = "tax-metric__sub";
+    taxAnnual.textContent = ` \u00b7 \u00a3${bandD.toLocaleString("en-GB")}/yr`;
+    taxValueRow.append(taxMonthly, taxAnnual);
+    taxBox.append(taxLabel, taxValueRow);
+    section.append(taxBox);
+
+    if (hasRent) {
+      const totalBox = document.createElement("div");
+      totalBox.className = "tax-metric tax-metric--total";
+      const totalLabel = document.createElement("span");
+      totalLabel.className = "tax-metric__label";
+      totalLabel.textContent = "Est. Monthly Total";
+      const totalValue = document.createElement("strong");
+      totalValue.className = "tax-metric__value";
+      totalValue.textContent = `\u00a3${(activeRent + monthlyTax).toLocaleString("en-GB")}/mo`;
+      const totalMeta = document.createElement("span");
+      totalMeta.className = "tax-metric__meta";
+      totalMeta.textContent = "Rent + Band D/12";
+      totalBox.append(totalLabel, totalValue, totalMeta);
+      section.append(totalBox);
+    }
+
+    return section;
+  }
+
+  private renderNeighbourhoodSection(
+    neighbourhood: NeighbourhoodSummary,
+    demo: boolean,
+  ): HTMLElement | null {
+    const rows: {
+      readonly key: string;
+      readonly label: string;
+      readonly value: string;
+      readonly title?: string;
+    }[] = [];
+
+    const amenityParts: string[] = [];
+    if (
+      neighbourhood.parkWalkMins !== undefined &&
+      Number.isFinite(neighbourhood.parkWalkMins) &&
+      neighbourhood.parkWalkMins >= 0
+    ) {
+      amenityParts.push(
+        `Park ${formatAmenityWalkMins(neighbourhood.parkWalkMins)}`,
+      );
+    }
+    if (
+      neighbourhood.supermarketWalkMins !== undefined &&
+      Number.isFinite(neighbourhood.supermarketWalkMins) &&
+      neighbourhood.supermarketWalkMins >= 0
+    ) {
+      amenityParts.push(
+        `Shop ${formatAmenityWalkMins(neighbourhood.supermarketWalkMins)}`,
+      );
+    }
+    if (
+      neighbourhood.gymWalkMins !== undefined &&
+      Number.isFinite(neighbourhood.gymWalkMins) &&
+      neighbourhood.gymWalkMins >= 0
+    ) {
+      amenityParts.push(
+        `Gym ${formatAmenityWalkMins(neighbourhood.gymWalkMins)}`,
+      );
+    }
+    if (amenityParts.length > 0) {
+      rows.push({
+        key: "amenities",
+        label: "Amenities",
+        value: amenityParts.join(" \u00b7 "),
+        title: "Walking minutes to nearest park (>= 2 ha), supermarket, and gym",
+      });
+    }
+
+    const broadbandParts: string[] = [];
+    if (
+      neighbourhood.gigabitPct !== undefined &&
+      Number.isFinite(neighbourhood.gigabitPct) &&
+      neighbourhood.gigabitPct >= 0 &&
+      neighbourhood.gigabitPct <= 100
+    ) {
+      broadbandParts.push(`Gigabit ${neighbourhood.gigabitPct}%`);
+    }
+    if (
+      neighbourhood.medianDownloadMbps !== undefined &&
+      Number.isFinite(neighbourhood.medianDownloadMbps) &&
+      neighbourhood.medianDownloadMbps > 0
+    ) {
+      broadbandParts.push(
+        `${neighbourhood.medianDownloadMbps.toLocaleString("en-GB")} Mbps median`,
+      );
+    }
+    if (broadbandParts.length > 0) {
+      rows.push({
+        key: "broadband",
+        label: "Broadband",
+        value: broadbandParts.join(" \u00b7 "),
+      });
+    }
+
+    const airParts: string[] = [];
+    if (
+      neighbourhood.no2Ugm3 !== undefined &&
+      Number.isFinite(neighbourhood.no2Ugm3) &&
+      neighbourhood.no2Ugm3 > 0
+    ) {
+      airParts.push(`NO\u2082 ${neighbourhood.no2Ugm3.toFixed(1)}`);
+    }
+    if (
+      neighbourhood.pm25Ugm3 !== undefined &&
+      Number.isFinite(neighbourhood.pm25Ugm3) &&
+      neighbourhood.pm25Ugm3 > 0
+    ) {
+      airParts.push(`PM2.5 ${neighbourhood.pm25Ugm3.toFixed(1)}`);
+    }
+    if (airParts.length > 0) {
+      rows.push({
+        key: "air",
+        label: "Air Quality",
+        value: `${airParts.join(" \u00b7 ")} \u00b5g/m\u00b3`,
+      });
+    }
+
+    if (rows.length === 0) {
+      return null;
+    }
+
+    const section = document.createElement("section");
+    section.className = "inspector-section inspector-neighbourhood";
+
+    const head = document.createElement("div");
+    head.className = "inspector-neighbourhood__head";
+    const title = document.createElement("h3");
+    title.className = "inspector-section__title";
+    title.textContent = "Neighbourhood";
+    head.append(title);
+
+    if (demo) {
+      const badge = document.createElement("span");
+      badge.className = "inspector-crime__period";
+      badge.textContent = "Illustrative";
+      head.append(badge);
+    }
+
+    const list = document.createElement("dl");
+    list.className = "neighbourhood-list";
+    for (const row of rows) {
+      const item = document.createElement("div");
+      item.className = "neighbourhood-row";
+      item.dataset.neighbourhoodRow = row.key;
+      if (row.title) item.title = row.title;
+      const dt = document.createElement("dt");
+      dt.className = "neighbourhood-row__label";
+      dt.textContent = row.label;
+      const dd = document.createElement("dd");
+      dd.className = "neighbourhood-row__value";
+      dd.textContent = row.value;
+      item.append(dt, dd);
+      list.append(item);
+    }
+
+    section.append(head, list);
+    return section;
+  }
+
+  private renderQuickTripsSection(
+    quickTrips: QuickCheckTrips,
+  ): HTMLElement | null {
+    const parts: string[] = [];
+    if (
+      quickTrips.sohoP90Mins !== null &&
+      Number.isFinite(quickTrips.sohoP90Mins)
+    ) {
+      parts.push(`Soho ${quickTrips.sohoP90Mins}m`);
+    }
+    if (
+      quickTrips.heathrowP90Mins !== null &&
+      Number.isFinite(quickTrips.heathrowP90Mins)
+    ) {
+      parts.push(`Heathrow ${quickTrips.heathrowP90Mins}m`);
+    }
+    if (parts.length === 0) {
+      return null;
+    }
+
+    const section = document.createElement("section");
+    section.className = "inspector-section inspector-quick-trips";
+    const label = document.createElement("span");
+    label.className = "inspector-quick-trips__label";
+    label.textContent = "Quick Trips (P90)";
+    const value = document.createElement("strong");
+    value.className = "inspector-quick-trips__value";
+    value.textContent = parts.join(" \u00b7 ");
+    section.append(label, value);
+    return section;
+  }
+
+  private renderListingsSection(
+    outcode: string | undefined,
+    rentBedrooms: RentBedroomBand,
+    maxRentGbp: number,
+  ): HTMLElement | null {
+    const links = buildPropertyLinks(outcode, rentBedrooms, maxRentGbp);
+    if (links.length === 0) {
+      return null;
+    }
+
+    const cleanedOutcode = normalizeOutcode(outcode);
+    const section = document.createElement("section");
+    section.className = "inspector-section inspector-listings";
+
+    const label = document.createElement("span");
+    label.className = "inspector-listings__label";
+    label.textContent = cleanedOutcode
+      ? `Search listings (${cleanedOutcode})`
+      : "Search listings";
+
+    const pills = document.createElement("div");
+    pills.className = "inspector-listings__pills";
+    for (const link of links) {
+      const a = document.createElement("a");
+      a.className = "listing-pill";
+      a.href = link.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = link.label;
+      pills.append(a);
+    }
+
+    section.append(label, pills);
+    return section;
   }
 
   private renderCrimeSection(crime: CrimeSummary, demo: boolean): HTMLElement {
