@@ -140,6 +140,8 @@ const OFF_PEAK_CAP_GBP = 16.3;
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
   readonly gbp: number | null;
+  /** Whether a weekly cap that is not known may well make it cost less. */
+  readonly upTo?: boolean;
   /** Ticket the price is for, or the reason there is no price. */
   readonly note: string;
 }
@@ -547,6 +549,7 @@ export function getTravelCost(
   });
   return {
     gbp: addTravelGbp(a.gbp, b.gbp),
+    upTo: a.upTo || b.upTo,
     note: `A: ${a.note} \u00b7 B: ${b.note}`,
   };
 }
@@ -590,13 +593,18 @@ export function getAreaTravel(
       getRouteTravelCost(legs ?? [], legs ? 0 : undefined, {
         ...options,
         officeWalkMins,
-      }).gbp,
+      }),
   );
   const travelGbp = Float64Array.from(pinA, (route, i) => {
-    const a = prices[route]!;
-    return (pinB ? addTravelGbp(a, prices[pinB[i]!]!) : a) ?? NaN;
+    const a = prices[route]!.gbp;
+    return (pinB ? addTravelGbp(a, prices[pinB[i]!]!.gbp) : a) ?? NaN;
   });
-  return { h3Indexes, travelGbp };
+  const upTo = new Set(
+    h3Indexes.filter(
+      (_, i) => prices[pinA[i]!]!.upTo || (pinB && prices[pinB[i]!]!.upTo),
+    ),
+  );
+  return { h3Indexes, travelGbp, upTo };
 }
 
 /**
@@ -632,10 +640,13 @@ export function getAreaTotals(
   );
 }
 
-/** Format a monthly price, keeping pence only when there are any. */
-export function formatMonthlyGbp(gbp: number): string {
+/**
+ * Format a monthly price, keeping pence only when there are any. Say "Up to" if
+ * it includes travel that a weekly cap may make cheaper.
+ */
+export function formatMonthlyGbp(gbp: number, upTo = false): string {
   const text = gbp.toLocaleString("en-GB", { minimumFractionDigits: 2 });
-  return `\u00a3${text.replace(/\.00$/, "")}/mo`;
+  return `${upTo ? "Up to " : ""}\u00a3${text.replace(/\.00$/, "")}/mo`;
 }
 
 /**

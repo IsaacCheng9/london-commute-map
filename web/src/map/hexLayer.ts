@@ -72,6 +72,7 @@ export interface HexFeatureProperties {
   readonly rentBedrooms: RentBedroomBand;
   /** Zero when a part is not known, or -1 until totals are worked out. */
   readonly totalGbp: number;
+  readonly totalUpTo: boolean;
   readonly medianPriceKGbp: number;
   readonly crimeRatePer1k: number;
   readonly bestStationName?: string;
@@ -117,6 +118,8 @@ export interface BuildHexGeoJsonOptions {
   readonly allowedAreas?: ReadonlySet<string> | null;
   /** Monthly total by area where known, or null until worked out. */
   readonly areaTotals?: ReadonlyMap<string, number> | null;
+  /** Areas whose total leaves out a weekly cap that may cost less. */
+  readonly upTo?: ReadonlySet<string>;
 }
 
 const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
@@ -190,6 +193,7 @@ export function buildHexGeoJson(
         totalGbp: options.areaTotals
           ? (options.areaTotals.get(cell.h3Index) ?? 0)
           : -1,
+        totalUpTo: options.upTo?.has(cell.h3Index) ?? false,
         medianPriceKGbp: cell.medianPriceKGbp,
         crimeRatePer1k: cell.crimeRatePer1k ?? 0,
         bestStationName: cell.bestStationName,

@@ -44,6 +44,8 @@ export interface HomeSettings {
 export interface HomeGaps {
   readonly mins: number | string;
   readonly gbp: number | string;
+  /** Side whose travel leaves out a weekly cap, so it may cost less. */
+  readonly upTo?: "area" | "home";
 }
 
 export interface HomeText {
@@ -60,10 +62,10 @@ export interface HomeText {
 function getMonthlyGbp(
   exp: HexExplanation,
   place: string,
-  { rentBedrooms, twoWorkplaces, travel }: HomeSettings,
+  travelGbp: number | null,
+  { rentBedrooms }: HomeSettings,
   housingGbp: number | null = null,
 ): number | string {
-  const travelGbp = getTravelCost(exp, twoWorkplaces, travel).gbp;
   const rent = getRentForBand(exp, rentBedrooms);
   const bandD = exp.neighbourhood?.councilTaxBandDGbp;
   const typical = housingGbp === null;
@@ -93,29 +95,44 @@ export function getHomeGaps(
   };
   const getMins = (exp: HexExplanation, place: string) =>
     getModeMinutes(exp, settings.mode) ?? `no commute time for ${place}`;
-  return {
-    mins: subtract(getMins(area, "this area"), getMins(home, "home")),
-    gbp: subtract(
-      getMonthlyGbp(area, "this area", settings),
-      getMonthlyGbp(home, "home", settings, housingGbp),
-    ),
-  };
+  const { twoWorkplaces, travel } = settings;
+  const areaTravel = getTravelCost(area, twoWorkplaces, travel);
+  const homeTravel = getTravelCost(home, twoWorkplaces, travel);
+  const mins = subtract(getMins(area, "this area"), getMins(home, "home"));
+  const gbp = subtract(
+    getMonthlyGbp(area, "this area", areaTravel.gbp, settings),
+    getMonthlyGbp(home, "home", homeTravel.gbp, settings, housingGbp),
+  );
+  // Two costs that may both be lower say nothing about the gap between them.
+  if (areaTravel.upTo && homeTravel.upTo && typeof gbp === "number") {
+    return { mins, gbp: "no weekly cap known for this area or home" };
+  }
+  const upTo = areaTravel.upTo ? "area" : homeTravel.upTo ? "home" : undefined;
+  return { mins, gbp, upTo };
 }
 
+/** Compare costs, allowing for one side that may cost less than its figure. */
+function describeCost(gbp: number, upTo: HomeGaps["upTo"]): string {
+  if (Math.abs(gbp) < MIN_SHOWN_GBP) {
+    const extra = { area: " or less", home: " or more" };
+    return `About the same cost${upTo ? extra[upTo] : ""}`;
+  }
+  const text = `\u00a3${Math.abs(gbp).toLocaleString("en-GB")} a month ${gbp < 0 ? "less" : "more"}`;
+  if (!upTo) return text;
+  return `${(upTo === "area") === (gbp > 0) ? "Up to" : "At least"} ${text}`;
+}
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
 /** Put the differences into words. */
-export function describeHomeGaps({ mins, gbp }: HomeGaps): HomeText {
+export function describeHomeGaps({ mins, gbp, upTo }: HomeGaps): HomeText {
   const time =
     typeof mins === "string"
       ? null
       : Math.abs(mins) < MIN_SHOWN_MINS
         ? "About the same commute"
         : `${Math.abs(mins)} min ${mins < 0 ? "quicker" : "slower"}`;
-  const cost =
-    typeof gbp === "string"
-      ? null
-      : Math.abs(gbp) < MIN_SHOWN_GBP
-        ? "About the same cost"
-        : `\u00a3${Math.abs(gbp).toLocaleString("en-GB")} a month ${gbp < 0 ? "less" : "more"}`;
+  const cost = typeof gbp === "string" ? null : describeCost(gbp, upTo);
   const known = time ?? cost;
   // Without a commute there is no travel cost either, so one reason is enough.
   if (known === null) return cannotCompare(String(mins));
@@ -129,8 +146,8 @@ export function describeHomeGaps({ mins, gbp }: HomeGaps): HomeText {
   const bothDiffer = !`${time}${cost}`.includes("About");
   return {
     line: bothDiffer
-      ? `${time} and ${cost} than home`
-      : `${toHome}, ${cost.replace("About", "about")}`,
+      ? `${time} and ${lowerFirst(cost)} than home`
+      : `${toHome}, ${lowerFirst(cost)}`,
     text: time,
     sub: cost,
   };

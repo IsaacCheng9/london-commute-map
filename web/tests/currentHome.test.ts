@@ -161,6 +161,20 @@ describe("describeHomeGaps", () => {
   });
 });
 
+describe("describeHomeGaps with a weekly cap left out", () => {
+  // The marked side may cost less than its figure, which moves the gap.
+  it.each([
+    [900, "area", "Up to \u00a3900 a month more"],
+    [-900, "area", "At least \u00a3900 a month less"],
+    [20, "area", "About the same cost or less"],
+    [900, "home", "At least \u00a3900 a month more"],
+    [-900, "home", "Up to \u00a3900 a month less"],
+    [20, "home", "About the same cost or more"],
+  ] as const)("describes a gap of %s with the %s marked", (gbp, upTo, sub) => {
+    expect(describeHomeGaps({ mins: 5, gbp, upTo })).toMatchObject({ sub });
+  });
+});
+
 describe("getHomeGaps", () => {
   const settings: HomeSettings = {
     mode: "p90",
@@ -235,6 +249,29 @@ describe("getHomeGaps", () => {
       mins: "no commute time for home",
       gbp: "no travel cost for home",
     });
+  });
+
+  it("marks the side that leaves out a weekly cap, and compares no two", () => {
+    const outer = {
+      ...area,
+      legs: [
+        {
+          mode: "national_rail" as const,
+          routeName: "Thameslink to Brighton",
+          fromStop: "St Albans City",
+          toStop: "St Pancras",
+          viaStops: [],
+          durationMins: 20,
+          cancelRatePct: 1,
+          p90DelayMins: 2,
+        },
+      ],
+    };
+    expect(getHomeGaps(outer, home, null, settings).upTo).toBe("area");
+    expect(getHomeGaps(home, outer, null, settings).upTo).toBe("home");
+    expect(getHomeGaps(outer, outer, null, settings).gbp).toBe(
+      "no weekly cap known for this area or home",
+    );
   });
 
   it("says when home is this area, still loading or off the map", () => {

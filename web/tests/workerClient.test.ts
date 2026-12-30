@@ -323,7 +323,11 @@ describe("RouterWorkerClient", () => {
       pinA: hubToPinInput(getOfficeHub("kings_cross")),
       pinB: null,
     } as const;
-    const areaTravel = { h3Indexes: ["a"], travelGbp: Float64Array.of(1) };
+    const areaTravel = {
+      h3Indexes: ["a"],
+      travelGbp: Float64Array.of(1),
+      upTo: new Set<string>(),
+    };
     const old = client.areaTravel(request, { officeDays: 5, railcard: "none" });
     const latest = client.areaTravel(request, { officeDays: 1, railcard: "none" });
     await expect(old).rejects.toBeInstanceOf(SupersededRequestError);

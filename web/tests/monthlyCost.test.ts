@@ -1272,6 +1272,33 @@ describe("monthly cost display", () => {
     expect(row("est-total").best).toEqual([false, true]);
   });
 
+  it("marks prices and totals that leave out a weekly cap in both views", () => {
+    const outer = {
+      ...leg("St Albans City", "St Pancras", [], "national_rail"),
+      routeName: "Thameslink to Brighton",
+    };
+    const exp = explanation({ legs: [outer] });
+    const card = renderCard(exp);
+    expect(card.travel).toContain("Up to \u00a3585/moWeekly cap not included");
+    expect(card.total).toBe(
+      "Monthly costUp to \u00a32,685/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel up to \u00a3585",
+    );
+    const row = renderTable(exp, explanation());
+    expect(row("travel").cells[0]).toMatch(/^Up to \u00a3585\/mo/);
+    expect(row("est-total").cells).toEqual([
+      "Up to \u00a32,685/moRent + council tax + travel",
+      "\u00a32,256/moRent + council tax + travel",
+    ]);
+    // An exact price for the other workplace does not make the sum exact.
+    for (const [part, gbp] of [
+      [{ legs: [outer] }, 684.67],
+      [{ pinBLegs: [outer] }, 741],
+    ] as const) {
+      const both = getTravelCost({ ...TWO_WORKPLACES, ...part }, true);
+      expect(both).toMatchObject({ gbp, upTo: true });
+    }
+  });
+
   it("does not rank a partial total against a complete one", () => {
     const row = renderTable(
       explanation(),

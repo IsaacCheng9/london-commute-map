@@ -1993,6 +1993,7 @@ function bootstrap(): void {
       hasCrime: state.hasCrime,
       allowedAreas,
       areaTotals,
+      upTo: state.areaTravel?.upTo,
       findAreasIgnoringTotal: () =>
         findAllowedAreas(
           state.areaFigures,
@@ -2199,6 +2200,7 @@ function bootstrap(): void {
       hasCrime: state.hasCrime,
       allowedAreas,
       areaTotals,
+      upTo: state.areaTravel?.upTo,
     });
     totalsDrawn = areaTotals !== null;
     mapController.setHexData(geojson);

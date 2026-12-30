@@ -538,7 +538,7 @@ describe("CommuteMapController attribution and scale controls", () => {
     });
     fireOnce("style.load");
     controller.setOverlayMode("total");
-    const hover = (totalGbp: number) => {
+    const hover = (totalGbp: number, totalUpTo = false) => {
       mockState.onListeners.get("mousemove")?.({
         point: { x: 100, y: 120 },
         features: [
@@ -548,6 +548,7 @@ describe("CommuteMapController attribution and scale controls", () => {
               medianRentGbp: 1500,
               medianPriceKGbp: 365,
               totalGbp,
+              totalUpTo,
             },
           },
         ],
@@ -556,6 +557,9 @@ describe("CommuteMapController attribution and scale controls", () => {
     };
     const usual = "42 min \u00b7 Rent (1-bed) \u00a31,500/mo \u00b7 Sale \u00a3365k";
     expect(hover(1756)).toBe(`${usual} \u00b7 Total \u00a31,756/mo`);
+    expect(hover(1756, true)).toBe(
+      `${usual} \u00b7 Total up to \u00a31,756/mo`,
+    );
     expect(hover(0)).toBe(`${usual} \u00b7 Total not known`);
     expect(hover(-1)).toBe(usual);
     controller.dispose();

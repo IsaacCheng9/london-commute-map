@@ -1069,7 +1069,9 @@ export class HexInspectorCard {
     });
     addBox(
       `Travel${twoWorkplaces ? " to Both Workplaces" : ""} (Adult), ${formatTravelOptions(this.travelOptions)}`,
-      travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
+      travel.gbp === null
+        ? "No price"
+        : formatMonthlyGbp(travel.gbp, travel.upTo),
       { meta: travel.note },
       "tax-metric--travel",
     );
@@ -1113,7 +1115,7 @@ export class HexInspectorCard {
     }).map(([label, gbp]) =>
       gbp === null
         ? `no ${label.toLowerCase()} figure`
-        : `${label} ${formatMonthlyGbp(gbp).replace("/mo", "")}`,
+        : `${label} ${formatMonthlyGbp(gbp, label === "Travel" && travel.upTo).replace("/mo", "").replace("Up", "up")}`,
     );
     if (explanation.loading) {
       // Only the rent is known yet. Hold the space of the total beside it.
@@ -1121,7 +1123,7 @@ export class HexInspectorCard {
     }
     return [
       total?.complete === false ? "Partial monthly cost" : "Monthly cost",
-      total ? formatMonthlyGbp(total.gbp) : "No total",
+      total ? formatMonthlyGbp(total.gbp, travel.upTo) : "No total",
       [
         parts.join(" \u00b7 "),
         ...(travel.gbp === null ? [] : unusual),

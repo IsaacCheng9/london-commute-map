@@ -7538,7 +7538,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
     // Hatfield is outside the fare zones, but its trains take contactless.
     const cost = el('[data-section="cost"] > summary').textContent;
-    expect(cost).toMatch(/^Monthly cost.*Travel \u00a3476\.67$/);
+    expect(cost).toMatch(/^Monthly costUp to .*Travel up to \u00a3476\.67$/);
     expect(el(".inspector-neighbourhood").textContent).toContain("Gigabit");
     expect(el(".inspector-quick-trips").textContent).toContain("Soho");
     expect(el(".inspector-quick-trips").textContent).toContain("Heathrow");
