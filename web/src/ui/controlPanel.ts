@@ -1737,7 +1737,7 @@ export class ControlPanel {
       ...(overlayMode === "rent"
         ? [this.legendKey("No Rent Data", NO_RENT_FILL)]
         : []),
-      ...(overlayMode === "crime"
+      ...(overlayMode === "crime" && !crimeCapped
         ? [this.legendKey("No Crime Data", NO_CRIME_FILL)]
         : []),
       ...(overlayMode === "fragility"

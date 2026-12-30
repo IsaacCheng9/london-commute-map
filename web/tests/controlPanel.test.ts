@@ -1397,6 +1397,19 @@ describe("ControlPanel mobile bottom sheet", () => {
       "UnreachableNo Crime DataExcluded by Rent Filter",
     );
 
+    // Crime cap hides No Crime Data because missing-crime cells are muted as excluded.
+    panel.update(
+      { ...state, overlayMode: "crime", maxCrimePer1k: 80 },
+      EMPTY_SUMMARY,
+    );
+    expect(legendKeys.textContent).toBe("UnreachableExcluded by Crime Filter");
+
+    panel.update(
+      { ...state, overlayMode: "crime", maxRentGbp: 2000, maxCrimePer1k: 80 },
+      EMPTY_SUMMARY,
+    );
+    expect(legendKeys.textContent).toBe("UnreachableExcluded by Filters");
+
     // When hasCrime is false, Crime button is disabled with clear tooltip.
     panel.update(
       { ...state, hasCrime: false, overlayMode: "commute" },

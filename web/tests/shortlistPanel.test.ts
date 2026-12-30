@@ -601,6 +601,69 @@ describe("buildTopAreasShortlist", () => {
       "Central Soho",
     ]);
     expect(result.map((a) => a.crimeRatePer1k)).toEqual([45, 125, 145]);
+
+    // Closely bracketed with-crime ranking at maxCutoffMins=40 (rent [1500..2500],
+    // crime [40..140]):
+    // - Mid Risky    (16m, 1500, 140): 0.45*0.4 + 0.35*0.0 + 0.20*1.0 = 0.380
+    // - Fast Pricier (4m,  2500, 40):  0.45*0.1 + 0.35*1.0 + 0.20*0.0 = 0.395
+    // - Safe Mid     (20m, 2000, 40):  0.45*0.5 + 0.35*0.5 + 0.20*0.0 = 0.400
+    // - Slow Cheaper (36m, 1500, 40):  0.45*0.9 + 0.35*0.0 + 0.20*0.0 = 0.405
+    // - Risky Cheap  (20m, 1500, 140): 0.45*0.5 + 0.35*0.0 + 0.20*1.0 = 0.425
+    // Dropping WEIGHT_CRIME (0.2 -> 0.05) moves Risky Cheap (0.275) ahead of Safe Mid.
+    // Dropping WEIGHT_COMMUTE_WITH_CRIME (0.45 -> 0.3) or hardcoding cutoffDenom to 60
+    // moves Slow Cheaper (0.270) ahead of Fast Pricier (0.380).
+    const bracketedCells: HexCommuteCell[] = [
+      makeCell(51.54, 0.01, {
+        bestStationId: "risky_cheap",
+        bestStationName: "Risky Cheap",
+        p90Mins: 20,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 140,
+      }),
+      makeCell(51.55, 0.02, {
+        bestStationId: "slow_cheaper",
+        bestStationName: "Slow Cheaper",
+        p90Mins: 36,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.56, 0.03, {
+        bestStationId: "safe_mid",
+        bestStationName: "Safe Mid",
+        p90Mins: 20,
+        medianRent1BedGbp: 2000,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.57, 0.04, {
+        bestStationId: "fast_pricier",
+        bestStationName: "Fast Pricier",
+        p90Mins: 4,
+        medianRent1BedGbp: 2500,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.58, 0.05, {
+        bestStationId: "mid_risky",
+        bestStationName: "Mid Risky",
+        p90Mins: 16,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 140,
+      }),
+    ];
+
+    const bracketedResult = buildTopAreasShortlist(bracketedCells, {
+      mode: "p90",
+      maxCutoffMins: 40,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+    });
+    expect(bracketedResult.map((a) => a.stationName)).toEqual([
+      "Mid Risky",
+      "Fast Pricier",
+      "Safe Mid",
+      "Slow Cheaper",
+      "Risky Cheap",
+    ]);
   });
 
   it("re-weights Best match cleanly when crime is absent, penalizes missing rent, and handles missing crime neutrally", () => {
@@ -949,10 +1012,11 @@ describe("buildTopAreasShortlist", () => {
 
     // 6. hexId tie-break when bestScore, activeMins, rent, crime, stationName, and walkSort all match:
     const hexTieA = latLngToCell(51.58, -0.04, 9);
-    const hexTieB = latLngToCell(51.581, -0.041, 9);
+    const hexTieB = latLngToCell(51.585, -0.045, 9);
     const [smallerHexId, largerHexId] = [hexTieA, hexTieB].sort((a, b) =>
       a.localeCompare(b),
     ) as [string, string];
+    expect(smallerHexId).not.toBe(largerHexId);
 
     const hexIdTie = buildTopAreasShortlist(
       [
@@ -965,7 +1029,7 @@ describe("buildTopAreasShortlist", () => {
           medianRent1BedGbp: 1600,
           crimeRatePer1k: 60,
         }),
-        makeCell(51.581, -0.041, {
+        makeCell(51.585, -0.045, {
           h3Index: smallerHexId,
           bestStationId: "st_gamma",
           bestStationName: "Gamma Station",

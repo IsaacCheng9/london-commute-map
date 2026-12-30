@@ -317,7 +317,7 @@ export const UNREACHABLE_FILL: HexFillStyle = {
   outline: "#475569",
 };
 
-/** Style routable cells that the rent filter excludes. */
+/** Style routable cells that the rent or crime filter excludes. */
 export const RENT_EXCLUDED_FILL: HexFillStyle = {
   color: "#64748b",
   opacity: 0.16,
@@ -535,7 +535,7 @@ export function getHexFillColorExpression(
 /**
  * Build the MapLibre fill-opacity expression that keeps within-cutoff hexes
  * vivid, dims routable hexes beyond the cutoff, and mutes unreachable and
- * rent-excluded hexes.
+ * rent- or crime-excluded hexes.
  */
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
