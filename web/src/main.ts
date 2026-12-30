@@ -25,9 +25,14 @@ import { HexInspectorCard } from "./ui/inspectorCard";
 import { TflStatusPoller, type TflStatusSnapshot } from "./ui/tflStatus";
 import { TflStatusControl } from "./ui/tflStatusControl";
 import {
+  DEFAULT_SHORTLIST_WEIGHTS,
   ShortlistPanel,
+  areShortlistWeightsEqual,
+  getShortlistWeightPresetId,
+  sanitizeShortlistWeights,
   type ShortlistArea,
   type ShortlistSortBy,
+  type ShortlistWeights,
 } from "./ui/shortlistPanel";
 import {
   LocationSearch,
@@ -65,6 +70,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "rentBedrooms",
   "maxCrimePer1k",
   "shortlistSort",
+  "shortlistWeights",
   "overlayMode",
   "showTransitLines",
   "coupleMode",
@@ -460,6 +466,7 @@ function bootstrap(): void {
         rentBedrooms: defaults.rentBedrooms,
         maxCrimePer1k: defaults.maxCrimePer1k,
         shortlistSort: defaults.shortlistSort,
+        shortlistWeights: defaults.shortlistWeights,
         overlayMode: defaults.overlayMode,
         showTransitLines: defaults.showTransitLines,
         coupleMode: defaults.coupleMode,
@@ -511,6 +518,14 @@ function bootstrap(): void {
         return;
       }
       setState({ shortlistSort });
+      refreshControlPanel();
+    },
+    onWeightsChange: (nextWeights: ShortlistWeights) => {
+      const sanitized = sanitizeShortlistWeights(nextWeights);
+      if (areShortlistWeightsEqual(sanitized, state.shortlistWeights)) {
+        return;
+      }
+      setState({ shortlistWeights: sanitized });
       refreshControlPanel();
     },
     onMaxCrimeChange: (maxCrimePer1k: number | null) => {
@@ -1333,6 +1348,7 @@ function bootstrap(): void {
       maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
       hasCrime: state.hasCrime,
       sortBy: state.shortlistSort,
+      weights: state.shortlistWeights,
       coupleMode: state.coupleMode,
       loading: state.loading,
       selectedHexId: state.selectedHexId,
@@ -1887,6 +1903,11 @@ function bootstrap(): void {
       const coercedMaxCrimePer1k: number | null = !hasCrime
         ? null
         : state.maxCrimePer1k;
+      const coercedShortlistWeights: ShortlistWeights =
+        !hasCrime &&
+        getShortlistWeightPresetId(state.shortlistWeights) === "safety"
+          ? DEFAULT_SHORTLIST_WEIGHTS
+          : state.shortlistWeights;
       const overlayChanged = coercedOverlayMode !== state.overlayMode;
       setState({
         engineSource: ack.engineSource,
@@ -1899,6 +1920,7 @@ function bootstrap(): void {
         accessMode: coercedAccessMode,
         overlayMode: coercedOverlayMode,
         maxCrimePer1k: coercedMaxCrimePer1k,
+        shortlistWeights: coercedShortlistWeights,
       });
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (ack.engineSource === "wasm") {

@@ -1,6 +1,10 @@
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
-import type { ShortlistSortBy } from "../ui/shortlistPanel";
+import {
+  DEFAULT_SHORTLIST_WEIGHTS,
+  type ShortlistSortBy,
+  type ShortlistWeights,
+} from "../ui/shortlistPanel";
 import {
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
@@ -40,6 +44,7 @@ export interface AppState {
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k: number | null;
   readonly shortlistSort: ShortlistSortBy;
+  readonly shortlistWeights: ShortlistWeights;
   readonly overlayMode: MapOverlayMode;
   readonly showTransitLines: boolean;
   readonly coupleMode: boolean;
@@ -83,6 +88,7 @@ export function createInitialAppState(): AppState {
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     maxCrimePer1k: null,
     shortlistSort: "rent",
+    shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
     overlayMode: "commute",
     showTransitLines: false,
     coupleMode: false,

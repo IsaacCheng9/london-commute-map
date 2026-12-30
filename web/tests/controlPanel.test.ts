@@ -1579,6 +1579,20 @@ describe("ControlPanel mobile bottom sheet", () => {
     ).toBe(false);
     expect(hasNonDefaultState({ ...state, shortlistSort: "best" })).toBe(true);
 
+    // Custom shortlistWeights enables Reset without lighting up the Filters badge.
+    expect(
+      hasNonDefaultFilters({
+        ...state,
+        shortlistWeights: { commute: 60, rent: 30, crime: 10 },
+      }),
+    ).toBe(false);
+    expect(
+      hasNonDefaultState({
+        ...state,
+        shortlistWeights: { commute: 60, rent: 30, crime: 10 },
+      }),
+    ).toBe(true);
+
     panel.update({ ...state, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
     expect(resetBtn.disabled).toBe(false);
     expect(legendKeys.textContent).toBe("UnreachableExcluded by Crime Filter");

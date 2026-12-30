@@ -2,8 +2,11 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_SHORTLIST_WEIGHTS,
+  SHORTLIST_WEIGHT_PRESETS,
   ShortlistPanel,
   buildTopAreasShortlist,
+  resolveEffectiveShortlistWeights,
   type ShortlistArea,
   type ShortlistPanelViewState,
 } from "../src/ui/shortlistPanel";
@@ -2006,5 +2009,229 @@ describe("ShortlistPanel", () => {
       ),
     ).toEqual(["Safe Suburb"]);
     standalone.dispose();
+  });
+
+  it("ranks Best match using custom weight presets, re-normalises without crime, and falls back to Balanced on all-zero weights", () => {
+    const cells: HexCommuteCell[] = [
+      // Fast commute, expensive rent, high crime.
+      makeCell(51.515, -0.13, {
+        bestStationId: "fast_area",
+        bestStationName: "Fast Central",
+        p90Mins: 12,
+        medianRent1BedGbp: 2600,
+        crimeRatePer1k: 140,
+      }),
+      // Cheap rent, slow commute, high crime.
+      makeCell(51.539, 0.081, {
+        bestStationId: "cheap_area",
+        bestStationName: "Cheap Outer",
+        p90Mins: 54,
+        medianRent1BedGbp: 1300,
+        crimeRatePer1k: 130,
+      }),
+      // Low crime, moderate commute, moderate-high rent.
+      makeCell(51.588, -0.02, {
+        bestStationId: "safe_area",
+        bestStationName: "Safe Leafy",
+        p90Mins: 33,
+        medianRent1BedGbp: 2150,
+        crimeRatePer1k: 30,
+      }),
+    ];
+
+    const budgetPreset = SHORTLIST_WEIGHT_PRESETS.find(
+      (p) => p.id === "budget",
+    )!.weights;
+    const commutePreset = SHORTLIST_WEIGHT_PRESETS.find(
+      (p) => p.id === "commute",
+    )!.weights;
+    const safetyPreset = SHORTLIST_WEIGHT_PRESETS.find(
+      (p) => p.id === "safety",
+    )!.weights;
+
+    const byBudget = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+      weights: budgetPreset,
+    });
+    expect(byBudget[0]!.stationName).toBe("Cheap Outer");
+
+    const byCommute = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+      weights: commutePreset,
+    });
+    expect(byCommute[0]!.stationName).toBe("Fast Central");
+
+    const bySafety = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+      weights: safetyPreset,
+    });
+    expect(bySafety[0]!.stationName).toBe("Safe Leafy");
+
+    // Exact 55/45 split preserved for Balanced without crime; proportional re-normalisation for custom weights.
+    expect(
+      resolveEffectiveShortlistWeights(DEFAULT_SHORTLIST_WEIGHTS, false),
+    ).toEqual({
+      commute: 0.55,
+      rent: 0.45,
+      crime: 0,
+    });
+    const budgetNoCrime = resolveEffectiveShortlistWeights(budgetPreset, false);
+    expect(budgetNoCrime.commute).toBeCloseTo(25 / 85, 6);
+    expect(budgetNoCrime.rent).toBeCloseTo(60 / 85, 6);
+    expect(budgetNoCrime.crime).toBe(0);
+
+    // All-zero weights fall back cleanly to Balanced (both with and without crime).
+    expect(
+      resolveEffectiveShortlistWeights({ commute: 0, rent: 0, crime: 0 }, true),
+    ).toEqual({
+      commute: 0.45,
+      rent: 0.35,
+      crime: 0.2,
+    });
+    expect(
+      resolveEffectiveShortlistWeights(
+        { commute: 0, rent: 0, crime: 80 },
+        false,
+      ),
+    ).toEqual({
+      commute: 0.55,
+      rent: 0.45,
+      crime: 0,
+    });
+
+    const zeroFallback = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+      weights: { commute: 0, rent: 0, crime: 0 },
+    });
+    const defaultBalanced = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+      weights: DEFAULT_SHORTLIST_WEIGHTS,
+    });
+    expect(zeroFallback.map((a) => a.stationId)).toEqual(
+      defaultBalanced.map((a) => a.stationId),
+    );
+  });
+
+  it("shows Best match weight presets and collapsible Tune sliders only when sortBy is best and hides Low crime without crime data", () => {
+    const onWeightsChange = vi.fn();
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onWeightsChange,
+    });
+    const cells = sampleCells();
+
+    // Hidden when sortBy is "rent" (Cheapest).
+    panel.update(
+      makeViewState({
+        cells,
+        sortBy: "rent",
+        hasCrime: true,
+        weights: DEFAULT_SHORTLIST_WEIGHTS,
+      }),
+    );
+    panel.expand();
+
+    const weightsSection = host.querySelector<HTMLElement>(".shortlist-weights")!;
+    const tuneBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-weights__tune",
+    )!;
+    const slidersEl = host.querySelector<HTMLElement>(
+      ".shortlist-weights__sliders",
+    )!;
+    const safetyBtn = host.querySelector<HTMLButtonElement>(
+      '[data-weight-preset="safety"]',
+    )!;
+    const budgetBtn = host.querySelector<HTMLButtonElement>(
+      '[data-weight-preset="budget"]',
+    )!;
+    expect(weightsSection.hidden).toBe(true);
+
+    // Visible when sortBy is "best".
+    panel.update(
+      makeViewState({
+        cells,
+        sortBy: "best",
+        hasCrime: true,
+        weights: DEFAULT_SHORTLIST_WEIGHTS,
+      }),
+    );
+    expect(weightsSection.hidden).toBe(false);
+    expect(safetyBtn.hidden).toBe(false);
+    expect(safetyBtn.disabled).toBe(false);
+    expect(slidersEl.hidden).toBe(true);
+    expect(tuneBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Clicking Budget invokes onWeightsChange with Budget preset weights.
+    budgetBtn.click();
+    expect(onWeightsChange).toHaveBeenCalledWith({
+      commute: 25,
+      rent: 60,
+      crime: 15,
+    });
+
+    // Expanding Tune reveals the 3 sliders with normalised percentage labels.
+    tuneBtn.click();
+    expect(tuneBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(slidersEl.hidden).toBe(false);
+
+    const commuteSlider = host.querySelector<HTMLInputElement>(
+      '[data-weight-slider="commute"]',
+    )!;
+    const crimeRow = host.querySelector<HTMLInputElement>(
+      '[data-weight-slider="crime"]',
+    )!.parentElement!;
+    expect(crimeRow.hidden).toBe(false);
+
+    commuteSlider.value = "80";
+    commuteSlider.dispatchEvent(new Event("input"));
+    expect(onWeightsChange).toHaveBeenLastCalledWith({
+      commute: 80,
+      rent: 35,
+      crime: 20,
+    });
+
+    // Without crime data: Low crime preset and Crime slider row are hidden, and Balanced shows 55%/45%.
+    panel.update(
+      makeViewState({
+        cells,
+        sortBy: "best",
+        hasCrime: false,
+        weights: DEFAULT_SHORTLIST_WEIGHTS,
+      }),
+    );
+    expect(safetyBtn.hidden).toBe(true);
+    expect(safetyBtn.disabled).toBe(true);
+    expect(crimeRow.hidden).toBe(true);
+    const pctValues = [
+      ...host.querySelectorAll(".shortlist-weight-row__value"),
+    ].map((el) => el.textContent);
+    expect(pctValues.slice(0, 2)).toEqual(["55%", "45%"]);
+
+    // Reset collapses Tune and restores Balanced weights.
+    panel.reset();
+    expect(tuneBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(slidersEl.hidden).toBe(true);
+
+    panel.dispose();
   });
 });

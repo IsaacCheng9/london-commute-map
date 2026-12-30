@@ -8708,3 +8708,131 @@ describe("live TfL disruption status integration", () => {
     );
   });
 });
+
+describe("Best match weights, export, and saved searches integration", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    clickedH3Index = h3Index;
+    addLayer.mockClear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    setPaintProperty.mockClear();
+    setLayoutProperty.mockClear();
+    easeTo.mockClear();
+    port = new TestWorker();
+    vi.spyOn(window, "addEventListener");
+    window.localStorage.clear();
+    document.body.innerHTML =
+      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Offline in unit test");
+      }),
+    );
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const target: EventTarget = window;
+    for (const [type, listener] of vi.mocked(target.addEventListener).mock
+      .calls) {
+      if (type === "keydown") target.removeEventListener(type, listener);
+    }
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("syncs Best match weight presets and custom Tune sliders to URL and restores Balanced on Reset", async () => {
+    // Load with ?sort=best&w=60,30,10 in URL.
+    window.history.replaceState(null, "", "/?sort=best&w=60,30,10");
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: true,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    const toggleBtn = el(".shortlist-toggle") as HTMLButtonElement;
+    toggleBtn.click();
+
+    const weightsSection = el(".shortlist-weights");
+    expect(weightsSection.hidden).toBe(false);
+
+    const tuneBtn = el(".shortlist-weights__tune") as HTMLButtonElement;
+    expect(tuneBtn.classList.contains("is-custom")).toBe(true);
+    tuneBtn.click();
+    const commuteSlider = el(
+      '[data-weight-slider="commute"]',
+    ) as HTMLInputElement;
+    const rentSlider = el('[data-weight-slider="rent"]') as HTMLInputElement;
+    const crimeSlider = el('[data-weight-slider="crime"]') as HTMLInputElement;
+    expect(commuteSlider.value).toBe("60");
+    expect(rentSlider.value).toBe("30");
+    expect(crimeSlider.value).toBe("10");
+
+    // Clicking a named preset updates the URL to ?sort=best&w=budget.
+    const budgetBtn = el(
+      '[data-weight-preset="budget"]',
+    ) as HTMLButtonElement;
+    budgetBtn.click();
+    expect(window.location.search).toBe("?sort=best&w=budget");
+    expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Tuning a slider updates URL to a custom triple.
+    commuteSlider.value = "50";
+    commuteSlider.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?sort=best&w=50,60,15");
+
+    // Reset restores Balanced and clears URL query string.
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+    resetBtn.click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect(el(".shortlist-weights").hidden).toBe(true);
+  });
+
+  it("coerces w=safety to Balanced and hides Low crime when hasCrime is false", async () => {
+    window.history.replaceState(null, "", "/?sort=best&w=safety");
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: false,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    expect(window.location.search).toBe("?sort=best");
+    el(".shortlist-toggle").click();
+    const safetyBtn = el(
+      '[data-weight-preset="safety"]',
+    ) as HTMLButtonElement;
+    const balancedBtn = el(
+      '[data-weight-preset="balanced"]',
+    ) as HTMLButtonElement;
+    expect(safetyBtn.hidden).toBe(true);
+    expect(safetyBtn.disabled).toBe(true);
+    expect(balancedBtn.getAttribute("aria-pressed")).toBe("true");
+  });
+});

@@ -734,4 +734,76 @@ describe("urlState", () => {
       expect(parseUrlState(invalid, base)).toEqual(base);
     }
   });
+
+  it("round-trips Best match weight presets and custom triples via w= while omitting Balanced", () => {
+    const base = createInitialAppState();
+    expect(base.shortlistWeights).toEqual({
+      commute: 45,
+      rent: 35,
+      crime: 20,
+    });
+    expect(serializeUrlState(base)).toBe("");
+
+    // Named presets serialize to concise slugs.
+    const budgetState = withPatch({
+      shortlistSort: "best",
+      shortlistWeights: { commute: 25, rent: 60, crime: 15 },
+    });
+    expect(serializeUrlState(budgetState)).toBe("?sort=best&w=budget");
+    expect(parseUrlState("?sort=best&w=budget", base)).toEqual(budgetState);
+    expect(parseUrlState("?sort=best&w=25,60,15", base)).toEqual(budgetState);
+
+    const commuteState = withPatch({
+      shortlistWeights: { commute: 65, rent: 25, crime: 10 },
+    });
+    expect(serializeUrlState(commuteState)).toBe("?w=commute");
+    expect(parseUrlState("?w=commute", base)).toEqual(commuteState);
+
+    const safetyState = withPatch({
+      shortlistWeights: { commute: 35, rent: 25, crime: 40 },
+    });
+    expect(serializeUrlState(safetyState)).toBe("?w=safety");
+    expect(parseUrlState("?w=SAFETY", base)).toEqual(safetyState);
+
+    // Custom weights serialize as comma-separated integer triples.
+    const customState = withPatch({
+      shortlistSort: "best",
+      shortlistWeights: { commute: 60, rent: 30, crime: 10 },
+    });
+    expect(serializeUrlState(customState)).toBe("?sort=best&w=60,30,10");
+    expect(parseUrlState("?sort=best&w=60,30,10", base)).toEqual(customState);
+
+    // Explicit balanced overrides a non-default base and serializes cleanly to "".
+    expect(parseUrlState("?w=balanced", budgetState).shortlistWeights).toEqual(
+      base.shortlistWeights,
+    );
+    expect(parseUrlState("?w=45,35,20", budgetState).shortlistWeights).toEqual(
+      base.shortlistWeights,
+    );
+
+    // Out-of-range component values clamp to 0..100 on parse; all-zero omits on serialize and ignores on parse.
+    expect(parseUrlState("?w=150,20,0", base).shortlistWeights).toEqual({
+      commute: 100,
+      rent: 20,
+      crime: 0,
+    });
+    expect(
+      serializeUrlState(
+        withPatch({ shortlistWeights: { commute: 0, rent: 0, crime: 0 } }),
+      ),
+    ).toBe("");
+
+    for (const invalid of [
+      "?w=",
+      "?w=unknown",
+      "?w=0,0,0",
+      "?w=50,50",
+      "?w=50,30,10,10",
+      "?w=-10,50,50",
+      "?w=50.5,30,20",
+      "?w=a,b,c",
+    ]) {
+      expect(parseUrlState(invalid, base)).toEqual(base);
+    }
+  });
 });

@@ -15,6 +15,7 @@ import {
 } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import { createInitialAppState, type AppState } from "../state/appState";
+import { isDefaultShortlistWeights } from "./shortlistPanel";
 import {
   ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
@@ -179,6 +180,7 @@ export function hasNonDefaultState(state: AppState): boolean {
   return (
     hasNonDefaultFilters(state) ||
     state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
+    !isDefaultShortlistWeights(state.shortlistWeights) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
     state.comparedHexIds.length > 0
   );
