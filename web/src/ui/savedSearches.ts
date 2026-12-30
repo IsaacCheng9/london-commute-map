@@ -32,6 +32,17 @@ export interface DeleteSearchResult {
   readonly persisted: boolean;
 }
 
+/** Track the changes made in this tab that storage has not accepted yet. */
+export interface UnsyncedSearches {
+  saved: readonly SavedSearch[];
+  readonly deletedIds: Set<string>;
+}
+
+/** Create the per-tab record passed to every save and delete. */
+export function createUnsyncedSearches(): UnsyncedSearches {
+  return { saved: [], deletedIds: new Set() };
+}
+
 function getDefaultStorage(): Storage | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) {
@@ -123,6 +134,31 @@ function persistSearches(
   }
 }
 
+/**
+ * Replay unsynced changes over the stored list and try to persist the result.
+ * Re-reading storage keeps edits from other tabs, and replaying only what
+ * storage refused stops a search deleted in another tab from coming back.
+ */
+function syncSearches(
+  unsynced: UnsyncedSearches,
+  storage: Storage | null,
+): DeleteSearchResult {
+  const hiddenIds = new Set(unsynced.deletedIds);
+  for (const item of unsynced.saved) {
+    hiddenIds.add(item.id);
+  }
+  const searches = [
+    ...unsynced.saved,
+    ...loadSavedSearches(storage).filter((item) => !hiddenIds.has(item.id)),
+  ].slice(0, MAX_SAVED_SEARCHES);
+  const persisted = persistSearches(searches, storage);
+  if (persisted) {
+    unsynced.saved = [];
+    unsynced.deletedIds.clear();
+  }
+  return { searches, persisted };
+}
+
 function createSearchId(now: number): string {
   const randomSuffix = Math.random().toString(36).slice(2, 8);
   return `s_${now}_${randomSuffix}`;
@@ -188,9 +224,9 @@ export function loadSavedSearches(
  */
 export function saveSavedSearch(
   input: SaveSearchInput,
+  unsynced: UnsyncedSearches,
   storage: Storage | null = getDefaultStorage(),
 ): SaveSearchResult {
-  const existing = loadSavedSearches(storage);
   const now = input.now ?? Date.now();
   const id = input.id?.trim() || createSearchId(now);
   const saved: SavedSearch = {
@@ -199,12 +235,11 @@ export function saveSavedSearch(
     query: sanitizeSavedSearchQuery(input.query),
     savedAt: now,
   };
-  const next = [saved, ...existing.filter((item) => item.id !== id)].slice(
-    0,
-    MAX_SAVED_SEARCHES,
-  );
-  const persisted = persistSearches(next, storage);
-  return { searches: next, saved, persisted };
+  unsynced.saved = [
+    saved,
+    ...unsynced.saved.filter((item) => item.id !== id),
+  ].slice(0, MAX_SAVED_SEARCHES);
+  return { ...syncSearches(unsynced, storage), saved };
 }
 
 /**
@@ -212,13 +247,10 @@ export function saveSavedSearch(
  */
 export function deleteSavedSearch(
   id: string,
+  unsynced: UnsyncedSearches,
   storage: Storage | null = getDefaultStorage(),
 ): DeleteSearchResult {
-  const existing = loadSavedSearches(storage);
-  const next = existing.filter((item) => item.id !== id);
-  if (next.length === existing.length) {
-    return { searches: existing, persisted: true };
-  }
-  const persisted = persistSearches(next, storage);
-  return { searches: next, persisted };
+  unsynced.saved = unsynced.saved.filter((item) => item.id !== id);
+  unsynced.deletedIds.add(id);
+  return syncSearches(unsynced, storage);
 }

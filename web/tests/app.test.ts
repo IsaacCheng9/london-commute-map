@@ -8997,4 +8997,35 @@ describe("Best match weights, export, and saved searches integration", () => {
       [],
     );
   });
+
+  it("keeps session-only searches through later saves and deletes when storage is full", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError");
+    });
+    const names = () =>
+      [...document.querySelectorAll(".saved-searches-item__apply")].map(
+        (n) => n.textContent,
+      );
+    const save = (name: string) => {
+      (el(".saved-searches-form__input") as HTMLInputElement).value = name;
+      el(".saved-searches-form").dispatchEvent(
+        new Event("submit", { cancelable: true }),
+      );
+    };
+
+    el(".header-action-btn--saved").click();
+    save("First");
+    expect(el(".saved-searches-note").textContent).toContain(
+      "saved for this session",
+    );
+    save("Second");
+    expect(names()).toEqual(["Second", "First"]);
+
+    el('[aria-label="Delete Second"]').click();
+    expect(names()).toEqual(["First"]);
+  });
 });

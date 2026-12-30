@@ -5,6 +5,7 @@ import {
   MAX_SAVED_SEARCHES,
   MAX_SAVED_SEARCH_NAME_LENGTH,
   SAVED_SEARCHES_STORAGE_KEY,
+  createUnsyncedSearches,
   deleteSavedSearch,
   formatDefaultSavedSearchName,
   loadSavedSearches,
@@ -21,15 +22,19 @@ describe("savedSearches", () => {
   });
 
   it("saves, loads, orders newest-first, caps at 10 entries, and deletes cleanly", () => {
+    const unsynced = createUnsyncedSearches();
     expect(loadSavedSearches()).toEqual([]);
 
     for (let i = 1; i <= MAX_SAVED_SEARCHES + 2; i += 1) {
-      const res = saveSavedSearch({
-        id: `id_${i}`,
-        name: `Search ${i}`,
-        query: `?cutoff=${20 + i}&w=budget`,
-        now: 1_700_000_000_000 + i,
-      });
+      const res = saveSavedSearch(
+        {
+          id: `id_${i}`,
+          name: `Search ${i}`,
+          query: `?cutoff=${20 + i}&w=budget`,
+          now: 1_700_000_000_000 + i,
+        },
+        unsynced,
+      );
       expect(res.persisted).toBe(true);
       expect(res.saved.id).toBe(`id_${i}`);
     }
@@ -40,7 +45,7 @@ describe("savedSearches", () => {
     expect(loaded.at(-1)!.id).toBe("id_3");
     expect(window.localStorage.getItem(SAVED_SEARCHES_STORAGE_KEY)).toBeTruthy();
 
-    const afterDelete = deleteSavedSearch("id_10");
+    const afterDelete = deleteSavedSearch("id_10", unsynced);
     expect(afterDelete.persisted).toBe(true);
     expect(afterDelete.searches).toHaveLength(MAX_SAVED_SEARCHES - 1);
     expect(afterDelete.searches.some((s) => s.id === "id_10")).toBe(false);
@@ -143,6 +148,7 @@ describe("savedSearches", () => {
     expect(loadSavedSearches(throwingStorage)).toEqual([]);
     const saveRes = saveSavedSearch(
       { name: "Blocked", query: "?w=budget" },
+      createUnsyncedSearches(),
       throwingStorage,
     );
     expect(saveRes.persisted).toBe(false);
@@ -152,8 +158,72 @@ describe("savedSearches", () => {
     // Unavailable (null) storage never throws.
     expect(loadSavedSearches(null)).toEqual([]);
     expect(
-      saveSavedSearch({ name: "Null", query: "" }, null).persisted,
+      saveSavedSearch(
+        { name: "Null", query: "" },
+        createUnsyncedSearches(),
+        null,
+      ).persisted,
     ).toBe(false);
-    expect(deleteSavedSearch("missing", null).searches).toEqual([]);
+    expect(
+      deleteSavedSearch("missing", createUnsyncedSearches(), null).searches,
+    ).toEqual([]);
+  });
+
+  it("keeps edits storage refused and writes them once storage recovers", () => {
+    const names = (searches: readonly { name: string }[]) =>
+      searches.map((search) => search.name);
+    const save = (name: string, unsynced = tab, storage = store) =>
+      saveSavedSearch({ id: name, name, query: "" }, unsynced, storage);
+    const store = window.localStorage;
+    const tab = createUnsyncedSearches();
+    save("Stored 1");
+    save("Stored 2");
+
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("QuotaExceededError");
+      });
+    save("First");
+    expect(names(save("Second").searches)).toEqual([
+      "Second",
+      "First",
+      "Stored 2",
+      "Stored 1",
+    ]);
+    deleteSavedSearch("Second", tab, store);
+    const refused = deleteSavedSearch("Stored 1", tab, store);
+    expect(refused.persisted).toBe(false);
+    expect(names(refused.searches)).toEqual(["First", "Stored 2"]);
+
+    setItem.mockRestore();
+    expect(save("Third").persisted).toBe(true);
+    expect(names(loadSavedSearches())).toEqual(["Third", "First", "Stored 2"]);
+
+    // Unavailable storage keeps the same session-only behaviour.
+    const nullTab = createUnsyncedSearches();
+    saveSavedSearch({ id: "A", name: "A", query: "" }, nullTab, null);
+    saveSavedSearch({ id: "B", name: "B", query: "" }, nullTab, null);
+    expect(names(deleteSavedSearch("A", nullTab, null).searches)).toEqual([
+      "B",
+    ]);
+  });
+
+  it("keeps searches saved by another tab and does not restore ones it deleted", () => {
+    const tabA = createUnsyncedSearches();
+    const tabB = createUnsyncedSearches();
+    const save = (name: string, unsynced: typeof tabA) =>
+      saveSavedSearch({ id: name, name, query: "" }, unsynced).searches.map(
+        (search) => search.name,
+      );
+    save("A1", tabA);
+    save("A2", tabA);
+    save("B1", tabB);
+    deleteSavedSearch("A1", tabB);
+
+    expect(save("A3", tabA)).toEqual(["A3", "B1", "A2"]);
+    expect(
+      deleteSavedSearch("A2", tabA).searches.map((search) => search.name),
+    ).toEqual(["A3", "B1"]);
   });
 });

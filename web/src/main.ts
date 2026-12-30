@@ -28,6 +28,7 @@ import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import {
+  createUnsyncedSearches,
   deleteSavedSearch,
   formatDefaultSavedSearchName,
   loadSavedSearches,
@@ -159,6 +160,7 @@ function bootstrap(): void {
   const comparedExplanationRevisions = new Map<string, number>();
   let liveTflStatus: TflStatusSnapshot | null = null;
   let savedSearches: SavedSearch[] = loadSavedSearches();
+  const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
 
   function dismissInspectorForMobileSheet(): void {
@@ -530,11 +532,14 @@ function bootstrap(): void {
       void recomputeIsochrone();
     },
     onSaveSearch: (name: string) => {
-      const result = saveSavedSearch({
-        name,
-        fallbackName: formatDefaultSavedSearchName(state),
-        query: serializeUrlState(state),
-      });
+      const result = saveSavedSearch(
+        {
+          name,
+          fallbackName: formatDefaultSavedSearchName(state),
+          query: serializeUrlState(state),
+        },
+        unsyncedSearches,
+      );
       savedSearches = result.searches;
       controlPanel.setSavedSearches(savedSearches);
       return result.persisted;
@@ -543,7 +548,7 @@ function bootstrap(): void {
       applySavedSearch(search);
     },
     onDeleteSavedSearch: (id: string) => {
-      const result = deleteSavedSearch(id);
+      const result = deleteSavedSearch(id, unsyncedSearches);
       savedSearches = result.searches;
       controlPanel.setSavedSearches(savedSearches);
     },
