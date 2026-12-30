@@ -34,6 +34,7 @@ export type MapInteractionMode = "inspect" | "drop_a" | "drop_b";
 
 export interface MapControllerCallbacks {
   readonly onHexClick: (h3Index: string) => void;
+  readonly onResize?: () => void;
   readonly onPinDropped: (slot: "A" | "B", lng: number, lat: number) => void;
 }
 
@@ -529,6 +530,7 @@ export class CommuteMapController {
   private compactControls = false;
   private attributionObserver: MutationObserver | null = null;
   private attributionAutoCollapsed = false;
+  private targetZoom: number | null = null;
 
   constructor(
     container: HTMLElement,
@@ -593,6 +595,9 @@ export class CommuteMapController {
       }
       this.applySelectedFilter();
     });
+
+    this.map.on("resize", () => this.callbacks.onResize?.());
+    this.map.on("moveend", () => (this.targetZoom = null));
 
     this.map.on("click", (event) => {
       if (this.interactionMode === "drop_a") {
@@ -808,11 +813,75 @@ export class CommuteMapController {
   }
 
   public flyTo(lng: number, lat: number, zoom?: number): void {
+    const target = zoom ?? Math.max(this.map.getZoom(), 10.6);
     this.map.easeTo({
       center: [lng, lat],
-      zoom: zoom ?? Math.max(this.map.getZoom(), 10.6),
+      zoom: target,
       duration: 420,
     });
+    this.targetZoom = target;
+  }
+
+  /**
+   * Pan, and zoom out if needed, so an opening panel hides nothing in view.
+   *
+   * Args:
+   *   required: Places as [lat, lng] to show even if they were off the map.
+   *   others: Places to keep in view, ignored if already off the map.
+   *   covered: Pixels covered by panels on each side of the map.
+   */
+  public keepInView(
+    required: readonly (readonly [number, number])[],
+    others: readonly (readonly [number, number])[],
+    covered: { top: number; right: number; bottom: number; left: number },
+  ): void {
+    const { clientWidth, clientHeight } = this.map.getContainer();
+    const inside = (
+      [lat, lng]: readonly [number, number],
+      { top, right, bottom, left }: typeof covered,
+    ) => {
+      const { x, y } = this.map.project([lng, lat]);
+      return (
+        x >= left &&
+        x <= clientWidth - right &&
+        y >= top &&
+        y <= clientHeight - bottom
+      );
+    };
+    const places = [
+      ...required,
+      ...others.filter((place) =>
+        inside(place, { top: 0, right: 0, bottom: 0, left: 0 }),
+      ),
+    ];
+    // Leave room for the workplace label, which is centred above its pin.
+    const padding = {
+      top: covered.top + 56,
+      right: covered.right + 64,
+      bottom: covered.bottom + 24,
+      left: covered.left + 64,
+    };
+    // Replace a move already under way, which centres places behind panels.
+    if (
+      places.length === 0 ||
+      (!this.map.isMoving() &&
+        places.every((place) => inside(place, padding)))
+    ) {
+      return;
+    }
+    const lats = places.map(([lat]) => lat);
+    const lngs = places.map(([, lng]) => lng);
+    // Part-way through a move, the current zoom is not the one asked for.
+    const maxZoom =
+      (this.map.isMoving() && this.targetZoom) || this.map.getZoom();
+    this.map.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding, maxZoom, linear: true, duration: 420 },
+    );
+    this.targetZoom = maxZoom;
   }
 
   public dispose(): void {

@@ -2925,19 +2925,115 @@ select:focus-visible {
     display: none;
   }
 
-  .comparison-panel--expanded {
-    z-index: 13;
-  }
-
   .comparison-panel--inspector-open .comparison-toggle {
     left: 50%;
     transform: translateX(-50%);
   }
+}
 
-  .comparison-panel--inspector-open .comparison-tray {
+/* Show one panel at a time, so the map keeps at least half of the window. From
+   1640px, the filters and area details fit beside it in the other half. Matches
+   COMPACT_QUERY in main.ts. */
+@media (min-width: 769px) and (max-width: 1639px) {
+  .app-shell--panel-open .control-panel__mobile-toggle {
+    display: block;
+    flex-shrink: 0;
+    width: 100%;
+    padding: 8px 14px;
+    border: none;
+    border-bottom: 1px solid var(--border-hairline);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .app-shell--panel-open .control-panel__mobile-toggle:hover {
+    background: var(--accent-primary-soft);
+  }
+
+  /* Keep the ring inside the panel, which clips it. */
+  .app-shell--panel-open .control-panel__mobile-toggle:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -3px;
+  }
+
+  .app-shell--panel-open .mobile-toggle-line {
+    display: block;
+  }
+
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-line,
+  .mobile-toggle-count:not(.is-loading) {
+    display: none;
+  }
+
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-label {
+    color: var(--accent-primary);
+  }
+
+  /* Point the way the panel unfolds, which is down here but up on phones. */
+  .app-shell--panel-open .mobile-toggle-chevron {
+    transform: rotate(180deg);
+  }
+
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-chevron {
+    transform: none;
+  }
+
+  /* Stay clear of the area details on the narrowest windows. */
+  .app-shell--panel-open .control-panel:not(.control-panel--expanded) {
+    width: min(372px, calc(100vw - 462px));
+
+    /* Keep the site's name in view, with the filters on one line below it. */
+    .control-panel__header {
+      order: -1;
+      padding: 10px 14px 0;
+      border: none;
+    }
+
+    .control-panel__header > :not(.header-title-row, .routing-error),
+    .header-actions {
+      display: none;
+    }
+
+    .mobile-toggle-copy {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .control-panel__search {
+      border: none;
+    }
+
+    /* Hide without display: none, which can forget the scroll position. */
+    .control-panel__body {
+      height: 0;
+      padding-block: 0;
+      visibility: hidden;
+    }
+  }
+
+  .control-panel--expanded ~ .inspector-card,
+  .inspector-card:has(~ .comparison-panel--expanded) {
+    visibility: hidden;
+  }
+
+  .comparison-panel .comparison-tray {
     left: 50%;
+    width: min(720px, calc(100vw - 32px));
+    max-height: min(max(50vh - 74px, 320px), 100vh - 190px);
     transform: translateX(-50%);
-    width: min(600px, calc(100vw - 32px));
+  }
+
+  .comparison-tray__close--back {
+    width: auto;
+    padding: 0 10px;
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+    font-size: 0.69rem;
+    font-weight: 700;
   }
 }
 
@@ -3321,7 +3417,8 @@ select:focus-visible {
     border-bottom: none;
   }
 
-  .control-panel--expanded .mobile-toggle-row {
+  .control-panel--expanded .mobile-toggle-row,
+  .mobile-toggle-home {
     display: none;
   }
 
@@ -3331,6 +3428,9 @@ select:focus-visible {
     border-radius: 999px;
     background: var(--border-strong);
   }
+}
+
+@media (max-width: 1639px) {
 
   .mobile-toggle-row {
     width: 100%;
@@ -3382,7 +3482,8 @@ select:focus-visible {
     color: var(--ink-secondary);
   }
 
-  .mobile-toggle-summary {
+  .mobile-toggle-summary,
+  .mobile-toggle-home {
     max-width: 100%;
     font-size: 0.73rem;
     font-weight: 600;
@@ -3414,7 +3515,9 @@ select:focus-visible {
     background: var(--accent-primary-soft);
     color: var(--accent-primary);
   }
+}
 
+@media (max-width: 768px) {
   .control-panel--expanded .control-panel__header {
     padding: 4px 14px 10px;
     gap: 5px;
