@@ -10,7 +10,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import httpx
 import pytest
-from test_gtfs_rail import Call, _feed
+from test_gtfs_rail import Call, _corrupt, _damage, _feed
 from test_refresh_snapshot import (
     _txc_document,
     _write_sample_osm,
@@ -179,7 +179,10 @@ def _checksum(content: bytes) -> str:
     [
         "missing",
         "truncated",
+        "corrupt",
+        "blank position",
         "wrong checksum",
+        "no checksum",
         "too few trains",
         "too large",
         "too large unpacked",
@@ -193,6 +196,10 @@ def test_feed_download_moves_on_to_an_older_release(
     monkeypatch.setattr(rs, "_MAX_RAIL_DOWNLOAD_BYTES", 100_000)
     monkeypatch.setattr(gtfs_rail, "_MAX_UNPACKED_BYTES", 200_000)
     good = _rail(tmp_path / "good.zip").read_bytes()
+    corrupt = _corrupt(tmp_path / "good.zip", tmp_path / "corrupt.zip").read_bytes()
+    blank = _damage(
+        tmp_path / "good.zip", tmp_path / "blank.zip", "stops", "51.4952", ""
+    ).read_bytes()
     padded = {}
     for name, method in (("large", ZIP_STORED), ("unpacked", ZIP_DEFLATED)):
         path = _rail(tmp_path / f"{name}.zip")
@@ -204,8 +211,11 @@ def test_feed_download_moves_on_to_an_older_release(
     ).read_bytes()
     newest: tuple[bytes | None, str | None] = {
         "missing": (None, None),
-        "truncated": (good[:-200], None),
+        "truncated": (good[:-200], _checksum(good[:-200])),
+        "corrupt": (corrupt, _checksum(corrupt)),
+        "blank position": (blank, _checksum(blank)),
         "wrong checksum": (good, _checksum(b"something else")),
+        "no checksum": (good, None),
         "too few trains": (few, _checksum(few)),
         "too large": (padded["large"], _checksum(padded["large"])),
         "too large unpacked": (padded["unpacked"], _checksum(padded["unpacked"])),
@@ -229,13 +239,17 @@ def test_feed_download_falls_back_to_the_last_good_copy(
     monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
     cache = _rail(tmp_path / _NAME)
     before = cache.read_bytes()
+    corrupt = _corrupt(cache, tmp_path / "corrupt.zip").read_bytes()
+    blank = _damage(cache, tmp_path / "blank.zip", "stops", "51.4952", "").read_bytes()
     arguments: dict[str, Any] = {
         "cache_path": cache,
         "staging_dir": tmp_path,
         "today": TODAY,
     }
     for handler in (
-        _releases({"newest": (b"<html>", None)}),
+        _releases({"newest": (b"<html>", _checksum(b"<html>"))}),
+        _releases({"newest": (corrupt, _checksum(corrupt))}),
+        _releases({"newest": (blank, _checksum(blank))}),
         lambda _request: httpx.Response(404),
     ):
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:

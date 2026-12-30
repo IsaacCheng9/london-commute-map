@@ -783,10 +783,12 @@ def resolve_rail_feed(
     for tag, url, digest in assets[:_MAX_RAIL_FEEDS_TO_TRY]:
 
         def fetch(path: Path, url: str = url, digest: str | None = digest) -> None:
+            if not digest:
+                raise ValueError("release has no published checksum")
             download(url, path)
             with path.open("rb") as handle:
                 actual = hashlib.file_digest(handle, "sha256").hexdigest()
-            if digest and f"sha256:{actual}" != digest:
+            if f"sha256:{actual}" != digest:
                 raise ValueError("download does not match its published checksum")
             _check_rail_feed(path, today)
 
