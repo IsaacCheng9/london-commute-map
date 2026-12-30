@@ -942,10 +942,8 @@ export class ComparisonPanel {
     const hasRentTrend = entries.some(
       ({ exp }) => exp?.neighbourhood?.boroughRentTrend !== undefined,
     );
-    startGroup("Monthly cost", costNote(
-        hasRentTrend,
-        (view.railcard ?? DEFAULT_RAILCARD) !== DEFAULT_RAILCARD,
-      ));
+    const hasRailcard = (view.railcard ?? DEFAULT_RAILCARD) !== DEFAULT_RAILCARD;
+    startGroup("Monthly cost", costNote(hasRentTrend, hasRailcard));
     const costBody = tbody;
     const rents = entries.map(({ exp, cell }) => {
       const source = exp ?? cell;

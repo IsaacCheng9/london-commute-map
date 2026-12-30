@@ -194,7 +194,11 @@ export function getRailFareGbp(
   // Always choose the zones by peak fares. Some off-peak fares fall as zones
   // are added, so the cheapest range could include zones the trip never uses.
   const { gbp, low, high } = getCheapestRange(zones, fares.peak);
-  return offPeak ? fares.offPeak[low]![high]! : gbp;
+  // Trips between Heathrow and Zone 1 cost the peak fare all day.
+  const peakAllDay =
+    low === 1 &&
+    rides.some((ride) => ride.stops.some((stop) => stop.startsWith("Heathrow")));
+  return offPeak && !peakAllDay ? fares.offPeak[low]![high]! : gbp;
 }
 
 /** Keep only the bus and tram boardings, in minutes, that cost a fare. */
@@ -258,7 +262,14 @@ export function getRouteTravelCost(
   const railJourneys: { rides: RailRide[]; start: number; end: number }[] = [];
   let lastRide: RailRide | undefined;
   const busRides: { start: number; end: number }[] = [];
-  const routeStart = legs[0]!.departureMins ?? 0;
+  // Walks have no departure time, so count back from the first timed ride.
+  const firstTimed = legs.findIndex((leg) => leg.departureMins !== undefined);
+  const routeStart = legs
+    .slice(0, Math.max(0, firstTimed))
+    .reduce(
+      (start, leg) => start - leg.durationMins,
+      legs[firstTimed]?.departureMins ?? 0,
+    );
   let mins = routeStart;
   for (const leg of legs) {
     // Use the timetable's times when known, so that waits count.

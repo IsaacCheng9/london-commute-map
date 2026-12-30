@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ComparisonPanel } from "../src/ui/comparisonPanel";
+import {
+  ComparisonPanel,
+  type ComparisonPanelViewState,
+} from "../src/ui/comparisonPanel";
 import {
   getFareZone,
   isOneFareChange,
@@ -9,6 +12,7 @@ import {
   OUTSIDE_ZONES,
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
+import { notes } from "../src/ui/figureInfo";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
   BUS_TRAM_DAILY_CAP_GBP,
@@ -36,6 +40,7 @@ import {
   type ResolvedPin,
   type RouteLeg,
   type TransitMode,
+  type WeekdayTrip,
 } from "../src/worker/types";
 
 function leg(
@@ -734,6 +739,12 @@ describe("off-peak fares and railcards", () => {
   // Zones 1-6 cost 5.90 at peak times and 4.00 at others, and take 40 minutes.
   const uxbridge = [leg("Uxbridge", "Victoria", [], "tube", 40)];
 
+  // The router gives rides a departure time, but not walks.
+  const untimed = (durationMins: number): RouteLeg => ({
+    ...leg("Hill", "Hill", [], "tube", durationMins),
+    mode: undefined,
+  });
+
   // Copy of the March 2026 off-peak columns of Tables A1 and A4, apart from
   // the fares for National Rail.
   it.each([
@@ -799,6 +810,45 @@ describe("off-peak fares and railcards", () => {
     expect(daily(legs, { times: at("09:54", "17:30") })).toBe(11.8);
   });
 
+  it("prices a trip home the same when its first walk has no time", () => {
+    const home = [
+      untimed(2),
+      { ...leg("Victoria", "Baker Street", [], "tube", 10), departureMins: 1055 },
+      { ...leg("Baker Street", "Uxbridge", [], "tube", 30), departureMins: 1070 },
+      untimed(3),
+    ];
+    const cost = (am: string, pm: string) =>
+      daily(home, { times: at(am, pm), homebound: true });
+    expect(cost("09:00", "17:30")).toBe(11.8);
+    // The trip to work boards 45 minutes before it ends, plus a 2-minute walk.
+    expect(cost("10:16", "17:30")).toBe(11.8);
+    expect(cost("10:17", "17:30")).toBe(9.9);
+    // The trip home boards 2 minutes after leaving work.
+    expect(cost("09:00", "18:57")).toBe(11.8);
+    expect(cost("09:00", "18:58")).toBe(9.9);
+  });
+
+  it("times each fare from the right end of a trip home", () => {
+    const home = [leg("Victoria", "Brixton"), untimed(50), leg("Tooting Bec", "Morden")];
+    // Arriving at 10:20 means boarding at Morden at 09:10 for 2.50, then at
+    // Brixton at 10:10 for 3.10. The trip home costs 3.60 and 2.50.
+    expect(daily(home, { times: at("10:20", "17:30"), homebound: true })).toBe(11.7);
+  });
+
+  it("charges the peak fare all day between Heathrow and Zone 1", () => {
+    const times = at("10:15", "19:00");
+    const heathrow = (to: string) => [
+      leg("Heathrow Terminals 2 & 3 (Piccadilly)", to, [], "tube", 40),
+    ];
+    // TfL's fare finder gave 5.90 at any time, or 3.90 with either railcard.
+    expect(daily(heathrow("Green Park"), { times })).toBe(11.8);
+    for (const railcard of ["standard", "disabled"] as const) {
+      expect(daily(heathrow("Green Park"), { times, railcard })).toBe(7.8);
+    }
+    // Trips that avoid Zone 1 still have off-peak fares.
+    expect(daily(heathrow("Hammersmith"), { times })).toBe(5.2);
+  });
+
   it("charges off-peak fares in the evening to people who live in Zone 1", () => {
     const legs = [leg("Victoria", "Brixton")];
     expect(daily(legs, {})).toBe(6.7);
@@ -848,6 +898,17 @@ describe("off-peak fares and railcards", () => {
     const times = at("10:00", "19:00");
     expect(daily(legs, { times })).toBe(8.9);
     expect(daily(legs, { times, railcard: "standard" })).toBe(5.9);
+    // Off-peak buses count towards the off-peak cap, but peak ones do not.
+    const withBus = [leg("A (Bus)", "B (Bus)", [], "bus", 5), ...legs];
+    expect(daily(withBus, { times, railcard: "standard" })).toBe(5.9);
+    // A day of off-peak trips stops at 16.30 however far it goes, so this is
+    // 16.30 instead of four fares of 5.30 and 3.80.
+    const far = [
+      leg("Amersham", "Victoria"),
+      leg("A (Bus)", "B (Bus)", [], "bus", 5),
+      leg("Brixton", "Amersham"),
+    ];
+    expect(daily(far, { times })).toBe(16.3);
     // One peak fare of 5.90 is added to the off-peak one.
     const late = at("09:00", "19:00");
     expect(daily(legs, { times: late, railcard: "standard" })).toBe(8.9);
@@ -884,7 +945,6 @@ describe("getTravelCost with two workplaces", () => {
       "A: Pay as you go, Zones 1-2 with railcard \u00b7 B: Pay as you go, Zone 2 (no railcard saving)",
     );
   });
-
 
   it("adds the cheaper option for each workplace", () => {
     expect(getTravelCost(TWO_WORKPLACES, true)).toEqual({
@@ -978,10 +1038,15 @@ describe("monthly cost display", () => {
     document.body.innerHTML = "";
   });
 
-  function renderCard(exp: HexExplanation, pinB: ResolvedPin | null = null) {
+  function renderCard(
+    exp: HexExplanation,
+    pinB: ResolvedPin | null = null,
+    trip: WeekdayTrip = "morning",
+    times = DEFAULT_COMMUTE_TIMES,
+  ) {
     const root = document.createElement("aside");
     const card = new HexInspectorCard(root, () => {});
-    card.render(exp, "p90", "morning", PIN_A, pinB, "wasm");
+    card.render(exp, "p90", trip, PIN_A, pinB, "wasm", times);
     return {
       zone: root.querySelector(".inspector-card__zone")?.textContent,
       travel: root.querySelector(".tax-metric--travel")?.textContent,
@@ -989,7 +1054,12 @@ describe("monthly cost display", () => {
     };
   }
 
-  function renderTable(a: HexExplanation, b: HexExplanation, coupleMode = false) {
+  function renderTable(
+    a: HexExplanation,
+    b: HexExplanation,
+    coupleMode = false,
+    overrides: Partial<ComparisonPanelViewState> = {},
+  ) {
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {
       onSelectHex: vi.fn(),
@@ -1014,6 +1084,7 @@ describe("monthly cost display", () => {
       inspectorOpen: false,
       loading: false,
       engineSource: "wasm",
+      ...overrides,
     });
     return (metric: string) => {
       const row = root.querySelector(`tr[data-metric="${metric}"]`)!;
@@ -1034,6 +1105,43 @@ describe("monthly cost display", () => {
         "Travel (Adult), 5 days a week, no railcard\u00a3156/moPay as you go, Zones 1-2",
       total: "Monthly cost\u00a32,256/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
     });
+  });
+
+  it("prices both views by the chosen times and direction", () => {
+    const late = { ...DEFAULT_COMMUTE_TIMES, eveningDepartMins: 1140 };
+    const toWork = explanation();
+    // One peak fare of 3.60 and one off-peak fare of 3.10.
+    expect(renderCard(toWork, null, "morning", late).travel).toContain(
+      "\u00a3145.17/mo",
+    );
+    const row = renderTable(toWork, toWork, false, { times: late });
+    expect(row("travel").cells[0]).toContain("\u00a3145.17/mo");
+
+    // Two peak fares, as the evening trip into Zone 2 has no cheaper fare. Read
+    // the wrong way round, this would look like a home in Zone 1.
+    const toHome = explanation({ legs: [leg("Victoria", "Brixton")] });
+    expect(renderCard(toHome, null, "evening").travel).toContain("\u00a3156/mo");
+    for (const overrides of [
+      { trip: "evening" },
+      { activeMode: "sat_late" },
+    ] as const) {
+      const homeRow = renderTable(toHome, toHome, false, overrides);
+      expect(homeRow("travel").cells[0]).toContain("\u00a3156/mo");
+    }
+  });
+
+  it("explains railcards in both views only when one is chosen", () => {
+    const root = document.createElement("aside");
+    const card = new HexInspectorCard(root, () => {});
+    const explained = () => {
+      card.render(explanation(), "p90", "morning", PIN_A, null, "wasm");
+      return root
+        .querySelector('[data-section="cost"] .figure-info')!
+        .getAttribute("aria-description");
+    };
+    expect(explained()).not.toContain(notes.railcard);
+    card.setTravelOptions({ officeDays: 5, railcard: "standard" });
+    expect(explained()).toContain(notes.railcard);
   });
 
   it("never calls a partial total complete in the area details", () => {

@@ -45,10 +45,7 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
-import {
-  DEFAULT_OFFICE_DAYS,
-  formatOfficeDays,
-} from "./officeDays";
+import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
