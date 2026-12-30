@@ -1321,15 +1321,22 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(narrowBlock).toMatch(/\.reach-strip\s*\{[^}]*flex-wrap\s*:\s*wrap/);
   });
 
-  it("renders a compact inline trip selector alongside the time picker and disables it on Saturday", () => {
+  it("renders a compact inline trip selector alongside the time picker with the Saturday trip always available", () => {
     const { container, handlers, panel, state } = createPanel();
 
-    // Redundant horizon range slider is removed; 4 horizon pills remain.
+    // Redundant horizon range slider is removed; 3 horizon pills remain.
     expect(container.querySelector(".range-input--horizon")).toBeNull();
-    expect(container.querySelectorAll(".horizon-pill")).toHaveLength(4);
+    const pills = [
+      ...container.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ];
+    expect(pills.map((pill) => pill.textContent)).toEqual([
+      "Scheduled",
+      "P50",
+      "P90",
+    ]);
 
     const tripSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Weekday Trip"]',
+      'select[aria-label="Trip"]',
     )!;
     const timeSelect = container.querySelector<HTMLSelectElement>(
       "#commute-time-select",
@@ -1338,12 +1345,14 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(tripSelect.parentElement).toBe(timeSelect.parentElement);
     expect(tripSelect.disabled).toBe(false);
     expect(tripSelect.value).toBe("morning");
-    expect([...tripSelect.options].map((o) => [o.value, o.textContent])).toEqual(
-      [
-        ["morning", "To work (arrive)"],
-        ["evening", "Home (leave)"],
-      ],
-    );
+    const options = () =>
+      [...tripSelect.options].map((o) => [o.value, o.textContent]);
+    const allTrips = [
+      ["morning", "To work (arrive)"],
+      ["evening", "Home (leave)"],
+      ["sat_late", "Home late on Saturday"],
+    ];
+    expect(options()).toEqual(allTrips);
     expect(timeSelect.getAttribute("aria-label")).toBe("Arrive by");
 
     // Switching trip via compact select invokes onTripChange.
@@ -1355,26 +1364,30 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(tripSelect.value).toBe("evening");
     expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
 
-    // Switching to Saturday late disables the trip select with a Saturday label.
+    // Choosing Saturday changes the mode, not the weekday trip.
+    tripSelect.value = "sat_late";
+    tripSelect.dispatchEvent(new Event("change"));
+    expect(handlers.onModeChange).toHaveBeenCalledWith("sat_late");
+    expect(handlers.onTripChange).toHaveBeenCalledTimes(1);
+
     panel.update(
       { ...state, mode: "sat_late", trip: "evening" },
       EMPTY_SUMMARY,
     );
-    expect(tripSelect.disabled).toBe(true);
-    expect(tripSelect.value).toBe("sat_late");
-    expect([...tripSelect.options].map((o) => o.textContent)).toEqual([
-      "Home (Sat leave)",
-    ]);
-    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
-
-    // Returning to P90 restores the weekday options and previous trip selection.
-    panel.update({ ...state, mode: "p90", trip: "evening" }, EMPTY_SUMMARY);
     expect(tripSelect.disabled).toBe(false);
+    expect(tripSelect.value).toBe("sat_late");
+    expect(options()).toEqual(allTrips);
+    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
+    expect(timeSelect.value).toBe("1410");
+    expect(pills.map((pill) => pill.disabled)).toEqual([false, true, true]);
+    expect(pills[0]!.classList.contains("is-active")).toBe(true);
+
+    // Returning to P90 restores the previous trip selection and every button.
+    panel.update({ ...state, mode: "p90", trip: "evening" }, EMPTY_SUMMARY);
     expect(tripSelect.value).toBe("evening");
-    expect([...tripSelect.options].map((o) => o.value)).toEqual([
-      "morning",
-      "evening",
-    ]);
+    expect(options()).toEqual(allTrips);
+    expect(pills.map((pill) => pill.disabled)).toEqual([false, false, false]);
+    expect(pills[2]!.classList.contains("is-active")).toBe(true);
   });
 
   it("shows compact Include buses toggle only when hasBuses is true, shows loading hint, and enables Reset when unchecked", () => {
