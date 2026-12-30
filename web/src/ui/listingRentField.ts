@@ -65,6 +65,13 @@ export class ListingRentField {
     }
     this.input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") this.input.blur();
+      if (event.key !== "Escape") return;
+      const saved = this.gbp !== undefined;
+      // With nothing to undo, let Escape close the panel as usual.
+      if (saved && parseListingRent(this.input.value) === this.gbp) return;
+      event.stopPropagation();
+      this.show(saved);
+      if (!saved) this.add.focus();
     });
   }
 
