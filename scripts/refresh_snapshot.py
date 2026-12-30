@@ -1316,7 +1316,15 @@ def resolve_walks_input(
         download_file(osm_urls[0], target, client=client)
         return target, None, f"url:{first_name}"
     extracts = [
-        download_file(url, staging_dir / f"extract-{index}.osm.pbf", client=client)
+        download_file(
+            url,
+            staging_dir / f"extract-{index}.osm.pbf",
+            client=client,
+            # The server is sometimes out of reach for a minute.
+            max_retries=6,
+            base_backoff_s=4.0,
+            max_backoff_s=60.0,
+        )
         for index, url in enumerate(osm_urls)
     ]
     merge_osm_extracts(extracts, target)
