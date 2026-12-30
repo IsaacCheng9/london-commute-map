@@ -70,6 +70,32 @@ def test_dates_avoid_rail_holidays_and_engineering_work(tmp_path: Path) -> None:
     assert with_rail[:2] == (date(2027, 1, 12), date(2027, 1, 16))
 
 
+def test_dates_need_ordinary_service_in_london_and_the_towns(tmp_path: Path) -> None:
+    """Skip dates when either loses its trains but the other keeps them."""
+    trips: dict[str, Sequence[Call]] = {
+        "LONDON-AM": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")],
+        "LONDON-LATE": [("VICTRIC", "23:00"), ("ECROYDN", "23:20")],
+    }
+    # Make up 98% of the trains, so that the total hardly changes.
+    for i in range(49):
+        trips[f"TOWN-AM{i}"] = [("GRVSEND", "08:00"), ("RCHT", "08:20")]
+        trips[f"TOWN-LATE{i}"] = [("GRVSEND", "23:00"), ("RCHT", "23:20")]
+    feed = _feed(
+        tmp_path / "rail.zip",
+        trips,
+        changes=[
+            *_removed("LONDON-AM", "20270105"),
+            *_removed("LONDON-LATE", "20270102"),
+            *(cut for i in range(49) for cut in _removed(f"TOWN-AM{i}", "20270112")),
+            *(cut for i in range(49) for cut in _removed(f"TOWN-LATE{i}", "20270109")),
+        ],
+    )
+    chosen = rs.select_target_dates(
+        _tfl(tmp_path / "tfl.zip"), today=TODAY, rail_feed=feed
+    )
+    assert chosen[:2] == (date(2027, 1, 19), date(2027, 1, 16))
+
+
 def test_dates_put_ordinary_rail_service_before_extra_tfl_lines(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

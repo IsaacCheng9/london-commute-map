@@ -19,7 +19,7 @@ from pathlib import Path
 import polars as pl
 
 from commute_etl.cif import TOC_NAMES
-from commute_etl.map_area import MAP_CENTRE, MAP_RADIUS_M
+from commute_etl.map_area import MAP_CENTRE, MAP_RADIUS_M, in_london
 from commute_etl.timetable import MAX_STOP_TIME_MINS, NOT_SERVED
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import haversine_m
@@ -467,7 +467,9 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
     return calls
 
 
-def count_trains(archive: Path, days: Collection[date]) -> dict[date, int]:
+def count_trains(
+    archive: Path, days: Collection[date], *, london_only: bool = False
+) -> dict[date, int]:
     """Count the trains that call in the map's area on each date.
 
     Count only late trains on Saturdays, because that is the only part of the
@@ -476,6 +478,7 @@ def count_trains(archive: Path, days: Collection[date]) -> dict[date, int]:
     Args:
         archive: GTFS zip file.
         days: Dates to count.
+        london_only: Count only calls in London, so a train needs two there.
 
     Returns:
         Number of trains for each date, or 0 where the feed is incomplete.
@@ -489,8 +492,13 @@ def count_trains(archive: Path, days: Collection[date]) -> dict[date, int]:
         for day in days
     }
     stations = _match_stations(tables["stops"], None)
+    counted = [
+        stop_id
+        for stop_id, station in stations.items()
+        if not london_only or in_london(station.lat, station.lon)
+    ]
     calls = _train_calls(tables, set().union(*running.values())).filter(
-        pl.col("station").is_in(list(stations))
+        pl.col("station").is_in(counted)
     )
     trains = calls.group_by("trip_id", "service_id").agg(
         calls=pl.len(), last=pl.col("departure").max()
