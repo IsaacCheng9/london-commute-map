@@ -125,7 +125,17 @@ _PERMITTED_FOOT_VALUES: frozenset[str] = frozenset({"yes", "designated", "permis
 _RESTRICTED_FOOT_ALLOW_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "sidewalk"}
 )
+# Leave out 'separate', which means the pavement is mapped as its own path.
 _WALKABLE_SIDEWALK_VALUES: frozenset[str] = frozenset({"yes", "both", "left", "right"})
+_SIDEWALK_KEYS: tuple[str, ...] = (
+    "sidewalk",
+    "sidewalk:left",
+    "sidewalk:right",
+    "sidewalk:both",
+)
+# Trunk roads this slow are mostly ordinary main roads. Of those in London with a
+# pavement tag in December 2026, 87% by length had a pavement.
+_SLOW_SPEED_LIMITS: frozenset[str] = frozenset({"20 mph", "30 mph"})
 _FORBIDDEN_BICYCLE_VALUES: frozenset[str] = frozenset({"no", "private", "dismount"})
 _PERMITTED_BICYCLE_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "permissive"}
@@ -401,7 +411,8 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
 
     Excludes ways with foot=no/private, ways with access=no/private unless
     foot=yes/designated/permissive, and motorway/trunk classes unless explicit
-    foot=yes/designated/sidewalk or a walkable sidewalk tag is present.
+    foot=yes/designated/sidewalk or a walkable sidewalk tag is present. Assumes
+    that a 20 or 30 mph trunk road has a pavement when no tag says either way.
 
     Args:
         tags: Mapping or osmium TagList supporting .get(key).
@@ -422,10 +433,11 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
         return False
 
     if highway in RESTRICTED_HIGHWAYS:
-        sidewalk = tags.get("sidewalk")
-        return (
-            foot in _RESTRICTED_FOOT_ALLOW_VALUES
-            or sidewalk in _WALKABLE_SIDEWALK_VALUES
+        sidewalks = {tags.get(key) for key in _SIDEWALK_KEYS} - {None}
+        if foot is None and not sidewalks:
+            return highway == "trunk" and tags.get("maxspeed") in _SLOW_SPEED_LIMITS
+        return foot in _RESTRICTED_FOOT_ALLOW_VALUES or not sidewalks.isdisjoint(
+            _WALKABLE_SIDEWALK_VALUES
         )
 
     return highway in WALKABLE_HIGHWAYS

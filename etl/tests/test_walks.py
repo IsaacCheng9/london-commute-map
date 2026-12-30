@@ -64,6 +64,11 @@ class TestTagFiltering:
             {"highway": "trunk", "foot": "sidewalk"},
             {"highway": "trunk", "sidewalk": "both"},
             {"highway": "motorway", "sidewalk": "left"},
+            {"highway": "trunk", "sidewalk:left": "separate", "sidewalk:right": "yes"},
+            {"highway": "trunk", "sidewalk:left": "yes", "sidewalk:right": "no"},
+            {"highway": "trunk", "sidewalk:both": "yes"},
+            {"highway": "trunk", "maxspeed": "20 mph"},
+            {"highway": "trunk", "maxspeed": "30 mph"},
         ],
     )
     def test_walkable_ways_included(self, tags: dict[str, str]) -> None:
@@ -87,6 +92,14 @@ class TestTagFiltering:
             {"highway": "trunk", "sidewalk": "no"},
             {"highway": "trunk", "foot": "no", "sidewalk": "both"},
             {"highway": "trunk", "access": "private", "sidewalk": "yes"},
+            # The pavement is mapped as its own path.
+            {"highway": "trunk", "sidewalk:both": "separate"},
+            {"highway": "trunk", "sidewalk": "separate", "maxspeed": "30 mph"},
+            {"highway": "trunk", "sidewalk:both": "no", "maxspeed": "30 mph"},
+            {"highway": "trunk", "foot": "use_sidepath", "maxspeed": "30 mph"},
+            {"highway": "trunk", "maxspeed": "40 mph"},
+            {"highway": "trunk_link", "maxspeed": "30 mph"},
+            {"highway": "motorway", "maxspeed": "30 mph"},
         ],
     )
     def test_non_walkable_ways_excluded(self, tags: dict[str, str]) -> None:
