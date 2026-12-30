@@ -6268,7 +6268,11 @@ describe("routerWorker message handler", () => {
     );
     expect(pinAOfficeStationName).toBe("Embankment");
     expect(shown).toHaveLength(1);
-    const { routes, pinA: routeIds } = engine.areaRoutes(request);
+    // Arrive at another time, so that the new train times are looked up.
+    const { routes, pinA: routeIds } = engine.areaRoutes({
+      ...request,
+      morningArriveMins: 525,
+    });
     expect(routes[routeIds[0]!]?.legs).toHaveLength(1);
   });
 

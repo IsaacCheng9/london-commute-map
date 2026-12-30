@@ -385,7 +385,8 @@ function timeTarget(
 /**
  * Choose the workplace station to show, keeping the first on a full tie. On
  * equal times, prefer less travelling, so that directions don't walk on from
- * the right station to another one beside it.
+ * the right station to another one beside it. This leaves out the walk from
+ * home, which hex_routes_with_access doesn't give.
  */
 function pickTarget<T extends TargetTiming & { readonly legMins: number }>(
   timings: readonly T[],
