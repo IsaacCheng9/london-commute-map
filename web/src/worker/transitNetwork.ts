@@ -106,7 +106,6 @@ export const NATIONAL_RAIL_COLOR = "#334155";
 
 const MIN_SHARED_PAIR_TRIP_SHARE = 0.05;
 const MIN_UNSHARED_PAIR_TRIP_SHARE = 0.01;
-const MIN_RAIL_TRIP_SHARE = 0.02;
 
 /**
  * Treat a National Rail link as a fast train skipping stations when a chain
@@ -337,21 +336,8 @@ function selectNationalRailLinks(
     }
   }
 
-  // Leave out odd trips. Compare each link with the busiest one at its quieter
-  // end, not in all of London, so that every station keeps a link.
-  const busiest = new Map<string, number>();
-  for (const { fromName, toName, tripCount } of railLinks) {
-    for (const name of [fromName, toName]) {
-      busiest.set(name, Math.max(busiest.get(name) ?? 0, tripCount));
-    }
-  }
+  // Keep links with few trips, as some tracks have one passenger train a day.
   return railLinks
-    .filter(
-      ({ fromName, toName, tripCount }) =>
-        tripCount >=
-        MIN_RAIL_TRIP_SHARE *
-          Math.min(busiest.get(fromName)!, busiest.get(toName)!),
-    )
     .map((link) => ({ link, km: lengthKm(link) }))
     .sort((a, b) => a.km - b.km)
     .filter(({ link, km }) => {

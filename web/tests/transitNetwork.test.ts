@@ -875,10 +875,12 @@ describe("National Rail lines", () => {
   ];
   const places: Record<string, readonly [number, number]> = {
     Terminus: place(0, 0),
-    Inner: place(3, 0.5),
+    // Make the stopping route 1.25 times as long, like the longest real one.
+    Inner: place(3, 3),
     Middle: place(6, 0),
     Outer: place(10, 0),
-    Loop: place(5, 5.5),
+    // Make the way round 1.4 times as long, like the Hounslow loop.
+    Loop: place(5, 4.9),
     Branch: place(10, 3),
     "Outer Twin": place(10, 0),
   };
@@ -920,7 +922,7 @@ describe("National Rail lines", () => {
     const stopping = [
       link("Terminus", "Inner"),
       link("Inner", "Middle"),
-      link("Middle", "Outer"),
+      link("Outer", "Middle"),
     ];
     const { links } = drawn([
       link("Terminus", "Outer", 300),
@@ -929,7 +931,7 @@ describe("National Rail lines", () => {
     ]);
     expect(links.sort()).toEqual([
       "Inner - Middle",
-      "Middle - Outer",
+      "Outer - Middle",
       "Terminus - Inner",
     ]);
   });
@@ -956,7 +958,7 @@ describe("National Rail lines", () => {
     expect(via("tube", "District line")).toEqual(["Terminus - Outer"]);
   });
 
-  it("leaves out odd trips but keeps a branch with few trains", () => {
+  it("keeps a link with a single train between busy stations", () => {
     const { links } = drawn([
       link("Terminus", "Middle", 600),
       link("Middle", "Outer", 600),
@@ -965,7 +967,7 @@ describe("National Rail lines", () => {
       link("Middle", "Loop", 1),
     ]);
     expect(links).toContain("Outer - Branch");
-    expect(links).not.toContain("Middle - Loop");
+    expect(links).toContain("Middle - Loop");
   });
 
   it("draws one station per place and leaves TfL lines and stations unchanged", () => {
