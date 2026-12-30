@@ -261,8 +261,10 @@ export class ControlPanel {
 
   private readonly sheetToggleBtn: HTMLButtonElement;
   private readonly headerEl: HTMLElement;
+  private readonly toggleLabelEl: HTMLSpanElement;
   private readonly mobileCountEl: HTMLSpanElement;
   private readonly mobileSummaryEl: HTMLSpanElement;
+  private readonly homeSummaryEl: HTMLSpanElement;
   private readonly mobileCloseBtn: HTMLButtonElement;
   private readonly sheetBody: HTMLDivElement;
   private readonly usePointerEvents: boolean;
@@ -375,7 +377,8 @@ export class ControlPanel {
 
     const mobileToggleLabel = document.createElement("span");
     mobileToggleLabel.className = "mobile-toggle-label";
-    mobileToggleLabel.textContent = "Commute Controls";
+    mobileToggleLabel.textContent = "Filters";
+    this.toggleLabelEl = mobileToggleLabel;
 
     const mobileSummaryLine = document.createElement("span");
     mobileSummaryLine.className = "mobile-toggle-line";
@@ -388,7 +391,15 @@ export class ControlPanel {
     this.mobileSummaryEl.className = "mobile-toggle-summary";
     this.mobileSummaryEl.textContent = formatMobileSummary(DEFAULT_APP_STATE);
 
-    mobileSummaryLine.append(this.mobileCountEl, this.mobileSummaryEl);
+    // Show the home settings too where the folded bar has room for them.
+    this.homeSummaryEl = document.createElement("span");
+    this.homeSummaryEl.className = "mobile-toggle-home";
+
+    mobileSummaryLine.append(
+      this.mobileCountEl,
+      this.mobileSummaryEl,
+      this.homeSummaryEl,
+    );
     mobileToggleCopy.append(mobileToggleLabel, mobileSummaryLine);
 
     const mobileChevron = document.createElement("span");
@@ -1224,12 +1235,25 @@ export class ControlPanel {
       String(state.mobileSheetExpanded),
     );
     if (state.mobileSheetExpanded) {
-      this.sheetToggleBtn.setAttribute("aria-label", "Collapse filters");
+      // Only mid-sized windows keep an area selected behind open filters.
+      const back = state.selectedHexId !== null;
+      this.toggleLabelEl.textContent = back ? "Back to details" : "Filters";
+      this.sheetToggleBtn.setAttribute(
+        "aria-label",
+        back ? "Back to details" : "Collapse filters",
+      );
     } else {
+      this.toggleLabelEl.textContent = "Filters";
       this.sheetToggleBtn.removeAttribute("aria-label");
     }
     this.mobileSummaryEl.textContent = formatMobileSummary(state);
+    this.homeSummaryEl.textContent = `\u00a0\u00b7 ${formatRentBedroomShortLabel(state.rentBedrooms)}${
+      state.maxRentGbp < MAX_RENT_UNCAPPED_GBP
+        ? ` \u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}`
+        : ""
+    }`;
     const routingFailed = Boolean(state.routingError && !state.cells.length);
+    this.mobileCountEl.classList.toggle("is-loading", state.loading);
     if (state.loading) {
       this.mobileCountEl.textContent = "Updating... \u00b7";
       this.mobileCountEl.hidden = false;
@@ -1559,7 +1583,11 @@ export class ControlPanel {
   }
 
   private isMobileSheetActive(): boolean {
-    return window.getComputedStyle(this.sheetToggleBtn).display !== "none";
+    // Mid-sized windows fold the panel with a click, not a drag.
+    return (
+      !window.matchMedia?.("(min-width: 769px)").matches &&
+      window.getComputedStyle(this.sheetToggleBtn).display !== "none"
+    );
   }
 
   private isNonDragTarget(

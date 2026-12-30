@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
@@ -11,6 +11,7 @@ import {
 import { notes } from "../src/ui/figureInfo";
 import { LocationSearch } from "../src/ui/search";
 import { readStylesCss } from "./readStylesCss";
+import { matchWidth } from "./setup";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";
 
 const EMPTY_SUMMARY: ReachabilitySummary = {
@@ -179,6 +180,10 @@ function mountPanel(overrides: Partial<AppState> = {}) {
 
 describe("ControlPanel mobile bottom sheet", () => {
   const mounted: ControlPanel[] = [];
+
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => matchWidth(query, 390));
+  });
 
   afterEach(() => {
     while (mounted.length > 0) {

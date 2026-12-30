@@ -74,6 +74,8 @@ export interface ComparisonPanelViewState {
   readonly pinBLabel: string;
   readonly selectedHexId: string | null;
   readonly inspectorOpen: boolean;
+  /** Whether closing this tray brings back area details it now covers. */
+  readonly detailsBehind?: boolean;
   readonly mapPickActive?: boolean;
   readonly loading: boolean;
   readonly engineSource: EngineSource;
@@ -460,8 +462,6 @@ export class ComparisonPanel {
     this.closeBtn = document.createElement("button");
     this.closeBtn.type = "button";
     this.closeBtn.className = "comparison-tray__close";
-    this.closeBtn.setAttribute("aria-label", "Collapse area comparison");
-    this.closeBtn.textContent = "\u00d7";
     this.closeBtn.addEventListener("click", () => {
       this.handlers.onToggleOpen(false);
       if (!this.root.hidden) {
@@ -553,6 +553,14 @@ export class ComparisonPanel {
       this.tableWrapEl.replaceChildren();
       return;
     }
+
+    const back = view.detailsBehind === true;
+    this.closeBtn.classList.toggle("comparison-tray__close--back", back);
+    this.closeBtn.textContent = back ? "Back to details" : "\u00d7";
+    this.closeBtn.setAttribute(
+      "aria-label",
+      back ? "Back to details" : "Collapse area comparison",
+    );
 
     this.toggleLabelEl.textContent = `Compare (${count}/${MAX_COMPARED_HEXES})`;
     this.toggleBtn.setAttribute("aria-expanded", String(view.open));

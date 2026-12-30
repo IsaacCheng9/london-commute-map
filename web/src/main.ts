@@ -134,6 +134,29 @@ function isMobileViewport(): boolean {
   return window.innerWidth <= 768;
 }
 
+/**
+ * Match windows that show one panel at a time. The filters and area details
+ * take 818px with their margins, which is over half of any window narrower
+ * than 1636px. Matches styles.css.
+ */
+const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
+
+function isCompactViewport(): boolean {
+  return window.matchMedia?.(COMPACT_QUERY).matches ?? false;
+}
+
+function isOnePanelViewport(): boolean {
+  return isMobileViewport() || isCompactViewport();
+}
+
+/** Return whether a control is on screen, assuming so in older browsers. */
+function isShown(el: Element): boolean {
+  return (
+    el.isConnected &&
+    (el.checkVisibility?.({ visibilityProperty: true }) ?? true)
+  );
+}
+
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
   if (!el) {
@@ -209,6 +232,8 @@ function bootstrap(): void {
       } else {
         mobileFiltersChip.focus();
       }
+    } else if (focusInInspector && isCompactViewport()) {
+      focusShownPanel();
     }
   }
 
@@ -355,7 +380,7 @@ function bootstrap(): void {
         coverageBadge.closePopover();
         tflStatusControl.closePopover();
         if (
-          isMobileViewport() &&
+          isOnePanelViewport() &&
           (state.comparisonOpen || state.mobileSheetExpanded)
         ) {
           setState({
@@ -726,7 +751,7 @@ function bootstrap(): void {
       setState({
         interactionMode: "inspect",
         mobileSheetExpanded: false,
-        ...(isMobileViewport() ? { comparisonOpen: false } : {}),
+        ...(isOnePanelViewport() ? { comparisonOpen: false } : {}),
       });
       mapController.setInteractionMode("inspect");
       const [lat, lon] = cellToLatLng(h3Index);
@@ -1016,7 +1041,7 @@ function bootstrap(): void {
       setState({
         interactionMode: "inspect",
         mobileSheetExpanded: false,
-        ...(isMobileViewport() && state.comparisonOpen
+        ...(isOnePanelViewport() && state.comparisonOpen
           ? { comparisonOpen: false }
           : {}),
       });
@@ -1323,6 +1348,9 @@ function bootstrap(): void {
     mobileQuery.addEventListener?.("change", () => {
       reconcileMobileSheetsOnResize();
     });
+    window
+      .matchMedia(COMPACT_QUERY)
+      .addEventListener?.("change", () => refreshControlPanel());
   }
   syncSearchPlacement();
 
@@ -1357,6 +1385,10 @@ function bootstrap(): void {
         return;
       }
       if (state.selectedHexId !== null) {
+        if (state.mobileSheetExpanded && isCompactViewport()) {
+          toggleMobileFiltersSheet();
+          return;
+        }
         closeInspector();
       }
     }
@@ -1671,6 +1703,7 @@ function bootstrap(): void {
       pinBLabel: state.pinB.label,
       selectedHexId: state.selectedHexId,
       inspectorOpen: state.explanation !== null,
+      detailsBehind: state.explanation !== null && isCompactViewport(),
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
@@ -1694,11 +1727,32 @@ function bootstrap(): void {
     controlPanel.update(state, summary);
   }
 
+  /** Move focus to a panel on screen after hiding the one that held it. */
+  function focusShownPanel(): void {
+    for (const selector of [
+      ".comparison-tray__close",
+      ".control-panel__mobile-toggle",
+      ".header-action-btn--saved",
+    ]) {
+      const button = bannerHost.querySelector<HTMLElement>(selector);
+      if (button && isShown(button)) {
+        button.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
+
   function refreshControlPanel(): void {
+    const focused = document.activeElement;
     refreshFilterControls();
     bannerHost.classList.toggle(
       "app-shell--inspector-open",
       state.selectedHexId !== null,
+    );
+    bannerHost.classList.toggle(
+      "app-shell--panel-open",
+      state.selectedHexId !== null ||
+        (state.comparisonOpen && state.interactionMode === "inspect"),
     );
     refreshCoverageBadge();
     refreshTflStatusControl();
@@ -1707,6 +1761,15 @@ function bootstrap(): void {
     refreshComparisonPanel();
     refreshMapPickBanner();
     refreshMobileChrome();
+    const active = document.activeElement;
+    if (
+      isCompactViewport() &&
+      focused &&
+      !isShown(focused) &&
+      (active === document.body || active === focused)
+    ) {
+      focusShownPanel();
+    }
   }
 
   function refreshVisualLayers(): void {
