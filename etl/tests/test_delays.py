@@ -2,6 +2,7 @@
 
 import json
 import struct
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -2477,3 +2478,37 @@ def test_tram_and_river_bus_ejt_operated_and_fallback_priors(
     assert appended[0] == existing_tram
     assert appended[1].line == "River Bus"
     assert appended[1].source == "tfl_river_bus_prior"
+
+
+@pytest.mark.parametrize(
+    ("window_masks", "expect_prior"),
+    [
+        ((), True),
+        ((WINDOW_WEEKDAY_AM,), True),
+        ((WINDOW_WEEKDAY_AM, WINDOW_SATURDAY_LATE), True),
+        ((WINDOW_WEEKDAY_AM, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_PM), False),
+        ((WINDOW_ALL,), False),
+        ((WINDOW_ALL, WINDOW_WEEKDAY_AM), False),
+    ],
+)
+def test_append_tram_prior_unless_every_window_is_covered(
+    window_masks: tuple[int, ...], expect_prior: bool
+) -> None:
+    """Append the line-wide Tram prior while any commute window lacks data."""
+    prior = delays.tram_delay_profile()
+    existing = tuple(
+        replace(prior, key=f"Tram:{mask}", window_mask=mask, source="live")
+        for mask in window_masks
+    )
+    appended = delays.append_tram_and_river_bus_delay_profiles(
+        existing, include_river_bus=False
+    )
+    assert appended == ((*existing, prior) if expect_prior else existing)
+
+
+def test_append_tram_and_river_bus_priors_respects_include_flags() -> None:
+    """Append only the priors for the requested modes."""
+    append = delays.append_tram_and_river_bus_delay_profiles
+    assert [p.line for p in append(())] == ["Tram", "River Bus"]
+    assert [p.line for p in append((), include_trams=False)] == ["River Bus"]
+    assert append((), include_trams=False, include_river_bus=False) == ()

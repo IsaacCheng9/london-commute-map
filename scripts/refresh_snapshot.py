@@ -63,6 +63,7 @@ from commute_etl.neighbourhood import (
     load_defra_pcm_grid,
     load_ofcom_broadband_coverage,
     load_ofcom_broadband_performance,
+    load_ofsted_schools,
     load_onspd_postcodes,
 )
 from commute_etl.r2 import R2Store
@@ -85,7 +86,7 @@ from commute_etl.transxchange import (
     _NS as _TXC_NS,
 )
 from commute_etl.transxchange import (
-    _iter_documents as _iter_tfl_rail_documents,
+    _iter_mode_documents as _iter_tfl_mode_documents,
 )
 from commute_etl.transxchange import (
     _runs_on as _profile_runs_on,
@@ -152,13 +153,14 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class ArchiveService:
-    """Validity metadata for one TransXChange Tube or DLR service document."""
+    """Validity metadata for one TransXChange service document."""
 
     service_code: str
     line: str
     start_date: date
     end_date: date
     profiles: tuple[ET.Element, ...]
+    mode: str = "tube"
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,15 +329,19 @@ def inspect_tfl_archive_services(archive_path: Path) -> list[ArchiveService]:
         archive_path: Path to TfL's journey-planner-timetables.zip or rail zip.
 
     Returns:
-        List of ArchiveService records describing every Tube/DLR service in
-        the archive.
+        List of ArchiveService records describing every supported TfL rail,
+        tram, and river bus service in the archive.
 
     Raises:
-        ValueError: If no Tube/DLR services are found or required XML fields
+        ValueError: If no matching services are found or required XML fields
             are missing.
     """
     services: list[ArchiveService] = []
-    for root in _iter_tfl_rail_documents(archive_path):
+    for mode, root in _iter_tfl_mode_documents(
+        archive_path,
+        include_trams=True,
+        include_river_bus=True,
+    ):
         service = root.find("t:Services/t:Service", _TXC_NS)
         if service is None:
             raise ValueError("TransXChange document has no Service")
@@ -368,6 +374,7 @@ def inspect_tfl_archive_services(archive_path: Path) -> list[ArchiveService]:
                 start_date=start_date,
                 end_date=end_date,
                 profiles=tuple(unique_profiles),
+                mode=mode,
             )
         )
     return services
@@ -377,19 +384,20 @@ def _active_line_count(
     services: Sequence[ArchiveService],
     day: date,
 ) -> int | None:
-    """Count distinct active lines on day, or return None on conflicts.
+    """Count distinct active (mode, line) pairs on day, or None on conflicts.
 
-    Matches the validation rules enforced by `build_tfl_stop_times`: no line
-    may be covered by two distinct ServiceCodes on the same day. Returns 0
-    when no Tube or DLR services run on day.
+    Matches the validation rules enforced by `build_tfl_stop_times`: no
+    `(mode, line)` pair may be covered by two distinct ServiceCodes on the
+    same day. Returns 0 when no services run on day.
     """
-    active_by_line: dict[str, set[str]] = defaultdict(set)
+    active_by_line: dict[tuple[str, str], set[str]] = defaultdict(set)
     for svc in services:
         if not (svc.start_date <= day <= svc.end_date):
             continue
         if any(_profile_runs_on(profile, day) for profile in svc.profiles):
-            active_by_line[svc.line].add(svc.service_code)
-            if len(active_by_line[svc.line]) > 1:
+            key = (svc.mode, svc.line)
+            active_by_line[key].add(svc.service_code)
+            if len(active_by_line[key]) > 1:
                 return None
     return len(active_by_line)
 
@@ -462,7 +470,7 @@ def _pick_valid_date(
         days=_MAX_DATE_SEARCH_HORIZON_DAYS
     )
     window_end = min(raw_window_end, max_window_end)
-    total_lines = len({svc.line for svc in services})
+    total_lines = len({(svc.mode, svc.line) for svc in services})
 
     best_date: date | None = None
     best_count = 0
@@ -1322,6 +1330,57 @@ def _resolve_neighbourhood_onspd(
     return Path(spec)
 
 
+def _resolve_neighbourhood_ofsted(
+    *,
+    spec: str,
+    r2_key: str | None,
+    onspd_path: Path | None,
+    cache_dir: Path,
+    staging_dir: Path,
+    store: R2Store | None,
+    client: httpx.Client | None,
+) -> str | Path:
+    """Resolve an Ofsted schools CSV from disk, HTTP(S) URL, or R2.
+
+    Validate remote files here so a bad one triggers the neighbourhood.bin
+    fallback before expensive OSM and bus builds. HTTP(S) downloads land in
+    `cache_dir`, which `build_snapshot` reuses.
+
+    Args:
+        spec: Local path, HTTP(S) URL, or `r2://<key>` specifier.
+        r2_key: Parsed R2 key when `spec` is an R2 specifier.
+        onspd_path: Resolved ONSPD file used to locate schools by postcode.
+        cache_dir: Cache directory for HTTP(S) downloads.
+        staging_dir: Temporary directory for R2 downloads.
+        store: R2 store, required when `r2_key` is set.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Local path, or the original URL for `build_snapshot` to read via
+        `cache_dir`.
+
+    Raises:
+        NeighbourhoodSourceError: If a remote file cannot be downloaded or
+            parsed.
+    """
+    source: str | Path = spec
+    if r2_key is not None:
+        assert store is not None
+        source = staging_dir / "neighbourhood_ofsted" / Path(r2_key).name
+        store.download_file(r2_key, source)
+    elif not _is_http_url(spec):
+        return Path(spec)
+
+    postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else None
+    try:
+        load_ofsted_schools(
+            source, postcodes=postcodes, cache_dir=cache_dir, client=client
+        )
+    except ValueError as exc:
+        raise NeighbourhoodSourceError(f"Invalid Ofsted source {spec}: {exc}") from exc
+    return source
+
+
 def _prewarm_remote_neighbourhood_sources(
     *,
     has_onspd: bool,
@@ -1376,6 +1435,7 @@ def _prewarm_remote_neighbourhood_sources(
 def _has_remote_neighbourhood_sources(
     *,
     has_onspd: bool,
+    ofsted_source: str | None,
     council_tax_source: str | None,
     no2_source: str | None,
     pm25_source: str | None,
@@ -1386,6 +1446,7 @@ def _has_remote_neighbourhood_sources(
     active_sources: list[str | None] = [
         no2_source if no2_source is not None else DEFAULT_NO2_URL,
         pm25_source if pm25_source is not None else DEFAULT_PM25_URL,
+        ofsted_source,
     ]
     if has_onspd:
         active_sources.extend(
@@ -1408,6 +1469,7 @@ def _validate_remote_neighbourhood_result(
     validated: ValidatedSnapshot,
     *,
     has_onspd: bool,
+    ofsted_source: str | None,
     council_tax_source: str | None,
     no2_source: str | None,
     pm25_source: str | None,
@@ -1416,8 +1478,8 @@ def _validate_remote_neighbourhood_result(
     """Verify remote neighbourhood feeds populated expected core layers.
 
     Raises:
-        NeighbourhoodSourceError: If a remote air-quality, council-tax, or
-            broadband source produced 0 populated hexes.
+        NeighbourhoodSourceError: If a remote air-quality, Ofsted,
+            council-tax, or broadband source produced 0 populated hexes.
     """
     eff_no2 = no2_source if no2_source is not None else DEFAULT_NO2_URL
     eff_pm25 = pm25_source if pm25_source is not None else DEFAULT_PM25_URL
@@ -1426,6 +1488,14 @@ def _validate_remote_neighbourhood_result(
     ) and validated.neighbourhood_air_quality_hexes == 0:
         raise NeighbourhoodSourceError(
             "Remote Defra PCM air-quality feed populated 0 London hexes"
+        )
+    if (
+        ofsted_source is not None
+        and _is_http_url(ofsted_source)
+        and validated.neighbourhood_school_hexes == 0
+    ):
+        raise NeighbourhoodSourceError(
+            "Remote Ofsted schools feed populated 0 London hexes"
         )
     if has_onspd:
         eff_ct = (
@@ -1682,6 +1752,7 @@ def refresh_snapshot(
     neighbourhood_bin: str | None = None,
     reuse_r2_neighbourhood: bool = True,
     neighbourhood_onspd: str | None = None,
+    neighbourhood_ofsted_csv: str | None = None,
     neighbourhood_council_tax_source: str | None = None,
     neighbourhood_no2_source: str | None = None,
     neighbourhood_pm25_source: str | None = None,
@@ -1946,6 +2017,9 @@ def refresh_snapshot(
     nb_onspd_spec = (
         neighbourhood_onspd.strip() if neighbourhood_onspd is not None else ""
     ) or None
+    nb_ofsted_spec = (
+        neighbourhood_ofsted_csv.strip() if neighbourhood_ofsted_csv is not None else ""
+    ) or None
     if build_neighbourhood and neighbourhood_bin is not None:
         raise ValueError(
             "Cannot specify both --build-neighbourhood and --neighbourhood-bin"
@@ -1954,6 +2028,7 @@ def refresh_snapshot(
         val is not None
         for val in (
             nb_onspd_spec,
+            nb_ofsted_spec,
             neighbourhood_council_tax_source,
             neighbourhood_no2_source,
             neighbourhood_pm25_source,
@@ -1963,7 +2038,8 @@ def refresh_snapshot(
         )
     ):
         raise ValueError(
-            "--neighbourhood-onspd, --neighbourhood-council-tax-source, "
+            "--neighbourhood-onspd, --neighbourhood-ofsted-csv, "
+            "--neighbourhood-council-tax-source, "
             "--neighbourhood-no2-source, --neighbourhood-pm25-source, "
             "--neighbourhood-broadband-coverage-source, "
             "--neighbourhood-broadband-performance-source, and "
@@ -1971,6 +2047,7 @@ def refresh_snapshot(
         )
 
     nb_onspd_r2_key: str | None = None
+    nb_ofsted_r2_key: str | None = None
     if build_neighbourhood:
         if nb_onspd_spec is None:
             explicit_onspd_flags = [
@@ -2014,6 +2091,26 @@ def refresh_snapshot(
                 if not local_onspd.is_file():
                     raise ValueError(
                         f"--neighbourhood-onspd is not a regular file: {local_onspd}"
+                    )
+        if nb_ofsted_spec is not None:
+            nb_ofsted_r2_key = _parse_explicit_r2_spec(
+                nb_ofsted_spec, label="--neighbourhood-ofsted-csv"
+            )
+            if nb_ofsted_r2_key is None and not _is_http_url(nb_ofsted_spec):
+                local_ofsted = Path(nb_ofsted_spec)
+                if not local_ofsted.exists():
+                    raise ValueError(
+                        f"--neighbourhood-ofsted-csv does not exist: {local_ofsted}"
+                    )
+                if local_ofsted.is_dir():
+                    raise ValueError(
+                        "--neighbourhood-ofsted-csv is a directory, expected a "
+                        f"file: {local_ofsted}"
+                    )
+                if not local_ofsted.is_file():
+                    raise ValueError(
+                        "--neighbourhood-ofsted-csv is not a regular file: "
+                        f"{local_ofsted}"
                     )
         for label, src in (
             (
@@ -2074,6 +2171,7 @@ def refresh_snapshot(
             or crime_r2_key is not None
             or neighbourhood_r2_key is not None
             or nb_onspd_r2_key is not None
+            or nb_ofsted_r2_key is not None
             or service_status_r2_key is not None
             or operated_r2_key is not None
         ),
@@ -2104,6 +2202,14 @@ def refresh_snapshot(
         and not _r2_key_exists(active_store, nb_onspd_r2_key)
     ):
         raise ValueError(f"--neighbourhood-onspd not found in R2: {nb_onspd_r2_key}")
+    if (
+        nb_ofsted_r2_key is not None
+        and active_store is not None
+        and not _r2_key_exists(active_store, nb_ofsted_r2_key)
+    ):
+        raise ValueError(
+            f"--neighbourhood-ofsted-csv not found in R2: {nb_ofsted_r2_key}"
+        )
     if (
         service_status_r2_key is not None
         and active_store is not None
@@ -2230,12 +2336,14 @@ def refresh_snapshot(
         active_neighbourhood_bin = resolved_neighbourhood_bin
         active_neighbourhood_manifest_source = neighbourhood_manifest_source
         resolved_nb_onspd: Path | None = None
+        resolved_nb_ofsted: str | Path | None = None
 
         def _fallback_neighbourhood(exc: Exception) -> None:
             nonlocal active_build_neighbourhood
             nonlocal active_neighbourhood_bin
             nonlocal active_neighbourhood_manifest_source
             nonlocal resolved_nb_onspd
+            nonlocal resolved_nb_ofsted
             if reuse_r2_neighbourhood:
                 logger.warning(
                     "Building fresh neighbourhood.bin failed (%s); falling "
@@ -2251,6 +2359,7 @@ def refresh_snapshot(
                 )
             active_build_neighbourhood = False
             resolved_nb_onspd = None
+            resolved_nb_ofsted = None
             (
                 active_neighbourhood_bin,
                 active_neighbourhood_manifest_source,
@@ -2284,8 +2393,25 @@ def refresh_snapshot(
                 )
 
         effective_nb_cache_dir = neighbourhood_cache_dir
+        if active_build_neighbourhood and nb_ofsted_spec is not None:
+            if effective_nb_cache_dir is None:
+                effective_nb_cache_dir = staging_dir / "neighbourhood_cache"
+            try:
+                resolved_nb_ofsted = _resolve_neighbourhood_ofsted(
+                    spec=nb_ofsted_spec,
+                    r2_key=nb_ofsted_r2_key,
+                    onspd_path=resolved_nb_onspd,
+                    cache_dir=effective_nb_cache_dir,
+                    staging_dir=staging_dir,
+                    store=active_store,
+                    client=client,
+                )
+            except NeighbourhoodSourceError as exc:
+                _fallback_neighbourhood(exc)
+
         if active_build_neighbourhood and _has_remote_neighbourhood_sources(
             has_onspd=resolved_nb_onspd is not None,
+            ofsted_source=nb_ofsted_spec,
             council_tax_source=neighbourhood_council_tax_source,
             no2_source=neighbourhood_no2_source,
             pm25_source=neighbourhood_pm25_source,
@@ -2434,6 +2560,9 @@ def refresh_snapshot(
                     neighbourhood_onspd_path=(
                         resolved_nb_onspd if active_build_neighbourhood else None
                     ),
+                    neighbourhood_ofsted_source=(
+                        resolved_nb_ofsted if active_build_neighbourhood else None
+                    ),
                     neighbourhood_council_tax_source=(
                         neighbourhood_council_tax_source
                         if active_build_neighbourhood
@@ -2473,6 +2602,7 @@ def refresh_snapshot(
                         _validate_remote_neighbourhood_result(
                             built_snapshot,
                             has_onspd=resolved_nb_onspd is not None,
+                            ofsted_source=nb_ofsted_spec,
                             council_tax_source=neighbourhood_council_tax_source,
                             no2_source=neighbourhood_no2_source,
                             pm25_source=neighbourhood_pm25_source,
@@ -2493,6 +2623,7 @@ def refresh_snapshot(
                     active_build_neighbourhood
                     and _has_remote_neighbourhood_sources(
                         has_onspd=resolved_nb_onspd is not None,
+                        ofsted_source=nb_ofsted_spec,
                         council_tax_source=neighbourhood_council_tax_source,
                         no2_source=neighbourhood_no2_source,
                         pm25_source=neighbourhood_pm25_source,
@@ -3022,6 +3153,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--neighbourhood-ofsted-csv",
+        type=str,
+        default=None,
+        help=(
+            "Optional Ofsted schools CSV for --build-neighbourhood: "
+            "local path, 'http(s)://' URL, or 'r2://<key>'."
+        ),
+    )
+    parser.add_argument(
         "--neighbourhood-council-tax-source",
         type=str,
         default=None,
@@ -3177,6 +3317,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             neighbourhood_bin=args.neighbourhood_bin,
             reuse_r2_neighbourhood=not args.no_reuse_r2_neighbourhood,
             neighbourhood_onspd=args.neighbourhood_onspd,
+            neighbourhood_ofsted_csv=args.neighbourhood_ofsted_csv,
             neighbourhood_council_tax_source=args.neighbourhood_council_tax_source,
             neighbourhood_no2_source=args.neighbourhood_no2_source,
             neighbourhood_pm25_source=args.neighbourhood_pm25_source,

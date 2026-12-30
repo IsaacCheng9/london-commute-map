@@ -41,6 +41,11 @@ on:
         required: false
         type: string
         default: ""
+      neighbourhood_ofsted_csv:
+        description: "Optional Ofsted schools CSV for neighbourhood.bin (URL or r2://<key>; omitting skips Ofsted school walk times)"
+        required: false
+        type: string
+        default: ""
       snapshot_id:
         description: "Optional snapshot ID (defaults to today UTC YYYY-MM-DD)"
         required: false
@@ -137,6 +142,7 @@ jobs:
           INPUT_BUILD_CRIME: ${{ inputs.build_crime }}
           INPUT_BUILD_NEIGHBOURHOOD: ${{ inputs.build_neighbourhood }}
           NEIGHBOURHOOD_ONSPD_SOURCE: ${{ inputs.neighbourhood_onspd || vars.NEIGHBOURHOOD_ONSPD_SOURCE || '' }}
+          NEIGHBOURHOOD_OFSTED_CSV: ${{ inputs.neighbourhood_ofsted_csv || vars.NEIGHBOURHOOD_OFSTED_CSV || '' }}
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days || '28' }}
           SNAPSHOT_PREFIX: ${{ inputs.prefix || 'snapshots' }}
@@ -211,6 +217,9 @@ jobs:
             args+=(--build-neighbourhood --neighbourhood-cache-dir ../.cache/neighbourhood)
             if [ -n "$NEIGHBOURHOOD_ONSPD_SOURCE" ]; then
               args+=(--neighbourhood-onspd "$NEIGHBOURHOOD_ONSPD_SOURCE")
+            fi
+            if [ -n "$NEIGHBOURHOOD_OFSTED_CSV" ]; then
+              args+=(--neighbourhood-ofsted-csv "$NEIGHBOURHOOD_OFSTED_CSV")
             fi
           else
             args+=(--no-reuse-r2-neighbourhood)

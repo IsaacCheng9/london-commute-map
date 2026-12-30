@@ -43,10 +43,11 @@ from commute_etl.crime import (
 )
 from commute_etl.delays import (
     DEFAULT_MIN_HSP_SERVICES,
+    DelayProfile,
     _resolve_tabular_files,
     append_bus_delay_profiles,
+    append_tram_and_river_bus_delay_profiles,
     build_tfl_delays,
-    bus_delay_profiles,
     parse_delays_binary,
     serialize_delays,
 )
@@ -124,8 +125,8 @@ DEFAULT_MODES: tuple[str, ...] = ("Tube", "DLR")
 
 _MAX_STOPS = 65535
 _MAX_ROUTES = 65535
-_VALID_RAIL_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4})
-_VALID_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4, 5})
+_VALID_RAIL_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4, 6, 7})
+_VALID_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4, 5, 6, 7})
 
 # Matches TransitMode in engine/router-core/src/snapshot.rs.
 _ROUTE_MODE_DISPLAY_NAMES: dict[int, str] = {
@@ -135,6 +136,8 @@ _ROUTE_MODE_DISPLAY_NAMES: dict[int, str] = {
     3: "DLR",
     4: "National Rail",
     5: "Bus",
+    6: "Tram",
+    7: "River Bus",
 }
 _MODE_DISPLAY_ORDER: tuple[str, ...] = (
     "Tube",
@@ -142,6 +145,8 @@ _MODE_DISPLAY_ORDER: tuple[str, ...] = (
     "Overground",
     "DLR",
     "National Rail",
+    "Tram",
+    "River Bus",
     "Bus",
 )
 
@@ -265,6 +270,9 @@ class ValidatedSnapshot:
     neighbourhood_gym_hexes: int = 0
     neighbourhood_broadband_hexes: int = 0
     neighbourhood_air_quality_hexes: int = 0
+    neighbourhood_school_hexes: int = 0
+    neighbourhood_gp_hexes: int = 0
+    neighbourhood_hospital_hexes: int = 0
 
     @property
     def total_bytes(self) -> int:
@@ -325,6 +333,9 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
     gym = 0
     broadband = 0
     air_quality = 0
+    school = 0
+    gp = 0
+    hospital = 0
     for idx in range(table.num_hexes):
         has_borough = table.borough_name_idx[idx] > 0
         has_outcode = table.outcode_idx[idx] > 0
@@ -336,6 +347,9 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
             table.gigabit_pct[idx] != NO_DATA_U8 or table.median_download_mbps[idx] > 0
         )
         has_aq = table.no2_ugm3_x10[idx] > 0 or table.pm25_ugm3_x10[idx] > 0
+        has_school = table.school_walk_mins[idx] != NO_DATA_U8
+        has_gp = table.gp_walk_mins[idx] != NO_DATA_U8
+        has_hospital = table.hospital_walk_mins[idx] != NO_DATA_U8
         borough += int(has_borough)
         council_tax += int(has_ct)
         park += int(has_park)
@@ -343,6 +357,9 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
         gym += int(has_gym)
         broadband += int(has_bb)
         air_quality += int(has_aq)
+        school += int(has_school)
+        gp += int(has_gp)
+        hospital += int(has_hospital)
         if (
             has_borough
             or has_outcode
@@ -352,6 +369,9 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
             or has_gym
             or has_bb
             or has_aq
+            or has_school
+            or has_gp
+            or has_hospital
         ):
             served += 1
     return {
@@ -363,6 +383,9 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
         "gym_hexes": gym,
         "broadband_hexes": broadband,
         "air_quality_hexes": air_quality,
+        "school_hexes": school,
+        "gp_hexes": gp,
+        "hospital_hexes": hospital,
     }
 
 
@@ -377,13 +400,17 @@ def _format_neighbourhood_source_attribution(counts: Mapping[str, int]) -> str:
         counts["park_hexes"] > 0
         or counts["supermarket_hexes"] > 0
         or counts["gym_hexes"] > 0
+        or counts["gp_hexes"] > 0
+        or counts["hospital_hexes"] > 0
     ):
         parts.append("OSM")
+    if counts["school_hexes"] > 0:
+        parts.append("Ofsted")
     if counts["broadband_hexes"] > 0:
         parts.append("Ofcom Connected Nations")
     if counts["air_quality_hexes"] > 0:
         parts.append("Defra PCM")
-    return " + ".join(parts) if parts else "LCMN v1 neighbourhood"
+    return " + ".join(parts) if parts else "LCMN neighbourhood"
 
 
 def validate_snapshot_id(snapshot_id: str) -> str:
@@ -579,7 +606,7 @@ def parse_timetable_binary(
         data: Raw bytes of `timetable.bin` or `timetable_buses.bin`.
         num_delay_profiles: Optional profile count from `delays.bin` used to
             verify every non-sentinel `trip_delay_profile_id` is in range.
-        allowed_modes: Set of permitted route mode codes (defaults to `0..=5`).
+        allowed_modes: Set of permitted route mode codes (defaults to `0..=7`).
 
     Returns:
         Validated TimetableHeader counts and distinct route mode codes.
@@ -681,12 +708,11 @@ def parse_timetable_binary(
 
     route_modes = _skip_bytes(num_routes, "route_mode")
     distinct_modes: set[int] = set()
-    max_allowed_mode = max(allowed_modes) if allowed_modes else 0
     for route_idx, mode in enumerate(route_modes):
         if mode not in allowed_modes:
             raise ValueError(
                 f"Invalid LCMT route_mode[{route_idx}]={mode}: "
-                f"expected 0..={max_allowed_mode}"
+                f"expected one of {sorted(allowed_modes)}"
             )
         distinct_modes.add(mode)
 
@@ -1225,6 +1251,9 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         "gym_hexes": 0,
         "broadband_hexes": 0,
         "air_quality_hexes": 0,
+        "school_hexes": 0,
+        "gp_hexes": 0,
+        "hospital_hexes": 0,
     }
     if nb_present:
         if not nb_path.is_file():
@@ -1286,6 +1315,9 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         neighbourhood_gym_hexes=nb_counts["gym_hexes"],
         neighbourhood_broadband_hexes=nb_counts["broadband_hexes"],
         neighbourhood_air_quality_hexes=nb_counts["air_quality_hexes"],
+        neighbourhood_school_hexes=nb_counts["school_hexes"],
+        neighbourhood_gp_hexes=nb_counts["gp_hexes"],
+        neighbourhood_hospital_hexes=nb_counts["hospital_hexes"],
     )
 
 
@@ -1398,6 +1430,8 @@ def build_snapshot(
     out_dir: Path,
     stop_times_path: Path | None = None,
     tfl_archive_path: Path | None = None,
+    include_trams: bool = True,
+    include_river_bus: bool = True,
     cif_archive_path: Path | None = None,
     cif_msn_path: Path | None = None,
     cif_bbox: tuple[float, float, float, float] | None = DEFAULT_CIF_BBOX,
@@ -1432,6 +1466,7 @@ def build_snapshot(
     build_neighbourhood: bool = False,
     neighbourhood_onspd_path: Path | None = None,
     neighbourhood_osm_path: Path | None = None,
+    neighbourhood_ofsted_source: str | Path | None = None,
     neighbourhood_council_tax_source: str | Path | None = None,
     neighbourhood_no2_source: str | Path | None = None,
     neighbourhood_pm25_source: str | Path | None = None,
@@ -1483,6 +1518,8 @@ def build_snapshot(
         cif_bbox: Optional `(min_lat, max_lat, min_lon, max_lon)` filter for
             `cif_archive_path` (default `DEFAULT_CIF_BBOX`; pass `None` to
             include all Great Britain stations).
+        include_trams: Include London Trams from `tfl_archive_path`.
+        include_river_bus: Include TfL River Bus from `tfl_archive_path`.
         weekday: Ordinary weekday date for archive inputs.
         saturday: Ordinary Saturday date for archive inputs.
         ejt_path: Optional TfL EJT CSV/Parquet table for `delays.bin`.
@@ -1534,7 +1571,7 @@ def build_snapshot(
             `load_crime_inputs` to avoid reloading sources during
             `build_crime`.
         neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`
-            (LCMN v1) to copy and validate (mutually exclusive with
+            (LCMN v1 or v2) to copy and validate (mutually exclusive with
             `build_neighbourhood`).
         build_neighbourhood: Build optional `neighbourhood.bin` from public
             London datasets over the union of walk, cycle, and bus H3 hexes.
@@ -1544,6 +1581,9 @@ def build_snapshot(
         neighbourhood_osm_path: Optional OSM PBF/XML path used for amenities
             when `build_neighbourhood` is True (falls back to first `osm_path`
             when omitted).
+        neighbourhood_ofsted_source: Optional Ofsted schools CSV path or URL
+            when `build_neighbourhood` is True (school walk times are left
+            empty when omitted).
         neighbourhood_council_tax_source: Optional MHCLG Council Tax ODS/CSV
             path or URL when `build_neighbourhood` is True.
         neighbourhood_no2_source: Optional Defra PCM NO2 CSV path or URL when
@@ -1685,6 +1725,7 @@ def build_snapshot(
         for val in (
             neighbourhood_onspd_path,
             neighbourhood_osm_path,
+            neighbourhood_ofsted_source,
             neighbourhood_council_tax_source,
             neighbourhood_no2_source,
             neighbourhood_pm25_source,
@@ -1696,6 +1737,7 @@ def build_snapshot(
     ):
         raise ValueError(
             "--neighbourhood-onspd, --neighbourhood-osm, "
+            "--neighbourhood-ofsted-csv, "
             "--neighbourhood-council-tax-source, --neighbourhood-no2-source, "
             "--neighbourhood-pm25-source, "
             "--neighbourhood-broadband-coverage-source, "
@@ -1836,6 +1878,7 @@ def build_snapshot(
 
     if build_neighbourhood:
         for label, src in (
+            ("--neighbourhood-ofsted-csv", neighbourhood_ofsted_source),
             (
                 "--neighbourhood-council-tax-source",
                 neighbourhood_council_tax_source,
@@ -1889,8 +1932,9 @@ def build_snapshot(
         staged_neighbourhood = stage_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
-        # 1. Build or emit delays.bin (appending calibrated bus profiles when
-        # building or bundling buses).
+        # 1. Build empirical delay profiles before parsing timetables so
+        # invalid delay inputs fail fast. Append fallbacks in step 2 once the
+        # stop times show which modes run.
         has_delay_inputs = any(
             p is not None
             for p in (
@@ -1903,7 +1947,7 @@ def build_snapshot(
             )
         )
         include_bus_delays = build_buses or buses_timetable_bin_path is not None
-        delay_profile_map: dict[tuple[str, int], int] | None = None
+        base_delay_profiles: tuple[DelayProfile, ...] = ()
         if has_delay_inputs:
             delays_result = build_tfl_delays(
                 out_path=staged_delays,
@@ -1915,29 +1959,10 @@ def build_snapshot(
                 hsp_path=hsp_path,
                 min_hsp_services=min_hsp_services,
             )
-            all_delay_profiles = (
-                append_bus_delay_profiles(delays_result.profiles)
-                if include_bus_delays
-                else delays_result.profiles
-            )
-            if include_bus_delays:
-                staged_delays.write_bytes(serialize_delays(all_delay_profiles))
-            delay_profile_map = {
-                (profile.line, profile.window_mask): idx
-                for idx, profile in enumerate(all_delay_profiles)
-            }
-        elif include_bus_delays:
-            all_delay_profiles = bus_delay_profiles()
-            staged_delays.write_bytes(serialize_delays(all_delay_profiles))
-            delay_profile_map = {
-                (profile.line, profile.window_mask): idx
-                for idx, profile in enumerate(all_delay_profiles)
-            }
-        else:
-            staged_delays.write_bytes(serialize_delays(()))
-        parsed_delays = parse_delays_binary(staged_delays.read_bytes())
+            base_delay_profiles = delays_result.profiles
 
-        # 2. Load stop times and build timetable.bin + intermediate stations.
+        # 2. Load stop times, write delays.bin with any Bus, Tram, or River
+        # Bus fallback profiles, and build timetable.bin.
         if stop_times_path is not None:
             stop_times = pl.read_parquet(stop_times_path)
         else:
@@ -1948,6 +1973,8 @@ def build_snapshot(
                     tfl_archive_path,
                     weekday=weekday,
                     saturday=saturday,
+                    include_trams=include_trams,
+                    include_river_bus=include_river_bus,
                 )
                 if tfl_archive_path is not None
                 else None
@@ -1970,6 +1997,27 @@ def build_snapshot(
             else:
                 assert rail_stop_times is not None
                 stop_times = rail_stop_times
+
+        # Let build_timetable report a missing mode column.
+        stop_time_modes = (
+            set(stop_times["mode"]) if "mode" in stop_times.columns else set()
+        )
+        # Append Tram and River Bus last so Bus profile IDs do not depend on
+        # which of those modes run.
+        all_delay_profiles = base_delay_profiles
+        if include_bus_delays:
+            all_delay_profiles = append_bus_delay_profiles(all_delay_profiles)
+        all_delay_profiles = append_tram_and_river_bus_delay_profiles(
+            all_delay_profiles,
+            include_trams="tram" in stop_time_modes,
+            include_river_bus="river_bus" in stop_time_modes,
+        )
+        staged_delays.write_bytes(serialize_delays(all_delay_profiles))
+        delay_profile_map = {
+            (profile.line, profile.window_mask): idx
+            for idx, profile in enumerate(all_delay_profiles)
+        }
+        parsed_delays = parse_delays_binary(staged_delays.read_bytes())
         timetable_bytes, stations_df = build_timetable(
             stop_times,
             delay_profiles=delay_profile_map,
@@ -2166,6 +2214,7 @@ def build_snapshot(
                 council_tax_source=resolved_ct_source,
                 onspd_path=effective_nb_onspd,
                 osm_path=effective_nb_osm,
+                ofsted_source=neighbourhood_ofsted_source,
                 no2_source=(
                     neighbourhood_no2_source
                     if neighbourhood_no2_source is not None
@@ -2306,6 +2355,9 @@ def build_snapshot(
         neighbourhood_air_quality_hexes=(
             staged_validated.neighbourhood_air_quality_hexes
         ),
+        neighbourhood_school_hexes=staged_validated.neighbourhood_school_hexes,
+        neighbourhood_gp_hexes=staged_validated.neighbourhood_gp_hexes,
+        neighbourhood_hospital_hexes=staged_validated.neighbourhood_hospital_hexes,
     )
 
 
@@ -2497,6 +2549,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             out_dir=args.out_dir,
             stop_times_path=args.stop_times,
             tfl_archive_path=args.tfl_archive,
+            include_trams=args.include_trams,
+            include_river_bus=args.include_river_bus,
             cif_archive_path=args.cif_archive,
             cif_msn_path=args.cif_msn,
             cif_bbox=None if args.no_cif_bbox else DEFAULT_CIF_BBOX,
@@ -2530,6 +2584,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             build_neighbourhood=args.build_neighbourhood,
             neighbourhood_onspd_path=args.neighbourhood_onspd,
             neighbourhood_osm_path=args.neighbourhood_osm,
+            neighbourhood_ofsted_source=args.neighbourhood_ofsted_csv,
             neighbourhood_council_tax_source=args.neighbourhood_council_tax_source,
             neighbourhood_no2_source=args.neighbourhood_no2_source,
             neighbourhood_pm25_source=args.neighbourhood_pm25_source,
@@ -2684,6 +2739,24 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help=(
             "TfL journey-planner-timetables.zip archive (may be combined "
             "with --cif-archive)."
+        ),
+    )
+    build_parser.add_argument(
+        "--include-trams",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Include London Trams (Tramlink) services when present in "
+            "--tfl-archive (default: enabled)."
+        ),
+    )
+    build_parser.add_argument(
+        "--include-river-bus",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Include TfL River Bus (Thames Clippers) services when present in "
+            "--tfl-archive (default: enabled)."
         ),
     )
     build_parser.add_argument(
@@ -2939,6 +3012,12 @@ def register_snapshot_commands(subparsers: Any) -> None:
             "Optional OSM PBF/XML path for --build-neighbourhood amenities "
             "(defaults to the first --osm extract when omitted)."
         ),
+    )
+    build_parser.add_argument(
+        "--neighbourhood-ofsted-csv",
+        type=str,
+        default=None,
+        help="Optional Ofsted schools CSV path or URL for --build-neighbourhood.",
     )
     build_parser.add_argument(
         "--neighbourhood-council-tax-source",
