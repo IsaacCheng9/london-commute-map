@@ -1573,6 +1573,35 @@ body {
   cursor: pointer;
 }
 
+.listing-rent {
+  display: grid;
+  gap: 4px;
+  padding: 0 2px;
+  font-size: 0.72rem;
+}
+
+.listing-rent > .home-link {
+  justify-self: start;
+}
+
+.listing-rent__row:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.listing-rent__label {
+  flex: 1;
+}
+
+.listing-rent .saved-searches-form__input {
+  flex: 0 0 88px;
+}
+
+.listing-rent [aria-invalid="true"] {
+  border-color: var(--accent-warn);
+}
+
 /* Sit under the other buttons, beside the area's own lines. */
 .home-link--set {
   grid-area: 2 / 1 / auto / span 2;
@@ -5497,6 +5526,7 @@ select:focus-visible {
   .home-link,
   .inspector-card__actions,
   .school-options-btn,
+  .listing-rent,
   .current-home {
     display: none !important;
   }

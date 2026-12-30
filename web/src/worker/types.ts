@@ -129,9 +129,13 @@ export function formatRentBedroomMetricLabel(band: RentBedroomBand): string {
   }
 }
 
-/** Return the exact monthly rent for the requested bedroom band (0 if missing). */
+/**
+ * Return the exact monthly rent for the requested bedroom band (0 if missing).
+ * A listing's own rent comes first, because it is for one home of a known size.
+ */
 export function getRentForBand(
   cell: {
+    readonly listingRentGbp?: number;
     readonly medianRentGbp: number;
     readonly medianRent1BedGbp?: number;
     readonly medianRent2BedGbp?: number;
@@ -139,6 +143,7 @@ export function getRentForBand(
   },
   band: RentBedroomBand,
 ): number {
+  if (cell.listingRentGbp !== undefined) return cell.listingRentGbp;
   switch (band) {
     case "1bed":
       return cell.medianRent1BedGbp ?? 0;
@@ -608,6 +613,8 @@ export interface HexExplanation {
   readonly medianRent1BedGbp?: number;
   readonly medianRent2BedGbp?: number;
   readonly medianRent3BedGbp?: number;
+  /** Rent the user entered for a listing here. The worker never sets it. */
+  readonly listingRentGbp?: number;
   readonly medianPriceKGbp: number;
   readonly priceSalesCount?: number;
   readonly lastSoldDays?: number;
