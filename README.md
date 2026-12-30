@@ -234,7 +234,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 
 ## Data Sources
 
-- **Timetables, fare zones and live status** – powered by TfL Open Data, which contains OS data © Crown copyright and database rights
+- **Timetables, fare zones and live status** – [Powered by TfL Open Data](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service). Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights [2019]
 - **Streets, amenities, place search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (including OpenStreetMap Nominatim for submit-only place search)
 - **Postcodes** – [postcodes.io](https://postcodes.io/) and ONS Postcode Directory (ONSPD), under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
 - **Rents and sale prices** – Office for National Statistics (PIPR) and HM Land Registry Price Paid Data, under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
