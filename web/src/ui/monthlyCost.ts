@@ -4,7 +4,7 @@ import {
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
-import { getFareZone, OUTSIDE_ZONES } from "./fareZones";
+import { getChargedZones, getFareZone, OUTSIDE_ZONES } from "./fareZones";
 
 /*
  * Update every price in this file when TfL changes fares, usually each March.
@@ -147,6 +147,16 @@ function getFareException(
     : null;
 }
 
+/** Count the fares for buses and trams boarded at these times in minutes. */
+function countBusFares(boardings: readonly number[]): number {
+  let hopperEnd = -Infinity;
+  return boardings.filter((mins) => {
+    if (mins < hopperEnd) return false;
+    hopperEnd = mins + HOPPER_MINS;
+    return true;
+  }).length;
+}
+
 /**
  * Price one person's five-day commute on a single route, using pay as you go
  * or a monthly ticket, whichever is cheaper. Assume peak fares both ways.
@@ -168,16 +178,18 @@ export function getRouteTravelCost(
   // starts another.
   const railJourneys: string[][] = [];
   let onRail = false;
-  let busFares = 0;
+  const boardings: number[] = [];
+  const homeBoardings: number[] = [];
   let mins = 0;
-  let hopperEnd = 0;
   for (const leg of legs) {
+    // Use the timetable's times when known, so that waits count.
+    const start = leg.departureMins ?? mins;
+    mins = start + leg.durationMins;
     if (leg.mode === "bus" || leg.mode === "tram") {
       onRail = false;
-      if (mins >= hopperEnd) {
-        busFares += 1;
-        hopperEnd = mins + HOPPER_MINS;
-      }
+      boardings.push(start);
+      // The trip home runs in reverse, so it boards where this ride ends.
+      homeBoardings.unshift(-mins);
     } else if (leg.mode !== undefined) {
       // Without the stops passed on the way, a ride through Zone 1 could look
       // like one that avoids it, so give no price instead of one too low.
@@ -196,20 +208,21 @@ export function getRouteTravelCost(
         }
         const exception = getFareException(leg.mode, stop, zone);
         if (exception) return { gbp: null, note: exception };
-        railJourneys.at(-1)!.push(zone);
+        railJourneys.at(-1)!.push(stop);
       }
     }
-    mins += leg.durationMins;
   }
 
-  const railZones = railJourneys.flat();
+  const railZones = railJourneys.flat().map((stop) => getFareZone(stop)!);
   const paidFor: string[] = (["bus", "tram"] as const).filter((mode) =>
     rides.some((leg) => leg.mode === mode),
   );
-  let dailyGbp = 2 * busFares * BUS_TRAM_FARE_GBP;
+  const busFares = countBusFares(boardings) + countBusFares(homeBoardings);
+  let dailyGbp = busFares * BUS_TRAM_FARE_GBP;
   let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
   if (railZones.length > 0) {
-    for (const zones of railJourneys) {
+    for (const stops of railJourneys) {
+      const zones = getChargedZones(stops);
       dailyGbp += 2 * getCheapestRange(zones, PEAK_FARE_GBP).gbp;
     }
     // Any Travelcard covers buses, but trams need at least one of Zones 3-6.

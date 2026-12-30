@@ -2,7 +2,11 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
-import { getFareZone, OUTSIDE_ZONES } from "../src/ui/fareZones";
+import {
+  getFareZone,
+  OUTSIDE_ZONES,
+  ZONE_1_FARE_PAIRS,
+} from "../src/ui/fareZones";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
   BUS_TRAM_PASS_GBP,
@@ -269,6 +273,42 @@ describe("getRouteTravelCost", () => {
     });
   });
 
+  it.each([
+    ["Camden Town", "Tottenham Court Road", 134.33],
+    ["Highbury & Islington (Victoria)", "King's Cross St. Pancras", 134.33],
+    ["Oval", "Waterloo", 134.33],
+    ["Shadwell (DLR)", "Tower Gateway (DLR)", 134.33],
+    ["Stepney Green", "Moorgate", 134.33],
+    ["Brixton", "Victoria", 156],
+    ["Camden Town", "Leicester Square", 156],
+  ])("charges TfL's fare from %s to %s both ways round", (from, to, gbp) => {
+    // Short trips into Zone 1 can cost 3.10 instead of 3.60.
+    const note = "Pay as you go, Zones 1-2";
+    expect(getRouteTravelCost([leg(from, to)], 5)).toEqual({ gbp, note });
+    expect(getRouteTravelCost([leg(to, from)], 5)).toEqual({ gbp, note });
+  });
+
+  it("uses the first and last station when a cheaper pair changes trains", () => {
+    const legs = [leg("Camden Town", "Euston"), leg("Euston", "Oxford Circus")];
+    expect(getRouteTravelCost(legs, 5).gbp).toBe(134.33);
+    // Neither part of this trip sets the fare, even though each is a pair.
+    const longer = [leg("Camden Town", "Euston"), leg("Euston", "Brixton")];
+    expect(getRouteTravelCost(longer, 5).gbp).toBe(156);
+  });
+
+  it("still applies the cap and Travelcard to a cheaper pair", () => {
+    // 1.85 + 3.10 a trip meets the 8.90 daily cap, or 192.83 a month.
+    const tube = leg("Oval", "Waterloo", ["Kennington"]);
+    expect(getRouteTravelCost([bus, tube], 5).gbp).toBe(171.7);
+    expect(getRouteTravelCost([tram, bus109, tube], 5).gbp).toBe(192.83);
+  });
+
+  it("only lists cheaper pairs between stations it knows", () => {
+    expect(ZONE_1_FARE_PAIRS.size).toBe(166);
+    const names = [...ZONE_1_FARE_PAIRS].flatMap((pair) => pair.split(","));
+    expect(names.filter((name) => !getFareZone(name))).toEqual([]);
+  });
+
   it("counts a boundary station as its cheaper zone", () => {
     // Stratford is in Zones 2 and 3: 2.30, 3.60 and 2.30 a trip.
     const price = (to: string) =>
@@ -338,6 +378,22 @@ describe("getRouteTravelCost", () => {
       gbp: 100.3,
       note: "Bus & Tram Pass",
     });
+  });
+
+  it("costs the same whichever way round the buses run", () => {
+    // Going out, the second bus starts after 16 minutes. Coming back it starts
+    // after 62, so the day has three fares and the pass is cheaper.
+    const ride = (mins: number) => leg("A (Bus)", "B (Bus)", [], "bus", mins);
+    const legs = [ride(12), { ...walk, durationMins: 4 }, ride(58)];
+    const pass = { gbp: 100.3, note: "Bus & Tram Pass" };
+    expect(getRouteTravelCost(legs, 5)).toEqual(pass);
+    expect(getRouteTravelCost([...legs].reverse(), 5)).toEqual(pass);
+  });
+
+  it("counts waiting time towards the Hopper hour", () => {
+    const at = (departureMins: number) => ({ ...bus, departureMins });
+    expect(getRouteTravelCost([at(500), walk, at(559)], 5).gbp).toBe(80.17);
+    expect(getRouteTravelCost([at(500), walk, at(560)], 5).gbp).toBe(100.3);
   });
 
   it("covers the tram with a Travelcard that already includes Zone 5", () => {
