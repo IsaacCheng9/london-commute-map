@@ -403,7 +403,7 @@ ONS publishes postcodes every three months and Ofsted publishes ratings every mo
 
 - An address given by option, workflow input or repository variable is always used instead
 - Links from a file list or `manifest.json` must start at `assets.publishing.service.gov.uk` (Ofsted) or `www.arcgis.com` (ONS), or they are ignored
-- A new file is rejected if it is older than the published one, has far fewer postcodes or schools than usual, lacks a column the map needs, such as a rating, school type or the date a postcode closed, or has a school type the code doesn't know
+- A new file is rejected if it is older than the published one, has far fewer postcodes or schools than usual, lacks a column the map needs, such as a rating, school type or the date a postcode closed, or gives a well-rated school a type the code doesn't know
 - If the list can't be read or the new file is rejected, the refresh logs a warning and uses the last good file: the one named in the published `manifest.json`, or in [`newest.py`](src/commute_etl/newest.py) if that is newer
 - If that file can't be used either, or the published `manifest.json` doesn't name one (as after using your own address), the published `neighbourhood.bin` stays
 
