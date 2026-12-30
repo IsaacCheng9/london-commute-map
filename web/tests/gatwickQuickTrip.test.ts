@@ -291,15 +291,18 @@ describe("Gatwick estimate in the demo", () => {
     expect(quickTrips.places).toEqual([{ ...northTerminal, times: gatwick }]);
   });
 
-  it("walks to Shoreditch from its nearest stations", () => {
-    for (const [stationId, walk] of [
-      ["old_street", 6],
-      ["liverpool_street", 11],
-    ] as const) {
-      const times = tripTo({ quickTrips: explain(stationId) }, "Shoreditch");
-      expect(times.scheduledMins).toBeGreaterThanOrEqual(6);
-      expect(times.p90Mins).toBeLessThanOrEqual(walk + 5);
-    }
+  it("goes to Shoreditch by its quickest station or on foot", () => {
+    const timesAt = (h3Index: string) => {
+      const quickTrips = engine.quickCheckTrips(h3Index, "walk", 30, []);
+      return Object.values(tripTo({ quickTrips }, "Shoreditch"));
+    };
+    const fromStation = (id: string) => timesAt(engine.getStationHex(id)!);
+    expect(fromStation("old_street")).toEqual([8, 8, 8]);
+    expect(fromStation("liverpool_street")).toEqual([13, 13, 13]);
+    // Using only the station nearest the place would give 36, 40 and 51.
+    expect(fromStation("stratford")).toEqual([26, 28, 34]);
+    // The area beside it is a short walk away, without going by a station.
+    expect(timesAt("89194ad346bffff")).toEqual([3, 3, 3]);
   });
 
   it("keeps the Heathrow time from each of its stations", () => {
@@ -486,7 +489,7 @@ describe("Gatwick estimate text", () => {
         "weekday by 09:00",
       );
       expect(section.querySelector(".fold__line")!.textContent).toBe(
-        `${line} \u00b7 Flight est. ${gatwick}m \u00b7 Gatwick Road ${road}m`,
+        `${line}\u00a0\u00b7 Flight est. ${gatwick}m\u00a0\u00b7 Gatwick Road ${road}m`,
       );
       expect(
         section.querySelector(".inspector-quick-trips")!.textContent,
@@ -501,6 +504,12 @@ describe("Gatwick estimate text", () => {
         [`Flight (${label})`, `est. ${gatwick}m`],
         [`Gatwick Road (${label})`, `${road}m`],
       ]);
+      expect(
+        root.querySelector<HTMLElement>('[data-metric="quick-trips"] [title]')!
+          .title,
+      ).toBe(
+        `Soho ${soho}m \u00b7 Shoreditch ${soho + 6}m \u00b7 Heathrow ${soho}m \u00b7 Gatwick est. ${gatwick}m`,
+      );
       const hinted = root.querySelectorAll('[data-hint="weekday by 09:00"]');
       expect(hinted).toHaveLength(1);
       expect(hinted[0]!.textContent).toContain("Soho");
@@ -523,8 +532,17 @@ describe("Gatwick estimate text", () => {
     expect(renderTable(explanation(74, null)).rows("quick-trips")[0]![1]).toBe(
       "\u2014 / \u2014 / \u2014 / 74m",
     );
-    expect(renderTable(explanation(null, null)).rows("quick-trips")).toEqual(
-      [],
-    );
+    // Without that row, the added places have to say when they are for.
+    const { quickTrips, ...area } = explanation(74);
+    const { root, rows } = renderTable({
+      ...area,
+      quickTrips: { ...quickTrips!, presets: presetTimes({}) },
+    });
+    expect(rows("quick-trips")).toEqual([]);
+    expect(
+      [...root.querySelectorAll<HTMLElement>('[data-metric="quick-trip-place"] th')].map(
+        (label) => label.dataset.hint,
+      ),
+    ).toEqual(["weekday by 09:00", "weekday by 09:00"]);
   });
 });

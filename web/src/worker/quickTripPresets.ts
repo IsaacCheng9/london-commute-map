@@ -30,7 +30,6 @@ export const SHOREDITCH_PIN: PinInput = {
  */
 const SHOREDITCH_GATEWAYS: readonly Gateway[] = [
   {
-    demoStationId: "shoreditch_high_street",
     stopNames: ["Shoreditch High Street"],
     allowanceMins: 4,
   },

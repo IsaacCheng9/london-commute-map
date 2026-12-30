@@ -3452,7 +3452,7 @@ export class LondonDemoEngine {
         p90Mins: null as number | null,
       };
       for (const { demoStationId, allowanceMins, ...badDay } of gateways) {
-        const station = this.stationMap.get(demoStationId);
+        const station = this.stationMap.get(demoStationId ?? "");
         if (!station) continue;
         const gatewayPin: ResolvedPin = {
           lng: station.lng,
@@ -3485,17 +3485,27 @@ export class LondonDemoEngine {
         ]);
         return { ...place, times };
       }
+      const orWalk = (mins: number | null) =>
+        capWithDirectWalk(
+          mins,
+          estimateDirectWalkMins(hex.lat, hex.lng, place.lat, place.lng),
+          directWalkCapMins(maxAccessMins),
+        );
       const gateways = findGateways(place);
-      if (gateways) return { ...place, times: viaGateways(gateways) };
+      if (gateways) {
+        const { scheduledMins, p50Mins, p90Mins } = viaGateways(gateways);
+        const times = {
+          scheduledMins: orWalk(scheduledMins),
+          p50Mins: orWalk(p50Mins),
+          p90Mins: orWalk(p90Mins),
+        };
+        return { ...place, times };
+      }
       try {
         return { ...place, times: timesTo(this.resolvePin(place)) };
       } catch {
         // A place with no station nearby can still be a short walk away.
-        const walk = capWithDirectWalk(
-          null,
-          estimateDirectWalkMins(hex.lat, hex.lng, place.lat, place.lng),
-          directWalkCapMins(maxAccessMins),
-        );
+        const walk = orWalk(null);
         const times = { scheduledMins: walk, p50Mins: walk, p90Mins: walk };
         return { ...place, times };
       }

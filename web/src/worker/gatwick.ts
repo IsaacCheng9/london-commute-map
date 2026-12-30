@@ -15,7 +15,8 @@ export const GATWICK_PIN: PinInput = {
 
 /** A station to go through, and the minutes to allow after reaching it. */
 export interface Gateway {
-  readonly demoStationId: string;
+  /** Leave out for a station that the demo doesn't have. */
+  readonly demoStationId?: string;
   // Use the first name loaded.
   readonly stopNames: readonly string[];
   readonly allowanceMins: number;

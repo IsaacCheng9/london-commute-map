@@ -1085,7 +1085,8 @@ export class HexInspectorCard {
     const reached = quickTrips.presets.filter(
       ({ times }) => getQuickTripMins(times, mode) !== null,
     );
-    // Keep each place and its time together when they fill the first line.
+    // Keep each place, its time and the dot after it on one line.
+    const separator = "\u00a0\u00b7 ";
     const parts = reached.map((place) =>
       `${place.label} ${format(place)}`.replaceAll(" ", "\u00a0"),
     );
@@ -1098,7 +1099,7 @@ export class HexInspectorCard {
     section.className = "inspector-section inspector-quick-trips";
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
-    value.textContent = parts.join(" \u00b7 ");
+    value.textContent = parts.join(separator);
     section.append(value);
     for (const place of places) {
       const row = document.createElement("div");
@@ -1112,7 +1113,7 @@ export class HexInspectorCard {
       parts.push(`${place.label} ${mins.textContent}`);
     }
     return this.fold("quick-trips", formatQuickTripLabel("Quick Trips", mode), {
-      line: parts.join(" \u00b7 "),
+      line: parts.join(separator),
       value: TRIPS_HINT,
       note: tripsNote(mode, reached.some(isAtGatwick)),
       content: [section],

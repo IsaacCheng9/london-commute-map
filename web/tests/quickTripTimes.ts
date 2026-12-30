@@ -34,6 +34,6 @@ export const tripTo = (
 ): QuickTripTimes =>
   quickTrips!.presets.find(({ label }) => label === name)!.times;
 
-/** Join place times as the details do, keeping each on one line. */
+/** Join place times as the details do, keeping each and its dot on one line. */
 export const tripLine = (...trips: string[]): string =>
-  trips.map((trip) => trip.replaceAll(" ", "\u00a0")).join(" \u00b7 ");
+  trips.map((trip) => trip.replaceAll(" ", "\u00a0")).join("\u00a0\u00b7 ");
