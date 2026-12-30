@@ -1755,6 +1755,17 @@ body {
   color: #c62828;
 }
 
+/* TfL Tram (#84B817) and River Bus (#00A0E2) tints tuned for >= 4.5:1 WCAG AA contrast. */
+.mode-tag--tram {
+  background: rgba(132, 184, 23, 0.18);
+  color: #4a6b08;
+}
+
+.mode-tag--river_bus {
+  background: rgba(0, 160, 226, 0.16);
+  color: #006494;
+}
+
 .leg-live-badge {
   display: inline-flex;
   align-items: center;

@@ -12,7 +12,9 @@ export type TransitMode =
   | "elizabeth"
   | "overground"
   | "dlr"
-  | "bus";
+  | "bus"
+  | "tram"
+  | "river_bus";
 
 export const RELIABILITY_MODES: readonly ReliabilityMode[] = [
   "scheduled",
@@ -336,6 +338,9 @@ export interface NeighbourhoodSummary {
   readonly parkWalkMins?: number;
   readonly supermarketWalkMins?: number;
   readonly gymWalkMins?: number;
+  readonly schoolWalkMins?: number;
+  readonly gpWalkMins?: number;
+  readonly hospitalWalkMins?: number;
   readonly gigabitPct?: number;
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;

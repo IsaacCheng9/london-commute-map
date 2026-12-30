@@ -1151,9 +1151,84 @@ describe("ComparisonPanel", () => {
     expect(tray.querySelector('tr[data-metric="est-total"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="council-tax"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="amenities"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="school-gp"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="broadband-air"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="quick-trips"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="listings"]')).toBeNull();
+
+    panel.dispose();
+  });
+
+  it("renders School / GP row when v2 data exists and maps tram and river_bus mode pills", () => {
+    expect(
+      getComparisonModePills([
+        {
+          routeName: "Tram",
+          mode: "tram",
+          fromStop: "Wimbledon Tram",
+          toStop: "East Croydon",
+          durationMins: 24,
+          cancelRatePct: 1.5,
+          p90DelayMins: 4,
+        },
+        {
+          routeName: "RB1",
+          mode: "river_bus",
+          fromStop: "Greenwich Pier",
+          toStop: "Canary Wharf Pier",
+          durationMins: 11,
+          cancelRatePct: 2.0,
+          p90DelayMins: 5,
+        },
+      ]),
+    ).toEqual([
+      {
+        key: "tram",
+        label: "TRAM",
+        className: "mode-tag mode-tag--tram",
+      },
+      {
+        key: "river_bus",
+        label: "RIVER",
+        className: "mode-tag mode-tag--river_bus",
+      },
+    ]);
+
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            neighbourhood: {
+              schoolWalkMins: 6,
+              gpWalkMins: 4,
+              hospitalWalkMins: 15,
+            },
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            neighbourhood: {
+              gpWalkMins: 0,
+            },
+          }),
+        },
+      }),
+    );
+
+    const row = root.querySelector('tr[data-metric="school-gp"]')!;
+    expect(row.querySelector("th")?.textContent).toBe("School / GP");
+    const cells = [...row.querySelectorAll("td")];
+    expect(cells[0]?.textContent).toBe("6m / 4m");
+    expect(cells[0]?.querySelector("span")?.title).toBe(
+      "School (Good+) 6m \u00b7 GP 4m \u00b7 Hospital 15m",
+    );
+    expect(cells[1]?.textContent).toBe("\u2014 / <1m");
 
     panel.dispose();
   });

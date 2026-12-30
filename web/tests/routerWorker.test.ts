@@ -6558,11 +6558,158 @@ describe("routerWorker message handler", () => {
     expect(exp1.neighbourhood?.parkWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.supermarketWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.gymWalkMins).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.schoolWalkMins).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.gpWalkMins).toBeGreaterThan(0);
+    expect(exp1.neighbourhood?.hospitalWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.gigabitPct).toBeGreaterThanOrEqual(50);
     expect(exp1.neighbourhood?.no2Ugm3).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.pm25Ugm3).toBeGreaterThan(0);
     expect(exp1.quickTrips).toEqual(exp2.quickTrips);
     expect(exp1.quickTrips?.sohoP90Mins).toBeGreaterThan(0);
     expect(exp1.quickTrips?.heathrowP90Mins).toBeGreaterThan(0);
+  });
+
+  it("propagates LCMN v2 school/GP/hospital fields and maps Tram and RiverBus modes in WasmEngine", () => {
+    const homeHex = latLngToCell(51.4641, -0.1703, 9);
+    const otherHex = latLngToCell(51.5035, -0.0195, 9);
+    const ordered = [homeHex, otherHex].sort((a, b) =>
+      BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1,
+    );
+    const homeIdx = ordered.indexOf(homeHex);
+    const otherIdx = ordered.indexOf(otherHex);
+
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      walks: {
+        header: {
+          magic: "LCMW",
+          version: 1,
+          flags: 0,
+          numHexes: 2,
+          numStations: 2,
+          numEdges: 2,
+        },
+        hexH3Indices: ordered,
+        stationEdgeOffsets: new Uint32Array([0, 1, 2]),
+        edgeHexIds: new Uint16Array([homeIdx, otherIdx]),
+        edgeWalkMins: new Uint8Array([4, 5]),
+      },
+      rents: {
+        header: { magic: "LCMR", version: 1, flags: 0, numHexes: 2 },
+        hexH3Indices: ordered,
+        medianRentGbp: new Uint16Array([2000, 2200]),
+        medianRent1BedGbp: new Uint16Array([1650, 1850]),
+        medianRent2BedGbp: new Uint16Array([2150, 2400]),
+        medianRent3BedGbp: new Uint16Array([2800, 3100]),
+        medianPriceKGbp: new Uint16Array([550, 610]),
+        priceSalesCount: new Uint16Array([0, 0]),
+        lastSoldDays: new Uint16Array([0, 0]),
+      },
+      neighbourhood: {
+        header: {
+          magic: "LCMN",
+          version: 2,
+          flags: 0,
+          numHexes: 2,
+          stringTableBytes: 22,
+        },
+        hexH3Indices: ordered,
+        boroughNameIdx: new Uint16Array(ordered.map(() => 2)),
+        outcodeIdx: new Uint16Array(ordered.map(() => 1)),
+        councilTaxBandDGbp: new Uint16Array(ordered.map(() => 1015)),
+        parkWalkMins: new Uint8Array(ordered.map(() => 4)),
+        supermarketWalkMins: new Uint8Array(ordered.map(() => 2)),
+        gymWalkMins: new Uint8Array(ordered.map(() => 6)),
+        gigabitPct: new Uint8Array(ordered.map(() => 92)),
+        medianDownloadMbps: new Uint16Array(ordered.map(() => 0)),
+        no2Ugm3X10: new Uint16Array(ordered.map(() => 224)),
+        pm25Ugm3X10: new Uint16Array(ordered.map(() => 98)),
+        schoolWalkMins: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 5 : 255)),
+        ),
+        gpWalkMins: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 3 : 255)),
+        ),
+        hospitalWalkMins: new Uint8Array(
+          ordered.map((h) => (h === homeHex ? 17 : 255)),
+        ),
+        stringTable: ["", "SW11", "Wandsworth"],
+      },
+    };
+
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["King's Cross St. Pancras", "Canary Wharf"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(ordered.map((h) => BigInt(`0x${h}`))),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [20, 22],
+        p50_mins: [22, 24],
+        p90_mins: [28, 30],
+      })),
+      explain_hex_with_access: vi.fn((id: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt(`0x${ordered[id]!}`),
+        best_station_name: "Wimbledon Tram",
+        walk_mins: 4,
+        scheduled_mins: 20,
+        p50_mins: 22,
+        p90_mins: 28,
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Tram",
+            mode: "Tram" as const,
+            from_stop_name: "Wimbledon Tram",
+            to_stop_name: "East Croydon",
+            duration_mins: 12,
+            p_cancel_bps: 150,
+            p90_delay_s: 240,
+          },
+          {
+            kind: "Transit" as const,
+            route_name: "RB1",
+            mode: "RiverBus" as const,
+            from_stop_name: "Greenwich Pier",
+            to_stop_name: "Canary Wharf Pier",
+            duration_mins: 8,
+            p_cancel_bps: 200,
+            p90_delay_s: 300,
+          },
+        ],
+      })),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+    const pinA = hubToPinInput(getOfficeHub("kings_cross"));
+    const expHome = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
+    expect(expHome.neighbourhood?.schoolWalkMins).toBe(5);
+    expect(expHome.neighbourhood?.gpWalkMins).toBe(3);
+    expect(expHome.neighbourhood?.hospitalWalkMins).toBe(17);
+    expect(expHome.legs.map((leg) => leg.mode)).toEqual(["tram", "river_bus"]);
+
+    // 255 sentinel decodes to undefined.
+    const expOther = wasmEngine.explainHex(
+      otherHex,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    );
+    expect(expOther.neighbourhood?.schoolWalkMins).toBeUndefined();
+    expect(expOther.neighbourhood?.gpWalkMins).toBeUndefined();
+    expect(expOther.neighbourhood?.hospitalWalkMins).toBeUndefined();
   });
 });

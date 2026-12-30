@@ -10,8 +10,10 @@ import {
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
   LCMN_BYTES_PER_HEX,
+  LCMN_BYTES_PER_HEX_V2,
   LCMN_HEADER_BYTES,
   LCMN_VERSION_V1,
+  LCMN_VERSION_V2,
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
@@ -310,12 +312,16 @@ function buildRawLcmn(params: {
   medianDownloadMbps: readonly number[];
   no2Ugm3X10: readonly number[];
   pm25Ugm3X10: readonly number[];
+  schoolWalkMins?: readonly number[];
+  gpWalkMins?: readonly number[];
+  hospitalWalkMins?: readonly number[];
   stringTable: readonly string[];
   version?: number;
   flags?: number;
   rawStringTableBytes?: Uint8Array;
 }): ArrayBuffer {
   const n = params.h3Values.length;
+  const version = params.version ?? LCMN_VERSION_V1;
   let strBytes: Uint8Array;
   if (params.rawStringTableBytes) {
     strBytes = params.rawStringTableBytes;
@@ -336,13 +342,15 @@ function buildRawLcmn(params: {
     }
   }
 
+  const bytesPerHex =
+    version === LCMN_VERSION_V2 ? LCMN_BYTES_PER_HEX_V2 : LCMN_BYTES_PER_HEX;
   const totalBytes =
-    LCMN_HEADER_BYTES + LCMN_BYTES_PER_HEX * n + strBytes.byteLength;
+    LCMN_HEADER_BYTES + bytesPerHex * n + strBytes.byteLength;
   const buf = new ArrayBuffer(totalBytes);
   const bytes = new Uint8Array(buf);
   const view = new DataView(buf);
   writeAscii(bytes, 0, "LCMN");
-  view.setUint16(4, params.version ?? LCMN_VERSION_V1, true);
+  view.setUint16(4, version, true);
   view.setUint16(6, params.flags ?? 0, true);
   view.setUint32(8, n, true);
   view.setUint32(12, strBytes.byteLength, true);
@@ -381,6 +389,18 @@ function buildRawLcmn(params: {
       view.setUint16(offset + i * 2, col[i]!, true);
     }
     offset += 2 * n;
+  }
+  if (version === LCMN_VERSION_V2) {
+    for (const col of [
+      params.schoolWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
+      params.gpWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
+      params.hospitalWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
+    ]) {
+      for (let i = 0; i < n; i += 1) {
+        view.setUint8(offset + i, col[i]!);
+      }
+      offset += n;
+    }
   }
   bytes.set(strBytes, offset);
   return buf;
@@ -2232,6 +2252,9 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(Array.from(parsed.medianDownloadMbps)).toEqual([0, 145]);
     expect(Array.from(parsed.no2Ugm3X10)).toEqual([224, 0]);
     expect(Array.from(parsed.pm25Ugm3X10)).toEqual([98, 106]);
+    expect(parsed.schoolWalkMins).toBeUndefined();
+    expect(parsed.gpWalkMins).toBeUndefined();
+    expect(parsed.hospitalWalkMins).toBeUndefined();
     expect(parsed.stringTable).toEqual([
       "",
       "E14",
@@ -2263,7 +2286,10 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       /mismatch/i,
     );
     expect(() =>
-      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 2 })),
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 3 })),
+    ).toThrow(/version/i);
+    expect(() =>
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 0 })),
     ).toThrow(/version/i);
     expect(() =>
       parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, flags: 1 })),
@@ -2447,6 +2473,89 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         }),
       ),
     ).toThrow(/Truncated LCMN string entry 1/);
+  });
+
+  it("parses valid empty and multi-hex LCMN v2 buffers and rejects corrupt/truncated v2 payloads", () => {
+    const emptyV2 = buildRawLcmn({
+      version: LCMN_VERSION_V2,
+      h3Values: [],
+      boroughNameIdx: [],
+      outcodeIdx: [],
+      councilTaxBandDGbp: [],
+      parkWalkMins: [],
+      supermarketWalkMins: [],
+      gymWalkMins: [],
+      gigabitPct: [],
+      medianDownloadMbps: [],
+      no2Ugm3X10: [],
+      pm25Ugm3X10: [],
+      schoolWalkMins: [],
+      gpWalkMins: [],
+      hospitalWalkMins: [],
+      stringTable: [""],
+    });
+    expect(emptyV2.byteLength).toBe(LCMN_HEADER_BYTES + 3);
+    const parsedEmptyV2 = parseNeighbourhoodBinary(emptyV2);
+    expect(parsedEmptyV2.header.version).toBe(LCMN_VERSION_V2);
+    expect(Array.from(parsedEmptyV2.schoolWalkMins!)).toEqual([]);
+    expect(Array.from(parsedEmptyV2.gpWalkMins!)).toEqual([]);
+    expect(Array.from(parsedEmptyV2.hospitalWalkMins!)).toEqual([]);
+
+    const multiV2 = buildRawLcmn({
+      version: LCMN_VERSION_V2,
+      h3Values: sortedBigInts,
+      boroughNameIdx: [4, 3],
+      outcodeIdx: [2, 1],
+      councilTaxBandDGbp: [1015, 1740],
+      parkWalkMins: [4, 5],
+      supermarketWalkMins: [2, 3],
+      gymWalkMins: [6, 2],
+      gigabitPct: [92, 97],
+      medianDownloadMbps: [0, 145],
+      no2Ugm3X10: [224, 251],
+      pm25Ugm3X10: [98, 106],
+      schoolWalkMins: [5, NEIGHBOURHOOD_NO_DATA_U8],
+      gpWalkMins: [0, 7],
+      hospitalWalkMins: [NEIGHBOURHOOD_NO_DATA_U8, 16],
+      stringTable: ["", "E14", "SW11", "Tower Hamlets", "Wandsworth"],
+    });
+    const parsedV2 = parseNeighbourhoodBinary(multiV2);
+    expect(parsedV2.header.version).toBe(LCMN_VERSION_V2);
+    expect(parsedV2.header.numHexes).toBe(2);
+    expect(Array.from(parsedV2.schoolWalkMins!)).toEqual([
+      5,
+      NEIGHBOURHOOD_NO_DATA_U8,
+    ]);
+    expect(Array.from(parsedV2.gpWalkMins!)).toEqual([0, 7]);
+    expect(Array.from(parsedV2.hospitalWalkMins!)).toEqual([
+      NEIGHBOURHOOD_NO_DATA_U8,
+      16,
+    ]);
+    expect(parsedV2.stringTable).toEqual([
+      "",
+      "E14",
+      "SW11",
+      "Tower Hamlets",
+      "Wandsworth",
+    ]);
+
+    // Truncated v2 (including v1-sized buffer tagged as version 2) and extra trailing byte rejected.
+    const validV2Bytes = new Uint8Array(multiV2);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        validV2Bytes.subarray(0, validV2Bytes.byteLength - 1),
+      ),
+    ).toThrow(/LCMN v2 byte length mismatch/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        validV2Bytes.subarray(0, validV2Bytes.byteLength - 6),
+      ),
+    ).toThrow(/LCMN v2 byte length mismatch/);
+    const extraV2Bytes = new Uint8Array(validV2Bytes.byteLength + 1);
+    extraV2Bytes.set(validV2Bytes);
+    expect(() => parseNeighbourhoodBinary(extraV2Bytes)).toThrow(
+      /LCMN v2 byte length mismatch/,
+    );
   });
 
   it("validates optional hasNeighbourhood on manifest.json and loads neighbourhood.bin gracefully", async () => {

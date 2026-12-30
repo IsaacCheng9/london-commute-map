@@ -4,7 +4,13 @@ import {
   type TimetableHeader,
 } from "./snapshotClient";
 
-export type TransitNetworkMode = "tube" | "elizabeth" | "overground" | "dlr";
+export type TransitNetworkMode =
+  | "tube"
+  | "elizabeth"
+  | "overground"
+  | "dlr"
+  | "tram"
+  | "river_bus";
 
 export interface TransitLineFeatureProperties {
   readonly lineName: string;
@@ -82,6 +88,8 @@ export const TFL_LINE_COLORS = {
   waterlooCity: "#95CDBA",
   dlr: "#00A4A7",
   elizabeth: "#6950A1",
+  tram: "#84B817",
+  riverBus: "#00A0E2",
   liberty: "#61686B",
   lioness: "#FAA61A",
   mildmay: "#006FE6",
@@ -178,6 +186,12 @@ export function resolveTflLineStyle(
   if (mode === "elizabeth") {
     return { lineName: "Elizabeth line", color: TFL_LINE_COLORS.elizabeth };
   }
+  if (mode === "tram") {
+    return { lineName: "Tram", color: TFL_LINE_COLORS.tram };
+  }
+  if (mode === "river_bus") {
+    return { lineName: "River Bus", color: TFL_LINE_COLORS.riverBus };
+  }
   if (mode === "overground") {
     const cleaned = stripped.replace(/^(?:london\s+)?overground\s*[-:]?\s*/i, "");
     for (const matcher of OVERGROUND_LINE_MATCHERS) {
@@ -211,6 +225,10 @@ function mapTimetableMode(code: number): TransitNetworkMode | null {
       return "overground";
     case 3:
       return "dlr";
+    case 6:
+      return "tram";
+    case 7:
+      return "river_bus";
     default:
       // Skip National Rail (4), Bus (5), and unknown modes to keep the map clean.
       return null;
@@ -426,9 +444,10 @@ function readOffsetsValidated(
 }
 
 /**
- * Parse TfL Tube, DLR, Elizabeth line, and Overground geometry directly from
- * an LCMT v1 timetable.bin buffer using canonical entrance coordinates.
- * Returns an empty overlay gracefully if the buffer is truncated or malformed.
+ * Parse TfL Tube, DLR, Elizabeth line, Overground, Tram, and River Bus
+ * geometry directly from an LCMT v1 timetable.bin buffer using canonical
+ * entrance coordinates. Returns an empty overlay gracefully if the buffer
+ * is truncated or malformed.
  */
 export function extractTransitNetworkFromTimetable(
   timetableBytes: Uint8Array,

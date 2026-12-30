@@ -44,6 +44,8 @@ const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   overground: "Overground",
   dlr: "DLR",
   bus: "Bus",
+  tram: "TRAM",
+  river_bus: "RIVER",
 };
 
 export const TUBE_LINE_SLUGS = [
@@ -103,6 +105,9 @@ function legMetricsTooltip(mode: TransitMode): string {
   }
   if (mode === "bus") {
     return "Network-level bus delay profile; journey P90 can be lower when backup lines or routes exist";
+  }
+  if (mode === "river_bus") {
+    return "River Bus service delay profile; journey P90 can be lower when backup lines or routes exist";
   }
   return "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
 }
@@ -761,6 +766,36 @@ export class HexInspectorCard {
         label: "Amenities",
         value: amenityParts.join(" \u00b7 "),
         title: "Walking minutes to nearest park (>= 2 ha), supermarket, and gym",
+      });
+    }
+
+    const { schoolWalkMins, gpWalkMins, hospitalWalkMins } = neighbourhood;
+    const serviceParts: string[] = [];
+    if (schoolWalkMins !== undefined) {
+      serviceParts.push(
+        `School (Good+) ${formatAmenityWalkMins(schoolWalkMins)}`,
+      );
+    }
+    if (gpWalkMins !== undefined) {
+      serviceParts.push(`GP ${formatAmenityWalkMins(gpWalkMins)}`);
+    }
+    if (hospitalWalkMins !== undefined) {
+      serviceParts.push(`Hospital ${formatAmenityWalkMins(hospitalWalkMins)}`);
+    }
+    if (serviceParts.length > 0) {
+      const hasHealth =
+        gpWalkMins !== undefined || hospitalWalkMins !== undefined;
+      rows.push({
+        key: "schools-health",
+        label:
+          schoolWalkMins === undefined
+            ? "Health"
+            : hasHealth
+              ? "Schools & Health"
+              : "Schools",
+        value: serviceParts.join(" \u00b7 "),
+        title:
+          "Walking minutes to nearest Ofsted Good/Outstanding school, GP surgery, and hospital",
       });
     }
 

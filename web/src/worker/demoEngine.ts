@@ -194,6 +194,8 @@ interface StationNeighbourhoodProfile {
   readonly parkWalkMins: number;
   readonly supermarketWalkMins: number;
   readonly gymWalkMins: number;
+  /** Set for stations close to a major hospital; estimated otherwise. */
+  readonly hospitalWalkMins?: number;
   readonly gigabitPct: number;
   readonly no2Ugm3: number;
   readonly pm25Ugm3: number;
@@ -242,6 +244,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 4,
     supermarketWalkMins: 3,
     gymWalkMins: 3,
+    hospitalWalkMins: 4,
     gigabitPct: 92,
     no2Ugm3: 28.6,
     pm25Ugm3: 11.4,
@@ -286,6 +289,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 7,
     supermarketWalkMins: 2,
     gymWalkMins: 3,
+    hospitalWalkMins: 8,
     gigabitPct: 95,
     no2Ugm3: 29.4,
     pm25Ugm3: 11.5,
@@ -308,6 +312,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 5,
     supermarketWalkMins: 3,
     gymWalkMins: 3,
+    hospitalWalkMins: 10,
     gigabitPct: 94,
     no2Ugm3: 27.9,
     pm25Ugm3: 11.1,
@@ -319,6 +324,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 6,
     supermarketWalkMins: 2,
     gymWalkMins: 3,
+    hospitalWalkMins: 4,
     gigabitPct: 95,
     no2Ugm3: 28.5,
     pm25Ugm3: 11.2,
@@ -330,6 +336,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 5,
     supermarketWalkMins: 3,
     gymWalkMins: 3,
+    hospitalWalkMins: 6,
     gigabitPct: 92,
     no2Ugm3: 29.8,
     pm25Ugm3: 11.6,
@@ -374,6 +381,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 6,
     supermarketWalkMins: 3,
     gymWalkMins: 4,
+    hospitalWalkMins: 3,
     gigabitPct: 94,
     no2Ugm3: 27.1,
     pm25Ugm3: 11.0,
@@ -539,6 +547,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 4,
     supermarketWalkMins: 3,
     gymWalkMins: 4,
+    hospitalWalkMins: 15,
     gigabitPct: 93,
     no2Ugm3: 23.4,
     pm25Ugm3: 10.2,
@@ -682,6 +691,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 6,
     supermarketWalkMins: 2,
     gymWalkMins: 4,
+    hospitalWalkMins: 8,
     gigabitPct: 89,
     no2Ugm3: 21.1,
     pm25Ugm3: 9.6,
@@ -715,6 +725,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 5,
     supermarketWalkMins: 3,
     gymWalkMins: 4,
+    hospitalWalkMins: 12,
     gigabitPct: 91,
     no2Ugm3: 22.9,
     pm25Ugm3: 10.0,
@@ -781,6 +792,7 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     parkWalkMins: 4,
     supermarketWalkMins: 2,
     gymWalkMins: 3,
+    hospitalWalkMins: 10,
     gigabitPct: 93,
     no2Ugm3: 24.4,
     pm25Ugm3: 10.3,
@@ -2747,6 +2759,35 @@ export class LondonDemoEngine {
               Math.round(deterministicUnitNoise(`${h3Index}:nb_gym`) * 2),
           ),
         );
+        const schoolWalkMins = Math.max(
+          2,
+          Math.min(
+            18,
+            nbProfile.parkWalkMins +
+              3 +
+              distMinsOffset +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_school`) * 2),
+          ),
+        );
+        const gpWalkMins = Math.max(
+          2,
+          Math.min(
+            20,
+            nbProfile.supermarketWalkMins +
+              3 +
+              distMinsOffset +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_gp`) * 2),
+          ),
+        );
+        const hospitalWalkMins = Math.max(
+          2,
+          Math.min(
+            45,
+            (nbProfile.hospitalWalkMins ?? nbProfile.gymWalkMins * 4 + 6) +
+              distMinsOffset * 2 +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_hosp`) * 4),
+          ),
+        );
         const gigabitPct = Math.max(
           50,
           Math.min(
@@ -2780,6 +2821,9 @@ export class LondonDemoEngine {
           parkWalkMins,
           supermarketWalkMins,
           gymWalkMins,
+          schoolWalkMins,
+          gpWalkMins,
+          hospitalWalkMins,
           gigabitPct,
           no2Ugm3,
           pm25Ugm3,
