@@ -1,14 +1,7 @@
 name: Rust CI
 
+# Pull requests check the code as merged, so don't check it again on main.
 on:
-  push:
-    branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - engine/**
-      - .github/workflows/rust-ci.yml
   pull_request:
     branches: [main]
     paths:

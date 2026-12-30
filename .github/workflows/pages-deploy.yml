@@ -84,6 +84,11 @@ jobs:
         working-directory: web
         run: npm ci
 
+      # Two pull requests can each pass and still not work together.
+      - name: Run type checker
+        working-directory: web
+        run: npm run typecheck
+
       - name: Build production bundle
         working-directory: web
         env:
