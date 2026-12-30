@@ -164,6 +164,8 @@ export function hasNonDefaultFilters(state: AppState): boolean {
       state.includeBuses !== DEFAULT_APP_STATE.includeBuses) ||
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
+    (state.hasCrime &&
+      state.maxCrimePer1k !== DEFAULT_APP_STATE.maxCrimePer1k) ||
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
     state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines ||
     // Omit pinB: it is only active when coupleMode is enabled (default false).
@@ -176,6 +178,7 @@ export function hasNonDefaultFilters(state: AppState): boolean {
 export function hasNonDefaultState(state: AppState): boolean {
   return (
     hasNonDefaultFilters(state) ||
+    state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
     state.comparedHexIds.length > 0
   );
@@ -1230,6 +1233,7 @@ export class ControlPanel {
     this.renderLegend(
       state.overlayMode,
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
+      state.hasCrime && state.maxCrimePer1k !== null,
       state.rentBedrooms,
     );
 
@@ -1689,6 +1693,7 @@ export class ControlPanel {
   private renderLegend(
     overlayMode: MapOverlayMode,
     rentCapped: boolean,
+    crimeCapped: boolean,
     rentBedrooms: RentBedroomBand,
   ): void {
     const stops =
@@ -1718,6 +1723,15 @@ export class ControlPanel {
       this.legendLabelsEl.appendChild(span);
     }
 
+    const excludedLabel =
+      rentCapped && crimeCapped
+        ? "Excluded by Rent / Crime Filter"
+        : rentCapped
+          ? "Excluded by Rent Filter"
+          : crimeCapped
+            ? "Excluded by Crime Filter"
+            : null;
+
     this.legendKeysEl.replaceChildren(
       this.legendKey("Unreachable", UNREACHABLE_FILL),
       ...(overlayMode === "rent"
@@ -1729,8 +1743,8 @@ export class ControlPanel {
       ...(overlayMode === "fragility"
         ? [this.legendKey("No Fragility Data", NO_FRAGILITY_FILL)]
         : []),
-      ...(rentCapped
-        ? [this.legendKey("Excluded by Rent Filter", RENT_EXCLUDED_FILL)]
+      ...(excludedLabel
+        ? [this.legendKey(excludedLabel, RENT_EXCLUDED_FILL)]
         : []),
     );
   }

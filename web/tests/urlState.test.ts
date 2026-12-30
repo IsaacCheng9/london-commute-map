@@ -687,4 +687,51 @@ describe("urlState", () => {
     expect(parseUrlState("?cmp=bad,000000000000000", base)).toEqual(base);
     expect(parseUrlState("?cmp=", base)).toEqual(base);
   });
+
+  it("round-trips maxCrime and sort while omitting defaults, clamping positive ints, and ignoring invalid values", () => {
+    const base = createInitialAppState();
+    expect(base.maxCrimePer1k).toBeNull();
+    expect(base.shortlistSort).toBe("rent");
+    expect(serializeUrlState(base)).toBe("");
+
+    const bestAndCrime = withPatch({
+      maxCrimePer1k: 80,
+      shortlistSort: "best",
+    });
+    expect(serializeUrlState(bestAndCrime)).toBe("?maxCrime=80&sort=best");
+    expect(parseUrlState("?maxCrime=80&sort=best", base)).toEqual(bestAndCrime);
+
+    const commuteOnly = withPatch({ shortlistSort: "commute" });
+    expect(serializeUrlState(commuteOnly)).toBe("?sort=commute");
+    expect(parseUrlState("?sort=commute", base)).toEqual(commuteOnly);
+
+    // Explicit ?sort=rent overrides a non-default base state.
+    expect(parseUrlState("?sort=rent", bestAndCrime).shortlistSort).toBe(
+      "rent",
+    );
+
+    // Positive integers clamp to 10..300 on both parse and serialize.
+    expect(parseUrlState("?maxCrime=5", base).maxCrimePer1k).toBe(10);
+    expect(parseUrlState("?maxCrime=999", base).maxCrimePer1k).toBe(300);
+    expect(serializeUrlState(withPatch({ maxCrimePer1k: 4 }))).toBe(
+      "?maxCrime=10",
+    );
+    expect(serializeUrlState(withPatch({ maxCrimePer1k: 450 }))).toBe(
+      "?maxCrime=300",
+    );
+
+    // Zero, negative, non-integer, and unknown sort values are ignored.
+    for (const invalid of [
+      "?maxCrime=0",
+      "?maxCrime=-50",
+      "?maxCrime=50.5",
+      "?maxCrime=low",
+      "?maxCrime=",
+      "?sort=fastest",
+      "?sort=BEST",
+      "?sort=",
+    ]) {
+      expect(parseUrlState(invalid, base)).toEqual(base);
+    }
+  });
 });

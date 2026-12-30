@@ -22,12 +22,36 @@ export const H3_RES9_AREA_KM2 = 0.1053325;
  */
 export const MAX_RENT_UNCAPPED_GBP = 4000;
 
+/**
+ * Residential crime rate filter presets (offences per 1,000 residents/yr),
+ * aligned with CRIME_RAMP_STOPS.
+ */
+export const MAX_CRIME_FILTER_OPTIONS = [50, 80, 110] as const;
+
 function isWithinRentBudget(
   medianRentGbp: number,
   maxRentGbp: number,
 ): boolean {
-  return maxRentGbp >= MAX_RENT_UNCAPPED_GBP ||
-    (medianRentGbp > 0 && medianRentGbp <= maxRentGbp);
+  return (
+    maxRentGbp >= MAX_RENT_UNCAPPED_GBP ||
+    (medianRentGbp > 0 && medianRentGbp <= maxRentGbp)
+  );
+}
+
+/**
+ * Return true when a cell satisfies the optional residential crime cap.
+ * Ignored when crime data is unavailable or no cap is set.
+ */
+export function isWithinCrimeLimit(
+  crimeRatePer1k: number | undefined,
+  maxCrimePer1k: number | null | undefined,
+  hasCrime = true,
+): boolean {
+  if (!hasCrime || maxCrimePer1k === null || maxCrimePer1k === undefined) {
+    return true;
+  }
+  const rate = crimeRatePer1k ?? 0;
+  return Number.isFinite(rate) && rate > 0 && rate <= maxCrimePer1k;
 }
 
 export interface HexFeatureProperties {
@@ -81,6 +105,8 @@ export interface BuildHexGeoJsonOptions {
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
   readonly rentBedrooms?: RentBedroomBand;
+  readonly maxCrimePer1k?: number | null;
+  readonly hasCrime?: boolean;
 }
 
 const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
@@ -123,7 +149,13 @@ export function buildHexGeoJson(
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinBudget = isWithinRentBudget(activeRentGbp, options.maxRentGbp);
+    const withinBudget =
+      isWithinRentBudget(activeRentGbp, options.maxRentGbp) &&
+      isWithinCrimeLimit(
+        cell.crimeRatePer1k,
+        options.maxCrimePer1k,
+        options.hasCrime,
+      );
     const fragilityMins =
       cell.scheduledMins !== null && cell.p90Mins !== null
         ? Math.max(0, cell.p90Mins - cell.scheduledMins)
@@ -167,7 +199,8 @@ export function buildHexGeoJson(
 
 /**
  * Compute reachable cell counts, estimated area, and contraction delta
- * relative to the Scheduled baseline under the active commute and rent filters.
+ * relative to the Scheduled baseline under the active commute, rent, and crime
+ * filters.
  */
 export function computeReachabilitySummary(
   cells: readonly HexCommuteCell[],
@@ -175,6 +208,8 @@ export function computeReachabilitySummary(
   maxCutoffMins: number,
   maxRentGbp: number,
   rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
+  maxCrimePer1k: number | null = null,
+  hasCrime = true,
 ): ReachabilitySummary {
   let reachableHexes = 0;
   let scheduledReachableHexes = 0;
@@ -182,7 +217,9 @@ export function computeReachabilitySummary(
 
   for (const cell of cells) {
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinBudget = isWithinRentBudget(activeRentGbp, maxRentGbp);
+    const withinBudget =
+      isWithinRentBudget(activeRentGbp, maxRentGbp) &&
+      isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime);
     if (!withinBudget) continue;
     if (activeRentGbp > 0) affordableHexes += 1;
 

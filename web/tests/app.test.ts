@@ -2465,10 +2465,11 @@ describe("application routing and map interactions", () => {
     ).toBe(false);
 
     // 3. Reset collapses the shortlist and restores default Cheapest sorting.
-    const [cheapestBtn, fastestBtn] = [
+    const [bestBtn, cheapestBtn, fastestBtn] = [
       ...document.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
     ];
     fastestBtn!.click();
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
 
@@ -2479,6 +2480,7 @@ describe("application routing and map interactions", () => {
     el(".header-action-btn--reset").click();
     expect(drawer.hidden).toBe(true);
     expect(shortlistPanel.hidden).toBe(false);
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
     await route();
@@ -6784,6 +6786,174 @@ describe("station access mode and max access time app wiring", () => {
     );
     expect(comparisonZooplaLink().href).toBe(
       "https://www.zoopla.co.uk/to-rent/property/al10/?beds_min=1&beds_max=1&price_max=2100",
+    );
+  });
+
+  it("wires Best match sort and Max crime filter across URL state, map GeoJSON, reachability summary, mobile Filters dot, and Reset", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    window.history.replaceState(null, "", "/?maxCrime=80&sort=best");
+
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    port = new TestWorker();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: true,
+    });
+    const isoReq = next("COMPUTE_ISOCHRONE");
+    const full = engine.computeIsochrone(isoReq.payload);
+    const lowCrimeHex = full.cells[0]!;
+    const highCrimeHex = full.cells[1]!;
+    const customCells = [
+      {
+        ...lowCrimeHex,
+        p90Mins: 28,
+        scheduledMins: 24,
+        medianRent1BedGbp: 1600,
+        crimeRatePer1k: 45,
+        bestStationId: "safe_station",
+        bestStationName: "Safe Station",
+      },
+      {
+        ...highCrimeHex,
+        p90Mins: 20,
+        scheduledMins: 18,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 120,
+        bestStationId: "high_crime_station",
+        bestStationName: "High Crime Station",
+      },
+    ];
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...full, cells: customCells },
+    });
+    listeners.get("style.load")?.({});
+
+    const bestBtn = el('[data-shortlist-sort="best"]') as HTMLButtonElement;
+    const crime80Btn = el('[data-max-crime="80"]') as HTMLButtonElement;
+    const crimeAnyBtn = el('[data-max-crime="any"]') as HTMLButtonElement;
+    const filtersDot = el(".mobile-chip__dot");
+    const shortlistChip = el('[data-mobile-chip="shortlist"]');
+
+    // Booted from ?maxCrime=80&sort=best: active buttons, filtered map/summary/shortlist, and mobile Filters dot.
+    expect(window.location.search).toBe("?maxCrime=80&sort=best");
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(crime80Btn.getAttribute("aria-pressed")).toBe("true");
+    expect(filtersDot.hidden).toBe(false);
+    expect(shortlistChip.textContent).toBe("Top areas (1)");
+    expect(el(".reach-stat__value").textContent).toBe("1");
+
+    // Map GeoJSON marks the high-crime hex as withinBudget=false and low-crime hex as true.
+    const hexSetData = getSourceSetData("commute-hexes");
+    const latestGeoJson = () => {
+      const call = hexSetData.mock.calls.at(-1)?.[0] as {
+        features: Array<{ properties: { h3Index: string; withinBudget: boolean } }>;
+      };
+      return call.features;
+    };
+    expect(latestGeoJson().map((f) => f.properties.withinBudget)).toEqual([
+      true,
+      false,
+    ]);
+
+    // Clearing Max crime to Any updates URL, map GeoJSON, reachability count, shortlist count, and mobile Filters dot.
+    crimeAnyBtn.click();
+    expect(window.location.search).toBe("?sort=best");
+    expect(filtersDot.hidden).toBe(true);
+    expect(shortlistChip.textContent).toBe("Top areas (2)");
+    expect(el(".reach-stat__value").textContent).toBe("2");
+    expect(latestGeoJson().map((f) => f.properties.withinBudget)).toEqual([
+      true,
+      true,
+    ]);
+
+    // Re-applying <=80 and clicking Reset restores defaults for both maxCrime and sort.
+    crime80Btn.click();
+    expect(window.location.search).toBe("?maxCrime=80&sort=best");
+    expect(filtersDot.hidden).toBe(false);
+
+    el(".header-action-btn--reset").click();
+    const resetIso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...full, requestId: resetIso.payload.requestId, cells: customCells },
+    });
+    expect(window.location.search).toBe("");
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(el('[data-shortlist-sort="rent"]').getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(crimeAnyBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(filtersDot.hidden).toBe(true);
+    expect(el(".reach-stat__value").textContent).toBe("2");
+  });
+
+  it("ignores ?maxCrime and hides Max crime controls when INIT_READY reports hasCrime: false", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    window.history.replaceState(null, "", "/?maxCrime=80&sort=best");
+
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    port = new TestWorker();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCrime: false,
+    });
+    const isoReq = next("COMPUTE_ISOCHRONE");
+    const full = engine.computeIsochrone(isoReq.payload);
+    const cellsNoCrime = full.cells.slice(0, 2).map((c, idx) => ({
+      ...c,
+      p90Mins: 25 + idx * 5,
+      scheduledMins: 20 + idx * 5,
+      crimeRatePer1k: 0,
+      bestStationId: `st_${idx}`,
+      bestStationName: `Station ${idx}`,
+    }));
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...full, engineSource: "wasm", cells: cellsNoCrime },
+    });
+
+    // maxCrime is dropped from URL while sort=best persists; crime filter row is hidden and hexes remain visible.
+    expect(window.location.search).toBe("?sort=best");
+    expect(el(".shortlist-crime-filter").hidden).toBe(true);
+    expect(el(".mobile-chip__dot").hidden).toBe(true);
+    expect(el(".reach-stat__value").textContent).toBe("2");
+    expect(el('[data-mobile-chip="shortlist"]').textContent).toBe(
+      "Top areas (2)",
     );
   });
 });

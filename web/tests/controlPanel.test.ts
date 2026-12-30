@@ -1558,4 +1558,51 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(togglesRowBlock?.[1]).toMatch(/\bdisplay\s*:\s*flex\b/);
     expect(togglesRowBlock?.[1]).toMatch(/\bflex-wrap\s*:\s*wrap\b/);
   });
+
+  it("tracks maxCrimePer1k and shortlistSort in filter/reset helpers and updates legend exclusion key", () => {
+    const { container, panel, state } = createPanel();
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--reset",
+    )!;
+    const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
+
+    // maxCrimePer1k counts as a non-default filter only when hasCrime is true.
+    expect(
+      hasNonDefaultFilters({ ...state, hasCrime: true, maxCrimePer1k: 80 }),
+    ).toBe(true);
+    expect(
+      hasNonDefaultState({ ...state, hasCrime: true, maxCrimePer1k: 80 }),
+    ).toBe(true);
+    expect(
+      hasNonDefaultFilters({ ...state, hasCrime: false, maxCrimePer1k: 80 }),
+    ).toBe(false);
+    expect(
+      hasNonDefaultState({ ...state, hasCrime: false, maxCrimePer1k: 80 }),
+    ).toBe(false);
+
+    // shortlistSort enables Reset without lighting up the Filters badge.
+    expect(
+      hasNonDefaultFilters({ ...state, shortlistSort: "best" }),
+    ).toBe(false);
+    expect(hasNonDefaultState({ ...state, shortlistSort: "best" })).toBe(true);
+
+    panel.update({ ...state, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
+    expect(resetBtn.disabled).toBe(false);
+    expect(legendKeys.textContent).toBe("UnreachableExcluded by Crime Filter");
+
+    panel.update(
+      { ...state, maxRentGbp: 2000, maxCrimePer1k: 80 },
+      EMPTY_SUMMARY,
+    );
+    expect(legendKeys.textContent).toBe(
+      "UnreachableExcluded by Rent / Crime Filter",
+    );
+
+    // No-crime snapshot suppresses the crime exclusion legend key.
+    panel.update(
+      { ...state, hasCrime: false, maxCrimePer1k: 80 },
+      EMPTY_SUMMARY,
+    );
+    expect(legendKeys.textContent).toBe("Unreachable");
+  });
 });
