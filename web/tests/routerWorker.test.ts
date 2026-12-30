@@ -513,7 +513,7 @@ describe("routerWorker message handler", () => {
           coverageNote: "Tube",
           stations: 2,
           hexes: 2,
-          hasPlaces: true,
+          placesSha256: "0f".repeat(32),
         },
         neighbourhood: {
           hexH3Indices: [first, second],

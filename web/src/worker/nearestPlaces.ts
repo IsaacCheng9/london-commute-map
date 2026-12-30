@@ -87,6 +87,10 @@ export function parsePlaces(
   };
 }
 
+async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+}
+
 /**
  * Download the names behind the walking times. Give none if the snapshot has
  * no usable file, and throw only if the download fails, so it can be retried.
@@ -97,12 +101,17 @@ export async function loadNearestPlaces(
   fetchImpl: typeof fetch = fetch,
 ): Promise<PlaceLookup> {
   const noPlaces: PlaceLookup = () => ({});
-  if (!manifest?.hasPlaces || !neighbourhood || !neighbourhoodBytes) {
+  if (!manifest?.placesSha256 || !neighbourhood || !neighbourhoodBytes) {
     return noPlaces;
   }
   const url = `${baseUrl.replace(/\/+$/, "")}/places.bin`;
   const packed = await fetchBinaryAsset(url, fetchImpl);
   try {
+    // Two builds can have the same neighbourhood.bin but different names.
+    const digest = Array.from(await sha256(packed), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    if (digest !== manifest.placesSha256) return noPlaces;
     // Unpack here, because R2 doesn't mark the file as compressed.
     const unpacked = new Blob([packed as BlobPart])
       .stream()
@@ -110,9 +119,7 @@ export async function loadNearestPlaces(
     return parsePlaces(
       new Uint8Array(await new Response(unpacked).arrayBuffer()),
       neighbourhood.hexH3Indices,
-      new Uint8Array(
-        await crypto.subtle.digest("SHA-256", neighbourhoodBytes as BufferSource),
-      ),
+      await sha256(neighbourhoodBytes),
     );
   } catch {
     return noPlaces;

@@ -41,29 +41,33 @@ function change(bytes: Uint8Array, at: number, value: number): Uint8Array {
   return copy;
 }
 
-const bundle = (hasPlaces = true) =>
+const bundle = (placesSha256?: string) =>
   ({
-    manifest: { hasPlaces },
+    manifest: { placesSha256 },
     neighbourhood: { hexH3Indices: AREAS },
     neighbourhoodBytes: NEIGHBOURHOOD,
   }) as unknown as RemoteSnapshotBundle;
 
-const serve = (bytes: Uint8Array) =>
-  vi.fn(
-    async (_url: unknown) =>
-      new Response(
-        new Blob([bytes as BlobPart])
-          .stream()
-          .pipeThrough(new CompressionStream("gzip")),
-      ),
-  );
+/** Serve the file compressed, and give a snapshot whose manifest matches it. */
+async function publish(bytes: Uint8Array) {
+  const stream = new Blob([bytes as BlobPart])
+    .stream()
+    .pipeThrough(new CompressionStream("gzip"));
+  const packed = await new Response(stream).arrayBuffer();
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", packed));
+  const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0"));
+  return {
+    snapshots: bundle(sha256.join("")),
+    fetchImpl: vi.fn(async (_url: unknown) => new Response(packed)),
+  };
+}
 
 describe("loadNearestPlaces", async () => {
   const bytes = await buildPlaces({ 0: [1, 2], 2: [2, 0], 7: [0, 3] });
 
   it("names each area's own places, and leaves out the ones it lacks", async () => {
-    const fetchImpl = serve(bytes);
-    const lookup = await loadNearestPlaces("https://x.test/v1/", bundle(), fetchImpl);
+    const { snapshots, fetchImpl } = await publish(bytes);
+    const lookup = await loadNearestPlaces("https://x.test/v1/", snapshots, fetchImpl);
     expect(fetchImpl.mock.calls[0]![0]).toBe("https://x.test/v1/places.bin");
     expect(lookup(AREAS[0]!)).toEqual({
       park: { name: "Hyde Park", lat: 51.5, lng: -0.12345 },
@@ -83,19 +87,29 @@ describe("loadNearestPlaces", async () => {
   });
 
   it.each([
-    ["another build's names", change(bytes, 16, bytes[16]! ^ 1)],
+    ["names for another neighbourhood.bin", change(bytes, 16, bytes[16]! ^ 1)],
     ["a cut-off file", bytes.subarray(0, bytes.length - 1)],
     ["extra bytes", new Uint8Array([...bytes, 0])],
     ["an unknown version", change(bytes, 4, 2)],
     ["an empty file", new Uint8Array()],
   ])("ignores %s", async (_name, bad) => {
-    const lookup = await loadNearestPlaces("https://x.test", bundle(), serve(bad));
+    const { snapshots, fetchImpl } = await publish(bad);
+    const lookup = await loadNearestPlaces("https://x.test", snapshots, fetchImpl);
+    expect(lookup(AREAS[0]!)).toEqual({});
+  });
+
+  it("ignores another build's names, even if its walking times are the same", async () => {
+    const { fetchImpl } = await publish(bytes);
+    // Change a letter of a school's name, as when it is renamed.
+    const { snapshots } = await publish(change(bytes, bytes.length - 1, 76));
+    const lookup = await loadNearestPlaces("https://x.test", snapshots, fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledOnce();
     expect(lookup(AREAS[0]!)).toEqual({});
   });
 
   it("asks for nothing when the snapshot has no names", async () => {
-    const fetchImpl = serve(bytes);
-    const lookup = await loadNearestPlaces("https://x.test", bundle(false), fetchImpl);
+    const { fetchImpl } = await publish(bytes);
+    const lookup = await loadNearestPlaces("https://x.test", bundle(), fetchImpl);
     expect(lookup(AREAS[0]!)).toEqual({});
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -103,7 +117,7 @@ describe("loadNearestPlaces", async () => {
   it("reports a failed download, so that it can be tried again", async () => {
     const fetchImpl = async () => new Response(null, { status: 503 });
     await expect(
-      loadNearestPlaces("https://x.test", bundle(), fetchImpl),
+      loadNearestPlaces("https://x.test", bundle("0f".repeat(32)), fetchImpl),
     ).rejects.toThrow("503");
   });
 });

@@ -236,7 +236,7 @@ export function createRouterWorkerHandler(
             hasBuses: initResult.hasBuses,
             hasCrime: railEngine ? railEngine.hasCrime : true,
             ...(initResult.railEngine &&
-            snapshots?.manifest?.hasPlaces &&
+            snapshots?.manifest?.placesSha256 &&
             snapshots.neighbourhood
               ? { hasPlaces: true }
               : {}),

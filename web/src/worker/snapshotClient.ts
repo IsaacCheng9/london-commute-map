@@ -176,7 +176,8 @@ export interface SnapshotManifest {
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
   readonly hasNeighbourhood?: boolean;
-  readonly hasPlaces?: boolean;
+  /** SHA-256 of places.bin in hexadecimal, if the snapshot has one. */
+  readonly placesSha256?: string;
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   readonly sources?: Readonly<Record<string, string>>;
 }
@@ -1003,9 +1004,14 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hasNeighbourhood = raw.hasNeighbourhood;
   }
 
-  const { hasPlaces } = raw;
-  if (hasPlaces !== undefined && typeof hasPlaces !== "boolean") {
-    throw new Error('Invalid snapshot manifest: "hasPlaces" must be a boolean.');
+  const { placesSha256 } = raw;
+  if (
+    placesSha256 !== undefined &&
+    (typeof placesSha256 !== "string" || !/^[0-9a-f]{64}$/.test(placesSha256))
+  ) {
+    throw new Error(
+      'Invalid snapshot manifest: "placesSha256" must be 64 lowercase hexadecimal characters.',
+    );
   }
 
   let sources: Record<string, string> | undefined;
@@ -1046,7 +1052,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(hasBuses !== undefined ? { hasBuses } : {}),
     ...(hasCrime !== undefined ? { hasCrime } : {}),
     ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
-    ...(hasPlaces !== undefined ? { hasPlaces } : {}),
+    ...(placesSha256 !== undefined ? { placesSha256 } : {}),
     ...(rentTrends ? { rentTrends } : {}),
     ...(sources ? { sources } : {}),
   };
