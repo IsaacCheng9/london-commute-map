@@ -730,12 +730,12 @@ describe("current home in the app", () => {
     await answerAll(false);
     const row = () => el('tr[data-metric="home"]').textContent;
     expect(row()).toContain("\u2026");
-    const button = el(".comparison-col__select");
-    button.focus();
+    const menu = el(".comparison-table select");
+    menu.focus();
     await vi.advanceTimersByTimeAsync(300);
     await answerAll();
     expect(row()).toMatch(/commute|min/);
-    expect(document.activeElement).toBe(button);
+    expect(document.activeElement).toBe(menu);
   });
 
   it("waits again when buses are turned back on while they load", async () => {

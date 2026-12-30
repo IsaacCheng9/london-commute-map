@@ -754,10 +754,15 @@ export class ComparisonPanel {
   }
 
   private renderTable(view: ComparisonPanelViewState): void {
-    // Keep the current rows, buttons included, when only quick trips change.
+    // Keep the current rows, buttons included, when only quick trips or home
+    // change. New quick trips go before `access`, and `home` is swapped.
     const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
+    const oldHome = view.only === "home" && view.homeView?.home
+      ? this.tableWrapEl.querySelector('[data-metric="home"]')
+      : null;
+    const keepRows = access !== null || oldHome !== null;
     let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
     for (const cell of view.cells) {
@@ -1135,7 +1140,7 @@ export class ComparisonPanel {
         ),
       );
       // Leave the menus in the live table when this one will be thrown away.
-      if (!access) {
+      if (!keepRows) {
         const active = document.activeElement;
         const labelTh = tbody.lastElementChild!.querySelector("th")!;
         // Name the row without reading out every choice in the menus.
@@ -1390,7 +1395,7 @@ export class ComparisonPanel {
       const school = document.createElement("span");
       school.textContent = schoolLabel;
       const button =
-        schoolWalks && !access
+        schoolWalks && !keepRows
           ? this.handlers.schoolTrigger?.(schoolWalks)
           : undefined;
       // Moving the button to the new table drops its focus.
@@ -1785,14 +1790,9 @@ export class ComparisonPanel {
       costBody.append(tr);
     }
 
-    if (view.only === "home") {
-      // Keep the other rows, as replacing a focused button loses the focus.
-      const old = this.tableWrapEl.querySelector('[data-metric="home"]');
-      const row = table.querySelector('[data-metric="home"]');
-      if (old && row) {
-        old.replaceWith(row);
-        return;
-      }
+    if (oldHome) {
+      oldHome.replaceWith(table.querySelector('[data-metric="home"]')!);
+      return;
     }
     if (access) {
       // Keep the buttons in place, so a click that commits a rename lands.
