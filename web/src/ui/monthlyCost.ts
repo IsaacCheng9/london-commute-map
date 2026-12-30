@@ -2,8 +2,23 @@ import {
   getMonthlyCouncilTaxGbp,
   type HexExplanation,
   type RouteLeg,
+  type TransitMode,
 } from "../worker/types";
-import { getFareZone, OUTSIDE_ZONES } from "./fareZones";
+import {
+  getChargedZones,
+  getFareZone,
+  isOneFareChange,
+  OUTSIDE_ZONES,
+} from "./fareZones";
+
+/*
+ * Update every price in this file when TfL changes fares, usually each March.
+ * As of 30 December 2026, TfL's draft budget assumes a 4.2% rise in March
+ * 2027, but the Mayor has not announced any new prices:
+ * https://www.london.gov.uk/tfl-fares-increase-expected-soon
+ */
+
+type PricesByZone = Readonly<Record<number, Readonly<Record<number, number>>>>;
 
 /**
  * Adult monthly Travelcard prices in GBP by lowest then highest zone, so
@@ -14,9 +29,7 @@ import { getFareZone, OUTSIDE_ZONES } from "./fareZones";
  * start date:
  * https://www.london.gov.uk/md3464-march-2026-transport-london-fare-changes
  */
-export const TRAVELCARD_GBP: Readonly<
-  Record<number, Readonly<Record<number, number>>>
-> = {
+export const TRAVELCARD_GBP: PricesByZone = {
   1: { 1: 171.7, 2: 171.7, 3: 201.6, 4: 246.6, 5: 293.4, 6: 313.4, 7: 341.4, 8: 402.9, 9: 447 },
   2: { 2: 128.7, 3: 128.7, 4: 142.5, 5: 170.9, 6: 214.7, 7: 222.4, 8: 303, 9: 303 },
   3: { 3: 128.7, 4: 128.7, 5: 142.5, 6: 170.9, 7: 222.4, 8: 303, 9: 303 },
@@ -38,6 +51,50 @@ export const TRAVELCARD_GBP: Readonly<
  */
 export const BUS_TRAM_PASS_GBP = 100.3;
 
+/** Adult pay as you go bus or tram fare in GBP, from the same page and date. */
+export const BUS_TRAM_FARE_GBP = 1.85;
+
+/** Most that buses and trams cost in a day, with or without rail trips. */
+export const BUS_TRAM_DAILY_CAP_GBP = 5.55;
+
+/** The Hopper fare makes more buses and trams free for an hour. */
+const HOPPER_MINS = 60;
+
+/**
+ * Adult peak pay as you go fares in GBP for one TfL rail journey, by lowest
+ * then highest zone travelled through.
+ *
+ * Source: Tables A1 and A4 of TfL's advice for Mayor's decision MD3464, in
+ * force from 1 March 2026: https://www.london.gov.uk/media/111831/download
+ * Check a pair of stations at https://tfl.gov.uk/fares/find-fares.
+ */
+export const PEAK_FARE_GBP: PricesByZone = {
+  1: { 1: 3.1, 2: 3.6, 3: 3.9, 4: 4.8, 5: 5.3, 6: 5.9, 7: 7.1, 8: 8.7, 9: 8.8 },
+  2: { 2: 2.3, 3: 2.5, 4: 3.2, 5: 3.4, 6: 3.8, 7: 5.2, 8: 5.9, 9: 5.9 },
+  3: { 3: 2.3, 4: 2.5, 5: 3.2, 6: 3.4, 7: 4.2, 8: 5.1, 9: 5.3 },
+  4: { 4: 2.3, 5: 2.5, 6: 3.2, 7: 3.4, 8: 4.2, 9: 4.3 },
+  5: { 5: 2.3, 6: 2.5, 7: 3.1, 8: 3.4, 9: 3.7 },
+  6: { 6: 2.3, 7: 2.3, 8: 3.1, 9: 3.2 },
+  7: { 7: 2.1, 8: 2.3, 9: 2.4 },
+  8: { 8: 2.1, 9: 2.3 },
+  9: { 9: 2.1 },
+};
+
+/**
+ * Adult peak daily caps in GBP by highest zone, starting at Zone 1. They cover
+ * buses and trams too, and come from the same PDF as the Travelcards.
+ *
+ * Leave out the weekly caps that cover every zone of a trip. A monthly ticket
+ * costs 3.84 weekly caps and a month has 4.33 weeks, so the ticket is already
+ * cheaper by the time one of those applies.
+ */
+export const DAILY_CAP_GBP = [
+  8.9, 8.9, 10.5, 12.8, 15.3, 16.3, 17.8, 21, 23.3,
+] as const;
+
+/** Five days a week, in months of 52/12 weeks. */
+const COMMUTE_DAYS_PER_MONTH = (5 * 52) / 12;
+
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
   readonly gbp: number | null;
@@ -52,15 +109,16 @@ export interface MonthlyTotal {
   readonly parts: string;
 }
 
-/** Return the cheapest Travelcard that covers every station's zone. */
-export function getTravelcard(
+/** Return the cheapest zones in a price table that cover every station. */
+export function getCheapestRange(
   stationZones: readonly string[],
+  prices: PricesByZone,
 ): { gbp: number; low: number; high: number } {
   const options = stationZones.map((zone) => zone.split("/").map(Number));
   let best = { gbp: Infinity, low: 1, high: 9 };
   for (let low = 1; low <= 9; low += 1) {
     for (let high = low; high <= 9; high += 1) {
-      const gbp = TRAVELCARD_GBP[low]![high]!;
+      const gbp = prices[low]![high]!;
       // A boundary station counts as whichever of its zones is cheaper, so it
       // only needs one of them inside the range.
       const covered = options.every((zones) =>
@@ -76,7 +134,40 @@ export function getTravelcard(
   return best;
 }
 
-/** Price one person's monthly ticket for a single route. */
+function formatZones({ low, high }: { low: number; high: number }): string {
+  return low === high ? `Zone ${low}` : `Zones ${low}-${high}`;
+}
+
+/** Return why TfL's zone fares do not apply at a stop, or null if they do. */
+function getFareException(
+  mode: TransitMode,
+  stop: string,
+  zone: string,
+): string | null {
+  if (mode === "national_rail") return "National Rail fares are not included";
+  if (mode === "tube" || mode === "dlr") return null;
+  // The Elizabeth line charges more to Heathrow, and some Overground and
+  // Elizabeth line stations beyond Zone 6 have their own fares. The Overground
+  // from Kenton to Wembley Central is also 10p cheaper to Euston, which is too
+  // small to lose the price over.
+  if (stop.startsWith("Heathrow")) return `Special fares apply at ${stop}`;
+  return parseInt(zone, 10) > 6 ? `Fare not confirmed for ${stop}` : null;
+}
+
+/** Count the fares for buses and trams boarded at these times in minutes. */
+function countBusFares(boardings: readonly number[]): number {
+  let hopperEnd = -Infinity;
+  return boardings.filter((mins) => {
+    if (mins < hopperEnd) return false;
+    hopperEnd = mins + HOPPER_MINS;
+    return true;
+  }).length;
+}
+
+/**
+ * Price one person's five-day commute on a single route, using pay as you go
+ * or a monthly ticket, whichever is cheaper. Assume peak fares both ways.
+ */
 export function getRouteTravelCost(
   legs: readonly RouteLeg[],
   walkMins: number | undefined,
@@ -84,48 +175,84 @@ export function getRouteTravelCost(
   if (walkMins === undefined) return { gbp: null, note: "No route available" };
   const rides = legs.filter((leg) => leg.mode !== undefined);
   if (rides.length === 0) {
-    return { gbp: 0, note: "No ticket needed, you can walk" };
+    return { gbp: 0, note: "No ticket needed" };
   }
   if (rides.some((leg) => leg.mode === "river_bus")) {
-    return { gbp: null, note: "Travelcards do not cover River Bus" };
-  }
-  const railLegs = rides.filter(
-    (leg) => leg.mode !== "bus" && leg.mode !== "tram",
-  );
-  if (railLegs.length === 0) {
-    return { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
+    return { gbp: null, note: "River Bus fares are not included" };
   }
 
-  const zones: string[] = [];
-  // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
-  if (rides.some((leg) => leg.mode === "tram")) zones.push("3/4/5/6");
-  for (const leg of railLegs) {
-    // Without the stops passed on the way, a ride through Zone 1 could look
-    // like one that avoids it, so give no price instead of one too low.
-    if (!leg.viaStops) {
-      return { gbp: null, note: "Stops on this route are not known" };
-    }
-    for (const stop of [leg.fromStop, ...leg.viaStops, leg.toStop]) {
-      const zone = getFareZone(stop);
-      if (zone === undefined) {
-        return { gbp: null, note: `Zone not known for ${stop}` };
+  // Changing trains keeps one fare going, but a bus or tram ride in between
+  // starts another, and so does a walk to a station that TfL does not link.
+  const railJourneys: string[][] = [];
+  let lastRailStop: string | undefined;
+  const boardings: number[] = [];
+  const homeBoardings: number[] = [];
+  let mins = 0;
+  for (const leg of legs) {
+    // Use the timetable's times when known, so that waits count.
+    const start = leg.departureMins ?? mins;
+    mins = start + leg.durationMins;
+    if (leg.mode === "bus" || leg.mode === "tram") {
+      lastRailStop = undefined;
+      boardings.push(start);
+      // The trip home runs in reverse, so it boards where this ride ends.
+      homeBoardings.unshift(-mins);
+    } else if (leg.mode !== undefined) {
+      // Without the stops passed on the way, a ride through Zone 1 could look
+      // like one that avoids it, so give no price instead of one too low.
+      if (!leg.viaStops) {
+        return { gbp: null, note: "Stops on this route are not known" };
       }
-      if (zone === OUTSIDE_ZONES) {
-        return { gbp: null, note: `${stop} is outside Zones 1-9` };
+      if (!lastRailStop || !isOneFareChange(lastRailStop, leg.fromStop)) {
+        railJourneys.push([]);
       }
-      zones.push(zone);
+      lastRailStop = leg.toStop;
+      for (const stop of [leg.fromStop, ...leg.viaStops, leg.toStop]) {
+        const zone = getFareZone(stop);
+        if (zone === undefined) {
+          return { gbp: null, note: `Zone not known for ${stop}` };
+        }
+        if (zone === OUTSIDE_ZONES) {
+          return { gbp: null, note: `${stop} is outside Zones 1-9` };
+        }
+        const exception = getFareException(leg.mode, stop, zone);
+        if (exception) return { gbp: null, note: exception };
+        railJourneys.at(-1)!.push(stop);
+      }
     }
   }
-  const { gbp, low, high } = getTravelcard(zones);
-  return {
-    gbp,
-    note: `${low === high ? `Zone ${low}` : `Zones ${low}-${high}`} Travelcard`,
-  };
+
+  const railZones = railJourneys.flat().map((stop) => getFareZone(stop)!);
+  const paidFor: string[] = (["bus", "tram"] as const).filter((mode) =>
+    rides.some((leg) => leg.mode === mode),
+  );
+  const busFares = countBusFares(boardings) + countBusFares(homeBoardings);
+  let dailyGbp = Math.min(busFares * BUS_TRAM_FARE_GBP, BUS_TRAM_DAILY_CAP_GBP);
+  let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
+  if (railZones.length > 0) {
+    for (const stops of railJourneys) {
+      const zones = getChargedZones(stops);
+      dailyGbp += 2 * getCheapestRange(zones, PEAK_FARE_GBP).gbp;
+    }
+    // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
+    const card = getCheapestRange(
+      paidFor.includes("tram") ? [...railZones, "3/4/5/6"] : railZones,
+      TRAVELCARD_GBP,
+    );
+    const range = getCheapestRange(railZones, PEAK_FARE_GBP);
+    dailyGbp = Math.min(dailyGbp, DAILY_CAP_GBP[range.high - 1]!);
+    paidFor.unshift(formatZones(range));
+    ticket = { gbp: card.gbp, note: `${formatZones(card)} Travelcard` };
+  }
+  const gbp = Math.round(dailyGbp * COMMUTE_DAYS_PER_MONTH * 100) / 100;
+  return gbp < ticket.gbp
+    ? { gbp, note: `Pay as you go, ${paidFor.join(" + ")}` }
+    : ticket;
 }
 
 /**
- * Price monthly travel for an area. With two workplaces, add one ticket for
- * each, because the rent and council tax are for the whole home.
+ * Price monthly travel for an area. With two workplaces, add the cheaper option
+ * for each, because the rent and council tax are for the whole home.
  */
 export function getTravelCost(
   exp: HexExplanation,

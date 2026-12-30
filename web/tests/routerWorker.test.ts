@@ -963,6 +963,7 @@ describe("routerWorker message handler", () => {
             from_stop_name: "Canary Wharf (Jubilee)",
             to_stop_id: 3,
             to_stop_name: "King's Cross St. Pancras (Victoria)",
+            departure_mins: 490,
             duration_mins: 10,
             p_cancel_bps: 20,
             p90_delay_s: 60,
@@ -1042,6 +1043,7 @@ describe("routerWorker message handler", () => {
           {
             routeName: "Jubilee line",
             mode: "tube",
+            departureMins: 490,
             fromCoords: [secondLng, secondLat],
             toCoords: [firstLng, firstLat],
           },

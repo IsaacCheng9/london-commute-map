@@ -164,3 +164,165 @@ export function getFareZone(stationName: string): string | undefined {
   if (stationName.endsWith(" (Bus)")) return undefined;
   return ZONE_BY_STATION.get(stationKey(stationName));
 }
+
+/** Name a pair in either order. The demo joins Bank and Monument in one name. */
+const pairKey = (a: string, b: string) =>
+  [a, b]
+    .map((name) => stationKey(name).replace(/^bankmonument$/, "bank"))
+    .sort()
+    .join();
+
+/**
+ * Short trips that TfL charges as Zone 1 only. Its fares API gave this price
+ * for all of them on 30 December 2026. All but three from Moorgate are on its
+ * 2018 list: https://www.whatdotheyknow.com/request/482938. Some Overground
+ * stations that share a name cost more, so check the mode before loading them.
+ */
+export const ZONE_1_FARE_PAIRS: ReadonlySet<string> = new Set(
+  Object.entries({
+    "Barons Court": "Gloucester Road; High Street Kensington; South Kensington",
+    Bermondsey: "London Bridge",
+    "Bethnal Green": `
+      Aldgate; Aldgate East; Bank; Liverpool Street; Monument; Moorgate; Tower
+      Hill`,
+    "Caledonian Road": `
+      Euston; Euston Square; King's Cross St Pancras; Russell Square; Warren
+      Street`,
+    "Camden Town": `
+      Euston; Euston Square; Goodge Street; King's Cross St Pancras; Oxford
+      Circus; Russell Square; Tottenham Court Road; Warren Street`,
+    "Chalk Farm": "Euston; King's Cross St Pancras; Warren Street",
+    "Dalston Junction": "Shoreditch High Street",
+    "Fulham Broadway": `
+      Gloucester Road; High Street Kensington; South Kensington`,
+    Haggerston: "Shoreditch High Street",
+    Hammersmith: "Gloucester Road; High Street Kensington",
+    "Highbury & Islington": "King's Cross St Pancras",
+    "Holland Park": `
+      Bayswater; Earl's Court; Edgware Road; Gloucester Road; High Street
+      Kensington; Lancaster Gate; Paddington; Queensway`,
+    "Holloway Road": "King's Cross St Pancras",
+    Kennington: `
+      Bank; Borough; Charing Cross; Embankment; Lambeth North; London Bridge;
+      Monument; Waterloo`,
+    Kensington: "Gloucester Road; High Street Kensington; South Kensington",
+    "Kentish Town": "Euston; King's Cross St Pancras; Warren Street",
+    "Kilburn Park": "Edgware Road; Paddington",
+    "Ladbroke Grove": "Edgware Road; Paddington",
+    "Latimer Road": "Paddington",
+    Limehouse: "Tower Gateway; Tower Hill",
+    "Maida Vale": `
+      Baker Street; Bayswater; Edgware Road; Marylebone; Paddington`,
+    "Mile End": "Aldgate East",
+    "Mornington Crescent": `
+      Angel; Bond Street; Euston; Euston Square; Goodge Street; Great Portland
+      Street; King's Cross St Pancras; Leicester Square; Oxford Circus; Regent's
+      Park; Russell Square; Tottenham Court Road; Warren Street`,
+    Oval: "Borough; Lambeth North; Waterloo",
+    "Parsons Green": "Gloucester Road",
+    Rotherhithe: "Aldgate East",
+    "Royal Oak": `
+      Baker Street; Bayswater; Edgware Road; Great Portland Street; Kilburn
+      Park; Maida Vale; Marylebone; Paddington; Queensway; Regent's Park`,
+    Shadwell: `
+      Aldgate; Aldgate East; Liverpool Street; Moorgate; Shoreditch High Street;
+      Tower Gateway; Tower Hill`,
+    "Shepherd's Bush": `
+      Bayswater; High Street Kensington; Lancaster Gate; Queensway`,
+    "St John's Wood": `
+      Baker Street; Edgware Road; Great Portland Street; Marylebone; Regent's
+      Park`,
+    "Stepney Green": `
+      Aldgate; Aldgate East; Liverpool Street; Moorgate; Tower Gateway; Tower
+      Hill`,
+    Stockwell: "Pimlico",
+    "Swiss Cottage": "Baker Street",
+    Wapping: `
+      Aldgate East; Liverpool Street; Moorgate; Shoreditch High Street`,
+    "Warwick Avenue": `
+      Baker Street; Bayswater; Edgware Road; Ladbroke Grove; Marylebone; Notting
+      Hill Gate; Paddington; Royal Oak`,
+    "West Brompton": `
+      Gloucester Road; High Street Kensington; Notting Hill Gate; South
+      Kensington`,
+    "West Kensington": `
+      Gloucester Road; High Street Kensington; Notting Hill Gate; South
+      Kensington`,
+    "Westbourne Park": `
+      Bayswater; Edgware Road; Maida Vale; Marylebone; Paddington; Warwick
+      Avenue`,
+    Whitechapel: `
+      Aldgate; Aldgate East; Bank; Barbican; Cannon Street; Farringdon;
+      Liverpool Street; London Bridge; Mansion House; Monument; Moorgate; Old
+      Street; Shoreditch High Street; St Paul's; Tower Gateway; Tower Hill`,
+    "Wood Lane": "Paddington",
+  }).flatMap(([a, others]) => others.split(";").map((b) => pairKey(a, b))),
+);
+
+/** Return the zones to charge for a rail journey that calls at these stops. */
+export function getChargedZones(stops: readonly string[]): string[] {
+  return ZONE_1_FARE_PAIRS.has(pairKey(stops[0]!, stops.at(-1)!))
+    ? ["1"]
+    : stops.map((stop) => getFareZone(stop)!);
+}
+
+/**
+ * Stations that TfL lets passengers walk between on one fare. Keep only pairs
+ * that link two Tube, DLR, Overground or Elizabeth line stations, so leave out
+ * Baker Street and Marylebone, which only links the National Rail gates.
+ * "Elizabeth" marks a station where only that line's gates count. The Elizabeth
+ * line also joins Moorgate to Liverpool Street and Farringdon to Barbican inside
+ * the gates, so those pairs are not on TfL's list.
+ *
+ * Source: https://content.tfl.gov.uk/out-of-station-interchanges.xlsx, updated
+ * 7 September 2026 with data up to 1 March 2026. Ignore its time limits: they
+ * allow at least 10 minutes between gates, and the timetable's longest listed
+ * walk takes 8, plus 4 inside the stations.
+ */
+export const ONE_FARE_WALKS: ReadonlySet<string> = new Set(
+  Object.entries({
+    Aldgate: "Aldgate East; Tower Gateway",
+    Archway: "Upper Holloway",
+    Bank: "Cannon Street; Monument",
+    Bayswater: "Queensway",
+    "Bond Street": "Oxford Circus",
+    "Bow Church": "Bow Road",
+    "Camden Road": "Camden Town",
+    "Canary Wharf": "Heron Quays",
+    "Canary Wharf Elizabeth": "Poplar; West India Quay",
+    "Clapham High Street": "Clapham North",
+    "Dalston Junction": "Dalston Kingsland",
+    "Euston Square": "Euston; Warren Street",
+    "Farringdon Elizabeth": "Barbican",
+    "Finchley Road": "Finchley Road & Frognal",
+    "Forest Gate": "Wanstead Park",
+    "Hackney Central": "Hackney Downs",
+    "Hanger Lane": "Park Royal",
+    Ickenham: "West Ruislip",
+    "Kentish Town": "Kentish Town West",
+    Kenton: "Northwick Park",
+    Kilburn: "Brondesbury",
+    "Lancaster Gate": "Paddington Elizabeth",
+    Leytonstone: "Leytonstone High Road",
+    "Manor Park": "Woodgrange Park",
+    Moorgate: "Liverpool Street",
+    "New Cross": "New Cross Gate",
+    "Seven Sisters": "South Tottenham",
+    "Tower Hill": "Tower Gateway",
+    "Walthamstow Central": "Walthamstow Queen's Road",
+    "White City": "Wood Lane",
+    Woolwich: "Woolwich Arsenal",
+  }).flatMap(([a, others]) => others.split(";").map((b) => pairKey(a, b))),
+);
+
+/** Return whether one fare continues when changing trains between two stops. */
+export function isOneFareChange(from: string, to: string): boolean {
+  // Ignore platforms and entrances, so changing within a station always counts.
+  if (stationKey(from) === stationKey(to)) return true;
+  const [a, b] = [from, to].map((stop) =>
+    stop.replace(/( \(Elizabeth[^()]*\))+$/, " Elizabeth"),
+  );
+  return (
+    ONE_FARE_WALKS.has(pairKey(from, to)) || ONE_FARE_WALKS.has(pairKey(a!, b!))
+  );
+}

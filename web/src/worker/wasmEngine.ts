@@ -128,6 +128,7 @@ interface JourneyLeg {
   from_stop_name: string;
   to_stop_id?: number;
   to_stop_name: string;
+  departure_mins?: number;
   duration_mins: number;
   p_cancel_bps: number;
   p90_delay_s: number;
@@ -244,6 +245,7 @@ function routeLeg(
     ...(viaStops ? { viaStops } : {}),
     ...(fromCoords ? { fromCoords } : {}),
     ...(toCoords ? { toCoords } : {}),
+    departureMins: leg.departure_mins,
     durationMins: leg.duration_mins,
     cancelRatePct: leg.p_cancel_bps / 100,
     p90DelayMins: leg.p90_delay_s / 60,

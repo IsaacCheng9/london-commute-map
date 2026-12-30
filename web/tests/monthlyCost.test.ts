@@ -2,15 +2,25 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
-import { getFareZone, OUTSIDE_ZONES } from "../src/ui/fareZones";
+import {
+  getFareZone,
+  isOneFareChange,
+  ONE_FARE_WALKS,
+  OUTSIDE_ZONES,
+  ZONE_1_FARE_PAIRS,
+} from "../src/ui/fareZones";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
+  BUS_TRAM_PASS_GBP,
+  DAILY_CAP_GBP,
   formatHomeZone,
   formatMonthlyGbp,
+  getCheapestRange,
   getMonthlyTotal,
   getRouteTravelCost,
   getTravelCost,
-  getTravelcard,
+  PEAK_FARE_GBP,
+  TRAVELCARD_GBP,
 } from "../src/ui/monthlyCost";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
@@ -29,6 +39,7 @@ function leg(
   toStop: string,
   viaStops: readonly string[] | undefined = [],
   mode: TransitMode = "tube",
+  durationMins = 10,
 ): RouteLeg {
   return {
     routeName: "Test line",
@@ -36,7 +47,7 @@ function leg(
     fromStop,
     toStop,
     viaStops,
-    durationMins: 10,
+    durationMins,
     cancelRatePct: 1,
     p90DelayMins: 2,
   };
@@ -139,7 +150,7 @@ describe("getFareZone", () => {
   });
 });
 
-describe("getTravelcard", () => {
+describe("getCheapestRange", () => {
   // Copy of the Monthly column of TfL's "Adult rate prices 2026" PDF.
   it.each([
     [1, [171.7, 171.7, 201.6, 246.6, 293.4, 313.4, 341.4, 402.9, 447]],
@@ -151,59 +162,326 @@ describe("getTravelcard", () => {
     [7, [160.9, 271.5, 271.5]],
     [8, [271.5, 271.5]],
     [9, [271.5]],
-  ])("prices every range starting at Zone %i", (low, prices) => {
+  ])("prices every Travelcard starting at Zone %i", (low, prices) => {
     prices.forEach((gbp, index) => {
       const high = low + index;
-      expect(getTravelcard([String(low), String(high)])).toEqual({
-        gbp,
-        low,
-        high,
-      });
+      expect(
+        getCheapestRange([String(low), String(high)], TRAVELCARD_GBP),
+      ).toEqual({ gbp, low, high });
+    });
+  });
+
+  // Copy of the March 2026 peak column of Tables A1 and A4 in TfL's fares
+  // advice, laid out by lowest then highest zone.
+  it.each([
+    [1, [3.1, 3.6, 3.9, 4.8, 5.3, 5.9, 7.1, 8.7, 8.8]],
+    [2, [2.3, 2.5, 3.2, 3.4, 3.8, 5.2, 5.9, 5.9]],
+    [3, [2.3, 2.5, 3.2, 3.4, 4.2, 5.1, 5.3]],
+    [4, [2.3, 2.5, 3.2, 3.4, 4.2, 4.3]],
+    [5, [2.3, 2.5, 3.1, 3.4, 3.7]],
+    [6, [2.3, 2.3, 3.1, 3.2]],
+    [7, [2.1, 2.3, 2.4]],
+    [8, [2.1, 2.3]],
+    [9, [2.1]],
+  ])("prices every peak fare starting at Zone %i", (low, prices) => {
+    prices.forEach((gbp, index) => {
+      const zones = [String(low), String(low + index)];
+      expect(getCheapestRange(zones, PEAK_FARE_GBP).gbp).toBe(gbp);
     });
   });
 
   it("uses the cheaper zone of a boundary station for each journey", () => {
-    expect(getTravelcard(["2/3", "1"])).toMatchObject({ low: 1, high: 2 });
-    expect(getTravelcard(["2/3", "4"])).toMatchObject({ low: 3, high: 4 });
-    expect(getTravelcard(["2/3", "2/3"])).toMatchObject({ gbp: 128.7 });
+    const range = (...zones: string[]) =>
+      getCheapestRange(zones, TRAVELCARD_GBP);
+    expect(range("2/3", "1")).toMatchObject({ low: 1, high: 2 });
+    expect(range("2/3", "4")).toMatchObject({ low: 3, high: 4 });
+    expect(range("2/3", "2/3")).toMatchObject({ gbp: 128.7 });
   });
 });
 
+describe("caps", () => {
+  // Copy of the Monday to Sunday caps in TfL's "Adult rate prices 2026" PDF.
+  const WEEKLY_CAPS = [
+    [44.7, 44.7, 52.5, 64.2, 76.4, 81.6, 88.9, 104.9, 116.4],
+    [33.5, 33.5, 37.1, 44.5, 55.9, 57.9, 78.9, 78.9],
+    [33.5, 33.5, 37.1, 44.5, 57.9, 78.9, 78.9],
+    [33.5, 33.5, 37.1, 41.9, 70.7, 70.7],
+    [33.5, 33.5, 41.9, 70.7, 70.7],
+    [33.5, 41.9, 70.7, 70.7],
+    [41.9, 70.7, 70.7],
+    [70.7, 70.7],
+  ];
+
+  it("only leaves out caps that cost more than the monthly ticket", () => {
+    WEEKLY_CAPS.forEach((caps, index) => {
+      const low = index + 1;
+      caps.forEach((cap, offset) => {
+        expect((cap * 52) / 12).toBeGreaterThan(
+          TRAVELCARD_GBP[low]![low + offset]!,
+        );
+      });
+    });
+    // Compare the bus and tram cap of 26.10 a week.
+    expect((26.1 * 52) / 12).toBeGreaterThan(BUS_TRAM_PASS_GBP);
+    // A tram can need a wider Travelcard than the cap, but five days at the
+    // Zones 1-2 daily cap stay below the weekly one.
+    expect(5 * DAILY_CAP_GBP[1]).toBeLessThan(WEEKLY_CAPS[0]![1]!);
+  });
+});
+
+// Work out expected prices as fare x 2 trips x 5 days x 52 weeks / 12 months.
 describe("getRouteTravelCost", () => {
-  it("includes zones passed on the way, not just where the ride ends", () => {
-    expect(
-      getRouteTravelCost([leg("Finsbury Park", "Brixton", ["Victoria"])], 5),
-    ).toEqual({ gbp: 171.7, note: "Zones 1-2 Travelcard" });
-    expect(getRouteTravelCost([leg("Stratford", "Canary Wharf")], 5)).toEqual({
-      gbp: 128.7,
-      note: "Zone 2 Travelcard",
-    });
-  });
-
-  it("covers buses with the rail Travelcard and prices bus-only routes as a pass", () => {
-    const bus = leg("Hill (Bus)", "Brixton (Bus)", undefined, "bus");
-    expect(
-      getRouteTravelCost([bus, leg("Brixton", "Victoria")], 5).gbp,
-    ).toBe(171.7);
-    expect(getRouteTravelCost([bus], 5)).toEqual({
-      gbp: 100.3,
-      note: "Bus & Tram Pass",
-    });
-  });
-
+  const bus = leg("Hill (Bus)", "Brixton (Bus)", undefined, "bus");
+  const walk = { ...leg("Hill", "Hill"), mode: undefined };
   const tram = leg("Wimbledon Tram", "West Croydon", [], "tram");
   const bus109 = {
     ...leg("West Croydon (Bus)", "Brixton (Bus)", [], "bus"),
     routeName: "109",
   };
 
-  it("uses a Bus & Tram Pass for the tram alone or with a bus", () => {
+  it("uses pay as you go when it is cheaper than the Travelcard", () => {
+    // 3.60 a trip is 156.00 a month, against 171.70.
+    expect(getRouteTravelCost([leg("Brixton", "Victoria")], 5)).toEqual({
+      gbp: 156,
+      note: "Pay as you go, Zones 1-2",
+    });
+  });
+
+  it("uses the Travelcard when it is cheaper than pay as you go", () => {
+    // 5.20 a trip is 225.33 a month, against 222.40.
+    expect(
+      getRouteTravelCost([leg("Watford", "Finchley Road", ["Moor Park"])], 5),
+    ).toEqual({ gbp: 222.4, note: "Zones 2-7 Travelcard" });
+  });
+
+  it("includes zones passed on the way, not just where the ride ends", () => {
+    expect(
+      getRouteTravelCost([leg("Finsbury Park", "Brixton", ["Victoria"])], 5),
+    ).toEqual({ gbp: 156, note: "Pay as you go, Zones 1-2" });
+  });
+
+  it("charges less for a route that avoids Zone 1", () => {
+    // 2.50 a trip through Zones 2-3, against 3.90 through Zones 1-3.
+    const direct = leg("Tooting Bec", "Stockwell", ["Clapham South"]);
+    const viaBank = leg("Tooting Bec", "Mile End", ["Bank"]);
+    expect(getRouteTravelCost([direct], 5)).toEqual({
+      gbp: 108.33,
+      note: "Pay as you go, Zones 2-3",
+    });
+    expect(getRouteTravelCost([viaBank], 5)).toEqual({
+      gbp: 169,
+      note: "Pay as you go, Zones 1-3",
+    });
+  });
+
+  it.each([
+    ["Camden Town", "Tottenham Court Road", 134.33],
+    ["Highbury & Islington (Victoria)", "King's Cross St. Pancras", 134.33],
+    ["Oval", "Waterloo", 134.33],
+    ["Shadwell (DLR)", "Tower Gateway (DLR)", 134.33],
+    ["Stepney Green", "Moorgate", 134.33],
+    ["Whitechapel", "Bank / Monument", 134.33],
+    ["Brixton", "Victoria", 156],
+    ["Camden Town", "Leicester Square", 156],
+  ])("charges TfL's fare from %s to %s both ways round", (from, to, gbp) => {
+    // Short trips into Zone 1 can cost 3.10 instead of 3.60.
+    const note = "Pay as you go, Zones 1-2";
+    expect(getRouteTravelCost([leg(from, to)], 5)).toEqual({ gbp, note });
+    expect(getRouteTravelCost([leg(to, from)], 5)).toEqual({ gbp, note });
+  });
+
+  it("uses the first and last station when a cheaper pair changes trains", () => {
+    const legs = [leg("Camden Town", "Euston"), leg("Euston", "Oxford Circus")];
+    expect(getRouteTravelCost(legs, 5).gbp).toBe(134.33);
+    // Neither part of this trip sets the fare, even though each is a pair.
+    const longer = [leg("Camden Town", "Euston"), leg("Euston", "Brixton")];
+    expect(getRouteTravelCost(longer, 5).gbp).toBe(156);
+  });
+
+  it("still applies the cap and Travelcard to a cheaper pair", () => {
+    // 1.85 + 3.10 a trip meets the 8.90 daily cap, or 192.83 a month.
+    const tube = leg("Oval", "Waterloo", ["Kennington"]);
+    expect(getRouteTravelCost([bus, tube], 5).gbp).toBe(171.7);
+    expect(getRouteTravelCost([tram, bus109, tube], 5).gbp).toBe(192.83);
+  });
+
+  it("only lists cheaper pairs between stations it knows", () => {
+    expect(ZONE_1_FARE_PAIRS.size).toBe(166);
+    const names = [...ZONE_1_FARE_PAIRS].flatMap((pair) => pair.split(","));
+    expect(names.filter((name) => !getFareZone(name))).toEqual([]);
+  });
+
+  it("counts a boundary station as its cheaper zone", () => {
+    // Stratford is in Zones 2 and 3: 2.30, 3.60 and 2.30 a trip.
+    const price = (to: string) =>
+      getRouteTravelCost([leg("Stratford", to)], 5);
+    expect(price("Canary Wharf")).toEqual({
+      gbp: 99.67,
+      note: "Pay as you go, Zone 2",
+    });
+    expect(price("Bank")).toEqual({
+      gbp: 156,
+      note: "Pay as you go, Zones 1-2",
+    });
+    expect(price("Leyton")).toEqual({
+      gbp: 99.67,
+      note: "Pay as you go, Zone 3",
+    });
+  });
+
+  it("charges one fare for changing trains, even on foot", () => {
+    const legs = [leg("Brixton", "Stockwell"), walk, leg("Stockwell", "Bank")];
+    expect(getRouteTravelCost(legs, 5).gbp).toBe(156);
+  });
+
+  it("charges a second fare for a walk that TfL does not link", () => {
+    // 3.10 + 5.90 a trip meets the 16.30 daily cap, or 353.17 a month, so the
+    // Travelcard wins. One 5.90 fare would be 255.67.
+    const home = leg("Victoria (Victoria)", "Warren Street (Victoria)");
+    const met = "(Circle, Hammersmith & City, Metropolitan)";
+    const from = (stop: string) =>
+      leg(`${stop} ${met}`, "Northwood Hills (Metropolitan)");
+    const legs = [home, walk, from("Great Portland Street")];
+    const card = { gbp: 313.4, note: "Zones 1-6 Travelcard" };
+    expect(getRouteTravelCost(legs, 5)).toEqual(card);
+    const linked = [home, walk, from("Euston Square")];
+    expect(getRouteTravelCost(linked, 5)).toEqual({
+      gbp: 255.67,
+      note: "Pay as you go, Zones 1-6",
+    });
+  });
+
+  it("adds both pay as you go fares either side of an unlinked walk", () => {
+    // 2.10 + 2.10 a trip is 182.00 a month, against 271.50.
+    const legs = [
+      leg("Chesham", "Amersham"),
+      walk,
+      leg("Bushey", "Watford High Street"),
+    ];
+    expect(getRouteTravelCost(legs, 5)).toEqual({
+      gbp: 182,
+      note: "Pay as you go, Zones 8-9",
+    });
+  });
+
+  it.each([
+    // Different platforms, entrances or names for one station.
+    ["Bank (Northern)", "Bank DLR (DLR)", true],
+    [
+      "Edgware Road (Bakerloo line) (Bakerloo)",
+      "Edgware Road (Circle line) (Circle, District, Hammersmith & City)",
+      true,
+    ],
+    ["Canary Wharf (Jubilee)", "Canary Wharf (Elizabeth line) (Elizabeth)", true],
+    // Stations on TfL's list.
+    ["Bank DLR (DLR)", "Monument (Circle, District)", true],
+    ["Tower Gateway (DLR)", "Aldgate (Circle, Metropolitan)", true],
+    ["Walthamstow Central (Weaver)", "Walthamstow Queens Road (Suffragette)", true],
+    ["Forest Gate (Elizabeth)", "Wanstead Park (Suffragette)", true],
+    ["Woolwich (Elizabeth line) (Elizabeth)", "Woolwich Arsenal (DLR)", true],
+    // Only the Elizabeth line's gates are on the list.
+    ["Lancaster Gate (Central)", "Paddington (Elizabeth)", true],
+    ["Lancaster Gate (Central)", "Paddington (Bakerloo)", false],
+    ["Canary Wharf (Elizabeth line) (Elizabeth)", "Poplar (DLR)", true],
+    ["Canary Wharf (Jubilee)", "Poplar (DLR)", false],
+    // The Elizabeth line joins these inside the gates.
+    ["Farringdon (Elizabeth line) (Elizabeth)", "Barbican (Circle, Metropolitan)", true],
+    ["Farringdon (Circle, Metropolitan)", "Barbican (Circle, Metropolitan)", false],
+    // Only the National Rail gates are on the list.
+    ["Baker Street (Jubilee)", "Marylebone (Bakerloo)", false],
+    ["Charing Cross (Northern)", "Embankment (Circle, District)", false],
+    ["Aldgate (Circle, Metropolitan)", "Tower Hill (Circle, District)", false],
+    ["Great Portland Street", "Regent's Park (Bakerloo)", false],
+  ])("treats %s to %s as one fare: %s", (from, to, expected) => {
+    expect(isOneFareChange(from, to)).toBe(expected);
+    expect(isOneFareChange(to, from)).toBe(expected);
+  });
+
+  it("only links stations it knows", () => {
+    expect(ONE_FARE_WALKS.size).toBe(35);
+    const names = [...ONE_FARE_WALKS].flatMap((pair) => pair.split(","));
+    expect(
+      names.filter((name) => !getFareZone(name.replace(/elizabeth$/, ""))),
+    ).toEqual([]);
+  });
+
+  it("limits buses to their daily cap before adding rail fares", () => {
+    // Two bus fares each way would be 7.40 a day but stop at 5.55. With two
+    // rail fares of 2.30 that is 10.15 a day, against a 271.50 Travelcard.
+    const ride = leg("A (Bus)", "B (Bus)", [], "bus", 61);
+    const legs = [ride, walk, ride, leg("Amersham", "Chalfont & Latimer")];
+    expect(getRouteTravelCost(legs, 5)).toEqual({
+      gbp: 219.92,
+      note: "Pay as you go, Zones 8-9 + bus",
+    });
+  });
+
+  it("charges two rail fares when a bus separates them", () => {
+    // 2.30 + 1.85 + 2.10 a trip is 270.83 a month, against 271.50.
+    const legs = [
+      leg("Amersham", "Chalfont & Latimer"),
+      bus,
+      leg("Chesham", "Amersham"),
+    ];
+    expect(getRouteTravelCost(legs, 5)).toEqual({
+      gbp: 270.83,
+      note: "Pay as you go, Zones 8-9 + bus",
+    });
+  });
+
+  it("covers a bus with the Travelcard when it follows the Tube", () => {
+    // 1.85 + 3.60 a trip meets the 8.90 daily cap, or 192.83 a month.
+    expect(getRouteTravelCost([bus, leg("Brixton", "Victoria")], 5)).toEqual({
+      gbp: 171.7,
+      note: "Zones 1-2 Travelcard",
+    });
+  });
+
+  it("charges one Hopper fare for buses and trams within an hour", () => {
+    // 1.85 a trip is 80.17 a month, against 100.30.
+    expect(getRouteTravelCost([bus], 5)).toEqual({
+      gbp: 80.17,
+      note: "Pay as you go, bus",
+    });
+    expect(getRouteTravelCost([tram], 5)).toEqual({
+      gbp: 80.17,
+      note: "Pay as you go, tram",
+    });
+    expect(getRouteTravelCost([tram, walk, bus109], 5)).toEqual({
+      gbp: 80.17,
+      note: "Pay as you go, bus + tram",
+    });
+  });
+
+  it("uses the pass when a second bus starts after the Hopper hour", () => {
+    const ride = (mins: number) =>
+      leg("Hill (Bus)", "Brixton (Bus)", [], "bus", mins);
+    expect(getRouteTravelCost([ride(49), walk, ride(5)], 5).gbp).toBe(80.17);
+    // 3.70 a trip is 160.33 a month, against 100.30.
+    expect(getRouteTravelCost([ride(50), walk, ride(5)], 5)).toEqual({
+      gbp: 100.3,
+      note: "Bus & Tram Pass",
+    });
+  });
+
+  it("costs the same whichever way round the buses run", () => {
+    // Going out, the second bus starts after 16 minutes. Coming back it starts
+    // after 62, so the day has three fares and the pass is cheaper.
+    const ride = (mins: number) => leg("A (Bus)", "B (Bus)", [], "bus", mins);
+    const legs = [ride(12), { ...walk, durationMins: 4 }, ride(58)];
     const pass = { gbp: 100.3, note: "Bus & Tram Pass" };
-    expect(getRouteTravelCost([tram], 5)).toEqual(pass);
-    expect(getRouteTravelCost([tram, bus109], 5)).toEqual(pass);
+    expect(getRouteTravelCost(legs, 5)).toEqual(pass);
+    expect(getRouteTravelCost([...legs].reverse(), 5)).toEqual(pass);
+  });
+
+  it("counts waiting time towards the Hopper hour", () => {
+    const at = (departureMins: number) => ({ ...bus, departureMins });
+    expect(getRouteTravelCost([at(500), walk, at(559)], 5).gbp).toBe(80.17);
+    expect(getRouteTravelCost([at(500), walk, at(560)], 5).gbp).toBe(100.3);
   });
 
   it("covers the tram with a Travelcard that already includes Zone 5", () => {
+    // 1.85 + 2.50 a trip is 188.50 a month, against 128.70.
     const train = leg("West Croydon", "Norwood Junction", [], "overground");
     expect(getRouteTravelCost([tram, train], 5)).toEqual({
       gbp: 128.7,
@@ -211,16 +489,53 @@ describe("getRouteTravelCost", () => {
     });
   });
 
-  it("includes Zone 3 when a bus connects a tram to the Zone 1-2 Tube", () => {
+  it("caps pay as you go when a tram would need a wider Travelcard", () => {
+    // 1.85 + 3.60 a trip is 236.17 a month, but the Zones 1-2 cap of 8.90 a
+    // day makes it 192.83. The tram needs a Zones 1-3 Travelcard at 201.60.
     const tube = leg("Brixton", "Victoria", ["Stockwell", "Vauxhall", "Pimlico"]);
     expect(getRouteTravelCost([tram, bus109, tube], 5)).toEqual({
-      gbp: 201.6,
-      note: "Zones 1-3 Travelcard",
+      gbp: 192.83,
+      note: "Pay as you go, Zones 1-2 + bus + tram",
     });
   });
 
-  it("charges nothing for a walk", () => {
-    expect(getRouteTravelCost([], 12).gbp).toBe(0);
+  it("never prices National Rail as if it were the Tube", () => {
+    const train = leg("Clapham Junction", "Victoria", [], "national_rail");
+    const note = "National Rail fares are not included";
+    expect(getRouteTravelCost([train], 5)).toEqual({ gbp: null, note });
+    expect(
+      getRouteTravelCost([leg("Oxford Circus", "Victoria"), train], 5),
+    ).toEqual({ gbp: null, note });
+  });
+
+  it("gives no price where TfL's zone fares may not apply", () => {
+    const price = (from: string, to: string, mode: TransitMode) =>
+      getRouteTravelCost([leg(from, to, [], mode)], 5);
+    expect(price("Heathrow Terminal 5", "Paddington", "elizabeth")).toEqual({
+      gbp: null,
+      note: "Special fares apply at Heathrow Terminal 5",
+    });
+    for (const [stop, terminus] of [
+      ["Carpenders Park", "Euston"],
+      ["Watford High Street", "Euston"],
+      ["Theobalds Grove", "Liverpool Street"],
+      ["Cheshunt", "Liverpool Street"],
+    ] as const) {
+      expect(price(stop, terminus, "overground")).toEqual({
+        gbp: null,
+        note: `Fare not confirmed for ${stop}`,
+      });
+    }
+    // The Tube to Heathrow and TfL trains inside Zone 6 use the normal fares.
+    expect(price("Heathrow Terminal 5", "Holborn", "tube").gbp).toBe(255.67);
+    expect(price("Romford", "Liverpool Street", "elizabeth").gbp).toBe(255.67);
+  });
+
+  it("charges nothing for a route that is all walking or cycling", () => {
+    expect(getRouteTravelCost([], 12)).toEqual({
+      gbp: 0,
+      note: "No ticket needed",
+    });
   });
 
   it("gives a reason instead of a price when it cannot be sure", () => {
@@ -234,7 +549,7 @@ describe("getRouteTravelCost", () => {
       [
         [leg("Putney Pier", "Bank", [], "river_bus")],
         5,
-        "Travelcards do not cover River Bus",
+        "River Bus fares are not included",
       ],
     ];
     for (const [legs, walkMins, note] of cases) {
@@ -264,15 +579,24 @@ describe("getRouteTravelCost", () => {
     );
     const ride = exp.legs.find((l) => l.fromStop === "Walthamstow Central");
     expect(ride?.viaStops).toContain("Finsbury Park");
-    expect(getTravelCost(exp, false).gbp).toBe(201.6);
+    expect(getTravelCost(exp, false)).toEqual({
+      gbp: 169,
+      note: "Pay as you go, Zones 1-3",
+    });
   });
 });
 
 describe("getTravelCost with two workplaces", () => {
-  it("adds one ticket for each workplace", () => {
+  it("adds the cheaper option for each workplace", () => {
     expect(getTravelCost(TWO_WORKPLACES, true)).toEqual({
-      gbp: 171.7 + 128.7,
-      note: "A: Zones 1-2 Travelcard \u00b7 B: Zone 2 Travelcard",
+      gbp: 156 + 99.67,
+      note: "A: Pay as you go, Zones 1-2 \u00b7 B: Pay as you go, Zone 2",
+    });
+    const bus = leg("Hill (Bus)", "Stratford (Bus)", [], "bus");
+    const pinBLegs = [bus, ...TWO_WORKPLACES.pinBLegs!];
+    expect(getTravelCost({ ...TWO_WORKPLACES, pinBLegs }, true)).toEqual({
+      gbp: 156 + 128.7,
+      note: "A: Pay as you go, Zones 1-2 \u00b7 B: Zone 2 Travelcard",
     });
   });
 
@@ -280,7 +604,7 @@ describe("getTravelCost with two workplaces", () => {
     const exp = { ...TWO_WORKPLACES, pinBLegs: [leg("Slough", "Paddington")] };
     expect(getTravelCost(exp, true)).toEqual({
       gbp: null,
-      note: "A: Zones 1-2 Travelcard \u00b7 B: Slough is outside Zones 1-9",
+      note: "A: Pay as you go, Zones 1-2 \u00b7 B: Slough is outside Zones 1-9",
     });
   });
 });
@@ -400,15 +724,16 @@ describe("monthly cost display", () => {
   it("shows the zone, ticket and complete total in the area details", () => {
     expect(renderCard(explanation())).toEqual({
       zone: "Zone 2",
-      travel: "Travel (Adult Monthly)\u00a3171.70/moZones 1-2 Travelcard",
-      total: "Est. Monthly Total\u00a32,272/moRent + council tax + travel",
+      travel:
+        "Travel (Adult, 5\u2011Day Commute)\u00a3156/moPay as you go, Zones 1-2",
+      total: "Est. Monthly Total\u00a32,256/moRent + council tax + travel",
     });
   });
 
   it("never calls a partial total complete in the area details", () => {
     const noTax = renderCard(explanation({ neighbourhood: undefined }));
     expect(noTax.total).toBe(
-      "Partial Monthly Total\u00a32,172/moRent + travel, without council tax",
+      "Partial Monthly Total\u00a32,156/moRent + travel, without council tax",
     );
     const noTravel = renderCard(
       explanation({ legs: [leg("Reading", "Paddington")] }),
@@ -422,13 +747,13 @@ describe("monthly cost display", () => {
   it("labels travel to both workplaces in both views", () => {
     const card = renderCard(TWO_WORKPLACES, PIN_B);
     expect(card.travel).toContain("Both Workplaces");
-    expect(card.travel).toContain("\u00a3300.40/mo");
+    expect(card.travel).toContain("\u00a3255.67/mo");
     const row = renderTable(TWO_WORKPLACES, TWO_WORKPLACES, true);
     expect(row("travel").label).toBe(
-      "Travel to both workplaces (adult monthly)",
+      "Travel to both workplaces (adult, 5\u2011day commute)",
     );
-    expect(row("travel").cells[0]).toContain("\u00a3300.40/mo");
-    expect(row("est-total").cells[0]).toContain("\u00a32,400/mo");
+    expect(row("travel").cells[0]).toContain("\u00a3255.67/mo");
+    expect(row("est-total").cells[0]).toContain("\u00a32,356/mo");
   });
 
   it("compares zones, travel and complete totals side by side", () => {
@@ -442,8 +767,8 @@ describe("monthly cost display", () => {
     expect(row("fare-zone").cells).toEqual(["Zone 2", "Zone 2/3"]);
     expect(row("travel").best).toEqual([false, true]);
     expect(row("est-total").cells).toEqual([
-      "\u00a32,272/moRent + council tax + travel",
-      "\u00a32,229/moRent + council tax + travel",
+      "\u00a32,256/moRent + council tax + travel",
+      "\u00a32,200/moRent + council tax + travel",
     ]);
     expect(row("est-total").best).toEqual([false, true]);
   });

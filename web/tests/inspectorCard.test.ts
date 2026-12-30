@@ -2182,7 +2182,7 @@ describe("HexInspectorCard explanations", () => {
     ["1-Bed Median Rent", {}, notes.rent],
     ["Median Sold Price (all types)", {}, notes.price],
     ["Council Tax (Band D)", { councilTaxBandDGbp: 1015 }, notes.tax],
-    ["Travel (Adult Monthly)", {}, notes.travel],
+    ["Travel (Adult, 5\u2011Day Commute)", {}, notes.travel],
     ["Outside Zones 1-9", {}, notes.zone],
     ["Partial Monthly Total", { councilTaxBandDGbp: 1015 }, notes.total],
     ["Amenities", { gymWalkMins: 6 }, notes.amenities],

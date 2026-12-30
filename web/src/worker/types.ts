@@ -484,6 +484,7 @@ export interface RouteLeg {
   readonly viaStops?: readonly string[];
   readonly fromCoords?: readonly [number, number];
   readonly toCoords?: readonly [number, number];
+  readonly departureMins?: number;
   readonly durationMins: number;
   readonly cancelRatePct: number;
   readonly p90DelayMins: number;
