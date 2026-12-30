@@ -102,6 +102,10 @@ def test_compute_rent_trends_rejects_an_unrecognised_table() -> None:
     """Fail rather than publish a table that lost most boroughs or columns."""
     with pytest.raises(RentTrendsSourceError, match="covers 1 London boroughs"):
         compute_rent_trends(_rows({"E09000007": "Camden"}))
+    # Other councils can't make up for missing boroughs.
+    councils = {f"E0700{number:04}": f"Council {number}" for number in range(25)}
+    with pytest.raises(RentTrendsSourceError, match="covers 1 London boroughs"):
+        compute_rent_trends(_rows({"E09000007": "Camden", **councils}))
     with pytest.raises(RentTrendsSourceError, match="covers 0 London boroughs"):
         compute_rent_trends([["Month", "Area", "Value"], ["2026-11", "Camden", "4"]])
 

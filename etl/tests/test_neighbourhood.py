@@ -3047,6 +3047,7 @@ def test_towns_outside_london_get_their_own_figures(tmp_path: Path) -> None:
         "pcds,lat,lon,lad25cd\n"
         "AL1 3JE,51.7517,-0.3363,E07000240\n"
         "N1C 4AG,51.5308,-0.1238,E09000007\n"
+        "CB2 3QJ,52.2053,0.1218,E07000008\n"
         "EH1 1YZ,55.9533,-3.1883,S12000036\n",
         encoding="utf-8",
     )
@@ -3055,32 +3056,46 @@ def test_towns_outside_london_get_their_own_figures(tmp_path: Path) -> None:
         "ONS Code,Authority,Band D\n"
         "E09000007,Camden,2207.55\n"
         "E07000240,St Albans,2419.22\n"
+        "E07000008,Cambridge,2300.40\n"
         "E10000015,Hertfordshire,1858.19\n",
         encoding="utf-8",
     )
     broadband = tmp_path / "broadband.csv"
     broadband.write_text(
-        "postcode,Gigabit availability (% premises)\nAL1 3JE,54\nN1C 4AG,95\n",
+        "postcode,Gigabit availability (% premises)\n"
+        "AL1 3JE,54\nN1C 4AG,95\nCB2 3QJ,80\n",
         encoding="utf-8",
     )
-    # St Albans is at 514900, 207200 on the British National Grid.
-    no2 = _make_defra_csv(
-        tmp_path / "no2.csv", "no22024", [(1, 514_500, 207_500, "11.6")]
+    # On the British National Grid, St Albans is at 514900, 207200 and Cambridge
+    # at 545100, 258500.
+    no2, pm25 = (
+        _make_defra_csv(
+            tmp_path / f"{column}.csv",
+            column,
+            [(1, 514_500, 207_500, town_value), (2, 545_500, 258_500, far_value)],
+        )
+        for column, town_value, far_value in (
+            ("no22024", "11.6", "12.7"),
+            ("pm252024g", "7.1", "7.9"),
+        )
     )
     schools = tmp_path / "schools.csv"
     schools.write_text(
         "URN,School name,Latitude,Longitude,Overall effectiveness\n"
-        "1,Near St Albans,51.7530,-0.3380,1\n",
+        "1,Near St Albans,51.7530,-0.3380,1\n"
+        "2,Near Cambridge,52.2060,0.1230,1\n",
         encoding="utf-8",
     )
     town, camden = _hex(51.7517, -0.3363), _hex(51.5308, -0.1238)
+    # Cambridge is outside the default box, so each source must follow the map.
+    far_town = _hex(52.2053, 0.1218)
     table, _, _ = build_neighbourhood_table(
-        target_hexes=[town, camden],
+        target_hexes=[town, camden, far_town],
         council_tax_source=council_tax,
         onspd_path=onspd,
         ofsted_source=schools,
         no2_source=no2,
-        pm25_source=None,
+        pm25_source=pm25,
         broadband_coverage_source=broadband,
     )
     rows = {row["hex_h3"]: row for row in table.to_dataframe().iter_rows(named=True)}
@@ -3091,6 +3106,13 @@ def test_towns_outside_london_get_their_own_figures(tmp_path: Path) -> None:
     assert rows[town]["council_tax_band_d_gbp"] == 2419
     assert rows[town]["gigabit_pct"] == 54
     assert rows[town]["no2_ugm3_x10"] == 116
+    assert rows[town]["pm25_ugm3_x10"] == 71
     assert rows[town]["school_walk_mins"] <= 5
+    assert rows[far_town]["borough_name"] == "Cambridge"
+    assert rows[far_town]["council_tax_band_d_gbp"] == 2300
+    assert rows[far_town]["gigabit_pct"] == 80
+    assert rows[far_town]["no2_ugm3_x10"] == 127
+    assert rows[far_town]["pm25_ugm3_x10"] == 79
+    assert rows[far_town]["school_walk_mins"] <= 5
     # County councils only charge part of the bill, so none is a council here.
-    assert set(load_council_tax(council_tax)) == {"Camden", "St Albans"}
+    assert set(load_council_tax(council_tax)) == {"Camden", "St Albans", "Cambridge"}
