@@ -1599,7 +1599,10 @@ function bootstrap(): void {
       }
       return;
     }
-    pendingSelectionFocus = null;
+    pendingSelectionFocus =
+      options?.focusInspectorOnNarrow || options?.focusInspectorClose
+        ? { hexId: h3Index, options }
+        : null;
     const current = revision;
     const {
       mode,
@@ -1615,13 +1618,17 @@ function bootstrap(): void {
       coupleMode,
       resolvedPinA,
     } = state;
-    if (!resolvedPinA) return;
+    if (!resolvedPinA) {
+      pendingSelectionFocus = null;
+      return;
+    }
 
     const cachedCompared =
       comparedExplanationRevisions.get(h3Index) === current
         ? state.comparedExplanations[h3Index]
         : undefined;
     if (cachedCompared) {
+      pendingSelectionFocus = null;
       selectedExplainSeq += 1;
       activeSelectedExplainSeq = null;
       selectedExplanationRevision = current;
@@ -1681,6 +1688,7 @@ function bootstrap(): void {
         includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
+      pendingSelectionFocus = null;
       if (activeSelectedExplainSeq === explainSeq) {
         activeSelectedExplainSeq = null;
       }
@@ -1728,6 +1736,7 @@ function bootstrap(): void {
         error instanceof SupersededRequestError
       )
         return;
+      pendingSelectionFocus = null;
       if (activeSelectedExplainSeq === explainSeq) {
         activeSelectedExplainSeq = null;
       }

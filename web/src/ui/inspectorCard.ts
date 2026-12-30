@@ -88,10 +88,7 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
   return null;
 }
 
-/**
- * Return true when a commuter route is a direct walk with no transit legs and
- * within the direct-walk cap.
- */
+/** Return the delay-profile tooltip copy for a transit leg mode. */
 function legMetricsTooltip(mode: TransitMode): string {
   if (mode === "national_rail") {
     return "Service-level single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
@@ -102,6 +99,10 @@ function legMetricsTooltip(mode: TransitMode): string {
   return "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
 }
 
+/**
+ * Return true when a commuter route is a direct walk with no transit legs and
+ * within the direct-walk cap.
+ */
 export function isDirectWalkOnly(
   legs: readonly RouteLeg[],
   walkMins: number | undefined,

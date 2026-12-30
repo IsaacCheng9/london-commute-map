@@ -5336,6 +5336,104 @@ describe("station access mode and max access time app wiring", () => {
     expect(document.activeElement).toBe(el(".inspector-card__close"));
   });
 
+  it("preserves keyboard focus intent when BUSES_READY interrupts an in-flight EXPLAIN_HEX from comparison selection", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Leave the second comparison column uncached so selecting it sends EXPLAIN_HEX immediately.
+    const initialCompReqA = next("EXPLAIN_HEX");
+    expect(initialCompReqA.h3Index).toBe(h3Index);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Focus and click the second comparison column while isochroneRevision === revision.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    const staleExplainReq = next("EXPLAIN_HEX");
+    expect(staleExplainReq.h3Index).toBe(secondH3Index);
+
+    // Deliver BUSES_READY(true) while that EXPLAIN_HEX is still in flight.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+
+    // Resolve the now-stale EXPLAIN_HEX; inspector stays hidden and focus intent survives.
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: staleExplainReq.requestId,
+      explanation: engine.explainHex(
+        staleExplainReq.h3Index,
+        staleExplainReq.mode,
+        staleExplainReq.trip,
+        staleExplainReq.pinA,
+        staleExplainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Resolve the bus COMPUTE_ISOCHRONE and the refreshed EXPLAIN_HEX.
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const refreshedExplainReq = next("EXPLAIN_HEX");
+    expect(refreshedExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplainReq.requestId,
+      explanation: engine.explainHex(
+        refreshedExplainReq.h3Index,
+        refreshedExplainReq.mode,
+        refreshedExplainReq.trip,
+        refreshedExplainReq.pinA,
+        refreshedExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+  });
+
   it("defers absent bus-only ?cmp= hexes while buses are loading and explains them after BUSES_READY", async () => {
     vi.resetModules();
     requests.length = 0;
