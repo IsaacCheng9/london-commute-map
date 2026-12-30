@@ -12,10 +12,12 @@ import {
   LCMN_BYTES_PER_HEX,
   LCMN_BYTES_PER_HEX_V2,
   LCMN_BYTES_PER_HEX_V3,
+  LCMN_BYTES_PER_HEX_V4,
   LCMN_HEADER_BYTES,
   LCMN_VERSION_V1,
   LCMN_VERSION_V2,
   LCMN_VERSION_V3,
+  LCMN_VERSION_V4,
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
@@ -318,6 +320,7 @@ function buildRawLcmn(params: {
   gpWalkMins?: readonly number[];
   hospitalWalkMins?: readonly number[];
   schoolColumnsV3?: readonly (readonly number[])[];
+  columnsV4?: readonly (readonly number[])[];
   stringTable: readonly string[];
   version?: number;
   flags?: number;
@@ -346,11 +349,13 @@ function buildRawLcmn(params: {
   }
 
   const bytesPerHex =
-    version === LCMN_VERSION_V3
-      ? LCMN_BYTES_PER_HEX_V3
-      : version === LCMN_VERSION_V2
-        ? LCMN_BYTES_PER_HEX_V2
-        : LCMN_BYTES_PER_HEX;
+    version === LCMN_VERSION_V4
+      ? LCMN_BYTES_PER_HEX_V4
+      : version === LCMN_VERSION_V3
+        ? LCMN_BYTES_PER_HEX_V3
+        : version === LCMN_VERSION_V2
+          ? LCMN_BYTES_PER_HEX_V2
+          : LCMN_BYTES_PER_HEX;
   const totalBytes =
     LCMN_HEADER_BYTES + bytesPerHex * n + strBytes.byteLength;
   const buf = new ArrayBuffer(totalBytes);
@@ -397,12 +402,13 @@ function buildRawLcmn(params: {
     }
     offset += 2 * n;
   }
-  if (version === LCMN_VERSION_V2 || version === LCMN_VERSION_V3) {
+  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V4) {
     for (const col of [
       params.schoolWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
       params.gpWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
       params.hospitalWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
-      ...(version === LCMN_VERSION_V3 ? params.schoolColumnsV3! : []),
+      ...(version >= LCMN_VERSION_V3 ? params.schoolColumnsV3! : []),
+      ...(version === LCMN_VERSION_V4 ? params.columnsV4! : []),
     ]) {
       for (let i = 0; i < n; i += 1) {
         view.setUint8(offset + i, col[i]!);
@@ -2306,7 +2312,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       /mismatch/i,
     );
     expect(() =>
-      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 4 })),
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 5 })),
     ).toThrow(/version/i);
     expect(() =>
       parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 0 })),
@@ -2579,8 +2585,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
   });
 
-  it("reads the LCMN v3 school columns in order and rejects damaged v3 files", () => {
-    const v3 = buildRawLcmn({
+  it("reads the LCMN v3 and v4 columns in order and rejects damaged files", () => {
+    const params = {
       version: LCMN_VERSION_V3,
       h3Values: sortedBigInts.slice(0, 2),
       boroughNameIdx: [0, 0],
@@ -2607,7 +2613,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         [15, 16],
       ],
       stringTable: [""],
-    });
+    };
+    const v3 = buildRawLcmn(params);
     expect(v3.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 35 + 3);
     const parsed = parseNeighbourhoodBinary(v3);
     expect(parsed.header.version).toBe(3);
@@ -2633,8 +2640,33 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
       /LCMN v2 byte length mismatch/,
     );
-    relabelled[4] = 4;
+    relabelled[4] = LCMN_VERSION_V4;
+    expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
+      /LCMN v4 byte length mismatch/,
+    );
+    relabelled[4] = 5;
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(/version/i);
+
+    // An older file says nothing about noise or flooding.
+    expect(parsed.noiseDb).toBeUndefined();
+    expect(parsed.floodPct).toBeUndefined();
+    const v4 = { ...params, version: LCMN_VERSION_V4 };
+    const { header, noiseDb, floodPct, ...rest } = parseNeighbourhoodBinary(
+      buildRawLcmn({
+        ...v4,
+        columnsV4: [[0, 63], [NEIGHBOURHOOD_NO_DATA_U8, 100]],
+      }),
+    );
+    expect(header.version).toBe(4);
+    expect(noiseDb).toEqual(new Uint8Array([0, 63]));
+    expect(floodPct).toEqual(new Uint8Array([NEIGHBOURHOOD_NO_DATA_U8, 100]));
+    const { header: _, ...v3Rest } = parsed;
+    expect(rest).toEqual(v3Rest);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({ ...v4, columnsV4: [[0, 63], [101, 100]] }),
+      ),
+    ).toThrow(/flood_pct/);
   });
 
   it("reads borough rent trends and ignores malformed ones without rejecting the manifest", () => {
