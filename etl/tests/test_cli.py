@@ -1057,6 +1057,8 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "out_dir": out_dir,
         "stop_times_path": st,
         "tfl_archive_path": None,
+        "include_trams": True,
+        "include_river_bus": True,
         "cif_archive_path": None,
         "cif_msn_path": None,
         "cif_bbox": cif.DEFAULT_BBOX,
@@ -1090,6 +1092,7 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "build_neighbourhood": False,
         "neighbourhood_onspd_path": None,
         "neighbourhood_osm_path": None,
+        "neighbourhood_ofsted_source": None,
         "neighbourhood_council_tax_source": None,
         "neighbourhood_no2_source": None,
         "neighbourhood_pm25_source": None,
@@ -1192,6 +1195,8 @@ def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
         "out_dir": out_dir,
         "stop_times_path": None,
         "tfl_archive_path": tfl_zip,
+        "include_trams": True,
+        "include_river_bus": True,
         "cif_archive_path": cif_zip,
         "cif_msn_path": cif_msn,
         "cif_bbox": None,
@@ -1225,6 +1230,7 @@ def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
         "build_neighbourhood": False,
         "neighbourhood_onspd_path": None,
         "neighbourhood_osm_path": None,
+        "neighbourhood_ofsted_source": None,
         "neighbourhood_council_tax_source": None,
         "neighbourhood_no2_source": None,
         "neighbourhood_pm25_source": None,
@@ -1798,6 +1804,10 @@ def test_main_snapshot_build_dispatches_neighbourhood_flags(
             str(nb_onspd),
             "--neighbourhood-osm",
             str(nb_osm),
+            "--neighbourhood-ofsted-csv",
+            "https://custom.gov.test/ofsted.csv",
+            "--no-include-trams",
+            "--no-include-river-bus",
             "--neighbourhood-council-tax-source",
             "https://custom.gov.test/ct.ods",
             "--neighbourhood-no2-source",
@@ -1819,6 +1829,12 @@ def test_main_snapshot_build_dispatches_neighbourhood_flags(
     assert recorded_calls[0]["neighbourhood_bin_path"] is None
     assert recorded_calls[0]["neighbourhood_onspd_path"] == nb_onspd
     assert recorded_calls[0]["neighbourhood_osm_path"] == nb_osm
+    assert (
+        recorded_calls[0]["neighbourhood_ofsted_source"]
+        == "https://custom.gov.test/ofsted.csv"
+    )
+    assert recorded_calls[0]["include_trams"] is False
+    assert recorded_calls[0]["include_river_bus"] is False
     assert (
         recorded_calls[0]["neighbourhood_council_tax_source"]
         == "https://custom.gov.test/ct.ods"

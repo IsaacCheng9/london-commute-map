@@ -797,7 +797,7 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Build full LCMN v1 snapshot + Parquet via CLI and verify exit codes."""
+    """Build full LCMN v2 snapshot + Parquet via CLI and verify exit codes."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
 
     clapham_hex = _hex(51.4618, -0.1384)
@@ -884,11 +884,11 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     assert rc == 0
     assert "3 hexes" in capsys.readouterr().out
 
-    # Default CLI build without --ofsted-csv or --format-version emits v1.
+    # Default CLI build without --ofsted-csv or --format-version emits v2.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V1
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V2
 
     parsed = read_neighbourhood_bin(out_bin)
     assert parsed.num_hexes == 3
@@ -2269,11 +2269,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "overwrite an input" in capsys.readouterr().err
 
 
-def test_snapshot_format_version_v1_default_and_v2_opt_in(
+def test_snapshot_format_version_v2_default_and_v1_opt_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default snapshots to LCMN v1 unless format_version=2 or Ofsted set."""
+    """Default snapshots to LCMN v2 unless format_version=1 is requested."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
 
     clapham_hex = _hex(51.4618, -0.1384)
@@ -2289,22 +2289,23 @@ def test_snapshot_format_version_v1_default_and_v2_opt_in(
     no2_csv = _make_defra_csv(tmp_path / "no2.csv", "no22024", [(1, cx, cy, "22.0")])
     pm25_csv = _make_defra_csv(tmp_path / "pm25.csv", "pm252024g", [(1, cx, cy, "8.5")])
 
-    # 1. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v1.
-    v1_default_path = tmp_path / "default_v1.bin"
+    # 1. Explicit format_version=1 -> LCMN v1.
+    v1_explicit_path = tmp_path / "explicit_v1.bin"
     build_neighbourhood_snapshot(
-        out_path=v1_default_path,
+        out_path=v1_explicit_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
         pm25_source=pm25_csv,
         broadband_coverage_source=None,
         broadband_performance_source=None,
+        format_version=NEIGHBOURHOOD_BIN_VERSION_V1,
     )
-    v1_bytes = v1_default_path.read_bytes()
-    _, ver_default, _, num_hexes, str_bytes = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
+    v1_bytes = v1_explicit_path.read_bytes()
+    _, ver_v1, _, num_hexes, str_bytes = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         v1_bytes, 0
     )
-    assert ver_default == NEIGHBOURHOOD_BIN_VERSION_V1
+    assert ver_v1 == NEIGHBOURHOOD_BIN_VERSION_V1
     assert len(v1_bytes) == (
         NEIGHBOURHOOD_HEADER_SIZE
         + num_hexes * NEIGHBOURHOOD_BYTES_PER_HEX_V1
@@ -2312,19 +2313,18 @@ def test_snapshot_format_version_v1_default_and_v2_opt_in(
     )
     assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
 
-    # 2. Explicit format_version=2 without ofsted_source -> LCMN v2.
-    v2_explicit_path = tmp_path / "explicit_v2.bin"
+    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v2.
+    v2_default_path = tmp_path / "default_v2.bin"
     build_neighbourhood_snapshot(
-        out_path=v2_explicit_path,
+        out_path=v2_default_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
         pm25_source=pm25_csv,
         broadband_coverage_source=None,
         broadband_performance_source=None,
-        format_version=NEIGHBOURHOOD_BIN_VERSION_V2,
     )
-    v2_exp_bytes = v2_explicit_path.read_bytes()
+    v2_exp_bytes = v2_default_path.read_bytes()
     _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v2_exp_bytes, 0)
     )
@@ -2336,7 +2336,7 @@ def test_snapshot_format_version_v1_default_and_v2_opt_in(
     )
     assert parse_neighbourhood_binary(v2_exp_bytes).num_hexes == 1
 
-    # 3. Supplying ofsted_source automatically selects LCMN v2.
+    # 3. Supplying ofsted_source also emits LCMN v2.
     v2_ofsted_path = tmp_path / "ofsted_v2.bin"
     build_neighbourhood_snapshot(
         out_path=v2_ofsted_path,
@@ -2682,6 +2682,7 @@ def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None
         broadband_coverage_source=None,
         broadband_performance_source=None,
         parquet_out_path=parquet_path,
+        format_version=NEIGHBOURHOOD_BIN_VERSION_V1,
     )
     assert (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(bin_path.read_bytes(), 0)[1]
@@ -2731,3 +2732,34 @@ def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None
         .to_dataframe()
         .equals(pl.read_parquet(forced_parquet))
     )
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"amenity": "doctors"}, True),
+        ({"healthcare": "doctor"}, True),
+        ({"amenity": "clinic"}, True),
+        ({"amenity": "clinic", "healthcare:speciality": " "}, True),
+        ({"amenity": "clinic", "healthcare:speciality": "general"}, True),
+        ({"healthcare": "clinic", "healthcare:speciality": "General_Practice"}, True),
+        ({"amenity": "clinic", "healthcare:speciality": "general; podiatry"}, True),
+        ({"amenity": "clinic", "healthcare:speciality": "fertility"}, False),
+        ({"healthcare": "clinic", "healthcare:speciality": "podiatry;x_ray"}, False),
+        (
+            {
+                "amenity": "clinic",
+                "healthcare": "doctor",
+                "healthcare:speciality": "dermatology",
+            },
+            False,
+        ),
+        ({"amenity": "doctors", "healthcare": "veterinary"}, False),
+        ({"amenity": "pharmacy"}, False),
+    ],
+)
+def test_is_gp_tags_excludes_specialist_clinics(
+    tags: dict[str, str], expected: bool
+) -> None:
+    """Keep GP surgeries and general clinics but drop specialist clinics."""
+    assert nb_mod._is_gp_tags(tags) is expected

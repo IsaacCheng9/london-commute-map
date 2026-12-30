@@ -1,6 +1,7 @@
 """Unit and end-to-end tests for commute_etl.snapshot."""
 
 import hashlib
+import io
 import json
 import os
 import struct
@@ -495,12 +496,8 @@ def test_build_snapshot_tfl_archive_path_calls_build_tfl_stop_times(
     osm = _write_sample_osm(tmp_path / "mini.osm")
     recorded: dict[str, Any] = {}
 
-    def fake_build_tfl_stop_times(
-        archive: Path, *, weekday: date, saturday: date
-    ) -> pl.DataFrame:
-        recorded["archive"] = archive
-        recorded["weekday"] = weekday
-        recorded["saturday"] = saturday
+    def fake_build_tfl_stop_times(archive: Path, **kwargs: Any) -> pl.DataFrame:
+        recorded.update(kwargs, archive=archive)
         return sample_df
 
     monkeypatch.setattr(snapshot, "build_tfl_stop_times", fake_build_tfl_stop_times)
@@ -518,6 +515,8 @@ def test_build_snapshot_tfl_archive_path_calls_build_tfl_stop_times(
         "archive": archive_path,
         "weekday": date(2026, 12, 22),
         "saturday": date(2026, 12, 26),
+        "include_trams": True,
+        "include_river_bus": True,
     }
     assert result.manifest.stations == 4
 
@@ -1086,12 +1085,12 @@ def test_parse_timetable_binary_rejects_header_and_format_errors() -> None:
     with pytest.raises(ValueError, match="num_routes exceeds u16 limit"):
         parse_timetable_binary(_pack_raw_timetable(num_routes=65536))
 
-    assert parse_timetable_binary(_pack_raw_timetable(route_mode=(5,))).route_modes == (
-        5,
-    )
+    for mode in (5, 6, 7):
+        header = parse_timetable_binary(_pack_raw_timetable(route_mode=(mode,)))
+        assert header.route_modes == (mode,)
 
     with pytest.raises(ValueError, match="Invalid LCMT route_mode"):
-        parse_timetable_binary(_pack_raw_timetable(route_mode=(6,)))
+        parse_timetable_binary(_pack_raw_timetable(route_mode=(8,)))
 
     with pytest.raises(ValueError, match="LCMT byte length mismatch"):
         parse_timetable_binary(_pack_raw_timetable(trailing_bytes=b"\x00"))
@@ -2901,8 +2900,6 @@ def test_publish_snapshot_failed_upload_preserves_stale_cycles(
 
 def _write_sample_tfl_archive_with_buses(path: Path) -> Path:
     """Write a nested TfL archive containing Tube and Bus TransXChange XML."""
-    import io
-
     rail_xml_vic = """<?xml version="1.0" encoding="utf-8"?>
 <TransXChange xmlns="http://www.transxchange.org.uk/">
 <StopPoints>
@@ -3081,6 +3078,142 @@ def test_build_snapshot_with_buses_wires_delays_and_rent_hex_union(
     revalidated = validate_snapshot_dir(out_dir)
     assert revalidated.manifest.has_buses is True
     assert revalidated.buses_num_stations == result.buses_num_stations
+
+
+def _write_sample_tfl_archive_with_trams_and_river_bus(path: Path) -> Path:
+    """Add Tram and River Bus documents to the sample Tube and Bus archive."""
+    _write_sample_tfl_archive_with_buses(path)
+    with zipfile.ZipFile(path) as outer:
+        members = {name: outer.read(name) for name in outer.namelist()}
+    rail_name = next(name for name in members if name.startswith("LULDLR"))
+    with zipfile.ZipFile(io.BytesIO(members[rail_name])) as inner:
+        tube_xml = inner.read("tfl_1-VIC-_-y05-1.xml").decode("utf-8")
+
+    def variant(mode: str, line: str, stops: tuple[str, str], code: str) -> str:
+        xml_text = tube_xml
+        for old, new in (
+            ("9400ZZLUKSX5", stops[0]),
+            ("9400ZZLUEUS3", stops[1]),
+            ("King's Cross St. Pancras Underground Station", f"{line} North"),
+            ("Euston Underground Station", f"{line} South"),
+            ("1-VIC", code),
+            ("<LineName>Victoria<", f"<LineName>{line}<"),
+            ("</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"),
+        ):
+            assert old in xml_text
+            xml_text = xml_text.replace(old, new)
+        return xml_text
+
+    rail_buf = io.BytesIO()
+    with zipfile.ZipFile(rail_buf, "w") as inner:
+        inner.writestr("tfl_1-VIC-_-y05-1.xml", tube_xml)
+        inner.writestr(
+            "tfl_63-TRM-_-y05-1.xml",
+            variant("tram", "Tram", ("9400ZZCRWMB1", "9400ZZCRECR1"), "63-TRM"),
+        )
+        inner.writestr(
+            "tfl_21-RB1-_-y05-1.xml",
+            variant("ferry", "RB1", ("9300GNW1", "9300CAW1"), "21-RB1"),
+        )
+    members[rail_name] = rail_buf.getvalue()
+    with zipfile.ZipFile(path, "w") as outer:
+        for name, payload in members.items():
+            outer.writestr(name, payload)
+    return path
+
+
+def test_build_snapshot_includes_trams_and_river_bus_with_fallback_delays(
+    tmp_path: Path,
+) -> None:
+    """Bundle Tram and River Bus routes, each with a fallback delay profile."""
+    tfl_archive = _write_sample_tfl_archive_with_trams_and_river_bus(
+        tmp_path / "tfl.zip"
+    )
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    ejt = _write_sample_ejt(tmp_path / "ejt.csv")
+
+    def build(name: str, **kwargs: Any) -> snapshot.ValidatedSnapshot:
+        return build_snapshot(
+            out_dir=tmp_path / name,
+            tfl_archive_path=tfl_archive,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            ejt_path=ejt,
+            osm_path=osm,
+            snapshot_id=name,
+            **kwargs,
+        )
+
+    result = build("all-modes", build_buses=True)
+    assert result.manifest.modes == ("Tube", "Tram", "River Bus", "Bus")
+    assert result.timetable.route_modes == (0, 6, 7)
+    assert result.buses_timetable is not None
+    assert result.buses_timetable.route_modes == (0, 5, 6, 7)
+    # Expect 2 EJT, 3 Bus, 1 Tram, and 1 River Bus profiles, in that order.
+    assert result.delays_num_profiles == 7
+    rail_ids = _extract_trip_delay_profile_ids(
+        (tmp_path / "all-modes" / "timetable.bin").read_bytes()
+    )
+    assert {5, 6} <= set(rail_ids)
+    assert snapshot.NO_DELAY_PROFILE not in rail_ids
+
+    # Excluding both modes drops their priors and leaves earlier IDs unchanged.
+    excluded = build(
+        "no-trams", build_buses=True, include_trams=False, include_river_bus=False
+    )
+    assert excluded.manifest.modes == ("Tube", "Bus")
+    assert excluded.delays_num_profiles == 5
+    delays_with = parse_delays_binary(
+        (tmp_path / "all-modes" / "delays.bin").read_bytes()
+    )
+    delays_without = parse_delays_binary(
+        (tmp_path / "no-trams" / "delays.bin").read_bytes()
+    )
+    assert delays_with.p_cancel_bps[:5] == delays_without.p_cancel_bps
+    assert delays_with.delay_quantiles_s[:5] == delays_without.delay_quantiles_s
+
+    # Without any delay inputs, only the fallback priors are written.
+    no_inputs = build_snapshot(
+        out_dir=tmp_path / "priors-only",
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        snapshot_id="priors-only",
+    )
+    assert no_inputs.delays_num_profiles == 2
+
+
+def test_build_snapshot_wires_ofsted_schools_into_neighbourhood_v2(
+    tmp_path: Path,
+) -> None:
+    """Pass the Ofsted CSV through and report school coverage and source."""
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+    ofsted = tmp_path / "ofsted.csv"
+    ofsted.write_text(
+        "URN,School name,Postcode,Overall effectiveness\n"
+        "100001,King's Cross Academy,N1C 4AG,1\n",
+        encoding="utf-8",
+    )
+    result = build_snapshot(
+        out_dir=tmp_path / "snap",
+        stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
+        osm_path=_write_sample_osm(tmp_path / "mini.osm"),
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_ofsted_source=ofsted,
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="ofsted",
+    )
+    assert result.neighbourhood_school_hexes > 0
+    assert result.neighbourhood_gp_hexes == 0
+    assert result.neighbourhood_hospital_hexes == 0
+    assert "Ofsted" in result.manifest.sources["neighbourhood"]
+    payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
+    assert struct.unpack_from("<H", payload, 4) == (2,)
 
 
 def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(
@@ -4349,6 +4482,24 @@ def test_build_snapshot_validates_local_neighbourhood_sources_upfront(
 
     monkeypatch.setattr(snapshot, "build_timetable", fail_if_called)
     monkeypatch.setattr(snapshot, "build_walks", fail_if_called)
+
+    with pytest.raises(ValueError, match="--neighbourhood-ofsted-csv does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "out_missing_ofsted",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_neighbourhood=True,
+            neighbourhood_ofsted_source=tmp_path / "missing_ofsted.csv",
+            neighbourhood_no2_source=nb_inputs["no2"],
+            neighbourhood_pm25_source=nb_inputs["pm25"],
+        )
+    with pytest.raises(ValueError, match="require --build-neighbourhood"):
+        build_snapshot(
+            out_dir=tmp_path / "out_ofsted_no_build",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            neighbourhood_ofsted_source=nb_inputs["no2"],
+        )
 
     with pytest.raises(ValueError, match="--neighbourhood-no2-source does not exist"):
         build_snapshot(

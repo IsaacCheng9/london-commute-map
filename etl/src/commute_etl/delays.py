@@ -43,6 +43,9 @@ WINDOW_ALL = 0
 WINDOW_WEEKDAY_AM = 1 << 0
 WINDOW_SATURDAY_LATE = 1 << 1
 WINDOW_WEEKDAY_PM = 1 << 2
+_ALL_COMMUTE_WINDOWS: frozenset[int] = frozenset(
+    {WINDOW_WEEKDAY_AM, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_PM}
+)
 
 _WINDOW_NAMES: dict[int, str] = {
     WINDOW_ALL: "all",
@@ -436,26 +439,41 @@ def tram_and_river_bus_delay_profiles() -> tuple[DelayProfile, ...]:
 
 def append_tram_and_river_bus_delay_profiles(
     profiles: Sequence[DelayProfile],
+    *,
+    include_trams: bool = True,
+    include_river_bus: bool = True,
 ) -> tuple[DelayProfile, ...]:
-    """Append fallback Tram and River Bus priors when absent from `profiles`.
+    """Append fallback Tram and River Bus priors when windows are uncovered.
 
-    Preserves the order and profile IDs of all existing profiles. If any
-    empirical or EJT profile already exists for `"Tram"` or `"River Bus"`
-    (regardless of window mask), that mode's fallback prior is skipped.
+    Preserves the order and profile IDs of all existing profiles. A mode's
+    line-wide (`WINDOW_ALL`) fallback prior is skipped only when
+    `(line, WINDOW_ALL)` is already present or all three commute windows
+    (`WINDOW_WEEKDAY_AM`, `WINDOW_SATURDAY_LATE`, `WINDOW_WEEKDAY_PM`)
+    already have profiles for that line.
 
     Args:
         profiles: Existing ordered DelayProfile sequence.
+        include_trams: Whether to include the Tram fallback prior.
+        include_river_bus: Whether to include the River Bus fallback prior.
 
     Returns:
         New tuple containing `profiles` followed by any missing fallback
         priors for `"Tram"` and `"River Bus"`.
     """
-    existing_lines = {profile.line for profile in profiles}
-    additions = tuple(
-        profile
-        for profile in tram_and_river_bus_delay_profiles()
-        if profile.line not in existing_lines
-    )
+    windows_by_line: dict[str, set[int]] = defaultdict(set)
+    for profile in profiles:
+        windows_by_line[profile.line].add(profile.window_mask)
+
+    additions = [
+        prior
+        for include, prior in (
+            (include_trams, tram_delay_profile()),
+            (include_river_bus, river_bus_delay_profile()),
+        )
+        if include
+        and WINDOW_ALL not in windows_by_line[prior.line]
+        and not windows_by_line[prior.line] >= _ALL_COMMUTE_WINDOWS
+    ]
     return (*profiles, *additions)
 
 

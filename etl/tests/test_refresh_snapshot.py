@@ -610,6 +610,87 @@ def test_inspect_tfl_archive_ignores_zero_journey_service_documents(
         rs.select_target_dates(empty_only, today=date(2026, 12, 27))
 
 
+def test_inspect_tfl_archive_includes_trams_and_river_bus(tmp_path: Path) -> None:
+    """Choose dates on which Tram and River Bus timetables also run cleanly."""
+
+    def document(mode: str, line: str, code: str, start: str, end: str) -> str:
+        return _txc_document(code=code, line=line, start=start, end=end).replace(
+            "</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"
+        )
+
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                document("tram", "Tram", "63-TRM", "2027-01-04", "2027-03-31"),
+            ),
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                document("ferry", "RB1", "21-RB1", "2026-12-01", "2027-03-31"),
+            ),
+            # Overlaps the regular RB1 timetable until 2027-01-13.
+            (
+                "tfl_21-RB1-_-y05-2.xml",
+                document("ferry", "RB1", "21-RB1-TEMP", "2026-12-01", "2027-01-13"),
+            ),
+        ],
+    )
+    services = rs.inspect_tfl_archive_services(archive)
+    assert {(svc.mode, svc.line) for svc in services} == {
+        ("tube", "Victoria"),
+        ("tram", "Tram"),
+        ("river_bus", "RB1"),
+    }
+    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert weekday > date(2027, 1, 13)
+    assert saturday > date(2027, 1, 13)
+
+
+@pytest.mark.parametrize("use_overrides", [False, True])
+def test_select_target_dates_warns_when_trams_or_river_bus_inactive(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    use_overrides: bool,
+) -> None:
+    """Warn about a mode that runs on neither date without failing."""
+
+    def document(mode: str, line: str, code: str, day: str) -> str:
+        return _txc_document(code=code, line=line, start=day, end=day).replace(
+            "</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"
+        )
+
+    # Trams run only on the Saturday, while River Bus runs only on a Sunday.
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                document("tram", "Tram", "63-TRM", "2027-01-02"),
+            ),
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                document("ferry", "RB1", "21-RB1", "2026-12-27"),
+            ),
+        ],
+    )
+    expected = (date(2026, 12, 29), date(2027, 1, 2))
+    with caplog.at_level("WARNING"):
+        chosen = rs.select_target_dates(
+            archive,
+            today=date(2026, 12, 27),
+            weekday_override=expected[0] if use_overrides else None,
+            saturday_override=expected[1] if use_overrides else None,
+        )
+    assert chosen == expected
+    assert [record.message for record in caplog.records] == [
+        "No active River Bus service on 2026-12-29 or 2027-01-02; "
+        "the snapshot will omit it."
+    ]
+
+
 def test_select_target_dates_caps_far_future_end_dates(
     tmp_path: Path,
 ) -> None:
@@ -1591,7 +1672,7 @@ def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Fall back to 0-profile delays.bin when live samples are too sparse."""
+    """Fall back to built-in profiles when live samples are too sparse."""
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
         [
@@ -1634,7 +1715,7 @@ def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
 
     assert result.publish_result.snapshot.delays_num_profiles == 0
     assert result.publish_result.snapshot.rents_num_hexes == 0
-    assert "falling back to 0-profile delays.bin" in caplog.text
+    assert "using only the built-in Bus, Tram, and River Bus" in caplog.text
     manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert "[below min samples]" in manifest_json["sources"]["tfl_live_days"]
 
@@ -2493,8 +2574,7 @@ def test_refresh_snapshot_build_buses_end_to_end_and_summary(
         )
 
     if lookback_days > 0:
-        assert "falling back to calibrated bus-only delays.bin" in caplog.text
-        assert "0-profile delays.bin" not in caplog.text
+        assert "using only the built-in Bus, Tram, and River Bus" in caplog.text
 
     snap = result.publish_result.snapshot
     assert snap.manifest.sources["tfl_live_days"] == expected_live_source
@@ -4053,6 +4133,12 @@ def _make_sample_neighbourhood_bytes() -> bytes:
     )
 
 
+_OFSTED_POSTCODE_CSV = (
+    b"URN,School name,Postcode,Overall effectiveness\n"
+    b"100001,King's Cross Academy,N1C 4AG,1\n"
+)
+
+
 def _write_sample_nb_csvs(tmp_path: Path) -> dict[str, Path]:
     """Write minimal local ONSPD, Council Tax, Defra, and Ofcom CSV files."""
     onspd = tmp_path / "onspd.csv"
@@ -4224,7 +4310,10 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
         raise AssertionError(f"Unexpected HTTP request: {request.url}")
 
     store, s3_client = _make_store(
-        {"reference/onspd.csv": nb_csvs["onspd"].read_bytes()}
+        {
+            "reference/onspd.csv": nb_csvs["onspd"].read_bytes(),
+            "reference/ofsted.csv": _OFSTED_POSTCODE_CSV,
+        }
     )
     out_dir = tmp_path / "out_nb"
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
@@ -4234,6 +4323,7 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
             osm_url="https://osm.example.test/london.osm",
             build_neighbourhood=True,
             neighbourhood_onspd="r2://reference/onspd.csv",
+            neighbourhood_ofsted_csv="r2://reference/ofsted.csv",
             neighbourhood_council_tax_source=str(nb_csvs["ct"]),
             neighbourhood_no2_source=str(nb_csvs["no2"]),
             neighbourhood_pm25_source=str(nb_csvs["pm25"]),
@@ -4250,6 +4340,7 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
 
     assert osm_download_count == 1
     snap = result.publish_result.snapshot
+    assert snap.neighbourhood_school_hexes > 0
     assert snap.manifest.has_neighbourhood is True
     assert snap.neighbourhood_council_tax_hexes > 0
     assert snap.neighbourhood_broadband_hexes > 0
@@ -4288,6 +4379,8 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
             "--build-neighbourhood",
             "--neighbourhood-onspd",
             "r2://reference/onspd.csv",
+            "--neighbourhood-ofsted-csv",
+            "r2://reference/ofsted.csv",
             "--neighbourhood-council-tax-source",
             "https://gov.example.test/ct.ods",
             "--neighbourhood-no2-source",
@@ -4307,6 +4400,7 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
     assert code1 == 2
     assert recorded[0]["build_neighbourhood"] is True
     assert recorded[0]["neighbourhood_onspd"] == "r2://reference/onspd.csv"
+    assert recorded[0]["neighbourhood_ofsted_csv"] == "r2://reference/ofsted.csv"
     assert (
         recorded[0]["neighbourhood_council_tax_source"]
         == "https://gov.example.test/ct.ods"
@@ -4341,6 +4435,159 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
     assert recorded[1]["build_neighbourhood"] is False
     assert recorded[1]["neighbourhood_bin"] == "r2"
     assert recorded[1]["reuse_r2_neighbourhood"] is True
+
+
+@pytest.mark.parametrize(
+    ("ofsted_spec", "with_onspd"),
+    [
+        pytest.param("https://gov.example.test/ofsted.csv", True, id="http-503"),
+        pytest.param("r2://reference/malformed.csv", True, id="r2-malformed"),
+        pytest.param("r2://reference/ofsted.csv", False, id="r2-needs-onspd"),
+    ],
+)
+def test_refresh_snapshot_bad_remote_ofsted_falls_back_before_builds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    ofsted_spec: str,
+    with_onspd: bool,
+) -> None:
+    """Reuse the R2 neighbourhood.bin when a remote Ofsted CSV is unusable."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
+    )
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    store, _ = _make_store(
+        {
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes,
+            "reference/malformed.csv": b"not,an,ofsted,file\n1,2,3,4\n",
+            "reference/ofsted.csv": _OFSTED_POSTCODE_CSV,
+        }
+    )
+    build_calls: list[bool] = []
+    real_build = rs.build_snapshot
+
+    def recording_build(**kwargs: Any) -> ValidatedSnapshot:
+        build_calls.append(kwargs["build_neighbourhood"])
+        return real_build(**kwargs)
+
+    monkeypatch.setattr(rs, "build_snapshot", recording_build)
+
+    def outage(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, request=request, headers={"Retry-After": "0"})
+
+    out_dir = tmp_path / "out"
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(outage)) as client,
+    ):
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=archive_path,
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]) if with_onspd else None,
+            neighbourhood_ofsted_csv=ofsted_spec,
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+            client=client,
+        )
+
+    assert "Building fresh neighbourhood.bin failed" in caplog.text
+    assert "Ofsted" in caplog.text
+    assert build_calls == [False]
+    assert result.neighbourhood_source == "preserved"
+    assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+
+def test_refresh_snapshot_r2_ofsted_with_no_nearby_schools_falls_back(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Reuse the R2 neighbourhood.bin when R2 schools reach 0 hexes."""
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    store, _ = _make_store(
+        {
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes,
+            "reference/ofsted.csv": (
+                b"URN,School name,Latitude,Longitude,Overall effectiveness\n"
+                b"100002,Faraway School,51.35,0.10,1\n"
+            ),
+        }
+    )
+    out_dir = tmp_path / "out"
+    with caplog.at_level("WARNING"):
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=_write_tfl_archive(
+                tmp_path / "timetables.zip",
+                [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
+            ),
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_ofsted_csv="r2://reference/ofsted.csv",
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+        )
+
+    assert "Remote Ofsted schools feed populated 0 London hexes" in caplog.text
+    assert result.neighbourhood_source == "preserved"
+    assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+
+def test_refresh_snapshot_malformed_local_ofsted_fails_before_builds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject a malformed local Ofsted CSV without starting a build."""
+    malformed = tmp_path / "ofsted.csv"
+    malformed.write_text("not,an,ofsted,file\n1,2,3,4\n", encoding="utf-8")
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    build_calls: list[dict[str, Any]] = []
+
+    def recording_build(**kwargs: Any) -> None:
+        build_calls.append(kwargs)
+        raise AssertionError("build_snapshot must not run")
+
+    monkeypatch.setattr(rs, "build_snapshot", recording_build)
+
+    with pytest.raises(ValueError, match="Ofsted"):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            tfl_archive_path=_write_tfl_archive(
+                tmp_path / "timetables.zip",
+                [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
+            ),
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_ofsted_csv=str(malformed),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+        )
+
+    assert build_calls == []
 
 
 def test_refresh_snapshot_neighbourhood_outage_falls_back_to_r2_or_omits(
@@ -5245,6 +5492,27 @@ def test_refresh_snapshot_prewarms_remote_nb_single_build_and_cleans_up(
             id="nb-cache-without-build",
         ),
         pytest.param(
+            {"neighbourhood_ofsted_csv": "https://gov.test/ofsted.csv"},
+            "require --build-neighbourhood",
+            id="nb-ofsted-without-build",
+        ),
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_ofsted_csv": "__missing__",
+            },
+            "--neighbourhood-ofsted-csv does not exist",
+            id="nb-missing-local-ofsted",
+        ),
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_ofsted_csv": "r2://reference/missing_ofsted.csv",
+            },
+            "--neighbourhood-ofsted-csv not found in R2",
+            id="nb-missing-r2-ofsted",
+        ),
+        pytest.param(
             {
                 "build_neighbourhood": True,
                 "neighbourhood_council_tax_source": "https://gov.test/ct.ods",
@@ -5299,6 +5567,7 @@ def test_refresh_snapshot_neighbourhood_option_guards_before_downloads(
     for key in (
         "neighbourhood_bin",
         "neighbourhood_onspd",
+        "neighbourhood_ofsted_csv",
         "neighbourhood_no2_source",
     ):
         if resolved_kwargs.get(key) == "__missing__":
@@ -6220,6 +6489,15 @@ def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
     assert "tfl_r2_fallback:" in workflow_text
     assert (
         "R2_TFL_ARCHIVE_KEY: ${{ inputs.tfl_r2_fallback || vars.R2_TFL_ARCHIVE_KEY }}"
+        in workflow_text
+    )
+    assert "neighbourhood_ofsted_csv:" in workflow_text
+    assert (
+        "NEIGHBOURHOOD_OFSTED_CSV: ${{ inputs.neighbourhood_ofsted_csv || "
+        "vars.NEIGHBOURHOOD_OFSTED_CSV || '' }}"
+    ) in workflow_text
+    assert (
+        'args+=(--neighbourhood-ofsted-csv "$NEIGHBOURHOOD_OFSTED_CSV")'
         in workflow_text
     )
     assert "TFL_R2_FALLBACK" not in workflow_text

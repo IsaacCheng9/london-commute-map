@@ -31,7 +31,7 @@ The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` on p
 
 ## Data File Formats
 
-The engine reads four core binary formats. This section is the reference for all of them. (Two additional optional snapshot files – `crime.bin` (`LCMC` v1) and `neighbourhood.bin` (`LCMN` v1) – are read directly by the web worker rather than the Rust router and are documented in the [data pipeline guide](../etl/README.md).) Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `3` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
+The engine reads four core binary formats. This section is the reference for all of them. (Two additional optional snapshot files – `crime.bin` (`LCMC` v1) and `neighbourhood.bin` (`LCMN` v2) – are read directly by the web worker rather than the Rust router and are documented in the [data pipeline guide](../etl/README.md).) Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `3` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
 
 | File | Name | Header | Contents | Built by |
 | --- | --- | --- | --- | --- |

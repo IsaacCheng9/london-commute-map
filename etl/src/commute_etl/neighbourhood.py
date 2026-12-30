@@ -1354,13 +1354,22 @@ def _is_gym_tags(tags: Any) -> bool:
     return False
 
 
+_GP_CLINIC_SPECIALITIES: frozenset[str] = frozenset({"general", "general_practice"})
+
+
 def _is_gp_tags(tags: Any) -> bool:
     """Return True when OSM tags describe a human GP surgery or clinic."""
     amenity = (tags.get("amenity") or "").strip().lower()
     healthcare = (tags.get("healthcare") or "").strip().lower()
     if amenity == "veterinary" or healthcare == "veterinary":
         return False
-    return amenity in {"doctors", "clinic"} or healthcare in {"doctor", "clinic"}
+    if amenity == "clinic" or healthcare == "clinic":
+        # Exclude specialist clinics (e.g. physiotherapy or fertility). OSM
+        # separates multiple specialities with semicolons.
+        raw = (tags.get("healthcare:speciality") or "").strip().lower()
+        specialities = {part.strip() for part in raw.split(";") if part.strip()}
+        return not specialities or not specialities.isdisjoint(_GP_CLINIC_SPECIALITIES)
+    return amenity == "doctors" or healthcare == "doctor"
 
 
 def _is_hospital_tags(tags: Any) -> bool:
@@ -2520,9 +2529,8 @@ def build_neighbourhood_snapshot(
 ) -> NeighbourhoodBuildResult:
     """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
 
-    Defaults to LCMN v1 unless `format_version=2` or `ofsted_source` is
-    supplied so automated snapshot refreshes remain compatible with v1 web
-    clients until the v2 reader deploys.
+    Defaults to LCMN v2 (27 bytes/hex, including Ofsted school and OSM
+    GP/hospital walk minutes) unless `format_version=1` is requested.
 
     Args:
         out_path: Destination path for `neighbourhood.bin`.
@@ -2540,8 +2548,7 @@ def build_neighbourhood_snapshot(
         broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
         cache_dir: Optional directory for caching remote downloads.
         parquet_out_path: Optional ZSTD Parquet inspection output path.
-        format_version: Explicit LCMN format version (1 or 2). Defaults to 2
-            when `ofsted_source` is provided, else 1.
+        format_version: Explicit LCMN format version (1 or 2). Defaults to 2.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
@@ -2556,11 +2563,7 @@ def build_neighbourhood_snapshot(
             or cannot be parsed.
     """
     if format_version is None:
-        resolved_version = (
-            NEIGHBOURHOOD_BIN_VERSION_V2
-            if ofsted_source is not None
-            else NEIGHBOURHOOD_BIN_VERSION_V1
-        )
+        resolved_version = NEIGHBOURHOOD_BIN_VERSION_V2
     elif (
         not _is_int(format_version)
         or format_version not in NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS
@@ -2820,9 +2823,6 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
         type=int,
         choices=(NEIGHBOURHOOD_BIN_VERSION_V1, NEIGHBOURHOOD_BIN_VERSION_V2),
         default=None,
-        help=(
-            "LCMN binary format version "
-            "(defaults to 2 when --ofsted-csv is set, else 1)."
-        ),
+        help="LCMN binary format version (defaults to 2; pass 1 for legacy v1).",
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)
