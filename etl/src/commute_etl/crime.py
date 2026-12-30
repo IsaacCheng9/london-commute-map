@@ -106,6 +106,10 @@ _NATIONAL_POLICE_CSV_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPECTED_LONDON_FORCES: frozenset[str] = frozenset({"metropolitan", "city-of-london"})
+_LONDON_FORCE_REPORTED_BY: dict[str, str] = {
+    "metropolitan": "Metropolitan Police Service",
+    "city-of-london": "City of London Police",
+}
 _YEAR_MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+\d+-\d+/(\d+)$", re.IGNORECASE)
 
@@ -1034,7 +1038,6 @@ def _extract_remote_metadata(
     headers: httpx.Headers,
     *,
     content_length: int | None = None,
-    fallback_headers: httpx.Headers | None = None,
 ) -> str | None:
     """Build a cache fingerprint token requiring ETag or Last-Modified.
 
@@ -1042,19 +1045,14 @@ def _extract_remote_metadata(
     never reuse stale cache entries based on byte length alone.
     """
     etag = headers.get("ETag", "").strip()
-    if not etag and fallback_headers is not None:
-        etag = fallback_headers.get("ETag", "").strip()
     last_modified = headers.get("Last-Modified", "").strip()
-    if not last_modified and fallback_headers is not None:
-        last_modified = fallback_headers.get("Last-Modified", "").strip()
     if not etag and not last_modified:
         return None
-    if content_length is not None:
-        length_str = str(content_length)
-    else:
-        length_str = headers.get("Content-Length", "").strip()
-        if not length_str and fallback_headers is not None:
-            length_str = fallback_headers.get("Content-Length", "").strip()
+    length_str = (
+        str(content_length)
+        if content_length is not None
+        else headers.get("Content-Length", "").strip()
+    )
     return f"etag={etag}|lm={last_modified}|len={length_str}"
 
 
@@ -1575,6 +1573,7 @@ def _parse_police_csv_frame(name: str, payload: bytes) -> pl.DataFrame:
         return pl.DataFrame(
             schema={
                 "month": pl.Utf8(),
+                "reported_by": pl.Utf8(),
                 "lsoa": pl.Utf8(),
                 "lsoa_name": pl.Utf8(),
                 "crime_type": pl.Utf8(),
@@ -1589,6 +1588,7 @@ def _parse_police_csv_frame(name: str, payload: bytes) -> pl.DataFrame:
         truncate_ragged_lines=True,
     )
     month_col = _resolve_column(df.columns, ("month",))
+    reported_by_col = _resolve_column(df.columns, ("reported by", "reported_by"))
     lsoa_col = _resolve_column(df.columns, ("lsoa code", "lsoa_code", "lsoa21cd"))
     lsoa_name_col = _resolve_column(df.columns, ("lsoa name", "lsoa_name", "lsoa21nm"))
     type_col = _resolve_column(df.columns, ("crime type", "crime_type"))
@@ -1618,6 +1618,11 @@ def _parse_police_csv_frame(name: str, payload: bytes) -> pl.DataFrame:
 
     return df.select(
         pl.col(month_col).cast(pl.Utf8).str.strip_chars().alias("month"),
+        (
+            pl.col(reported_by_col).cast(pl.Utf8).str.strip_chars().alias("reported_by")
+            if reported_by_col is not None
+            else pl.lit(None, dtype=pl.Utf8).alias("reported_by")
+        ),
         pl.col(lsoa_col)
         .cast(pl.Utf8)
         .str.strip_chars()
@@ -1788,6 +1793,8 @@ def load_crime_inputs(
             match = _LONDON_POLICE_CSV_RE.search(name)
             if match is not None and 1 <= int(match.group(2)) <= 12:
                 advertised_ym = f"{int(match.group(1)):04d}-{int(match.group(2)):02d}"
+                advertised_force = match.group(3).lower()
+                expected_reported_by = _LONDON_FORCE_REPORTED_BY[advertised_force]
                 if frame.is_empty():
                     raise ValueError(
                         f"Police CSV {name!r} advertised for {advertised_ym} "
@@ -1810,6 +1817,30 @@ def load_crime_inputs(
                         f"Police CSV {name!r} advertised for {advertised_ym} "
                         f"contains misdated rows: {', '.join(bad_months)}"
                     )
+                reported_by_expr = pl.col("reported_by")
+                wrong_force_df = frame.filter(
+                    reported_by_expr.is_null()
+                    | (reported_by_expr.str.len_chars() == 0)
+                    | (
+                        reported_by_expr.str.to_lowercase()
+                        != expected_reported_by.lower()
+                    )
+                )
+                if not wrong_force_df.is_empty():
+                    bad_forces = sorted(
+                        {
+                            str(val) if val else "<empty>"
+                            for val in wrong_force_df.select("reported_by")
+                            .unique()
+                            .to_series()
+                            .to_list()
+                        }
+                    )
+                    raise ValueError(
+                        f"Police CSV {name!r} advertised for "
+                        f"{expected_reported_by!r} contains mismatched "
+                        f"Reported by values: {', '.join(bad_forces)}"
+                    )
                 named_london_files.append((name, advertised_ym))
             frames.append(frame.with_columns(pl.lit(name, dtype=pl.Utf8).alias("_src")))
 
@@ -1824,24 +1855,21 @@ def load_crime_inputs(
             has_usable_police_names = not crimes_df.filter(
                 lsoa_name_expr.is_not_null() & (lsoa_name_expr.str.len_chars() > 0)
             ).is_empty()
-            if has_usable_police_names:
-                lad_expr = lsoa_name_expr.str.replace(_LSOA_SUFFIX_RE, "")
-                crimes_df = crimes_df.filter(
-                    lad_expr.is_in(GREATER_LONDON_LOCAL_AUTHORITIES)
+            if not has_usable_police_names:
+                raise ValueError(
+                    "Cannot enforce Greater London LSOA filter: neither "
+                    "population nor police inputs contain usable LSOA names"
                 )
-                if crimes_df.is_empty():
-                    raise ValueError(
-                        "No Greater London LSOA crime records matched the 33 "
-                        "London boroughs"
-                    )
-    except (ValueError, pl.exceptions.PolarsError) as exc:
-        if police_is_remote:
-            raise CrimeSourceError(
-                f"Invalid remote police crime feed {police_source}: {exc}"
-            ) from exc
-        raise
+            lad_expr = lsoa_name_expr.str.replace(_LSOA_SUFFIX_RE, "")
+            crimes_df = crimes_df.filter(
+                lad_expr.is_in(GREATER_LONDON_LOCAL_AUTHORITIES)
+            )
+            if crimes_df.is_empty():
+                raise ValueError(
+                    "No Greater London LSOA crime records matched the 33 "
+                    "London boroughs"
+                )
 
-    try:
         # Determine valid calendar months and keep the latest `months` months.
         raw_months = (
             crimes_df.select("month").drop_nulls().unique().to_series().to_list()
@@ -1858,38 +1886,46 @@ def load_crime_inputs(
 
         if not parsed_months:
             raise ValueError("Police crime source contains no valid YYYY-MM months")
+    except (ValueError, pl.exceptions.PolarsError) as exc:
+        if police_is_remote:
+            raise CrimeSourceError(
+                f"Invalid remote police crime feed {police_source}: {exc}"
+            ) from exc
+        raise
 
-        parsed_months.sort()
-        selected_month_tuples = parsed_months[-months:]
-        selected_month_strs = [m[2] for m in selected_month_tuples]
-        months_covered = len(selected_month_tuples)
-        latest_year, latest_month, _ = selected_month_tuples[-1]
-        latest_year_month = encode_year_month(latest_year, latest_month)
+    parsed_months.sort()
+    selected_month_tuples = parsed_months[-months:]
+    selected_month_strs = [m[2] for m in selected_month_tuples]
+    months_covered = len(selected_month_tuples)
+    latest_year, latest_month, _ = selected_month_tuples[-1]
+    latest_year_month = encode_year_month(latest_year, latest_month)
 
-        pop_lsoa_series = pl.Series("lsoa", list(lsoa_population.keys()), dtype=pl.Utf8)
-        valid_coord = (
-            pl.col("lat").is_not_null()
-            & pl.col("lon").is_not_null()
-            & pl.col("lat").is_finite()
-            & pl.col("lon").is_finite()
-            & (pl.col("lat") >= -90.0)
-            & (pl.col("lat") <= 90.0)
-            & (pl.col("lon") >= -180.0)
-            & (pl.col("lon") <= 180.0)
-            & ~((pl.col("lat") == 0.0) & (pl.col("lon") == 0.0))
-        )
+    pop_lsoa_series = pl.Series("lsoa", list(lsoa_population.keys()), dtype=pl.Utf8)
+    valid_coord = (
+        pl.col("lat").is_not_null()
+        & pl.col("lon").is_not_null()
+        & pl.col("lat").is_finite()
+        & pl.col("lon").is_finite()
+        & (pl.col("lat") >= -90.0)
+        & (pl.col("lat") <= 90.0)
+        & (pl.col("lon") >= -180.0)
+        & (pl.col("lon") <= 180.0)
+        & ~((pl.col("lat") == 0.0) & (pl.col("lon") == 0.0))
+    )
 
-        filtered = crimes_df.filter(
-            pl.col("month").is_in(selected_month_strs)
-            & pl.col("lsoa").is_in(pop_lsoa_series.implode())
-            & pl.col("crime_type").is_not_null()
-            & (pl.col("crime_type").str.len_chars() > 0)
-        )
-        if filtered.is_empty():
-            raise ValueError(
-                "No Police UK crime rows matched any LSOA in the population table"
-            )
+    filtered = crimes_df.filter(
+        pl.col("month").is_in(selected_month_strs)
+        & pl.col("lsoa").is_in(pop_lsoa_series.implode())
+        & pl.col("crime_type").is_not_null()
+        & (pl.col("crime_type").str.len_chars() > 0)
+    )
+    if filtered.is_empty():
+        msg = "No Police UK crime rows matched any LSOA in the population table"
+        if police_is_remote or pop_is_remote:
+            raise CrimeSourceError(f"Invalid remote crime inputs: {msg}")
+        raise ValueError(msg)
 
+    try:
         if named_london_files:
             present_sources = set(filtered.select("_src", "month").unique().iter_rows())
             for name, advertised_ym in named_london_files:
@@ -1898,9 +1934,23 @@ def load_crime_inputs(
                         f"Police CSV {name!r} contributed no usable rows for "
                         f"{advertised_ym}"
                     )
+
+        unique_points_df = (
+            filtered.filter(valid_coord).select("lsoa", "lat", "lon").unique()
+        )
+        unique_points = tuple(
+            (str(lsoa_code), float(lat_f), float(lon_f))
+            for lsoa_code, lat_f, lon_f in unique_points_df.iter_rows()
+        )
+        if not unique_points:
+            raise ValueError(
+                "Matched Police UK crime rows contain no valid coordinates"
+            )
     except ValueError as exc:
-        if police_is_remote or pop_is_remote:
-            raise CrimeSourceError(f"Invalid remote crime inputs: {exc}") from exc
+        if police_is_remote:
+            raise CrimeSourceError(
+                f"Invalid remote police crime feed {police_source}: {exc}"
+            ) from exc
         raise
 
     lsoa_agg = filtered.group_by("lsoa").agg(
@@ -1945,14 +1995,6 @@ def load_crime_inputs(
                 gx = math.floor(lat_f / _GRID_LAT_STEP_DEG)
                 gy = math.floor(lon_f / _GRID_LON_STEP_DEG)
                 spatial_grid[(gx, gy)].append((code, lat_f, lon_f))
-
-    unique_points_df = (
-        filtered.filter(valid_coord).select("lsoa", "lat", "lon").unique()
-    )
-    unique_points = tuple(
-        (str(lsoa_code), float(lat_f), float(lon_f))
-        for lsoa_code, lat_f, lon_f in unique_points_df.iter_rows()
-    )
 
     return CrimeSourceData(
         months_covered=months_covered,
@@ -2426,7 +2468,10 @@ def register_crime_commands(subparsers: Any) -> None:
         "--cache-dir",
         type=Path,
         default=None,
-        help="Optional directory to cache downloaded London CSVs and TS001 ZIP.",
+        help=(
+            "Optional directory to cache remote downloads when upstream "
+            "responses supply ETag or Last-Modified validators."
+        ),
     )
     build_parser.add_argument(
         "--months",
