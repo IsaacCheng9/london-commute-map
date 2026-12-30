@@ -403,7 +403,7 @@ How full trains are comes from TfL's yearly [NUMBAT](https://crowding.data.tfl.g
 The figures change once a year, so they are a small file shipped with the map ([`crowding.json`](../web/src/ui/crowding.json)) and not part of each snapshot. To update it once TfL publishes a new year:
 
 1. Change `YEAR` in [`crowding.py`](src/commute_etl/crowding.py).
-2. Run the command below on the timetable the live map uses. It downloads two workbooks, about 25 MB in total:
+2. Run the command below on the timetable the live map uses. It downloads one workbook of about 12 MB:
 
    ```bash
    curl -Lo ../data/timetable.bin <snapshot folder URL>/timetable.bin
@@ -414,8 +414,10 @@ The figures change once a year, so they are a small file shipped with the map ([
 4. Change the year in `crowdingNote` in [`crowding.ts`](../web/src/ui/crowding.ts), and check whether any line has new trains, as the seats and standing room are there too.
 
 - Each figure is passengers divided by trains over the hour around it, for every half hour the map can show. Hours with fewer than three trains are left empty, because their averages are unreliable.
-- Tuesday to Thursday figures cover weekdays, and Saturday figures cover the trip home late on Saturday.
-- Trains that skip stops use the fullest part of the stretch they skip. Circle line trains share the Hammersmith & City line's figures, as TfL reports them together.
+- Tuesday to Thursday figures cover every weekday.
+- Trains that skip stops use the fullest part of the stretch they skip, or nothing when any part of it is unknown.
+- Branches that share station names are averaged, such as the two Northern line branches from Camden Town to Euston.
+- Circle line trains share the Hammersmith & City line's figures, as TfL reports them together.
 - Station names are matched to the timetable's. An unknown line or station stops the command, so add it to the names at the top of `crowding.py`.
 - The DLR, Lioness and Weaver lines are left out because they mix long and short trains, and the Liberty line because it has only two trains an hour. TfL's file has no figures for trams.
 

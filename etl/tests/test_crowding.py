@@ -4,11 +4,18 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+import httpx
 import pytest
+from test_housing_prep import (  # pyrefly: ignore[missing-import]
+    _write_minimal_xlsx,
+)
 
+from commute_etl import crowding
 from commute_etl.crowding import (
     CROWDING_PATH,
     Link,
+    main,
+    read_links,
     read_patterns,
     summarise,
     timetable_name,
@@ -213,7 +220,7 @@ def test_averages_passengers_over_trains_in_the_hour_around_each_time() -> None:
         ),
     ]
     lines, missing = summarise(
-        [(links, (480, 750))], {"Northern line": [("Oval", "Kennington")]}
+        links, (480, 750), {"Northern line": [("Oval", "Kennington")]}
     )
     # 4,000 passengers on 10 trains, and too few trains to judge by 12:30.
     assert lines["Northern line"] == {"Oval > Kennington": [40, None]}
@@ -230,7 +237,8 @@ def test_fast_trains_use_the_busiest_part_of_the_stretch_they_skip() -> None:
     ]
     hammersmith = "Hammersmith (District and Piccadilly)"
     lines, _ = summarise(
-        [(links, (480,))],
+        links,
+        (480,),
         {
             "Piccadilly line": [
                 ("Acton Town", hammersmith),
@@ -241,12 +249,35 @@ def test_fast_trains_use_the_busiest_part_of_the_stretch_they_skip() -> None:
     assert lines["Piccadilly line"][f"Acton Town > {hammersmith}"] == [34]
 
 
+def test_fast_trains_have_no_figure_when_part_of_the_stretch_is_unknown() -> None:
+    """Never let the known parts hide one that could be busier."""
+    hop = ("Acton Town", "Turnham Green")
+    links = [
+        _link("Piccadilly", hop, {10: 900, 18: 900}, {10: 3, 18: 3}),
+        _link("Piccadilly", ("Turnham Green", "Barons Court"), {10: 990}, {10: 3}),
+    ]
+    lines, missing = summarise(
+        links,
+        (480, 600),
+        {
+            "Piccadilly line": [
+                ("Acton Town", "Barons Court"),
+                ("Acton Town", "Turnham Green", "Barons Court"),
+            ]
+        },
+    )
+    assert lines["Piccadilly line"]["Acton Town > Turnham Green"] == [30, 30]
+    assert lines["Piccadilly line"]["Acton Town > Barons Court"] == [33, None]
+    assert missing == []
+
+
 def test_circle_trains_share_figures_with_hammersmith_and_city_ones() -> None:
     """Report hops that TfL has no figures for instead of guessing."""
     links = [_link("H&C and Circle", ("Aldgate", "Tower Hill"), {10: 270}, {10: 3})]
     links.append(_link("District", ("Tower Hill", "Upney"), {10: 270}, {10: 3}))
     lines, missing = summarise(
-        [(links, (480,))],
+        links,
+        (480,),
         {
             "Circle line": [("Aldgate", "Tower Hill", "Upney")],
             "District line": [("Tower Hill", "Upney")],
@@ -270,7 +301,7 @@ def test_fails_when_a_line_or_station_is_in_one_source_only(
     """Stop rather than ship a file with a silent gap."""
     links = [_link(line, hop, {10: 270}, {10: 3})]
     with pytest.raises(ValueError, match=message):
-        summarise([(links, (480,))], {"Northern line": [("Oval", "Stockwell")]})
+        summarise(links, (480,), {"Northern line": [("Oval", "Stockwell")]})
 
 
 @pytest.mark.parametrize(
@@ -304,3 +335,103 @@ def test_station_names_follow_the_timetable(
 def test_reads_the_stations_of_each_line_from_a_timetable() -> None:
     """Read the file that the engine and the map share."""
     assert read_patterns(_GOLDEN.read_bytes()) == {"R": {("A", "B", "C")}}
+
+
+def _sheet(values: Mapping[str, Mapping[int, float | None]]) -> list[list[object]]:
+    """Lay out both ways between Oval and Stockwell as TfL's workbook does."""
+    hours = [f"{5 + i // 4:02}{i % 4 * 15:02}" for i in range(_QUARTERS)]
+    headings = [f"Column {i}" for i in range(17)]
+    rows: list[list[object]] = [["Title"], ["Hours"], [*headings, *hours]]
+    for direction, (start, end) in {
+        "SB": ("Oval", "Stockwell"),
+        "NB": ("Stockwell", "Oval"),
+    }.items():
+        key = f"{start}_NOR_{direction}>{end}_NOR_{direction}@NOR"
+        quarters = [values[direction].get(i, 0) for i in range(_QUARTERS)]
+        # The totals before the first quarter hour must never count as one.
+        stations = ["1", "a", f"{start} LU", "2", "b", f"{end} LU"]
+        rows.append([key, "Northern", direction, 1, *stations, *[9e9] * 7, *quarters])
+    return rows
+
+
+@pytest.fixture
+def workbook(tmp_path: Path) -> Path:
+    """Write a day with different trains and passengers each way."""
+    path = tmp_path / "tfl.xlsx"
+    trains = {i: 1 for i in range(_QUARTERS)}
+    sheets = [
+        # Quarter hour 12 starts at 08:00, and an empty cell means nobody.
+        (
+            "Link_Loads",
+            _sheet({"SB": {10: 400, 11: None, 95: 7}, "NB": {0: 5, 12: 1200}}),
+        ),
+        ("Link_Frequencies", _sheet({"SB": trains, "NB": {**trains, 45: None}})),
+    ]
+    _write_minimal_xlsx(path, sheets)
+    return path
+
+
+def test_reads_each_direction_and_quarter_hour_of_a_workbook(workbook: Path) -> None:
+    """Start at 05:00, keep the last column, and count empty cells as zero."""
+    south, north = read_links(workbook)
+    assert (south.line, south.node) == ("Northern", "Oval_NOR_SB>Stockwell_NOR_SB")
+    assert south.hop == ("Oval LU", "Stockwell LU")
+    assert north.hop == ("Stockwell LU", "Oval LU")
+    loads = {10: 400, 95: 7}
+    assert south.loads == [loads.get(i, 0) for i in range(_QUARTERS)]
+    assert [north.loads[0], north.loads[12]] == [5, 1200]
+    assert south.trains == [1] * _QUARTERS
+    assert north.trains == [int(i != 45) for i in range(_QUARTERS)]
+
+
+def test_command_downloads_a_workbook_and_writes_the_file(
+    workbook: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Write each direction's figures by time for the map to read."""
+    urls: list[str] = []
+
+    def get(url: str, **_: object) -> httpx.Response:
+        urls.append(url)
+        request = httpx.Request("GET", url)
+        return httpx.Response(200, content=workbook.read_bytes(), request=request)
+
+    patterns = {"Northern line": {("Oval", "Stockwell"), ("Stockwell", "Oval")}}
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(crowding, "read_patterns", lambda _: patterns)
+    out = tmp_path / "crowding.json"
+    main([str(_GOLDEN), "--out", str(out)])
+
+    # Tuesday to Thursday is the only day the map needs.
+    (url,) = urls
+    assert url.endswith(f"/NBT{crowding.YEAR % 100}TWT_Outputs.xlsx")
+    summary = json.loads(out.read_text())
+    assert summary["year"] == crowding.YEAR
+    figures = {
+        hop: dict(zip(summary["times"], values, strict=True))
+        for hop, values in summary["lines"]["Northern line"].items()
+    }
+    # Four trains an hour carry 400 people south around 08:00, and 1,200 north.
+    south, north = figures["Oval > Stockwell"], figures["Stockwell > Oval"]
+    assert (south[450], south[480], south[510]) == (10, 10, 0)
+    assert (north[450], north[480], north[510]) == (0, 30, 30)
+    # Three trains are still enough at 16:00.
+    assert north[960] == 0
+    assert "Wrote 2 hops" in capsys.readouterr().out
+
+
+def test_command_keeps_the_old_file_when_the_download_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail before writing anything."""
+    request = httpx.Request("GET", "https://example.com")
+    monkeypatch.setattr(
+        httpx, "get", lambda *_, **__: httpx.Response(404, request=request)
+    )
+    out = tmp_path / "crowding.json"
+    out.write_text("old")
+    with pytest.raises(httpx.HTTPStatusError):
+        main([str(_GOLDEN), "--out", str(out)])
+    assert out.read_text() == "old"

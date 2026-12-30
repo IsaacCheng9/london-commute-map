@@ -22,15 +22,11 @@ CROWDING_PATH = Path(__file__).parents[3] / "web/src/ui/crowding.json"
 YEAR = 2025
 _URL = (
     "https://crowding.data.tfl.gov.uk/NUMBAT/"
-    f"NUMBAT%20{YEAR}/NBT{YEAR % 100}{{day}}_Outputs.xlsx"
+    f"NUMBAT%20{YEAR}/NBT{YEAR % 100}TWT_Outputs.xlsx"
 )
 
-# Cover the hours that trips on the map can use, in minutes past midnight.
-# Late Saturday runs past midnight and never overlaps the weekday hours.
-STEP_MINS = 30
-_WEEKDAY = (*range(360, 601, STEP_MINS), *range(960, 1291, STEP_MINS))
-_SATURDAY = tuple(range(1350, 1561, STEP_MINS))
-_DAYS = {"TWT": _WEEKDAY, "SAT": _SATURDAY}
+# Cover the hours that weekday trips can use, in minutes past midnight.
+_TIMES = (*range(360, 601, 30), *range(960, 1291, 30))
 _DAY_START_MINS = 300
 
 # Name each of TfL's lines as the timetable does. Circle and Hammersmith & City
@@ -186,12 +182,13 @@ def _shortest_path(hops: Iterable[Hop], start: str, end: str) -> list[Hop]:
 
 
 def summarise(
-    days: Sequence[tuple[Sequence[Link], Sequence[int]]], patterns: Patterns
+    links: Iterable[Link], times: Sequence[int], patterns: Patterns
 ) -> tuple[dict[str, dict[str, list[int | None]]], list[str]]:
     """Summarise crowding on every hop that the timetable's trains make.
 
     Args:
-        days: Links for each kind of day, with the times to keep from it.
+        links: TfL's figures for each stretch of line.
+        times: Times to keep, in minutes past midnight.
         patterns: Station names that each line's trains call at, in order.
 
     Returns:
@@ -219,22 +216,21 @@ def summarise(
     }
 
     lines: dict[str, dict[Hop, list[int | None]]] = {name: {} for name in stopping}
-    for links, times in days:
-        # Average platforms and branches that share a station name.
-        grouped: defaultdict[tuple[str, Hop], list[Link]] = defaultdict(list)
-        for link in links:
-            if link.line in _SKIPPED_LINES:
-                continue
-            if link.line not in _LINES:
-                raise ValueError(f"Unknown line: {link.line}")
-            name = _LINES[link.line]
-            a, b = (
-                timetable_name(stop, link.line, node, known[name])
-                for stop, node in zip(link.hop, link.node.split(">"), strict=True)
-            )
-            grouped[name, (a, b)].append(link)
-        for (name, hop), group in grouped.items():
-            lines[name].setdefault(hop, []).extend(_hourly_loads(group, times))
+    # Average platforms and branches that share a station name.
+    grouped: defaultdict[tuple[str, Hop], list[Link]] = defaultdict(list)
+    for link in links:
+        if link.line in _SKIPPED_LINES:
+            continue
+        if link.line not in _LINES:
+            raise ValueError(f"Unknown line: {link.line}")
+        name = _LINES[link.line]
+        a, b = (
+            timetable_name(stop, link.line, node, known[name])
+            for stop, node in zip(link.hop, link.node.split(">"), strict=True)
+        )
+        grouped[name, (a, b)].append(link)
+    for (name, hop), group in grouped.items():
+        lines[name][hop] = _hourly_loads(group, times)
 
     covered = {stop for hops in lines.values() for hop in hops for stop in hop}
     called_at = {stop for names in known.values() for stop in names.values()}
@@ -248,11 +244,12 @@ def summarise(
         for hop in sorted({hop for stops in stopping[name] for hop in pairwise(stops)}):
             if hop in rows:
                 continue
-            # Fast trains skip stations, so use the busiest part of the way.
+            # Fast trains skip stations, so use the busiest part of the way,
+            # unless an unknown part could be busier still.
             path = [hops[part] for part in _shortest_path(hops, *hop)]
             if path:
                 rows[hop] = [
-                    max((value for value in values if value is not None), default=None)
+                    None if None in values else max(values)
                     for values in zip(*path, strict=True)
                 ]
             else:
@@ -346,16 +343,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     patterns = read_patterns(args.timetable.read_bytes())
-    days = []
     with tempfile.TemporaryDirectory() as folder:
-        for day, times in _DAYS.items():
-            path = Path(folder, f"{day}.xlsx")
-            response = httpx.get(_URL.format(day=day), timeout=120)
-            path.write_bytes(response.raise_for_status().content)
-            days.append((read_links(path), times))
-    lines, missing = summarise(days, patterns)
-    times = [time for _, day_times in days for time in day_times]
-    summary = {"year": YEAR, "times": times, "lines": lines}
+        path = Path(folder, "numbat.xlsx")
+        response = httpx.get(_URL, timeout=120)
+        path.write_bytes(response.raise_for_status().content)
+        links = read_links(path)
+    lines, missing = summarise(links, _TIMES, patterns)
+    summary = {"year": YEAR, "times": _TIMES, "lines": lines}
     args.out.write_text(json.dumps(summary, separators=(",", ":")) + "\n")
     print(f"Wrote {sum(map(len, lines.values()))} hops to {args.out}")
     print("No figures for these hops:", *missing, sep="\n  ")
