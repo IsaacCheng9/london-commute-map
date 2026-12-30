@@ -166,18 +166,26 @@ const STATIONS_BY_ZONE: Readonly<Record<string, string>> = {
 /** Mark stations known to be outside the numbered fare zones. */
 export const OUTSIDE_ZONES = "outside";
 
+// Pricing every area looks up the same few thousand names again and again.
+const stationKeys = new Map<string, string>();
+
 /**
  * Reduce a station name to a key shared by the demo network, the timetable and
  * TfL's list, for example "Bank DLR (DLR)" and "Bank" both become "bank".
  */
 export function stationKey(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/^london (?=fenchurch|waterloo)/, "")
-    .replace(/(\s*\([^()]*\))+$/, "")
-    .replace(/ dlr$/, "")
-    .replaceAll("&", "and")
-    .replace(/[^a-z0-9]/g, "");
+  let key = stationKeys.get(name);
+  if (key === undefined) {
+    key = name
+      .toLowerCase()
+      .replace(/^london (?=fenchurch|waterloo)/, "")
+      .replace(/(\s*\([^()]*\))+$/, "")
+      .replace(/ dlr$/, "")
+      .replaceAll("&", "and")
+      .replace(/[^a-z0-9]/g, "");
+    stationKeys.set(name, key);
+  }
+  return key;
 }
 
 const ZONE_BY_STATION: ReadonlyMap<string, string> = new Map(

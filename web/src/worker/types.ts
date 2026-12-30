@@ -1,3 +1,4 @@
+import type { TravelOptions } from "../ui/travelMenus";
 import type { RentTrend } from "./rentTrends";
 import type { TransitNetworkOverlay } from "./transitNetwork";
 
@@ -531,6 +532,36 @@ export interface IsochroneRequest {
   readonly includeBuses?: boolean;
 }
 
+/** Settings that decide each area's route, as for the map. */
+export type AreaRoutesRequest = Omit<
+  IsochroneRequest,
+  "requestId" | "maxCutoffMins"
+>;
+
+/** One route to or from a workplace, shared by every area that uses it. */
+export interface AreaRoute {
+  /** Null when there is no route, or empty when it is a walk all the way. */
+  readonly legs: readonly RouteLeg[] | null;
+  /** Walk between the workplace and its station, which has no leg. */
+  readonly officeWalkMins: number;
+}
+
+/** The route that area details would show for every area. */
+export interface AreaRoutes {
+  readonly h3Indexes: readonly string[];
+  readonly routes: readonly AreaRoute[];
+  /** Position in routes for each area, in the order of h3Indexes. */
+  readonly pinA: Uint32Array;
+  readonly pinB: Uint32Array | null;
+}
+
+/** Monthly travel for every area, matching what area details show. */
+export interface AreaTravel {
+  readonly h3Indexes: readonly string[];
+  /** Pounds a month in the order of h3Indexes, or NaN without a price. */
+  readonly travelGbp: Float64Array;
+}
+
 export interface IsochroneResponse {
   readonly requestId: number;
   readonly mode: ReliabilityMode;
@@ -616,6 +647,12 @@ export type WorkerRequest =
       readonly payload: IsochroneRequest;
     }
   | {
+      readonly type: "AREA_TRAVEL";
+      readonly requestId: number;
+      readonly request: AreaRoutesRequest;
+      readonly options: TravelOptions;
+    }
+  | {
       readonly type: "EXPLAIN_HEX";
       readonly requestId: number;
       readonly h3Index: string;
@@ -667,6 +704,11 @@ export type WorkerResponse =
   | {
       readonly type: "ISOCHRONE_RESULT";
       readonly payload: IsochroneResponse;
+    }
+  | {
+      readonly type: "AREA_TRAVEL_RESULT";
+      readonly requestId: number;
+      readonly areaTravel: AreaTravel;
     }
   | {
       readonly type: "EXPLAIN_RESULT";

@@ -342,7 +342,8 @@ describe("quick trips in the app", () => {
         await reply({ type: "ISOCHRONE_RESULT", payload: { ...result, cells } });
       } else if (
         request.type === "QUICK_TRIPS" ||
-        request.type === "NEAREST_PLACES"
+        request.type === "NEAREST_PLACES" ||
+        request.type === "AREA_TRAVEL"
       ) {
         const handle = createRouterWorkerHandler({
           postMessage: (message) => void reply(message),

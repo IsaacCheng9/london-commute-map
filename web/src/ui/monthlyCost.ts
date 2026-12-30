@@ -1,6 +1,8 @@
 import {
   DEFAULT_COMMUTE_TIMES,
   getMonthlyCouncilTaxGbp,
+  type AreaRoutes,
+  type AreaTravel,
   type CommuteTimes,
   type HexExplanation,
   type RouteLeg,
@@ -143,7 +145,10 @@ export function getCheapestRange(
   stationZones: readonly string[],
   prices: PricesByZone,
 ): { gbp: number; low: number; high: number } {
-  const options = stationZones.map((zone) => zone.split("/").map(Number));
+  // Test each zone once, because a long ride passes many stops in the same one.
+  const options = [...new Set(stationZones)].map((zone) =>
+    zone.split("/").map(Number),
+  );
   let best = { gbp: Infinity, low: 1, high: 9 };
   for (let low = 1; low <= 9; low += 1) {
     for (let high = low; high <= 9; high += 1) {
@@ -483,10 +488,15 @@ export function getTravelCost(
     ...options,
     officeWalkMins: exp.pinBOfficeWalkMins,
   });
-  const note = `A: ${a.note} \u00b7 B: ${b.note}`;
-  return a.gbp === null || b.gbp === null
-    ? { gbp: null, note }
-    : { gbp: a.gbp + b.gbp, note };
+  return {
+    gbp: addTravelGbp(a.gbp, b.gbp),
+    note: `A: ${a.note} \u00b7 B: ${b.note}`,
+  };
+}
+
+/** Add two people's travel, or return null if either has no price. */
+function addTravelGbp(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : a + b;
 }
 
 /**
@@ -510,6 +520,26 @@ export function getMonthlyTotal(
           ? "Rent + council tax, without travel"
           : "Rent + council tax + travel",
   };
+}
+
+/** Price the route behind every area, once for each different route. */
+export function getAreaTravel(
+  { h3Indexes, routes, pinA, pinB }: AreaRoutes,
+  options: Omit<RouteCostOptions, "officeWalkMins">,
+): AreaTravel {
+  const prices = routes.map(
+    ({ legs, officeWalkMins }) =>
+      // Any walk from home will do, as its length does not change the price.
+      getRouteTravelCost(legs ?? [], legs ? 0 : undefined, {
+        ...options,
+        officeWalkMins,
+      }).gbp,
+  );
+  const travelGbp = Float64Array.from(pinA, (route, i) => {
+    const a = prices[route]!;
+    return (pinB ? addTravelGbp(a, prices[pinB[i]!]!) : a) ?? NaN;
+  });
+  return { h3Indexes, travelGbp };
 }
 
 /** Format a monthly price, keeping pence only when there are any. */

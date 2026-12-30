@@ -313,4 +313,26 @@ describe("RouterWorkerClient", () => {
     await Promise.resolve();
     expect(settled).toHaveBeenCalledWith(new Error("Routing failed"));
   });
+
+  it("drops prices for old settings when a newer request follows", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const request = {
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("kings_cross")),
+      pinB: null,
+    } as const;
+    const areaTravel = { h3Indexes: ["a"], travelGbp: Float64Array.of(1) };
+    const old = client.areaTravel(request, { officeDays: 5, railcard: "none" });
+    const latest = client.areaTravel(request, { officeDays: 1, railcard: "none" });
+    await expect(old).rejects.toBeInstanceOf(SupersededRequestError);
+    port.emit({ type: "AREA_TRAVEL_RESULT", requestId: 1, areaTravel });
+    const settled = vi.fn();
+    void latest.then(settled);
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    port.emit({ type: "AREA_TRAVEL_RESULT", requestId: 2, areaTravel });
+    await expect(latest).resolves.toBe(areaTravel);
+  });
 });
