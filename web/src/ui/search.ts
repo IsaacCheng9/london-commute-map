@@ -51,6 +51,7 @@ const LONDON_LON_MAX = 0.7;
 const MAX_LOCAL_RESULTS = 6;
 const POSTCODE_DEBOUNCE_MS = 220;
 const NOMINATIM_MIN_INTERVAL_MS = 1000;
+const POSTCODE_MIN_INTERVAL_MS = 1000;
 const MAX_REMOTE_CACHE_ENTRIES = 64;
 const BUS_CLUSTER_SUFFIX = " (Bus)";
 
@@ -71,6 +72,15 @@ let sharedLastNominatimRequestAt: number | null = null;
 /** Reset the shared Nominatim rate-limit timestamp between unit tests. */
 export function resetNominatimRateLimitForTests(): void {
   sharedLastNominatimRequestAt = null;
+}
+
+function getRemainingWaitMs(
+  lastRequestAt: number | null,
+  minIntervalMs: number,
+): number {
+  return lastRequestAt === null
+    ? 0
+    : Math.max(0, minIntervalMs - (performance.now() - lastRequestAt));
 }
 
 function resolveDefaultNominatimUrl(): string {
@@ -762,6 +772,7 @@ export class LocationSearch {
   private suppressFocusOpen = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPostcodeRequestAt: number | null = null;
   private abortController: AbortController | null = null;
   private inFlightQueryKind: RemoteQueryKind | null = null;
   private pendingOutcodeNominatimFallback = false;
@@ -1166,8 +1177,24 @@ export class LocationSearch {
       return;
     }
 
-    const controller = this.startAbortController();
+    // Set this before waiting so that Enter can still ask for the fallback.
     this.inFlightQueryKind = kind;
+
+    // Cap postcodes.io at 1 req/s, as the debounce alone still allows several.
+    const remainingMs = getRemainingWaitMs(
+      this.lastPostcodeRequestAt,
+      POSTCODE_MIN_INTERVAL_MS,
+    );
+    if (remainingMs > 0) {
+      this.rateLimitTimer = setTimeout(() => {
+        this.rateLimitTimer = null;
+        void this.runPostcodeLookup(query, kind, reqId, allowNominatimFallback);
+      }, remainingMs);
+      return;
+    }
+
+    const controller = this.startAbortController();
+    this.lastPostcodeRequestAt = performance.now();
     if (kind === "postcode") {
       const remote = await fetchPostcodePlace(
         query,
@@ -1223,17 +1250,6 @@ export class LocationSearch {
     this.finishWithRemote(query, "outcode", []);
   }
 
-  private getRemainingNominatimWaitMs(): number {
-    if (sharedLastNominatimRequestAt === null) {
-      return 0;
-    }
-    return Math.max(
-      0,
-      this.nominatimMinIntervalMs -
-        (performance.now() - sharedLastNominatimRequestAt),
-    );
-  }
-
   private startNominatimSearch(query: string, reqId: number): void {
     this.setFeedback(null);
     void this.executeNominatimSearch(query, reqId);
@@ -1258,7 +1274,10 @@ export class LocationSearch {
 
     // Enforce shared 1 req/s spacing across all LocationSearch instances (and
     // re-check after waking in case another instance issued a request).
-    const remainingMs = this.getRemainingNominatimWaitMs();
+    const remainingMs = getRemainingWaitMs(
+      sharedLastNominatimRequestAt,
+      this.nominatimMinIntervalMs,
+    );
     if (remainingMs > 0) {
       this.rateLimitTimer = setTimeout(() => {
         this.rateLimitTimer = null;

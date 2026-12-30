@@ -707,6 +707,7 @@ describe("TflStatusControl", () => {
     }
     document.body.innerHTML = "";
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("renders All good and disrupted pill states, popover rows, timestamp, and Refresh", () => {
@@ -809,11 +810,33 @@ describe("TflStatusControl", () => {
     refreshBtn.click();
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
+    // Clicks stay ignored for 30 seconds after a load.
+    vi.useFakeTimers();
     control.setLoading(false);
+    expect(refreshBtn.textContent).toBe("Refresh");
+    expect(refreshBtn.title).toContain("30 seconds");
+    vi.advanceTimersByTime(29_999);
+    refreshBtn.click();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1);
     expect(refreshBtn.disabled).toBe(false);
     expect(refreshBtn.getAttribute("aria-disabled")).toBe("false");
-    expect(refreshBtn.textContent).toBe("Refresh");
+    expect(refreshBtn.title).toBe("");
     expect(document.activeElement).toBe(refreshBtn);
+    refreshBtn.click();
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the Refresh cooldown timer on dispose", () => {
+    vi.useFakeTimers();
+    const { control } = mountControl();
+    const timersBefore = vi.getTimerCount();
+    control.setLoading(true);
+    control.setLoading(false);
+    expect(vi.getTimerCount()).toBe(timersBefore + 1);
+    control.dispose();
+    expect(vi.getTimerCount()).toBe(timersBefore);
   });
 
   it("closes on Escape restoring focus to pill without bubbling, and closes on outside click", () => {
