@@ -1,4 +1,4 @@
-"""Unit tests for LCMN v1-v3 Greater London neighbourhood ETL and CLI."""
+"""Unit tests for LCMN v1-v4 Greater London neighbourhood ETL and CLI."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from commute_etl.neighbourhood import (
     NEIGHBOURHOOD_BIN_VERSION_V1,
     NEIGHBOURHOOD_BIN_VERSION_V2,
     NEIGHBOURHOOD_BIN_VERSION_V3,
+    NEIGHBOURHOOD_BIN_VERSION_V4,
     NEIGHBOURHOOD_BYTES_PER_HEX,
     NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BYTES_PER_HEX_V2,
@@ -237,9 +238,9 @@ def _make_synthetic_osm(path: Path) -> Path:
 
 
 def test_lcmn_binary_roundtrip_and_empty() -> None:
-    """Round-trip empty and populated LCMN v3 tables with exact byte layout."""
-    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V3 == 3
-    assert NEIGHBOURHOOD_BYTES_PER_HEX == 35
+    """Round-trip empty and populated LCMN v4 tables with exact byte layout."""
+    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V4 == 4
+    assert NEIGHBOURHOOD_BYTES_PER_HEX == 37
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V2 == 27
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V1 == 24
 
@@ -277,17 +278,19 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         school_expected_walk_mins=(1, 2),
         school_expected_primary_walk_mins=(5, 10),
         school_expected_secondary_walk_mins=(16, 17),
+        noise_db=(0, 63),
+        flood_pct=(255, 100),
     )
     payload = serialize_neighbourhood_binary(table)
     magic, version, flags, num_hexes, str_bytes = (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(payload, 0)
     )
-    assert (magic, version, flags, num_hexes) == (b"LCMN", 3, 0, 2)
+    assert (magic, version, flags, num_hexes) == (b"LCMN", 4, 0, 2)
     assert len(payload) == (
         NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
     )
 
-    # Pin exact LCMN v3 column byte offsets so swapping any two columns fails.
+    # Pin exact LCMN v4 column byte offsets so swapping any two columns fails.
     n = num_hexes
     assert struct.unpack_from(f"<{n}Q", payload, 16) == (h1, h2)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 8 * n) == (3, 4)
@@ -307,11 +310,13 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert payload[16 + 27 * n : 16 + 35 * n] == bytes(
         (8, 9, 11, 12, 13, 14, 15, 255, 21, 22, 1, 2, 5, 10, 16, 17)
     )
+    # Noise and then flood risk are the only columns v4 adds.
+    assert payload[16 + 35 * n : 16 + 37 * n] == bytes((0, 63, 255, 100))
     expected_str_table = struct.pack("<H", len(strings)) + b"".join(
         bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
     )
-    assert struct.unpack_from("<H", payload, 16 + 35 * n) == (len(strings),)
-    assert payload[16 + 35 * n :] == expected_str_table
+    assert struct.unpack_from("<H", payload, 16 + 37 * n) == (len(strings),)
+    assert payload[16 + 37 * n :] == expected_str_table
     assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
@@ -338,13 +343,25 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     for name in _SCHOOL_V3_COLUMNS:
         assert getattr(from_v2, name) == (NO_DATA_U8, NO_DATA_U8)
 
-    # Reject cut-short files, v2 bytes that claim to be v3, and v3 files from
-    # before the Expected standard columns.
+    # A published v3 file still reads in full, with noise and flood unknown.
+    v3_payload = serialize_neighbourhood_binary(
+        table, version=NEIGHBOURHOOD_BIN_VERSION_V3
+    )
+    assert v3_payload[4:6] == b"\x03\x00"
+    assert v3_payload[16:] == payload[16 : 16 + 35 * n] + expected_str_table
+    unknown = (NO_DATA_U8, NO_DATA_U8)
+    assert parse_neighbourhood_binary(v3_payload) == replace(
+        table, noise_db=unknown, flood_pct=unknown
+    )
+
+    # Reject cut-short files, older bytes that claim to be newer, and v3 files
+    # from before the Expected standard columns.
     for damaged in (
         payload[:-1],
         payload + b"\x00",
         b"LCMN\x03" + v2_payload[5:],
-        payload[: 16 + 32 * n] + expected_str_table,
+        b"LCMN\x04" + v3_payload[5:],
+        v3_payload[: 16 + 32 * n] + expected_str_table,
     ):
         with pytest.raises(ValueError, match="Invalid LCMN length"):
             parse_neighbourhood_binary(damaged)
@@ -352,6 +369,8 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         serialize_neighbourhood_binary(
             replace(table, school_outstanding_walk_mins=(1, 256))
         )
+    with pytest.raises(ValueError, match="flood_pct"):
+        serialize_neighbourhood_binary(replace(table, flood_pct=(1, 101)))
 
 
 def test_lcmn_v1_backward_compatible_decode() -> None:
@@ -407,7 +426,7 @@ def test_lcmn_v1_backward_compatible_decode() -> None:
     assert decoded.hospital_walk_mins == (NO_DATA_U8, NO_DATA_U8)
     assert decoded.string_table == strings
 
-    # Re-serialising a decoded v1 table upgrades it to LCMN v3 by default,
+    # Re-serialising a decoded v1 table upgrades it to LCMN v4 by default,
     # while version=1 reproduces exact 24 B/hex v1 bytes.
     re_encoded_v1 = serialize_neighbourhood_binary(
         decoded, version=NEIGHBOURHOOD_BIN_VERSION_V1
@@ -417,10 +436,10 @@ def test_lcmn_v1_backward_compatible_decode() -> None:
 
     re_encoded = serialize_neighbourhood_binary(decoded)
     _, ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(re_encoded, 0)
-    assert ver == NEIGHBOURHOOD_BIN_VERSION_V3
+    assert ver == NEIGHBOURHOOD_BIN_VERSION_V4
     assert parse_neighbourhood_binary(re_encoded) == decoded
 
-    for bad_ver in (0, 4, True):
+    for bad_ver in (0, 5, True):
         with pytest.raises(ValueError, match="Unsupported LCMN version"):
             serialize_neighbourhood_binary(decoded, version=bad_ver)
 
@@ -457,7 +476,7 @@ def test_lcmn_binary_validation_errors() -> None:
         parse_neighbourhood_binary(b"XXXX" + raw[4:])
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 4, 0, 0, 3) + b"\x01\x00\x00"
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 5, 0, 0, 3) + b"\x01\x00\x00"
         )
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
@@ -930,11 +949,11 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     assert rc == 0
     assert "3 hexes" in capsys.readouterr().out
 
-    # Default CLI build without --ofsted-csv or --format-version emits v3.
+    # Default CLI build without --ofsted-csv or --format-version emits v4.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V3
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V4
 
     parsed = read_neighbourhood_bin(out_bin)
     assert parsed.num_hexes == 3
@@ -2271,11 +2290,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "gp=1" in stdout
     assert "hospital=1" in stdout
 
-    # Passing --ofsted-csv defaults output format to LCMN v3.
+    # Passing --ofsted-csv defaults output format to LCMN v4.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V3
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V4
 
     parsed = read_neighbourhood_bin(out_bin)
     df = parsed.to_dataframe()
@@ -2315,11 +2334,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "overwrite an input" in capsys.readouterr().err
 
 
-def test_snapshot_format_version_v3_default_and_older_opt_in(
+def test_snapshot_format_version_v4_default_and_older_opt_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default snapshots to LCMN v3 unless an older version is requested."""
+    """Default snapshots to LCMN v4 unless an older version is requested."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
 
     clapham_hex = _hex(51.4618, -0.1384)
@@ -2359,10 +2378,10 @@ def test_snapshot_format_version_v3_default_and_older_opt_in(
     )
     assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
 
-    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v3.
-    v3_default_path = tmp_path / "default_v3.bin"
+    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v4.
+    v4_default_path = tmp_path / "default_v4.bin"
     build_neighbourhood_snapshot(
-        out_path=v3_default_path,
+        out_path=v4_default_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
@@ -2370,22 +2389,26 @@ def test_snapshot_format_version_v3_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v3_default_bytes = v3_default_path.read_bytes()
+    v4_default_bytes = v4_default_path.read_bytes()
     _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
-        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v3_default_bytes, 0)
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v4_default_bytes, 0)
     )
-    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V3
-    assert len(v3_default_bytes) == (
+    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V4
+    assert len(v4_default_bytes) == (
         NEIGHBOURHOOD_HEADER_SIZE
         + num_hexes_exp * NEIGHBOURHOOD_BYTES_PER_HEX
         + str_bytes_exp
     )
-    assert parse_neighbourhood_binary(v3_default_bytes).num_hexes == 1
+    clapham = parse_neighbourhood_binary(v4_default_bytes)
+    assert clapham.num_hexes == 1
+    # The stored summary fills noise and flood without any download.
+    assert clapham.noise_db[0] != NO_DATA_U8
+    assert clapham.flood_pct[0] != NO_DATA_U8
 
-    # 3. Supplying ofsted_source also emits LCMN v3.
-    v3_ofsted_path = tmp_path / "ofsted_v3.bin"
+    # 3. Supplying ofsted_source also emits LCMN v4.
+    v4_ofsted_path = tmp_path / "ofsted_v4.bin"
     build_neighbourhood_snapshot(
-        out_path=v3_ofsted_path,
+        out_path=v4_ofsted_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         ofsted_source=ofsted_csv,
@@ -2394,13 +2417,13 @@ def test_snapshot_format_version_v3_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v3_ofsted_bytes = v3_ofsted_path.read_bytes()
-    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v3_ofsted_bytes, 0)
-    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V3
-    assert parse_neighbourhood_binary(v3_ofsted_bytes).school_walk_mins[0] <= 2
+    v4_ofsted_bytes = v4_ofsted_path.read_bytes()
+    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v4_ofsted_bytes, 0)
+    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V4
+    assert parse_neighbourhood_binary(v4_ofsted_bytes).school_walk_mins[0] <= 2
 
     # 4. Invalid format_version raises ValueError.
-    for bad_ver in (0, 4, True):
+    for bad_ver in (0, 5, True):
         with pytest.raises(ValueError, match="Unsupported LCMN version"):
             build_neighbourhood_snapshot(
                 out_path=tmp_path / "bad_ver.bin",

@@ -384,6 +384,12 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
             or has_hospital
         ):
             served += 1
+    # Keep these out of `served`: they come from a stored file, so they would
+    # hide a build in which every downloaded source came back empty.
+    noise_flood = sum(
+        noise != NO_DATA_U8 or flood != NO_DATA_U8
+        for noise, flood in zip(table.noise_db, table.flood_pct, strict=True)
+    )
     return {
         "served_hexes": served,
         "borough_hexes": borough,
@@ -396,6 +402,7 @@ def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
         "school_hexes": school,
         "gp_hexes": gp,
         "hospital_hexes": hospital,
+        "noise_flood_hexes": noise_flood,
     }
 
 
@@ -420,6 +427,8 @@ def _format_neighbourhood_source_attribution(counts: Mapping[str, int]) -> str:
         parts.append("Ofcom Connected Nations")
     if counts["air_quality_hexes"] > 0:
         parts.append("Defra PCM")
+    if counts["noise_flood_hexes"] > 0:
+        parts.append("Defra noise + EA flood risk")
     return " + ".join(parts) if parts else "LCMN neighbourhood"
 
 
@@ -995,7 +1004,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     (LCMR v1/v2/v3), `manifest.json` (Schema v1), optional `h3_cycles.bin`
     (LCMW v1), optional `timetable_buses.bin` (LCMT v1) +
     `h3_walks_buses.bin` (LCMW v1), optional `crime.bin` (LCMC v1), and
-    optional `neighbourhood.bin` (LCMN v1, v2, or v3), and verifies cross-file
+    optional `neighbourhood.bin` (LCMN v1-v4), and verifies cross-file
     consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
@@ -1269,6 +1278,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         "school_hexes": 0,
         "gp_hexes": 0,
         "hospital_hexes": 0,
+        "noise_flood_hexes": 0,
     }
     if nb_present:
         if not nb_path.is_file():
@@ -1591,7 +1601,7 @@ def build_snapshot(
             `load_crime_inputs` to avoid reloading sources during
             `build_crime`.
         neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`
-            (LCMN v1, v2, or v3) to copy and validate (mutually exclusive with
+            (LCMN v1-v4) to copy and validate (mutually exclusive with
             `build_neighbourhood`).
         build_neighbourhood: Build optional `neighbourhood.bin` from public
             London datasets over the union of walk, cycle, and bus H3 hexes.
@@ -3063,13 +3073,13 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--neighbourhood-bin",
         type=Path,
         default=None,
-        help="Optional pre-built neighbourhood.bin (LCMN v1-v3) to copy and validate.",
+        help="Optional pre-built neighbourhood.bin (LCMN v1-v4) to copy and validate.",
     )
     build_parser.add_argument(
         "--build-neighbourhood",
         action="store_true",
         help=(
-            "Build optional neighbourhood.bin (LCMN v3) from public London "
+            "Build optional neighbourhood.bin (LCMN v4) from public London "
             "datasets (mutually exclusive with --neighbourhood-bin)."
         ),
     )
