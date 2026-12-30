@@ -426,9 +426,9 @@ export function getRouteTravelCost(
       const [work, home] = homebound ? ends : [ends[1], ends[0]];
       const { morning, evening } = getStarts(journey);
       if (journey.outer) {
-        const { peak, offPeak, eveningPeak } = journey.outer;
+        const { peak, offPeak, morningPeak, eveningPeak } = journey.outer;
         for (const isDear of [
-          isPeak(morning),
+          isPeak(morning) && morningPeak,
           isPeak(evening) && eveningPeak,
         ]) {
           trainFares.push({ gbp: isDear ? peak : offPeak, offPeak: !isDear });

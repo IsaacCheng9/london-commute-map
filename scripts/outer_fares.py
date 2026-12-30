@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read contactless fares for stations beyond Zone 6 from TfL's fare finder.
 
 Writes web/src/ui/outerFares.json. Run it again when fares change, usually each
@@ -7,7 +6,7 @@ March, with the National Rail feed that the snapshot is built from:
     python3 scripts/outer_fares.py --rail-feed nr.zip --cache fares-cache
 
 TfL's API needs no key for modest use, so ask for one price at a time and less
-than one a second. A full run takes over an hour, but answers are kept in the
+than one a second. A full run takes over two hours, but answers are kept in the
 cache folder, so it can be stopped and started again. Use an empty folder after
 fares change.
 
@@ -21,8 +20,8 @@ ends, and sometimes by its route:
 - To a few Tube stations that Zone 1's price does not fit, each by itself, and to
   Canary Wharf on the Elizabeth line, which has its own gates.
 
-Read the trip back too, and leave a price out if it differs. The evening peak
-applies to most trips back, but to few of the others.
+Read the trip back too, because its peak times often differ, and leave a price
+out if it costs a different amount.
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -61,17 +60,16 @@ _TFL_IDS = {
 _LEFT_OUT = {"910GSTFODOM", "910GSTFORDI", "910GSTPANCI", "910GEBSFDOM"}
 _CANARY_WHARF = "910GCANWHRF"
 _ZONE_1 = ("940GZZLUOXC", "940GZZLUBNK")
-# National Rail serves the first three too, and that can make them cheaper than
-# the rest of Zone 1. So can Barbican, Old Street and Southwark, which
-# outerFares.ts leaves out, as fewer people work there.
+# National Rail serves the first four too, and that can make them cheaper than the
+# rest of Zone 1. So can Barbican and Southwark, which outerFares.ts leaves out,
+# as fewer people work there.
 _TUBE_STATIONS = {
     "Farringdon": "940GZZLUFCN",
     "Liverpool Street": "940GZZLULVT",
     "Moorgate": "940GZZLUMGT",
+    "Old Street": "940GZZLUODS",
     "Canary Wharf": "940GZZLUCYF",
-    "Golders Green": "940GZZLUGGN",
     "Hammersmith": "940GZZLUHSD",
-    "Tooting Bec": "940GZZLUTBC",
 }
 _TERMINALS = {
     "910GEUSTON",
@@ -87,7 +85,7 @@ _TERMINALS = {
 }
 # Other routes that one direct train cannot take.
 _NEEDS_CHANGE = re.compile(
-    r"chang|Underground|Avoiding Zone 1 via|via Waterloo East|Gatwick Express",
+    r"chang|Underground|Avoiding Zone 1 via|via Waterloo|Gatwick Express",
     re.IGNORECASE,
 )
 # Routes that change to the Tube in Zone 1, but not only on its edge.
@@ -107,12 +105,14 @@ class Option:
             if ticket["ticketType"]["type"] == "Pay as you go"
         }
         self.price: str | None = None
-        self.evening = False
+        self.peaks = "never"
         if {"Peak", "Off Peak"} <= tickets.keys():
             peak = tickets["Peak"]
             prices = (peak["cost"], tickets["Off Peak"]["cost"])
             self.price = "/".join(f"{float(price):g}" for price in prices)
-            self.evening = "1600" in peak["ticketTime"]["description"]
+            times = peak["ticketTime"]["description"]
+            found = ("am" * ("0630" in times)) + ("pm" * ("1600" in times))
+            self.peaks = found or "never"
 
 
 class FareFinder:
@@ -122,15 +122,20 @@ class FareFinder:
         self._cache = cache
         self._cache.mkdir(parents=True, exist_ok=True)
 
-    def get(self, start: str, end: str) -> list[Option]:
-        """Return the options between two stations, with the usual one first."""
+    def get(self, start: str, end: str) -> list[Option] | None:
+        """List the options between two stations, with the usual one first.
+
+        Returns:
+            Nothing in the list if contactless does not work there, or None if
+            TfL does not know one of the stations.
+        """
         start, end = (_TFL_IDS.get(stop, stop) for stop in (start, end))
         path = self._cache / f"{start}_{end}.json"
         if not path.exists():
             path.write_text(json.dumps(self._ask(_API.format(start, end))))
         sections = json.loads(path.read_text())
         if isinstance(sections, dict):
-            return []
+            return None
         return [Option(row) for section in sections for row in section["rows"]]
 
     def _ask(self, url: str) -> list | dict:
@@ -258,23 +263,11 @@ def read_inner_stations() -> set[str]:
     }
 
 
-def pick_train_fare(options: list[Option]) -> tuple[str, Option] | None:
-    """Choose the price for National Rail trips.
-
-    Args:
-        options: Options from the fare finder.
-
-    Returns:
-        Whether it is for any route ("trains") or one train only ("direct"),
-        and the option. None if the right price is not clear.
-    """
-    if not options or options[0].price is None:
-        return None
-    if len(options) == 1:
-        return "trains", options[0]
-    if all(_NEEDS_CHANGE.search(option.route) for option in options[1:]):
-        return "direct", options[0]
-    return None
+def pick_train_fare(options: list[Option]) -> Option | None:
+    """Choose the price for one direct train, or None if it is not clear."""
+    others = options[1:]
+    clear = all(_NEEDS_CHANGE.search(option.route) for option in others)
+    return options[0] if clear else None
 
 
 def pick_tube_fare(options: list[Option]) -> Option | None:
@@ -284,19 +277,33 @@ def pick_tube_fare(options: list[Option]) -> Option | None:
         for option in options[1:]
         if _THROUGH_ZONE_1.search(option.route) and "Avoiding" not in option.route
     ] or options[:1]
-    same = len({(option.price, option.evening) for option in through}) == 1
-    return through[0] if same and through[0].price else None
+    same = len({(option.price, option.peaks) for option in through}) == 1
+    return through[0] if same else None
 
 
-def format_fare(away: Option, evening_home: bool) -> str:
-    """Write a price, and which way the evening peak applies if not both."""
-    ways = {
-        (True, True): "",
-        (False, True): " home",
-        (True, False): " away",
-        (False, False): " never",
-    }
-    return f"{away.price}{ways[away.evening, evening_home]}"
+def read_fare(
+    finder: FareFinder,
+    station: str,
+    end: str,
+    pick: Callable[[list[Option]], Option | None],
+) -> str | None:
+    """Read one price that is the same both ways.
+
+    Args:
+        finder: Fare finder to ask.
+        station: ID of the outer station.
+        end: ID of the other station.
+        pick: Function that chooses between routes.
+
+    Returns:
+        Price and peak times such as "13.5/10 am ampm", for trips away from the
+        outer station and then back to it. None if there is no clear price.
+    """
+    both = [finder.get(station, end), finder.get(end, station)]
+    away, home = (pick(options) if options else None for options in both)
+    if not away or not home or not away.price or away.price != home.price:
+        return None
+    return f"{away.price} {away.peaks} {home.peaks}"
 
 
 def _group(prices: dict[str, str]) -> dict[str, str]:
@@ -308,40 +315,8 @@ def _group(prices: dict[str, str]) -> dict[str, str]:
     return {price: "; ".join(names[price]) for price in ordered}
 
 
-def _read_tube_fare(
-    finder: FareFinder, station: str, stops: tuple[str, ...]
-) -> str | None:
-    """Read one price that holds for every stop, both ways."""
-    found = set()
-    for stop in stops:
-        away = pick_tube_fare(finder.get(station, stop))
-        home = pick_tube_fare(finder.get(stop, station))
-        if not away or not home or away.price != home.price:
-            return None
-        found.add(format_fare(away, home.evening))
-    return found.pop() if len(found) == 1 else None
-
-
-def _read_train_fare(
-    finder: FareFinder, station: str, end: str, reads_home: bool
-) -> tuple[str, str] | None:
-    """Read one National Rail price, and check the trip back if asked to."""
-    away = pick_train_fare(finder.get(station, end))
-    if not away or not reads_home:
-        return away and (away[0], format_fare(away[1], evening_home=True))
-    home = pick_train_fare(finder.get(end, station))
-    if not home or home[1].price != away[1].price:
-        return None
-    # Use the stricter kind if only one way has other routes.
-    return min(away[0], home[0]), format_fare(away[1], home[1].evening)
-
-
 def build_station(
-    finder: FareFinder,
-    station: str,
-    ends: set[str],
-    outer: set[str],
-    names: dict[str, str],
+    finder: FareFinder, station: str, ends: set[str], names: dict[str, str]
 ) -> dict:
     """Read every price for one station.
 
@@ -349,40 +324,33 @@ def build_station(
         finder: Fare finder to ask.
         station: ID of the outer station.
         ends: IDs of the National Rail stations to price.
-        outer: IDs of all the outer stations.
         names: Station names by ID.
 
     Returns:
         Entry for outerFares.json.
     """
-    # Some stations, such as Chelmsford, have no evening peak from their
-    # terminal, but have one from elsewhere. Read every trip back to those. For
-    # the rest, assume one, as 157 of 158 trips tried had it at the same price.
-    back = [pick_train_fare(finder.get(end, station)) for end in ends & _TERMINALS]
-    irregular = any(found and not found[1].evening for found in back)
-    entry: dict = {}
+
+    def costs_the_same(end: str) -> bool:
+        """Return whether every route costs the same, both ways."""
+        both = finder.get(station, end), finder.get(end, station)
+        return all(options and len(options) == 1 for options in both)
+
     fares: defaultdict[str, dict[str, str]] = defaultdict(dict)
     for end in sorted(ends):
-        reads_home = irregular or end in outer or end in _TERMINALS
-        if found := _read_train_fare(finder, station, end, reads_home):
-            fares[found[0]][_tidy_name(names[end])] = found[1]
-    for kind in ("trains", "direct"):
-        if fares[kind]:
-            entry[kind] = _group(fares[kind])
-
-    if fare := _read_tube_fare(finder, station, _ZONE_1):
+        if fare := read_fare(finder, station, end, pick_train_fare):
+            kind = "trains" if costs_the_same(end) else "direct"
+            fares[kind][_tidy_name(names[end])] = fare
+    for name, stop in _TUBE_STATIONS.items():
+        if fare := read_fare(finder, station, stop, pick_tube_fare):
+            fares["tubeStations"][name] = fare
+    entry: dict = {kind: _group(prices) for kind, prices in fares.items()}
+    zone_1 = {read_fare(finder, station, stop, pick_tube_fare) for stop in _ZONE_1}
+    if len(zone_1) == 1 and (fare := zone_1.pop()):
         entry["tubeZone1"] = fare
-        if all(len(finder.get(station, stop)) == 1 for stop in _ZONE_1):
+        if all(costs_the_same(stop) for stop in _ZONE_1):
             entry["anyRoute"] = True
-    tube = {
-        name: fare
-        for name, stop in _TUBE_STATIONS.items()
-        if (fare := _read_tube_fare(finder, station, (stop,)))
-    }
-    if tube:
-        entry["tubeStations"] = _group(tube)
-    if found := _read_train_fare(finder, station, _CANARY_WHARF, reads_home=True):
-        entry["canaryWharf"] = found[1]
+    if fare := read_fare(finder, station, _CANARY_WHARF, pick_train_fare):
+        entry["canaryWharf"] = fare
     return entry
 
 
@@ -396,7 +364,7 @@ def main() -> None:
     names, links = read_direct_trains(args.rail_feed)
     inner = read_inner_stations()
     finder = FareFinder(args.cache)
-    outer, closed = [], []
+    outer, closed, unknown = [], [], []
     for station, name in sorted(names.items(), key=lambda item: item[1]):
         shares_name = name in ("Rainham (Kent)", "St Margarets (Herts)")
         in_zones = _name_key(_tidy_name(name)) in inner and not shares_name
@@ -404,13 +372,17 @@ def main() -> None:
         if in_zones or station in _TERMINALS:
             continue
         options = finder.get(station, _ZONE_1[0])
-        (outer if options else closed).append(station)
+        if options is None:
+            unknown.append(station)
+            print(f"TfL does not know {name} ({station})")
+        else:
+            (outer if options else closed).append(station)
     print(f"{len(outer)} stations take contactless and {len(closed)} do not")
 
     stations = {}
     for index, station in enumerate(outer):
         # Fares are the same both ways, so ask for a pair of outer stations once.
-        ends = links[station] - set(closed) - set(outer[:index])
+        ends = links[station] - {*closed, *unknown, *outer[:index]}
         if not links[station] & _TERMINALS:
             # Branch lines need one change to reach London.
             ends |= {
@@ -418,9 +390,7 @@ def main() -> None:
                 for change in links[station] & set(outer)
                 for end in links[change] & _TERMINALS
             }
-        stations[names[station]] = build_station(
-            finder, station, ends, set(outer), names
-        )
+        stations[names[station]] = build_station(finder, station, ends, names)
         print(names[station])
     data = {
         "source": "https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder",

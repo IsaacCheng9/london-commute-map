@@ -95,6 +95,17 @@ describe("fares beyond the zones", () => {
     );
   });
 
+  it("charges a morning peak only where TfL does", () => {
+    // Euston to Watford Junction has a peak fare in the evening only, and the
+    // trip back has one in the morning only.
+    const route = "Overground: Euston; Watford Junction";
+    expect(price(route, { officeDays: 1 }).note).toContain(
+      "\u00a37.20 each way",
+    );
+    expect(daily(route)).toBeCloseTo(14.4, 2);
+    expect(daily(route, { homebound: true })).toBeCloseTo(22.2, 2);
+  });
+
   it("charges an evening peak only where TfL does", () => {
     const evening = (route: string) =>
       daily(route, {
@@ -271,6 +282,7 @@ describe("outerFares.json", () => {
     direct?: Record<string, string>;
     tubeZone1?: string;
     tubeStations?: Record<string, string>;
+    canaryWharf?: string;
   }>(data.stations);
 
   it("uses only names that the map knows", () => {
@@ -292,13 +304,16 @@ describe("outerFares.json", () => {
   });
 
   it("never has a dearer off-peak price", () => {
-    for (const [name, { trains, direct, tubeZone1, tubeStations }] of stations) {
+    for (const [name, station] of stations) {
+      const { trains, direct, tubeZone1, tubeStations, canaryWharf } = station;
       const prices = [
         ...Object.keys({ ...trains, ...direct, ...tubeStations }),
-        ...(tubeZone1 ? [tubeZone1] : []),
+        ...[tubeZone1, canaryWharf].filter((text) => text !== undefined),
       ];
       for (const text of prices) {
-        expect(text, name).toMatch(/^\d+(\.\d)?\/\d+(\.\d)?( home| away| never)?$/);
+        expect(text, name).toMatch(
+          /^\d+(\.\d)?\/\d+(\.\d)?( (am|pm|ampm|never)){2}$/,
+        );
         const [peak, offPeak] = text.split(" ")[0]!.split("/").map(Number);
         expect(offPeak!, `${name} ${text}`).toBeLessThanOrEqual(peak!);
       }

@@ -12,7 +12,7 @@ import { applyRailcard, type Railcard } from "./railcard";
  * Check again by 2027-02-20: fares, caps and day returns beyond Zone 6
  */
 
-/** Station in outerFares.json. Each price is text such as "13.5/10 home". */
+/** Station in outerFares.json. Each price is text such as "13.5/10 am ampm". */
 interface StationData {
   /** Station names by the price of getting there on National Rail. */
   readonly trains?: Readonly<Record<string, string>>;
@@ -32,16 +32,17 @@ interface StationData {
 interface StationFare {
   readonly peak: number;
   readonly offPeak: number;
-  /** Whether trips away from the outer station have an evening peak. */
-  readonly peakAway: boolean;
+  /** Peaks for trips away from the outer station: am, pm, ampm or never. */
+  readonly away: string;
   /** The same, for trips back to it. */
-  readonly peakHome: boolean;
+  readonly home: string;
 }
 
-/** The same fare for a commute, which has just one evening trip. */
+/** The same fare for a commute, which has one trip at each end of the day. */
 export interface OuterFare {
   readonly peak: number;
   readonly offPeak: number;
+  readonly morningPeak: boolean;
   readonly eveningPeak: boolean;
 }
 
@@ -145,19 +146,10 @@ const RAILCARD_RETURNS_GBP: Readonly<
   },
 };
 
-/**
- * Read a price such as "13.5/10 home". The word says which way the evening peak
- * applies: away from the outer station, home to it, never, or both if missing.
- */
 function parseFare(text: string): StationFare {
-  const [prices, way] = text.split(" ");
-  const [peak, offPeak] = prices!.split("/").map(Number);
-  return {
-    peak: peak!,
-    offPeak: offPeak!,
-    peakAway: way === undefined || way === "away",
-    peakHome: way === undefined || way === "home",
-  };
+  const [prices, away, home] = text.split(" ") as [string, string, string];
+  const [peak, offPeak] = prices.split("/").map(Number) as [number, number];
+  return { peak, offPeak, away, home };
 }
 
 const parseStations = (prices: Readonly<Record<string, string>> = {}) =>
@@ -281,10 +273,14 @@ export function getOuterFare(
   if (!fare) return `Fare not known for this route to ${getName(ends[1]!)}`;
   // The evening trip goes back to the outer station if the morning one left it.
   const leavesInMorning = (outward !== undefined) !== homebound;
+  const [morning, evening] = leavesInMorning
+    ? [fare.away, fare.home]
+    : [fare.home, fare.away];
   return {
     peak: fare.peak,
     offPeak: fare.offPeak,
-    eveningPeak: leavesInMorning ? fare.peakHome : fare.peakAway,
+    morningPeak: morning.includes("am"),
+    eveningPeak: evening.includes("pm"),
   };
 }
 
