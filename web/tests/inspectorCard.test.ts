@@ -1193,4 +1193,41 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
   });
+
+  it("restores keyboard focus to the Compare button across inspector re-renders", () => {
+    const container = document.createElement("aside");
+    document.body.append(container);
+    let pinned = false;
+    const exp = makeExplanation();
+    const card = new HexInspectorCard(
+      container,
+      () => {},
+      () => {
+        pinned = !pinned;
+        card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, undefined, {
+          pinned,
+          count: pinned ? 1 : 0,
+          max: 3,
+        });
+      },
+    );
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, undefined, {
+      pinned: false,
+      count: 0,
+      max: 3,
+    });
+    const compareBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    compareBtn.focus();
+    compareBtn.click();
+
+    const updatedBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(updatedBtn.textContent).toBe("Pinned \u2713");
+    expect(document.activeElement).toBe(updatedBtn);
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });

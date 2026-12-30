@@ -2392,6 +2392,23 @@ describe("application routing and map interactions", () => {
     const toggle = el(".shortlist-toggle");
     const drawer = el("#shortlist-drawer");
 
+    // Pin Hatfield so the comparison tray can be opened alongside mutual-exclusion checks.
+    clickMap();
+    const pinExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pinExplain.requestId,
+      explanation: engine.explainHex(
+        pinExplain.h3Index,
+        pinExplain.mode,
+        pinExplain.trip,
+        pinExplain.pinA,
+        pinExplain.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+
     // 1. Pick on map collapses and hides the shortlist while the banner is shown.
     toggle.click();
     expect(drawer.hidden).toBe(false);
@@ -2405,10 +2422,21 @@ describe("application routing and map interactions", () => {
     expect(shortlistPanel.hidden).toBe(false);
     expect(drawer.hidden).toBe(true);
 
-    // 2. Expanding the mobile control sheet collapses an open shortlist, and vice versa.
+    // 2. Expanding the mobile control sheet collapses an open shortlist and open comparison tray, and vice versa.
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    const mobileToggle = el(".control-panel__mobile-toggle");
+    mobileToggle.click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+
     toggle.click();
     expect(drawer.hidden).toBe(false);
-    const mobileToggle = el(".control-panel__mobile-toggle");
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
     mobileToggle.click();
     expect(drawer.hidden).toBe(true);
     expect(
@@ -2543,11 +2571,30 @@ describe("application routing and map interactions", () => {
     el(".hub-chip:first-child").click();
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
+    // Pin Hatfield and close inspector so the comparison tray can be opened alongside both pills.
+    clickMap();
+    const pinExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pinExplain.requestId,
+      explanation: engine.explainHex(
+        pinExplain.h3Index,
+        pinExplain.mode,
+        pinExplain.trip,
+        pinExplain.pinA,
+        pinExplain.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+
     const badge = el(".coverage-badge");
     const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
     const covPopover = el(".coverage-badge__popover");
     const shortlistToggle = el(".shortlist-toggle") as HTMLButtonElement;
     const shortlistDrawer = el("#shortlist-drawer");
+    const comparisonToggle = el(".comparison-toggle") as HTMLButtonElement;
+    const comparisonTray = el("#comparison-tray");
 
     // Both pills are visible together by default.
     expect(badge.hidden).toBe(false);
@@ -2555,9 +2602,12 @@ describe("application routing and map interactions", () => {
     expect(covPopover.hidden).toBe(true);
     expect(shortlistDrawer.hidden).toBe(true);
 
-    // Expanding the shortlist keeps the coverage pill visible.
+    // Expanding the shortlist closes an open comparison tray while keeping the coverage pill visible.
+    comparisonToggle.click();
+    expect(comparisonTray.hidden).toBe(false);
     shortlistToggle.click();
     expect(shortlistDrawer.hidden).toBe(false);
+    expect(comparisonTray.hidden).toBe(true);
     expect(badge.hidden).toBe(false);
     expect(covPopover.hidden).toBe(true);
 
@@ -2595,12 +2645,40 @@ describe("application routing and map interactions", () => {
     el(".hub-chip:first-child").click();
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
+    // Pin Hatfield and close inspector so the comparison tray can be opened.
+    clickMap();
+    const pinExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pinExplain.requestId,
+      explanation: engine.explainHex(
+        pinExplain.h3Index,
+        pinExplain.mode,
+        pinExplain.trip,
+        pinExplain.pinA,
+        pinExplain.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+
     const mobileToggle = el(
       ".control-panel__mobile-toggle",
     ) as HTMLButtonElement;
     const controlPanel = el("#control-panel");
     const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
     const covPopover = el(".coverage-badge__popover");
+    const comparisonToggle = el(".comparison-toggle") as HTMLButtonElement;
+    const comparisonTray = el("#comparison-tray");
+
+    // Opening the coverage popover closes an open comparison tray.
+    comparisonToggle.click();
+    expect(comparisonTray.hidden).toBe(false);
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    expect(comparisonTray.hidden).toBe(true);
+    covToggle.click();
+    expect(covPopover.hidden).toBe(true);
 
     mobileToggle.click();
     expect(controlPanel.classList.contains("control-panel--expanded")).toBe(
@@ -2643,6 +2721,21 @@ describe("application routing and map interactions", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(drawer.hidden).toBe(true);
+
+    // On mobile viewports, clicking a hex on the map also closes an open comparison tray.
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    clickMap();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
   });
 
   it("collapses an open shortlist drawer when inspecting a place via search", async () => {
@@ -5525,5 +5618,102 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#comparison-tray").hidden).toBe(true);
     expect(window.location.search).not.toContain("cmp=");
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
+  });
+
+  it("restores keyboard focus after inspector compare toggle, tray column select, and tray column remove", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    // 1. Inspector Pin/Compare toggle restores focus to .inspector-card__compare.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+    const compareBtn1 = el(".inspector-card__compare") as HTMLButtonElement;
+    compareBtn1.focus();
+    compareBtn1.click();
+    expect(document.activeElement).toBe(el(".inspector-card__compare"));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Pin second hex so comparison tray opens with two columns.
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    const compareBtn2 = el(".inspector-card__compare") as HTMLButtonElement;
+    compareBtn2.focus();
+    compareBtn2.click();
+    expect(document.activeElement).toBe(el(".inspector-card__compare"));
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // 2. Activating a focused tray column select button moves focus to .inspector-card__close.
+    const selectBtns = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+    ];
+    selectBtns[0]!.focus();
+    selectBtns[0]!.click();
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // 3. Activating a focused tray column remove button focuses the next remaining remove button.
+    const removeBtns = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+    ];
+    removeBtns[0]!.focus();
+    removeBtns[0]!.click();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.classList.contains("comparison-col__remove")).toBe(
+      true,
+    );
+
+    // 4. Removing the final remaining column restores focus cleanly to the open inspector (not body).
+    const lastRemove = el(".comparison-col__remove") as HTMLButtonElement;
+    lastRemove.focus();
+    lastRemove.click();
+    expect(el("#comparison-panel").hidden).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(el("#inspector-card").contains(document.activeElement)).toBe(true);
   });
 });

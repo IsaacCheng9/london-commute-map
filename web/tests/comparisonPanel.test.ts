@@ -663,7 +663,7 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
-  it("wraps comparison metric labels on mobile and docks Top areas beside Compare below 1100px", async () => {
+  it("wraps comparison metric labels on mobile, allows couple sub-lines to wrap, sets table min-width, and docks Top areas beside Compare below 1280px", async () => {
     const nodeFsModule = "node:fs";
     const nodePathModule = "node:path";
     const nodeUrlModule = "node:url";
@@ -684,11 +684,105 @@ describe("ComparisonPanel", () => {
     const stylesCss = readFileSync(stylesPath, "utf8");
 
     expect(stylesCss).toMatch(
-      /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,
+      /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1280px\)\s*\{[\s\S]*?\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,
+    );
+    expect(stylesCss).toMatch(
+      /\.comparison-table\s*\{[^}]*min-width\s*:/,
+    );
+    expect(stylesCss).toMatch(
+      /\.comparison-cell__couple\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/,
     );
     expect(stylesCss).toMatch(
       /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.comparison-table__label\s*\{[^}]*white-space:\s*normal/,
     );
+  });
+
+  it("restores keyboard focus after column remove and column select re-renders", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    let currentView = makeViewState({
+      comparedHexIds: [HEX_A, HEX_B, HEX_C],
+      comparedExplanations: {
+        ...makeViewState().comparedExplanations,
+        [HEX_C]: makeExplanation(HEX_C, { bestStationName: "Brixton" }),
+      },
+      open: true,
+    });
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: (hexId) => {
+        currentView = { ...currentView, selectedHexId: hexId };
+        panel.update(currentView);
+      },
+      onRemoveHex: (hexId) => {
+        const nextIds = currentView.comparedHexIds.filter((id) => id !== hexId);
+        currentView = { ...currentView, comparedHexIds: nextIds };
+        panel.update(currentView);
+      },
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    try {
+      panel.update(currentView);
+
+      // 1. Selecting column B via keyboard keeps focus on column B's select button when tray stays open.
+      const selectBtns = [
+        ...root.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+      ];
+      selectBtns[1]!.focus();
+      selectBtns[1]!.click();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(
+        (document.activeElement as HTMLButtonElement | null)?.dataset.hexId,
+      ).toBe(HEX_B);
+
+      // 2. Removing the first column focuses the next remaining column's remove button (Stratford).
+      const removeBtns = [
+        ...root.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+      ];
+      removeBtns[0]!.focus();
+      removeBtns[0]!.click();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Remove Stratford from comparison",
+      );
+
+      // 3. Removing the last column focuses the previous remaining column's remove button.
+      const remainingRemoves = [
+        ...root.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+      ];
+      remainingRemoves[1]!.focus();
+      remainingRemoves[1]!.click();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Remove Stratford from comparison",
+      );
+
+      // 4. If removing collapses the tray while pins remain, focus returns to the Compare pill toggle.
+      const togglePanel = new ComparisonPanel(root, {
+        onSelectHex: vi.fn(),
+        onRemoveHex: () => {
+          panel.dispose();
+          togglePanel.update(
+            makeViewState({ comparedHexIds: [HEX_B], open: false }),
+          );
+        },
+        onClearAll: vi.fn(),
+        onToggleOpen: vi.fn(),
+      });
+      togglePanel.update(makeViewState({ comparedHexIds: [HEX_A, HEX_B], open: true }));
+      const firstRemove = root.querySelector<HTMLButtonElement>(
+        ".comparison-col__remove",
+      )!;
+      firstRemove.focus();
+      firstRemove.click();
+      expect(document.activeElement).toBe(
+        root.querySelector(".comparison-toggle"),
+      );
+      togglePanel.dispose();
+    } finally {
+      panel.dispose();
+    }
   });
 
   it("closes on Escape when open without propagating to other window handlers", () => {

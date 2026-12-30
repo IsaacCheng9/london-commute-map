@@ -335,6 +335,10 @@ export class ComparisonPanel {
   private readonly tableWrapEl: HTMLDivElement;
 
   private view: ComparisonPanelViewState | null = null;
+  private pendingFocus:
+    | { readonly kind: "remove"; readonly index: number }
+    | { readonly kind: "select"; readonly hexId: string }
+    | null = null;
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
   constructor(container: HTMLElement, handlers: ComparisonPanelHandlers) {
@@ -441,6 +445,15 @@ export class ComparisonPanel {
   }
 
   public update(view: ComparisonPanelViewState): void {
+    const focusAction = this.pendingFocus;
+    this.pendingFocus = null;
+    const activeEl = document.activeElement;
+    const canRestoreFocus =
+      focusAction !== null &&
+      (activeEl === null ||
+        activeEl === document.body ||
+        this.root.contains(activeEl));
+
     this.view = view;
     const count = view.comparedHexIds.length;
     const mapPickActive = Boolean(view.mapPickActive);
@@ -467,6 +480,9 @@ export class ComparisonPanel {
     this.trayEl.hidden = !view.open;
 
     if (!view.open) {
+      if (canRestoreFocus) {
+        this.toggleBtn.focus();
+      }
       return;
     }
 
@@ -485,6 +501,40 @@ export class ComparisonPanel {
     this.subtitleEl.textContent = subtitleParts.join(" \u00b7 ");
 
     this.renderTable(view);
+    if (canRestoreFocus && focusAction) {
+      this.restoreTableFocus(focusAction);
+    }
+  }
+
+  private restoreTableFocus(
+    focusAction:
+      | { readonly kind: "remove"; readonly index: number }
+      | { readonly kind: "select"; readonly hexId: string },
+  ): void {
+    if (focusAction.kind === "remove") {
+      const removeBtns = this.tableWrapEl.querySelectorAll<HTMLButtonElement>(
+        ".comparison-col__remove",
+      );
+      const nextBtn =
+        removeBtns[Math.min(focusAction.index, removeBtns.length - 1)];
+      if (nextBtn) {
+        nextBtn.focus();
+      } else {
+        this.toggleBtn.focus();
+      }
+      return;
+    }
+    const selectBtns = this.tableWrapEl.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    );
+    const matchingBtn = [...selectBtns].find(
+      (btn) => btn.dataset.hexId === focusAction.hexId,
+    );
+    if (matchingBtn) {
+      matchingBtn.focus();
+    } else {
+      this.toggleBtn.focus();
+    }
   }
 
   public dispose(): void {
@@ -506,6 +556,7 @@ export class ComparisonPanel {
 
     const table = document.createElement("table");
     table.className = "comparison-table";
+    table.style.setProperty("--comparison-cols", String(entries.length));
 
     // Header row with clickable station/area name + unpin button.
     const thead = document.createElement("thead");
@@ -517,7 +568,7 @@ export class ComparisonPanel {
     cornerTh.textContent = "Metric";
     headRow.append(cornerTh);
 
-    for (const entry of entries) {
+    entries.forEach((entry, colIndex) => {
       const th = document.createElement("th");
       th.scope = "col";
       th.className = "comparison-col";
@@ -531,6 +582,7 @@ export class ComparisonPanel {
       const selectBtn = document.createElement("button");
       selectBtn.type = "button";
       selectBtn.className = "comparison-col__select";
+      selectBtn.dataset.hexId = entry.hexId;
       selectBtn.textContent = entry.name;
       selectBtn.title = `Inspect ${entry.name}`;
       if (view.selectedHexId === entry.hexId) {
@@ -538,6 +590,9 @@ export class ComparisonPanel {
         selectBtn.setAttribute("aria-current", "true");
       }
       selectBtn.addEventListener("click", () => {
+        if (document.activeElement === selectBtn) {
+          this.pendingFocus = { kind: "select", hexId: entry.hexId };
+        }
         this.handlers.onSelectHex(entry.hexId);
       });
 
@@ -547,13 +602,16 @@ export class ComparisonPanel {
       removeBtn.setAttribute("aria-label", `Remove ${entry.name} from comparison`);
       removeBtn.textContent = "\u00d7";
       removeBtn.addEventListener("click", () => {
+        if (document.activeElement === removeBtn) {
+          this.pendingFocus = { kind: "remove", index: colIndex };
+        }
         this.handlers.onRemoveHex(entry.hexId);
       });
 
       headWrap.append(selectBtn, removeBtn);
       th.append(headWrap);
       headRow.append(th);
-    }
+    });
 
     thead.append(headRow);
     table.append(thead);

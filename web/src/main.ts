@@ -401,6 +401,9 @@ function bootstrap(): void {
 
   const comparisonPanel = new ComparisonPanel(comparisonEl, {
     onSelectHex: (h3Index: string) => {
+      const focusInComparison =
+        document.activeElement instanceof Node &&
+        comparisonEl.contains(document.activeElement);
       shortlistPanel.collapse();
       coverageBadge.closePopover();
       setState({
@@ -411,12 +414,21 @@ function bootstrap(): void {
       mapController.setInteractionMode("inspect");
       const [lat, lon] = cellToLatLng(h3Index);
       mapController.flyTo(lon, lat, 12);
-      void selectHex(h3Index);
+      void selectHex(h3Index, { focusInspectorClose: focusInComparison });
     },
     onRemoveHex: (h3Index: string) => {
+      const focusInComparison =
+        document.activeElement instanceof Node &&
+        comparisonEl.contains(document.activeElement);
       removeComparedHex(h3Index);
+      if (focusInComparison && comparisonEl.hidden) {
+        restoreFocusAfterComparisonHidden();
+      }
     },
     onClearAll: () => {
+      const focusInComparison =
+        document.activeElement instanceof Node &&
+        comparisonEl.contains(document.activeElement);
       comparisonExplainSeq += 1;
       comparedExplanationRevisions.clear();
       setState({
@@ -426,6 +438,9 @@ function bootstrap(): void {
       });
       refreshOpenInspector();
       refreshControlPanel();
+      if (focusInComparison && comparisonEl.hidden) {
+        restoreFocusAfterComparisonHidden();
+      }
     },
     onToggleOpen: (open: boolean) => {
       if (open) {
@@ -1034,24 +1049,64 @@ function bootstrap(): void {
     }
   }
 
-  function isShortlistFocusEligible(): boolean {
+  function isFocusEligible(originContainer: HTMLElement): boolean {
     const activeEl = document.activeElement;
     return (
       activeEl === null ||
       activeEl === document.body ||
-      shortlistEl.contains(activeEl)
+      originContainer.contains(activeEl)
     );
   }
 
+  function restoreFocusAfterComparisonHidden(): void {
+    if (!inspectorEl.hidden) {
+      const compareBtn = inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__compare",
+      );
+      if (compareBtn && !compareBtn.disabled) {
+        compareBtn.focus();
+        return;
+      }
+      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__close",
+      );
+      if (closeBtn) {
+        closeBtn.focus();
+        return;
+      }
+    }
+    if (!shortlistEl.hidden) {
+      const shortlistToggle = shortlistEl.querySelector<HTMLButtonElement>(
+        ".shortlist-toggle",
+      );
+      if (shortlistToggle) {
+        shortlistToggle.focus();
+        return;
+      }
+    }
+    const panelButton = panelEl.querySelector<HTMLButtonElement>(
+      "button:not([disabled])",
+    );
+    panelButton?.focus();
+  }
+
   function focusInspectorCloseIfEligible(
-    options: { readonly focusInspectorOnNarrow?: boolean } | undefined,
-    focusEligible: boolean,
+    options:
+      | {
+          readonly focusInspectorOnNarrow?: boolean;
+          readonly focusInspectorClose?: boolean;
+        }
+      | undefined,
+    shortlistFocusEligible: boolean,
+    comparisonFocusEligible: boolean,
   ): void {
-    if (
+    const shouldFocusFromShortlist =
       options?.focusInspectorOnNarrow &&
-      focusEligible &&
-      getComputedStyle(shortlistEl).display === "none"
-    ) {
+      shortlistFocusEligible &&
+      getComputedStyle(shortlistEl).display === "none";
+    const shouldFocusFromComparison =
+      options?.focusInspectorClose && comparisonFocusEligible;
+    if (shouldFocusFromShortlist || shouldFocusFromComparison) {
       const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
         ".inspector-card__close",
       );
@@ -1063,6 +1118,7 @@ function bootstrap(): void {
     h3Index: string,
     options?: {
       readonly focusInspectorOnNarrow?: boolean;
+      readonly focusInspectorClose?: boolean;
       readonly silent?: boolean;
     },
   ): Promise<void> {
@@ -1102,9 +1158,14 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(cachedCompared);
       refreshOpenInspector();
-      const focusEligible = isShortlistFocusEligible();
+      const shortlistFocusEligible = isFocusEligible(shortlistEl);
+      const comparisonFocusEligible = isFocusEligible(comparisonEl);
       refreshControlPanel();
-      focusInspectorCloseIfEligible(options, focusEligible);
+      focusInspectorCloseIfEligible(
+        options,
+        shortlistFocusEligible,
+        comparisonFocusEligible,
+      );
       if (state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }
@@ -1162,10 +1223,15 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(explanation);
       refreshOpenInspector();
-      const focusEligible = isShortlistFocusEligible();
+      const shortlistFocusEligible = isFocusEligible(shortlistEl);
+      const comparisonFocusEligible = isFocusEligible(comparisonEl);
       refreshShortlistPanel();
       refreshComparisonPanel();
-      focusInspectorCloseIfEligible(options, focusEligible);
+      focusInspectorCloseIfEligible(
+        options,
+        shortlistFocusEligible,
+        comparisonFocusEligible,
+      );
       if (state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }

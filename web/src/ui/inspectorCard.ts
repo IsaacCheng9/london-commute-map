@@ -211,6 +211,11 @@ export class HexInspectorCard {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
     const demo = engine === "demo";
+    const activeEl = document.activeElement;
+    const restoreCompareFocus =
+      activeEl instanceof HTMLElement &&
+      this.root.contains(activeEl) &&
+      activeEl.classList.contains("inspector-card__compare");
     this.root.hidden = false;
     this.root.replaceChildren();
 
@@ -531,6 +536,16 @@ export class HexInspectorCard {
     sections.push(disclosure);
 
     this.root.append(...sections);
+    if (restoreCompareFocus) {
+      const nextCompareBtn = this.root.querySelector<HTMLButtonElement>(
+        ".inspector-card__compare",
+      );
+      if (nextCompareBtn && !nextCompareBtn.disabled) {
+        nextCompareBtn.focus();
+      } else {
+        closeBtn.focus();
+      }
+    }
   }
 
   private renderCrimeSection(crime: CrimeSummary, demo: boolean): HTMLElement {
