@@ -1,0 +1,2269 @@
+"""Greater London neighbourhood data to H3 Res-9 ETL (LCMN v1)."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import io
+import math
+import os
+import posixpath
+import re
+import shutil
+import statistics
+import struct
+import sys
+import tempfile
+import urllib.parse
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from pathlib import Path
+from typing import IO, Any
+
+import httpx
+import osmium
+import polars as pl
+from h3.api import basic_int as h3_int
+from pyproj import Transformer
+
+from commute_etl.crime import GREATER_LONDON_LOCAL_AUTHORITIES
+from commute_etl.housing_prep import (
+    DEFAULT_LONDON_BBOX,
+    _filename_from_url,
+    _has_parquet_magic,
+    _read_parquet_file,
+    _select_onspd_zip_members,
+    download_file,
+)
+from commute_etl.rents import (
+    H3_RESOLUTION,
+    U16_MAX,
+    _is_parquet_path,
+    _is_same_file,
+    _is_valid_h3_int,
+    _resolve_column,
+    _resolve_lad_column,
+    _staged_output,
+    _write_parquet_atomic,
+    normalize_postcode,
+    read_hex_filter,
+)
+from commute_etl.walks import MAX_HEXES, haversine_m
+
+NEIGHBOURHOOD_BIN_MAGIC = b"LCMN"
+NEIGHBOURHOOD_BIN_VERSION = 1
+NEIGHBOURHOOD_BIN_FLAGS = 0
+NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
+NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
+NEIGHBOURHOOD_BYTES_PER_HEX = 24
+NO_DATA_U8 = 255
+MAX_WALK_MINS_U8 = 254
+MAX_GIGABIT_PCT = 100
+
+DEFAULT_COUNCIL_TAX_URL = (
+    "https://assets.publishing.service.gov.uk/media/"
+    "6a02eeeccd2e0e8b5b20b449/Table_10_2026-27.ods"
+)
+DEFAULT_NO2_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mapno22024.csv"
+DEFAULT_PM25_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mappm252024g.csv"
+_OFCOM_BASE = (
+    "https://www.ofcom.org.uk/siteassets/resources/documents/"
+    "research-and-data/multi-sector/infrastructure-research/connected-nations-2026/"
+)
+DEFAULT_BROADBAND_COVERAGE_URL = f"{_OFCOM_BASE}202607-fixed-broadband-coverage.zip"
+# Ofcom Connected Nations 2026 only publishes tier-conditioned averages without
+# line counts or overall postcode medians; leave unset by default.
+DEFAULT_BROADBAND_PERFORMANCE_URL: str | None = None
+
+MAX_ODS_CONTENT_BYTES = 50 * 1024 * 1024
+MAX_OFCOM_NESTED_ZIP_BYTES = 200 * 1024 * 1024
+MAX_OFCOM_CSV_BYTES = 200 * 1024 * 1024
+MAX_ONSPD_CSV_BYTES = 512 * 1024 * 1024
+
+# 32 London Boroughs + City of London in ONS E09000001..E09000033 order.
+LONDON_LAD_CODE_TO_NAME: dict[str, str] = {
+    f"E090000{i:02d}": name
+    for i, name in enumerate(
+        (
+            "City of London",
+            "Barking and Dagenham",
+            "Barnet",
+            "Bexley",
+            "Brent",
+            "Bromley",
+            "Camden",
+            "Croydon",
+            "Ealing",
+            "Enfield",
+            "Greenwich",
+            "Hackney",
+            "Hammersmith and Fulham",
+            "Haringey",
+            "Harrow",
+            "Havering",
+            "Hillingdon",
+            "Hounslow",
+            "Islington",
+            "Kensington and Chelsea",
+            "Kingston upon Thames",
+            "Lambeth",
+            "Lewisham",
+            "Merton",
+            "Newham",
+            "Redbridge",
+            "Richmond upon Thames",
+            "Southwark",
+            "Sutton",
+            "Tower Hamlets",
+            "Waltham Forest",
+            "Wandsworth",
+            "Westminster",
+        ),
+        start=1,
+    )
+}
+LONDON_POSTCODE_AREAS: frozenset[str] = frozenset(
+    {
+        "BR",
+        "CM",
+        "CR",
+        "DA",
+        "E",
+        "EC",
+        "EN",
+        "HA",
+        "IG",
+        "KT",
+        "N",
+        "NW",
+        "RM",
+        "SE",
+        "SM",
+        "SW",
+        "TN",
+        "TW",
+        "UB",
+        "W",
+        "WC",
+        "WD",
+    }
+)
+
+DEFRA_LONDON_X_MIN, DEFRA_LONDON_X_MAX = 495_000.0, 565_000.0
+DEFRA_LONDON_Y_MIN, DEFRA_LONDON_Y_MAX = 150_000.0, 205_000.0
+PARK_MIN_AREA_M2, PARK_SAMPLE_STEP_M = 20_000.0, 100.0
+OSM_MAX_DIST_M, DEFRA_MAX_DIST_M = 5_000.0, 1_500.0
+POSTCODE_MAX_DIST_M, BROADBAND_FALLBACK_DIST_M = 1_500.0, 500.0
+WALK_DETOUR_FACTOR, WALK_SPEED_MPM = 1.25, 75.0
+_EARTH_RADIUS_M = 6_371_008.8
+
+NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
+    "hex_h3": pl.UInt64(),
+    "borough_name": pl.Utf8(),
+    "outcode": pl.Utf8(),
+    "council_tax_band_d_gbp": pl.UInt16(),
+    "park_walk_mins": pl.UInt8(),
+    "supermarket_walk_mins": pl.UInt8(),
+    "gym_walk_mins": pl.UInt8(),
+    "gigabit_pct": pl.UInt8(),
+    "median_download_mbps": pl.UInt16(),
+    "no2_ugm3_x10": pl.UInt16(),
+    "pm25_ugm3_x10": pl.UInt16(),
+}
+
+_BOROUGH_BY_LOWER = {name.lower(): name for name in GREATER_LONDON_LOCAL_AUTHORITIES}
+_OUTCODE_RE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?$")
+_POSTCODE_AREA_RE = re.compile(r"^([A-Z]{1,2})\d")
+_OFCOM_AREA_FILE_RE = re.compile(r"_([A-Z]{1,2})\.csv$", re.IGNORECASE)
+_OFCOM_RES_TOKEN_RE = re.compile(r"(?:^|[_\-/])res(?:$|[_\-/.])", re.IGNORECASE)
+_GYM_KEYWORD_RE = re.compile(r"\b(?:gym|fitness|weightlifting)\b", re.IGNORECASE)
+_BOROUGH_PREFIX_RE = re.compile(
+    r"^(?:london\s+borough\s+of|royal\s+borough\s+of|borough\s+of)\s+", re.IGNORECASE
+)
+_WHITESPACE_RE = re.compile(r"\s+")
+_ODS_TABLE_NS = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+_ODS_TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+_ODS_OFFICE_NS = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+_PARSE_ERRORS: tuple[type[BaseException], ...] = (
+    zipfile.BadZipFile,
+    ET.ParseError,
+    csv.Error,
+    UnicodeDecodeError,
+    ValueError,
+    zlib.error,
+    RuntimeError,
+)
+_COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
+    ("Q", 8),
+    ("H", 2),
+    ("H", 2),
+    ("H", 2),
+    ("B", 1),
+    ("B", 1),
+    ("B", 1),
+    ("B", 1),
+    ("H", 2),
+    ("H", 2),
+    ("H", 2),
+)
+
+
+class NeighbourhoodSourceError(RuntimeError):
+    """Raised when a remote neighbourhood data source fails or is invalid."""
+
+
+@dataclass(frozen=True, slots=True)
+class NeighbourhoodTable:
+    """In-memory LCMN v1 H3 Res-9 neighbourhood snapshot table."""
+
+    hex_h3_indices: tuple[int, ...]
+    borough_name_idx: tuple[int, ...]
+    outcode_idx: tuple[int, ...]
+    council_tax_band_d_gbp: tuple[int, ...]
+    park_walk_mins: tuple[int, ...]
+    supermarket_walk_mins: tuple[int, ...]
+    gym_walk_mins: tuple[int, ...]
+    gigabit_pct: tuple[int, ...]
+    median_download_mbps: tuple[int, ...]
+    no2_ugm3_x10: tuple[int, ...]
+    pm25_ugm3_x10: tuple[int, ...]
+    string_table: tuple[str, ...]
+
+    @classmethod
+    def empty(cls) -> NeighbourhoodTable:
+        """Return a valid 0-hex LCMN v1 NeighbourhoodTable."""
+        return cls((), (), (), (), (), (), (), (), (), (), (), ("",))
+
+    @property
+    def num_hexes(self) -> int:
+        """Return total number of H3 cells stored in the table."""
+        return len(self.hex_h3_indices)
+
+    def to_dataframe(self) -> pl.DataFrame:
+        """Convert the neighbourhood table into a decoded Polars DataFrame."""
+        if not self.hex_h3_indices:
+            return pl.DataFrame(schema=NEIGHBOURHOOD_SCHEMA)
+        strings = self.string_table
+        return pl.DataFrame(
+            {
+                "hex_h3": self.hex_h3_indices,
+                "borough_name": [strings[idx] for idx in self.borough_name_idx],
+                "outcode": [strings[idx] for idx in self.outcode_idx],
+                "council_tax_band_d_gbp": self.council_tax_band_d_gbp,
+                "park_walk_mins": self.park_walk_mins,
+                "supermarket_walk_mins": self.supermarket_walk_mins,
+                "gym_walk_mins": self.gym_walk_mins,
+                "gigabit_pct": self.gigabit_pct,
+                "median_download_mbps": self.median_download_mbps,
+                "no2_ugm3_x10": self.no2_ugm3_x10,
+                "pm25_ugm3_x10": self.pm25_ugm3_x10,
+            },
+            schema=NEIGHBOURHOOD_SCHEMA,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class NeighbourhoodBuildResult:
+    """Summary returned after building and writing `neighbourhood.bin`."""
+
+    table: NeighbourhoodTable
+    out_path: Path
+    parquet_path: Path | None
+    bytes_written: int
+    total_hexes: int
+    borough_hexes: int
+    council_tax_hexes: int
+    park_hexes: int
+    supermarket_hexes: int
+    gym_hexes: int
+    broadband_hexes: int
+    air_quality_hexes: int
+
+
+@dataclass(frozen=True, slots=True)
+class ParkPolygon:
+    """Major park outer ring with bounding box and optional interior holes."""
+
+    min_lat: float
+    max_lat: float
+    min_lon: float
+    max_lon: float
+    outer_ring: tuple[tuple[float, float], ...]
+    inner_rings: tuple[tuple[tuple[float, float], ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OsmAmenities:
+    """Extracted OSM amenity point sets and major park polygons."""
+
+    park_points: tuple[tuple[float, float], ...]
+    park_polygons: tuple[ParkPolygon, ...]
+    supermarket_points: tuple[tuple[float, float], ...]
+    gym_points: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _PostcodeRow:
+    """Normalised London postcode centroid and geography attributes."""
+
+    postcode_norm: str
+    outcode: str
+    lat: float
+    lon: float
+    borough_name: str | None
+
+
+class _SpatialPointGrid[T]:
+    """Lightweight 2D angular bucket index for bounded nearest-point lookup."""
+
+    def __init__(self, max_dist_m: float) -> None:
+        self._max_dist_m = max_dist_m
+        self._lat_step = math.degrees(max(max_dist_m, 1.0) / _EARTH_RADIUS_M)
+        # Widen longitude buckets conservatively for London (~51.5 deg N).
+        self._lon_step = self._lat_step * 1.7
+        self._buckets: dict[tuple[int, int], list[tuple[float, float, T]]] = (
+            defaultdict(list)
+        )
+
+    def add(self, lat: float, lon: float, payload: T) -> None:
+        """Insert a point and payload into the spatial grid."""
+        self._buckets[
+            (math.floor(lat / self._lat_step), math.floor(lon / self._lon_step))
+        ].append((lat, lon, payload))
+
+    def nearest(self, lat: float, lon: float) -> tuple[float, T] | None:
+        """Return `(distance_m, payload)` for the closest point in range."""
+        if not self._buckets:
+            return None
+        gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        best: tuple[float, T] | None = None
+        best_dist = self._max_dist_m
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for p_lat, p_lon, payload in self._buckets.get((gx + dx, gy + dy), ()):
+                    dist = haversine_m(lat, lon, p_lat, p_lon)
+                    if dist <= best_dist:
+                        best_dist = dist
+                        best = (dist, payload)
+        return best
+
+
+def _is_int(value: Any) -> bool:
+    """Return True for a non-bool Python int."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
+    """Validate all LCMN v1 invariants and return UTF-8 encoded strings."""
+    num_hexes = len(table.hex_h3_indices)
+    if num_hexes > MAX_HEXES:
+        raise ValueError(f"LCMN num_hexes exceeds maximum {MAX_HEXES}: got {num_hexes}")
+    string_table = table.string_table
+    if not (1 <= len(string_table) <= U16_MAX):
+        raise ValueError(
+            f"LCMN string_table count out of 1..={U16_MAX}: {len(string_table)}"
+        )
+    if string_table[0] != "":
+        raise ValueError(f"LCMN string_table[0] must be empty, got {string_table[0]!r}")
+
+    encoded_strings: list[bytes] = [b""]
+    for idx in range(1, len(string_table)):
+        entry = string_table[idx]
+        if not isinstance(entry, str) or not entry:
+            raise ValueError(f"LCMN string_table[{idx}] must be non-empty: {entry!r}")
+        if idx > 1 and entry <= string_table[idx - 1]:
+            raise ValueError(f"LCMN string_table must be unique and sorted at {idx}")
+        encoded = entry.encode("utf-8")
+        if len(encoded) > 255:
+            raise ValueError(f"LCMN string_table[{idx}] exceeds 255 UTF-8 bytes")
+        encoded_strings.append(encoded)
+
+    max_str_idx = len(string_table) - 1
+    for col_name, col_values, max_val in (
+        ("borough_name_idx", table.borough_name_idx, max_str_idx),
+        ("outcode_idx", table.outcode_idx, max_str_idx),
+        ("council_tax_band_d_gbp", table.council_tax_band_d_gbp, U16_MAX),
+        ("park_walk_mins", table.park_walk_mins, NO_DATA_U8),
+        ("supermarket_walk_mins", table.supermarket_walk_mins, NO_DATA_U8),
+        ("gym_walk_mins", table.gym_walk_mins, NO_DATA_U8),
+        ("gigabit_pct", table.gigabit_pct, NO_DATA_U8),
+        ("median_download_mbps", table.median_download_mbps, U16_MAX),
+        ("no2_ugm3_x10", table.no2_ugm3_x10, U16_MAX),
+        ("pm25_ugm3_x10", table.pm25_ugm3_x10, U16_MAX),
+    ):
+        if len(col_values) != num_hexes:
+            raise ValueError(
+                f"LCMN {col_name!r} length ({len(col_values)}) != "
+                f"num_hexes ({num_hexes})"
+            )
+        for idx, val in enumerate(col_values):
+            if not _is_int(val) or not (0 <= val <= max_val):
+                raise ValueError(
+                    f"LCMN {col_name}[{idx}]={val!r} out of range 0..={max_val}"
+                )
+
+    for idx, pct in enumerate(table.gigabit_pct):
+        if pct > MAX_GIGABIT_PCT and pct != NO_DATA_U8:
+            raise ValueError(f"LCMN gigabit_pct[{idx}]={pct!r} must be 0..=100 or 255")
+
+    prev_cell = -1
+    for idx, cell in enumerate(table.hex_h3_indices):
+        if not _is_int(cell) or not _is_valid_h3_int(cell):
+            raise ValueError(f"Invalid H3 Res-9 cell in LCMN at {idx}: {cell!r}")
+        if cell <= prev_cell:
+            raise ValueError(
+                f"Non-ascending hex_h3 in LCMN at {idx}: {cell} <= {prev_cell}"
+            )
+        prev_cell = cell
+    return encoded_strings
+
+
+def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
+    """Serialise and validate a NeighbourhoodTable into LCMN v1 bytes.
+
+    Args:
+        table: In-memory NeighbourhoodTable to serialise.
+
+    Returns:
+        Exact little-endian LCMN v1 binary payload.
+
+    Raises:
+        ValueError: If any LCMN v1 invariant is violated.
+    """
+    encoded_strings = _validate_neighbourhood_table(table)
+    num_hexes = len(table.hex_h3_indices)
+    str_buf = bytearray(struct.pack("<H", len(encoded_strings)))
+    for encoded in encoded_strings:
+        str_buf.append(len(encoded))
+        str_buf.extend(encoded)
+
+    out = bytearray(
+        NEIGHBOURHOOD_HEADER_STRUCT.pack(
+            NEIGHBOURHOOD_BIN_MAGIC,
+            NEIGHBOURHOOD_BIN_VERSION,
+            NEIGHBOURHOOD_BIN_FLAGS,
+            num_hexes,
+            len(str_buf),
+        )
+    )
+    if num_hexes:
+        columns: tuple[tuple[int, ...], ...] = (
+            table.hex_h3_indices,
+            table.borough_name_idx,
+            table.outcode_idx,
+            table.council_tax_band_d_gbp,
+            table.park_walk_mins,
+            table.supermarket_walk_mins,
+            table.gym_walk_mins,
+            table.gigabit_pct,
+            table.median_download_mbps,
+            table.no2_ugm3_x10,
+            table.pm25_ugm3_x10,
+        )
+        for (fmt_code, _item_size), col in zip(_COL_UNPACK_SPECS, columns, strict=True):
+            out.extend(
+                bytes(col)
+                if fmt_code == "B"
+                else struct.pack(f"<{num_hexes}{fmt_code}", *col)
+            )
+    out.extend(str_buf)
+    return bytes(out)
+
+
+def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
+    """Parse and strictly validate an LCMN v1 `neighbourhood.bin` payload.
+
+    Args:
+        data: Raw bytes of `neighbourhood.bin`.
+
+    Returns:
+        Validated NeighbourhoodTable instance.
+
+    Raises:
+        ValueError: If header, length, ordering, bounds, or UTF-8 is invalid.
+    """
+    if len(data) < NEIGHBOURHOOD_HEADER_SIZE:
+        raise ValueError(f"Truncated LCMN header: got {len(data)} bytes")
+    magic, version, flags, num_hexes, str_bytes = (
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if magic != NEIGHBOURHOOD_BIN_MAGIC:
+        raise ValueError(f"Invalid LCMN magic: {magic!r}")
+    if version != NEIGHBOURHOOD_BIN_VERSION:
+        raise ValueError(f"Unsupported LCMN version: {version}")
+    if flags != NEIGHBOURHOOD_BIN_FLAGS:
+        raise ValueError(f"Unsupported LCMN flags: {flags}")
+    if num_hexes > MAX_HEXES:
+        raise ValueError(f"LCMN num_hexes exceeds maximum {MAX_HEXES}: {num_hexes}")
+
+    expected_len = (
+        NEIGHBOURHOOD_HEADER_SIZE + num_hexes * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
+    )
+    if len(data) != expected_len:
+        raise ValueError(
+            f"Invalid LCMN length: expected {expected_len}, got {len(data)}"
+        )
+
+    offset = NEIGHBOURHOOD_HEADER_SIZE
+    unpacked: list[tuple[int, ...]] = []
+    for fmt_code, item_size in _COL_UNPACK_SPECS:
+        if not num_hexes:
+            unpacked.append(())
+        elif fmt_code == "B":
+            unpacked.append(tuple(data[offset : offset + num_hexes]))
+            offset += num_hexes
+        else:
+            unpacked.append(struct.unpack_from(f"<{num_hexes}{fmt_code}", data, offset))
+            offset += num_hexes * item_size
+
+    if str_bytes < 2:
+        raise ValueError(f"Truncated LCMN string table: {str_bytes} bytes")
+    (str_count,) = struct.unpack_from("<H", data, offset)
+    offset += 2
+    if str_count < 1:
+        raise ValueError("LCMN string table count must be >= 1")
+
+    strings: list[str] = []
+    for idx in range(str_count):
+        if offset >= len(data):
+            raise ValueError(f"Truncated LCMN string table at entry {idx}")
+        byte_len = data[offset]
+        offset += 1
+        if offset + byte_len > len(data):
+            raise ValueError(f"Truncated LCMN string entry {idx}")
+        try:
+            strings.append(data[offset : offset + byte_len].decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Invalid UTF-8 in LCMN string {idx}: {exc}") from exc
+        offset += byte_len
+    if offset != len(data):
+        raise ValueError(f"LCMN string table has {len(data) - offset} trailing bytes")
+
+    table = NeighbourhoodTable(
+        unpacked[0],
+        unpacked[1],
+        unpacked[2],
+        unpacked[3],
+        unpacked[4],
+        unpacked[5],
+        unpacked[6],
+        unpacked[7],
+        unpacked[8],
+        unpacked[9],
+        unpacked[10],
+        tuple(strings),
+    )
+    _validate_neighbourhood_table(table)
+    return table
+
+
+def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
+    """Read and validate an LCMN v1 `neighbourhood.bin` file from disk.
+
+    Args:
+        path: Path to an LCMN v1 binary file.
+
+    Returns:
+        Validated NeighbourhoodTable decoded from the file.
+    """
+    return parse_neighbourhood_binary(path.read_bytes())
+
+
+def _is_http_url(spec: str | Path) -> bool:
+    """Return True when spec is an HTTP or HTTPS URL string."""
+    return isinstance(spec, str) and urllib.parse.urlparse(
+        spec.strip()
+    ).scheme.lower() in {"http", "https"}
+
+
+def _canonicalize_borough_name(raw: str | None) -> str | None:
+    """Normalise an ONS LAD code or authority name to a London borough."""
+    if not raw:
+        return None
+    cleaned = _WHITESPACE_RE.sub(" ", raw.strip())
+    if not cleaned:
+        return None
+    if cleaned.upper() in LONDON_LAD_CODE_TO_NAME:
+        return LONDON_LAD_CODE_TO_NAME[cleaned.upper()]
+    lower = cleaned.lower()
+    if lower in _BOROUGH_BY_LOWER:
+        return _BOROUGH_BY_LOWER[lower]
+    norm = _WHITESPACE_RE.sub(
+        " ", _BOROUGH_PREFIX_RE.sub("", lower).replace("&", " and ").replace("-", " ")
+    ).strip()
+    if norm in _BOROUGH_BY_LOWER:
+        return _BOROUGH_BY_LOWER[norm]
+    if norm.startswith("city of ") and norm != "city of london":
+        return _BOROUGH_BY_LOWER.get(norm.removeprefix("city of ").strip())
+    return None
+
+
+def extract_outcode(postcode: str) -> str | None:
+    """Extract the uppercase UK postcode outcode (e.g. 'SW4', 'N1', 'EC1A').
+
+    Args:
+        postcode: Raw UK postcode string with or without internal spaces.
+
+    Returns:
+        Uppercase outcode string, or None when `postcode` is invalid.
+    """
+    norm = normalize_postcode(postcode)
+    out = norm[:-3] if 5 <= len(norm) <= 7 else ""
+    return out if _OUTCODE_RE.fullmatch(out) else None
+
+
+def _postcode_area(postcode_norm: str) -> str | None:
+    """Extract the leading 1-2 letter UK postcode area (e.g. 'SW', 'E')."""
+    match = _POSTCODE_AREA_RE.match(postcode_norm)
+    return match.group(1) if match is not None else None
+
+
+def _is_macos_metadata_entry(name: str) -> bool:
+    """Return True for macOS AppleDouble or __MACOSX archive entries."""
+    return (
+        name.startswith("__MACOSX/")
+        or "/__MACOSX/" in name
+        or posixpath.basename(name).startswith("._")
+    )
+
+
+def _open_bounded_zip_member(
+    zf: zipfile.ZipFile,
+    member: str,
+    max_bytes: int,
+    label: str,
+) -> IO[bytes]:
+    """Open a ZIP member after enforcing an uncompressed size cap.
+
+    Args:
+        zf: Open ZipFile archive.
+        member: Member name within the archive.
+        max_bytes: Maximum allowed uncompressed bytes.
+        label: Human-readable label for error messages.
+
+    Returns:
+        Binary stream reading the bounded ZIP member.
+
+    Raises:
+        ValueError: If declared uncompressed size exceeds `max_bytes`.
+    """
+    info = zf.getinfo(member)
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"Decompressed {label} {member!r} size ({info.file_size} bytes) "
+            f"exceeds limit of {max_bytes} bytes"
+        )
+    return zf.open(info, "r")
+
+
+def _load_source[T](
+    source: str | Path,
+    parser: Callable[[Path], T],
+    *,
+    fallback_name: str,
+    label: str,
+    cache_dir: Path | None,
+    client: httpx.Client | None,
+) -> T:
+    """Resolve a local or remote source, parse it, and manage safe caching.
+
+    For remote sources with `cache_dir`, downloads are staged to a temporary
+    file in `cache_dir` and promoted atomically only after `parser` succeeds.
+    If an existing cached file fails to parse, it is removed and re-fetched
+    once from the remote URL before raising `NeighbourhoodSourceError`.
+    """
+    if not _is_http_url(source):
+        path = Path(source)
+        if not path.exists():
+            raise FileNotFoundError(f"Source file not found: {path}")
+        if path.is_dir():
+            raise ValueError(f"Expected a file, got a directory: {path}")
+        try:
+            return parser(path)
+        except NeighbourhoodSourceError:
+            raise
+        except _PARSE_ERRORS as exc:
+            raise ValueError(f"Could not parse {label} source {source}: {exc}") from exc
+
+    url = str(source).strip()
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    name = _filename_from_url(url, fallback_name)
+    suffix = Path(name).suffix
+
+    def _download_or_raise(dest: Path) -> None:
+        try:
+            download_file(url, dest, force=True, client=client)
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as exc:
+            raise NeighbourhoodSourceError(
+                f"Failed to download {label} {url}: {exc}"
+            ) from exc
+
+    def _parse_remote(path: Path) -> T:
+        try:
+            return parser(path)
+        except NeighbourhoodSourceError:
+            raise
+        except _PARSE_ERRORS as exc:
+            raise NeighbourhoodSourceError(
+                f"Could not parse {label} source {source}: {exc}"
+            ) from exc
+
+    if cache_dir is None:
+        with tempfile.TemporaryDirectory(prefix="lcm_nb_") as tmp_str:
+            dest = Path(tmp_str) / f"{digest}_{name}"
+            _download_or_raise(dest)
+            return _parse_remote(dest)
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / f"{digest}_{name}"
+
+    def _fetch_stage_and_commit() -> T:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=cache_dir,
+            prefix=f".{digest}_",
+            suffix=f".tmp{suffix}",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            _download_or_raise(tmp_path)
+            parsed = _parse_remote(tmp_path)
+            os.replace(tmp_path, cache_path)
+            return parsed
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+    if cache_path.exists():
+        if cache_path.is_dir():
+            raise NeighbourhoodSourceError(
+                f"Cache destination for {label} is a directory: {cache_path}"
+            )
+        try:
+            return parser(cache_path)
+        except NeighbourhoodSourceError:
+            raise
+        except (*_PARSE_ERRORS, OSError):
+            cache_path.unlink(missing_ok=True)
+            return _fetch_stage_and_commit()
+
+    return _fetch_stage_and_commit()
+
+
+def _parse_gbp_round_u16(raw: str) -> int | None:
+    """Parse a currency string and round half-to-even to positive u16 GBP."""
+    cleaned = raw.strip().replace("\u00a3", "").replace(",", "").strip()
+    if not cleaned:
+        return None
+    try:
+        dec = Decimal(cleaned)
+    except InvalidOperation:
+        return None
+    if not dec.is_finite() or dec <= 0:
+        return None
+    rounded = int(dec.quantize(Decimal("1"), rounding=ROUND_HALF_EVEN))
+    return min(U16_MAX, rounded) if rounded > 0 else None
+
+
+def _iter_ods_sheets(path: Path) -> Iterator[tuple[str, list[list[str]]]]:
+    """Yield `(sheet_name, rows)` from an ODS workbook via stdlib XML."""
+    with zipfile.ZipFile(path, "r") as archive:
+        if "content.xml" not in archive.namelist():
+            raise ValueError("ODS archive missing content.xml")
+        with _open_bounded_zip_member(
+            archive, "content.xml", MAX_ODS_CONTENT_BYTES, "ODS content.xml"
+        ) as stream:
+            root = ET.parse(stream).getroot()
+
+    table_tag = f"{_ODS_TABLE_NS}table"
+    row_tag = f"{_ODS_TABLE_NS}table-row"
+    cell_tag = f"{_ODS_TABLE_NS}table-cell"
+    covered_cell_tag = f"{_ODS_TABLE_NS}covered-table-cell"
+    text_tag = f"{_ODS_TEXT_NS}p"
+    name_attr = f"{_ODS_TABLE_NS}name"
+    col_repeat_attr = f"{_ODS_TABLE_NS}number-columns-repeated"
+    row_repeat_attr = f"{_ODS_TABLE_NS}number-rows-repeated"
+    value_type_attr = f"{_ODS_OFFICE_NS}value-type"
+    value_attr = f"{_ODS_OFFICE_NS}value"
+
+    for table_el in root.iter(table_tag):
+        rows: list[list[str]] = []
+        # Traverse nested table-header-rows and table-row-group containers.
+        for row_el in table_el.iter(row_tag):
+            row_rep_raw = row_el.attrib.get(row_repeat_attr, "1")
+            row_repeat = int(row_rep_raw) if row_rep_raw.isdigit() else 1
+            runs: list[tuple[str, int]] = []
+            for cell in row_el:
+                if cell.tag not in (cell_tag, covered_cell_tag):
+                    continue
+                col_rep_raw = cell.attrib.get(col_repeat_attr, "1")
+                col_repeat = int(col_rep_raw) if col_rep_raw.isdigit() else 1
+                if cell.tag == covered_cell_tag:
+                    cell_val = ""
+                else:
+                    office_val = cell.attrib.get(value_attr)
+                    if (
+                        cell.attrib.get(value_type_attr) in {"float", "currency"}
+                        and office_val
+                    ):
+                        cell_val = office_val.strip()
+                    else:
+                        cell_val = " ".join(
+                            "".join(para.itertext()) for para in cell.findall(text_tag)
+                        ).strip() or (office_val.strip() if office_val else "")
+                runs.append((cell_val, col_repeat))
+            while runs and runs[-1][0] == "":
+                runs.pop()
+            if runs:
+                expanded = [val for val, rep in runs for _ in range(min(rep, 256))]
+                rows.extend([expanded] * min(row_repeat, 64))
+        yield table_el.attrib.get(name_attr, ""), rows
+
+
+def _extract_council_tax_from_rows(rows: Sequence[Sequence[str]]) -> dict[str, int]:
+    """Detect header columns and parse London borough -> Band D GBP."""
+    found: tuple[int, int | None, int | None, int] | None = None
+    for row_idx, row in enumerate(rows[:40]):
+        code_col: int | None = None
+        name_col: int | None = None
+        best_band_d: tuple[int, int] | None = None
+        for col_idx, raw in enumerate(row):
+            cell_text = _WHITESPACE_RE.sub(" ", raw.strip().lower())
+            if not cell_text:
+                continue
+            if code_col is None and cell_text in {
+                "ons code",
+                "ons_code",
+                "ladcd",
+                "lad_code",
+                "area_code",
+            }:
+                code_col = col_idx
+            if name_col is None and cell_text in {
+                "authority",
+                "local authority",
+                "borough",
+                "borough_name",
+                "name",
+            }:
+                name_col = col_idx
+            if any(
+                skip in cell_text
+                for skip in ("previous year", "precept element", "percentage", "%")
+            ):
+                continue
+            score = (
+                120
+                if "band d" in cell_text
+                and (
+                    "including both local and major precepts" in cell_text
+                    or cell_text.startswith("17.")
+                )
+                else 100
+                if cell_text
+                in {"council_tax_band_d_gbp", "band_d_gbp", "band_d", "band d"}
+                else 70
+                if "band d" in cell_text
+                and ("current year" in cell_text or "council tax" in cell_text)
+                else 0
+            )
+            if score and (best_band_d is None or score > best_band_d[0]):
+                best_band_d = (score, col_idx)
+        if (code_col is not None or name_col is not None) and best_band_d is not None:
+            found = (row_idx, code_col, name_col, best_band_d[1])
+            break
+    if found is None:
+        return {}
+    header_row_idx, code_col, name_col, band_d_col = found
+    council_tax: dict[str, int] = {}
+    for row in rows[header_row_idx + 1 :]:
+        if band_d_col >= len(row):
+            continue
+        borough = (
+            _canonicalize_borough_name(row[code_col])
+            if code_col is not None and code_col < len(row)
+            else None
+        )
+        if borough is None and name_col is not None and name_col < len(row):
+            borough = _canonicalize_borough_name(row[name_col])
+        if (
+            borough is not None
+            and (gbp := _parse_gbp_round_u16(row[band_d_col])) is not None
+        ):
+            council_tax[borough] = gbp
+    return council_tax
+
+
+def load_council_tax(
+    source: str | Path = DEFAULT_COUNCIL_TAX_URL,
+    *,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> dict[str, int]:
+    """Load Greater London Council Tax Band D annual GBP by canonical borough.
+
+    Remote sources must include all 33 Greater London boroughs; local files
+    may contain a subset for targeted fixtures.
+
+    Args:
+        source: Local `.ods`/`.csv` path or HTTP(S) URL.
+        cache_dir: Optional directory for caching remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Mapping from canonical borough name to annual Band D GBP integer.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, or has no
+            Greater London Band D rows.
+        NeighbourhoodSourceError: If a remote `source` fails to download,
+            cannot be parsed, or omits any Greater London borough.
+    """
+    is_remote = _is_http_url(source)
+
+    def _parse(path: Path) -> dict[str, int]:
+        best: dict[str, int] = {}
+        if path.suffix.lower() == ".ods" or zipfile.is_zipfile(path):
+            for name, rows in _iter_ods_sheets(path):
+                if name.startswith("'"):
+                    continue
+                parsed = _extract_council_tax_from_rows(rows)
+                if name.strip().lower() == "data_billing" and parsed:
+                    best = parsed
+                    break
+                if len(parsed) > len(best):
+                    best = parsed
+        else:
+            with path.open("r", encoding="utf-8-sig", newline="") as handle:
+                best = _extract_council_tax_from_rows(list(csv.reader(handle)))
+        if not best:
+            raise ValueError("contained no Greater London Band D rows")
+        if is_remote:
+            missing = sorted(set(LONDON_LAD_CODE_TO_NAME.values()) - set(best))
+            if missing:
+                raise ValueError(
+                    f"missing {len(missing)} Greater London boroughs: "
+                    f"{', '.join(missing)}"
+                )
+        return best
+
+    return _load_source(
+        source,
+        _parse,
+        fallback_name="council_tax.ods",
+        label="Council Tax",
+        cache_dir=cache_dir,
+        client=client,
+    )
+
+
+def _build_postcode_row(
+    postcode_raw: Any,
+    lat_raw: Any,
+    lon_raw: Any,
+    lad_raw: Any,
+    borough_raw: Any,
+    doterm_raw: Any,
+) -> _PostcodeRow | None:
+    """Validate and normalise one raw ONSPD postcode row inside London bbox."""
+    if (
+        (doterm_raw is not None and str(doterm_raw).strip())
+        or postcode_raw is None
+        or lat_raw is None
+        or lon_raw is None
+    ):
+        return None
+    try:
+        lat, lon = float(str(lat_raw).strip()), float(str(lon_raw).strip())
+    except ValueError:
+        return None
+    bbox = DEFAULT_LONDON_BBOX
+    if not (
+        math.isfinite(lat)
+        and math.isfinite(lon)
+        and bbox.min_lat <= lat <= bbox.max_lat
+        and bbox.min_lon <= lon <= bbox.max_lon
+    ):
+        return None
+    postcode_norm = normalize_postcode(str(postcode_raw))
+    outcode = extract_outcode(postcode_norm)
+    if not postcode_norm or outcode is None:
+        return None
+    lad_clean = str(lad_raw).strip().upper() or None if lad_raw is not None else None
+    borough_clean = (
+        str(borough_raw).strip() or None if borough_raw is not None else None
+    )
+    return _PostcodeRow(
+        postcode_norm,
+        outcode,
+        lat,
+        lon,
+        _canonicalize_borough_name(lad_clean)
+        or _canonicalize_borough_name(borough_clean),
+    )
+
+
+def _resolve_onspd_cols(
+    columns: Sequence[str], label: str
+) -> tuple[str, str, str, str | None, str | None, str | None]:
+    """Resolve required and optional ONSPD columns from a header sequence."""
+    postcode_col = _resolve_column(columns, ("pcds", "postcode", "pcd", "pcd8", "pcd7"))
+    lat_col = _resolve_column(columns, ("lat", "latitude"))
+    lon_col = _resolve_column(columns, ("lon", "long", "longitude", "lng"))
+    if postcode_col is None or lat_col is None or lon_col is None:
+        raise ValueError(f"ONSPD input {label} missing postcode/lat/lon")
+    return (
+        postcode_col,
+        lat_col,
+        lon_col,
+        _resolve_lad_column(columns),
+        _resolve_column(columns, ("borough_name", "borough", "laua_name")),
+        _resolve_column(columns, ("doterm",)),
+    )
+
+
+def _read_onspd_csv(
+    stream: io.TextIOBase, label: str, seen: set[str], out: list[_PostcodeRow]
+) -> None:
+    """Append deduplicated London postcode rows from a CSV text stream."""
+    reader = csv.reader(stream)
+    header = next(reader, None)
+    if header is None:
+        raise ValueError(f"ONSPD CSV {label} is empty")
+    (
+        postcode_col,
+        lat_col,
+        lon_col,
+        lad_col,
+        borough_col,
+        doterm_col,
+    ) = _resolve_onspd_cols(header, label)
+    col_indices = {col_name: idx for idx, col_name in enumerate(header)}
+    postcode_idx = col_indices[postcode_col]
+    lat_idx = col_indices[lat_col]
+    lon_idx = col_indices[lon_col]
+    opt_indices = [
+        col_indices[col] if col else None for col in (lad_col, borough_col, doterm_col)
+    ]
+    min_width = max(postcode_idx, lat_idx, lon_idx) + 1
+    for row in reader:
+        if len(row) < min_width:
+            continue
+        opt_vals = [
+            row[idx] if idx is not None and idx < len(row) else None
+            for idx in opt_indices
+        ]
+        record = _build_postcode_row(
+            row[postcode_idx], row[lat_idx], row[lon_idx], *opt_vals
+        )
+        if record is not None and record.postcode_norm not in seen:
+            seen.add(record.postcode_norm)
+            out.append(record)
+
+
+def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
+    """Load live Greater London postcode centroids from ONSPD CSV/ZIP/Parquet.
+
+    Args:
+        path: Local path to an ONSPD `.parquet`, `.zip`, or `.csv` file.
+
+    Returns:
+        Deduplicated list of `_PostcodeRow` records inside Greater London bbox.
+
+    Raises:
+        FileNotFoundError: If `path` does not exist.
+        ValueError: If `path` is a directory, malformed, or missing required
+            postcode, latitude, or longitude columns.
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"ONSPD file not found: {path}")
+    if path.is_dir():
+        raise ValueError(f"Expected an ONSPD file, got a directory: {path}")
+
+    out: list[_PostcodeRow] = []
+    seen: set[str] = set()
+    is_zip = path.suffix.lower() == ".zip" or (
+        not _is_parquet_path(path) and zipfile.is_zipfile(path)
+    )
+    if _is_parquet_path(path) or (not is_zip and _has_parquet_magic(path)):
+        frame = _read_parquet_file(path)
+        (
+            postcode_col,
+            lat_col,
+            lon_col,
+            lad_col,
+            borough_col,
+            doterm_col,
+        ) = _resolve_onspd_cols(frame.columns, str(path))
+        selected_cols = list(
+            dict.fromkeys(
+                col
+                for col in (
+                    postcode_col,
+                    lat_col,
+                    lon_col,
+                    lad_col,
+                    borough_col,
+                    doterm_col,
+                )
+                if col
+            )
+        )
+        for row in frame.select(selected_cols).iter_rows(named=True):
+            record = _build_postcode_row(
+                row[postcode_col],
+                row[lat_col],
+                row[lon_col],
+                row[lad_col] if lad_col else None,
+                row[borough_col] if borough_col else None,
+                row[doterm_col] if doterm_col else None,
+            )
+            if record is not None and record.postcode_norm not in seen:
+                seen.add(record.postcode_norm)
+                out.append(record)
+        return out
+
+    try:
+        if is_zip:
+            with zipfile.ZipFile(path, "r") as archive:
+                for member in _select_onspd_zip_members(archive):
+                    with (
+                        _open_bounded_zip_member(
+                            archive, member, MAX_ONSPD_CSV_BYTES, "ONSPD CSV"
+                        ) as raw_stream,
+                        io.TextIOWrapper(
+                            raw_stream, encoding="utf-8-sig", newline=""
+                        ) as text_stream,
+                    ):
+                        _read_onspd_csv(text_stream, f"{path}:{member}", seen, out)
+        else:
+            with path.open("r", encoding="utf-8-sig", newline="") as text_stream:
+                _read_onspd_csv(text_stream, str(path), seen, out)
+    except (
+        zipfile.BadZipFile,
+        csv.Error,
+        UnicodeDecodeError,
+        zlib.error,
+        RuntimeError,
+    ) as exc:
+        raise ValueError(f"Could not read ONSPD source {path}: {exc}") from exc
+    return out
+
+
+def _ring_area_m2(ring: Sequence[tuple[float, float]]) -> float:
+    """Compute polygon ring area in m^2 via local tangent-plane shoelace."""
+    if len(ring) < 3:
+        return 0.0
+    m_lat = _EARTH_RADIUS_M * math.pi / 180.0
+    m_lon = m_lat * math.cos(math.radians(sum(p[0] for p in ring) / len(ring)))
+    area2 = sum(
+        (ring[i][1] * m_lon) * (ring[(i + 1) % len(ring)][0] * m_lat)
+        - (ring[(i + 1) % len(ring)][1] * m_lon) * (ring[i][0] * m_lat)
+        for i in range(len(ring))
+    )
+    return abs(area2) * 0.5
+
+
+def _sample_ring_points(
+    ring: Sequence[tuple[float, float]], step_m: float = PARK_SAMPLE_STEP_M
+) -> list[tuple[float, float]]:
+    """Subsample perimeter points along a polygon ring."""
+    if not ring:
+        return []
+    sampled, (p_lat, p_lon) = [ring[0]], ring[0]
+    for lat, lon in ring[1:]:
+        seg_m = haversine_m(p_lat, p_lon, lat, lon)
+        if seg_m > step_m:
+            steps = int(seg_m // step_m)
+            for k in range(1, steps + 1):
+                f = k / (steps + 1)
+                sampled.append((p_lat + f * (lat - p_lat), p_lon + f * (lon - p_lon)))
+        if seg_m >= step_m * 0.5:
+            sampled.append((lat, lon))
+            p_lat, p_lon = lat, lon
+    return sampled
+
+
+def _point_in_ring(lat: float, lon: float, ring: Sequence[tuple[float, float]]) -> bool:
+    """Return True when (lat, lon) lies inside a polygon ring."""
+    inside = False
+    if len(ring) < 3:
+        return False
+    y1, x1 = ring[-1]
+    for y2, x2 in ring:
+        if (y2 > lat) != (y1 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+        y1, x1 = y2, x2
+    return inside
+
+
+def _is_gym_tags(tags: Any) -> bool:
+    """Return True when OSM tags describe a gym or fitness centre."""
+    leisure = tags.get("leisure")
+    if leisure == "fitness_centre":
+        return True
+    if leisure == "sports_centre":
+        sport = tags.get("sport") or ""
+        name = tags.get("name") or ""
+        return (
+            tags.get("fitness_centre") == "yes"
+            or _GYM_KEYWORD_RE.search(sport) is not None
+            or _GYM_KEYWORD_RE.search(name) is not None
+        )
+    return False
+
+
+class _OsmAmenityHandler(osmium.SimpleHandler):
+    """Extract OSM major parks (>= 2 ha), supermarkets, and gyms."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.park_points: list[tuple[float, float]] = []
+        self.park_polygons: list[ParkPolygon] = []
+        self.supermarket_points: list[tuple[float, float]] = []
+        self.gym_points: list[tuple[float, float]] = []
+
+    def node(self, osm_node: Any) -> None:
+        """Collect supermarket and gym OSM nodes."""
+        if not osm_node.location.valid():
+            return
+        point = (float(osm_node.location.lat), float(osm_node.location.lon))
+        if osm_node.tags.get("shop") == "supermarket":
+            self.supermarket_points.append(point)
+        if _is_gym_tags(osm_node.tags):
+            self.gym_points.append(point)
+
+    def area(self, osm_area: Any) -> None:
+        """Collect qualifying park polygons, plus supermarket and gym areas."""
+        access = (osm_area.tags.get("access") or "").strip().lower()
+        is_park = (
+            osm_area.tags.get("leisure") in {"park", "nature_reserve"}
+            or osm_area.tags.get("landuse") == "recreation_ground"
+        ) and access not in {"private", "no"}
+        is_super = osm_area.tags.get("shop") == "supermarket"
+        is_gym = _is_gym_tags(osm_area.tags)
+        if not (is_park or is_super or is_gym):
+            return
+        ring_groups: list[
+            tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]
+        ] = []
+        net_area = 0.0
+        for outer in osm_area.outer_rings():
+            ring = [
+                (float(nd.location.lat), float(nd.location.lon))
+                for nd in outer
+                if nd.location.valid()
+            ]
+            if len(ring) < 3:
+                continue
+            inner_rings: list[list[tuple[float, float]]] = []
+            if is_park:
+                for inner in osm_area.inner_rings(outer):
+                    pts = [
+                        (float(nd.location.lat), float(nd.location.lon))
+                        for nd in inner
+                        if nd.location.valid()
+                    ]
+                    if len(pts) >= 3:
+                        inner_rings.append(pts)
+                hole_area = sum(_ring_area_m2(hole) for hole in inner_rings)
+                net_area += max(0.0, _ring_area_m2(ring) - hole_area)
+            ring_groups.append((ring, inner_rings))
+        if not ring_groups:
+            return
+        if is_park and net_area >= PARK_MIN_AREA_M2:
+            for ring, inner_rings in ring_groups:
+                self.park_points.extend(_sample_ring_points(ring))
+                for hole in inner_rings:
+                    self.park_points.extend(_sample_ring_points(hole))
+                lats = [point[0] for point in ring]
+                lons = [point[1] for point in ring]
+                self.park_polygons.append(
+                    ParkPolygon(
+                        min_lat=min(lats),
+                        max_lat=max(lats),
+                        min_lon=min(lons),
+                        max_lon=max(lons),
+                        outer_ring=tuple(ring),
+                        inner_rings=tuple(tuple(hole) for hole in inner_rings),
+                    )
+                )
+        if is_super or is_gym:
+            first_outer = ring_groups[0][0]
+            core = (
+                first_outer[:-1]
+                if len(first_outer) > 1 and first_outer[0] == first_outer[-1]
+                else first_outer
+            )
+            centroid = (
+                sum(point[0] for point in core) / len(core),
+                sum(point[1] for point in core) / len(core),
+            )
+            if is_super:
+                self.supermarket_points.append(centroid)
+            if is_gym:
+                self.gym_points.append(centroid)
+
+
+def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
+    """Extract major parks (>= 2 ha), supermarkets, and gyms from OSM.
+
+    Args:
+        osm_path: Path to an `.osm.pbf` or `.osm` XML extract.
+
+    Returns:
+        OsmAmenities with park boundary points/polygons, supermarkets, gyms.
+
+    Raises:
+        FileNotFoundError: If `osm_path` does not exist.
+        ValueError: If `osm_path` is a directory or cannot be parsed as OSM
+            data.
+    """
+    if not osm_path.exists():
+        raise FileNotFoundError(f"OSM file not found: {osm_path}")
+    if osm_path.is_dir():
+        raise ValueError(f"Expected an OSM file, got a directory: {osm_path}")
+    handler = _OsmAmenityHandler()
+    try:
+        handler.apply_file(str(osm_path), locations=True)
+    except RuntimeError as exc:
+        raise ValueError(f"Could not parse OSM file {osm_path}: {exc}") from exc
+    return OsmAmenities(
+        tuple(handler.park_points),
+        tuple(handler.park_polygons),
+        tuple(handler.supermarket_points),
+        tuple(handler.gym_points),
+    )
+
+
+def load_defra_pcm_grid(
+    source: str | Path,
+    *,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> list[tuple[float, float, float]]:
+    """Load Defra PCM 1 km OSGB cells within Greater London as WGS84 tuples.
+
+    Args:
+        source: Local CSV path or HTTP(S) URL.
+        cache_dir: Optional cache directory for remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        List of `(lat, lon, value)` tuples for valid Greater London cells.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, or has no
+            valid Greater London grid cells.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
+    """
+
+    def _parse(path: Path) -> tuple[list[float], list[float], list[float]]:
+        xs: list[float] = []
+        ys: list[float] = []
+        vals: list[float] = []
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.reader(handle)
+            header = next(
+                (
+                    lowered
+                    for _, row in zip(range(30), reader, strict=False)
+                    if "x" in (lowered := [col.strip().lower() for col in row])
+                    and "y" in lowered
+                    and len(lowered) >= 3
+                ),
+                None,
+            )
+            if header is None:
+                raise ValueError("missing x/y header")
+            x_idx, y_idx = header.index("x"), header.index("y")
+            val_idx = next(
+                (
+                    idx
+                    for idx, col_name in enumerate(header)
+                    if col_name and col_name not in {"gridcode", "x", "y"}
+                ),
+                None,
+            )
+            if val_idx is None:
+                raise ValueError("missing pollutant value column")
+            min_cols = max(x_idx, y_idx, val_idx) + 1
+            for row in reader:
+                if (
+                    len(row) < min_cols
+                    or not (raw_val := row[val_idx].strip())
+                    or raw_val.upper() == "MISSING"
+                ):
+                    continue
+                try:
+                    x_coord = float(row[x_idx])
+                    y_coord = float(row[y_idx])
+                    val = float(raw_val)
+                except ValueError:
+                    continue
+                if (
+                    DEFRA_LONDON_X_MIN <= x_coord <= DEFRA_LONDON_X_MAX
+                    and DEFRA_LONDON_Y_MIN <= y_coord <= DEFRA_LONDON_Y_MAX
+                    and math.isfinite(val)
+                    and val >= 0.0
+                ):
+                    xs.append(x_coord)
+                    ys.append(y_coord)
+                    vals.append(val)
+        if not vals:
+            raise ValueError("contained no valid Greater London cells")
+        return xs, ys, vals
+
+    xs, ys, vals = _load_source(
+        source,
+        _parse,
+        fallback_name="defra_pcm.csv",
+        label="Defra PCM",
+        cache_dir=cache_dir,
+        client=client,
+    )
+    lons, lats = Transformer.from_crs(
+        "EPSG:27700", "EPSG:4326", always_xy=True
+    ).transform(xs, ys)
+    return [
+        (float(lat), float(lon), val)
+        for lat, lon, val in zip(lats, lons, vals, strict=True)
+    ]
+
+
+def _parse_optional_float(raw: str) -> float | None:
+    """Parse a finite float string, returning None for blanks or markers."""
+    cleaned = raw.strip().replace("%", "")
+    if not cleaned or cleaned.upper() in {"N/A", "NA", "-", "..", "NULL"}:
+        return None
+    try:
+        parsed = float(cleaned)
+    except ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _iter_ofcom_csv_streams(path: Path) -> Iterator[io.TextIOBase]:
+    """Yield London-filtered CSV text streams from an Ofcom ZIP or CSV."""
+
+    def _select(names: Sequence[str]) -> list[str]:
+        csv_names = [
+            name
+            for name in sorted(names)
+            if name.lower().endswith(".csv") and not _is_macos_metadata_entry(name)
+        ]
+        non_res = [
+            name for name in csv_names if _OFCOM_RES_TOKEN_RE.search(name) is None
+        ]
+        candidates = non_res or csv_names
+        matched = [
+            name
+            for name in candidates
+            if (area_match := _OFCOM_AREA_FILE_RE.search(posixpath.basename(name)))
+            is not None
+            and area_match.group(1).upper() in LONDON_POSTCODE_AREAS
+        ]
+        return matched or candidates
+
+    if path.suffix.lower() == ".zip" or zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path, "r") as archive:
+            nested = sorted(
+                (
+                    name
+                    for name in archive.namelist()
+                    if name.lower().endswith(".zip")
+                    and "postcode" in name.lower()
+                    and not _is_macos_metadata_entry(name)
+                ),
+                key=lambda name: (
+                    _OFCOM_RES_TOKEN_RE.search(name) is not None,
+                    name.lower(),
+                ),
+            )
+            if nested:
+                with (
+                    _open_bounded_zip_member(
+                        archive,
+                        nested[0],
+                        MAX_OFCOM_NESTED_ZIP_BYTES,
+                        "Ofcom nested ZIP",
+                    ) as nested_stream,
+                    tempfile.TemporaryFile() as spooled,
+                ):
+                    shutil.copyfileobj(nested_stream, spooled, length=65_536)
+                    spooled.seek(0)
+                    with zipfile.ZipFile(spooled, "r") as nested_archive:
+                        for member in _select(nested_archive.namelist()):
+                            with (
+                                _open_bounded_zip_member(
+                                    nested_archive,
+                                    member,
+                                    MAX_OFCOM_CSV_BYTES,
+                                    "Ofcom CSV",
+                                ) as csv_stream,
+                                io.TextIOWrapper(
+                                    csv_stream, encoding="utf-8-sig", newline=""
+                                ) as text_stream,
+                            ):
+                                yield text_stream
+            else:
+                for member in _select(archive.namelist()):
+                    with (
+                        _open_bounded_zip_member(
+                            archive, member, MAX_OFCOM_CSV_BYTES, "Ofcom CSV"
+                        ) as csv_stream,
+                        io.TextIOWrapper(
+                            csv_stream, encoding="utf-8-sig", newline=""
+                        ) as text_stream,
+                    ):
+                        yield text_stream
+    else:
+        with path.open("r", encoding="utf-8-sig", newline="") as text_stream:
+            yield text_stream
+
+
+def load_ofcom_broadband_coverage(
+    source: str | Path = DEFAULT_BROADBAND_COVERAGE_URL,
+    *,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> dict[str, float]:
+    """Load London postcode gigabit broadband coverage from Ofcom ZIP or CSV.
+
+    Args:
+        source: Local ZIP/CSV path or HTTP(S) URL.
+        cache_dir: Optional directory for caching remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Mapping from normalised London postcode to gigabit availability %.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, missing
+            required columns, or has no London postcode rows.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
+    """
+
+    def _parse(path: Path) -> dict[str, float]:
+        gigabit_by_postcode: dict[str, float] = {}
+        for text_stream in _iter_ofcom_csv_streams(path):
+            reader = csv.reader(text_stream)
+            header = next(reader, None)
+            if not header:
+                continue
+            postcode_col = _resolve_column(
+                header, ("postcode", "postcode_space", "pcds")
+            )
+            gigabit_col = _resolve_column(
+                header, ("gigabit availability (% premises)", "gigabit_pct", "gigabit")
+            )
+            if postcode_col is None or gigabit_col is None:
+                raise ValueError("missing postcode or Gigabit availability column")
+            col_indices = {col: idx for idx, col in enumerate(header)}
+            postcode_idx = col_indices[postcode_col]
+            gigabit_idx = col_indices[gigabit_col]
+            min_cols = max(postcode_idx, gigabit_idx) + 1
+            for row in reader:
+                if (
+                    len(row) < min_cols
+                    or _postcode_area(postcode := normalize_postcode(row[postcode_idx]))
+                    not in LONDON_POSTCODE_AREAS
+                ):
+                    continue
+                if (gigabit := _parse_optional_float(row[gigabit_idx])) is None or not (
+                    0.0 <= gigabit <= 100.0
+                ):
+                    continue
+                gigabit_by_postcode[postcode] = gigabit
+        if not gigabit_by_postcode:
+            raise ValueError("contained no London postcode rows")
+        return gigabit_by_postcode
+
+    return _load_source(
+        source,
+        _parse,
+        fallback_name="broadband_coverage.zip",
+        label="Ofcom coverage",
+        cache_dir=cache_dir,
+        client=client,
+    )
+
+
+def load_ofcom_broadband_performance(
+    source: str | Path,
+    *,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> dict[str, float]:
+    """Load postcode-level Ofcom median download speeds from ZIP or CSV.
+
+    Only accepts sources providing a postcode column alongside a real median
+    download speed column (`Median download speed (Mbit/s)`).
+
+    Args:
+        source: Local ZIP/CSV path or HTTP(S) URL.
+        cache_dir: Optional directory for caching remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Mapping from normalised London postcode to median download Mbps.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, missing a
+            median download speed column, or has no usable London rows.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
+    """
+
+    def _parse(path: Path) -> dict[str, float]:
+        speed_by_postcode: dict[str, float] = {}
+        saw_median_col = False
+        for text_stream in _iter_ofcom_csv_streams(path):
+            reader = csv.reader(text_stream)
+            header = next(reader, None)
+            if not header:
+                continue
+            col_indices = {col: idx for idx, col in enumerate(header)}
+            postcode_col = _resolve_column(
+                header, ("postcode", "postcode_space", "pcds")
+            )
+            median_col = _resolve_column(
+                header,
+                (
+                    "median download speed (mbit/s)",
+                    "median_download_mbps",
+                    "median download speed",
+                ),
+            )
+            if postcode_col is None or median_col is None:
+                continue
+            saw_median_col = True
+            postcode_idx = col_indices[postcode_col]
+            median_idx = col_indices[median_col]
+            min_cols = max(postcode_idx, median_idx) + 1
+            for row in reader:
+                if (
+                    len(row) >= min_cols
+                    and _postcode_area(
+                        postcode := normalize_postcode(row[postcode_idx])
+                    )
+                    in LONDON_POSTCODE_AREAS
+                    and (speed := _parse_optional_float(row[median_idx])) is not None
+                    and speed > 0.0
+                ):
+                    speed_by_postcode[postcode] = speed
+        if not saw_median_col:
+            raise ValueError("missing postcode median download speed column")
+        if not speed_by_postcode:
+            raise ValueError("contained no usable London postcode speed data")
+        return speed_by_postcode
+
+    return _load_source(
+        source,
+        _parse,
+        fallback_name="broadband_performance.zip",
+        label="Ofcom performance",
+        cache_dir=cache_dir,
+        client=client,
+    )
+
+
+def _encode_positive_u16(value: float | None, *, scale: float = 1.0) -> int:
+    """Encode a strictly positive float as u16, clamping tiny values to 1."""
+    if value is None or value <= 0.0:
+        return 0
+    return min(U16_MAX, max(1, round(value * scale)))
+
+
+@dataclass(frozen=True, slots=True)
+class _BroadbandIndex:
+    """Per-hex broadband samples plus 500 m nearest-postcode fallback grids."""
+
+    hex_gigabit: dict[int, list[float]]
+    hex_speed: dict[int, list[float]]
+    gigabit_fallback_grid: _SpatialPointGrid[float]
+    speed_fallback_grid: _SpatialPointGrid[float]
+
+
+def _build_broadband_index(
+    postcodes: Sequence[_PostcodeRow],
+    target_hex_set: set[int],
+    gigabit_by_postcode: dict[str, float],
+    speed_by_postcode: dict[str, float],
+) -> _BroadbandIndex:
+    """Group postcode broadband metrics by H3 cell and spatial fallback."""
+    hex_gigabit: dict[int, list[float]] = defaultdict(list)
+    hex_speed: dict[int, list[float]] = defaultdict(list)
+    gigabit_fallback_grid: _SpatialPointGrid[float] = _SpatialPointGrid(
+        BROADBAND_FALLBACK_DIST_M
+    )
+    speed_fallback_grid: _SpatialPointGrid[float] = _SpatialPointGrid(
+        BROADBAND_FALLBACK_DIST_M
+    )
+    if gigabit_by_postcode or speed_by_postcode:
+        for postcode in postcodes:
+            cell = h3_int.latlng_to_cell(postcode.lat, postcode.lon, H3_RESOLUTION)
+            if (gigabit := gigabit_by_postcode.get(postcode.postcode_norm)) is not None:
+                gigabit_fallback_grid.add(postcode.lat, postcode.lon, gigabit)
+                if cell in target_hex_set:
+                    hex_gigabit[cell].append(gigabit)
+            if (speed := speed_by_postcode.get(postcode.postcode_norm)) is not None:
+                speed_fallback_grid.add(postcode.lat, postcode.lon, speed)
+                if cell in target_hex_set:
+                    hex_speed[cell].append(speed)
+    return _BroadbandIndex(
+        hex_gigabit=hex_gigabit,
+        hex_speed=hex_speed,
+        gigabit_fallback_grid=gigabit_fallback_grid,
+        speed_fallback_grid=speed_fallback_grid,
+    )
+
+
+def _resolve_hex_broadband(
+    cell: int,
+    lat: float,
+    lon: float,
+    broadband_index: _BroadbandIndex,
+) -> tuple[int, int]:
+    """Resolve encoded `(gigabit_pct, median_download_mbps)` for one hex."""
+    if cell in broadband_index.hex_gigabit:
+        gigabit_val: float | None = statistics.fmean(broadband_index.hex_gigabit[cell])
+    else:
+        fallback_gig = broadband_index.gigabit_fallback_grid.nearest(lat, lon)
+        gigabit_val = fallback_gig[1] if fallback_gig is not None else None
+
+    if cell in broadband_index.hex_speed:
+        speed_val: float | None = float(
+            statistics.median(broadband_index.hex_speed[cell])
+        )
+    else:
+        fallback_spd = broadband_index.speed_fallback_grid.nearest(lat, lon)
+        speed_val = fallback_spd[1] if fallback_spd is not None else None
+
+    encoded_gigabit = (
+        min(MAX_GIGABIT_PCT, max(0, round(gigabit_val)))
+        if gigabit_val is not None
+        else NO_DATA_U8
+    )
+    encoded_speed = _encode_positive_u16(speed_val)
+    return encoded_gigabit, encoded_speed
+
+
+def _distance_to_walk_mins(dist_m: float) -> int:
+    """Convert crow-flies metres to capped u8 walk minutes (0..=254)."""
+    return min(
+        MAX_WALK_MINS_U8, max(0, round(dist_m * WALK_DETOUR_FACTOR / WALK_SPEED_MPM))
+    )
+
+
+def _build_point_grid[T](
+    items: Iterable[tuple[float, float, T]], max_dist_m: float
+) -> _SpatialPointGrid[T]:
+    """Build a bounded spatial grid from `(lat, lon, payload)` triples."""
+    grid: _SpatialPointGrid[T] = _SpatialPointGrid(max_dist_m)
+    for lat, lon, payload in items:
+        grid.add(lat, lon, payload)
+    return grid
+
+
+def build_neighbourhood_table(
+    *,
+    target_hexes: Iterable[int],
+    council_tax_source: str | Path | None = DEFAULT_COUNCIL_TAX_URL,
+    onspd_path: Path | None = None,
+    osm_path: Path | None = None,
+    no2_source: str | Path | None = DEFAULT_NO2_URL,
+    pm25_source: str | Path | None = DEFAULT_PM25_URL,
+    broadband_coverage_source: str | Path | None = DEFAULT_BROADBAND_COVERAGE_URL,
+    broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> tuple[NeighbourhoodTable, dict[str, int]]:
+    """Build an LCMN v1 NeighbourhoodTable for target H3 Res-9 hexes.
+
+    Args:
+        target_hexes: Target H3 Res-9 integer cell indices.
+        council_tax_source: MHCLG Council Tax ODS/CSV path or URL (or None).
+        onspd_path: Optional ONSPD CSV/ZIP/Parquet path.
+        osm_path: Optional OSM PBF/XML path.
+        no2_source: Defra PCM NO2 CSV path or URL (or None).
+        pm25_source: Defra PCM PM2.5 CSV path or URL (or None).
+        broadband_coverage_source: Ofcom coverage ZIP/CSV path or URL.
+        broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
+        cache_dir: Optional local cache directory for remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Tuple of `(NeighbourhoodTable, coverage_stats)`.
+
+    Raises:
+        FileNotFoundError: If a configured local input file does not exist.
+        ValueError: If `target_hexes` is invalid or exceeds `MAX_HEXES`, or
+            a local input source is invalid or malformed.
+        NeighbourhoodSourceError: If a remote data source fails to download
+            or cannot be parsed.
+    """
+    sorted_hexes = sorted(set(target_hexes))
+    if len(sorted_hexes) > MAX_HEXES:
+        raise ValueError(f"Target hex grid exceeds LCMN maximum {MAX_HEXES}")
+    for cell in sorted_hexes:
+        if not _is_int(cell) or not _is_valid_h3_int(cell):
+            raise ValueError(f"Invalid H3 Res-9 cell in target hex grid: {cell!r}")
+
+    stats = {
+        k: 0
+        for k in (
+            "borough_hexes",
+            "council_tax_hexes",
+            "park_hexes",
+            "supermarket_hexes",
+            "gym_hexes",
+            "broadband_hexes",
+            "air_quality_hexes",
+        )
+    }
+    if not sorted_hexes:
+        return NeighbourhoodTable.empty(), stats
+
+    postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else []
+    pc_grid = _build_point_grid(
+        ((p.lat, p.lon, p) for p in postcodes), POSTCODE_MAX_DIST_M
+    )
+
+    def _should_load(src: str | Path | None) -> bool:
+        return src is not None and (onspd_path is not None or not _is_http_url(src))
+
+    council_tax = (
+        load_council_tax(council_tax_source, cache_dir=cache_dir, client=client)
+        if council_tax_source is not None and _should_load(council_tax_source)
+        else {}
+    )
+    amenities = extract_osm_amenities(osm_path) if osm_path is not None else None
+    park_grid = _build_point_grid(
+        ((p[0], p[1], None) for p in (amenities.park_points if amenities else ())),
+        OSM_MAX_DIST_M,
+    )
+    super_grid = _build_point_grid(
+        (
+            (p[0], p[1], None)
+            for p in (amenities.supermarket_points if amenities else ())
+        ),
+        OSM_MAX_DIST_M,
+    )
+    gym_grid = _build_point_grid(
+        ((p[0], p[1], None) for p in (amenities.gym_points if amenities else ())),
+        OSM_MAX_DIST_M,
+    )
+    park_polys = amenities.park_polygons if amenities else ()
+
+    no2_grid = _build_point_grid(
+        load_defra_pcm_grid(no2_source, cache_dir=cache_dir, client=client)
+        if no2_source is not None
+        else (),
+        DEFRA_MAX_DIST_M,
+    )
+    pm25_grid = _build_point_grid(
+        load_defra_pcm_grid(pm25_source, cache_dir=cache_dir, client=client)
+        if pm25_source is not None
+        else (),
+        DEFRA_MAX_DIST_M,
+    )
+
+    gigabit_by_postcode = (
+        load_ofcom_broadband_coverage(
+            broadband_coverage_source, cache_dir=cache_dir, client=client
+        )
+        if broadband_coverage_source is not None
+        and _should_load(broadband_coverage_source)
+        else {}
+    )
+    speed_by_postcode = (
+        load_ofcom_broadband_performance(
+            broadband_performance_source, cache_dir=cache_dir, client=client
+        )
+        if broadband_performance_source is not None
+        and _should_load(broadband_performance_source)
+        else {}
+    )
+
+    broadband_index = _build_broadband_index(
+        postcodes, set(sorted_hexes), gigabit_by_postcode, speed_by_postcode
+    )
+
+    borough_names: list[str] = []
+    outcodes: list[str] = []
+    council_tax_values: list[int] = []
+    park_mins: list[int] = []
+    supermarket_mins: list[int] = []
+    gym_mins: list[int] = []
+    gigabit_pcts: list[int] = []
+    median_speeds: list[int] = []
+    no2_values: list[int] = []
+    pm25_values: list[int] = []
+
+    for cell in sorted_hexes:
+        lat, lon = h3_int.cell_to_latlng(cell)
+        borough = ""
+        outcode = ""
+        council_tax_gbp = 0
+        if (nearest_pc := pc_grid.nearest(lat, lon)) is not None:
+            outcode = nearest_pc[1].outcode
+            if nearest_pc[1].borough_name is not None:
+                borough = nearest_pc[1].borough_name
+                stats["borough_hexes"] += 1
+                council_tax_gbp = council_tax.get(borough, 0)
+                stats["council_tax_hexes"] += int(council_tax_gbp > 0)
+        borough_names.append(borough)
+        outcodes.append(outcode)
+        council_tax_values.append(council_tax_gbp)
+
+        in_park = any(
+            poly.min_lat <= lat <= poly.max_lat
+            and poly.min_lon <= lon <= poly.max_lon
+            and _point_in_ring(lat, lon, poly.outer_ring)
+            and not any(_point_in_ring(lat, lon, hole) for hole in poly.inner_rings)
+            for poly in park_polys
+        )
+        if in_park:
+            park_mins.append(0)
+            stats["park_hexes"] += 1
+        elif (nearest_park := park_grid.nearest(lat, lon)) is not None:
+            park_mins.append(_distance_to_walk_mins(nearest_park[0]))
+            stats["park_hexes"] += 1
+        else:
+            park_mins.append(NO_DATA_U8)
+
+        for amenity_grid, dest_mins, stat_key in (
+            (super_grid, supermarket_mins, "supermarket_hexes"),
+            (gym_grid, gym_mins, "gym_hexes"),
+        ):
+            if (nearest_amenity := amenity_grid.nearest(lat, lon)) is not None:
+                dest_mins.append(_distance_to_walk_mins(nearest_amenity[0]))
+                stats[stat_key] += 1
+            else:
+                dest_mins.append(NO_DATA_U8)
+
+        encoded_gigabit, encoded_speed = _resolve_hex_broadband(
+            cell, lat, lon, broadband_index
+        )
+        gigabit_pcts.append(encoded_gigabit)
+        median_speeds.append(encoded_speed)
+        stats["broadband_hexes"] += int(
+            encoded_gigabit != NO_DATA_U8 or encoded_speed > 0
+        )
+
+        nearest_no2 = no2_grid.nearest(lat, lon)
+        nearest_pm25 = pm25_grid.nearest(lat, lon)
+        no2_encoded = _encode_positive_u16(
+            nearest_no2[1] if nearest_no2 is not None else None, scale=10.0
+        )
+        pm25_encoded = _encode_positive_u16(
+            nearest_pm25[1] if nearest_pm25 is not None else None, scale=10.0
+        )
+        no2_values.append(no2_encoded)
+        pm25_values.append(pm25_encoded)
+        stats["air_quality_hexes"] += int(no2_encoded > 0 or pm25_encoded > 0)
+
+    string_table = ("", *sorted({val for val in (*borough_names, *outcodes) if val}))
+    string_to_idx = {val: idx for idx, val in enumerate(string_table)}
+    return (
+        NeighbourhoodTable(
+            tuple(sorted_hexes),
+            tuple(string_to_idx[val] for val in borough_names),
+            tuple(string_to_idx[val] for val in outcodes),
+            tuple(council_tax_values),
+            tuple(park_mins),
+            tuple(supermarket_mins),
+            tuple(gym_mins),
+            tuple(gigabit_pcts),
+            tuple(median_speeds),
+            tuple(no2_values),
+            tuple(pm25_values),
+            string_table,
+        ),
+        stats,
+    )
+
+
+def build_neighbourhood_snapshot(
+    *,
+    out_path: Path,
+    walks_path: Path | None = None,
+    buses_walks_path: Path | None = None,
+    cycles_walks_path: Path | None = None,
+    target_hexes: Iterable[int] | None = None,
+    council_tax_source: str | Path | None = DEFAULT_COUNCIL_TAX_URL,
+    onspd_path: Path | None = None,
+    osm_path: Path | None = None,
+    no2_source: str | Path | None = DEFAULT_NO2_URL,
+    pm25_source: str | Path | None = DEFAULT_PM25_URL,
+    broadband_coverage_source: str | Path | None = DEFAULT_BROADBAND_COVERAGE_URL,
+    broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
+    cache_dir: Path | None = None,
+    parquet_out_path: Path | None = None,
+    client: httpx.Client | None = None,
+) -> NeighbourhoodBuildResult:
+    """Build and atomically write an LCMN v1 `neighbourhood.bin` snapshot.
+
+    Args:
+        out_path: Destination path for `neighbourhood.bin`.
+        walks_path: Path to `h3_walks.bin` or hex filter file.
+        buses_walks_path: Optional `h3_walks_buses.bin` unioned with walks.
+        cycles_walks_path: Optional `h3_cycles.bin` unioned with walks.
+        target_hexes: Optional explicit H3 Res-9 integer indices.
+        council_tax_source: Council Tax ODS/CSV path or URL (or None).
+        onspd_path: Optional ONSPD CSV/ZIP/Parquet path.
+        osm_path: Optional OSM PBF/XML path.
+        no2_source: Defra PCM NO2 CSV path or URL (or None).
+        pm25_source: Defra PCM PM2.5 CSV path or URL (or None).
+        broadband_coverage_source: Ofcom coverage ZIP/CSV path or URL.
+        broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
+        cache_dir: Optional directory for caching remote downloads.
+        parquet_out_path: Optional ZSTD Parquet inspection output path.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        NeighbourhoodBuildResult with byte count and per-layer coverage.
+
+    Raises:
+        FileNotFoundError: If a configured local input file does not exist.
+        OSError: If writing the staged binary or Parquet output fails.
+        ValueError: If path arguments conflict, an output would overwrite an
+            input, or any local input is invalid or malformed.
+        NeighbourhoodSourceError: If a remote data source fails to download
+            or cannot be parsed.
+    """
+    if (walks_path is None) == (target_hexes is None):
+        raise ValueError("Provide exactly one of walks_path or target_hexes")
+    if target_hexes is not None and (
+        buses_walks_path is not None or cycles_walks_path is not None
+    ):
+        raise ValueError(
+            "Cannot combine target_hexes with buses_walks_path or cycles_walks_path."
+        )
+    if parquet_out_path is not None and _is_same_file(out_path, parquet_out_path):
+        raise ValueError("Binary and Parquet output paths must be different")
+
+    local_inputs = [
+        p
+        for p in (walks_path, buses_walks_path, cycles_walks_path, onspd_path, osm_path)
+        if p is not None
+    ] + [
+        Path(s)
+        for s in (
+            council_tax_source,
+            no2_source,
+            pm25_source,
+            broadband_coverage_source,
+            broadband_performance_source,
+        )
+        if s is not None and not _is_http_url(s)
+    ]
+    for output in (out_path, parquet_out_path):
+        if output is None:
+            continue
+        if output.is_dir():
+            raise ValueError(f"Neighbourhood output path is a directory: {output}")
+        if any(_is_same_file(output, src) for src in local_inputs):
+            raise ValueError(f"Output path would overwrite an input: {output}")
+
+    if target_hexes is not None:
+        hex_union = set(target_hexes)
+    else:
+        assert walks_path is not None
+        hex_union = read_hex_filter(walks_path)
+        for extra in (buses_walks_path, cycles_walks_path):
+            if extra is not None:
+                hex_union.update(read_hex_filter(extra))
+
+    table, stats = build_neighbourhood_table(
+        target_hexes=hex_union,
+        council_tax_source=council_tax_source,
+        onspd_path=onspd_path,
+        osm_path=osm_path,
+        no2_source=no2_source,
+        pm25_source=pm25_source,
+        broadband_coverage_source=broadband_coverage_source,
+        broadband_performance_source=broadband_performance_source,
+        cache_dir=cache_dir,
+        client=client,
+    )
+    payload = serialize_neighbourhood_binary(table)
+    with _staged_output(out_path) as staged_bin:
+        staged_bin.write_bytes(payload)
+        if parquet_out_path is not None:
+            _write_parquet_atomic(table.to_dataframe(), parquet_out_path)
+
+    return NeighbourhoodBuildResult(
+        table=table,
+        out_path=out_path,
+        parquet_path=parquet_out_path,
+        bytes_written=len(payload),
+        total_hexes=table.num_hexes,
+        **stats,
+    )
+
+
+def _run_neighbourhood_build(args: argparse.Namespace) -> int:
+    """Execute the `commute-etl neighbourhood build` CLI subcommand."""
+    try:
+        if args.onspd_path is None:
+            explicit_flags = [
+                flag
+                for flag, value in (
+                    ("--council-tax-source", args.council_tax_source),
+                    ("--broadband-coverage-source", args.broadband_coverage_source),
+                    (
+                        "--broadband-performance-source",
+                        args.broadband_performance_source,
+                    ),
+                )
+                if value is not None
+            ]
+            if explicit_flags:
+                raise ValueError(
+                    f"--onspd-path is required when specifying "
+                    f"{', '.join(explicit_flags)}"
+                )
+            print(
+                "warning: --onspd-path omitted; skipping borough, outcode, "
+                "council tax, and broadband layers",
+                file=sys.stderr,
+            )
+            council_tax_source: str | Path | None = None
+            broadband_coverage_source: str | Path | None = None
+            broadband_performance_source: str | Path | None = None
+        else:
+            council_tax_source = (
+                args.council_tax_source
+                if args.council_tax_source is not None
+                else DEFAULT_COUNCIL_TAX_URL
+            )
+            broadband_coverage_source = (
+                args.broadband_coverage_source
+                if args.broadband_coverage_source is not None
+                else DEFAULT_BROADBAND_COVERAGE_URL
+            )
+            broadband_performance_source = (
+                args.broadband_performance_source
+                if args.broadband_performance_source is not None
+                else DEFAULT_BROADBAND_PERFORMANCE_URL
+            )
+
+        result = build_neighbourhood_snapshot(
+            out_path=args.output,
+            walks_path=args.walks_bin,
+            buses_walks_path=args.buses_walks_bin,
+            cycles_walks_path=args.cycles_walks_bin,
+            council_tax_source=council_tax_source,
+            onspd_path=args.onspd_path,
+            osm_path=args.osm_path,
+            no2_source=args.no2_source,
+            pm25_source=args.pm25_source,
+            broadband_coverage_source=broadband_coverage_source,
+            broadband_performance_source=broadband_performance_source,
+            cache_dir=args.cache_dir,
+            parquet_out_path=args.parquet_output,
+        )
+    except (ValueError, pl.exceptions.PolarsError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, NeighbourhoodSourceError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    msg = (
+        f"Built {result.out_path}: {result.total_hexes} hexes "
+        f"(borough={result.borough_hexes}, ct={result.council_tax_hexes}, "
+        f"park={result.park_hexes}, super={result.supermarket_hexes}, "
+        f"gym={result.gym_hexes}, bb={result.broadband_hexes}, "
+        f"aq={result.air_quality_hexes}, {result.bytes_written} bytes)"
+    )
+    if result.parquet_path is not None:
+        msg += f", parquet -> {result.parquet_path}"
+    print(msg)
+    return 0
+
+
+def register_neighbourhood_commands(subparsers: Any) -> None:
+    """Register the `neighbourhood` subcommand group on the top-level CLI.
+
+    Args:
+        subparsers: Subparsers action from ArgumentParser.add_subparsers.
+    """
+    nb_parser = subparsers.add_parser(
+        "neighbourhood",
+        help="Build H3 Res-9 Greater London neighbourhood snapshots.",
+    )
+    nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
+    build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
+        "build",
+        help="Build neighbourhood.bin (LCMN v1) from public London datasets.",
+    )
+    build_parser.add_argument(
+        "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
+    )
+    build_parser.add_argument(
+        "--buses-walks-bin", type=Path, default=None, help="Optional bus walks."
+    )
+    build_parser.add_argument(
+        "--cycles-walks-bin", type=Path, default=None, help="Optional cycle walks."
+    )
+    build_parser.add_argument(
+        "--output", type=Path, required=True, help="Output neighbourhood.bin."
+    )
+    build_parser.add_argument(
+        "--parquet-output", type=Path, default=None, help="Optional Parquet path."
+    )
+    build_parser.add_argument(
+        "--council-tax-source",
+        type=str,
+        default=None,
+        help=(
+            "Council Tax ODS/CSV or URL "
+            "(defaults to official MHCLG Table 10 when --onspd-path is set)."
+        ),
+    )
+    build_parser.add_argument(
+        "--onspd-path", type=Path, default=None, help="Optional ONSPD file."
+    )
+    build_parser.add_argument(
+        "--osm-path", type=Path, default=None, help="Optional OSM PBF/XML."
+    )
+    build_parser.add_argument(
+        "--no2-source", type=str, default=DEFAULT_NO2_URL, help="Defra NO2 CSV/URL."
+    )
+    build_parser.add_argument(
+        "--pm25-source", type=str, default=DEFAULT_PM25_URL, help="Defra PM2.5 CSV/URL."
+    )
+    build_parser.add_argument(
+        "--broadband-coverage-source",
+        type=str,
+        default=None,
+        help=(
+            "Ofcom coverage ZIP/CSV or URL "
+            "(defaults to official Ofcom 2026 ZIP when --onspd-path is set)."
+        ),
+    )
+    build_parser.add_argument(
+        "--broadband-performance-source",
+        type=str,
+        default=None,
+        help="Optional Ofcom postcode median speed ZIP/CSV or URL.",
+    )
+    build_parser.add_argument(
+        "--cache-dir", type=Path, default=None, help="Optional download cache."
+    )
+    build_parser.set_defaults(handler=_run_neighbourhood_build)

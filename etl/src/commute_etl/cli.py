@@ -17,6 +17,7 @@ from commute_etl.crime import register_crime_commands
 from commute_etl.delays import register_delays_commands
 from commute_etl.env import load_dotenv
 from commute_etl.hsp import register_hsp_commands
+from commute_etl.neighbourhood import register_neighbourhood_commands
 from commute_etl.r2 import R2Store
 from commute_etl.rents import register_rents_commands
 from commute_etl.snapshot import register_snapshot_commands
@@ -271,6 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_crime_commands(subparsers)
     register_delays_commands(subparsers)
     register_hsp_commands(subparsers)
+    register_neighbourhood_commands(subparsers)
     register_rail_commands(subparsers)
     register_rents_commands(subparsers)
     register_snapshot_commands(subparsers)
