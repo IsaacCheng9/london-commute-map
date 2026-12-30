@@ -254,9 +254,12 @@ _OFSTED_UNJUDGED_VALUES: frozenset[str] = frozenset(
         "9",
     }
 )
-_OFSTED_UNGRADED_GOOD_RE = re.compile(r"\b(?:good|outstanding)\b")
-_OFSTED_UNGRADED_NEGATION_RE = re.compile(
-    r"\b(?:not|no\s+longer|inadequate|requires\s+improvement|below|concerns?)\b"
+_OFSTED_UNGRADED_GOOD_EXACT: frozenset[str] = frozenset(
+    {"standards maintained", "improved significantly"}
+)
+_OFSTED_UNGRADED_GOOD_PREFIXES: tuple[str, ...] = (
+    "school remains good",
+    "school remains outstanding",
 )
 
 
@@ -1527,7 +1530,8 @@ def _is_ofsted_good_or_outstanding(
     1. `Curriculum and teaching` (new report cards) when judged.
     2. `Overall effectiveness` / `Latest OEIF overall effectiveness`.
     3. `Quality of education` / `Latest OEIF quality of education`.
-    4. `Ungraded inspection overall outcome` (e.g. 'School remains Good').
+    4. `Ungraded inspection overall outcome` (e.g. 'Standards maintained',
+       'Improved significantly', 'School remains Good').
     5. Otherwise False.
     """
     curriculum = _norm_ofsted_val(curriculum_raw)
@@ -1544,9 +1548,8 @@ def _is_ofsted_good_or_outstanding(
 
     ungraded = _norm_ofsted_val(ungraded_raw)
     if ungraded not in _OFSTED_UNJUDGED_VALUES:
-        return (
-            _OFSTED_UNGRADED_GOOD_RE.search(ungraded) is not None
-            and _OFSTED_UNGRADED_NEGATION_RE.search(ungraded) is None
+        return ungraded in _OFSTED_UNGRADED_GOOD_EXACT or ungraded.startswith(
+            _OFSTED_UNGRADED_GOOD_PREFIXES
         )
 
     return False

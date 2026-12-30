@@ -2435,7 +2435,12 @@ def test_ofsted_2026_govuk_headers_and_precedence(tmp_path: Path) -> None:
         "SW4 1AK,51.4610,-0.1390,E09000032,\n"
         "SW4 1AL,51.4611,-0.1391,E09000032,\n"
         "SW4 1AM,51.4612,-0.1392,E09000032,\n"
-        "SW4 1AN,51.4613,-0.1393,E09000032,\n",
+        "SW4 1AN,51.4613,-0.1393,E09000032,\n"
+        "SW4 1AP,51.4614,-0.1394,E09000032,\n"
+        "SW4 1AQ,51.4615,-0.1395,E09000032,\n"
+        "SW4 1AR,51.4616,-0.1396,E09000032,\n"
+        "SW4 1AS,51.4617,-0.1397,E09000032,\n"
+        "SW4 1AT,51.4618,-0.1398,E09000032,\n",
         encoding="utf-8",
     )
     postcodes = load_onspd_postcodes(onspd_csv)
@@ -2468,11 +2473,21 @@ def test_ofsted_2026_govuk_headers_and_precedence(tmp_path: Path) -> None:
         "School remains Good\n"
         "110,Ungraded Remains Out,SW4 1AK,N/A,,NULL,"
         "School remains Outstanding\n"
+        "114,Ungraded Standards,SW4 1AP,NULL,NULL,NULL,"
+        "Standards maintained\n"
+        "115,Ungraded Improved,SW4 1AQ,NULL,NULL,NULL,"
+        "Improved significantly\n"
+        "116,Ungraded Concerns S5,SW4 1AR,NULL,NULL,NULL,"
+        "School remains Good (Concerns) - S5 Next\n"
         # Branch 4 negative: negated or non-good ungraded outcome.
         "111,Ungraded No Longer Good,SW4 1AL,NULL,NULL,NULL,"
         "School may no longer be Good\n"
         "112,Ungraded Not Good,SW4 1AM,Not judged,Not judged,Not judged,"
         "Evidence suggests school is not Good\n"
+        "117,Ungraded Aspects,SW4 1AS,NULL,NULL,NULL,"
+        "Some aspects not as strong\n"
+        "118,Ungraded Bare Concerns,SW4 1AT,NULL,NULL,NULL,"
+        "Concerns - S5 Next\n"
         # Branch 5: all columns unjudged/absent.
         "113,All Unjudged,SW4 1AN,Not judged,NULL,,\n",
         encoding="utf-8",
@@ -2485,6 +2500,9 @@ def test_ofsted_2026_govuk_headers_and_precedence(tmp_path: Path) -> None:
         (51.4607, -0.1387),  # 107: OEIF quality Good
         (51.4609, -0.1389),  # 109: Ungraded remains Good
         (51.4610, -0.1390),  # 110: Ungraded remains Outstanding
+        (51.4614, -0.1394),  # 114: Ungraded Standards maintained
+        (51.4615, -0.1395),  # 115: Ungraded Improved significantly
+        (51.4616, -0.1396),  # 116: Ungraded remains Good (Concerns) - S5 Next
     }
 
 
