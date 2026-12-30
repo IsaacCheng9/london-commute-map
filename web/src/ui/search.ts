@@ -1125,13 +1125,8 @@ export class LocationSearch {
       ? merged.findIndex((place) => place.id === activePlace.id)
       : -1;
     if (nextIndex < 0 && activePlace) {
-      const activeNorm = normalizeQuery(activePlace.label);
-      nextIndex = merged.findIndex(
-        (place) =>
-          (activeNorm.length > 0 &&
-            normalizeQuery(place.label) === activeNorm &&
-            approxNear(place, activePlace)) ||
-          isDuplicatePlace(place, activePlace),
+      nextIndex = merged.findIndex((place) =>
+        isDuplicatePlace(place, activePlace),
       );
     }
     this.activeIndex =
@@ -1324,13 +1319,10 @@ export class LocationSearch {
       this.setFeedback(null);
     }
 
-    const remoteResolved =
-      remote !== null &&
-      (kind !== "outcode" ||
-        remote.length > 0 ||
-        this.hasNominatimCache(query));
     const allowDefaultSelection =
-      remoteResolved || (kind === "place" && remote === null);
+      kind === "outcode"
+        ? (remote?.length ?? 0) > 0 || this.hasNominatimCache(query)
+        : kind === "place" || remote !== null;
     this.refreshMergedResults(query, combinedRemote, allowDefaultSelection);
     this.openDropdown();
   }
@@ -1338,9 +1330,6 @@ export class LocationSearch {
   private needsRemoteSubmit(trimmed: string): boolean {
     if (trimmed.length < 2) {
       return false;
-    }
-    if (this.debounceTimer !== null) {
-      return true;
     }
     const kind = classifyRemoteQuery(trimmed);
     if (kind === "postcode") {

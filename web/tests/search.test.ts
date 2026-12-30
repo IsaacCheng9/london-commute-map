@@ -4114,4 +4114,78 @@ describe("LocationSearch UI", () => {
 
     search.dispose();
   });
+
+  it("highlights cached Nominatim results after a retyped outcode 503 so Enter inspects without looping", async () => {
+    vi.useFakeTimers();
+    const onInspectPlace = vi.fn();
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://api.postcodes.io/outcodes/O2") {
+        return jsonResponse({ status: 503, error: "Unavailable" }, false, 503);
+      }
+      expect(url).toBe(nominatimUrl("O2"));
+      return jsonResponse([
+        {
+          place_id: 909,
+          lat: "51.503",
+          lon: "0.0032",
+          name: "The O2",
+          address: { suburb: "Greenwich", city: "London" },
+        },
+      ]);
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+
+    // Type O2 and let the initial outcode lookup fail with 503.
+    input.value = "O2";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(50);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Click the OpenStreetMap row so "The O2" is cached under place:o2.
+    host.querySelector<HTMLButtonElement>(".search-remote-action")!.click();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      placeItems(host)[0]?.querySelector(".search-result__label")?.textContent,
+    ).toBe("The O2");
+
+    // Edit to "O", then retype "O2" and wait for the uncached outcode 503.
+    input.value = "O";
+    input.dispatchEvent(new Event("input"));
+
+    input.value = "O2";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(50);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // Cached "The O2" must be highlighted so Enter inspects it without looping outcode requests.
+    expect(placeItems(host)).toHaveLength(1);
+    expect(
+      placeItems(host)[0]?.querySelector(".search-result__label")?.textContent,
+    ).toBe("The O2");
+    expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
+    expect(placeItems(host)[0]?.getAttribute("aria-selected")).toBe("true");
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onInspectPlace).toHaveBeenCalledTimes(1);
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "The O2", source: "area" }),
+    );
+
+    search.dispose();
+  });
 });
