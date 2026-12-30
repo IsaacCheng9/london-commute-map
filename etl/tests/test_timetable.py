@@ -855,3 +855,95 @@ def test_build_supports_bus_mode_and_extra_entrance_slots() -> None:
             _trip("V1", "Victoria", [("S1", 480), ("S3", 490)]),
             extra_entrance_slots=-1,
         )
+
+
+def _unpack_route_modes(payload: bytes) -> tuple[int, ...]:
+    """Extract `route_mode` bytes from canonical LCMT v1 binary bytes."""
+    (
+        magic,
+        version,
+        _flags,
+        num_stops,
+        num_routes,
+        _num_trips,
+        _num_route_stops,
+        _num_stop_times,
+        _num_transfers,
+        num_stop_routes,
+    ) = struct.unpack_from("<4s2H7I", payload, 0)
+    assert magic == b"LCMT"
+    assert version == 1
+
+    offset = 36
+    offset += 4 * (num_stops + 1)  # stop_route_offsets
+    offset += 2 * num_stop_routes  # stop_routes
+    offset += 4 * (num_routes + 1)  # route_stop_offsets
+    offset += 4 * (num_routes + 1)  # route_trip_offsets
+    return struct.unpack_from(f"<{num_routes}B", payload, offset)
+
+
+def test_build_supports_tram_and_river_bus_modes_access_and_delays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Encode Tram (6) and River Bus (7), 1-min surface access, and delay IDs."""
+    assert timetable.MODES["tram"] == 6
+    assert timetable.MODES["Tram"] == 6
+    assert timetable.MODES["river_bus"] == 7
+    assert timetable.MODES["river-bus"] == 7
+    assert timetable.MODES["River Bus"] == 7
+
+    # Tram and River Bus use 1-min surface access even at deep-hub names.
+    for station in ("Canary Wharf", "Westminster", "Waterloo", "London Bridge"):
+        for line in ("Tram", "TRM", "River Bus", "RB1", "RB6"):
+            assert timetable._platform_access_mins(station, line) == 1
+
+    monkeypatch.setitem(_STATIONS, "S1", ("Canary Wharf", 51.5035))
+    monkeypatch.setitem(_STATIONS, "S2", ("Westminster Pier", 51.5010))
+    monkeypatch.setitem(_STATIONS, "S3", ("Wimbledon Tram", 51.4210))
+    monkeypatch.setitem(_STATIONS, "S4", ("East Croydon", 51.3750))
+
+    stop_times = pl.concat(
+        [
+            _trip("T1", "Tram", [("S3", 480), ("S4", 500)], mode="tram"),
+            _trip("R1", "RB1", [("S2", 485), ("S1", 510)], mode="river_bus"),
+        ]
+    )
+
+    # Verify LCMT v1 binary route_mode bytes (6 and 7) and delay profile wiring
+    # before _capture monkeypatches serialize_timetable.
+    payload, _ = build_timetable(
+        stop_times,
+        delay_profiles={"Tram": 2, "River Bus": 3},
+    )
+    assert _unpack_route_modes(payload) == (7, 6)
+    assert _unpack_timetable_delay_ids(payload) == (3, 2)
+
+    # Verify exact byte layout parity with Rust router-core for mode bytes 6 & 7.
+    golden_bytes = _GOLDEN.read_bytes()
+    for mode_code in (6, 7):
+        trips = [
+            Trip(mask, [t, t + 8, t + 20], [t + 1, t + 10, t + 20])
+            for mask, t in ((1, 480), (4, 1000))
+        ]
+        route = Route(name="R", mode=mode_code, line_id=1, stops=[0, 1, 2], trips=trips)
+        encoded = serialize_timetable(
+            ["A", "B", "C"], [route], [(2, 0, 7), (0, 2, 9), (0, 1, 5)]
+        )
+        assert len(encoded) == len(golden_bytes)
+        # Only the single route_mode byte differs from the shared DLR (3) golden file.
+        diffs = [
+            (idx, a, b)
+            for idx, (a, b) in enumerate(zip(golden_bytes, encoded, strict=True))
+            if a != b
+        ]
+        assert diffs == [(74, 3, mode_code)]
+
+    _, routes, walks, _ = _capture(monkeypatch, stop_times)
+    assert [(r.name, r.mode) for r in routes] == [
+        ("RB1 to Canary Wharf", 7),
+        ("Tram to East Croydon", 6),
+    ]
+    assert walks["Canary Wharf", "Canary Wharf (RB1)"] == 1
+    assert walks["Westminster Pier", "Westminster Pier (RB1)"] == 1
+    assert walks["Wimbledon Tram", "Wimbledon Tram (Tram)"] == 1
+    assert walks["East Croydon", "East Croydon (Tram)"] == 1

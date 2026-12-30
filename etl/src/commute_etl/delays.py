@@ -133,6 +133,28 @@ _LINE_ALIASES: dict[str, str] = {
     "buses": "Bus",
     "london bus": "Bus",
     "london buses": "Bus",
+    "tram": "Tram",
+    "trams": "Tram",
+    "trm": "Tram",
+    "tramlink": "Tram",
+    "london tram": "Tram",
+    "london trams": "Tram",
+    "london tramlink": "Tram",
+    "croydon tramlink": "Tram",
+    "river bus": "River Bus",
+    "river_bus": "River Bus",
+    "river-bus": "River Bus",
+    "riverbus": "River Bus",
+    "thames clippers": "River Bus",
+    "uber boat": "River Bus",
+    "uber boat by thames clippers": "River Bus",
+    "rb1": "River Bus",
+    "rb1x": "River Bus",
+    "rb2": "River Bus",
+    "rb3": "River Bus",
+    "rb4": "River Bus",
+    "rb5": "River Bus",
+    "rb6": "River Bus",
 }
 
 _EJT_LINE_ALIASES: tuple[str, ...] = ("line", "line_name")
@@ -361,6 +383,82 @@ def append_bus_delay_profiles(
     return (*profiles, *additions)
 
 
+# Conservative EJT priors for London Trams (Tramlink) and River Bus (Thames
+# Clippers / Uber Boat) used when no TfL EJT or operated-service row exists.
+_TRAM_PRIOR_EJT_MINS = 1.8
+_TRAM_PRIOR_CANCEL_BPS = 150
+_RIVER_BUS_PRIOR_EJT_MINS = 2.5
+_RIVER_BUS_PRIOR_CANCEL_BPS = 200
+
+
+def tram_delay_profile() -> DelayProfile:
+    """Return a conservative line-wide EJT prior for London Trams.
+
+    Returns:
+        Line-wide (`WINDOW_ALL`) DelayProfile for `"Tram"` fitted from
+        `_TRAM_PRIOR_EJT_MINS` and `_TRAM_PRIOR_CANCEL_BPS`.
+    """
+    return DelayProfile(
+        key=f"Tram:{_WINDOW_NAMES[WINDOW_ALL]}",
+        line="Tram",
+        window_mask=WINDOW_ALL,
+        p_cancel_bps=_TRAM_PRIOR_CANCEL_BPS,
+        delay_quantiles_s=fit_ejt_quantiles(_TRAM_PRIOR_EJT_MINS),
+        source="tfl_tram_prior",
+    )
+
+
+def river_bus_delay_profile() -> DelayProfile:
+    """Return a conservative line-wide EJT prior for River Bus services.
+
+    Returns:
+        Line-wide (`WINDOW_ALL`) DelayProfile for `"River Bus"` fitted from
+        `_RIVER_BUS_PRIOR_EJT_MINS` and `_RIVER_BUS_PRIOR_CANCEL_BPS`.
+    """
+    return DelayProfile(
+        key=f"River Bus:{_WINDOW_NAMES[WINDOW_ALL]}",
+        line="River Bus",
+        window_mask=WINDOW_ALL,
+        p_cancel_bps=_RIVER_BUS_PRIOR_CANCEL_BPS,
+        delay_quantiles_s=fit_ejt_quantiles(_RIVER_BUS_PRIOR_EJT_MINS),
+        source="tfl_river_bus_prior",
+    )
+
+
+def tram_and_river_bus_delay_profiles() -> tuple[DelayProfile, ...]:
+    """Return conservative line-wide EJT priors for Tram and River Bus.
+
+    Returns:
+        Two-element tuple `(tram_delay_profile(), river_bus_delay_profile())`.
+    """
+    return (tram_delay_profile(), river_bus_delay_profile())
+
+
+def append_tram_and_river_bus_delay_profiles(
+    profiles: Sequence[DelayProfile],
+) -> tuple[DelayProfile, ...]:
+    """Append fallback Tram and River Bus priors when absent from `profiles`.
+
+    Preserves the order and profile IDs of all existing profiles. If any
+    empirical or EJT profile already exists for `"Tram"` or `"River Bus"`
+    (regardless of window mask), that mode's fallback prior is skipped.
+
+    Args:
+        profiles: Existing ordered DelayProfile sequence.
+
+    Returns:
+        New tuple containing `profiles` followed by any missing fallback
+        priors for `"Tram"` and `"River Bus"`.
+    """
+    existing_lines = {profile.line for profile in profiles}
+    additions = tuple(
+        profile
+        for profile in tram_and_river_bus_delay_profiles()
+        if profile.line not in existing_lines
+    )
+    return (*profiles, *additions)
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedDelayTable:
     """Decoded contents of an LCMD v1 `delays.bin` payload."""
@@ -430,9 +528,9 @@ def normalize_line_name(raw: str) -> str:
     if lower in _LINE_ALIASES:
         return _LINE_ALIASES[lower]
 
-    hyphen_free = _SPACE_RE.sub(" ", lower.replace("-", " "))
-    if hyphen_free in _LINE_ALIASES:
-        return _LINE_ALIASES[hyphen_free]
+    separator_free = _SPACE_RE.sub(" ", lower.replace("-", " ").replace("_", " "))
+    if separator_free in _LINE_ALIASES:
+        return _LINE_ALIASES[separator_free]
 
     return stripped
 
