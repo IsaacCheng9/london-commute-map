@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cellToLatLng } from "h3-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CURRENT_HOME_STORAGE_KEY } from "../src/state/currentHome";
 import {
   FLATS_STORAGE_KEY,
   FlatStore,
@@ -14,6 +15,51 @@ import {
   type Flat,
 } from "../src/state/flats";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
+import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
+
+const mapListeners = new Map<string, (event: unknown) => void>();
+const mapData: string[] = [];
+let clickedHex = "";
+
+vi.mock("maplibre-gl", () => ({
+  default: {
+    addProtocol: vi.fn(),
+    NavigationControl: class {},
+    AttributionControl: class {},
+    ScaleControl: class {},
+    Map: class {
+      on(name: string, ...args: ((event: unknown) => void)[]) {
+        mapListeners.set(name, args.at(-1)!);
+      }
+      once = this.on;
+      addLayer() {}
+      addControl() {}
+      removeControl() {}
+      addSource() {}
+      getSource = () => ({
+        setData: (data: unknown) => mapData.push(JSON.stringify(data)),
+      });
+      setFilter() {}
+      setPaintProperty() {}
+      setLayoutProperty() {}
+      queryRenderedFeatures = () => [{ properties: { h3Index: clickedHex } }];
+      getCanvas = () => document.body;
+      getZoom = () => 10;
+      easeTo() {}
+      remove() {}
+    },
+    Marker: class {
+      setLngLat() {
+        return this;
+      }
+      addTo() {
+        return this;
+      }
+      remove() {}
+    },
+  },
+}));
 
 const engine = new LondonDemoEngine();
 const hexA = engine.getStationHex("clapham_junction")!;
@@ -223,5 +269,495 @@ describe("flat storage", () => {
       "more than 50 flats",
     );
     expect(newer.flats).toHaveLength(2);
+  });
+});
+
+describe("flats in the app", () => {
+  const requests: WorkerRequest[] = [];
+  const added: [string, EventListenerOrEventListenerObject][] = [];
+  let port: EventTarget;
+  let editReply: (reply: WorkerResponse) => WorkerResponse;
+
+  const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    document.querySelector<T>(selector)!;
+  const text = (selector: string) => el(selector).textContent!;
+  const table = () => text(".comparison-table");
+  const row = (metric: string) =>
+    [
+      ...document.querySelectorAll<HTMLElement>(`[data-metric="${metric}"] td`),
+    ].map((cell) => cell.textContent!);
+  const columns = () =>
+    [...document.querySelectorAll(".comparison-col__select")].map(
+      ({ textContent }) => textContent,
+    );
+  const dialog = () => el<HTMLDialogElement>(".flat-dialog");
+  const field = (name: string) =>
+    dialog().querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  const saveHere = () => el(".flats-here .home-link");
+  const editButton = () => el(".comparison-col__flat button");
+  const trayOpen = () => !el(".comparison-tray").hidden;
+  const pounds = (cell: string) =>
+    Number(/\u00a3([\d,]+)/.exec(cell)![1]!.replace(",", ""));
+
+  /** Type into the open form, then press Save. */
+  function fill(values: Record<string, string>) {
+    for (const [name, value] of Object.entries(values)) {
+      field(name).value = value;
+      field(name).dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    el(".flat-dialog__save").click();
+  }
+
+  async function answerAll(): Promise<WorkerRequest[]> {
+    const seen: WorkerRequest[] = [];
+    const handle = createRouterWorkerHandler({
+      postMessage: (data) =>
+        port.dispatchEvent(
+          new MessageEvent("message", { data: editReply(data) }),
+        ),
+      demoEngine: engine,
+    });
+    while (requests.length > 0) {
+      const request = requests.shift()!;
+      seen.push(request);
+      await handle(request);
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      if (requests.length === 0) await vi.advanceTimersByTimeAsync(300);
+    }
+    return seen;
+  }
+
+  async function start(search = "") {
+    window.history.replaceState(null, "", `/${search}`);
+    await import("../src/main");
+    const seen = await answerAll();
+    mapListeners.get("style.load")?.({});
+    return seen;
+  }
+
+  function setHome(h3Index: string, housingGbp: number | null) {
+    const [lat, lng] = cellToLatLng(h3Index);
+    localStorage.setItem(
+      CURRENT_HOME_STORAGE_KEY,
+      JSON.stringify({ lat, lng, label: "Mum's flat", housingGbp }),
+    );
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.resetModules();
+    requests.length = 0;
+    mapData.length = 0;
+    editReply = (data) => data;
+    Object.assign(HTMLDialogElement.prototype, {
+      showModal(this: HTMLDialogElement) {
+        this.open = true;
+      },
+      close(this: HTMLDialogElement) {
+        if (!this.open) return;
+        this.open = false;
+        this.dispatchEvent(new Event("close"));
+      },
+    });
+    port = Object.assign(new EventTarget(), {
+      postMessage: (message: WorkerRequest) => requests.push(message),
+    });
+    const target: EventTarget = window;
+    const add = target.addEventListener.bind(target);
+    vi.spyOn(target, "addEventListener").mockImplementation(
+      (type, listener, options) => {
+        added.push([type, listener!]);
+        add(type, listener, options);
+      },
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Offline")));
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    for (const [type, listener] of added.splice(0)) {
+      window.removeEventListener(type, listener);
+    }
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("saves a flat from an area's details straight into the comparison", async () => {
+    setHome(hexB, 0);
+    await start(`?hex=${hexA}`);
+    const typical = text('[data-section="cost"] .fold__value');
+    const search = window.location.search;
+    saveHere().click();
+    expect(dialog().open).toBe(true);
+    // The rent is the only thing left to enter.
+    expect(field("bedrooms").value).toBe("1");
+    expect(field("name").value).not.toBe("");
+    fill({ rent: "1,650" });
+    expect(dialog().open).toBe(false);
+    await answerAll();
+    expect(trayOpen()).toBe(true);
+    expect(columns()).toEqual([stored()[0]!.name]);
+    expect(row("rent")[0]).toMatch(/^\u00a31,650\/mo1 bed \u00b7 typically \u00a3/);
+    expect(row("est-total")[0]).toContain("Rent + council tax + travel");
+    expect(row("home")[0]).toContain("more");
+    expect(text(".comparison-toggle")).toContain("Compare (1)");
+
+    // Details keep the typical rent, and the flat stays out of the link.
+    expect(text('[data-section="cost"] .fold__value')).toBe(typical);
+    expect(text(".flats-here")).toContain("\u00a31,650/mo");
+    expect(window.location.search).toBe(search);
+
+    // The difference from home follows the flat's own rent.
+    const gap = pounds(row("home")[0]!);
+    el(".comparison-col__flat button").click();
+    fill({ rent: "2,650" });
+    expect(pounds(row("home")[0]!)).toBe(gap + 1000);
+  });
+
+  it("shows several flats in one area beside a plain one", async () => {
+    store([
+      flatIn(hexA, { name: "Low", rentGbp: 500, size: 50, bedrooms: 2 }),
+      flatIn(hexA, {
+        name: "High",
+        rentGbp: 9000,
+        size: 1000,
+        sizeUnit: "sqft",
+        bedrooms: 0,
+        link: "https://www.example.com/p/1",
+        notes: "Top floor\nNo lift",
+      }),
+    ]);
+    // Leave the areas behind flats alone until the comparison opens.
+    const before = await start(`?cmp=${hexB}`);
+    const explained = (seen: WorkerRequest[]) =>
+      seen.flatMap((request) =>
+        request.type === "EXPLAIN_HEX" ? request.h3Index : [],
+      );
+    expect(new Set(explained(before))).toEqual(new Set([hexB]));
+    el(".comparison-toggle").click();
+    expect(new Set(explained(await answerAll()))).toEqual(new Set([hexA]));
+
+    expect(columns()).toHaveLength(3);
+    expect(columns().slice(0, 2)).toEqual(["Low", "High"]);
+    expect(row("p90")[0]).toBe(row("p90")[1]);
+    const [low, high, area] = row("est-total").map(pounds);
+    expect(high! - low!).toBe(8500);
+    expect(area).toBeGreaterThan(low!);
+    expect(row("flat-size")).toEqual([
+      "\u00a310.0050 m\u00b2 \u00b7 538 sq ft",
+      "\u00a396.8892.9 m\u00b2 \u00b7 1,000 sq ft",
+      "\u2014",
+    ]);
+    expect(row("rent")[1]).toBe("\u00a39,000/moStudio");
+    expect(row("flat-notes")).toEqual(["", "Top floor\nNo lift", ""]);
+    const link = el<HTMLAnchorElement>('[data-metric="listings"] a');
+    expect([link.textContent, link.href, link.target, link.rel]).toEqual([
+      "example.com",
+      "https://www.example.com/p/1",
+      "_blank",
+      "noopener noreferrer",
+    ]);
+
+    // Take one off, which keeps it saved.
+    el('[aria-label="Remove Low from comparison"]').click();
+    expect(columns()).toHaveLength(2);
+    expect(stored().map(({ compared }) => compared)).toEqual([false, true]);
+    el(".comparison-tray__clear").click();
+    expect(trayOpen()).toBe(false);
+    expect(stored()).toHaveLength(2);
+  });
+
+  it("keeps the area's details when one of the two leaves", async () => {
+    store([flatIn(hexA, { name: "Mine" })]);
+    await start(`?cmp=${hexA},${hexB}`);
+    const time = row("p90")[0];
+    document
+      .querySelectorAll<HTMLElement>(".comparison-col__remove")[1]!
+      .click();
+    expect(requests).toEqual([]);
+    expect(columns()[0]).toBe("Mine");
+    expect(row("p90")[0]).toBe(time);
+    expect(row("est-total")[0]).toContain("travel");
+  });
+
+  it("adds a flat by searching for its place", async () => {
+    await start();
+    el(".flats-section .pin-drop-btn").click();
+    const search = el<HTMLInputElement>(".search-input");
+    expect(document.activeElement).toBe(search);
+    search.value = "Stratford";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    el(".search-result__main").click();
+    expect(field("name").value).toBe("Stratford");
+    fill({ rent: "1,800", link: "www.example.com/1", size: "45" });
+    await answerAll();
+    expect(columns()).toEqual(["Stratford"]);
+    expect(stored()[0]).toMatchObject({
+      rentGbp: 1800,
+      link: "https://www.example.com/1",
+      size: 45,
+    });
+  });
+
+  it("refuses what it can't use, and keeps what was typed", async () => {
+    await start(`?hex=${hexA}`);
+    saveHere().click();
+    for (const [name, bad] of [
+      ["rent", "1650 pcm"],
+      ["rent", ""],
+      ["name", " "],
+      ["bedrooms", ""],
+      ["link", "javascript:alert(1)"],
+      ["size", "490"],
+    ] as const) {
+      const good = field(name).value;
+      fill({ rent: "1650", [name]: bad });
+      expect(dialog().open, name).toBe(true);
+      expect(field(name).validationMessage, name).not.toBe("");
+      expect(field(name).value).toBe(bad);
+      field(name).value = good;
+    }
+    expect(stored()).toEqual([]);
+    fill({ rent: "1650" });
+    expect(stored()).toHaveLength(1);
+  });
+
+  it("edits and removes a flat, keeping the reader's place", async () => {
+    store([flatIn(hexA, { id: "a", name: "Mine", bedrooms: null })]);
+    await start();
+    el(".comparison-toggle").click();
+    await answerAll();
+    expect(row("rent")[0]).toContain("Bedrooms not set");
+    editButton().focus();
+    editButton().click();
+    expect(field("rent").value).toBe("1,650");
+    // Bedrooms have to be chosen for a rent from before flats.
+    fill({ rent: "1,700" });
+    expect(dialog().open).toBe(true);
+    fill({ bedrooms: "2", name: "Renamed" });
+    expect(stored()).toMatchObject([{ name: "Renamed", rentGbp: 1700 }]);
+    expect(columns()).toEqual(["Renamed"]);
+    expect(requests).toEqual([]);
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    editButton().click();
+    el('[data-action="remove"]').click();
+    expect(stored()).toHaveLength(1);
+    confirm.mockReturnValue(true);
+    el('[data-action="remove"]').click();
+    expect(stored()).toEqual([]);
+    expect(trayOpen()).toBe(false);
+  });
+
+  it("moves a flat to another place", async () => {
+    store([flatIn(hexA, { id: "a", name: "Mine" })]);
+    await start();
+    el(".comparison-toggle").click();
+    await answerAll();
+    const old = row("p90")[0];
+    editButton().click();
+    field("notes").value = "Typed first";
+    el('.flat-dialog [value="move"]').click();
+    expect(trayOpen()).toBe(false);
+    const search = el<HTMLInputElement>(".search-input");
+    search.value = "Stratford";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    el(".search-result__main").click();
+    expect(field("notes").value).toBe("Typed first");
+    fill({});
+    await answerAll();
+    expect(stored()).toHaveLength(1);
+    expect(columns()).toEqual(["Mine"]);
+    expect(row("p90")[0]).not.toBe(old);
+  });
+
+  it("closes only the form on Escape", async () => {
+    store([flatIn(hexA)]);
+    await start(`?hex=${hexA}`);
+    el(".comparison-toggle").click();
+    saveHere().click();
+    field("rent").value = "16";
+    field("rent").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(dialog().open).toBe(false);
+    expect(trayOpen()).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(stored()).toHaveLength(1);
+  });
+
+  it("lets someone keep typing when everything redraws", async () => {
+    editReply = (data) =>
+      data.type === "INIT_READY" ? { ...data, hasBuses: true } : data;
+    await start(`?hex=${hexA}`);
+    saveHere().click();
+    field("rent").focus();
+    field("rent").value = "165";
+    const title = el(".inspector-card__title");
+    const data = { type: "BUSES_READY", available: true };
+    port.dispatchEvent(new MessageEvent("message", { data }));
+    await answerAll();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(title.isConnected).toBe(false);
+    expect(field("rent").value).toBe("165");
+    expect(document.activeElement).toBe(field("rent"));
+  });
+
+  it("leaves the map, Top areas, links and searches alone", async () => {
+    await start(`?hex=${hexA}`);
+    const list = () => text("#shortlist-panel");
+    // Any change to the rent limit redraws the map, which counts areas by it.
+    const redraw = () => {
+      const slider = el<HTMLInputElement>("#rent-slider");
+      slider.value = "1000";
+      slider.dispatchEvent(new Event("input"));
+      return mapData.at(-1);
+    };
+    const before = [redraw(), list()];
+    const search = window.location.search;
+    saveHere().click();
+    fill({ rent: "987.65", name: "Secret flat", notes: "Secret note" });
+    const seen = JSON.stringify(await answerAll());
+    expect([redraw(), list()]).toEqual(before);
+    expect(window.location.search).toBe(search);
+    el<HTMLFormElement>(".saved-searches-form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    const saved = localStorage.getItem("lcm.savedSearches.v1");
+    expect(saved).toContain(hexA);
+    for (const secret of ["987", "Secret"]) {
+      expect(saved).not.toContain(secret);
+      expect(seen).not.toContain(secret);
+    }
+  });
+
+  it("shows hostile text as text", async () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    store([flatIn(hexA, { id: hostile, name: hostile, notes: hostile })]);
+    await start(`?hex=${hexA}`);
+    el(".comparison-toggle").click();
+    await answerAll();
+    editButton().click();
+    expect(field("notes").value).toBe(hostile);
+    expect(table()).toContain(hostile);
+    expect(text(".flats-here")).toContain(hostile);
+    expect(text(".flats-section")).toContain(hostile);
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("still shows what is known about a flat off the map", async () => {
+    store([
+      flatIn(hexA, {
+        lat: 51,
+        lng: -1,
+        size: 50,
+        link: "https://example.com/",
+        notes: "Far out",
+      }),
+    ]);
+    await start();
+    el(".comparison-toggle").click();
+    expect(await answerAll()).toEqual([]);
+    expect(row("p90")).toEqual(["Unavailable"]);
+    expect(text(".comparison-col__flat")).toContain("Commute not known");
+    expect(row("rent")[0]).toBe("\u00a31,650/mo1 bed");
+    expect(row("listings")).toEqual(["example.com"]);
+    expect(row("flat-notes")).toEqual(["Far out"]);
+  });
+
+  it("stops waiting when an area's details fail", async () => {
+    store([flatIn(hexA)]);
+    await start();
+    editReply = (data) =>
+      data.type === "EXPLAIN_RESULT"
+        ? { type: "ERROR", requestId: data.requestId, message: "Broken" }
+        : data;
+    el(".comparison-toggle").click();
+    await answerAll();
+    expect(row("p90")).toEqual(["Unavailable"]);
+    expect(row("rent")[0]).toContain("\u00a31,650");
+  });
+
+  it("says so when the browser can't store a flat", async () => {
+    blockStorage("getItem", "setItem", "removeItem");
+    await start(`?hex=${hexA}`);
+    saveHere().click();
+    fill({ rent: "1650" });
+    expect(dialog().open).toBe(true);
+    expect(text('.flat-dialog [role="status"]')).toContain("couldn't store");
+    expect(text('.flats-section [role="status"]')).toContain("couldn't store");
+    el('.flat-dialog [data-action="cancel"]').click();
+    await answerAll();
+    // It works until the page closes.
+    expect(row("rent")[0]).toContain("\u00a31,650");
+  });
+
+  it("follows another tab, and moves old rents over", async () => {
+    localStorage.setItem(
+      OLD_RENTS_STORAGE_KEY,
+      JSON.stringify({ [hexA]: 1650 }),
+    );
+    await start(`?hex=${hexA}`);
+    expect(text(".flats-here")).toContain("Listing 1, \u00a31,650/mo");
+    el(".comparison-toggle").click();
+    await answerAll();
+    editButton().focus();
+    store([{ ...stored()[0], rentGbp: 1700 }]);
+    window.dispatchEvent(new StorageEvent("storage", { key: FLATS_STORAGE_KEY }));
+    expect(row("rent")[0]).toContain("\u00a31,700");
+    expect(document.activeElement).toBe(editButton());
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(trayOpen()).toBe(false);
+    expect(text(".flats-here")).toBe("Save a flat here");
+  });
+
+  it("saves flats to a file and loads them again", async () => {
+    store([flatIn(hexA, { name: "Mine", notes: "Kept" })]);
+    const files: Blob[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (file: Blob) => `blob:${files.push(file)}`,
+        revokeObjectURL: () => {},
+      }),
+    );
+    await start();
+    const buttons = [
+      ...document.querySelectorAll<HTMLElement>(".flats-section .home-link"),
+    ].slice(-2);
+    buttons[0]!.click();
+    const file = new Blob([
+      await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsText(files[0]!);
+      }),
+    ]);
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(buttons[0]!.hidden).toBe(true);
+    const input = el<HTMLInputElement>('.flats-section [type="file"]');
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(new Event("change"));
+    await vi.waitFor(() =>
+      expect(text('.flats-section [role="status"]')).toBe(
+        "Loaded 1 flat, 1 of them new.",
+      ),
+    );
+    expect(stored()).toMatchObject([{ name: "Mine", notes: "Kept" }]);
   });
 });

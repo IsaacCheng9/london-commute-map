@@ -40,14 +40,12 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
-import { withListingRent, type ListingRents } from "../state/listingRents";
 import { describeHome, type HomeView } from "./homeComparison";
 import {
   formatHousing,
   formatRentTrend,
   formatSoldPriceSample,
 } from "./housing";
-import { ListingRentField } from "./listingRentField";
 import {
   formatHomeZone,
   formatMonthlyGbp,
@@ -255,10 +253,6 @@ export class HexInspectorCard {
   private h3Index = "";
   private homeView: HomeView = { home: null };
   private redrawHome?: () => void;
-  private listingRents: ListingRents = {};
-  private redrawRent?: () => void;
-  /** Keep this in the body for good, so redrawing never interrupts typing. */
-  private readonly listingRent: ListingRentField;
   private readonly body = document.createElement("div");
   /** Keep these in the body too, so redrawing never loses a press or focus. */
   private readonly times = document.createElement("section");
@@ -279,8 +273,6 @@ export class HexInspectorCard {
     button.addEventListener("click", () => this.onModeChange?.(mode));
     return { mode, button, mins, delta };
   });
-  /** What had the focus in the rent field when details were hidden. */
-  private rentFocus: HTMLElement | undefined;
   private readonly openFolds = readOpenFolds();
 
   constructor(
@@ -291,19 +283,17 @@ export class HexInspectorCard {
     private readonly travelMenus?: TravelMenus,
     private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
     private readonly homeActions?: InspectorHomeActions,
-    onListingRent?: (h3Index: string, gbp: number | null) => void,
     private readonly onModeChange?: (mode: ReliabilityMode) => void,
+    /** Stays in the body for good, so that redrawing keeps its focus. */
+    private readonly flatsHere = document.createElement("div"),
   ) {
-    this.listingRent = new ListingRentField((gbp) =>
-      onListingRent?.(this.h3Index, gbp),
-    );
     this.body.className = "inspector-card__body";
     this.times.className = "inspector-section";
     const grid = document.createElement("div");
     grid.className = "horizon-grid";
     grid.append(...this.timeButtons.map(({ button }) => button));
     this.times.append(document.createElement("h3"), grid);
-    this.body.append(this.times, this.listingRent.root);
+    this.body.append(this.times, this.flatsHere);
     this.schoolTrigger = schoolTrigger;
     this.root = container;
     this.onClose = onClose;
@@ -320,22 +310,10 @@ export class HexInspectorCard {
     });
   }
 
-  /** Hide details for now, as the same area can be drawn again. */
   public hide(): void {
     this.sheetSwipe.clearDrag();
-    const focused = document.activeElement;
-    if (this.listingRent.root.contains(focused)) {
-      this.rentFocus = focused as HTMLElement;
-    }
     this.root.hidden = true;
     this.root.replaceChildren();
-  }
-
-  /** Hide details that the user has finished with. */
-  public close(): void {
-    this.listingRent.leave();
-    this.hide();
-    this.rentFocus = undefined;
   }
 
   /** Open the next area at the lower height, once this one is closed. */
@@ -459,15 +437,6 @@ export class HexInspectorCard {
     this.redrawHome?.();
   }
 
-  /** Update every cost that a listing's rent changes, in place. */
-  public setListingRents(rents: ListingRents): void {
-    if (rents === this.listingRents) return;
-    this.listingRents = rents;
-    this.listingRent.update(this.h3Index, rents[this.h3Index]);
-    this.redrawRent?.();
-    this.redrawHome?.();
-  }
-
   public render(
     explanation: HexExplanation,
     activeMode: ReliabilityMode,
@@ -496,13 +465,7 @@ export class HexInspectorCard {
       ".fold:has(> .fold__summary:focus)",
     )?.dataset.section;
     this.root.hidden = false;
-    if (this.h3Index !== explanation.h3Index) {
-      this.rentFocus = undefined;
-    }
-    const { h3Index } = explanation;
-    // Do this before moving on, as it can still save the last area's rent.
-    this.listingRent.update(h3Index, this.listingRents[h3Index]);
-    this.h3Index = h3Index;
+    this.h3Index = explanation.h3Index;
 
     // Header
     const header = document.createElement("header");
@@ -682,10 +645,9 @@ export class HexInspectorCard {
       (editHomeBtn as HTMLElement).focus({ preventScroll: true });
     });
     this.redrawHome = () => {
-      const area = withListingRent(explanation, this.listingRents);
       const { home, homeDetails } = this.homeView;
       const homeView = loading ? { home } : { home, homeDetails };
-      const result = describeHome(area, homeView, {
+      const result = describeHome(explanation, homeView, {
         mode: activeMode,
         rentBedrooms,
         twoWorkplaces: pinB !== null,
@@ -707,10 +669,11 @@ export class HexInspectorCard {
     rentBox.className = "housing-metric";
     const rentLabel = document.createElement("span");
     rentLabel.className = "housing-metric__label";
-    const typicalLabel = `${demo ? "Illustrative" : "Typical"} ${bedroomLabel} Rent`;
+    rentLabel.textContent = `${demo ? "Illustrative" : "Typical"} ${bedroomLabel} Rent`;
     const typicalRent = getRentForBand(explanation, rentBedrooms);
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
+    rentVal.textContent = formatHousing(typicalRent, "/mo");
     rentBox.append(rentLabel, rentVal);
     const rentTrend = explanation.neighbourhood?.boroughRentTrend;
     if (rentTrend !== undefined) {
@@ -756,8 +719,8 @@ export class HexInspectorCard {
     housingSection.append(rentBox, priceBox);
 
     const costTrip = { times: resolvedTimes, homebound };
-    const drawCosts = () =>
-      loading
+    const drawCosts = () => {
+      const section = loading
         ? this.loadingFold("cost", "Monthly cost", "", housingSection)
         : this.renderMonthlyCostSection(
             explanation,
@@ -765,34 +728,22 @@ export class HexInspectorCard {
             costTrip,
             housingSection,
           );
-    let costSection = drawCosts();
-    // Change only the words, so a click that commits a rent lands.
-    this.redrawRent = () => {
-      const area = withListingRent(explanation, this.listingRents);
-      const typical = formatHousing(typicalRent, "/mo");
-      const listing = area.listingRentGbp;
-      rentLabel.textContent =
-        listing === undefined
-          ? typicalLabel
-          : `Listing's Rent (${typicalLabel}: ${typical})`;
-      rentVal.textContent =
-        listing === undefined ? typical : formatMonthlyGbp(listing);
       setFoldSummary(
-        costSection,
+        section,
         ...this.describeCosts(
-          area,
-          getRentForBand(area, rentBedrooms),
+          explanation,
+          typicalRent,
           pinB !== null,
           costTrip,
         ),
       );
+      return section;
     };
-    this.redrawRent();
+    let costSection = drawCosts();
     this.redrawCosts = () => {
       const next = drawCosts();
       costSection.replaceWith(next);
       costSection = next;
-      this.redrawRent?.();
     };
 
     const neighbourhoodSection = explanation.neighbourhood
@@ -952,12 +903,12 @@ export class HexInspectorCard {
           quickTripsSection ?? "",
         ];
 
-    const rentField = this.listingRent.root;
+    const { flatsHere } = this;
     for (const old of [...this.body.children]) {
-      if (old !== rentField && old !== this.times) old.remove();
+      if (old !== flatsHere && old !== this.times) old.remove();
     }
-    rentField.before(homeLine, costSection);
-    rentField.after(...sections);
+    flatsHere.before(homeLine, costSection);
+    flatsHere.after(...sections);
 
     for (const old of [...this.root.children]) {
       // Moving the handle would take keyboard focus off it.
@@ -974,9 +925,6 @@ export class HexInspectorCard {
       const next = this.root.querySelector<HTMLButtonElement>(focusedControl);
       const usable = next && !next.disabled && !next.closest("[hidden]");
       (usable ? next : closeBtn).focus({ preventScroll: true });
-    } else if (this.rentFocus && document.activeElement === document.body) {
-      // Buses can arrive and draw the area again while someone is typing.
-      this.rentFocus.focus({ preventScroll: true });
     } else if (focusedSection) {
       this.root
         .querySelector<HTMLElement>(
@@ -984,7 +932,6 @@ export class HexInspectorCard {
         )
         ?.focus({ preventScroll: true });
     }
-    this.rentFocus = undefined;
   }
 
   /** Name a section that is still loading, open or closed as it will be. */
@@ -1110,11 +1057,9 @@ export class HexInspectorCard {
         : [formatOfficeDays(officeDays)]),
       ...(railcard === DEFAULT_RAILCARD ? [] : [formatRailcard(railcard)]),
     ];
-    const isListing = explanation.listingRentGbp !== undefined;
     const parts = Object.entries({
-      [isListing ? "Listing's rent" : "Rent"]:
-        activeRent > 0 ? activeRent : null,
-      [isListing ? "Typical council tax" : "Council tax"]: monthlyTax,
+      Rent: activeRent > 0 ? activeRent : null,
+      "Council tax": monthlyTax,
       Travel: travel.gbp,
     }).map(([label, gbp]) =>
       gbp === null

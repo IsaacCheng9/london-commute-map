@@ -1325,7 +1325,7 @@ describe("quick trips in the app", () => {
       press(hexC);
       await wait(60);
       const [late] = requests.splice(0);
-      const field = el("#listing-rent");
+      const button = el(".flats-here .home-link");
       await reply({ type: "BUSES_READY", available: true });
       requests.unshift(late!);
       await answerAll("EXPLAIN_HEX");
@@ -1333,7 +1333,7 @@ describe("quick trips in the app", () => {
       await answerAll();
       expect(card().hidden).toBe(false);
       expect(title()).not.toBe("Loading\u2026");
-      expect(el("#listing-rent")).toBe(field);
+      expect(el(".flats-here .home-link")).toBe(button);
     });
   });
 

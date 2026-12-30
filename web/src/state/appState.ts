@@ -4,7 +4,6 @@ import type { MapInteractionMode } from "../map/mapController";
 import { DEFAULT_OFFICE_DAYS } from "../ui/officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "../ui/railcard";
 import type { CurrentHome, HomeDetails } from "./currentHome";
-import type { ListingRents } from "./listingRents";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   type ShortlistSortBy,
@@ -86,7 +85,6 @@ export interface AppState {
   readonly home: CurrentHome | null;
   /** Undefined until the worker has explained home with these settings. */
   readonly homeDetails?: HomeDetails;
-  readonly listingRents: ListingRents;
   readonly interactionMode: MapInteractionMode;
   readonly selectedHexId: string | null;
   readonly comparedHexIds: readonly string[];
@@ -137,7 +135,6 @@ export function createInitialAppState(): AppState {
     pinB: hubToPinInput(getOfficeHub("canary_wharf")),
     quickTripPlaces: [],
     home: null,
-    listingRents: {},
     interactionMode: "inspect",
     selectedHexId: null,
     comparedHexIds: [],

@@ -131,11 +131,11 @@ export function formatRentBedroomMetricLabel(band: RentBedroomBand): string {
 
 /**
  * Return the exact monthly rent for the requested bedroom band (0 if missing).
- * A listing's own rent comes first, because it is for one home of a known size.
+ * A flat's own rent comes first, because it is for one home of a known size.
  */
 export function getRentForBand(
   cell: {
-    readonly listingRentGbp?: number;
+    readonly flatRentGbp?: number;
     readonly medianRentGbp: number;
     readonly medianRent1BedGbp?: number;
     readonly medianRent2BedGbp?: number;
@@ -143,7 +143,7 @@ export function getRentForBand(
   },
   band: RentBedroomBand,
 ): number {
-  if (cell.listingRentGbp !== undefined) return cell.listingRentGbp;
+  if (cell.flatRentGbp !== undefined) return cell.flatRentGbp;
   switch (band) {
     case "1bed":
       return cell.medianRent1BedGbp ?? 0;
@@ -624,8 +624,8 @@ export interface HexExplanation {
   readonly medianRent1BedGbp?: number;
   readonly medianRent2BedGbp?: number;
   readonly medianRent3BedGbp?: number;
-  /** Rent the user entered for a listing here. The worker never sets it. */
-  readonly listingRentGbp?: number;
+  /** Rent of a flat the user saved here. The worker never sets it. */
+  readonly flatRentGbp?: number;
   /** Set while only the map's own figures are known. The worker never does. */
   readonly loading?: boolean;
   readonly medianPriceKGbp: number;
