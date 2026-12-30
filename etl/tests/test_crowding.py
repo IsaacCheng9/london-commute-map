@@ -209,9 +209,14 @@ def test_shipped_file_covers_every_station_in_the_timetable() -> None:
 def test_averages_passengers_over_trains_in_the_hour_around_each_time() -> None:
     """Weigh every train equally, and share an average between platforms."""
     # Quarter hour 12 starts at 08:00, so 08:00 covers quarters 10 to 13.
-    trains = {10: 1, 11: 2, 12: 3, 13: 2, 14: 100}
+    trains = {10: 1, 11: 2, 12: 3, 13: 2, 14: 100, 30: 2}
     links = [
-        _link("Northern", ("Oval", "Kennington (Bank)"), {10: 800, 13: 2400}, trains),
+        _link(
+            "Northern",
+            ("Oval", "Kennington (Bank)"),
+            {10: 800, 13: 2400, 30: 900},
+            trains,
+        ),
         _link(
             "Northern",
             ("Oval", "Kennington (Charing Cross)"),

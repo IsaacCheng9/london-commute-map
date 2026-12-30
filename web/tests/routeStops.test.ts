@@ -10,6 +10,7 @@ import {
 import { readGoldenTimetable } from "./goldenTimetable";
 
 const NONE = 65535;
+const [MORNING, SATURDAY, EVENING] = [1, 2, 4];
 
 /** Build a pattern from its stops and each trip's arrivals and departures. */
 function pattern(
@@ -19,6 +20,7 @@ function pattern(
   return {
     stops: Uint16Array.from(stops),
     numTrips: trips.length,
+    readWindows: () => MORNING,
     readTimes: (trip, position) => {
       const time = trips[trip]![position]!;
       return typeof time === "number" ? [time, time] : time;
@@ -29,7 +31,7 @@ function pattern(
 describe("route stops", () => {
   it("reads the golden timetable shared with the engine", async () => {
     const routes = readRouteStops(await readGoldenTimetable());
-    const [{ stops, numTrips, readTimes }] = routes.get("R")! as [RoutePattern];
+    const [{ stops, numTrips, readWindows, readTimes }] = routes.get("R")! as [RoutePattern];
     expect([...routes.keys()]).toEqual(["R"]);
     expect(stops).toEqual(Uint16Array.of(0, 1, 2));
     const times = Array.from({ length: numTrips }, (_, trip) =>
@@ -39,7 +41,8 @@ describe("route stops", () => {
       [[480, 481], [488, 490], [500, 500]],
       [[1000, 1001], [1008, 1010], [1020, 1020]],
     ]);
-    expect(findTripStops(routes, "R", 0, 2, 1001, 1020)).toEqual([
+    expect([readWindows(0), readWindows(1)]).toEqual([MORNING, EVENING]);
+    expect(findTripStops(routes, "R", 0, 2, 1001, 1020, EVENING)).toEqual([
       { stop: 1, departureMins: 1010 },
     ]);
 
@@ -75,7 +78,7 @@ describe("route stops", () => {
       ],
     ]);
     const find = (from: number, to: number, departure: number, arrival: number) =>
-      findTripStops(routes, "R", from, to, departure, arrival);
+      findTripStops(routes, "R", from, to, departure, arrival, MORNING);
     // All three trains leave at 500, and only their arrivals differ.
     expect(find(1, 4, 500, 520)).toEqual([]);
     expect(find(1, 4, 500, 521)).toEqual([
@@ -88,13 +91,28 @@ describe("route stops", () => {
     expect(find(1, 4, 501, 521)).toBeUndefined();
     expect(find(1, 4, 500, 523)).toBeUndefined();
     expect(find(4, 1, 521, 500)).toBeUndefined();
-    expect(findTripStops(routes, "Other", 1, 4, 500, 520)).toBeUndefined();
+    expect(findTripStops(routes, "Other", 1, 4, 500, 520, MORNING)).toBeUndefined();
+  });
+
+  it("ignores a train at the same times on another kind of day", () => {
+    const saturday = {
+      ...pattern([1, 2, 4], [1110, 1115, 1130]),
+      readWindows: () => SATURDAY,
+    };
+    const evening = {
+      ...pattern([1, 3, 4], [1110, 1120, 1130]),
+      readWindows: () => EVENING,
+    };
+    const routes: RouteStops = new Map([["R", [saturday, evening]]]);
+    const find = (window: number) =>
+      findTripStops(routes, "R", 1, 4, 1110, 1130, window)?.map(({ stop }) => stop);
+    expect([SATURDAY, EVENING, MORNING].map(find)).toEqual([[2], [3], undefined]);
   });
 
   it("leaves out stops that the train skips, and separates their two times", () => {
     const trip = [500, [NONE, NONE], [505, 507], [510, NONE], 520] as const;
     const routes: RouteStops = new Map([["R", [pattern([1, 2, 3, 4, 5], trip)]]]);
-    expect(findTripStops(routes, "R", 1, 5, 500, 520)).toEqual([
+    expect(findTripStops(routes, "R", 1, 5, 500, 520, MORNING)).toEqual([
       { stop: 3, departureMins: 507 },
       { stop: 4, departureMins: 510 },
     ]);
@@ -103,8 +121,8 @@ describe("route stops", () => {
   it("follows a loop from the call that the journey boards at", () => {
     const loop = pattern([5, 1, 5, 2, 5], [500, 505, 510, 515, 520]);
     const routes: RouteStops = new Map([["Loop", [loop]]]);
-    expect(findTripStops(routes, "Loop", 5, 2, 510, 515)).toEqual([]);
-    expect(findTripStops(routes, "Loop", 5, 5, 510, 520)).toEqual([
+    expect(findTripStops(routes, "Loop", 5, 2, 510, 515, MORNING)).toEqual([]);
+    expect(findTripStops(routes, "Loop", 5, 5, 510, 520, MORNING)).toEqual([
       { stop: 2, departureMins: 515 },
     ]);
   });

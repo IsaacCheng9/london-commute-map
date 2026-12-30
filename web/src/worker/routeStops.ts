@@ -4,6 +4,8 @@ import { LCMT_HEADER_BYTES, parseTimetableHeader } from "./snapshotClient";
 export interface RoutePattern {
   readonly stops: Uint16Array;
   readonly numTrips: number;
+  /** Read when a trip runs, as a mask of the router-core WINDOW_* constants. */
+  readonly readWindows: (trip: number) => number;
   /** Read when a trip arrives at and leaves the stop at a position. */
   readonly readTimes: (
     trip: number,
@@ -47,7 +49,8 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
   const modes = tripOffsets + 4 * (numRoutes + 1);
   const routeStops = modes + 3 * numRoutes;
   const timeOffsets = routeStops + 2 * numRouteStops;
-  const arrivals = timeOffsets + 4 * (numTrips + 1) + 3 * numTrips;
+  const windowMasks = timeOffsets + 4 * (numTrips + 1);
+  const arrivals = windowMasks + 3 * numTrips;
   const departures = arrivals + 2 * header.numStopTimes;
   const stopNameOffsets =
     departures +
@@ -76,6 +79,7 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
     const pattern: RoutePattern = {
       stops,
       numTrips: u32(tripOffsets, route + 1) - firstTrip,
+      readWindows: (trip) => view.getUint8(windowMasks + firstTrip + trip),
       readTimes: (trip, position) => {
         const index = u32(timeOffsets, firstTrip + trip) + position;
         return [u16(arrivals, index), u16(departures, index)];
@@ -105,8 +109,9 @@ export function hasSaturdayTrips(bytes: Uint8Array): boolean {
 
 /**
  * Return the stops that one timetabled train calls at between two stops, or
- * undefined when no train on the route runs at exactly those times. Patterns
- * share route names, so only the times tell which one a journey uses.
+ * undefined when no train on the route runs at exactly those times on that
+ * kind of day. Patterns share route names, so only the times tell which one a
+ * journey uses.
  */
 export function findTripStops(
   routes: RouteStops,
@@ -115,10 +120,13 @@ export function findTripStops(
   toStop: number,
   departureMins: number,
   arrivalMins: number,
+  windowMask: number,
 ): readonly PassedStop[] | undefined {
-  for (const { stops, numTrips, readTimes } of routes.get(routeName) ?? []) {
+  for (const pattern of routes.get(routeName) ?? []) {
+    const { stops, numTrips, readWindows, readTimes } = pattern;
     if (!stops.includes(fromStop) || !stops.includes(toStop)) continue;
     for (let trip = 0; trip < numTrips; trip += 1) {
+      if ((readWindows(trip) & windowMask) === 0) continue;
       let passed: PassedStop[] | undefined;
       for (let position = 0; position < stops.length; position += 1) {
         const stop = stops[position]!;

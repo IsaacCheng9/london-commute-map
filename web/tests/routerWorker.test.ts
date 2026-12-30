@@ -825,10 +825,15 @@ describe("routerWorker message handler", () => {
     const pattern = {
       stops: Uint16Array.of(0, 1, 3, 2),
       numTrips: 1,
+      readWindows: () => 1,
       readTimes: (_: number, position: number) => times[position]!,
     };
     wasmEngine["routeStops"] = new Map([["R", [pattern]]]);
     expect(explainStops()).toEqual([viaStops, [491]]);
+    // An evening train at the same times is not the one, so the time is unknown.
+    const evening = { ...pattern, readWindows: () => 4 };
+    wasmEngine["routeStops"] = new Map([["R", [evening]]]);
+    expect(explainStops()).toEqual([viaStops, undefined]);
   });
 
   it("labels non-zero entrance-to-platform legs as Station entry/exit and preserves coordinates", async () => {

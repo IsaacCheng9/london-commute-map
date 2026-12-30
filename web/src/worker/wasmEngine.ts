@@ -616,7 +616,10 @@ export class WasmEngine {
     );
   }
 
-  private mapLegs(legs: readonly JourneyLeg[]): RouteLeg[] {
+  private mapLegs(
+    legs: readonly JourneyLeg[],
+    windowMask: number,
+  ): RouteLeg[] {
     // Support older snapshots built before platform access times were added,
     // letting zero-minute entrance-to-platform transfers share coordinates
     // when a platform stop does not follow the "Station (Line)" naming pattern.
@@ -644,7 +647,7 @@ export class WasmEngine {
         leg,
         resolve(leg.from_stop_id, leg.from_stop_name),
         resolve(leg.to_stop_id, leg.to_stop_name),
-        this.describePassedStops(leg),
+        this.describePassedStops(leg, windowMask),
       ),
     );
   }
@@ -653,7 +656,10 @@ export class WasmEngine {
    * Name the stops a rail leg passes and when it leaves them, reading the
    * timetable on first use.
    */
-  private describePassedStops(leg: JourneyLeg): PassedStopFields {
+  private describePassedStops(
+    leg: JourneyLeg,
+    windowMask: number,
+  ): PassedStopFields {
     const { route_name: route, from_stop_id: from, to_stop_id: to } = leg;
     if (
       leg.kind !== "Transit" ||
@@ -683,6 +689,7 @@ export class WasmEngine {
             to,
             departure,
             departure + leg.duration_mins,
+            windowMask,
           );
     const passed: readonly PassedStop[] | undefined =
       trip ??
@@ -1382,7 +1389,7 @@ export class WasmEngine {
         walkMins: walkOnly ? directWalk : exp.walk_mins,
         accessMode: resolvedAccessMode,
         directWalkAlt: getDirectWalkAlternative(directWalk, walkCap),
-        legs: walkOnly ? [] : this.mapLegs(exp.legs),
+        legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
         driver: walkOnly
           ? formatDirectWalkDriver(target.label, directWalk, homebound)
           : exp.dominant_risk?.summary.replace(
