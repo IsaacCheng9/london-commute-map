@@ -143,6 +143,8 @@ function bootstrap(): void {
   let routingReady = false;
   let revision = 0;
   let isochroneRevision = 0;
+  let isochroneInFlight = false;
+  let hasValidIsochrone = false;
   let comparisonExplainSeq = 0;
   let selectedExplainSeq = 0;
   let activeSelectedExplainSeq: number | null = null;
@@ -620,7 +622,13 @@ function bootstrap(): void {
   }
 
   function pruneUnmatchedComparedHexes(): void {
-    if (state.loading || state.comparedHexIds.length === 0) {
+    if (
+      state.loading ||
+      !hasValidIsochrone ||
+      isochroneRevision !== revision ||
+      state.routingError !== undefined ||
+      state.comparedHexIds.length === 0
+    ) {
       return;
     }
     const available = new Set(state.cells.map((cell) => cell.h3Index));
@@ -941,11 +949,13 @@ function bootstrap(): void {
     }
     const silent = options?.silent === true;
     const current = ++revision;
+    isochroneInFlight = true;
     comparisonExplainSeq += 1;
     activeSelectedExplainSeq = null;
     if (silent) {
       refreshControlPanel();
     } else {
+      hasValidIsochrone = false;
       comparedExplanationRevisions.clear();
       setState({
         loading: true,
@@ -980,7 +990,9 @@ function bootstrap(): void {
       });
 
       if (current !== revision) return;
+      isochroneInFlight = false;
       isochroneRevision = current;
+      hasValidIsochrone = true;
       const currentComparedExplanations: Record<string, HexExplanation> = {};
       for (const [id, exp] of Object.entries(state.comparedExplanations)) {
         if (comparedExplanationRevisions.get(id) === current) {
@@ -989,6 +1001,8 @@ function bootstrap(): void {
           comparedExplanationRevisions.delete(id);
         }
       }
+      const explanationStale =
+        state.explanation !== null && selectedExplanationRevision !== current;
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
@@ -998,9 +1012,14 @@ function bootstrap(): void {
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
         comparedExplanations: currentComparedExplanations,
+        ...(explanationStale ? { explanation: null } : {}),
         loading: false,
         routingError: undefined,
       });
+      if (explanationStale) {
+        mapController.setRouteOverlay(null);
+        inspectorCard.hide();
+      }
       locationSearch.updateContext({
         coupleMode: state.coupleMode,
         localPlaces: buildLocalPlaces(result.cells),
@@ -1016,10 +1035,7 @@ function bootstrap(): void {
       if (state.selectedHexId) {
         if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
           explainingSelected = true;
-          void selectHex(
-            state.selectedHexId,
-            silent ? { silent: true } : undefined,
-          );
+          void selectHex(state.selectedHexId);
         } else if (!(state.busesLoading && state.includeBuses)) {
           setState({ selectedHexId: null, explanation: null });
           mapController.setSelectedHex(null);
@@ -1034,6 +1050,8 @@ function bootstrap(): void {
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
+      isochroneInFlight = false;
+      hasValidIsochrone = false;
       const preserveSelectedHex = state.busesLoading && state.includeBuses;
       setState({
         loading: false,
@@ -1046,6 +1064,10 @@ function bootstrap(): void {
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
       refreshControlPanel();
+    } finally {
+      if (current === revision) {
+        isochroneInFlight = false;
+      }
     }
   }
 
@@ -1119,12 +1141,26 @@ function bootstrap(): void {
     options?: {
       readonly focusInspectorOnNarrow?: boolean;
       readonly focusInspectorClose?: boolean;
-      readonly silent?: boolean;
     },
   ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
-    const silent = options?.silent === true;
+    // Recompute instead of explaining against stale cells when a silent refresh is pending or failed.
+    if (isochroneRevision !== revision) {
+      setState({
+        selectedHexId: h3Index,
+        explanation: null,
+      });
+      mapController.setSelectedHex(h3Index);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
+      if (isochroneInFlight) {
+        refreshControlPanel();
+      } else {
+        void recomputeIsochrone();
+      }
+      return;
+    }
     const current = revision;
     const {
       mode,
@@ -1176,16 +1212,14 @@ function bootstrap(): void {
     const explainSeq = ++selectedExplainSeq;
     activeSelectedExplainSeq = explainSeq;
     mapController.setSelectedHex(h3Index);
-    if (!silent) {
-      setState({
-        selectedHexId: h3Index,
-        explanation: null,
-        routingError: undefined,
-      });
-      inspectorCard.hide();
-      mapController.setRouteOverlay(null);
-      refreshControlPanel();
-    }
+    setState({
+      selectedHexId: h3Index,
+      explanation: null,
+      routingError: undefined,
+    });
+    inspectorCard.hide();
+    mapController.setRouteOverlay(null);
+    refreshControlPanel();
 
     try {
       const explanation = await workerClient.explainHex({

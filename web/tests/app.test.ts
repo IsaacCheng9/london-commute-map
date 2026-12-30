@@ -3701,8 +3701,8 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    // Inspector stays open while the refreshed bus explanation loads.
-    expect(el("#inspector-card").hidden).toBe(false);
+    // Stale rail explanation hides once replacement bus cells install until the bus explanation loads.
+    expect(el("#inspector-card").hidden).toBe(true);
 
     const busExplainReq = next("EXPLAIN_HEX");
     expect(busExplainReq.h3Index).toBe(h3Index);
@@ -5715,5 +5715,413 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#comparison-panel").hidden).toBe(true);
     expect(document.activeElement).not.toBe(document.body);
     expect(el("#inspector-card").contains(document.activeElement)).toBe(true);
+  });
+
+  it("hides stale open rail inspector when silent bus refresh installs new cells and updates inspector and tray together", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone: Hatfield = 55 min, Stratford = 49 min.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railIsoRes = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railIsoRes,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 55 : 49,
+          })),
+      },
+    });
+
+    const railExp1 = next("EXPLAIN_HEX");
+    expect(railExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp1.h3Index,
+          railExp1.mode,
+          railExp1.trip,
+          railExp1.pinA,
+          railExp1.pinB,
+        ),
+        p90Mins: 55,
+      },
+    });
+    const railExp2 = next("EXPLAIN_HEX");
+    expect(railExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp2.h3Index,
+          railExp2.mode,
+          railExp2.trip,
+          railExp2.pinA,
+          railExp2.pinB,
+        ),
+        p90Mins: 49,
+      },
+    });
+
+    // Open Hatfield in the inspector using its cached 55 min rail explanation.
+    clickedH3Index = h3Index;
+    clickMap();
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("55 min");
+
+    // Silent bus refresh installs new 43 min / 38 min bus cells.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoRes = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoRes,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 43 : 38,
+          })),
+      },
+    });
+
+    // Tray immediately reflects 43/38 while stale 55 min inspector is hidden until re-explained.
+    const trayP90Cells = [
+      ...document.querySelectorAll('tr[data-metric="p90"] td'),
+    ];
+    expect(trayP90Cells.map((td) => td.textContent)).toEqual([
+      "43 min",
+      "38 min",
+    ]);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Resolve Hatfield's refreshed bus explanation (43 min): inspector and tray agree.
+    const busExp1 = next("EXPLAIN_HEX");
+    expect(busExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExp1.h3Index,
+          busExp1.mode,
+          busExp1.trip,
+          busExp1.pinA,
+          busExp1.pinB,
+        ),
+        p90Mins: 43,
+      },
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("43 min");
+    expect(el("#inspector-card").textContent).not.toContain("55 min");
+
+    // Stratford's comparison explanation follows sequentially on the same revision.
+    const busExp2 = next("EXPLAIN_HEX");
+    expect(busExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExp2.h3Index,
+          busExp2.mode,
+          busExp2.trip,
+          busExp2.pinA,
+          busExp2.pinB,
+        ),
+        p90Mins: 38,
+      },
+    });
+    expect(requests).toHaveLength(0);
+    expect(
+      [...document.querySelectorAll('tr[data-metric="p90"] td')].map(
+        (td) => td.textContent,
+      ),
+    ).toEqual(["43 min", "38 min"]);
+  });
+
+  it("recomputes instead of mixing revisions when selecting a hex after a failed silent bus refresh", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone: Hatfield = 55 min, Stratford = 49 min.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railIsoRes = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railIsoRes,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 55 : 49,
+          })),
+      },
+    });
+    for (const [expectedHex, p90Mins] of [
+      [h3Index, 55],
+      [secondH3Index, 49],
+    ] as const) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: {
+          ...engine.explainHex(
+            req.h3Index,
+            req.mode,
+            req.trip,
+            req.pinA,
+            req.pinB,
+          ),
+          p90Mins,
+        },
+      });
+    }
+
+    // Silent bus refresh fails with an error.
+    await reply({ type: "BUSES_READY", available: true });
+    const failedBusIsoReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: failedBusIsoReq.payload.requestId,
+      message: "Bus refresh failed",
+    });
+    expect(el('[role="alert"]').hidden).toBe(false);
+    expect(el('[role="alert"]').textContent).toBe("Bus refresh failed");
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Selecting Hatfield must trigger a fresh COMPUTE_ISOCHRONE, not an orphaned EXPLAIN_HEX against stale 55/49 cells.
+    clickedH3Index = h3Index;
+    clickMap();
+    const retryIsoReq = next("COMPUTE_ISOCHRONE");
+    const retryIsoRes = engine.computeIsochrone(retryIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...retryIsoRes,
+        requestId: retryIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: retryIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 31 : 38,
+          })),
+      },
+    });
+
+    const retryExp1 = next("EXPLAIN_HEX");
+    expect(retryExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: retryExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          retryExp1.h3Index,
+          retryExp1.mode,
+          retryExp1.trip,
+          retryExp1.pinA,
+          retryExp1.pinB,
+        ),
+        p90Mins: 31,
+      },
+    });
+    const retryExp2 = next("EXPLAIN_HEX");
+    expect(retryExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: retryExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          retryExp2.h3Index,
+          retryExp2.mode,
+          retryExp2.trip,
+          retryExp2.pinA,
+          retryExp2.pinB,
+        ),
+        p90Mins: 38,
+      },
+    });
+
+    expect(requests).toHaveLength(0);
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("31 min");
+    const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells.map((td) => td.textContent)).toEqual(["31 min", "38 min"]);
+    expect(p90Cells[0]?.classList.contains("is-best")).toBe(true);
+    expect(p90Cells[1]?.classList.contains("is-best")).toBe(false);
+  });
+
+  it("preserves comparison pins when unchecking Include buses after a failed workplace lookup and recovers on a valid workplace", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone succeeds while buses are still loading.
+    await route("wasm", [h3Index, secondH3Index]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+
+    // Drop an unsupported workplace pin while buses are loading; lookup fails with empty cells.
+    el(".pin-drop-btn").click();
+    clickMap();
+    const failedDropReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: failedDropReq.payload.requestId,
+      message: "No station in the snapshot for Pinned location.",
+    });
+    expect(el('[role="alert"]').hidden).toBe(false);
+    expect(features()).toHaveLength(0);
+
+    // Unchecking Include buses must NOT prune ?cmp= pins against the failed lookup's empty cells.
+    const busInput = el(".bus-toggle__input") as HTMLInputElement;
+    busInput.checked = false;
+    busInput.dispatchEvent(new Event("change"));
+    expect(window.location.search).toContain(
+      `cmp=${h3Index},${secondH3Index}`,
+    );
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el("#comparison-panel").hidden).toBe(false);
+
+    // Selecting a valid workplace recovers both pins cleanly.
+    el(".hub-chip:nth-child(2)").click();
+    await route("wasm", [h3Index, secondH3Index]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    expect(requests).toHaveLength(0);
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(window.location.search).toContain(
+      `cmp=${h3Index},${secondH3Index}`,
+    );
+    expect(
+      [...document.querySelectorAll(".comparison-col__select")].map(
+        (btn) => btn.textContent,
+      ),
+    ).toEqual(["Hatfield", "Stratford"]);
   });
 });

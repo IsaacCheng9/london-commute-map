@@ -1151,6 +1151,84 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
   });
 
+  it("shows the cushioned-delay note when any displayed transit leg exceeds journey spread even if another leg is named as the reliability driver", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    // Journey spread is +7m, Great Northern driver leg has +5m P90, but Victoria line leg displays +12m P90.
+    card.render(
+      makeExplanation({
+        scheduledMins: 20,
+        p50Mins: 23,
+        p90Mins: 27,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "Finsbury Park",
+            durationMins: 14,
+            cancelRatePct: 6.4,
+            p90DelayMins: 5,
+          },
+          {
+            routeName: "Victoria line",
+            mode: "tube",
+            fromStop: "Finsbury Park",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 4,
+            cancelRatePct: 1.5,
+            p90DelayMins: 12,
+          },
+        ],
+        degradationDriver: "Great Northern cancellations drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
+      "Overall P90 (+7m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.",
+    );
+
+    // Non-transit legs (mode undefined, no displayed line profile) do not trigger the note.
+    card.render(
+      makeExplanation({
+        scheduledMins: 20,
+        p50Mins: 23,
+        p90Mins: 27,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 18,
+            cancelRatePct: 6.4,
+            p90DelayMins: 5,
+          },
+          {
+            routeName: "Transfer walk",
+            fromStop: "Platform A",
+            toStop: "Platform B",
+            durationMins: 2,
+            cancelRatePct: 0,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Great Northern cancellations drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+  });
+
   it("suppresses the cushioned-delay note in dual-workplace mode even when governing line P90 exceeds spread", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});

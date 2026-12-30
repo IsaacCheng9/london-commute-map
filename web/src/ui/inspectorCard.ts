@@ -742,33 +742,23 @@ export class HexInspectorCard {
     if (spread < 0) {
       return null;
     }
-    const driverP90 = this.getDriverLegP90DelayMins(explanation);
-    if (driverP90 === null || Math.round(driverP90) <= spread) {
+    const maxLegP90 = this.getMaxDisplayedLegP90DelayMins(explanation);
+    if (maxLegP90 === null || Math.round(maxLegP90) <= spread) {
       return null;
     }
     return `Overall P90 (+${spread}m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.`;
   }
 
-  private getDriverLegP90DelayMins(
+  private getMaxDisplayedLegP90DelayMins(
     explanation: HexExplanation,
   ): number | null {
-    const transitLegs = explanation.legs.filter(
-      (leg) => leg.mode !== undefined && Number.isFinite(leg.p90DelayMins),
-    );
-    if (transitLegs.length === 0) {
-      return null;
-    }
-
-    const driverLower = explanation.degradationDriver.toLowerCase();
-    const matchedLegs = transitLegs.filter((leg) => {
-      const name = leg.routeName.trim().toLowerCase();
-      return name.length > 0 && driverLower.includes(name);
-    });
-    const pool = matchedLegs.length > 0 ? matchedLegs : transitLegs;
-
     let maxP90 = Number.NEGATIVE_INFINITY;
-    for (const leg of pool) {
-      if (leg.p90DelayMins > maxP90) {
+    for (const leg of explanation.legs) {
+      if (
+        leg.mode !== undefined &&
+        Number.isFinite(leg.p90DelayMins) &&
+        leg.p90DelayMins > maxP90
+      ) {
         maxP90 = leg.p90DelayMins;
       }
     }
