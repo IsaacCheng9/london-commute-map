@@ -15,6 +15,7 @@ import h3
 import httpx
 import polars as pl
 import pytest
+from conftest import NhsFiles, branch_row, hospital_row, practice_row
 from pyproj import Transformer
 
 import commute_etl.neighbourhood as nb_mod
@@ -1970,10 +1971,10 @@ def test_onspd_zip_preserves_neighbouring_commuter_outcodes(
     assert by_hex[hillingdon_hex]["council_tax_band_d_gbp"] == 1950
 
 
-def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
+def test_osm_clinics_skip_vets_and_need_postcodes_to_count(
     tmp_path: Path,
 ) -> None:
-    """Extract GP surgeries and hospitals from OSM, skipping veterinary."""
+    """Extract human clinics from OSM, but never publish them unconfirmed."""
     xml = """<?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6">
   <!-- Human GP surgeries / clinics (nodes) -->
@@ -2007,11 +2008,6 @@ def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
     <tag k="healthcare" v="hospital"/>
   </node>
 
-  <!-- Human hospital node -->
-  <node id="9" lat="51.4650" lon="-0.1400">
-    <tag k="amenity" v="hospital"/>
-  </node>
-
   <!-- Closed way GP clinic -->
   <node id="21" lat="51.5080" lon="-0.1215"/>
   <node id="22" lat="51.5080" lon="-0.1205"/>
@@ -2021,16 +2017,6 @@ def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
     <nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="24"/><nd ref="21"/>
     <tag k="amenity" v="doctors"/>
   </way>
-
-  <!-- Closed way hospital -->
-  <node id="31" lat="51.5100" lon="-0.1255"/>
-  <node id="32" lat="51.5100" lon="-0.1245"/>
-  <node id="33" lat="51.5108" lon="-0.1245"/>
-  <node id="34" lat="51.5108" lon="-0.1255"/>
-  <way id="201">
-    <nd ref="31"/><nd ref="32"/><nd ref="33"/><nd ref="34"/><nd ref="31"/>
-    <tag k="healthcare" v="hospital"/>
-  </way>
 </osm>
 """
     osm_path = tmp_path / "healthcare.osm"
@@ -2039,15 +2025,11 @@ def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
     amenities = extract_osm_amenities(osm_path)
     # 4 GP nodes + 1 GP area = 5 GP points; veterinary nodes excluded.
     assert len(amenities.gps) == 5
-    # 1 hospital node + 1 hospital area = 2 hospital points.
-    assert len(amenities.hospitals) == 2
 
     near_clapham = _hex(51.4618, -0.1384)
-    near_vet_only = _hex(51.5500, -0.2500)
-    far_east = _hex(51.5500, 0.2500)
 
     tbl, stats, _places = build_neighbourhood_table(
-        target_hexes=[near_clapham, near_vet_only, far_east],
+        target_hexes=[near_clapham],
         council_tax_source=None,
         onspd_path=None,
         osm_path=osm_path,
@@ -2057,20 +2039,9 @@ def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
-
-    # Clapham hex is ~30 m from GP node 1 and ~370 m from hospital node 9.
-    assert by_hex[near_clapham]["gp_walk_mins"] <= 2
-    assert 4 <= by_hex[near_clapham]["hospital_walk_mins"] <= 9
-    # School omitted -> 255 everywhere.
-    assert by_hex[near_clapham]["school_walk_mins"] == NO_DATA_U8
-    # Veterinary-only location is > 5 km from all human GPs and hospitals.
-    assert by_hex[near_vet_only]["gp_walk_mins"] == NO_DATA_U8
-    assert by_hex[near_vet_only]["hospital_walk_mins"] == NO_DATA_U8
-    assert by_hex[far_east]["gp_walk_mins"] == NO_DATA_U8
-    assert by_hex[far_east]["hospital_walk_mins"] == NO_DATA_U8
-    assert stats["gp_hexes"] == 1
-    assert stats["hospital_hexes"] == 1
+    # Without postcodes, leave both unknown instead of guessing from OSM.
+    assert tbl.gp_walk_mins == tbl.hospital_walk_mins == (NO_DATA_U8,)
+    assert stats["gp_hexes"] == stats["hospital_hexes"] == 0
     assert stats["school_hexes"] == 0
 
 
@@ -2215,6 +2186,7 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    nhs_files: NhsFiles,
 ) -> None:
     """Run CLI `neighbourhood build --ofsted-csv` and verify v2 outputs."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
@@ -2225,7 +2197,8 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
 
     onspd_csv = tmp_path / "onspd.csv"
     onspd_csv.write_text(
-        "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n",
+        "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n"
+        "SW4 7AC,51.4640,-0.1390,E09000032,\n",
         encoding="utf-8",
     )
     ct_csv = tmp_path / "ct.csv"
@@ -2239,17 +2212,13 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     cx, cy = to_osgb.transform(-0.1384, 51.4618)
     no2_csv = _make_defra_csv(tmp_path / "no2.csv", "no22024", [(1, cx, cy, "22.0")])
     pm25_csv = _make_defra_csv(tmp_path / "pm25.csv", "pm252024g", [(1, cx, cy, "8.5")])
-    osm_xml = tmp_path / "healthcare.osm"
-    osm_xml.write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<osm version="0.6">\n'
-        '  <node id="1" lat="51.4620" lon="-0.1380">'
-        '<tag k="amenity" v="doctors"/></node>\n'
-        '  <node id="2" lat="51.4640" lon="-0.1390">'
-        '<tag k="amenity" v="hospital"/></node>\n'
-        "</osm>\n",
-        encoding="utf-8",
+    nhs_files.write(
+        practice_row("A1", "CLAPHAM SURGERY", "SW4 7AB"),
+        branch_row("BRANCH", "SW4 7AB", "A1"),
+        hospital_row("R1", "A Hospital", "SW4 7AC", "General acute hospital"),
     )
+    osm_xml = tmp_path / "empty.osm"
+    osm_xml.write_text('<osm version="0.6"></osm>', encoding="utf-8")
     ofsted_csv = tmp_path / "ofsted.csv"
     ofsted_csv.write_text(
         "URN,School name,Postcode,Overall effectiveness,Quality of education\n"

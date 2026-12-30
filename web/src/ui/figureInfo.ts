@@ -39,9 +39,9 @@ export const notes = {
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   school: "Estimated walking time. " + school,
   health:
-    "Estimated walking times to the nearest GP or similar clinic, and the nearest hospital, which may not have an A&E.",
+    "Estimated walking times to the nearest NHS GP surgery and NHS hospital. The hospital may not have an A&E.",
   services:
-    "Estimated walking times. " + school + " The hospital may not have an A&E.",
+    "Estimated walking times. " + school + " GPs and hospitals are NHS ones only. The hospital may not have an A&E.",
   broadband: gigabit,
   speed: " Mbps is the typical local download speed.",
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",

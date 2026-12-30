@@ -23,6 +23,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from functools import partial
 from pathlib import Path
 from typing import IO, Any, NamedTuple
 
@@ -40,6 +41,15 @@ from commute_etl.housing_prep import (
     _read_parquet_file,
     _select_onspd_zip_members,
     download_file,
+)
+from commute_etl.nhs import (
+    GP_BRANCHES_URL,
+    GP_PRACTICES_URL,
+    HOSPITALS_URL,
+    NhsLists,
+    parse_gp_branches,
+    parse_gp_practices,
+    parse_hospitals,
 )
 from commute_etl.noise_flood import load_noise_flood
 from commute_etl.places import (
@@ -186,6 +196,7 @@ DEFRA_LONDON_X_MIN, DEFRA_LONDON_X_MAX = 495_000.0, 565_000.0
 DEFRA_LONDON_Y_MIN, DEFRA_LONDON_Y_MAX = 150_000.0, 205_000.0
 PARK_MIN_AREA_M2, PARK_SAMPLE_STEP_M = 20_000.0, 100.0
 OSM_MAX_DIST_M, DEFRA_MAX_DIST_M = 5_000.0, 1_500.0
+GP_BRANCH_CONFIRM_DIST_M = 150.0
 POSTCODE_MAX_DIST_M, BROADBAND_FALLBACK_DIST_M = 1_500.0, 500.0
 WALK_DETOUR_FACTOR, WALK_SPEED_MPM = 1.25, 75.0
 _EARTH_RADIUS_M = 6_371_008.8
@@ -448,7 +459,6 @@ class OsmAmenities:
     supermarkets: tuple[Place, ...]
     gyms: tuple[Place, ...]
     gps: tuple[Place, ...] = ()
-    hospitals: tuple[Place, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1420,7 +1430,11 @@ _GP_CLINIC_SPECIALITIES: frozenset[str] = frozenset({"general", "general_practic
 
 
 def _is_gp_tags(tags: Any) -> bool:
-    """Return True when OSM tags describe a human GP surgery or clinic."""
+    """Return True when OSM tags describe a human GP surgery or clinic.
+
+    Use this only to confirm an NHS branch surgery, because it also matches
+    podiatrists, donor centres and so on.
+    """
     amenity = (tags.get("amenity") or "").strip().lower()
     healthcare = (tags.get("healthcare") or "").strip().lower()
     if amenity == "veterinary" or healthcare == "veterinary":
@@ -1434,17 +1448,8 @@ def _is_gp_tags(tags: Any) -> bool:
     return amenity == "doctors" or healthcare == "doctor"
 
 
-def _is_hospital_tags(tags: Any) -> bool:
-    """Return True when OSM tags describe a human hospital."""
-    amenity = (tags.get("amenity") or "").strip().lower()
-    healthcare = (tags.get("healthcare") or "").strip().lower()
-    if amenity == "veterinary" or healthcare == "veterinary":
-        return False
-    return amenity == "hospital" or healthcare == "hospital"
-
-
 class _OsmAmenityHandler(osmium.SimpleHandler):
-    """Extract OSM parks (>= 2 ha), supermarkets, gyms, GPs, and hospitals."""
+    """Extract OSM parks (>= 2 ha), supermarkets, gyms, and clinics."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -1453,18 +1458,16 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         self.supermarkets: list[Place] = []
         self.gyms: list[Place] = []
         self.gps: list[Place] = []
-        self.hospitals: list[Place] = []
 
     def node(self, osm_node: Any) -> None:
-        """Collect supermarket, gym, GP surgery/clinic, and hospital nodes."""
+        """Collect supermarket, gym, and GP surgery or clinic nodes."""
         if not osm_node.location.valid():
             return
         is_super = osm_node.tags.get("shop") == "supermarket"
         is_gym = _is_gym_tags(osm_node.tags)
         is_gp = _is_gp_tags(osm_node.tags)
-        is_hospital = _is_hospital_tags(osm_node.tags)
         # Skip the slower name tidying for almost every node on the map.
-        if not (is_super or is_gym or is_gp or is_hospital):
+        if not (is_super or is_gym or is_gp):
             return
         location = osm_node.location
         place = osm_place(float(location.lat), float(location.lon), osm_node.tags)
@@ -1474,11 +1477,9 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
             self.gyms.append(place)
         if is_gp:
             self.gps.append(place)
-        if is_hospital:
-            self.hospitals.append(place)
 
     def area(self, osm_area: Any) -> None:
-        """Collect park polygons and supermarket, gym, GP, hospital areas."""
+        """Collect park polygons and supermarket, gym, and GP areas."""
         access = (osm_area.tags.get("access") or "").strip().lower()
         is_park = (
             osm_area.tags.get("leisure") in {"park", "nature_reserve"}
@@ -1487,8 +1488,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         is_super = osm_area.tags.get("shop") == "supermarket"
         is_gym = _is_gym_tags(osm_area.tags)
         is_gp = _is_gp_tags(osm_area.tags)
-        is_hospital = _is_hospital_tags(osm_area.tags)
-        if not (is_park or is_super or is_gym or is_gp or is_hospital):
+        if not (is_park or is_super or is_gym or is_gp):
             return
         ring_groups: list[
             tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]
@@ -1538,7 +1538,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                         place=place,
                     )
                 )
-        if is_super or is_gym or is_gp or is_hospital:
+        if is_super or is_gym or is_gp:
             first_outer = ring_groups[0][0]
             core = (
                 first_outer[:-1]
@@ -1556,19 +1556,17 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                 self.gyms.append(centroid)
             if is_gp:
                 self.gps.append(centroid)
-            if is_hospital:
-                self.hospitals.append(centroid)
 
 
 def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
-    """Extract parks (>= 2 ha), supermarkets, gyms, GPs, hospitals from OSM.
+    """Extract parks (>= 2 ha), supermarkets, gyms, and clinics from OSM.
 
     Args:
         osm_path: Path to an `.osm.pbf` or `.osm` XML extract.
 
     Returns:
-        OsmAmenities with park boundaries/polygons, supermarkets, gyms,
-        GP surgeries/clinics, and hospitals.
+        OsmAmenities with park boundaries/polygons, supermarkets, gyms, and
+        GP surgeries or clinics.
 
     Raises:
         FileNotFoundError: If `osm_path` does not exist.
@@ -1590,7 +1588,6 @@ def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
         tuple(handler.supermarkets),
         tuple(handler.gyms),
         tuple(dict.fromkeys(handler.gps)),
-        tuple(dict.fromkeys(handler.hospitals)),
     )
 
 
@@ -2445,6 +2442,69 @@ def _build_place_grid(places: Iterable[Place]) -> _SpatialPointGrid[Place]:
     )
 
 
+def load_nhs_lists(
+    *, cache_dir: Path | None = None, client: httpx.Client | None = None
+) -> NhsLists:
+    """Download the NHS lists of GP practices, branch surgeries, and hospitals.
+
+    Args:
+        cache_dir: Optional directory for caching the downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Raises:
+        NeighbourhoodSourceError: If a list fails to download, cannot be
+            parsed, or is far shorter than usual.
+    """
+    load = partial(_load_source, cache_dir=cache_dir, client=client)
+    return NhsLists(
+        load(
+            GP_PRACTICES_URL,
+            parse_gp_practices,
+            fallback_name="epraccur.csv",
+            label="NHS GP practices",
+        ),
+        load(
+            GP_BRANCHES_URL,
+            parse_gp_branches,
+            fallback_name="ebranchs.csv",
+            label="NHS GP branches",
+        ),
+        load(
+            HOSPITALS_URL,
+            parse_hospitals,
+            fallback_name="hospitals.csv",
+            label="NHS hospitals",
+        ),
+    )
+
+
+def _locate_nhs_places(
+    lists: NhsLists, postcodes: Iterable[_PostcodeRow], osm_gps: Iterable[Place]
+) -> tuple[list[Place], list[Place]]:
+    """Return GP surgeries and hospitals at the centres of their postcodes.
+
+    Count a branch surgery only if OSM also shows a surgery or clinic there,
+    because the NHS list keeps many branches that have closed.
+    """
+    coords = {row.postcode_norm: (row.lat, row.lon) for row in postcodes}
+    osm_grid = _build_place_grid(osm_gps)
+    # Name a shared building after a main practice, and always the same one.
+    gps = dict(sorted(lists.practices.values(), reverse=True))
+    for branch in lists.branches:
+        if (
+            branch.practice_code in lists.practices
+            and branch.postcode in coords
+            and (nearest := osm_grid.nearest(*coords[branch.postcode])) is not None
+            and nearest[0] <= GP_BRANCH_CONFIRM_DIST_M
+        ):
+            gps.setdefault(branch.postcode, branch.name)
+    gp_places, hospital_places = (
+        [Place(*coords[pc], name) for pc, name in names.items() if pc in coords]
+        for names in (gps, lists.hospitals)
+    )
+    return gp_places, hospital_places
+
+
 def build_neighbourhood_table(
     *,
     target_hexes: Iterable[int],
@@ -2530,8 +2590,18 @@ def build_neighbourhood_table(
     )
     super_grid = _build_place_grid(amenities.supermarkets if amenities else ())
     gym_grid = _build_place_grid(amenities.gyms if amenities else ())
-    gp_grid = _build_place_grid(amenities.gps if amenities else ())
-    hospital_grid = _build_place_grid(amenities.hospitals if amenities else ())
+    # Without postcodes, leave GPs and hospitals unknown, not guessed from OSM.
+    gps, hospitals = (
+        _locate_nhs_places(
+            load_nhs_lists(cache_dir=cache_dir, client=client),
+            postcodes,
+            amenities.gps if amenities else (),
+        )
+        if onspd_path is not None
+        else ([], [])
+    )
+    gp_grid = _build_place_grid(gps)
+    hospital_grid = _build_place_grid(hospitals)
     park_polys = amenities.park_polygons if amenities else ()
 
     schools = (
@@ -2898,7 +2968,7 @@ def _run_neighbourhood_build(args: argparse.Namespace) -> int:
                 )
             print(
                 "warning: --onspd-path omitted; skipping borough, outcode, "
-                "council tax, and broadband layers",
+                "council tax, broadband, GP, and hospital layers",
                 file=sys.stderr,
             )
             council_tax_source: str | Path | None = None

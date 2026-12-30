@@ -43,7 +43,7 @@ _OSM = """<?xml version="1.0" encoding="UTF-8"?>
     <tag k="shop" v="supermarket"/><tag k="name" v="&lt;b&gt;Far&lt;/b&gt; Shop"/>
   </node>
   <node id="22" lat="51.4620" lon="-0.1370">
-    <tag k="amenity" v="hospital"/>
+    <tag k="leisure" v="fitness_centre"/>
   </node>
   <way id="100">
     <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
@@ -184,7 +184,7 @@ def test_names_come_from_the_right_source(tmp_path: Path) -> None:
     assert _name(areas[_IN_UNNAMED_PARK]["supermarket_walk_mins"]) == (
         "<b>Far</b> Shop"
     )
-    assert _name(areas[_IN_PARK]["hospital_walk_mins"]) == ""
+    assert _name(areas[_IN_PARK]["gym_walk_mins"]) == ""
 
 
 @pytest.mark.parametrize(
