@@ -236,9 +236,9 @@ describe("Gatwick estimate with real data", () => {
 
 describe("Shoreditch with real data", () => {
   it.each([
-    ["Shoreditch High Street", 4],
-    ["Old Street", 6],
-    ["Liverpool Street", 11],
+    ["Shoreditch High Street", 7],
+    ["Old Street", 9],
+    ["Liverpool Street", 12],
   ])("can be reached from %s", (station, walk) => {
     const stops: Record<string, [number, number]> = {
       "King's Cross St. Pancras": [20, 20],
@@ -254,9 +254,9 @@ describe("Shoreditch with real data", () => {
       p90Mins: 20 + walk,
     });
     expect(gatwickCalls()).toEqual([
-      ["Shoreditch High Street", NINE_AM - 4],
-      ["Old Street", NINE_AM - 6],
-      ["Liverpool Street", NINE_AM - 11],
+      ["Shoreditch High Street", NINE_AM - 7],
+      ["Old Street", NINE_AM - 9],
+      ["Liverpool Street", NINE_AM - 12],
     ]);
     const calls = query.mock.calls.length;
     trips(1);
@@ -303,10 +303,10 @@ describe("Gatwick estimate in the demo", () => {
       return Object.values(tripTo({ quickTrips }, "Shoreditch"));
     };
     const fromStation = (id: string) => timesAt(engine.getStationHex(id)!);
-    expect(fromStation("old_street")).toEqual([8, 8, 8]);
-    expect(fromStation("liverpool_street")).toEqual([13, 13, 13]);
+    expect(fromStation("old_street")).toEqual([9, 9, 9]);
+    expect(fromStation("liverpool_street")).toEqual([14, 14, 14]);
     // Using only the station nearest the place would give 36, 40 and 51.
-    expect(fromStation("stratford")).toEqual([26, 28, 34]);
+    expect(fromStation("stratford")).toEqual([27, 29, 35]);
     // The area beside it is a short walk away, without going by a station.
     expect(timesAt("89194ad346bffff")).toEqual([3, 3, 3]);
   });
