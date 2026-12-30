@@ -79,6 +79,18 @@ describe("propertyLinks", () => {
     expect(buildPropertyLinks("SW11", "1bed", 2600)[0]?.href).toBe(
       "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=2750",
     );
+    expect(buildPropertyLinks("SW11", "1bed", 3100)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=3500",
+    );
+    expect(buildPropertyLinks("SW11", "1bed", 3200)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=3500",
+    );
+    expect(buildPropertyLinks("SW11", "1bed", 3600)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=4000",
+    );
+    expect(buildPropertyLinks("SW11", "1bed", 3700)[0]?.href).toBe(
+      "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=4000",
+    );
   });
 
   it("omits bedroom params for 'all' and omits price caps when uncapped", () => {

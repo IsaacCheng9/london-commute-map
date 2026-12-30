@@ -11,7 +11,7 @@ const UK_OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
 // Standard Rightmove monthly rent dropdown options up to MAX_RENT_UNCAPPED_GBP.
 const RIGHTMOVE_MAX_PRICES = [
   100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1250, 1300,
-  1400, 1500, 1750, 2000, 2250, 2500, 2750, 3000, 3250, 3500, 3750, 4000,
+  1400, 1500, 1750, 2000, 2250, 2500, 2750, 3000, 3500, 4000,
 ] as const;
 
 /** Normalise and validate a UK postcode outcode (e.g. "sw4 " -> "SW4"). */
