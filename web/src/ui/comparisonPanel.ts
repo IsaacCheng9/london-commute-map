@@ -1015,7 +1015,7 @@ export class ComparisonPanel {
         `Borough rents${month ? ` (to ${month})` : ""}`,
         rentTrends.map(
           (trend) =>
-            trend && { text: trend.oneYear, sub: trend.fiveYear, rank: null },
+            trend && { text: trend.fiveYear, sub: trend.oneYear, rank: null },
         ),
         notes.rentTrend,
         "Not available",

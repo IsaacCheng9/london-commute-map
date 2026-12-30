@@ -1175,7 +1175,7 @@ describe("ComparisonPanel", () => {
     const row = root.querySelector('tr[data-metric="rent-trend"]')!;
     expect(row.querySelector("th")?.textContent).toBe("Borough rents (to Nov 2026)");
     expect([...row.querySelectorAll("td")].map((td) => td.textContent)).toEqual([
-      "\u22122% in a year+36% in 5 years",
+      "+36% in 5 years\u22122% in a year",
       "Not available",
     ]);
     expect(row.querySelector(".is-best")).toBeNull();

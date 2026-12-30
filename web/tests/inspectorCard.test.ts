@@ -1567,7 +1567,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     const row = render({ month: "2026-11", oneYearPct: 3.9, fiveYearPct: 39.1 });
     expect(row?.querySelector("dt")?.textContent).toBe("Borough rents");
     expect(row?.querySelector("dd")?.textContent).toBe(
-      "+4% in a year \u00b7 +39% in 5 years (to\u00a0Nov\u00a02026)",
+      "+39% in 5 years \u00b7 +4% in a year (to\u00a0Nov\u00a02026)",
     );
     expect(row?.querySelector("button")?.getAttribute("aria-description")).toContain(
       "whole borough, not just this area",

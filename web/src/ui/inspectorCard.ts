@@ -821,7 +821,7 @@ export class HexInspectorCard {
         label: "Borough rents",
         // Keep the month together when the figures fill the first line.
         value: change
-          ? `${change.oneYear} \u00b7 ${change.fiveYear} ${`(to ${change.month})`.replaceAll(" ", "\u00a0")}`
+          ? `${change.fiveYear} \u00b7 ${change.oneYear} ${`(to ${change.month})`.replaceAll(" ", "\u00a0")}`
           : "Not available",
         note: notes.rentTrend,
       });
