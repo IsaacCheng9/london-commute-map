@@ -2,7 +2,7 @@
 // report cards that means Strong standard or Exceptional for teaching.
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
 const school =
-  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected standard, the grade below, is not counted. It can be any type of London state school, so check it suits your child's age.";
+  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected standard, the grade below, is not counted. Outstanding means the top grade only, and leaves out some schools with older grades. Unless you choose a type, it can be any London state school, so check it suits your child's age.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 

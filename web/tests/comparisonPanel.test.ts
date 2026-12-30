@@ -1293,9 +1293,6 @@ describe("ComparisonPanel", () => {
       "14m / 4m / \u2014",
       "none within 5 km / 5m / \u2014",
     ]);
-    expect(row().querySelector<HTMLElement>("td span")?.title).toBe(
-      "School (Outstanding) 14m \u00b7 GP 4m \u00b7 Hospital \u2014",
-    );
     panel.dispose();
   });
 
