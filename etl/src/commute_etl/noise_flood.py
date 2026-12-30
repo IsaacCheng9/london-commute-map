@@ -3,7 +3,7 @@
 The official maps change about once a year, so the weekly build reads the small
 summary stored beside this module. Recreate it from the `etl` directory with:
 
-    uv run --with pillow python -m commute_etl.noise_flood
+    uv run python -m commute_etl.noise_flood
 """
 
 import csv

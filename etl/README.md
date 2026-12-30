@@ -332,7 +332,7 @@ uv run commute-etl neighbourhood build \
 These official maps change about once a year, so the build reads a 180 KB summary, `src/commute_etl/noise_flood.csv.gz`, instead of downloading about 170 MB each week. Recreate it when Defra or the Environment Agency updates a map (about 2 minutes):
 
 ```bash
-uv run --with pillow python -m commute_etl.noise_flood
+uv run python -m commute_etl.noise_flood
 ```
 
 Nothing changes if a download fails. Areas missing from the file, or with too little mapped land, are stored as `255` (unknown), never as quiet or low risk.
