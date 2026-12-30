@@ -89,8 +89,6 @@ export function getRouteTravelCost(
   if (rides.some((leg) => leg.mode === "river_bus")) {
     return { gbp: null, note: "Travelcards do not cover River Bus" };
   }
-  // Any Travelcard also covers buses, and trams when it includes Zones 3 to 6,
-  // which every tram and rail interchange is in. Only rail sets the zones.
   const railLegs = rides.filter(
     (leg) => leg.mode !== "bus" && leg.mode !== "tram",
   );
@@ -99,6 +97,8 @@ export function getRouteTravelCost(
   }
 
   const zones: string[] = [];
+  // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
+  if (rides.some((leg) => leg.mode === "tram")) zones.push("3/4/5/6");
   for (const leg of railLegs) {
     // Without the stops passed on the way, a ride through Zone 1 could look
     // like one that avoids it, so give no price instead of one too low.

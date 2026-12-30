@@ -189,6 +189,34 @@ describe("getRouteTravelCost", () => {
     });
   });
 
+  const tram = leg("Wimbledon Tram", "West Croydon", [], "tram");
+  const bus109 = {
+    ...leg("West Croydon (Bus)", "Brixton (Bus)", [], "bus"),
+    routeName: "109",
+  };
+
+  it("uses a Bus & Tram Pass for the tram alone or with a bus", () => {
+    const pass = { gbp: 100.3, note: "Bus & Tram Pass" };
+    expect(getRouteTravelCost([tram], 5)).toEqual(pass);
+    expect(getRouteTravelCost([tram, bus109], 5)).toEqual(pass);
+  });
+
+  it("covers the tram with a Travelcard that already includes Zone 5", () => {
+    const train = leg("West Croydon", "Norwood Junction", [], "overground");
+    expect(getRouteTravelCost([tram, train], 5)).toEqual({
+      gbp: 128.7,
+      note: "Zones 4-5 Travelcard",
+    });
+  });
+
+  it("includes Zone 3 when a bus connects a tram to the Zone 1-2 Tube", () => {
+    const tube = leg("Brixton", "Victoria", ["Stockwell", "Vauxhall", "Pimlico"]);
+    expect(getRouteTravelCost([tram, bus109, tube], 5)).toEqual({
+      gbp: 201.6,
+      note: "Zones 1-3 Travelcard",
+    });
+  });
+
   it("charges nothing for a walk", () => {
     expect(getRouteTravelCost([], 12).gbp).toBe(0);
   });
