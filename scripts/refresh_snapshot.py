@@ -1455,13 +1455,17 @@ def resolve_crime_input(
 def _download_neighbourhood(store: R2Store, key: str, staging_dir: Path) -> Path:
     """Download `neighbourhood.bin` and the `places.bin` beside it, if any.
 
-    `build_snapshot` then checks that the two files belong together.
+    Fetch the manifest beside them too, so that `build_snapshot` can check
+    that the files belong together.
     """
     staged = staging_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
     store.download_file(key, staged)
-    places_key = f"{key.rpartition('/')[0]}/{SNAPSHOT_PLACES_FILE}"
-    if _r2_key_exists(store, places_key):
-        store.download_file(places_key, staging_dir / SNAPSHOT_PLACES_FILE)
+    # Keep the slash with the folder, because a root-level file has neither.
+    folder = key[: key.rfind("/") + 1]
+    if _r2_key_exists(store, folder + SNAPSHOT_PLACES_FILE):
+        for filename in (SNAPSHOT_PLACES_FILE, SNAPSHOT_MANIFEST_FILE):
+            if _r2_key_exists(store, folder + filename):
+                store.download_file(folder + filename, staging_dir / filename)
     return staged
 
 

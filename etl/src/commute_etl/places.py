@@ -3,6 +3,8 @@
 `places.bin` holds one gzipped table of places, plus an index into it for each
 area and figure. It lists areas in the order of the `neighbourhood.bin` built
 with it, and carries that file's SHA-256 so that a stale pair is never used.
+The manifest carries the SHA-256 of `places.bin` itself, because two builds can
+have the same walking times but different names.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import struct
 import unicodedata
 import zlib
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Any, NamedTuple
 
 PLACES_BIN_MAGIC = b"LCMP"
@@ -199,13 +200,3 @@ def parse_places(
         }
     except (struct.error, zlib.error, IndexError, UnicodeDecodeError) as exc:
         raise ValueError(f"Malformed LCMP data: {exc}") from exc
-
-
-def read_matching_places(neighbourhood_path: Path, places_path: Path) -> bytes | None:
-    """Return a pre-built `places.bin`, or None when it is missing or stale."""
-    try:
-        data = places_path.read_bytes()
-        parse_places(data, neighbourhood_path.read_bytes())
-    except OSError, ValueError:
-        return None
-    return data

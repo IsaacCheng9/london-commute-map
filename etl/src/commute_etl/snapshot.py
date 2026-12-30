@@ -67,7 +67,7 @@ from commute_etl.neighbourhood import (
     parse_neighbourhood_binary,
     read_neighbourhood_bin,
 )
-from commute_etl.places import parse_places, read_matching_places
+from commute_etl.places import parse_places
 from commute_etl.r2 import R2Store
 from commute_etl.rent_trends import fetch_rent_trends, parse_rent_trends
 from commute_etl.rents import (
@@ -194,8 +194,9 @@ class SnapshotManifest:
             when False).
         has_neighbourhood: Whether optional `neighbourhood.bin` is bundled
             (omitted from JSON when False).
-        has_places: Whether optional `places.bin` is bundled (omitted from
-            JSON when False).
+        places_sha256: SHA-256 of the optional `places.bin` (omitted from
+            JSON when None). It tells apart two builds that have the same
+            walking times but different names.
         rent_trends: Optional borough rent changes (omitted from JSON when
             None). They live here because they are only about 3 KB.
     """
@@ -213,7 +214,7 @@ class SnapshotManifest:
     has_buses: bool = False
     has_crime: bool = False
     has_neighbourhood: bool = False
-    has_places: bool = False
+    places_sha256: str | None = None
     rent_trends: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -238,8 +239,8 @@ class SnapshotManifest:
             payload["hasCrime"] = True
         if self.has_neighbourhood:
             payload["hasNeighbourhood"] = True
-        if self.has_places:
-            payload["hasPlaces"] = True
+        if self.places_sha256 is not None:
+            payload["placesSha256"] = self.places_sha256
         if self.rent_trends is not None:
             payload["rentTrends"] = self.rent_trends
         return payload
@@ -986,9 +987,14 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             )
         has_neighbourhood = raw_has_neighbourhood
 
-    has_places = raw.get("hasPlaces", False)
-    if not isinstance(has_places, bool):
-        raise ValueError("Invalid snapshot manifest: 'hasPlaces' must be a boolean")
+    places_sha256 = raw.get("placesSha256")
+    if "placesSha256" in raw and not (
+        isinstance(places_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", places_sha256)
+    ):
+        raise ValueError(
+            "Invalid snapshot manifest: 'placesSha256' must be 64 lowercase "
+            "hexadecimal characters"
+        )
 
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
@@ -1004,11 +1010,30 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         has_buses=has_buses,
         has_crime=has_crime,
         has_neighbourhood=has_neighbourhood,
-        has_places=has_places,
+        places_sha256=places_sha256,
         rent_trends=(
             parse_rent_trends(raw["rentTrends"]) if "rentTrends" in raw else None
         ),
     )
+
+
+def _read_matching_places(neighbourhood_path: Path) -> bytes | None:
+    """Return the `places.bin` beside a file, or None if missing or stale.
+
+    Check it against the `manifest.json` beside them too, if there is one,
+    because `neighbourhood.bin` stays the same when only a name changes.
+    """
+    manifest_path = neighbourhood_path.with_name(SNAPSHOT_MANIFEST_FILE)
+    try:
+        data = neighbourhood_path.with_name(SNAPSHOT_PLACES_FILE).read_bytes()
+        parse_places(data, neighbourhood_path.read_bytes())
+        if manifest_path.exists():
+            manifest = parse_snapshot_manifest(json.loads(manifest_path.read_bytes()))
+            if manifest.places_sha256 != hashlib.sha256(data).hexdigest():
+                return None
+    except OSError, ValueError:
+        return None
+    return data
 
 
 def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
@@ -1042,8 +1067,9 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         (`hasNeighbourhood`); when present, `neighbourhood.num_hexes > 0`,
         at least one hex has populated data, and at least one H3 cell overlaps
         `h3_walks.bin` when `walks.num_hexes > 0`
-      - `places.bin` presence matches `manifest.has_places` (`hasPlaces`);
-        when present, it was built with this exact `neighbourhood.bin`
+      - `places.bin` is present only with `manifest.places_sha256`
+        (`placesSha256`) and matches it; when present, it was built with this
+        exact `neighbourhood.bin`
 
     Args:
         snapshot_dir: Directory containing the snapshot files.
@@ -1329,21 +1355,27 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         nb_num_hexes = nb_table.num_hexes
 
     places_path = snapshot_dir / SNAPSHOT_PLACES_FILE
-    if places_path.is_file() != manifest.has_places:
+    if places_path.is_file() != (manifest.places_sha256 is not None):
         raise ValueError(
-            f"{SNAPSHOT_PLACES_FILE} presence does not match manifest hasPlaces "
-            f"({manifest.has_places}): {places_path}"
+            f"{SNAPSHOT_PLACES_FILE} presence does not match manifest "
+            f"placesSha256 ({manifest.places_sha256}): {places_path}"
         )
-    if manifest.has_places:
+    if manifest.places_sha256 is not None:
         if not nb_present:
             raise ValueError(f"{SNAPSHOT_PLACES_FILE} needs a neighbourhood.bin")
         places_payload = places_path.read_bytes()
         parse_places(places_payload, nb_path.read_bytes())
+        places_sha256 = hashlib.sha256(places_payload).hexdigest()
+        if places_sha256 != manifest.places_sha256:
+            raise ValueError(
+                f"{SNAPSHOT_PLACES_FILE} does not match manifest placesSha256: "
+                f"{places_path}"
+            )
         files[SNAPSHOT_PLACES_FILE] = SnapshotFileInfo(
             filename=SNAPSHOT_PLACES_FILE,
             path=places_path,
             size_bytes=len(places_payload),
-            sha256=hashlib.sha256(places_payload).hexdigest(),
+            sha256=places_sha256,
         )
 
     return ValidatedSnapshot(
@@ -2339,13 +2371,13 @@ def build_snapshot(
             shutil.copyfile(neighbourhood_bin_path, staged_neighbourhood)
             neighbourhood_table = read_neighbourhood_bin(staged_neighbourhood)
             prebuilt_places = neighbourhood_bin_path.with_name(SNAPSHOT_PLACES_FILE)
-            places_bytes = read_matching_places(staged_neighbourhood, prebuilt_places)
+            places_bytes = _read_matching_places(neighbourhood_bin_path)
             if places_bytes is not None:
                 staged_places.write_bytes(places_bytes)
             elif prebuilt_places.exists():
                 print(
                     f"warning: leaving out {prebuilt_places}, which does not "
-                    "match its neighbourhood.bin",
+                    "match the neighbourhood.bin or manifest.json beside it",
                     file=sys.stderr,
                 )
 
@@ -2403,7 +2435,11 @@ def build_snapshot(
             has_buses=include_buses,
             has_crime=include_crime,
             has_neighbourhood=include_neighbourhood,
-            has_places=include_places,
+            places_sha256=(
+                hashlib.sha256(staged_places.read_bytes()).hexdigest()
+                if include_places
+                else None
+            ),
             rent_trends=rent_trends,
         )
         staged_manifest.write_text(
@@ -2644,7 +2680,7 @@ def publish_snapshot(
         stale_keys.extend(
             f"{base_key}/{SNAPSHOT_NEIGHBOURHOOD_FILE}" for base_key, _ in targets
         )
-    if not validated.manifest.has_places:
+    if validated.manifest.places_sha256 is None:
         stale_keys.extend(
             f"{base_key}/{SNAPSHOT_PLACES_FILE}" for base_key, _ in targets
         )

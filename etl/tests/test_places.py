@@ -22,7 +22,6 @@ from commute_etl.places import (
     clean_name,
     osm_place,
     parse_places,
-    read_matching_places,
     serialize_places,
 )
 from commute_etl.walks import haversine_m
@@ -63,6 +62,7 @@ Latest OEIF overall effectiveness,Curriculum and teaching
 3,Top All-through,Secondary,4,51.4650,-0.1400,1,NULL
 4,Good Sixth Form,Secondary,16,51.4617,-0.1425,2,NULL
 5,Good Special,Special,5,51.4900,-0.1400,2,NULL
+"""
 type _Ring = list[tuple[float, float]]
 # Open to the east, so that the middle of its bounding box is outside.
 _CURVED: _Ring = [
@@ -75,11 +75,10 @@ _CURVED: _Ring = [
     (51.505, -0.092),
     (51.505, -0.108),
 ]
-"""
 _IN_PARK = h3_int.latlng_to_cell(51.4615, -0.1425, 9)
 _IN_UNNAMED_PARK = h3_int.latlng_to_cell(51.4715, -0.1425, 9)
-_AT_PARK = h3_int.latlng_to_cell(51.5, -0.1, 9)
 _OUTSIDE = h3_int.latlng_to_cell(51.4640, -0.1360, 9)
+_AT_PARK = h3_int.latlng_to_cell(51.5, -0.1, 9)
 _FAR = h3_int.latlng_to_cell(51.6000, 0.2000, 9)
 
 
@@ -117,6 +116,7 @@ def _build(
         },
     )
 
+
 def _write_parks(path: Path, parks: dict[str, list[_Ring]]) -> Path:
     """Write named parks, each an outer ring followed by any holes."""
     nodes: list[str] = []
@@ -152,7 +152,6 @@ def _square(half: float, lat: float = 51.5, lon: float = -0.1) -> _Ring:
     ]
 
 
-
 def _name(entry: tuple[Place | None, int]) -> str | None:
     return entry[0].name if entry[0] is not None else None
 
@@ -186,6 +185,7 @@ def test_names_come_from_the_right_source(tmp_path: Path) -> None:
         "<b>Far</b> Shop"
     )
     assert _name(areas[_IN_PARK]["hospital_walk_mins"]) == ""
+
 
 @pytest.mark.parametrize(
     ("rings", "holes"),
@@ -241,7 +241,6 @@ def test_named_park_wins_where_parks_overlap(tmp_path: Path, named_first: bool) 
     assert table.park_walk_mins == (0,)
 
 
-
 def test_each_school_choice_names_its_own_school(tmp_path: Path) -> None:
     """Follow the minimum rating and type, and record each school's own."""
     _, _, areas = _build(tmp_path)
@@ -279,7 +278,6 @@ def test_places_file_rejects_other_builds_and_damage(tmp_path: Path) -> None:
     """Refuse a file from another build, and one that is cut or altered."""
     out, places_out, _ = _build(tmp_path)
     data, neighbourhood = places_out.read_bytes(), out.read_bytes()
-    assert read_matching_places(out, places_out) == data
     with pytest.raises(ValueError, match="different neighbourhood.bin"):
         parse_places(data, neighbourhood + b"x")
 
@@ -298,10 +296,6 @@ def test_places_file_rejects_other_builds_and_damage(tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError):
             parse_places(damaged, neighbourhood)
-
-    places_out.write_bytes(data[:-20])
-    assert read_matching_places(out, places_out) is None
-    assert read_matching_places(out, tmp_path / "missing.bin") is None
 
 
 def test_serialize_places_rejects_bad_columns() -> None:

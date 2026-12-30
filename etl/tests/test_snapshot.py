@@ -34,6 +34,7 @@ from commute_etl.neighbourhood import (
     read_neighbourhood_bin,
     serialize_neighbourhood_binary,
 )
+from commute_etl.places import Place, parse_places, serialize_places
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
 from commute_etl.snapshot import (
@@ -51,6 +52,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_FILES,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
     SNAPSHOT_PLACES_FILE,
+    SnapshotManifest,
     _derive_modes,
     _normalize_prefix,
     build_snapshot,
@@ -4157,7 +4159,9 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
 
     raw_manifest = json.loads((built_dir / "manifest.json").read_text(encoding="utf-8"))
     assert raw_manifest["hasNeighbourhood"] is True
-    assert raw_manifest["hasPlaces"] is True
+    assert raw_manifest["placesSha256"] == (
+        hashlib.sha256((built_dir / SNAPSHOT_PLACES_FILE).read_bytes()).hexdigest()
+    )
     assert "neighbourhood" in raw_manifest["sources"]
 
     # Same-file overwrite guard rejects copying out_dir/neighbourhood.bin.
@@ -4186,7 +4190,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
         (built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
     )
     # The matching places.bin beside it comes too.
-    assert copied.manifest.has_places is True
+    assert copied.manifest.places_sha256 == result.manifest.places_sha256
     assert (prebuilt_dir / SNAPSHOT_PLACES_FILE).read_bytes() == (
         (built_dir / SNAPSHOT_PLACES_FILE).read_bytes()
     )
@@ -4267,10 +4271,46 @@ def test_places_file_must_match_its_neighbourhood_file(
         neighbourhood_pm25_source=nb_inputs["pm25"],
         snapshot_id="2026-12-28",
     )
-    assert built.manifest.has_places is True
+    assert built.manifest.places_sha256 is not None
+    nb_path = snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
+    places_path = snap_dir / SNAPSHOT_PLACES_FILE
+    manifest_path = snap_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    def copy(name: str) -> SnapshotManifest:
+        return build_snapshot(
+            out_dir=tmp_path / name,
+            stop_times_path=stop_times,
+            osm_path=osm,
+            neighbourhood_bin_path=nb_path,
+            snapshot_id="2026-12-28",
+        ).manifest
+
+    # Change the names but no walking time, as when a school is renamed.
+    places = parse_places(places_path.read_bytes(), nb_path.read_bytes())
+    renamed = {
+        column: [Place(51.5, -0.1, "New Name")] * len(row)
+        for column, row in places.items()
+    }
+    places_path.write_bytes(serialize_places(renamed, nb_path.read_bytes()))
+    with pytest.raises(ValueError, match="does not match manifest placesSha256"):
+        publish_snapshot(snapshot_dir=snap_dir, dry_run=True)
+    assert copy("renamed").places_sha256 is None
+    assert "leaving out" in capsys.readouterr().err
+
+    # An older manifest names no places.bin, so don't trust one beside it.
+    del manifest["placesSha256"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert copy("older").places_sha256 is None
+    # Without a manifest, only neighbourhood.bin can be checked.
+    manifest_path.unlink()
+    assert copy("no-manifest").places_sha256 == (
+        hashlib.sha256(places_path.read_bytes()).hexdigest()
+    )
 
     # Change neighbourhood.bin alone, as if it came from another build.
-    nb_path = snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
+    manifest["placesSha256"] = hashlib.sha256(places_path.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     table = read_neighbourhood_bin(nb_path)
     nb_path.write_bytes(
         serialize_neighbourhood_binary(replace(table, noise_db=(1,) * table.num_hexes))
@@ -4278,25 +4318,19 @@ def test_places_file_must_match_its_neighbourhood_file(
     with pytest.raises(ValueError, match="different neighbourhood.bin"):
         validate_snapshot_dir(snap_dir)
 
-    copied = build_snapshot(
-        out_dir=tmp_path / "copied",
-        stop_times_path=stop_times,
-        osm_path=osm,
-        neighbourhood_bin_path=nb_path,
-        snapshot_id="2026-12-28",
-    )
-    assert copied.manifest.has_neighbourhood is True
-    assert copied.manifest.has_places is False
+    copied = copy("copied")
+    assert copied.has_neighbourhood is True
+    assert copied.places_sha256 is None
     assert not (tmp_path / "copied" / SNAPSHOT_PLACES_FILE).exists()
-    assert "does not match its neighbourhood.bin" in capsys.readouterr().err
+    assert "leaving out" in capsys.readouterr().err
 
     # The manifest must say whether the file is there.
-    (snap_dir / SNAPSHOT_PLACES_FILE).unlink()
-    with pytest.raises(ValueError, match="does not match manifest hasPlaces"):
+    places_path.unlink()
+    with pytest.raises(ValueError, match="presence does not match manifest"):
         validate_snapshot_dir(snap_dir)
-    manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
-    with pytest.raises(ValueError, match="'hasPlaces' must be a boolean"):
-        parse_snapshot_manifest({**manifest, "hasPlaces": "yes"})
+    for bad in (True, None, "", "A" * 64, "0" * 63):
+        with pytest.raises(ValueError, match="'placesSha256' must be"):
+            parse_snapshot_manifest({**manifest, "placesSha256": bad})
 
 
 def test_validate_snapshot_dir_neighbourhood_invariants_and_guards(

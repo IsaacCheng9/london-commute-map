@@ -4410,7 +4410,10 @@ def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
         {
             f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": nb_bytes,
             f"snapshots/latest/{SNAPSHOT_PLACES_FILE}": b"places",
+            "snapshots/latest/manifest.json": b"manifest",
             "custom/nb.bin": nb_bytes,
+            "nb.bin": nb_bytes,
+            SNAPSHOT_PLACES_FILE: b"root places",
         }
     )
 
@@ -4446,6 +4449,7 @@ def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
     assert src_r2 == f"r2:snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
     # Bring the names along, and manage without them when there are none.
     assert p_r2.with_name(SNAPSHOT_PLACES_FILE).read_bytes() == b"places"
+    assert p_r2.with_name("manifest.json").read_bytes() == b"manifest"
 
     p_custom, src_custom = rs.resolve_neighbourhood_input(
         build_neighbourhood=False,
@@ -4458,6 +4462,17 @@ def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
     assert p_custom is not None and p_custom.read_bytes() == nb_bytes
     assert src_custom == "r2:custom/nb.bin"
     assert not p_custom.with_name(SNAPSHOT_PLACES_FILE).exists()
+
+    p_root, src_root = rs.resolve_neighbourhood_input(
+        build_neighbourhood=False,
+        neighbourhood_bin="r2://nb.bin",
+        reuse_r2_neighbourhood=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s4-root",
+        store=store,
+    )
+    assert p_root is not None and src_root == "r2:nb.bin"
+    assert p_root.with_name(SNAPSHOT_PLACES_FILE).read_bytes() == b"root places"
 
     assert rs.resolve_neighbourhood_input(
         build_neighbourhood=False,
