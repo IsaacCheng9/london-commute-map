@@ -836,4 +836,48 @@ describe("hexLayer", () => {
     expect(noCrimeSummary.reachableHexes).toBe(3);
     expect(noCrimeSummary.affordableHexes).toBe(3);
   });
+
+  it("mutes crime-excluded missing-rent cells on the rent overlay while keeping within-limit missing-rent cells in NO_RENT_FILL", () => {
+    const base = isochrone.cells[0]!;
+    const missingRentCells = [
+      {
+        ...base,
+        h3Index: isochrone.cells[0]!.h3Index,
+        p90Mins: 30,
+        medianRentGbp: 0,
+        medianRent1BedGbp: 0,
+        crimeRatePer1k: 140,
+      },
+      {
+        ...base,
+        h3Index: isochrone.cells[1]!.h3Index,
+        p90Mins: 30,
+        medianRentGbp: 0,
+        medianRent1BedGbp: 0,
+        crimeRatePer1k: 50,
+      },
+    ];
+
+    const geo = buildHexGeoJson(missingRentCells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+      maxCrimePer1k: 80,
+      hasCrime: true,
+    });
+
+    const excludedMissingRent = geo.features[0]!.properties;
+    const allowedMissingRent = geo.features[1]!.properties;
+    expect(excludedMissingRent.withinCrimeLimit).toBe(false);
+    expect(allowedMissingRent.withinCrimeLimit).toBe(true);
+
+    const paintRent = (props: HexFeatureProperties) => ({
+      color: evaluate(getHexFillColorExpression("rent"), props),
+      opacity: evaluate(getHexFillOpacityExpression("rent"), props),
+      outline: evaluate(getHexOutlineColorExpression(), props),
+    });
+
+    expect(paintRent(excludedMissingRent)).toEqual(RENT_EXCLUDED_FILL);
+    expect(paintRent(allowedMissingRent)).toEqual(NO_RENT_FILL);
+  });
 });

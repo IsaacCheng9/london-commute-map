@@ -1725,7 +1725,7 @@ export class ControlPanel {
 
     const excludedLabel =
       rentCapped && crimeCapped
-        ? "Excluded by Rent / Crime Filter"
+        ? "Excluded by Filters"
         : rentCapped
           ? "Excluded by Rent Filter"
           : crimeCapped

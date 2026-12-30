@@ -59,6 +59,7 @@ export interface HexFeatureProperties {
   readonly activeMins: number;
   readonly reachable: boolean;
   readonly withinBudget: boolean;
+  readonly withinCrimeLimit: boolean;
   readonly scheduledMins: number;
   readonly p50Mins: number;
   readonly p90Mins: number;
@@ -149,13 +150,13 @@ export function buildHexGeoJson(
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
+    const withinCrimeLimit = isWithinCrimeLimit(
+      cell.crimeRatePer1k ?? 0,
+      options.maxCrimePer1k,
+      options.hasCrime,
+    );
     const withinBudget =
-      isWithinRentBudget(activeRentGbp, options.maxRentGbp) &&
-      isWithinCrimeLimit(
-        cell.crimeRatePer1k,
-        options.maxCrimePer1k,
-        options.hasCrime,
-      );
+      isWithinRentBudget(activeRentGbp, options.maxRentGbp) && withinCrimeLimit;
     const fragilityMins =
       cell.scheduledMins !== null && cell.p90Mins !== null
         ? Math.max(0, cell.p90Mins - cell.scheduledMins)
@@ -169,6 +170,7 @@ export function buildHexGeoJson(
         activeMins: active ?? -1,
         reachable,
         withinBudget,
+        withinCrimeLimit,
         scheduledMins: cell.scheduledMins ?? -1,
         p50Mins: cell.p50Mins ?? -1,
         p90Mins: cell.p90Mins ?? -1,
@@ -425,6 +427,8 @@ function matchHexState(
       "case",
       IS_UNREACHABLE,
       values.unreachable,
+      ["!", ["get", "withinCrimeLimit"]],
+      values.rentExcluded,
       ["==", ["get", "medianRentGbp"], 0],
       values.noData,
       ["!", ["get", "withinBudget"]],

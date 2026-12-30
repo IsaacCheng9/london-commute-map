@@ -1594,9 +1594,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       { ...state, maxRentGbp: 2000, maxCrimePer1k: 80 },
       EMPTY_SUMMARY,
     );
-    expect(legendKeys.textContent).toBe(
-      "UnreachableExcluded by Rent / Crime Filter",
-    );
+    expect(legendKeys.textContent).toBe("UnreachableExcluded by Filters");
 
     // No-crime snapshot suppresses the crime exclusion legend key.
     panel.update(

@@ -6956,4 +6956,85 @@ describe("station access mode and max access time app wiring", () => {
       "Top areas (2)",
     );
   });
+
+  it("wires ShortlistPanel sort clicks to URL state, Reset, and survives subsequent filter updates", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    window.history.replaceState(null, "", "/");
+
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    port = new TestWorker();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route();
+    listeners.get("style.load")?.({});
+
+    const bestBtn = el('[data-shortlist-sort="best"]') as HTMLButtonElement;
+    const cheapestBtn = el('[data-shortlist-sort="rent"]') as HTMLButtonElement;
+    const fastestBtn = el(
+      '[data-shortlist-sort="commute"]',
+    ) as HTMLButtonElement;
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
+    const rentSlider = el("#rent-slider") as HTMLInputElement;
+
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking Best match updates URL, enables Reset on a sort-only change, and survives a rent filter update.
+    bestBtn.click();
+    expect(window.location.search).toBe("?sort=best");
+    expect(resetBtn.disabled).toBe(false);
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    rentSlider.value = "2100";
+    rentSlider.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?rent=2100&sort=best");
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    rentSlider.value = "4000";
+    rentSlider.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?sort=best");
+    expect(resetBtn.disabled).toBe(false);
+
+    // Clicking Fastest updates URL, keeps Reset enabled on a sort-only change, and survives a cutoff filter update.
+    fastestBtn.click();
+    expect(window.location.search).toBe("?sort=commute");
+    expect(resetBtn.disabled).toBe(false);
+    expect(fastestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    cutoffSlider.value = "45";
+    cutoffSlider.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?cutoff=45&sort=commute");
+    expect(fastestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    cutoffSlider.value = "60";
+    cutoffSlider.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?sort=commute");
+    expect(resetBtn.disabled).toBe(false);
+
+    // Clicking Cheapest omits sort from the URL and disables Reset once all state is back at defaults.
+    cheapestBtn.click();
+    expect(window.location.search).toBe("");
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(resetBtn.disabled).toBe(true);
+  });
 });
