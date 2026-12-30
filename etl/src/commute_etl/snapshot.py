@@ -2112,6 +2112,18 @@ def build_snapshot(
         # 4c. Build or copy and validate optional neighbourhood.bin.
         neighbourhood_table: NeighbourhoodTable | None = None
         if build_neighbourhood:
+            if (
+                neighbourhood_osm_path is None
+                and osm_paths is not None
+                and len(osm_paths) > 1
+            ):
+                print(
+                    f"warning: {len(osm_paths)} --osm extracts provided "
+                    "without --neighbourhood-osm; using only the first "
+                    f"extract ({osm_paths[0].name}) for neighbourhood "
+                    "amenities",
+                    file=sys.stderr,
+                )
             effective_nb_osm = (
                 neighbourhood_osm_path
                 if neighbourhood_osm_path is not None

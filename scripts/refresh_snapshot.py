@@ -57,6 +57,10 @@ from commute_etl.neighbourhood import (
     DEFAULT_NO2_URL,
     DEFAULT_PM25_URL,
     NeighbourhoodSourceError,
+    load_council_tax,
+    load_defra_pcm_grid,
+    load_ofcom_broadband_coverage,
+    load_ofcom_broadband_performance,
     load_onspd_postcodes,
 )
 from commute_etl.r2 import R2Store
@@ -927,8 +931,8 @@ def resolve_neighbourhood_input(
     preserves `<prefix>/latest/neighbourhood.bin` from R2 if present.
 
     Args:
-        build_neighbourhood: Whether `build_snapshot` builds `neighbourhood.bin`
-            fresh.
+        build_neighbourhood: Whether `build_snapshot` builds a fresh
+            `neighbourhood.bin`.
         neighbourhood_bin: Optional local path or `r2`/`r2://<key>` specifier.
         reuse_r2_neighbourhood: Whether to preserve
             `<prefix>/latest/neighbourhood.bin` from R2 when neither
@@ -1007,30 +1011,23 @@ def _validate_remote_onspd_file(path: Path, source_label: str) -> None:
 
 def _resolve_neighbourhood_onspd(
     *,
-    spec: str | None,
+    spec: str,
+    r2_key: str | None = None,
     cache_dir: Path | None,
     staging_dir: Path,
     store: R2Store | None,
     client: httpx.Client | None = None,
-) -> Path | None:
-    """Resolve an optional ONSPD source from local path, HTTP(S) URL, or R2.
+) -> Path:
+    """Resolve a validated ONSPD source from disk, HTTP(S) URL, or R2.
 
-    For HTTP(S) URLs, downloads are staged to a temporary file and validated
-    via `load_onspd_postcodes` before atomic promotion into `cache_dir`.
-    Corrupted cached files are unlinked and retried once. Download, archive,
-    and parse/empty errors are wrapped into `NeighbourhoodSourceError`.
+    Caller validates that `spec` is non-empty, local files exist, and R2 keys
+    exist with credentials. For HTTP(S) URLs, downloads are staged and
+    validated via `load_onspd_postcodes` before atomic promotion into
+    `cache_dir`; corrupted cache files are unlinked and retried once, and
+    remote errors are wrapped into `NeighbourhoodSourceError`.
     """
-    if spec is None or not spec.strip():
-        return None
-    cleaned = spec.strip()
-    r2_key = _parse_explicit_r2_spec(cleaned, label="--neighbourhood-onspd")
     if r2_key is not None:
-        if store is None:
-            raise ValueError(
-                f"--neighbourhood-onspd {cleaned!r} requires R2 credentials"
-            )
-        if not _r2_key_exists(store, r2_key):
-            raise ValueError(f"--neighbourhood-onspd not found in R2: {r2_key}")
+        assert store is not None
         dest_dir = staging_dir / "neighbourhood_onspd"
         dest_dir.mkdir(parents=True, exist_ok=True)
         filename = Path(r2_key).name or "onspd.parquet"
@@ -1038,8 +1035,8 @@ def _resolve_neighbourhood_onspd(
         store.download_file(r2_key, target)
         return target
 
-    if _is_http_url(cleaned):
-        name = _url_basename(cleaned, "onspd.zip")
+    if _is_http_url(spec):
+        name = _url_basename(spec, "onspd.zip")
         suffix = f".tmp{Path(name).suffix}"
 
         def _fetch_stage_validate(dest_dir: Path, dest_path: Path, prefix: str) -> Path:
@@ -1053,7 +1050,7 @@ def _resolve_neighbourhood_onspd(
             tmp_path = Path(tmp_name)
             try:
                 try:
-                    download_file(cleaned, tmp_path, client=client)
+                    download_file(spec, tmp_path, client=client)
                 except (
                     httpx.HTTPError,
                     httpx.InvalidURL,
@@ -1062,9 +1059,9 @@ def _resolve_neighbourhood_onspd(
                     OSError,
                 ) as exc:
                     raise NeighbourhoodSourceError(
-                        f"Failed to download ONSPD source {cleaned}: {exc}"
+                        f"Failed to download ONSPD source {spec}: {exc}"
                     ) from exc
-                _validate_remote_onspd_file(tmp_path, cleaned)
+                _validate_remote_onspd_file(tmp_path, spec)
                 os.replace(tmp_path, dest_path)
             except BaseException:
                 tmp_path.unlink(missing_ok=True)
@@ -1072,7 +1069,7 @@ def _resolve_neighbourhood_onspd(
             return dest_path
 
         if cache_dir is not None:
-            digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+            digest = hashlib.sha256(spec.encode("utf-8")).hexdigest()[:16]
             cache_path = cache_dir / f"{digest}_{name}"
             if cache_path.exists():
                 if cache_path.is_dir():
@@ -1087,7 +1084,7 @@ def _resolve_neighbourhood_onspd(
                         "and re-fetching once from %s.",
                         cache_path,
                         exc,
-                        cleaned,
+                        spec,
                     )
                     cache_path.unlink(missing_ok=True)
                 else:
@@ -1098,10 +1095,58 @@ def _resolve_neighbourhood_onspd(
         dest_dir = staging_dir / "neighbourhood_onspd"
         return _fetch_stage_validate(dest_dir, dest_dir / name, ".onspd_")
 
-    local_path = Path(cleaned)
-    if not local_path.is_file():
-        raise ValueError(f"--neighbourhood-onspd file does not exist: {local_path}")
-    return local_path
+    return Path(spec)
+
+
+def _prewarm_remote_neighbourhood_sources(
+    *,
+    has_onspd: bool,
+    council_tax_source: str | None,
+    no2_source: str | None,
+    pm25_source: str | None,
+    broadband_coverage_source: str | None,
+    broadband_performance_source: str | None,
+    cache_dir: Path,
+    client: httpx.Client | None,
+) -> None:
+    """Pre-fetch and validate remote neighbourhood feeds into `cache_dir`.
+
+    Downloads each configured HTTP(S) feed once before `build_snapshot` so
+    upstream outages trigger fallback before expensive OSM/bus builds, while
+    `build_snapshot` reuses the cached files without redundant downloads.
+    """
+    eff_no2 = no2_source if no2_source is not None else DEFAULT_NO2_URL
+    eff_pm25 = pm25_source if pm25_source is not None else DEFAULT_PM25_URL
+    if _is_http_url(eff_no2):
+        load_defra_pcm_grid(eff_no2, cache_dir=cache_dir, client=client)
+    if _is_http_url(eff_pm25):
+        load_defra_pcm_grid(eff_pm25, cache_dir=cache_dir, client=client)
+    if has_onspd:
+        eff_ct = (
+            council_tax_source
+            if council_tax_source is not None
+            else DEFAULT_COUNCIL_TAX_URL
+        )
+        eff_bb_cov = (
+            broadband_coverage_source
+            if broadband_coverage_source is not None
+            else DEFAULT_BROADBAND_COVERAGE_URL
+        )
+        eff_bb_perf = (
+            broadband_performance_source
+            if broadband_performance_source is not None
+            else DEFAULT_BROADBAND_PERFORMANCE_URL
+        )
+        if _is_http_url(eff_ct):
+            load_council_tax(eff_ct, cache_dir=cache_dir, client=client)
+        if _is_http_url(eff_bb_cov):
+            load_ofcom_broadband_coverage(
+                eff_bb_cov, cache_dir=cache_dir, client=client
+            )
+        if eff_bb_perf is not None and _is_http_url(eff_bb_perf):
+            load_ofcom_broadband_performance(
+                eff_bb_perf, cache_dir=cache_dir, client=client
+            )
 
 
 def _has_remote_neighbourhood_sources(
@@ -1965,13 +2010,48 @@ def refresh_snapshot(
                 store=active_store,
             )
 
-        if active_build_neighbourhood and nb_onspd_spec is not None:
+        if active_build_neighbourhood:
+            if nb_onspd_spec is not None:
+                try:
+                    resolved_nb_onspd = _resolve_neighbourhood_onspd(
+                        spec=nb_onspd_spec,
+                        r2_key=nb_onspd_r2_key,
+                        cache_dir=neighbourhood_cache_dir,
+                        staging_dir=staging_dir,
+                        store=active_store,
+                        client=client,
+                    )
+                except NeighbourhoodSourceError as exc:
+                    _fallback_neighbourhood(exc)
+            else:
+                logger.warning(
+                    "--neighbourhood-onspd omitted; skipping borough, "
+                    "outcode, council tax, and broadband layers in "
+                    "neighbourhood.bin."
+                )
+
+        effective_nb_cache_dir = neighbourhood_cache_dir
+        if active_build_neighbourhood and _has_remote_neighbourhood_sources(
+            has_onspd=resolved_nb_onspd is not None,
+            council_tax_source=neighbourhood_council_tax_source,
+            no2_source=neighbourhood_no2_source,
+            pm25_source=neighbourhood_pm25_source,
+            broadband_coverage_source=neighbourhood_broadband_coverage_source,
+            broadband_performance_source=(neighbourhood_broadband_performance_source),
+        ):
+            if effective_nb_cache_dir is None:
+                effective_nb_cache_dir = staging_dir / "neighbourhood_cache"
             try:
-                resolved_nb_onspd = _resolve_neighbourhood_onspd(
-                    spec=nb_onspd_spec,
-                    cache_dir=neighbourhood_cache_dir,
-                    staging_dir=staging_dir,
-                    store=active_store,
+                _prewarm_remote_neighbourhood_sources(
+                    has_onspd=resolved_nb_onspd is not None,
+                    council_tax_source=neighbourhood_council_tax_source,
+                    no2_source=neighbourhood_no2_source,
+                    pm25_source=neighbourhood_pm25_source,
+                    broadband_coverage_source=(neighbourhood_broadband_coverage_source),
+                    broadband_performance_source=(
+                        neighbourhood_broadband_performance_source
+                    ),
+                    cache_dir=effective_nb_cache_dir,
                     client=client,
                 )
             except NeighbourhoodSourceError as exc:
@@ -2125,7 +2205,7 @@ def refresh_snapshot(
                         else None
                     ),
                     neighbourhood_cache_dir=(
-                        neighbourhood_cache_dir if active_build_neighbourhood else None
+                        effective_nb_cache_dir if active_build_neighbourhood else None
                     ),
                     neighbourhood_client=(
                         client if active_build_neighbourhood else None
@@ -2136,16 +2216,20 @@ def refresh_snapshot(
                     built_at_utc=now_utc,
                 )
                 if active_build_neighbourhood:
-                    _validate_remote_neighbourhood_result(
-                        built_snapshot,
-                        has_onspd=resolved_nb_onspd is not None,
-                        council_tax_source=neighbourhood_council_tax_source,
-                        no2_source=neighbourhood_no2_source,
-                        pm25_source=neighbourhood_pm25_source,
-                        broadband_coverage_source=(
-                            neighbourhood_broadband_coverage_source
-                        ),
-                    )
+                    try:
+                        _validate_remote_neighbourhood_result(
+                            built_snapshot,
+                            has_onspd=resolved_nb_onspd is not None,
+                            council_tax_source=neighbourhood_council_tax_source,
+                            no2_source=neighbourhood_no2_source,
+                            pm25_source=neighbourhood_pm25_source,
+                            broadband_coverage_source=(
+                                neighbourhood_broadband_coverage_source
+                            ),
+                        )
+                    except NeighbourhoodSourceError:
+                        (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).unlink(missing_ok=True)
+                        raise
                 break
             except NeighbourhoodSourceError as exc:
                 if not active_build_neighbourhood:
@@ -2280,20 +2364,14 @@ def format_markdown_summary(result: RefreshResult) -> str:
 
     nb_manifest_source = manifest.sources.get("neighbourhood")
     if manifest.has_neighbourhood:
-        nb_parts = [
-            part
-            for part in (
-                result.neighbourhood_source
-                if result.neighbourhood_source != "omitted"
-                else None,
-                f"`{nb_manifest_source}`" if nb_manifest_source else None,
-            )
-            if part is not None
-        ]
-        nb_source_suffix = f"; source: {', '.join(nb_parts)}" if nb_parts else ""
+        nb_source = (
+            f"{result.neighbourhood_source}, `{nb_manifest_source}`"
+            if nb_manifest_source
+            else result.neighbourhood_source
+        )
         neighbourhood_summary_row = (
             f"| Neighbourhood H3 hexes | {snapshot.neighbourhood_served_hexes:,}/"
-            f"{snapshot.neighbourhood_num_hexes:,}{nb_source_suffix} |"
+            f"{snapshot.neighbourhood_num_hexes:,}; source: {nb_source} |"
         )
     else:
         neighbourhood_summary_row = (

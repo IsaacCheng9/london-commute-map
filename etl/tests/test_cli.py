@@ -1727,7 +1727,7 @@ def test_main_snapshot_build_dispatches_neighbourhood_flags(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Dispatch neighbourhood flags and print neighbourhood summary and digest."""
+    """Dispatch neighbourhood flags and print summary and SHA-256 digest."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     recorded_calls: list[dict[str, Any]] = []
     out_dir = tmp_path / "snap_nb"
@@ -1865,7 +1865,7 @@ def test_main_snapshot_build_dispatches_neighbourhood_flags(
     assert recorded_calls[1]["neighbourhood_cache_dir"] is None
     capsys.readouterr()
 
-    # Conflicting --build-neighbourhood + --neighbourhood-bin returns exit code 2.
+    # Conflicting --build-neighbourhood + --neighbourhood-bin returns 2.
     monkeypatch.undo()
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     code_conflict = cli.main(

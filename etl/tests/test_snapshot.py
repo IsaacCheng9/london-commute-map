@@ -3356,7 +3356,7 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         update_latest=True,
         store=store,
     )
-    # With cycles and buses present, absent crime.bin and neighbourhood.bin are deleted.
+    # With cycles and buses present, absent crime/neighbourhood bins delete.
     assert client.delete_log == [
         [
             f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
@@ -3910,7 +3910,7 @@ def test_build_snapshot_validates_local_crime_sources_upfront(
 def _write_sample_neighbourhood_inputs(
     tmp_path: Path,
 ) -> dict[str, Path]:
-    """Write minimal local ONSPD, Council Tax, Defra, and Ofcom CSV fixtures."""
+    """Write local ONSPD, Council Tax, Defra, and Ofcom CSV fixtures."""
     onspd_csv = tmp_path / "onspd.csv"
     onspd_csv.write_text(
         "pcds,lat,lon,lad25cd\n"
@@ -3965,7 +3965,7 @@ def _write_sample_neighbourhood_inputs(
 def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
     tmp_path: Path,
 ) -> None:
-    """Bundle neighbourhood.bin via build or pre-built, validate, and publish."""
+    """Bundle neighbourhood.bin from build or pre-built, validate, publish."""
     stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
     osm = _write_sample_osm(tmp_path / "mini.osm")
     nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
@@ -4003,7 +4003,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
     assert raw_manifest["hasNeighbourhood"] is True
     assert "neighbourhood" in raw_manifest["sources"]
 
-    # Same-file overwrite guard rejects copying out_dir/neighbourhood.bin into itself.
+    # Same-file overwrite guard rejects copying out_dir/neighbourhood.bin.
     with pytest.raises(ValueError, match="would overwrite input"):
         build_snapshot(
             out_dir=built_dir,
@@ -4013,7 +4013,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
             snapshot_id="2026-12-28",
         )
 
-    # Pre-built neighbourhood.bin round-trips cleanly and preserves custom source.
+    # Pre-built neighbourhood.bin round-trips and keeps custom source label.
     prebuilt_dir = tmp_path / "snap_prebuilt_nb"
     copied = build_snapshot(
         out_dir=prebuilt_dir,
@@ -4058,7 +4058,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
         for key in batch
     )
 
-    # Rebuild in-place without neighbourhood removes local file and R2 stale keys.
+    # Rebuild without neighbourhood removes local file and stale R2 keys.
     rebuilt = build_snapshot(
         out_dir=built_dir,
         stop_times_path=stop_times,
@@ -4088,7 +4088,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
 def test_validate_snapshot_dir_neighbourhood_invariants_and_guards(
     tmp_path: Path,
 ) -> None:
-    """Reject hasNeighbourhood mismatches, bad neighbourhood.bin, and bad flags."""
+    """Reject bad hasNeighbourhood, neighbourhood.bin, and CLI flag combos."""
     base_manifest = {
         "schemaVersion": 1,
         "snapshotId": "2026-12-28",
@@ -4151,7 +4151,7 @@ def test_validate_snapshot_dir_neighbourhood_invariants_and_guards(
     with pytest.raises(ValueError, match="contains 0 hexes"):
         validate_snapshot_dir(snap_dir)
 
-    # All-no-data neighbourhood.bin (served_hexes == 0) rejected even with overlap.
+    # All-no-data neighbourhood.bin (served_hexes == 0) fails validation.
     walk_hex = read_walks_bin(snap_dir / "h3_walks.bin").hex_h3_indices[0]
     (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).write_bytes(
         serialize_neighbourhood_binary(
@@ -4309,7 +4309,7 @@ def test_cli_snapshot_build_catches_neighbourhood_source_errors(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Ensure snapshot build CLI maps NeighbourhoodSourceError to exit code 1."""
+    """Ensure snapshot build CLI maps NeighbourhoodSourceError to exit 1."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
     osm = _write_sample_osm(tmp_path / "mini.osm")
@@ -4480,3 +4480,39 @@ def test_build_snapshot_reuses_postcodes_and_osm_and_overrides_nb_osm(
     assert overridden.neighbourhood_gym_hexes > 0
     assert overridden.neighbourhood_supermarket_hexes == 0
     assert "OSM" in overridden.manifest.sources["neighbourhood"]
+
+
+def test_build_snapshot_multi_osm_warns_without_neighbourhood_osm(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Warn to stderr when multiple --osm extracts omit --neighbourhood-osm."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+    osm_first = _write_sample_osm(tmp_path / "first.osm")
+    osm_second = tmp_path / "second.osm"
+    osm_second.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="901" lat="51.5310" lon="-0.1236">'
+        '<tag k="leisure" v="fitness_centre"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    result = build_snapshot(
+        out_dir=tmp_path / "snap_multi_osm_nb",
+        stop_times_path=stop_times,
+        osm_path=(osm_first, osm_second),
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="multi-osm-nb",
+    )
+    err = capsys.readouterr().err
+    assert "2 --osm extracts provided without --neighbourhood-osm" in err
+    assert "first.osm" in err
+    assert result.neighbourhood_gym_hexes == 0
