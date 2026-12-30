@@ -802,6 +802,7 @@ export class ComparisonPanel {
 
       const headWrap = document.createElement("div");
       headWrap.className = "comparison-col__head";
+      headWrap.dataset.name = entry.name;
 
       const selectBtn = document.createElement("button");
       selectBtn.type = "button";

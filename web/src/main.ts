@@ -188,6 +188,11 @@ function isOnePanelViewport(): boolean {
   return isMobileViewport() || isCompactViewport();
 }
 
+function getLayout(): "phone" | "compact" | "wide" {
+  if (isMobileViewport()) return "phone";
+  return isCompactViewport() ? "compact" : "wide";
+}
+
 /** Return whether a control is on screen, assuming so in older browsers. */
 function isShown(el: Element): boolean {
   return (
@@ -1576,7 +1581,13 @@ function bootstrap(): void {
     refreshControlPanel();
   }
 
+  let layout = getLayout();
+
   function handleLayoutChange(): void {
+    // Paper is often narrower than the window, but printing must not change
+    // the panels. The screen reports its own layout again afterwards.
+    if (window.matchMedia("print").matches || layout === getLayout()) return;
+    layout = getLayout();
     // Skip controls that were already hidden or removed before the resize.
     const lost = lastFocused;
     const wasShown = lost?.isConnected && !lost.closest("[hidden]");

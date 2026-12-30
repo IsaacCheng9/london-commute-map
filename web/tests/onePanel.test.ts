@@ -62,6 +62,7 @@ vi.mock("maplibre-gl", () => {
 
 let compact = true;
 let phone = false;
+let printing = false;
 let onLayoutChange: Map<string, () => void>;
 let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
@@ -104,9 +105,10 @@ function resize(to: "phone" | "compact" | "wide"): void {
   phone = to === "phone";
   compact = to === "compact";
   const focused = document.activeElement as HTMLElement;
-  if (!focused.checkVisibility()) focused.blur();
+  // Printing neither drops the focus nor resizes the map.
+  if (!printing && !focused.checkVisibility()) focused.blur();
   for (const query of crossed) onLayoutChange.get(query)!();
-  listeners.get("resize")!({});
+  if (!printing) listeners.get("resize")!({});
 }
 
 /** Lay the panels out as Chrome does at 960x1080, which jsdom cannot. */
@@ -156,6 +158,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   compact = true;
   phone = false;
+  printing = false;
   onLayoutChange = new Map();
   map.easeTo.mockClear();
   map.fitBounds.mockReset();
@@ -165,9 +168,11 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError())));
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches:
-      query === COMPACT_QUERY
-        ? compact
-        : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
+      query === "print"
+        ? printing
+        : query === COMPACT_QUERY
+          ? compact
+          : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
     // Keep the last listener, as the map also has one for its own controls.
     addEventListener: (_: string, listener: () => void) =>
       onLayoutChange.set(query, listener),
@@ -295,6 +300,56 @@ it("keeps every panel's state when the window is resized", async () => {
   resize("compact");
   expect(el(".comparison-tray__close").textContent).toBe("Back to details");
   expect(window.location.search).toBe(link);
+});
+
+it.each([
+  ["wide", "phone"],
+  ["wide", "compact"],
+  ["compact", "phone"],
+  ["phone", "compact"],
+] as const)("keeps a %s screen as it was after printing", async (screen, paper) => {
+  await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
+  resize(screen);
+  placePanels();
+  const focused = el(
+    screen === "phone" ? ".mobile-chip--compare" : ".comparison-tray__close",
+  );
+  focused.focus();
+  map.fitBounds.mockClear();
+  const look = () => [
+    window.location.search,
+    shell().value,
+    el("#inspector-card").hidden,
+    el(".comparison-tray").hidden,
+    focused.textContent,
+    document.activeElement === focused,
+  ];
+  const before = look();
+  printing = true;
+  resize(paper);
+  // Paper shows what is open, so nothing may close while it is laid out.
+  expect(look()).toEqual(before);
+  printing = false;
+  resize(screen);
+  expect(look()).toEqual(before);
+
+  // Nor may the next refresh move a map that the user has moved since.
+  map.project.mockImplementation(() => ({ x: 480, y: window.innerHeight - 50 }));
+  el(".comparison-tray__full").click();
+  press("Escape");
+  expect(map.fitBounds).not.toHaveBeenCalled();
+});
+
+it("prints details that the comparison covers, and before it", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const print = css.slice(css.indexOf("@media print {"));
+  expect(print).toContain(
+    ".app-shell > .inspector-card { visibility: visible; }",
+  );
+  expect(print).toContain(
+    ".inspector-card:not([hidden]) ~ .comparison-panel--expanded { break-before: page; }",
+  );
+  expect(print).toMatch(/\.comparison-tray \{ position: static;/);
 });
 
 const full = () => el(".comparison-tray__full");
