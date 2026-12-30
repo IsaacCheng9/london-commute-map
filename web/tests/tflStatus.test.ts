@@ -362,7 +362,42 @@ describe("canonical line matching and helpers", () => {
 describe("fetchTflStatus and TflStatusPoller", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it("resolves VITE_TFL_STATUS_URL and falls back to the default URL when blank", async () => {
+    vi.stubEnv("VITE_TFL_STATUS_URL", "https://proxy.example.test/tfl");
+    expect(resolveTflStatusUrl()).toBe("https://proxy.example.test/tfl");
+    expect(resolveTflStatusUrl("https://override.example.test/tfl")).toBe(
+      "https://override.example.test/tfl",
+    );
+
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([
+        {
+          id: "victoria",
+          name: "Victoria",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+      ]),
+    );
+    const snapshot = await fetchTflStatus({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(snapshot).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://proxy.example.test/tfl",
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    );
+
+    vi.stubEnv("VITE_TFL_STATUS_URL", "   ");
+    expect(resolveTflStatusUrl()).toBe(DEFAULT_TFL_STATUS_URL);
   });
 
   it("fetches and parses live status and degrades silently on errors, 500, bad JSON, or timeout", async () => {
@@ -475,14 +510,14 @@ describe("fetchTflStatus and TflStatusPoller", () => {
         },
       ]),
     );
-    const updates: number[] = [];
+    const updates: Array<number | null> = [];
     const loadingEvents: boolean[] = [];
 
     const poller = new TflStatusPoller({
       fetchImpl: fetchMock as unknown as typeof fetch,
       refreshIntervalMs: 300_000,
       now: () => currentNow,
-      onUpdate: (snap) => updates.push(snap.lines.length),
+      onUpdate: (snap) => updates.push(snap ? snap.lines.length : null),
       onLoadingChange: (loading) => loadingEvents.push(loading),
     });
 
@@ -524,6 +559,39 @@ describe("fetchTflStatus and TflStatusPoller", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("emits null via onUpdate when a later refresh fails so callers clear stale status", async () => {
+    let shouldFail = false;
+    const fetchMock = vi.fn(async () => {
+      if (shouldFail) {
+        return jsonResponse({ message: "upstream failure" }, 500);
+      }
+      return jsonResponse([
+        {
+          id: "northern",
+          name: "Northern",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 6, statusSeverityDescription: "Severe Delays" },
+          ],
+        },
+      ]);
+    });
+    const snapshots: Array<number | null> = [];
+    const poller = new TflStatusPoller({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      onUpdate: (snap) => snapshots.push(snap ? snap.lines.length : null),
+    });
+
+    await poller.refresh();
+    expect(snapshots).toEqual([1]);
+
+    shouldFail = true;
+    await poller.refresh();
+    expect(snapshots).toEqual([1, null]);
+
+    poller.dispose();
   });
 });
 

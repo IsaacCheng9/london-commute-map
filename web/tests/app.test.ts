@@ -3114,7 +3114,9 @@ describe("station access mode and max access time app wiring", () => {
     const target: EventTarget = window;
     for (const [type, listener] of vi.mocked(target.addEventListener).mock
       .calls) {
-      if (type === "keydown") target.removeEventListener(type, listener);
+      if (type === "keydown" || type === "pagehide") {
+        target.removeEventListener(type, listener);
+      }
     }
     window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
@@ -7830,6 +7832,63 @@ describe("live TfL disruption status integration", () => {
     },
   ];
 
+  const sampleTransitNetwork = {
+    lines: {
+      type: "FeatureCollection" as const,
+      features: [
+        {
+          type: "Feature" as const,
+          properties: {
+            lineName: "Northern",
+            mode: "tube" as const,
+            color: "#000000",
+          },
+          geometry: {
+            type: "LineString" as const,
+            coordinates: [
+              [-0.142, 51.539],
+              [-0.133, 51.528],
+            ] as const,
+          },
+        },
+        {
+          type: "Feature" as const,
+          properties: {
+            lineName: "DLR",
+            mode: "dlr" as const,
+            color: "#00A4A7",
+          },
+          geometry: {
+            type: "LineString" as const,
+            coordinates: [
+              [-0.056, 51.511],
+              [-0.088, 51.513],
+            ] as const,
+          },
+        },
+        {
+          type: "Feature" as const,
+          properties: {
+            lineName: "Victoria",
+            mode: "tube" as const,
+            color: "#0098D4",
+          },
+          geometry: {
+            type: "LineString" as const,
+            coordinates: [
+              [-0.1238, 51.5308],
+              [-0.1415, 51.5152],
+            ] as const,
+          },
+        },
+      ],
+    },
+    stations: {
+      type: "FeatureCollection" as const,
+      features: [],
+    },
+  };
+
   async function flushMicrotasks(turns = 6): Promise<void> {
     for (let i = 0; i < turns; i += 1) {
       await Promise.resolve();
@@ -7867,7 +7926,9 @@ describe("live TfL disruption status integration", () => {
     const target: EventTarget = window;
     for (const [type, listener] of vi.mocked(target.addEventListener).mock
       .calls) {
-      if (type === "keydown") target.removeEventListener(type, listener);
+      if (type === "keydown" || type === "pagehide") {
+        target.removeEventListener(type, listener);
+      }
     }
     window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
@@ -7908,6 +7969,7 @@ describe("live TfL disruption status integration", () => {
       type: "INIT_READY",
       requestId: initReq.requestId,
       engineSource: "wasm",
+      transitNetwork: sampleTransitNetwork,
     });
     await route("wasm", [h3Index], ["Tube", "DLR"]);
     listeners.get("style.load")?.({});
@@ -7917,12 +7979,41 @@ describe("live TfL disruption status integration", () => {
     const statusRoot = el(".tfl-status");
     const toggleBtn = el(".tfl-status__toggle") as HTMLButtonElement;
     const popover = el(".tfl-status__popover");
+    const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
+    const covPopover = el(".coverage-badge__popover");
+    const shortlistToggle = el(".shortlist-toggle") as HTMLButtonElement;
+    const shortlistDrawer = el("#shortlist-drawer");
+    const mobileSheetToggle = el(
+      ".control-panel__mobile-toggle",
+    ) as HTMLButtonElement;
     expect(statusRoot.hidden).toBe(false);
     expect(toggleBtn.textContent).toBe("TfL Live: 2 disrupted");
     expect(el(".tfl-status__dot--severe")).not.toBeNull();
     expect(popover.hidden).toBe(true);
 
-    // Clicking opens popover and sets aria-expanded; clicking coverage closes TfL popover and vice versa.
+    // Map transit-network-lines GeoJSON source receives liveSeverity and liveStatus.
+    const enrichedLines = sourceSetData
+      .get("transit-network-lines")
+      ?.mock.calls.at(-1)?.[0] as {
+      features: Array<{ properties: Record<string, unknown> }>;
+    };
+    expect(enrichedLines.features[0]?.properties).toMatchObject({
+      lineName: "Northern",
+      liveSeverity: "severe",
+      liveStatus: "Severe Delays",
+    });
+    expect(enrichedLines.features[1]?.properties).toMatchObject({
+      lineName: "DLR",
+      liveSeverity: "minor",
+      liveStatus: "Minor Delays",
+    });
+    expect(enrichedLines.features[2]?.properties).toMatchObject({
+      lineName: "Victoria",
+      liveSeverity: "good",
+      liveStatus: "Good Service",
+    });
+
+    // Clicking opens popover and mutually dismisses CoverageBadge popover.
     toggleBtn.click();
     expect(popover.hidden).toBe(false);
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
@@ -7930,6 +8021,33 @@ describe("live TfL disruption status integration", () => {
     expect(popover.textContent).toContain("Severe Delays");
     expect(popover.textContent).toContain("Signal failure at Camden Town.");
     expect(popover.textContent).toContain("Updated ");
+
+    covToggle.click();
+    expect(popover.hidden).toBe(true);
+    expect(covPopover.hidden).toBe(false);
+
+    toggleBtn.click();
+    expect(covPopover.hidden).toBe(true);
+    expect(popover.hidden).toBe(false);
+
+    // Opening TfL popover collapses an open shortlist drawer and mobile filters sheet.
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(popover.hidden).toBe(true);
+    toggleBtn.click();
+    expect(shortlistDrawer.hidden).toBe(true);
+    expect(popover.hidden).toBe(false);
+
+    mobileSheetToggle.click();
+    expect(el("#control-panel").classList.contains("control-panel--expanded")).toBe(
+      true,
+    );
+    expect(popover.hidden).toBe(true);
+    toggleBtn.click();
+    expect(el("#control-panel").classList.contains("control-panel--expanded")).toBe(
+      false,
+    );
+    expect(popover.hidden).toBe(false);
 
     // Escape closes popover and restores focus to pill without bubbling.
     const refreshBtn = el(".tfl-status__refresh") as HTMLButtonElement;
@@ -8087,5 +8205,127 @@ describe("live TfL disruption status integration", () => {
 
       window.dispatchEvent(new Event("pagehide"));
     }
+  });
+
+  it("clears stale pill, inspector badges, and map live statuses when a later refresh fails", async () => {
+    let shouldFail = false;
+    const fetchMock = vi.fn(async () => {
+      if (shouldFail) {
+        return new Response("Internal Server Error", { status: 500 });
+      }
+      return new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      transitNetwork: sampleTransitNetwork,
+    });
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+    listeners.get("style.load")?.({});
+    await flushMicrotasks();
+
+    // Open inspector with a disrupted leg and verify live status is active everywhere.
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    const baseExp = engine.explainHex(
+      explainReq.h3Index,
+      explainReq.mode,
+      explainReq.trip,
+      explainReq.pinA,
+      explainReq.pinB,
+    );
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: {
+        ...baseExp,
+        legs: [
+          {
+            routeName: "Northern line to Golders Green",
+            mode: "tube",
+            fromStop: "Camden Town",
+            toStop: "Euston",
+            durationMins: 5,
+            cancelRatePct: 2.0,
+            p90DelayMins: 6,
+          },
+        ],
+      },
+    });
+
+    expect(el(".tfl-status").hidden).toBe(false);
+    expect(document.querySelectorAll(".leg-live-badge")).toHaveLength(1);
+    const beforeLines = sourceSetData
+      .get("transit-network-lines")
+      ?.mock.calls.at(-1)?.[0] as {
+      features: Array<{ properties: Record<string, unknown> }>;
+    };
+    expect(beforeLines.features[0]?.properties.liveSeverity).toBe("severe");
+
+    // Failing refresh clears stale status across pill, open inspector, and map lines.
+    shouldFail = true;
+    (el(".tfl-status__toggle") as HTMLButtonElement).click();
+    (el(".tfl-status__refresh") as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(el(".tfl-status").hidden).toBe(true);
+    expect(el(".tfl-status__popover").hidden).toBe(true);
+    expect(document.querySelectorAll(".leg-live-badge")).toHaveLength(0);
+    const clearedLines = sourceSetData
+      .get("transit-network-lines")
+      ?.mock.calls.at(-1)?.[0] as {
+      features: Array<{ properties: Record<string, unknown> }>;
+    };
+    expect(clearedLines.features[0]?.properties.liveSeverity).toBeUndefined();
+    expect(clearedLines.features[0]?.properties.liveStatus).toBeUndefined();
+  });
+
+  it("preserves TfL status poller across bfcache pagehide and disposes on true unload", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+    });
+    await route("wasm");
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Persisted pagehide (bfcache) must not dispose the poller.
+    const persistedPageHide = new Event("pagehide");
+    Object.defineProperty(persistedPageHide, "persisted", { value: true });
+    window.dispatchEvent(persistedPageHide);
+
+    const toggleBtn = el(".tfl-status__toggle") as HTMLButtonElement;
+    const refreshBtn = el(".tfl-status__refresh") as HTMLButtonElement;
+    toggleBtn.click();
+    refreshBtn.click();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // A later non-persisted pagehide disposes cleanly.
+    window.dispatchEvent(new Event("pagehide"));
+    refreshBtn.click();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

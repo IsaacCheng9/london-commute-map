@@ -647,10 +647,10 @@ function bootstrap(): void {
   });
 
   const tflStatusPoller = new TflStatusPoller({
-    onUpdate: (snapshot: TflStatusSnapshot) => {
+    onUpdate: (snapshot: TflStatusSnapshot | null) => {
       liveTflStatus = snapshot;
       refreshTflStatusControl();
-      mapController.setLiveStatuses(snapshot.byLine);
+      mapController.setLiveStatuses(snapshot?.byLine ?? null);
       refreshOpenInspector();
     },
     onLoadingChange: (loading: boolean) => {
@@ -679,13 +679,14 @@ function bootstrap(): void {
     },
   });
 
-  window.addEventListener(
-    "pagehide",
-    () => {
-      tflStatusPoller.dispose();
-    },
-    { once: true },
-  );
+  const handlePageHide = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      return;
+    }
+    window.removeEventListener("pagehide", handlePageHide);
+    tflStatusPoller.dispose();
+  };
+  window.addEventListener("pagehide", handlePageHide);
 
   const mobileTopChrome = document.createElement("div");
   mobileTopChrome.className = "mobile-top-chrome";

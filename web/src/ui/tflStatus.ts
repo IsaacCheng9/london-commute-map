@@ -45,7 +45,7 @@ export interface TflStatusPollerOptions {
   readonly fetchImpl?: typeof fetch;
   readonly doc?: Document;
   readonly now?: () => number;
-  readonly onUpdate: (snapshot: TflStatusSnapshot) => void;
+  readonly onUpdate: (snapshot: TflStatusSnapshot | null) => void;
   readonly onLoadingChange?: (loading: boolean) => void;
 }
 
@@ -626,7 +626,7 @@ export class TflStatusPoller {
   private readonly fetchImpl?: typeof fetch;
   private readonly doc: Document | undefined;
   private readonly now: () => number;
-  private readonly onUpdate: (snapshot: TflStatusSnapshot) => void;
+  private readonly onUpdate: (snapshot: TflStatusSnapshot | null) => void;
   private readonly onLoadingChange?: (loading: boolean) => void;
 
   private started = false;
@@ -710,7 +710,7 @@ export class TflStatusPoller {
       now: this.now,
     })
       .then((snapshot) => {
-        if (!this.disposed && snapshot !== null) {
+        if (!this.disposed) {
           this.onUpdate(snapshot);
         }
         return this.disposed ? null : snapshot;
