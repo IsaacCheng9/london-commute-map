@@ -91,7 +91,7 @@ interface HexGeometryMeta {
   readonly medianRent3BedGbp: number;
   readonly medianPriceKGbp: number;
   readonly crime: CrimeSummary;
-  readonly neighbourhood: NeighbourhoodSummary;
+  readonly neighbourhood?: NeighbourhoodSummary;
 }
 
 interface TransitPathResult {
@@ -873,18 +873,6 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     no2Ugm3: 16.9,
     pm25Ugm3: 8.6,
   },
-};
-
-const DEFAULT_DEMO_NEIGHBOURHOOD: StationNeighbourhoodProfile = {
-  boroughName: "Islington",
-  outcode: "N1",
-  councilTaxBandDGbp: 2010,
-  parkWalkMins: 5,
-  supermarketWalkMins: 3,
-  gymWalkMins: 4,
-  gigabitPct: 90,
-  no2Ugm3: 22.0,
-  pm25Ugm3: 9.8,
 };
 
 const LINES: Readonly<Record<string, LineProfile>> = {
@@ -2644,7 +2632,7 @@ export class LondonDemoEngine {
       readonly burglaryRobberyX10: number;
       readonly vehicleX10: number;
       readonly highFootfall: boolean;
-      readonly neighbourhood: NeighbourhoodSummary;
+      readonly neighbourhood?: NeighbourhoodSummary;
     }
 
     const rawHexes: RawDemoHex[] = [];
@@ -2729,73 +2717,74 @@ export class LondonDemoEngine {
         Math.round(residentialX10 * (1 + extraTheftFactor)),
       );
 
-      const nbProfile =
-        DEMO_STATION_NEIGHBOURHOOD[primary.station.id] ??
-        DEFAULT_DEMO_NEIGHBOURHOOD;
-      const distMinsOffset = Math.round(primary.distM / 450);
-      const parkWalkMins = Math.max(
-        1,
-        Math.min(
-          20,
-          nbProfile.parkWalkMins +
-            Math.round(deterministicUnitNoise(`${h3Index}:nb_park`) * 3),
-        ),
-      );
-      const supermarketWalkMins = Math.max(
-        1,
-        Math.min(
-          18,
-          nbProfile.supermarketWalkMins +
-            distMinsOffset +
-            Math.round(deterministicUnitNoise(`${h3Index}:nb_shop`) * 2),
-        ),
-      );
-      const gymWalkMins = Math.max(
-        1,
-        Math.min(
-          20,
-          nbProfile.gymWalkMins +
-            distMinsOffset +
-            Math.round(deterministicUnitNoise(`${h3Index}:nb_gym`) * 2),
-        ),
-      );
-      const gigabitPct = Math.max(
-        50,
-        Math.min(
-          100,
-          Math.round(
-            nbProfile.gigabitPct +
-              deterministicUnitNoise(`${h3Index}:nb_giga`) * 6,
+      const nbProfile = DEMO_STATION_NEIGHBOURHOOD[primary.station.id];
+      let neighbourhood: NeighbourhoodSummary | undefined;
+      if (nbProfile) {
+        const distMinsOffset = Math.round(primary.distM / 450);
+        const parkWalkMins = Math.max(
+          1,
+          Math.min(
+            20,
+            nbProfile.parkWalkMins +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_park`) * 3),
           ),
-        ),
-      );
-      const no2Ugm3 =
-        Math.round(
-          Math.max(
-            8,
-            nbProfile.no2Ugm3 +
-              deterministicUnitNoise(`${h3Index}:nb_no2`) * 2.4,
-          ) * 10,
-        ) / 10;
-      const pm25Ugm3 =
-        Math.round(
-          Math.max(
-            5,
-            nbProfile.pm25Ugm3 +
-              deterministicUnitNoise(`${h3Index}:nb_pm25`) * 0.8,
-          ) * 10,
-        ) / 10;
-      const neighbourhood: NeighbourhoodSummary = {
-        boroughName: nbProfile.boroughName,
-        outcode: nbProfile.outcode,
-        councilTaxBandDGbp: nbProfile.councilTaxBandDGbp,
-        parkWalkMins,
-        supermarketWalkMins,
-        gymWalkMins,
-        gigabitPct,
-        no2Ugm3,
-        pm25Ugm3,
-      };
+        );
+        const supermarketWalkMins = Math.max(
+          1,
+          Math.min(
+            18,
+            nbProfile.supermarketWalkMins +
+              distMinsOffset +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_shop`) * 2),
+          ),
+        );
+        const gymWalkMins = Math.max(
+          1,
+          Math.min(
+            20,
+            nbProfile.gymWalkMins +
+              distMinsOffset +
+              Math.round(deterministicUnitNoise(`${h3Index}:nb_gym`) * 2),
+          ),
+        );
+        const gigabitPct = Math.max(
+          50,
+          Math.min(
+            100,
+            Math.round(
+              nbProfile.gigabitPct +
+                deterministicUnitNoise(`${h3Index}:nb_giga`) * 6,
+            ),
+          ),
+        );
+        const no2Ugm3 =
+          Math.round(
+            Math.max(
+              8,
+              nbProfile.no2Ugm3 +
+                deterministicUnitNoise(`${h3Index}:nb_no2`) * 2.4,
+            ) * 10,
+          ) / 10;
+        const pm25Ugm3 =
+          Math.round(
+            Math.max(
+              5,
+              nbProfile.pm25Ugm3 +
+                deterministicUnitNoise(`${h3Index}:nb_pm25`) * 0.8,
+            ) * 10,
+          ) / 10;
+        neighbourhood = {
+          boroughName: nbProfile.boroughName,
+          outcode: nbProfile.outcode,
+          councilTaxBandDGbp: nbProfile.councilTaxBandDGbp,
+          parkWalkMins,
+          supermarketWalkMins,
+          gymWalkMins,
+          gigabitPct,
+          no2Ugm3,
+          pm25Ugm3,
+        };
+      }
 
       // Match the illustrative bedroom rent ratios in router-core fixtures.rs.
       rawHexes.push({
@@ -2815,7 +2804,7 @@ export class LondonDemoEngine {
         burglaryRobberyX10,
         vehicleX10,
         highFootfall,
-        neighbourhood,
+        ...(neighbourhood !== undefined ? { neighbourhood } : {}),
       });
     }
 
@@ -2872,7 +2861,9 @@ export class LondonDemoEngine {
           monthsCovered: DEMO_CRIME_MONTHS_COVERED,
           latestYearMonth: DEMO_CRIME_LATEST_YEAR_MONTH,
         },
-        neighbourhood: raw.neighbourhood,
+        ...(raw.neighbourhood !== undefined
+          ? { neighbourhood: raw.neighbourhood }
+          : {}),
       };
       hexCells.push(meta);
       hexById.set(raw.h3Index, meta);
@@ -3164,7 +3155,9 @@ export class LondonDemoEngine {
         medianPriceKGbp: hex.medianPriceKGbp,
         ...priceSample,
         crime: hex.crime,
-        neighbourhood: hex.neighbourhood,
+        ...(hex.neighbourhood !== undefined
+          ? { neighbourhood: hex.neighbourhood }
+          : {}),
         quickTrips,
         homeCoords,
         officeCoords,
@@ -3235,7 +3228,9 @@ export class LondonDemoEngine {
       medianPriceKGbp: hex.medianPriceKGbp,
       ...priceSample,
       crime: hex.crime,
-      neighbourhood: hex.neighbourhood,
+      ...(hex.neighbourhood !== undefined
+        ? { neighbourhood: hex.neighbourhood }
+        : {}),
       quickTrips,
       homeCoords,
       officeCoords,
