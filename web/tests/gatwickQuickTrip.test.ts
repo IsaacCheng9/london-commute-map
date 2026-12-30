@@ -337,7 +337,9 @@ describe("Gatwick estimate text", () => {
     expect(info.getAttribute("aria-description")).toBe(
       `${notes.trips} ${GATWICK_ESTIMATE_NOTE}`,
     );
-    expect(GATWICK_ESTIMATE_NOTE).toContain("doesn't include National Rail delays");
+    expect(GATWICK_ESTIMATE_NOTE).toContain(
+      "doesn't include delays to the Gatwick train",
+    );
     expect(
       [...host.querySelectorAll(".inspector-quick-trips__place")].map(
         (row) => row.textContent,

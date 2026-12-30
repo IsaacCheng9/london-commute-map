@@ -26,6 +26,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_rail:
+        description: "Add Elizabeth line, Overground and National Rail trains from gb-transit (if off, the published timetables have no trains)"
+        required: false
+        type: boolean
+        default: true
       build_crime:
         description: "Build crime.bin from data.police.uk and ONS Census 2021 TS001 (if off, non-dry-run publish removes any existing copy under the target prefixes)"
         required: false
@@ -132,6 +137,15 @@ jobs:
           path: .cache/neighbourhood
           key: neighbourhood-london-${{ steps.osm_cache.outputs.month }}
 
+      # Use a new key each run, because a cache is only saved when its key is new.
+      # Restore the newest earlier copy, in case today's download fails.
+      - name: Cache last good National Rail feed
+        uses: actions/cache@v4
+        with:
+          path: .cache/rail
+          key: gb-transit-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gb-transit-
+
       - name: Build and publish routing snapshot
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -139,6 +153,7 @@ jobs:
           INPUT_UPDATE_LATEST: ${{ inputs.update_latest }}
           INPUT_BUILD_CYCLES: ${{ inputs.build_cycles }}
           INPUT_BUILD_BUSES: ${{ inputs.build_buses }}
+          INPUT_BUILD_RAIL: ${{ inputs.build_rail }}
           INPUT_BUILD_CRIME: ${{ inputs.build_crime }}
           INPUT_BUILD_NEIGHBOURHOOD: ${{ inputs.build_neighbourhood }}
           NEIGHBOURHOOD_ONSPD_SOURCE: ${{ inputs.neighbourhood_onspd || vars.NEIGHBOURHOOD_ONSPD_SOURCE || '' }}
@@ -149,6 +164,7 @@ jobs:
           TFL_SERVICE_STATUS_SOURCE: ${{ inputs.tfl_service_status || vars.TFL_SERVICE_STATUS_SOURCE || '' }}
           TFL_OPERATED_SOURCE: ${{ inputs.tfl_operated || vars.TFL_OPERATED_SOURCE || '' }}
           R2_TFL_ARCHIVE_KEY: ${{ inputs.tfl_r2_fallback || vars.R2_TFL_ARCHIVE_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -180,6 +196,7 @@ jobs:
             update_latest="$INPUT_UPDATE_LATEST"
             build_cycles="$INPUT_BUILD_CYCLES"
             build_buses="$INPUT_BUILD_BUSES"
+            build_rail="$INPUT_BUILD_RAIL"
             build_crime="$INPUT_BUILD_CRIME"
             build_neighbourhood="$INPUT_BUILD_NEIGHBOURHOOD"
           else
@@ -187,6 +204,7 @@ jobs:
             update_latest="true"
             build_cycles="true"
             build_buses="true"
+            build_rail="true"
             build_crime="true"
             build_neighbourhood="true"
           fi
@@ -205,6 +223,10 @@ jobs:
 
           if [ "$build_buses" = "true" ]; then
             args+=(--build-buses)
+          fi
+
+          if [ "$build_rail" = "true" ]; then
+            args+=(--rail-gtfs latest --rail-gtfs-cache ../.cache/rail/gtfs-national-rail-only.zip)
           fi
 
           if [ "$build_crime" = "true" ]; then

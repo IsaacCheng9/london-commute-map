@@ -6752,6 +6752,45 @@ def _extract_workflow_run_blocks(workflow_text: str) -> list[str]:
     return blocks
 
 
+@pytest.mark.parametrize(
+    ("event", "build_rail"),
+    [("workflow_dispatch", "true"), ("workflow_dispatch", "false"), ("schedule", "")],
+)
+def test_snapshot_refresh_workflow_adds_trains_only_when_asked(
+    event: str, build_rail: str, tmp_path: Path
+) -> None:
+    """Run the workflow's script with a stand-in for uv that prints its input."""
+    workflow = Path(__file__).parents[2] / ".github/workflows/snapshot-refresh.yml"
+    text = workflow.read_text(encoding="utf-8")
+    script = next(
+        block for block in _extract_workflow_run_blocks(text) if "build_rail" in block
+    )
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
+    uv.chmod(0o755)
+    # Start every variable empty, as GitHub does for inputs left blank.
+    env = dict.fromkeys(re.findall(r"^ {10}([A-Z0-9_]+): ", text, re.MULTILINE), "")
+
+    proc = subprocess.run(
+        ["bash", "-c", script],
+        env=env
+        | {
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "EVENT_NAME": event,
+            "INPUT_BUILD_BUSES": "true",
+            "INPUT_BUILD_RAIL": build_rail,
+        },
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert "--build-buses" in proc.stdout
+    # Leave trains unchecked on scheduled runs, because docs/hosting.md tells
+    # people to change that setting to turn them off.
+    if event == "workflow_dispatch":
+        assert ("--rail-gtfs latest" in proc.stdout) is (build_rail == "true")
+
+
 def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
     """Validate snapshot-refresh.yml R2 fallback wiring and bash -n syntax."""
     workflow_path = (
@@ -6776,6 +6815,17 @@ def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
         'args+=(--neighbourhood-ofsted-csv "$NEIGHBOURHOOD_OFSTED_CSV")'
         in workflow_text
     )
+    # Match the script's flags.
+    rail = (
+        "--rail-gtfs latest --rail-gtfs-cache "
+        "../.cache/rail/gtfs-national-rail-only.zip"
+    )
+    assert f"args+=({rail})" in workflow_text
+    parsed = rs.build_parser().parse_args(rail.split())
+    assert parsed.rail_gtfs == "latest"
+    # A fixed key would never save a newer feed.
+    assert "key: gb-transit-${{ github.run_id }}" in workflow_text
+    assert "restore-keys: gb-transit-" in workflow_text
     assert "TFL_R2_FALLBACK" not in workflow_text
     assert "--tfl-r2-fallback" not in workflow_text
 
