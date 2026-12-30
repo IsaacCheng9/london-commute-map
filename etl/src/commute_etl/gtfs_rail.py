@@ -94,6 +94,8 @@ _REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "transfers": ("from_stop_id", "from_trip_id", "to_trip_id", "transfer_type"),
     "trips": ("route_id", "service_id", "trip_id"),
 }
+# The real feed unpacks to about 254 MB. Refuse to fill memory with far more.
+_MAX_UNPACKED_BYTES = 1_000_000_000
 _NEVER_BLANK = {
     *("arrival_time", "departure_time", "stop_sequence"),
     *("route_type", "stop_lat", "stop_lon"),
@@ -148,12 +150,14 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
         transfers are trains that split or join.
 
     Raises:
-        ValueError: If the zip, a file, a column, or a value is missing or
-            damaged.
+        ValueError: If the zip is far too large, or if it, a file, a column,
+            or a value is missing or damaged.
     """
     tables: dict[str, pl.DataFrame] = {}
     try:
         with zipfile.ZipFile(archive) as feed:
+            if sum(e.file_size for e in feed.infolist()) > _MAX_UNPACKED_BYTES:
+                raise ValueError(f"Rail feed {archive} is far too large to unpack")
             for name, columns in _REQUIRED_COLUMNS.items():
                 tables[name] = pl.read_csv(
                     io.BytesIO(feed.read(f"{name}.txt")),

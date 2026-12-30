@@ -70,6 +70,13 @@ describe("WelcomeGuide", () => {
     ).not.toBeNull();
   });
 
+  it("credits the rail timetable and calls its delays operator averages", () => {
+    mount();
+    const text = guide().textContent!;
+    expect(text).toContain("Rail Delivery Group data converted by gb-transit");
+    expect(text).toContain("averages for each train operator");
+  });
+
   it("reopens from About and remembers that it was closed", () => {
     mount();
     expect(guide().open).toBe(false);

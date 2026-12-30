@@ -126,6 +126,19 @@ uv run commute-etl rail timetable --gtfs \
 - Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
 - Replacement buses are left out. The feed does not mark bank holidays, so choose dates that avoid them and engineering work.
 
+To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. With rail, walks start from the connected street network, because many platforms are mapped as paths that lead nowhere. The refresh script also:
+
+- checks each download against its published checksum, which it must have, and rejects feeds that are far too large, take over five minutes to arrive, or have too few trains
+- tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
+- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
+- never copies the feed to R2
+
+Before the first snapshot with rail goes live:
+
+1. Settle the timetable licence with Rail Delivery Group.
+2. Deploy the website, so that it describes rail reliability as operator-level estimates. The routing engine and file formats have not changed, so an older website still loads the data, but its reliability note is wrong.
+3. Rebuild rents, crime and neighbourhood data with the snapshot. Copies reused from R2 do not cover areas that only rail makes reachable.
+
 ## Walking Times
 
 Download the streets of Greater London (about 130 MB) and any surrounding counties you need (such as Hertfordshire), then work out how far you can walk from each station:
@@ -170,7 +183,7 @@ uv run commute-etl delays build \
 - `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or directory from `tfl poll` or compacted daily R2 extracts; `--min-live-samples` sets the minimum live observations per `(line, window)` (default `50`).
 - Precedence per `(line, window)` runs from highest empirical fidelity to coarsest prior: live `tfl poll` overrides all priors once it reaches `--min-live-samples`; HSP supplies National Rail operators (and any non-live-poll overlaps); for TfL priors, `--tfl-service-status` beats `--ejt`, and `--tfl-operated` floors cancellation rates on `--tfl-service-status` or acts as fallback for lines lacking both (such as DLR).
 - `--profiles-out` writes a `.parquet` or `.json` profile mapping table for `commute-etl timetable build --delay-profiles`.
-- Rail lines from the gb-transit feed without any of the data above use their operator's average from the Office of Rail and Road (ORR). It covers [punctuality within 1, 3 and 15 minutes and cancellations](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/) (Tables 3133 and 3123) for the year to September 2026. These averages cover the operator's whole network and every time of day, so they are not specific to a line, station or train. ORR updates them each quarter; copy new figures into `_ORR_PERFORMANCE` in `delays.py`.
+- `snapshot build`, but not `delays build`, gives rail lines from the gb-transit feed without any of the data above their operator's average from the Office of Rail and Road (ORR). It covers [punctuality within 1, 3 and 15 minutes and cancellations](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/) (Tables 3133 and 3123) for the year to September 2026. These averages cover the operator's whole network and every time of day, so they are not specific to a line, station or train. ORR updates them each quarter; copy new figures into `_ORR_PERFORMANCE` in `delays.py`.
 
 ## Rents and Sale Prices
 

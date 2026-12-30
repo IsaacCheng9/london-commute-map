@@ -1,6 +1,8 @@
 """Unit and integration tests for commute_etl.housing_prep."""
 
+import time
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -947,6 +949,92 @@ def test_download_file_cleans_up_on_mid_stream_error(tmp_path: Path) -> None:
 
     assert dest.read_bytes() == b"original-content"
     assert [p.name for p in tmp_path.iterdir()] == ["data.csv"]
+
+
+def test_download_file_stops_a_slow_response_early(tmp_path: Path) -> None:
+    """Notice the deadline even if the data never fills a download chunk."""
+    sent = 0
+
+    class _SlowStream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            nonlocal sent
+            for _ in range(100):
+                time.sleep(0.005)
+                sent += 1
+                yield b"x"
+
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, stream=_SlowStream()))
+    with (
+        httpx.Client(transport=transport) as client,
+        pytest.raises(RuntimeError, match="longer than 0.05 s"),
+    ):
+        housing_prep.download_file(
+            "https://example.test/feed.zip",
+            tmp_path / "feed.zip",
+            client=client,
+            deadline_s=0.05,
+        )
+    assert sent < 100
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("response", "limits", "message"),
+    [
+        (
+            {"status_code": 200, "content": b"x" * 101},
+            {"max_bytes": 100},
+            "larger than 100 bytes",
+        ),
+        (
+            {"status_code": 503, "headers": {"Retry-After": "20"}},
+            {"deadline_s": 10.0},
+            "longer than 10 s",
+        ),
+    ],
+)
+def test_download_file_stops_at_its_limits(
+    tmp_path: Path, response: dict[str, Any], limits: dict[str, Any], message: str
+) -> None:
+    """Give up without a retry, a long wait, or damage to the existing file."""
+    dest = tmp_path / "feed.zip"
+    dest.write_bytes(b"original-content")
+    requests = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        return httpx.Response(**response)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(RuntimeError, match=message),
+    ):
+        housing_prep.download_file(
+            "https://example.test/feed.zip",
+            dest,
+            force=True,
+            client=client,
+            sleep=lambda _s: None,
+            **limits,
+        )
+    assert requests == 1
+    assert dest.read_bytes() == b"original-content"
+    assert list(tmp_path.iterdir()) == [dest]
+
+
+def test_download_file_accepts_a_body_at_the_size_limit(tmp_path: Path) -> None:
+    """Allow a response that is exactly as large as the limit."""
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"x" * 100))
+    with httpx.Client(transport=transport) as client:
+        result = housing_prep.download_file(
+            "https://example.test/feed.zip",
+            tmp_path / "feed.zip",
+            client=client,
+            max_bytes=100,
+            deadline_s=60.0,
+        )
+    assert result.bytes_written == 100
 
 
 def test_prepare_edge_cases_and_error_handling(tmp_path: Path) -> None:

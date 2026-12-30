@@ -1021,6 +1021,7 @@ def compute_walks_table(
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
     access_overhead_mins: float | None = None,
+    prefer_main_network: bool = False,
 ) -> WalksComputeResult:
     """Compute bounded H3 Resolution-9 access sheds for all stations.
 
@@ -1044,6 +1045,9 @@ def compute_walks_table(
         access_overhead_mins: Fixed station overhead in minutes added to
             network travel times (defaults to 0.0 in 'walk' mode and 2.0 in
             'cycle' mode).
+        prefer_main_network: In 'walk' mode, start from the main connected
+            street network where it is close enough, rather than from a
+            nearer path that leads nowhere, such as a mapped platform.
 
     Returns:
         WalksComputeResult containing the validated WalksTable and snap stats.
@@ -1079,7 +1083,7 @@ def compute_walks_table(
     speed_mps = resolved_speed_kmh * (1000.0 / 3600.0)
     overhead_secs = resolved_overhead_mins * 60.0
     max_walk_secs = max_walk_mins * 60.0
-    if access_mode == "cycle" and graph.coords:
+    if (access_mode == "cycle" or prefer_main_network) and graph.coords:
         scc_nodes = _largest_scc_nodes(graph)
         snap_coords = {
             node_id: coord
@@ -1089,6 +1093,13 @@ def compute_walks_table(
     else:
         snap_coords = graph.coords
     grid = _SpatialGridIndex(snap_coords, max_snap_m)
+    # Keep other paths for places that only a tunnel links to the streets,
+    # such as the middle of Heathrow.
+    other_grid = (
+        _SpatialGridIndex(graph.coords, max_snap_m)
+        if access_mode == "walk" and prefer_main_network
+        else None
+    )
 
     # Cache node_id -> H3 int across stations with overlapping sheds.
     node_h3_cache: dict[int, int] = {}
@@ -1104,6 +1115,8 @@ def compute_walks_table(
         hex_min_secs: dict[int, float] = {station_h3: 0.0}
 
         snapped = grid.find_nearest(station.lat, station.lon, max_snap_m)
+        if snapped is None and other_grid is not None:
+            snapped = other_grid.find_nearest(station.lat, station.lon, max_snap_m)
         if snapped is None:
             unsnapped_stations += 1
         else:
@@ -1496,6 +1509,7 @@ def build_walks(
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
     access_overhead_mins: float | None = None,
+    prefer_main_network: bool = False,
 ) -> WalksBuildResult:
     """Build an LCMW v1 walking or cycling access-shed snapshot from OSM inputs.
 
@@ -1522,6 +1536,9 @@ def build_walks(
         access_mode: Access mode, either 'walk' or 'cycle' (default 'walk').
         access_overhead_mins: Fixed station overhead in minutes (defaults to
             0.0 in 'walk' mode and 2.0 in 'cycle' mode).
+        prefer_main_network: In 'walk' mode, start from the main connected
+            street network where it is close enough, rather than from a
+            nearer path that leads nowhere, such as a mapped platform.
 
     Returns:
         WalksBuildResult summarising the generated snapshot and statistics.
@@ -1566,6 +1583,7 @@ def build_walks(
         max_snap_m=max_snap_m,
         access_mode=access_mode,
         access_overhead_mins=resolved_overhead_mins,
+        prefer_main_network=prefer_main_network,
     )
     bytes_written = write_walks_bin(computed.table, out_path)
     if parquet_out is not None:

@@ -46,11 +46,13 @@ from commute_etl.delays import (
     DelayProfile,
     _resolve_tabular_files,
     append_bus_delay_profiles,
+    append_rail_operator_delay_profiles,
     append_tram_and_river_bus_delay_profiles,
     build_tfl_delays,
     parse_delays_binary,
     serialize_delays,
 )
+from commute_etl.gtfs_rail import build_gtfs_stop_times
 from commute_etl.hsp_delays import _resolve_hsp_parquet_files
 from commute_etl.neighbourhood import (
     DEFAULT_BROADBAND_COVERAGE_URL,
@@ -126,6 +128,7 @@ DEFAULT_MODES: tuple[str, ...] = ("Tube", "DLR")
 
 _MAX_STOPS = 65535
 _MAX_ROUTES = 65535
+_GTFS_RAIL_MODES = frozenset({"Elizabeth", "National Rail", "Overground"})
 _VALID_RAIL_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4, 6, 7})
 _VALID_ROUTE_MODES: frozenset[int] = frozenset({0, 1, 2, 3, 4, 5, 6, 7})
 
@@ -1438,6 +1441,7 @@ def build_snapshot(
     cif_archive_path: Path | None = None,
     cif_msn_path: Path | None = None,
     cif_bbox: tuple[float, float, float, float] | None = DEFAULT_CIF_BBOX,
+    rail_gtfs_path: Path | None = None,
     weekday: date | None = None,
     saturday: date | None = None,
     ejt_path: Path | None = None,
@@ -1521,6 +1525,9 @@ def build_snapshot(
         cif_bbox: Optional `(min_lat, max_lat, min_lon, max_lon)` filter for
             `cif_archive_path` (default `DEFAULT_CIF_BBOX`; pass `None` to
             include all Great Britain stations).
+        rail_gtfs_path: Optional `gtfs-national-rail-only.zip` from gb-transit
+            for the Elizabeth line, Overground, and National Rail (requires
+            `tfl_archive_path`; mutually exclusive with `cif_archive_path`).
         include_trams: Include London Trams from `tfl_archive_path`.
         include_river_bus: Include TfL River Bus from `tfl_archive_path`.
         weekday: Ordinary weekday date for archive inputs.
@@ -1646,6 +1653,14 @@ def build_snapshot(
             raise ValueError("--cif-msn can only be used with --cif-archive")
         if cif_bbox != DEFAULT_CIF_BBOX:
             raise ValueError("--no-cif-bbox can only be used with --cif-archive")
+
+    if rail_gtfs_path is not None and (
+        tfl_archive_path is None or cif_archive_path is not None
+    ):
+        raise ValueError(
+            "--rail-gtfs requires --tfl-archive and cannot be combined with "
+            "--cif-archive"
+        )
 
     if (
         isinstance(min_hsp_services, bool)
@@ -1813,6 +1828,7 @@ def build_snapshot(
         ("--tfl-archive", tfl_archive_path),
         ("--cif-archive", cif_archive_path),
         ("--cif-msn", cif_msn_path),
+        ("--rail-gtfs", rail_gtfs_path),
         ("--ejt", ejt_path),
         ("--tfl-operated", tfl_operated_path),
         ("--walks-bin", walks_bin_path),
@@ -1964,8 +1980,9 @@ def build_snapshot(
             )
             base_delay_profiles = delays_result.profiles
 
-        # 2. Load stop times, write delays.bin with any Bus, Tram, or River
-        # Bus fallback profiles, and build timetable.bin.
+        # 2. Load stop times, write delays.bin with any Bus, Tram, River Bus,
+        # or rail operator fallback profiles, and build timetable.bin.
+        gtfs_lines: set[str] = set()
         if stop_times_path is not None:
             stop_times = pl.read_parquet(stop_times_path)
         else:
@@ -1993,6 +2010,20 @@ def build_snapshot(
                 if cif_archive_path is not None
                 else None
             )
+            if rail_gtfs_path is not None:
+                rail_stop_times = build_gtfs_stop_times(
+                    rail_gtfs_path,
+                    weekday=weekday,
+                    saturday=saturday,
+                    tfl_stop_times=tfl_stop_times,
+                )
+                missing = _GTFS_RAIL_MODES - set(rail_stop_times["mode"])
+                if missing:
+                    raise ValueError(
+                        f"--rail-gtfs has no {' or '.join(sorted(missing))} "
+                        f"trains on {weekday} or {saturday}"
+                    )
+                gtfs_lines = set(rail_stop_times["line"])
             if tfl_stop_times is not None and rail_stop_times is not None:
                 stop_times = merge_stop_times(tfl_stop_times, rail_stop_times)
             elif tfl_stop_times is not None:
@@ -2014,6 +2045,9 @@ def build_snapshot(
             all_delay_profiles,
             include_trams="tram" in stop_time_modes,
             include_river_bus="river_bus" in stop_time_modes,
+        )
+        all_delay_profiles = append_rail_operator_delay_profiles(
+            all_delay_profiles, gtfs_lines
         )
         staged_delays.write_bytes(serialize_delays(all_delay_profiles))
         delay_profile_map = {
@@ -2039,6 +2073,9 @@ def build_snapshot(
                 osm_path=osm_paths,
                 stations_path=staged_stations,
                 out_path=staged_walks,
+                # Many rail platforms are mapped as paths that lead nowhere.
+                # Leave snapshots without rail exactly as they were.
+                prefer_main_network=rail_gtfs_path is not None,
             )
             walks_table = walks_result.table
         else:
@@ -2557,6 +2594,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             cif_archive_path=args.cif_archive,
             cif_msn_path=args.cif_msn,
             cif_bbox=None if args.no_cif_bbox else DEFAULT_CIF_BBOX,
+            rail_gtfs_path=args.rail_gtfs,
             weekday=args.weekday,
             saturday=args.saturday,
             ejt_path=args.ejt,
@@ -2786,6 +2824,16 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help=(
             "Disable the default London commuter-belt geographic bounding box "
             "for --cif-archive."
+        ),
+    )
+    build_parser.add_argument(
+        "--rail-gtfs",
+        type=Path,
+        default=None,
+        help=(
+            "Optional gb-transit gtfs-national-rail-only.zip to add the "
+            "Elizabeth line, Overground and National Rail (requires "
+            "--tfl-archive)."
         ),
     )
     build_parser.add_argument(
