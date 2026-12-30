@@ -1905,15 +1905,15 @@ function bootstrap(): void {
     const request = ids.join();
     if (!hasPlaces || !request || request === placesRequest) return;
     placesRequest = request;
-    let places: Readonly<Record<string, NearestPlaces>> = {};
     try {
-      places = await workerClient.nearestPlaces(ids);
+      const places = await workerClient.nearestPlaces(ids);
+      for (const id of ids) nearestPlaces.set(id, places[id] ?? {});
+      placesRequest = "";
     } catch (error) {
-      if (error instanceof SupersededRequestError) return;
-      // Keep the plain figures here, and try again for the next area.
+      // Keep the plain figures, and ask again the next time a panel is drawn.
+      if (!(error instanceof SupersededRequestError)) placesRequest = "";
+      return;
     }
-    placesRequest = "";
-    for (const id of ids) nearestPlaces.set(id, places[id] ?? {});
     inspectorCard.showPlaces();
     comparisonPanel.showPlaces();
   }
