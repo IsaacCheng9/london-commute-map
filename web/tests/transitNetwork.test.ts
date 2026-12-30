@@ -402,6 +402,151 @@ describe("transitNetwork", () => {
     expect(extractTransitNetworkFromTimetable(badStop, coords)).toEqual(
       EMPTY_TRANSIT_NETWORK,
     );
+
+    // Invalid route_trip_offsets (total does not match header.numTrips)
+    const badTripTotal = valid.slice();
+    // route_trip_offsets sits after: 36 + 4*3 + 2*2 + 4*2 = 60 bytes; index 1 at +4 = 64.
+    new DataView(badTripTotal.buffer).setUint32(64, 5, true);
+    expect(extractTransitNetworkFromTimetable(badTripTotal, coords)).toEqual(
+      EMPTY_TRANSIT_NETWORK,
+    );
+
+    // Non-monotonic route_trip_offsets across two routes
+    const twoRoutes = buildLcmtV1(
+      ["Bank", "Canary Wharf"],
+      [
+        {
+          name: "DLR to Bank",
+          mode: 3,
+          lineId: 0,
+          stops: [0, 1],
+          trips: [{ windowMask: 1, arrivals: [480, 485], departures: [480, 485] }],
+        },
+        {
+          name: "DLR to Canary Wharf",
+          mode: 3,
+          lineId: 0,
+          stops: [1, 0],
+          trips: [{ windowMask: 1, arrivals: [490, 495], departures: [490, 495] }],
+        },
+      ],
+    );
+    expect(extractTransitNetworkFromTimetable(twoRoutes, coords).lines.features).toHaveLength(1);
+    const nonMonotonicTripOffsets = twoRoutes.slice();
+    // route_trip_offsets sits after: 36 + 4*3 + 2*4 + 4*3 = 68 bytes; [0, 3, 2] is non-monotonic.
+    new DataView(nonMonotonicTripOffsets.buffer).setUint32(68 + 4, 3, true);
+    expect(
+      extractTransitNetworkFromTimetable(nonMonotonicTripOffsets, coords),
+    ).toEqual(EMPTY_TRANSIT_NETWORK);
+  });
+
+  it("drops rare positioning-trip segments (< 3% of line max) and their orphan stations while keeping real branches", () => {
+    const makeTrips = (count: number, stopCount: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        windowMask: 1,
+        arrivals: Array.from({ length: stopCount }, (_, s) => 480 + idx + s * 2),
+        departures: Array.from({ length: stopCount }, (_, s) => 480 + idx + s * 2),
+      }));
+
+    const stopNames = [
+      "Earl's Court",
+      "High Street Kensington",
+      "Kensington (Olympia) (District)",
+      "Aldgate",
+      "Barking",
+      "Upminster",
+    ];
+    const coords = new Map<string, readonly [number, number]>([
+      ["Earl's Court", [-0.1933, 51.492]],
+      ["High Street Kensington", [-0.1925, 51.5009]],
+      ["Kensington (Olympia)", [-0.21, 51.4976]],
+      ["Aldgate", [-0.0755, 51.5143]],
+      ["Barking", [0.0809, 51.5396]],
+      ["Upminster", [0.251, 51.559]],
+    ]);
+
+    const lcmt = buildLcmtV1(stopNames, [
+      // District trunk: 270 eastbound + 269 westbound = 539 trips total.
+      {
+        name: "District line to High Street Kensington",
+        mode: 0,
+        lineId: 0,
+        stops: [0, 1],
+        trips: makeTrips(270, 2),
+      },
+      {
+        name: "District line to Earl's Court",
+        mode: 0,
+        lineId: 0,
+        stops: [1, 0],
+        trips: makeTrips(269, 2),
+      },
+      // District Olympia branch: 17 / 539 = 3.15% (>= 3%) -> must be retained.
+      {
+        name: "District line to Kensington (Olympia)",
+        mode: 0,
+        lineId: 0,
+        stops: [0, 2],
+        trips: makeTrips(17, 2),
+      },
+      // Circle trunk: 173 trips.
+      {
+        name: "Circle line to Aldgate",
+        mode: 0,
+        lineId: 1,
+        stops: [1, 3],
+        trips: makeTrips(173, 2),
+      },
+      // Rare Circle positioning trips to Barking and Upminster: 5 / 173 = 2.89% (< 3%) -> dropped with orphan stations.
+      {
+        name: "Circle line to Upminster",
+        mode: 0,
+        lineId: 1,
+        stops: [3, 4, 5],
+        trips: makeTrips(5, 3),
+      },
+    ]);
+
+    const overlay = extractTransitNetworkFromTimetable(lcmt, coords);
+
+    expect(
+      overlay.lines.features.map((f) => ({
+        lineName: f.properties.lineName,
+        coordinates: f.geometry.coordinates,
+      })),
+    ).toEqual([
+      {
+        lineName: "District",
+        coordinates: [
+          coords.get("Earl's Court"),
+          coords.get("High Street Kensington"),
+        ],
+      },
+      {
+        lineName: "District",
+        coordinates: [
+          coords.get("Earl's Court"),
+          coords.get("Kensington (Olympia)"),
+        ],
+      },
+      {
+        lineName: "Circle",
+        coordinates: [
+          coords.get("High Street Kensington"),
+          coords.get("Aldgate"),
+        ],
+      },
+    ]);
+
+    // Barking and Upminster were only reached by dropped positioning trips so they must not appear.
+    expect(
+      overlay.stations.features.map((s) => s.properties.name).sort(),
+    ).toEqual([
+      "Aldgate",
+      "Earl's Court",
+      "High Street Kensington",
+      "Kensington (Olympia)",
+    ]);
   });
 
   it("provides a realistic TfL Tube, DLR, Elizabeth, and Overground overlay in LondonDemoEngine", () => {

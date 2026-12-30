@@ -54,6 +54,7 @@ export interface TransitSegmentInput {
   readonly toName: string;
   readonly fromCoords: readonly [number, number];
   readonly toCoords: readonly [number, number];
+  readonly tripCount?: number;
 }
 
 export const EMPTY_TRANSIT_NETWORK: TransitNetworkOverlay = {
@@ -87,6 +88,7 @@ export const TFL_LINE_COLORS = {
 
 const LCMT_HEADER_BYTES = 36;
 const LCMT_VERSION = 1;
+const MIN_SEGMENT_TRIP_SHARE = 0.03;
 
 interface LineMatcher {
   readonly pattern: RegExp;
@@ -228,23 +230,27 @@ function coordsEqual(
   return Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
 }
 
+interface DeduplicatedSegment {
+  readonly lineName: string;
+  readonly mode: TransitNetworkMode;
+  readonly color: string;
+  readonly fromName: string;
+  readonly toName: string;
+  readonly fromCoords: readonly [number, number];
+  readonly toCoords: readonly [number, number];
+  tripCount: number;
+}
+
 /**
- * Deduplicate consecutive station pairs per canonical line and build a compact
- * GeoJSON overlay of line segments and unique station points.
+ * Deduplicate consecutive station pairs per canonical line, filter out rare
+ * positioning-trip segments (< 3% of that line's busiest segment when trip
+ * counts are present), and build a compact GeoJSON overlay of kept line
+ * segments and unique station points.
  */
 export function buildTransitNetworkOverlay(
   segments: readonly TransitSegmentInput[],
 ): TransitNetworkOverlay {
-  const seenSegments = new Set<string>();
-  const lineFeatures: TransitLineFeature[] = [];
-  const stationMap = new Map<
-    string,
-    {
-      readonly name: string;
-      readonly coords: readonly [number, number];
-      readonly color: string;
-    }
-  >();
+  const segmentByKey = new Map<string, DeduplicatedSegment>();
 
   for (const segment of segments) {
     const fromName = segment.fromName.trim();
@@ -268,17 +274,62 @@ export function buildTransitNetworkOverlay(
       fromName < toName
         ? `${lineName}\0${fromName}\0${toName}`
         : `${lineName}\0${toName}\0${fromName}`;
-    if (seenSegments.has(pairKey)) {
+    const tripCount =
+      segment.tripCount !== undefined && segment.tripCount > 0
+        ? segment.tripCount
+        : 0;
+
+    const existing = segmentByKey.get(pairKey);
+    if (existing) {
+      existing.tripCount += tripCount;
       continue;
     }
-    seenSegments.add(pairKey);
+
+    segmentByKey.set(pairKey, {
+      lineName,
+      mode: segment.mode,
+      color,
+      fromName,
+      toName,
+      fromCoords: segment.fromCoords,
+      toCoords: segment.toCoords,
+      tripCount,
+    });
+  }
+
+  const maxTripsByLine = new Map<string, number>();
+  for (const segment of segmentByKey.values()) {
+    const prevMax = maxTripsByLine.get(segment.lineName) ?? 0;
+    if (segment.tripCount > prevMax) {
+      maxTripsByLine.set(segment.lineName, segment.tripCount);
+    }
+  }
+
+  const lineFeatures: TransitLineFeature[] = [];
+  const stationMap = new Map<
+    string,
+    {
+      readonly name: string;
+      readonly coords: readonly [number, number];
+      readonly color: string;
+    }
+  >();
+
+  for (const segment of segmentByKey.values()) {
+    const maxSegmentTrips = maxTripsByLine.get(segment.lineName) ?? 0;
+    if (
+      maxSegmentTrips > 0 &&
+      segment.tripCount < maxSegmentTrips * MIN_SEGMENT_TRIP_SHARE
+    ) {
+      continue;
+    }
 
     lineFeatures.push({
       type: "Feature",
       properties: {
-        lineName,
+        lineName: segment.lineName,
         mode: segment.mode,
-        color,
+        color: segment.color,
       },
       geometry: {
         type: "LineString",
@@ -286,18 +337,18 @@ export function buildTransitNetworkOverlay(
       },
     });
 
-    if (!stationMap.has(fromName)) {
-      stationMap.set(fromName, {
-        name: fromName,
+    if (!stationMap.has(segment.fromName)) {
+      stationMap.set(segment.fromName, {
+        name: segment.fromName,
         coords: segment.fromCoords,
-        color,
+        color: segment.color,
       });
     }
-    if (!stationMap.has(toName)) {
-      stationMap.set(toName, {
-        name: toName,
+    if (!stationMap.has(segment.toName)) {
+      stationMap.set(segment.toName, {
+        name: segment.toName,
         coords: segment.toCoords,
-        color,
+        color: segment.color,
       });
     }
   }
@@ -428,7 +479,15 @@ export function extractTransitNetworkFromTimetable(
   if (!routeStopOffsets) return EMPTY_TRANSIT_NETWORK;
 
   // Column 4: route_trip_offsets (u32[numRoutes + 1])
-  if (claim(4 * (numRoutes + 1)) === null) return EMPTY_TRANSIT_NETWORK;
+  const routeTripOffsetsStart = claim(4 * (numRoutes + 1));
+  if (routeTripOffsetsStart === null) return EMPTY_TRANSIT_NETWORK;
+  const routeTripOffsets = readOffsetsValidated(
+    view,
+    routeTripOffsetsStart,
+    numRoutes,
+    numTrips,
+  );
+  if (!routeTripOffsets) return EMPTY_TRANSIT_NETWORK;
 
   // Column 5: route_mode (u8[numRoutes])
   const routeModeStart = claim(numRoutes);
@@ -523,6 +582,8 @@ export function extractTransitNetworkFromTimetable(
       continue;
     }
 
+    const routeTripCount =
+      routeTripOffsets[routeId + 1]! - routeTripOffsets[routeId]!;
     const nameStart = routeNameBytesStart + routeNameOffsets[routeId]!;
     const nameEnd = routeNameBytesStart + routeNameOffsets[routeId + 1]!;
     const rawLineName = decoder.decode(
@@ -547,6 +608,7 @@ export function extractTransitNetworkFromTimetable(
         toName: resolvedB.name,
         fromCoords: resolvedA.coords,
         toCoords: resolvedB.coords,
+        tripCount: routeTripCount,
       });
     }
   }

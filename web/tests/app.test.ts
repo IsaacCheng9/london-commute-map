@@ -6671,12 +6671,32 @@ describe("station access mode and max access time app wiring", () => {
       "none",
     );
 
-    // Reset restores both overlayMode and showTransitLines to defaults.
+    // Toggling lines back on via the desktop checkbox updates URL, mobile chip, and MapLibre visibility.
+    setLayoutProperty.mockClear();
+    linesInput.checked = true;
+    linesInput.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(linesInput.checked).toBe(true);
+    expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
+    expect(window.location.search).toBe("?overlay=fragility&lines=1");
+    expect(setLayoutProperty).toHaveBeenCalledWith(
+      "transit-network-lines",
+      "visibility",
+      "visible",
+    );
+
+    // Reset while showTransitLines is true restores both overlayMode and showTransitLines to defaults.
+    setLayoutProperty.mockClear();
     el(".header-action-btn--reset").click();
     await route();
     expect(window.location.search).toBe("");
     expect(linesInput.checked).toBe(false);
+    expect(mobileLinesChip.classList.contains("is-active")).toBe(false);
     expect(fragilityBtn.classList.contains("is-active")).toBe(false);
     expect(filtersDot.hidden).toBe(true);
+    expect(setLayoutProperty).toHaveBeenCalledWith(
+      "transit-network-lines",
+      "visibility",
+      "none",
+    );
   });
 });
