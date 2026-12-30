@@ -753,8 +753,30 @@ def test_select_target_dates_skips_only_optional_modes_that_always_overlap(
     assert chosen == (date(2026, 12, 29), date(2027, 1, 2), overlapping)
     assert [record.message for record in caplog.records] == [
         f"Leaving {warned} out of the snapshot, because timetables would "
-        "otherwise overlap on every date."
+        "otherwise overlap on every weekday or every Saturday."
     ]
+
+
+def test_select_target_dates_leaves_out_trams_overlapping_on_saturdays(
+    tmp_path: Path,
+) -> None:
+    """Leave a mode out of both dates when only its Saturdays overlap."""
+    extra_saturdays = _optional_mode_document("tram", "Tram", "63-TRM-SAT").replace(
+        "<MondayToSunday/>", "<Saturday/>"
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                _optional_mode_document("tram", "Tram", "63-TRM"),
+            ),
+            ("tfl_63-TRM-_-y05-3.xml", extra_saturdays),
+        ],
+    )
+    chosen = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert chosen == (date(2026, 12, 29), date(2027, 1, 2), {"tram"})
 
 
 def test_select_target_dates_leaves_out_river_bus_before_trams(

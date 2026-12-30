@@ -631,7 +631,7 @@ def select_target_dates(
         if skipped:
             logger.warning(
                 "Leaving %s out of the snapshot, because timetables would "
-                "otherwise overlap on every date.",
+                "otherwise overlap on every weekday or every Saturday.",
                 " and ".join(_OPTIONAL_MODE_LABELS[mode] for mode in skipped),
             )
         _warn_inactive_modes(services, chosen_weekday, chosen_saturday)
