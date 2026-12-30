@@ -930,6 +930,150 @@ describe("search helpers", () => {
     expect(abortingFetch).toHaveBeenCalledTimes(1);
     expect(aborted).toBeNull();
   });
+
+  it("preserves conflicting-street entries when one entry label equals its street and collapses streetless exact-point duplicates within 10 m", async () => {
+    const conflictingStreetFetch = vi.fn(async () =>
+      jsonResponse([
+        {
+          place_id: 910,
+          lat: "51.51500",
+          lon: "-0.12000",
+          name: "High Street",
+          address: {
+            road: "High Street",
+            suburb: "Holborn",
+          },
+        },
+        // 5 m away with the same label on a different street; entry 910's subtitle
+        // omits "High Street" so only remoteStreetByPlace detects the conflict.
+        {
+          place_id: 911,
+          lat: "51.51505",
+          lon: "-0.12000",
+          name: "High Street",
+          address: {
+            road: "Side Lane",
+            suburb: "Holborn",
+          },
+        },
+      ]),
+    );
+
+    const conflictingRemote = await fetchNominatimPlaces(
+      "High Street",
+      conflictingStreetFetch as typeof fetch,
+    );
+    expect(conflictingRemote?.[0]?.subtitle).toBe("Holborn");
+    const conflictingMerged = mergePlaces([], conflictingRemote ?? []);
+    expect(conflictingMerged.map((place) => place.id)).toEqual([
+      "area:910",
+      "area:911",
+    ]);
+
+    // Streetless entries with generic London subtitles collapse within ~10 m
+    // but stay separate at ~55 m.
+    const exactPointFetch = vi.fn(async () =>
+      jsonResponse([
+        {
+          place_id: 920,
+          lat: "51.51500",
+          lon: "-0.12000",
+          name: "Peckham",
+          address: { suburb: "Peckham", city: "London" },
+        },
+        {
+          place_id: 921,
+          lat: "51.51505",
+          lon: "-0.12005",
+          name: "Peckham",
+          address: { city: "London" },
+        },
+        {
+          place_id: 922,
+          lat: "51.51550",
+          lon: "-0.12000",
+          name: "Peckham",
+          address: { city: "London" },
+        },
+      ]),
+    );
+
+    const exactPointRemote = await fetchNominatimPlaces(
+      "Peckham",
+      exactPointFetch as typeof fetch,
+    );
+    const exactPointMerged = mergePlaces([], exactPointRemote ?? []);
+    expect(exactPointMerged.map((place) => place.id)).toEqual([
+      "area:920",
+      "area:922",
+    ]);
+  });
+
+  it("falls back to firstDisplaySegment when name, street, and area are absent and appends & when nominatimUrl has a query string", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toBe(
+        "https://proxy.example/search?key=1&q=Tower%20Bridge&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.0,52.0,0.7,51.0&bounded=1&countrycodes=gb",
+      );
+      return jsonResponse([
+        {
+          place_id: 930,
+          lat: "51.5055",
+          lon: "-0.0754",
+          display_name: "Tower Bridge, Tower Hamlets, London, United Kingdom",
+          address: {
+            city_district: "Tower Hamlets",
+            city: "London",
+          },
+        },
+      ]);
+    });
+
+    const results = await fetchNominatimPlaces(
+      "Tower Bridge",
+      fetchMock as typeof fetch,
+      undefined,
+      "https://proxy.example/search?key=1",
+    );
+
+    expect(results).toEqual([
+      {
+        id: "area:930",
+        label: "Tower Bridge",
+        subtitle: "Tower Hamlets, London",
+        lat: 51.5055,
+        lng: -0.0754,
+        source: "area",
+      },
+    ]);
+  });
+
+  it("treats NFC and NFD combining-mark spellings as equivalent during deduplication", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([
+        {
+          place_id: 940,
+          lat: "51.51500",
+          lon: "-0.12000",
+          name: "Caf\u00e9",
+          address: { road: "High Street", suburb: "Soho" },
+        },
+        {
+          place_id: 941,
+          lat: "51.51502",
+          lon: "-0.12002",
+          name: "Cafe\u0301",
+          address: { road: "High Street", suburb: "Soho" },
+        },
+      ]),
+    );
+
+    const remote = await fetchNominatimPlaces(
+      "Caf\u00e9",
+      fetchMock as typeof fetch,
+    );
+    const merged = mergePlaces([], remote ?? []);
+    expect(merged.map((place) => place.id)).toEqual(["area:940"]);
+  });
 });
 
 describe("LocationSearch UI", () => {
@@ -3623,6 +3767,350 @@ describe("LocationSearch UI", () => {
     emptyClickActionBtn.click();
     expect(host.querySelector(".search-remote-action")).toBeNull();
     expect(document.activeElement).toBe(input);
+
+    search.dispose();
+  });
+
+  it("inspects highlighted The O2 on Enter after outcode 503 and resets Enter to Nominatim when updateContext removes the highlighted station", async () => {
+    vi.useFakeTimers();
+
+    // (a) O2 -> postcodes.io 503 -> click OSM -> The O2 highlighted -> Enter inspects The O2.
+    {
+      const onInspectPlace = vi.fn();
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://api.postcodes.io/outcodes/O2") {
+          return jsonResponse({ status: 503, error: "Unavailable" }, false, 503);
+        }
+        expect(url).toBe(nominatimUrl("O2"));
+        return jsonResponse([
+          {
+            place_id: 909,
+            lat: "51.503",
+            lon: "0.0032",
+            name: "The O2",
+            address: { suburb: "Greenwich", city: "London" },
+          },
+        ]);
+      });
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const search = new LocationSearch(
+        host,
+        { onInspectPlace, onSetWorkplace: vi.fn() },
+        { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
+      );
+
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      input.value = "O2";
+      input.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(50);
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      host.querySelector<HTMLButtonElement>(".search-remote-action")!.click();
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
+
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(onInspectPlace).toHaveBeenCalledWith(
+        expect.objectContaining({ label: "The O2", source: "area" }),
+      );
+
+      search.dispose();
+      resetNominatimRateLimitForTests();
+    }
+
+    // (b) updateContext removing the highlighted station resets activeIndex so Enter triggers Nominatim and restores the Enter badge.
+    {
+      const onInspectPlace = vi.fn();
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        expect(String(input)).toBe(nominatimUrl("Angel"));
+        return jsonResponse([
+          {
+            place_id: 515,
+            lat: "51.5322",
+            lon: "-0.1058",
+            name: "Angel Islington",
+            address: { suburb: "Islington", city: "London" },
+          },
+        ]);
+      });
+
+      const angelHex = latLngToCell(51.5322, -0.1058, 9);
+      const angelRoadHex = latLngToCell(51.6122, -0.0488, 9);
+      const bothStations = buildLocalPlaces([
+        {
+          h3Index: angelHex,
+          scheduledMins: 18,
+          p50Mins: 20,
+          p90Mins: 24,
+          satLateMins: 26,
+          medianRentGbp: 2500,
+          medianPriceKGbp: 700,
+          nearestStationId: "stn-angel",
+          nearestStationName: "Angel",
+          nearestStationMins: 0,
+        },
+        {
+          h3Index: angelRoadHex,
+          scheduledMins: 28,
+          p50Mins: 30,
+          p90Mins: 35,
+          satLateMins: 38,
+          medianRentGbp: 1800,
+          medianPriceKGbp: 450,
+          nearestStationId: "stn-angel-road",
+          nearestStationName: "Angel Road",
+          nearestStationMins: 0,
+        },
+      ]);
+      const onlyAngel = buildLocalPlaces([
+        {
+          h3Index: angelHex,
+          scheduledMins: 18,
+          p50Mins: 20,
+          p90Mins: 24,
+          satLateMins: 26,
+          medianRentGbp: 2500,
+          medianPriceKGbp: 700,
+          nearestStationId: "stn-angel",
+          nearestStationName: "Angel",
+          nearestStationMins: 0,
+        },
+      ]);
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const search = new LocationSearch(
+        host,
+        { onInspectPlace, onSetWorkplace: vi.fn() },
+        { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
+      );
+      search.updateContext({ coupleMode: false, localPlaces: bothStations });
+
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      const enterHint = () =>
+        host.querySelector(".search-result--remote .search-result__actions");
+
+      input.value = "Angel";
+      input.dispatchEvent(new Event("input"));
+      expect(enterHint()?.textContent).toBe("Enter");
+
+      // Highlight Angel Road (row 1); Enter hint hides.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+      expect(placeItems(host)[1]?.getAttribute("aria-selected")).toBe("true");
+      expect(enterHint()).toBeNull();
+
+      // Remove Angel Road via updateContext -> activeIndex resets to -1 and Enter hint reappears.
+      search.updateContext({ coupleMode: false, localPlaces: onlyAngel });
+      expect(placeItems(host)).toHaveLength(1);
+      expect(placeItems(host)[0]?.getAttribute("aria-selected")).toBe("false");
+      expect(enterHint()?.textContent).toBe("Enter");
+
+      // Pressing Enter now cleanly submits Nominatim instead of inspecting Angel.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flushMicrotasks();
+      expect(onInspectPlace).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(placeItems(host)).toHaveLength(2);
+      expect(
+        placeItems(host)[1]?.querySelector(".search-result__label")
+          ?.textContent,
+      ).toBe("Angel Islington");
+
+      search.dispose();
+    }
+  });
+
+  it("preserves minus signs and decimal points in remoteCacheKey while matching NFC and NFD forms", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const q = new URL(String(input)).searchParams.get("q");
+      if (q === "51.5, -0.1") {
+        return jsonResponse([
+          {
+            place_id: 601,
+            lat: "51.5",
+            lon: "-0.1",
+            name: "South Bank West",
+            address: { city: "London" },
+          },
+        ]);
+      }
+      if (q === "51.5, 0.1") {
+        return jsonResponse([
+          {
+            place_id: 602,
+            lat: "51.5",
+            lon: "0.1",
+            name: "Thamesmead East",
+            address: { city: "London" },
+          },
+        ]);
+      }
+      return jsonResponse([
+        {
+          place_id: 603,
+          lat: "51.515",
+          lon: "-0.13",
+          name: "Caf\u00e9 Soho",
+          address: { suburb: "Soho", city: "London" },
+        },
+      ]);
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+
+    input.value = "51.5, -0.1";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "South Bank West",
+    );
+
+    input.value = "51.5, 0.1";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Thamesmead East",
+    );
+
+    // NFC "Cafe" with precomposed acute accent and NFD combining acute accent share one cache key.
+    input.value = "Caf\u00e9";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Caf\u00e9 Soho",
+    );
+
+    input.value = "Cafe\u0301";
+    input.dispatchEvent(new Event("input"));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Caf\u00e9 Soho",
+    );
+
+    search.dispose();
+  });
+
+  it("serializes three LocationSearch instances queued behind the shared 1000 ms Nominatim rate limit", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const q = new URL(String(input)).searchParams.get("q") ?? "Place";
+      return jsonResponse([
+        {
+          place_id: q,
+          lat: "51.51",
+          lon: "-0.12",
+          name: q,
+          address: { city: "London" },
+        },
+      ]);
+    });
+
+    const hostA = document.createElement("div");
+    const hostB = document.createElement("div");
+    const hostC = document.createElement("div");
+    document.body.append(hostA, hostB, hostC);
+
+    const searchA = new LocationSearch(
+      hostA,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { fetchImpl: fetchMock as typeof fetch },
+    );
+    const searchB = new LocationSearch(
+      hostB,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { fetchImpl: fetchMock as typeof fetch },
+    );
+    const searchC = new LocationSearch(
+      hostC,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const inputA = hostA.querySelector<HTMLInputElement>(".search-input")!;
+    const inputB = hostB.querySelector<HTMLInputElement>(".search-input")!;
+    const inputC = hostC.querySelector<HTMLInputElement>(".search-input")!;
+
+    // Instance A fires immediately at t = 0.
+    inputA.value = "Peckham";
+    inputA.dispatchEvent(new Event("input"));
+    inputA.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Instance B queues at t = 100 and Instance C queues at t = 200; both target t = 1000.
+    await vi.advanceTimersByTimeAsync(100);
+    inputB.value = "Shoreditch";
+    inputB.dispatchEvent(new Event("input"));
+    inputB.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+
+    await vi.advanceTimersByTimeAsync(100);
+    inputC.value = "Camden";
+    inputC.dispatchEvent(new Event("input"));
+    inputC.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // At t = 1000, only one queued instance fires; the third re-checks and waits another 1000 ms.
+    await vi.advanceTimersByTimeAsync(800);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    searchA.dispose();
+    searchB.dispose();
+    searchC.dispose();
+  });
+
+  it("reopens a dismissed empty-results dropdown on input focus when the OpenStreetMap action is available", () => {
+    const fetchMock = vi.fn(async () => jsonResponse([]));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+
+    input.value = "Brixton";
+    input.dispatchEvent(new Event("input"));
+    expect(placeItems(host)).toHaveLength(0);
+    expect(resultsList.hidden).toBe(false);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(resultsList.hidden).toBe(true);
+
+    input.focus();
+    expect(resultsList.hidden).toBe(false);
+    expect(host.querySelector(".search-remote-action")?.textContent).toContain(
+      'Search OpenStreetMap for "Brixton"',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
 
     search.dispose();
   });

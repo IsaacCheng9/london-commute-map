@@ -137,8 +137,13 @@ function classifyRemoteQuery(trimmed: string): RemoteQueryKind {
 }
 
 function remoteCacheKey(kind: RemoteQueryKind, query: string): string {
-  const normalized = normalizeRemoteText(query);
-  return `${kind}:${normalized || query.trim().toLowerCase()}`;
+  const trimmedLower = query
+    .normalize("NFC")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  const normalized = trimmedLower.replace(/['\u2019]/g, "").trim();
+  return `${kind}:${normalized || trimmedLower}`;
 }
 
 function normalizeRemoteText(text: string): string {
@@ -752,7 +757,6 @@ export class LocationSearch {
   private coupleMode = false;
   private results: readonly SearchPlace[] = [];
   private activeIndex = -1;
-  private userNavigated = false;
   private isOpen = false;
   private searching = false;
   private suppressFocusOpen = false;
@@ -918,7 +922,6 @@ export class LocationSearch {
     this.clearBtn.hidden = true;
     this.results = [];
     this.activeIndex = -1;
-    this.userNavigated = false;
     this.searching = false;
     this.setFeedback(null);
     this.closeDropdown();
@@ -977,32 +980,19 @@ export class LocationSearch {
     );
   }
 
+  // Only called when !this.searching and canOfferNominatimAction(trimmed) hold.
   private willEnterTriggerNominatim(trimmed: string): boolean {
-    if (
-      this.userNavigated ||
-      this.activeIndex >= 0 ||
-      trimmed.length < 2 ||
-      this.debounceTimer !== null ||
-      this.abortController !== null ||
-      this.rateLimitTimer !== null
-    ) {
+    if (this.activeIndex >= 0) {
       return false;
     }
     const kind = classifyRemoteQuery(trimmed);
     if (kind === "place") {
-      return !this.hasNominatimCache(trimmed);
+      return true;
     }
-    if (kind === "outcode") {
-      const cachedOutcode = this.remoteCache.get(
-        remoteCacheKey("outcode", trimmed),
-      );
-      return (
-        cachedOutcode !== undefined &&
-        cachedOutcode.length === 0 &&
-        !this.hasNominatimCache(trimmed)
-      );
-    }
-    return false;
+    return (
+      kind === "outcode" &&
+      this.remoteCache.get(remoteCacheKey("outcode", trimmed))?.length === 0
+    );
   }
 
   private getCachedRemote(key: string): readonly SearchPlace[] | undefined {
@@ -1032,7 +1022,6 @@ export class LocationSearch {
     const query = this.inputEl.value;
     const trimmed = query.trim();
     this.clearBtn.hidden = query.length === 0;
-    this.userNavigated = false;
     this.setFeedback(null);
     this.cancelPending();
 
@@ -1245,7 +1234,8 @@ export class LocationSearch {
     }
     return Math.max(
       0,
-      this.nominatimMinIntervalMs - (Date.now() - sharedLastNominatimRequestAt),
+      this.nominatimMinIntervalMs -
+        (performance.now() - sharedLastNominatimRequestAt),
     );
   }
 
@@ -1284,7 +1274,7 @@ export class LocationSearch {
 
     const controller = this.startAbortController();
     this.inFlightQueryKind = "place";
-    sharedLastNominatimRequestAt = Date.now();
+    sharedLastNominatimRequestAt = performance.now();
     const remote = await fetchNominatimPlaces(
       query,
       this.fetchImpl,
@@ -1398,7 +1388,6 @@ export class LocationSearch {
       if (!this.isOpen) {
         this.openDropdown();
       }
-      this.userNavigated = true;
       this.activeIndex = (this.activeIndex + 1) % this.results.length;
       this.renderResults();
       return;
@@ -1410,7 +1399,6 @@ export class LocationSearch {
       if (!this.isOpen) {
         this.openDropdown();
       }
-      this.userNavigated = true;
       this.activeIndex =
         this.activeIndex <= 0 ? this.results.length - 1 : this.activeIndex - 1;
       this.renderResults();
@@ -1422,7 +1410,7 @@ export class LocationSearch {
       if (!trimmed) return;
       event.preventDefault();
 
-      if (!this.userNavigated && this.activeIndex < 0) {
+      if (this.activeIndex < 0) {
         if (this.abortController || this.rateLimitTimer !== null) {
           if (this.inFlightQueryKind === "outcode") {
             this.pendingOutcodeNominatimFallback = true;
