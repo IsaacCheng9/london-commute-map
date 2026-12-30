@@ -405,6 +405,27 @@ def test_select_target_dates_falls_back_to_most_recent_when_window_ends(
     assert saturday == date(2026, 12, 26)
 
 
+def test_select_target_dates_rejects_a_stored_copy_that_has_ended(
+    tmp_path: Path,
+) -> None:
+    """Accept the last day, then fail instead of going back to old dates."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2026-12-31"),
+            )
+        ],
+    )
+    weekday, _, _ = rs.select_target_dates(
+        archive, today=date(2026, 12, 31), stored_copy=True
+    )
+    assert weekday == date(2026, 12, 29)
+    with pytest.raises(ValueError, match="ended on 2026-12-31"):
+        rs.select_target_dates(archive, today=date(2027, 1, 1), stored_copy=True)
+
+
 def test_select_target_dates_picks_future_window_start(tmp_path: Path) -> None:
     """Pick the first valid Tuesday/Saturday when archive starts in future."""
     archive = _write_tfl_archive(
@@ -6695,6 +6716,37 @@ def test_refresh_snapshot_r2_fallback_and_mirror_upload_flows(
             dry_run=True,
             client=client,
         )
+
+
+def test_refresh_snapshot_never_publishes_a_fallback_that_has_ended(
+    tmp_path: Path,
+) -> None:
+    """Leave the live map alone when TfL refuses and the copy has run out."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2026-12-31"),
+            )
+        ],
+    )
+    store, s3 = _make_store({rs.DEFAULT_TFL_R2_FALLBACK_KEY: archive.read_bytes()})
+    refuse = httpx.MockTransport(lambda request: httpx.Response(403, request=request))
+    with (
+        httpx.Client(transport=refuse) as client,
+        pytest.raises(ValueError, match="ended on 2026-12-31"),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            lookback_days=0,
+            update_latest=True,
+            today=date(2027, 1, 3),
+            store=store,
+            client=client,
+        )
+    assert s3.upload_log == []
 
 
 def test_refresh_snapshot_writes_summary_when_mirror_upload_fails(
