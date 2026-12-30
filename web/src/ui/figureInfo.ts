@@ -193,10 +193,14 @@ export function attachTip(
       // Remove it last, because losing a focused link calls blur.
       tip.remove();
     };
+    // A place's box has a link, so leave no gap that the pointer could cross
+    // onto the figure below, which would open another place's box instead.
+    const gap = tip.classList.contains("figure-tip--place") ? 0 : 5;
     function position() {
       const r = button.getBoundingClientRect();
       const x = Math.min(innerWidth - tip.offsetWidth - 8, r.left + (r.width - tip.offsetWidth) / 2);
-      const y = r.bottom + 5 + tip.offsetHeight <= innerHeight - 8 ? r.bottom + 5 : r.top - tip.offsetHeight - 5;
+      const below = r.bottom + gap;
+      const y = below + tip.offsetHeight <= innerHeight - 8 ? below : r.top - tip.offsetHeight - gap;
       tip.style.left = Math.max(8, x) + "px";
       tip.style.top = Math.max(8, Math.min(y, innerHeight - tip.offsetHeight - 8)) + "px";
     }

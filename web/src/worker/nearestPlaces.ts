@@ -1,10 +1,11 @@
 import {
-  fetchBinaryAsset,
+  fetchBinaryAssetWithTimeout,
   LCMN_V3_SCHOOL_COLUMNS,
   type RemoteSnapshotBundle,
 } from "./snapshotClient";
 import type { NearbyPlace, NearestPlaces, PlaceKey } from "./types";
 
+const PLACES_TIMEOUT_MS = 20_000;
 const HEADER_BYTES = 48;
 // Follow PLACE_COLUMNS, SCHOOL_PHASES and Place.detail in etl's places.py.
 const COLUMNS: readonly PlaceKey[] = [
@@ -105,7 +106,11 @@ export async function loadNearestPlaces(
     return noPlaces;
   }
   const url = `${baseUrl.replace(/\/+$/, "")}/places.bin`;
-  const packed = await fetchBinaryAsset(url, fetchImpl);
+  const packed = await fetchBinaryAssetWithTimeout(
+    url,
+    fetchImpl,
+    PLACES_TIMEOUT_MS,
+  );
   try {
     // Two builds can have the same neighbourhood.bin but different names.
     const digest = Array.from(await sha256(packed), (byte) =>

@@ -120,4 +120,18 @@ describe("loadNearestPlaces", async () => {
       loadNearestPlaces("https://x.test", bundle("0f".repeat(32)), fetchImpl),
     ).rejects.toThrow("503");
   });
+
+  it("gives up on a stalled download, so that it can be tried again", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = () => new Promise<Response>(() => {});
+      const failed = expect(
+        loadNearestPlaces("https://x.test", bundle("0f".repeat(32)), fetchImpl),
+      ).rejects.toThrow("Timed out");
+      await vi.advanceTimersByTimeAsync(20_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -1090,7 +1090,7 @@ export function formatSnapshotManifestNotice(
   return `Live snapshot (${dateLabel}): ${coverage} \u00b7 ${stations} ${stationUnit}, ${hexes} ${areaUnit}.`;
 }
 
-export async function fetchBinaryAsset(
+async function fetchBinaryAsset(
   url: string,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
@@ -1137,7 +1137,7 @@ async function fetchOptionalCycles(
   }
 }
 
-async function fetchBinaryAssetWithTimeout(
+export async function fetchBinaryAssetWithTimeout(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number,

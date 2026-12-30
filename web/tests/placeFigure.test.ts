@@ -80,6 +80,19 @@ it("shows the name as text, a detail and a safe link on tap, one at a time", () 
   expect(tips()).toHaveLength(0);
 });
 
+it.each([
+  { side: "below", top: 200, expected: "220px" },
+  { side: "above", top: 700, expected: "600px" },
+])("touches its figure when $side, so no other opens on the way", ({ top, expected }) => {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100);
+  showPlaces(panel, PLACES);
+  const park = button("park");
+  vi.spyOn(park, "getBoundingClientRect").mockReturnValue(new DOMRect(100, top, 60, 20));
+  point(park, "pointerenter");
+  expect(tips()[0]!.style.top).toBe(expected);
+  vi.restoreAllMocks();
+});
+
 it("lets the pointer and the keyboard reach the link", () => {
   vi.useFakeTimers();
   showPlaces(panel, PLACES);
