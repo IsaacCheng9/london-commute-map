@@ -26,6 +26,7 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
+import { installPopovers, removePopovers } from "./popovers";
 
 const engine = new LondonDemoEngine();
 const h3Index = engine.getStationHex("hatfield")!;
@@ -9038,6 +9039,103 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(JSON.parse(window.localStorage.getItem("lcm.savedSearches.v1")!)).toEqual(
       [],
     );
+  });
+
+  it("shares one school setting between area details, comparison, link, saved searches, and Reset", async () => {
+    installPopovers();
+    try {
+      const hexes = [h3Index, secondH3Index];
+      window.history.replaceState(
+        null,
+        "",
+        `/?school=outstanding_any&hex=${h3Index}&cmp=${hexes.join(",")}`,
+      );
+      const answer = async () => {
+        while (requests.length > 0) {
+          const { requestId, h3Index: id, mode, trip, pinA, pinB } =
+            next("EXPLAIN_HEX");
+          const explanation = {
+            ...engine.explainHex(id, mode, trip, pinA, pinB),
+            neighbourhood: {
+              schoolWalks: {
+                good_any: 5,
+                good_primary: 5,
+                good_secondary: 8,
+                outstanding_any: 14,
+                outstanding_primary: 16,
+                outstanding_secondary: id === h3Index ? null : 14,
+              },
+            },
+          };
+          await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+      };
+      const details = () => el(".school-figure").textContent;
+      const comparison = () =>
+        [...el('[data-metric="school-health"]').children].map(
+          (cell) => cell.textContent,
+        );
+      const choose = (text: string) =>
+        [...document.querySelectorAll<HTMLElement>(".school-options button")]
+          .find(
+            (button) =>
+              button.textContent === text &&
+              button.closest(".school-options")!.matches(":popover-open"),
+          )!
+          .click();
+
+      await import("../src/main");
+      const { requestId } = next("INIT");
+      await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+      await route("demo", hexes);
+      await answer();
+      expect(details()).toBe("School (Outstanding) 14m");
+      expect(comparison()[0]).toBe("School (Outstanding) / GP / Hospital");
+
+      // Change it from area details without asking the worker for anything.
+      el("#inspector-card .school-options-btn").click();
+      choose("Secondary");
+      expect(requests).toHaveLength(0);
+      expect(details()).toBe("School (Outstanding, secondary) none within 5 km");
+      expect(comparison()).toEqual([
+        "School (Outstanding, secondary) / GP / Hospital",
+        "none within 5 km / \u2014 / \u2014",
+        "14m / \u2014 / \u2014",
+      ]);
+      expect(window.location.search).toContain("school=outstanding_secondary");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(el("#inspector-card").hidden).toBe(false);
+      expect(el("#comparison-tray").hidden).toBe(false);
+
+      // Then from the comparison, which redraws under the open pop-out.
+      el("#comparison-panel .school-options-btn").click();
+      choose("Good or better");
+      choose("Primary");
+      expect(details()).toBe("School (Good+, primary) 5m");
+      expect(comparison()[1]).toBe("5m / \u2014 / \u2014");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+
+      el(".header-action-btn--saved").click();
+      el(".saved-searches-form").dispatchEvent(
+        new Event("submit", { cancelable: true }),
+      );
+      const reset = el(".header-action-btn--reset") as HTMLButtonElement;
+      reset.click();
+      await route("demo", hexes);
+      expect(window.location.search).toBe("");
+      expect(reset.disabled).toBe(true);
+
+      el(".header-action-btn--saved").click();
+      el(".saved-searches-item__apply").click();
+      expect(window.location.search).toContain("school=good_primary");
+      await route("demo", hexes);
+      await answer();
+      expect(details()).toBe("School (Good+, primary) 5m");
+      expect(comparison()[0]).toBe("School (Good+, primary) / GP / Hospital");
+    } finally {
+      removePopovers();
+    }
   });
 
   it("keeps session-only searches through later saves and deletes when storage is full", async () => {

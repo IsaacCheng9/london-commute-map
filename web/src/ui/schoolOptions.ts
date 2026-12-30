@@ -1,0 +1,167 @@
+import {
+  DEFAULT_SCHOOL_KEY,
+  type SchoolKey,
+  type SchoolWalks,
+} from "../worker/types";
+
+// Follow the two halves of a SchoolKey. Data that can answer the "needs"
+// choice can answer the whole group.
+const GROUPS = [
+  {
+    label: "Minimum rating",
+    needs: "outstanding_any",
+    choices: { good: "Good or better", outstanding: "Outstanding only" },
+  },
+  {
+    label: "Type",
+    needs: "good_primary",
+    choices: { any: "Any", primary: "Primary", secondary: "Secondary" },
+  },
+] as const;
+
+export type SchoolTrigger = (walks: SchoolWalks) => HTMLElement | null;
+
+/** Split the closest choice the data can answer into its rating and type. */
+function resolveChoice(
+  walks: SchoolWalks | undefined,
+  wanted: SchoolKey,
+): [string, string] | undefined {
+  const anyType = `${wanted.split("_")[0]}_any` as SchoolKey;
+  const key = [wanted, anyType, DEFAULT_SCHOOL_KEY].find(
+    (option) => walks?.[option] !== undefined,
+  );
+  return key?.split("_") as [string, string] | undefined;
+}
+
+/**
+ * Describe the nearest matching school. The label names the choice actually
+ * shown, so older data that cannot honour a setting never looks like it did.
+ */
+export function describeSchool(
+  walks: SchoolWalks | undefined,
+  wanted: SchoolKey = DEFAULT_SCHOOL_KEY,
+): { readonly label: string; readonly value: string } | null {
+  const choice = resolveChoice(walks, wanted);
+  if (!choice) return null;
+  const [rating, type] = choice;
+  const mins = walks![choice.join("_") as SchoolKey]!;
+  return {
+    label: `School (${rating === "good" ? "Good+" : "Outstanding"}${type === "any" ? "" : `, ${type}`})`,
+    value:
+      mins === null ? "none within 5 km" : mins === 0 ? "<1m" : `${mins}m`,
+  };
+}
+
+/**
+ * Create one panel's button and its small pop-out. The browser closes the
+ * pop-out on an outside press and keeps it above panels that would clip it.
+ *
+ * The returned function gives the same button on every redraw, so the pop-out
+ * stays attached, or null when the data offers nothing to choose.
+ */
+export function createSchoolOptions(
+  getKey: () => SchoolKey,
+  onChange: (key: SchoolKey) => void,
+): SchoolTrigger {
+  const panel = document.createElement("div");
+  // Keep the figure but not the choices in browsers from before 2024.
+  if (!panel.showPopover) return () => null;
+  panel.className = "school-options";
+  panel.popover = "auto";
+  panel.tabIndex = -1;
+  panel.autofocus = true;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "School options");
+  panel.innerHTML =
+    '<div class="school-options__head"><strong>School options</strong><button type="button" class="inspector-card__close" aria-label="Close school options">\u00d7</button></div>';
+  const closeButton = panel.querySelector("button")!;
+  closeButton.addEventListener("click", () => panel.hidePopover());
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "school-options-btn";
+  button.title = "School options";
+  button.setAttribute("aria-label", "School options");
+  button.popoverTargetElement = panel;
+  button.innerHTML =
+    '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 5h6.5M12.5 5H14M2 11h1.5M7.5 11H14"/><circle cx="10.5" cy="5" r="2"/><circle cx="5.5" cy="11" r="2"/></svg>';
+
+  let walks: SchoolWalks = {};
+  const groups = GROUPS.map(({ label, needs, choices }, part) => {
+    const group = document.createElement("div");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    const row = document.createElement("div");
+    row.className = "segmented-control segmented-control--bedrooms";
+    const options = Object.entries(choices).map(([value, text]) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "segmented-control__btn";
+      option.textContent = text;
+      option.addEventListener("click", () => {
+        const choice = resolveChoice(walks, getKey())!;
+        choice[part] = value;
+        onChange(choice.join("_") as SchoolKey);
+        refresh();
+        place();
+      });
+      return { option, value };
+    });
+    row.append(...options.map(({ option }) => option));
+    group.append(label, row);
+    panel.append(group);
+    return { group, needs, options };
+  });
+
+  function refresh(): void {
+    const choice = resolveChoice(walks, getKey());
+    groups.forEach(({ group, needs, options }, part) => {
+      group.hidden = walks[needs] === undefined;
+      for (const { option, value } of options) {
+        const active = choice?.[part] === value;
+        option.classList.toggle("is-active", active);
+        option.setAttribute("aria-pressed", String(active));
+      }
+    });
+  }
+
+  function place(): void {
+    if (!panel.matches(":popover-open")) return;
+    // Close if the button has gone, such as when its panel closes.
+    if (button.offsetWidth === 0) return panel.hidePopover();
+    // Follow the whole figure, not the button, which moves as wording changes.
+    const anchor = button.parentElement!.getBoundingClientRect();
+    const below = anchor.bottom + 5;
+    const fits = below + panel.offsetHeight <= innerHeight - 8;
+    const top = fits ? below : anchor.top - panel.offsetHeight - 5;
+    panel.style.left = `${Math.max(8, anchor.right - panel.offsetWidth)}px`;
+    panel.style.top = `${Math.max(8, top)}px`;
+  }
+
+  panel.addEventListener("beforetoggle", refresh);
+  // Sizes change as the pop-out opens and as its button is hidden.
+  const sizes = new ResizeObserver(place);
+  sizes.observe(panel);
+  sizes.observe(button);
+  window.addEventListener("resize", place);
+  window.addEventListener("scroll", place, true);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || !panel.matches(":popover-open")) return;
+      // Leave the panel behind open.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      panel.hidePopover();
+    },
+    true,
+  );
+  document.body.append(panel);
+
+  return (latest) => {
+    walks = latest;
+    return GROUPS.some(({ needs }) => walks[needs] !== undefined)
+      ? button
+      : null;
+  };
+}

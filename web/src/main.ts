@@ -30,6 +30,7 @@ import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
   deleteSavedSearch,
@@ -69,6 +70,7 @@ import {
   type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
+  type SchoolKey,
   type WeekdayTrip,
 } from "./worker/types";
 import {
@@ -89,6 +91,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxRentGbp",
   "rentBedrooms",
   "maxCrimePer1k",
+  "schoolKey",
   "shortlistSort",
   "shortlistWeights",
   "overlayMode",
@@ -301,6 +304,7 @@ function bootstrap(): void {
       maxRentGbp: parsed.maxRentGbp,
       rentBedrooms: parsed.rentBedrooms,
       maxCrimePer1k: coercedMaxCrimePer1k,
+      schoolKey: parsed.schoolKey,
       shortlistSort: parsed.shortlistSort,
       shortlistWeights: coercedShortlistWeights,
       overlayMode: coercedOverlayMode,
@@ -536,6 +540,7 @@ function bootstrap(): void {
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
         maxCrimePer1k: defaults.maxCrimePer1k,
+        schoolKey: defaults.schoolKey,
         shortlistSort: defaults.shortlistSort,
         shortlistWeights: defaults.shortlistWeights,
         overlayMode: defaults.overlayMode,
@@ -607,6 +612,13 @@ function bootstrap(): void {
   });
   controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
+  const getSchoolKey = () => state.schoolKey;
+  // Every choice is already loaded, so redraw the figures without routing.
+  const onSchoolChange = (schoolKey: SchoolKey) => {
+    setState({ schoolKey });
+    inspectorCard.setSchoolKey(schoolKey);
+    refreshControlPanel();
+  };
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -615,6 +627,7 @@ function bootstrap(): void {
     (h3Index: string) => {
       toggleComparedHex(h3Index);
     },
+    createSchoolOptions(getSchoolKey, onSchoolChange),
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -724,6 +737,7 @@ function bootstrap(): void {
     onToggleOpen: (open: boolean) => {
       setComparisonOpen(open);
     },
+    schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -1618,6 +1632,7 @@ function bootstrap(): void {
       loading: state.loading,
       engineSource: state.engineSource,
       quickTripsOnly,
+      schoolKey: state.schoolKey,
     });
   }
 
@@ -1666,6 +1681,7 @@ function bootstrap(): void {
     if (!state.explanation || !state.resolvedPinA) {
       return;
     }
+    inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.render(
       withCurrentPlaces(state.explanation),
       state.mode,

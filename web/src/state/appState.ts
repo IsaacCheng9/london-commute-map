@@ -10,6 +10,7 @@ import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_MAX_ACCESS_MINS,
   DEFAULT_RENT_BEDROOM_BAND,
+  DEFAULT_SCHOOL_KEY,
   getOfficeHub,
   hubToPinInput,
   type AccessMode,
@@ -20,6 +21,7 @@ import {
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedPin,
+  type SchoolKey,
   type WeekdayTrip,
 } from "../worker/types";
 
@@ -56,6 +58,7 @@ export interface AppState {
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k: number | null;
+  readonly schoolKey: SchoolKey;
   readonly shortlistSort: ShortlistSortBy;
   readonly shortlistWeights: ShortlistWeights;
   readonly overlayMode: MapOverlayMode;
@@ -101,6 +104,7 @@ export function createInitialAppState(): AppState {
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     maxCrimePer1k: null,
+    schoolKey: DEFAULT_SCHOOL_KEY,
     shortlistSort: "rent",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
     overlayMode: "commute",

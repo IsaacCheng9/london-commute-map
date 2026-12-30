@@ -1594,6 +1594,14 @@ describe("ControlPanel mobile bottom sheet", () => {
     ).toBe(false);
     expect(hasNonDefaultState({ ...state, shortlistSort: "best" })).toBe(true);
 
+    // School options relabel figures without filtering the map.
+    expect(
+      hasNonDefaultFilters({ ...state, schoolKey: "outstanding_any" }),
+    ).toBe(false);
+    expect(hasNonDefaultState({ ...state, schoolKey: "outstanding_any" })).toBe(
+      true,
+    );
+
     // Custom shortlistWeights enables Reset without lighting up the Filters badge.
     expect(
       hasNonDefaultFilters({

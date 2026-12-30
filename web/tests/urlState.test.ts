@@ -16,6 +16,7 @@ import {
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   SAT_LATE_DEPART_OPTIONS,
+  SCHOOL_KEYS,
   formatClockMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
@@ -769,6 +770,22 @@ describe("urlState", () => {
     ]) {
       expect(parseUrlState(invalid, base)).toEqual(base);
     }
+  });
+
+  it("round-trips every school choice, omits the default, and ignores invalid values", () => {
+    const base = createInitialAppState();
+    expect(base.schoolKey).toBe("good_any");
+    for (const schoolKey of SCHOOL_KEYS) {
+      const query = serializeUrlState(withPatch({ schoolKey }));
+      expect(query).toBe(
+        schoolKey === "good_any" ? "" : `?school=${schoolKey}`,
+      );
+      expect(parseUrlState(query, base).schoolKey).toBe(schoolKey);
+    }
+    for (const invalid of ["", "outstanding", "good_nursery", "toString"]) {
+      expect(parseUrlState(`?school=${invalid}`, base)).toEqual(base);
+    }
+    expect(hasUrlState("?school=outstanding_any")).toBe(true);
   });
 
   it("round-trips Best match weight presets and custom triples via w= while omitting Balanced", () => {

@@ -353,6 +353,24 @@ export interface CrimeSummary {
   readonly latestYearMonth: number;
 }
 
+/** Minimum Ofsted rating and school type, as used in links and data. */
+export const SCHOOL_KEYS = [
+  "good_any",
+  "good_primary",
+  "good_secondary",
+  "outstanding_any",
+  "outstanding_primary",
+  "outstanding_secondary",
+] as const;
+export type SchoolKey = (typeof SCHOOL_KEYS)[number];
+export const DEFAULT_SCHOOL_KEY: SchoolKey = "good_any";
+
+/**
+ * Minutes to the nearest school for each choice. Null means none is in range,
+ * and a missing key means the loaded data cannot answer that choice.
+ */
+export type SchoolWalks = Readonly<Partial<Record<SchoolKey, number | null>>>;
+
 export interface NeighbourhoodSummary {
   readonly boroughName?: string;
   readonly outcode?: string;
@@ -360,7 +378,7 @@ export interface NeighbourhoodSummary {
   readonly parkWalkMins?: number;
   readonly supermarketWalkMins?: number;
   readonly gymWalkMins?: number;
-  readonly schoolWalkMins?: number;
+  readonly schoolWalks?: SchoolWalks;
   readonly gpWalkMins?: number;
   readonly hospitalWalkMins?: number;
   readonly gigabitPct?: number;

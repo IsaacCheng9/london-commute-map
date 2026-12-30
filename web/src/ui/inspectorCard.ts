@@ -4,6 +4,7 @@ import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
 import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_RENT_BEDROOM_BAND,
+  DEFAULT_SCHOOL_KEY,
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
   formatClockMins,
@@ -25,6 +26,8 @@ import {
   type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
+  type SchoolKey,
+  type SchoolWalks,
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
@@ -36,6 +39,7 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
+import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
@@ -205,13 +209,18 @@ export class HexInspectorCard {
   private readonly root: HTMLElement;
   private readonly onClose: () => void;
   private readonly onToggleCompare?: (h3Index: string) => void;
+  private readonly schoolTrigger?: SchoolTrigger;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
+  private schoolKey: SchoolKey = DEFAULT_SCHOOL_KEY;
+  private schoolWalks: SchoolWalks | undefined;
 
   constructor(
     container: HTMLElement,
     onClose: () => void,
     onToggleCompare?: (h3Index: string) => void,
+    schoolTrigger?: SchoolTrigger,
   ) {
+    this.schoolTrigger = schoolTrigger;
     this.root = container;
     this.onClose = onClose;
     this.onToggleCompare = onToggleCompare;
@@ -268,6 +277,16 @@ export class HexInspectorCard {
     [...current.children].slice(1).forEach((child) => child.remove());
     current.append(...[...next.children].slice(1));
     return true;
+  }
+
+  /** Update the school figure in place, keeping the scroll position. */
+  public setSchoolKey(key: SchoolKey): void {
+    this.schoolKey = key;
+    const figure = this.root.querySelector(".school-figure");
+    const school = describeSchool(this.schoolWalks, key);
+    if (figure && school) {
+      figure.textContent = `${school.label} ${school.value}`;
+    }
   }
 
   public render(
@@ -795,12 +814,11 @@ export class HexInspectorCard {
       });
     }
 
-    const { schoolWalkMins, gpWalkMins, hospitalWalkMins } = neighbourhood;
+    const { schoolWalks, gpWalkMins, hospitalWalkMins } = neighbourhood;
+    const school = describeSchool(schoolWalks, this.schoolKey);
     const serviceParts: string[] = [];
-    if (schoolWalkMins !== undefined) {
-      serviceParts.push(
-        `School (Good+) ${formatAmenityWalkMins(schoolWalkMins)}`,
-      );
+    if (school) {
+      serviceParts.push(`${school.label} ${school.value}`);
     }
     if (gpWalkMins !== undefined) {
       serviceParts.push(`GP ${formatAmenityWalkMins(gpWalkMins)}`);
@@ -814,13 +832,13 @@ export class HexInspectorCard {
       rows.push({
         key: "schools-health",
         label:
-          schoolWalkMins === undefined
+          school === null
             ? "Health"
             : hasHealth
               ? "Schools & Health"
               : "Schools",
         value: serviceParts.join(" \u00b7 "),
-        note: schoolWalkMins === undefined ? notes.health : hasHealth ? notes.services : notes.school,
+        note: school === null ? notes.health : hasHealth ? notes.services : notes.school,
       });
     }
 
@@ -896,6 +914,18 @@ export class HexInspectorCard {
       const dd = document.createElement("dd");
       dd.className = "neighbourhood-row__value";
       dd.textContent = row.value;
+      if (row.key === "schools-health" && schoolWalks && school) {
+        // Keep the figure in its own element so it can change in place.
+        this.schoolWalks = schoolWalks;
+        const figure = document.createElement("span");
+        figure.className = "school-figure";
+        figure.textContent = serviceParts[0]!;
+        dd.replaceChildren(
+          figure,
+          this.schoolTrigger?.(schoolWalks) ?? "",
+          row.value.slice(serviceParts[0]!.length),
+        );
+      }
       item.append(dt, dd);
       list.append(item);
     }

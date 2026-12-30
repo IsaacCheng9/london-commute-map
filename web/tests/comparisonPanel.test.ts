@@ -1218,7 +1218,7 @@ describe("ComparisonPanel", () => {
         comparedExplanations: {
           [HEX_A]: makeExplanation(HEX_A, {
             neighbourhood: {
-              schoolWalkMins: 6,
+              schoolWalks: { good_any: 6 },
               gpWalkMins: 4,
               hospitalWalkMins: 15,
             },
@@ -1234,7 +1234,7 @@ describe("ComparisonPanel", () => {
 
     const row = root.querySelector('tr[data-metric="school-health"]')!;
     expect(row.querySelector("th")?.textContent).toBe(
-      "School / GP / Hospital",
+      "School (Good+) / GP / Hospital",
     );
     const cells = [...row.querySelectorAll("td")];
     expect(cells[0]?.textContent).toBe("6m / 4m / 15m");
@@ -1242,6 +1242,54 @@ describe("ComparisonPanel", () => {
     expect(row.querySelector("td [title]")).toBeNull();
     expect(cells[1]?.textContent).toBe("\u2014 / <1m / \u2014");
 
+    panel.dispose();
+  });
+
+  it("names the chosen schools and shows areas with none in range", () => {
+    const root = document.createElement("aside");
+    const button = document.createElement("button");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+      schoolTrigger: () => button,
+    });
+    const view = makeViewState({
+      comparedExplanations: {
+        [HEX_A]: makeExplanation(HEX_A, {
+          neighbourhood: {
+            schoolWalks: { good_any: 6, outstanding_any: 14 },
+            gpWalkMins: 4,
+          },
+        }),
+        [HEX_B]: makeExplanation(HEX_B, {
+          neighbourhood: {
+            schoolWalks: { good_any: 8, outstanding_any: null },
+            gpWalkMins: 5,
+          },
+        }),
+      },
+    });
+    const row = () => root.querySelector('tr[data-metric="school-health"]')!;
+    const cells = () =>
+      [...row().querySelectorAll("td")].map((cell) => cell.textContent);
+
+    panel.update(view);
+    expect(row().querySelector("th")!.contains(button)).toBe(true);
+    expect(cells()).toEqual(["6m / 4m / \u2014", "8m / 5m / \u2014"]);
+
+    panel.update({ ...view, schoolKey: "outstanding_any" });
+    expect(row().querySelector("th")?.textContent).toBe(
+      "School (Outstanding) / GP / Hospital",
+    );
+    expect(cells()).toEqual([
+      "14m / 4m / \u2014",
+      "none within 5 km / 5m / \u2014",
+    ]);
+    expect(row().querySelector<HTMLElement>("td span")?.title).toBe(
+      "School (Outstanding) 14m \u00b7 GP 4m \u00b7 Hospital \u2014",
+    );
     panel.dispose();
   });
 
@@ -1305,7 +1353,7 @@ describe("ComparisonPanel explanations", () => {
           neighbourhood: {
             councilTaxBandDGbp: 1015,
             parkWalkMins: 4,
-            schoolWalkMins: 6,
+            schoolWalks: { good_any: 6 },
             gigabitPct: 92,
             no2Ugm3: 22.4,
             medianDownloadMbps,

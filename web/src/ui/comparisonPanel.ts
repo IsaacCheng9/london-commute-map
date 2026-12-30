@@ -19,6 +19,7 @@ import {
   type RentBedroomBand,
   type ResolvedAccessMode,
   type RouteLeg,
+  type SchoolKey,
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
@@ -36,6 +37,7 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks } from "./propertyLinks";
+import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
@@ -48,6 +50,7 @@ export interface ComparisonPanelHandlers {
   readonly onToggleOpen: (open: boolean) => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
+  readonly schoolTrigger?: SchoolTrigger;
 }
 
 export interface ComparisonPanelViewState {
@@ -69,6 +72,7 @@ export interface ComparisonPanelViewState {
   readonly loading: boolean;
   readonly engineSource: EngineSource;
   readonly quickTripsOnly?: boolean;
+  readonly schoolKey?: SchoolKey;
 }
 
 export interface ComparisonModePill {
@@ -1162,7 +1166,7 @@ export class ComparisonPanel {
       const nb = exp?.neighbourhood;
       return (
         nb !== undefined &&
-        (nb.schoolWalkMins !== undefined ||
+        (nb.schoolWalks !== undefined ||
           nb.gpWalkMins !== undefined ||
           nb.hospitalWalkMins !== undefined)
       );
@@ -1173,8 +1177,16 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = "School / GP / Hospital";
+      const schoolWalks = entries
+        .map(({ exp }) => exp?.neighbourhood?.schoolWalks)
+        .find(Boolean);
+      const schoolLabel =
+        describeSchool(schoolWalks, view.schoolKey)?.label ?? "School";
+      labelTh.textContent = `${schoolLabel} / GP / Hospital`;
       explain(labelTh, notes.services);
+      if (schoolWalks) {
+        labelTh.append(this.handlers.schoolTrigger?.(schoolWalks) ?? "");
+      }
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1185,7 +1197,7 @@ export class ComparisonPanel {
         const nb = exp?.neighbourhood;
         const hasData =
           nb !== undefined &&
-          (nb.schoolWalkMins !== undefined ||
+          (nb.schoolWalks !== undefined ||
             nb.gpWalkMins !== undefined ||
             nb.hospitalWalkMins !== undefined);
         if (!exp) {
@@ -1196,7 +1208,8 @@ export class ComparisonPanel {
           main.textContent = "\u2014";
           main.classList.add("is-muted");
         } else {
-          const school = formatAmenitySlot(nb.schoolWalkMins);
+          const school =
+            describeSchool(nb.schoolWalks, view.schoolKey)?.value ?? "\u2014";
           const gp = formatAmenitySlot(nb.gpWalkMins);
           const hospital = formatAmenitySlot(nb.hospitalWalkMins);
           main.textContent = `${school} / ${gp} / ${hospital}`;
