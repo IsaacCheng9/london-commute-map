@@ -2077,6 +2077,37 @@ class TestCycleMode:
         assert h3_3 not in walk_edges
         assert h3_4 not in walk_edges
 
+    def test_walk_can_prefer_streets_to_an_isolated_platform(self) -> None:
+        """Reach the streets, but keep the only path when none are close."""
+        lat, lon = 51.5308, -0.1238
+        far = _offset_lat_m(lat, 5000.0)
+        coords = {
+            # A platform beside each station.
+            10: (_offset_lat_m(lat, 10.0), lon),
+            11: (_offset_lat_m(lat, 20.0), lon),
+            20: (_offset_lat_m(far, 10.0), lon),
+            21: (_offset_lat_m(far, 600.0), lon),
+            # Streets that start 40 m from the first station only.
+            **{i: (_offset_lat_m(lat, -40.0 - 300.0 * i), lon) for i in range(3)},
+        }
+        adj = {
+            a: [(b, 60.0)]
+            for a, b in ((10, 11), (11, 10), (20, 21), (21, 20), (0, 1), (2, 1))
+        }
+        adj[1] = [(0, 60.0), (2, 60.0)]
+        graph = walks.WalkGraph(coords=coords, adj=adj, ways_parsed=3)
+        stations = [walks.Station(0, lat, lon, "A"), walks.Station(1, far, lon, "B")]
+        street = h3.str_to_int(h3.latlng_to_cell(*coords[2], 9))
+        past_platform = h3.str_to_int(h3.latlng_to_cell(*coords[21], 9))
+
+        default = walks.compute_walks_table(graph, stations).table
+        assert street not in dict(default.station_edges(0))
+        table = walks.compute_walks_table(
+            graph, stations, prefer_main_network=True
+        ).table
+        assert street in dict(table.station_edges(0))
+        assert past_platform in dict(table.station_edges(1))
+
     def test_cycle_snaps_to_largest_scc_skipping_oneway_dead_end(
         self,
         tmp_path: Path,

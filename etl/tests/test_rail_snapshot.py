@@ -185,6 +185,14 @@ def test_refresh_adds_rail_only_when_asked(
         "today": TODAY,
         "built_at_utc": datetime(2026, 12, 27, tzinfo=UTC),
     }
+    prefers_streets: list[bool] = []
+    build_walks = snapshot.build_walks
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        prefers_streets.append(kwargs["prefer_main_network"])
+        return build_walks(*args, **kwargs)
+
+    monkeypatch.setattr(snapshot, "build_walks", record)
     rs.refresh_snapshot(out_dir=tmp_path / "with", rail_gtfs=str(feed), **options)
     manifest = json.loads((tmp_path / "with/manifest.json").read_text())
     assert manifest["modes"] == ["Tube", "Elizabeth", "Overground", "National Rail"]
@@ -208,6 +216,7 @@ def test_refresh_adds_rail_only_when_asked(
     assert manifest["modes"] == ["Tube"]
     assert "rail_timetable" not in manifest["sources"]
     assert manifest["delayProfiles"] == 0
+    assert prefers_streets == [True, False]
 
 
 def test_command_line_options_reach_the_refresh(

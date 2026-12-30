@@ -126,7 +126,7 @@ uv run commute-etl rail timetable --gtfs \
 - Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
 - Replacement buses are left out. The feed does not mark bank holidays, so choose dates that avoid them and engineering work.
 
-To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. The refresh script also:
+To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. With rail, walks start from the connected street network, because many platforms are mapped as paths that lead nowhere. The refresh script also:
 
 - checks each download against its published checksum and rejects feeds with too few trains
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
