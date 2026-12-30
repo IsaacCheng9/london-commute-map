@@ -621,6 +621,21 @@ describe("CommuteMapController attribution and scale controls", () => {
       "#ffffff",
     ]);
 
+    // Keep National Rail thinner than TfL lines at every zoom.
+    for (const id of ["transit-network-lines-casing", "transit-network-lines"]) {
+      const layer = mockState.addedLayers.find((added) => added.id === id);
+      const width = (layer?.paint as Record<string, unknown>)["line-width"];
+      const stops = (width as unknown[]).filter(Array.isArray).slice(2);
+      expect(stops).toHaveLength(3);
+      for (const [test, isRail, rail, tfl] of stops) {
+        expect([test, isRail]).toEqual([
+          "case",
+          ["==", ["get", "mode"], "national_rail"],
+        ]);
+        expect(rail).toBeLessThan(tfl);
+      }
+    }
+
     controller.setLiveStatuses(statuses);
     const enriched = mockState.sourceData.get("transit-network-lines")?.at(-1) as {
       features: Array<{ properties: Record<string, unknown> }>;
@@ -698,10 +713,11 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
 
-    // Tram and River Bus are whole modes, so their names take no "line" suffix.
+    // These are whole modes, so their names take no "line" suffix.
     for (const [lineName, mode] of [
       ["Tram", "tram"],
       ["River Bus", "river_bus"],
+      ["National Rail", "national_rail"],
     ]) {
       mockState.layerListeners.get("mousemove:transit-network-lines")?.({
         point: { x: 120, y: 140 },

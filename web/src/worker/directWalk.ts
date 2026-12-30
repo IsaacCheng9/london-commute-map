@@ -20,7 +20,7 @@ export function directWalkCapMins(maxAccessMins: number): number {
 /**
  * Compute straight-line haversine distance in kilometres between two coordinates.
  */
-function haversineKm(
+export function haversineKm(
   fromLat: number,
   fromLng: number,
   toLat: number,

@@ -1647,7 +1647,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(linesToggle.parentElement).toBe(togglesRow);
     expect(linesToggle.textContent).toContain("Transport lines");
     expect(linesToggle.title).toBe(
-      "Overlay colour-coded transport lines and stations",
+      "Overlay TfL and National Rail lines and stations",
     );
     expect(linesInput.checked).toBe(false);
 

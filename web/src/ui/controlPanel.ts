@@ -911,7 +911,7 @@ export class ControlPanel {
     this.transitLinesToggleRow = document.createElement("label");
     this.transitLinesToggleRow.className = "transit-lines-toggle";
     this.transitLinesToggleRow.title =
-      "Overlay colour-coded transport lines and stations";
+      "Overlay TfL and National Rail lines and stations";
     this.transitLinesToggle = document.createElement("input");
     this.transitLinesToggle.type = "checkbox";
     this.transitLinesToggle.className = "transit-lines-toggle__input";

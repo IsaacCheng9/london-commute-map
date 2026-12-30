@@ -3020,7 +3020,8 @@ export class LondonDemoEngine {
         (line.mode !== "tube" &&
           line.mode !== "elizabeth" &&
           line.mode !== "overground" &&
-          line.mode !== "dlr")
+          line.mode !== "dlr" &&
+          line.mode !== "national_rail")
       ) {
         continue;
       }

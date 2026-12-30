@@ -45,6 +45,11 @@ const TRANSIT_NETWORK_STATIONS_SOURCE_ID = "transit-network-stations";
 const TRANSIT_NETWORK_CASING_LAYER_ID = "transit-network-lines-casing";
 const TRANSIT_NETWORK_LINES_LAYER_ID = "transit-network-lines";
 const TRANSIT_NETWORK_STATIONS_LAYER_ID = "transit-network-stations";
+const IS_NATIONAL_RAIL: ExpressionSpecification = [
+  "==",
+  ["get", "mode"],
+  "national_rail",
+];
 const HEX_SELECTED_LAYER_ID = "commute-hexes-selected";
 const ROUTE_LINES_SOURCE_ID = "route-overlay-lines";
 const ROUTE_STOPS_SOURCE_ID = "route-overlay-stops";
@@ -1039,11 +1044,11 @@ export class CommuteMapController {
           ["linear"],
           ["zoom"],
           9,
-          2.8,
+          ["case", IS_NATIONAL_RAIL, 1.9, 2.8],
           12,
-          4.4,
+          ["case", IS_NATIONAL_RAIL, 2.9, 4.4],
           15,
-          5.8,
+          ["case", IS_NATIONAL_RAIL, 3.8, 5.8],
         ],
         "line-opacity": 0.78,
       },
@@ -1065,11 +1070,11 @@ export class CommuteMapController {
           ["linear"],
           ["zoom"],
           9,
-          1.5,
+          ["case", IS_NATIONAL_RAIL, 0.8, 1.5],
           12,
-          2.6,
+          ["case", IS_NATIONAL_RAIL, 1.4, 2.6],
           15,
-          3.6,
+          ["case", IS_NATIONAL_RAIL, 2, 3.6],
         ],
         "line-opacity": 0.9,
       },
@@ -1412,7 +1417,7 @@ export class CommuteMapController {
       this.liveStatuses,
     );
     const displayName =
-      /^(?:DLR|Tram|River Bus)$|\bline$/i.test(rawLineName)
+      /^(?:DLR|Tram|River Bus|National Rail)$|\bline$/i.test(rawLineName)
         ? rawLineName
         : `${rawLineName} line`;
     const liveStatusText = status?.statusDescription ?? "";
