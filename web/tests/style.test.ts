@@ -84,3 +84,11 @@ it("keeps the current home's name and cost off the printed page", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.current-home \{\s*display: none !important;/);
 });
+
+it("limits heights to the part of the page that Safari's toolbars leave", async () => {
+  // Safari counts vh with its toolbars hidden, so vh alone runs off the screen.
+  const css = await readStylesCss();
+  const fallback = /([\w-]+): [^;]*\dvh[^;]*;(?=\s*\1: [^;]*\ddvh)/g;
+  expect(css.match(fallback)?.length).toBeGreaterThan(0);
+  expect(css.replace(fallback, "")).not.toMatch(/\dvh/);
+});
