@@ -1151,7 +1151,7 @@ describe("ComparisonPanel", () => {
     expect(tray.querySelector('tr[data-metric="est-total"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="council-tax"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="amenities"]')).toBeNull();
-    expect(tray.querySelector('tr[data-metric="school-gp"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="school-health"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="broadband-air"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="quick-trips"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="listings"]')).toBeNull();
@@ -1221,7 +1221,7 @@ describe("ComparisonPanel", () => {
       }),
     );
 
-    const row = root.querySelector('tr[data-metric="school-gp"]')!;
+    const row = root.querySelector('tr[data-metric="school-health"]')!;
     expect(row.querySelector("th")?.textContent).toBe(
       "School / GP / Hospital",
     );
@@ -1256,7 +1256,7 @@ describe("ComparisonPanel", () => {
     );
 
     const cells = [
-      ...root.querySelectorAll('tr[data-metric="school-gp"] td'),
+      ...root.querySelectorAll('tr[data-metric="school-health"] td'),
     ].map((cell) => cell.textContent);
     expect(cells.slice(0, 2)).toEqual(["\u2014 / \u2014 / 12m", "\u2014"]);
 

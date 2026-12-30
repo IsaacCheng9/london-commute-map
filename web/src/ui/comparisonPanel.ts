@@ -1039,7 +1039,8 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    // 3b. Neighbourhood rows: Park / Shop / Gym, Gigabit / Air (NO2), Soho / Heathrow.
+    // 3b. Neighbourhood rows: Park / Shop / Gym, School / GP /
+    // Hospital, Gigabit / Air (NO2), Soho / Heathrow.
     const hasAnyAmenities = entries.some(({ exp }) => {
       const nb = exp?.neighbourhood;
       return (
@@ -1090,7 +1091,7 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    const hasAnySchoolGp = entries.some(({ exp }) => {
+    const hasAnySchoolHealth = entries.some(({ exp }) => {
       const nb = exp?.neighbourhood;
       return (
         nb !== undefined &&
@@ -1099,9 +1100,9 @@ export class ComparisonPanel {
           nb.hospitalWalkMins !== undefined)
       );
     });
-    if (hasAnySchoolGp) {
+    if (hasAnySchoolHealth) {
       const tr = document.createElement("tr");
-      tr.dataset.metric = "school-gp";
+      tr.dataset.metric = "school-health";
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";

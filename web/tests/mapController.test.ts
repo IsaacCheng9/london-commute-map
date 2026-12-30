@@ -698,6 +698,18 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
 
+    // Tram and River Bus are whole modes, so their names take no "line" suffix.
+    for (const [lineName, mode] of [
+      ["Tram", "tram"],
+      ["River Bus", "river_bus"],
+    ]) {
+      mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+        point: { x: 120, y: 140 },
+        features: [{ properties: { lineName, mode } }],
+      });
+      expect(tooltip.textContent).toBe(lineName);
+    }
+
     // Transitioning from hex directly onto a visible transit line does not wipe the line tooltip.
     mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
       point: { x: 100, y: 120 },
