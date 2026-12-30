@@ -3,7 +3,7 @@
 This repository runs at £0/month on Cloudflare's free tiers:
 
 - **Cloudflare Pages** serves the static Vite bundle from `web/dist` alongside the compiled `router-wasm` assets (`router_wasm.js`, `router_wasm_bg.wasm`) under `/wasm/` (built and bundled automatically by [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml)) and the caching and security rules in [web/public/_headers](../web/public/_headers).
-- **Cloudflare R2** hosts the precomputed binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`) and the Greater London Protomaps `.pmtiles` basemap. You only need to upload `router-wasm` to R2 if you explicitly override `VITE_WASM_URL`.
+- **Cloudflare R2** hosts the precomputed binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`) and the Protomaps `.pmtiles` basemap. You only need to upload `router-wasm` to R2 if you explicitly override `VITE_WASM_URL`.
 
 Everything below assumes you already have a Cloudflare account and an R2 bucket (the same bucket used by `etl/` works, or you can use a dedicated public assets bucket).
 
@@ -25,11 +25,11 @@ Notes on CORS rules:
 - **Dashboard JSON format:** If you paste CORS rules into the Cloudflare dashboard JSON editor instead of using Wrangler, the dashboard expects a flat array with PascalCase keys (`AllowedOrigins`, `AllowedMethods`, `AllowedHeaders`, `ExposeHeaders`, `MaxAgeSeconds`) rather than Wrangler's `{ "rules": [...] }` schema.
 - **Cache purge:** If your custom R2 domain has already served objects before CORS was configured, purge the cache for that hostname so cached responses pick up the `Access-Control-*` headers.
 
-## 2. Build and upload the Greater London `.pmtiles` basemap
+## 2. Build and upload the `.pmtiles` basemap
 
 Install the `pmtiles` CLI from [protomaps/go-pmtiles releases](https://github.com/protomaps/go-pmtiles/releases) (on macOS: `brew install pmtiles`).
 
-Extract the Greater London and commuter-belt bounding box (`-0.75,51.10,0.50,51.90`) from the latest Protomaps v4 daily planet build and write `data/basemap/london.pmtiles`:
+Extract London and its commuter towns (the box `-1.05,50.92,0.80,52.10`) from the latest Protomaps v4 daily planet build and write `data/basemap/london.pmtiles`:
 
 ```bash
 ./scripts/build-pmtiles.sh
