@@ -1535,3 +1535,55 @@ def test_archive_runtime_errors_and_source_error_passthrough(tmp_path: Path) -> 
             cache_dir=None,
             client=None,
         )
+
+
+def test_outer_london_postcode_areas_bromley_tn16_coverage(tmp_path: Path) -> None:
+    """Populate gigabit_pct for outer-London TN, WD, and CM postcode shards."""
+    cov_zip = tmp_path / "outer_london_coverage.zip"
+    with zipfile.ZipFile(cov_zip, "w") as zf:
+        zf.writestr(
+            "postcode_files/202607_fixed_pc_coverage_r1_TN.csv",
+            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
+            "TN163AA,TN16 3AA,TN,84.6\n",
+        )
+        zf.writestr(
+            "postcode_files/202607_fixed_pc_coverage_r1_WD.csv",
+            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
+            "WD231AA,WD23 1AA,WD,91.0\n",
+        )
+        zf.writestr(
+            "postcode_files/202607_fixed_pc_coverage_r1_CM.csv",
+            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
+            "CM145AA,CM14 5AA,CM,76.0\n",
+        )
+
+    cov = load_ofcom_broadband_coverage(cov_zip)
+    assert cov == {
+        "TN163AA": pytest.approx(84.6),
+        "WD231AA": pytest.approx(91.0),
+        "CM145AA": pytest.approx(76.0),
+    }
+
+    biggin_hill_hex = _hex(51.3127, 0.0329)
+    onspd_csv = tmp_path / "bromley_onspd.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\nTN16 3AA,51.3127,0.0329,E09000006,\n",
+        encoding="utf-8",
+    )
+
+    tbl, stats = build_neighbourhood_table(
+        target_hexes=[biggin_hill_hex],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        osm_path=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=cov_zip,
+        broadband_performance_source=None,
+    )
+    row = tbl.to_dataframe().row(0, named=True)
+    assert row["borough_name"] == "Bromley"
+    assert row["outcode"] == "TN16"
+    assert row["gigabit_pct"] == 85
+    assert row["gigabit_pct"] != NO_DATA_U8
+    assert stats["broadband_hexes"] == 1

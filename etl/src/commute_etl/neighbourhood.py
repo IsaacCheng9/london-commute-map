@@ -131,6 +131,7 @@ LONDON_LAD_CODE_TO_NAME: dict[str, str] = {
 LONDON_POSTCODE_AREAS: frozenset[str] = frozenset(
     {
         "BR",
+        "CM",
         "CR",
         "DA",
         "E",
@@ -145,10 +146,12 @@ LONDON_POSTCODE_AREAS: frozenset[str] = frozenset(
         "SE",
         "SM",
         "SW",
+        "TN",
         "TW",
         "UB",
         "W",
         "WC",
+        "WD",
     }
 )
 
