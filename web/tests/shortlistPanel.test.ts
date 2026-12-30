@@ -47,6 +47,7 @@ function makeViewState(
   return {
     cells: [],
     mode: "p90",
+    satLateDepartMins: 1410,
     maxCutoffMins: 60,
     maxRentGbp: null,
     rentBedrooms: "1bed",
