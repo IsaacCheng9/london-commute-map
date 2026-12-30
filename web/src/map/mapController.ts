@@ -4,8 +4,10 @@ import maplibregl, {
   type MapLayerMouseEvent,
 } from "maplibre-gl";
 import { formatHousing } from "../ui/housing";
+import { matchLineLiveStatus, type LineLiveStatus } from "../ui/tflStatus";
 import {
   EMPTY_TRANSIT_NETWORK,
+  type TransitLineFeatureCollection,
   type TransitNetworkOverlay,
 } from "../worker/transitNetwork";
 import {
@@ -493,6 +495,8 @@ export class CommuteMapController {
   private pendingRouteOverlay: HexExplanation | null = null;
   private pendingTransitNetwork: TransitNetworkOverlay | null | undefined =
     undefined;
+  private baseTransitNetwork: TransitNetworkOverlay | null = null;
+  private liveStatuses: ReadonlyMap<string, LineLiveStatus> | null = null;
   private selectedHexId: string | null = null;
   private lastTooltipText = "";
   private tooltipWidth = 0;
@@ -673,6 +677,7 @@ export class CommuteMapController {
   }
 
   public setTransitNetwork(overlay: TransitNetworkOverlay | null): void {
+    this.baseTransitNetwork = overlay;
     if (!this.mapReady) {
       this.pendingTransitNetwork = overlay;
       return;
@@ -683,7 +688,9 @@ export class CommuteMapController {
       | undefined;
     if (linesSource) {
       linesSource.setData(
-        resolved.lines as unknown as Parameters<GeoJSONSource["setData"]>[0],
+        this.buildTransitLinesData(resolved) as unknown as Parameters<
+          GeoJSONSource["setData"]
+        >[0],
       );
     }
     const stationsSource = this.map.getSource(
@@ -692,6 +699,25 @@ export class CommuteMapController {
     if (stationsSource) {
       stationsSource.setData(
         resolved.stations as unknown as Parameters<GeoJSONSource["setData"]>[0],
+      );
+    }
+  }
+
+  public setLiveStatuses(
+    statuses: ReadonlyMap<string, LineLiveStatus> | null,
+  ): void {
+    this.liveStatuses = statuses && statuses.size > 0 ? statuses : null;
+    if (!this.mapReady || !this.baseTransitNetwork) {
+      return;
+    }
+    const linesSource = this.map.getSource(TRANSIT_NETWORK_LINES_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    if (linesSource) {
+      linesSource.setData(
+        this.buildTransitLinesData(
+          this.baseTransitNetwork,
+        ) as unknown as Parameters<GeoJSONSource["setData"]>[0],
       );
     }
   }
@@ -903,7 +929,15 @@ export class CommuteMapController {
         visibility: transitVisibility,
       },
       paint: {
-        "line-color": "#ffffff",
+        "line-color": [
+          "match",
+          ["get", "liveSeverity"],
+          "severe",
+          "#fca5a5",
+          "minor",
+          "#fcd34d",
+          "#ffffff",
+        ],
         "line-width": [
           "interpolate",
           ["linear"],
@@ -1110,6 +1144,46 @@ export class CommuteMapController {
       },
     });
 
+    this.map.on(
+      "mousemove",
+      TRANSIT_NETWORK_LINES_LAYER_ID,
+      (event: MapLayerMouseEvent) => {
+        if (this.interactionMode !== "inspect" || !this.transitLinesVisible) {
+          return;
+        }
+        const hexHits = this.map.queryRenderedFeatures(event.point, {
+          layers: [HEX_FILL_LAYER_ID],
+        });
+        if (
+          hexHits.some(
+            (candidate) => typeof candidate?.properties?.h3Index === "string",
+          )
+        ) {
+          return;
+        }
+        const feature = event.features?.[0];
+        if (!feature || !feature.properties) {
+          return;
+        }
+        const canvas = this.map.getCanvas();
+        if (canvas.style.cursor !== "pointer") {
+          canvas.style.cursor = "pointer";
+        }
+        this.renderTransitLineTooltip(
+          event.point.x,
+          event.point.y,
+          feature.properties,
+        );
+      },
+    );
+
+    this.map.on("mouseleave", TRANSIT_NETWORK_LINES_LAYER_ID, () => {
+      if (this.interactionMode === "inspect") {
+        this.map.getCanvas().style.cursor = "";
+      }
+      this.hideTooltip();
+    });
+
     this.map.on("mousemove", HEX_FILL_LAYER_ID, (event: MapLayerMouseEvent) => {
       if (this.interactionMode !== "inspect") {
         return;
@@ -1122,7 +1196,12 @@ export class CommuteMapController {
       if (canvas.style.cursor !== "pointer") {
         canvas.style.cursor = "pointer";
       }
-      this.renderTooltip(event.point.x, event.point.y, feature.properties);
+      this.renderTooltip(
+        event.point.x,
+        event.point.y,
+        feature.properties,
+        this.getHoveredDisruptedLineSuffix(event.point),
+      );
     });
 
     this.map.on("mouseleave", HEX_FILL_LAYER_ID, () => {
@@ -1149,10 +1228,135 @@ export class CommuteMapController {
     ]);
   }
 
+  private buildTransitLinesData(
+    overlay: TransitNetworkOverlay,
+  ): TransitLineFeatureCollection {
+    if (!this.liveStatuses || this.liveStatuses.size === 0) {
+      return overlay.lines;
+    }
+    return {
+      type: "FeatureCollection",
+      features: overlay.lines.features.map((feature) => {
+        const status = matchLineLiveStatus(
+          feature.properties.lineName,
+          feature.properties.mode,
+          this.liveStatuses,
+        );
+        if (!status) {
+          return feature;
+        }
+        return {
+          ...feature,
+          properties: {
+            ...feature.properties,
+            liveSeverity: status.severity,
+            liveStatus: status.statusDescription,
+            ...(status.reason ? { liveReason: status.reason } : {}),
+          },
+        };
+      }),
+    };
+  }
+
+  private getHoveredDisruptedLineSuffix(
+    point: MapLayerMouseEvent["point"],
+  ): string {
+    if (
+      !this.transitLinesVisible ||
+      !this.liveStatuses ||
+      this.liveStatuses.size === 0
+    ) {
+      return "";
+    }
+    const hits = this.map.queryRenderedFeatures(point, {
+      layers: [TRANSIT_NETWORK_LINES_LAYER_ID],
+    });
+    for (const hit of hits) {
+      const lineName = hit?.properties?.lineName;
+      if (typeof lineName !== "string" || lineName.trim().length === 0) {
+        continue;
+      }
+      const mode = hit.properties?.mode;
+      const resolvedMode =
+        mode === "tube" ||
+        mode === "dlr" ||
+        mode === "elizabeth" ||
+        mode === "overground"
+          ? mode
+          : undefined;
+      const status = matchLineLiveStatus(
+        lineName,
+        resolvedMode,
+        this.liveStatuses,
+      );
+      if (status && status.severity !== "good") {
+        return ` \u00b7 ${status.lineName}: ${status.statusDescription}`;
+      }
+    }
+    return "";
+  }
+
+  private renderTransitLineTooltip(
+    x: number,
+    y: number,
+    props: Record<string, unknown>,
+  ): void {
+    const rawLineName =
+      typeof props.lineName === "string" ? props.lineName.trim() : "";
+    if (!rawLineName) {
+      this.hideTooltip();
+      return;
+    }
+    const mode = props.mode;
+    const resolvedMode =
+      mode === "tube" ||
+      mode === "dlr" ||
+      mode === "elizabeth" ||
+      mode === "overground"
+        ? mode
+        : undefined;
+    const status = matchLineLiveStatus(
+      rawLineName,
+      resolvedMode,
+      this.liveStatuses,
+    );
+    const displayName =
+      rawLineName === "DLR" || /\bline$/i.test(rawLineName)
+        ? rawLineName
+        : `${rawLineName} line`;
+    const liveStatusText =
+      status?.statusDescription ??
+      (typeof props.liveStatus === "string" ? props.liveStatus.trim() : "");
+    const nextText = liveStatusText
+      ? `${displayName} \u00b7 ${liveStatusText}`
+      : displayName;
+    this.showTooltipText(x, y, nextText);
+  }
+
+  private showTooltipText(x: number, y: number, nextText: string): void {
+    if (nextText !== this.lastTooltipText) {
+      this.tooltipEl.textContent = nextText;
+      this.lastTooltipText = nextText;
+      this.tooltipEl.hidden = false;
+      this.tooltipWidth = this.tooltipEl.offsetWidth;
+      this.tooltipHeight = this.tooltipEl.offsetHeight;
+    }
+
+    const pad = 14;
+    const maxX = Math.max(
+      pad,
+      this.container.clientWidth - this.tooltipWidth - pad,
+    );
+    const clampedX = Math.min(x + pad, maxX);
+    const clampedY = Math.max(pad, y - this.tooltipHeight - 8);
+    this.tooltipEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
+  }
+
   private renderTooltip(
     x: number,
     y: number,
     props: Record<string, unknown>,
+    lineStatusSuffix = "",
   ): void {
     const station = String(props.bestStationName ?? "");
     const activeMins = Number(props.activeMins ?? -1);
@@ -1191,23 +1395,7 @@ export class CommuteMapController {
           : "No data";
       overlaySuffix = ` \u00b7 Delay spread: ${fragilityText}`;
     }
-    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}`;
-
-    if (nextText !== this.lastTooltipText) {
-      this.tooltipEl.textContent = nextText;
-      this.lastTooltipText = nextText;
-      this.tooltipEl.hidden = false;
-      this.tooltipWidth = this.tooltipEl.offsetWidth;
-      this.tooltipHeight = this.tooltipEl.offsetHeight;
-    }
-
-    const pad = 14;
-    const maxX = Math.max(
-      pad,
-      this.container.clientWidth - this.tooltipWidth - pad,
-    );
-    const clampedX = Math.min(x + pad, maxX);
-    const clampedY = Math.max(pad, y - this.tooltipHeight - 8);
-    this.tooltipEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
+    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}${lineStatusSuffix}`;
+    this.showTooltipText(x, y, nextText);
   }
 }

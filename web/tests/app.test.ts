@@ -190,6 +190,12 @@ describe("application routing and map interactions", () => {
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Offline in unit test");
+      }),
+    );
+    vi.stubGlobal(
       "Worker",
       class {
         constructor() {
@@ -206,6 +212,7 @@ describe("application routing and map interactions", () => {
   });
 
   afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
     const target: EventTarget = window;
     for (const [type, listener] of vi.mocked(target.addEventListener).mock
       .calls) {
@@ -3087,6 +3094,12 @@ describe("station access mode and max access time app wiring", () => {
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Offline in unit test");
+      }),
+    );
+    vi.stubGlobal(
       "Worker",
       class {
         constructor() {
@@ -3097,6 +3110,7 @@ describe("station access mode and max access time app wiring", () => {
   });
 
   afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
     const target: EventTarget = window;
     for (const [type, listener] of vi.mocked(target.addEventListener).mock
       .calls) {
@@ -7774,5 +7788,304 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("");
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(resetBtn.disabled).toBe(true);
+  });
+});
+
+describe("live TfL disruption status integration", () => {
+  const sampleTflPayload = [
+    {
+      id: "northern",
+      name: "Northern",
+      modeName: "tube",
+      lineStatuses: [
+        {
+          statusSeverity: 6,
+          statusSeverityDescription: "Severe Delays",
+          reason: "Northern Line: Signal failure at Camden Town.",
+        },
+      ],
+    },
+    {
+      id: "dlr",
+      name: "DLR",
+      modeName: "dlr",
+      lineStatuses: [
+        {
+          statusSeverity: 9,
+          statusSeverityDescription: "Minor Delays",
+          reason: "DLR: Minor delays between Bank and Lewisham.",
+        },
+      ],
+    },
+    {
+      id: "victoria",
+      name: "Victoria",
+      modeName: "tube",
+      lineStatuses: [
+        {
+          statusSeverity: 10,
+          statusSeverityDescription: "Good Service",
+        },
+      ],
+    },
+  ];
+
+  async function flushMicrotasks(turns = 6): Promise<void> {
+    for (let i = 0; i < turns; i += 1) {
+      await Promise.resolve();
+    }
+  }
+
+  beforeEach(() => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    clickedH3Index = h3Index;
+    addLayer.mockClear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    setPaintProperty.mockClear();
+    setLayoutProperty.mockClear();
+    easeTo.mockClear();
+    port = new TestWorker();
+    vi.spyOn(window, "addEventListener");
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const target: EventTarget = window;
+    for (const [type, listener] of vi.mocked(target.addEventListener).mock
+      .calls) {
+      if (type === "keydown") target.removeEventListener(type, listener);
+    }
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("skips live TfL status fetches completely in demo mode", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(sampleTflPayload)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo");
+    await flushMicrotasks();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(el(".tfl-status").hidden).toBe(true);
+  });
+
+  it("fetches on WASM INIT_READY, handles popover open/close/Escape focus restoration, and renders Inspector leg badges", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+    });
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+    listeners.get("style.load")?.({});
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const statusRoot = el(".tfl-status");
+    const toggleBtn = el(".tfl-status__toggle") as HTMLButtonElement;
+    const popover = el(".tfl-status__popover");
+    expect(statusRoot.hidden).toBe(false);
+    expect(toggleBtn.textContent).toBe("TfL Live: 2 disrupted");
+    expect(el(".tfl-status__dot--severe")).not.toBeNull();
+    expect(popover.hidden).toBe(true);
+
+    // Clicking opens popover and sets aria-expanded; clicking coverage closes TfL popover and vice versa.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.textContent).toContain("Northern");
+    expect(popover.textContent).toContain("Severe Delays");
+    expect(popover.textContent).toContain("Signal failure at Camden Town.");
+    expect(popover.textContent).toContain("Updated ");
+
+    // Escape closes popover and restores focus to pill without bubbling.
+    const refreshBtn = el(".tfl-status__refresh") as HTMLButtonElement;
+    refreshBtn.focus();
+    refreshBtn.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(popover.hidden).toBe(true);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggleBtn);
+
+    // Outside click closes popover.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    document.body.click();
+    expect(popover.hidden).toBe(true);
+
+    // Clicking Refresh triggers another TfL status fetch.
+    toggleBtn.click();
+    refreshBtn.click();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    document.body.click();
+
+    // Selecting a hex renders live badges on disrupted legs and omits them on Good Service legs.
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    const baseExp = engine.explainHex(
+      explainReq.h3Index,
+      explainReq.mode,
+      explainReq.trip,
+      explainReq.pinA,
+      explainReq.pinB,
+    );
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: {
+        ...baseExp,
+        legs: [
+          {
+            routeName: "Northern line to Golders Green",
+            mode: "tube",
+            fromStop: "Camden Town",
+            toStop: "Euston",
+            durationMins: 5,
+            cancelRatePct: 2.0,
+            p90DelayMins: 6,
+          },
+          {
+            routeName: "Victoria line to Brixton",
+            mode: "tube",
+            fromStop: "Euston",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 3,
+            cancelRatePct: 1.0,
+            p90DelayMins: 3,
+          },
+          {
+            routeName: "DLR to Bank",
+            mode: "dlr",
+            fromStop: "Shadwell",
+            toStop: "Bank",
+            durationMins: 6,
+            cancelRatePct: 1.5,
+            p90DelayMins: 4,
+          },
+        ],
+      },
+    });
+
+    const legBadges = Array.from(
+      document.querySelectorAll<HTMLElement>(".leg-live-badge"),
+    );
+    expect(legBadges).toHaveLength(2);
+    expect(legBadges[0]?.textContent).toBe("Severe Delays");
+    expect(legBadges[0]?.classList.contains("leg-live-badge--severe")).toBe(
+      true,
+    );
+    expect(legBadges[0]?.title).toBe(
+      "Northern Line: Signal failure at Camden Town.",
+    );
+    expect(legBadges[1]?.textContent).toBe("Minor Delays");
+    expect(legBadges[1]?.classList.contains("leg-live-badge--minor")).toBe(
+      true,
+    );
+    expect(legBadges[1]?.title).toBe(
+      "DLR: Minor delays between Bank and Lewisham.",
+    );
+
+    // Escape closes an open TfL popover first without closing the Inspector card.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    toggleBtn.focus();
+    toggleBtn.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(popover.hidden).toBe(true);
+    expect(document.activeElement).toBe(toggleBtn);
+    expect(el("#inspector-card").hidden).toBe(false);
+  });
+
+  it("degrades silently on fetch network failure, HTTP 500, and malformed JSON", async () => {
+    const failureCases: Array<() => Promise<Response>> = [
+      async () => {
+        throw new TypeError("Offline");
+      },
+      async () => new Response("Internal Server Error", { status: 500 }),
+      async () => new Response("{bad-json", { status: 200 }),
+      async () =>
+        new Response(JSON.stringify({ not: "an array" }), { status: 200 }),
+    ];
+
+    for (const impl of failureCases) {
+      vi.resetModules();
+      requests.length = 0;
+      listeners.clear();
+      onceListeners.clear();
+      document.body.innerHTML =
+        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+      port = new TestWorker();
+      vi.stubGlobal(
+        "Worker",
+        class {
+          constructor() {
+            return port;
+          }
+        },
+      );
+      const fetchMock = vi.fn(impl);
+      vi.stubGlobal("fetch", fetchMock);
+
+      await import("../src/main");
+      const initReq = next("INIT");
+      await reply({
+        type: "INIT_READY",
+        requestId: initReq.requestId,
+        engineSource: "wasm",
+      });
+      await route("wasm");
+      await flushMicrotasks();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(el(".tfl-status").hidden).toBe(true);
+      expect(el(".pill--status").hidden).toBe(true);
+      expect(el(".reach-stat__value").textContent).toBe("1");
+
+      window.dispatchEvent(new Event("pagehide"));
+    }
   });
 });

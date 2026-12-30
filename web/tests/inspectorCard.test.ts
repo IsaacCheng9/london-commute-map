@@ -6,6 +6,10 @@ import {
   getTubeLineSlug,
   type TubeLineSlug,
 } from "../src/ui/inspectorCard";
+import {
+  buildTflStatusSnapshot,
+  parseTflStatusResponse,
+} from "../src/ui/tflStatus";
 import type {
   HexExplanation,
   ResolvedPin,
@@ -1659,6 +1663,169 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(gigaOnly).toContain("Gigabit 75%");
     expect(gigaOnly).not.toContain("Mbps");
     expect(container.querySelector(".inspector-quick-trips")).toBeNull();
+
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard live TfL leg badges", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const liveStatuses = buildTflStatusSnapshot(
+    parseTflStatusResponse([
+      {
+        id: "northern",
+        name: "Northern",
+        modeName: "tube",
+        lineStatuses: [
+          {
+            statusSeverity: 6,
+            statusSeverityDescription: "Severe Delays",
+            reason: "Northern Line: Severe delays due to signal failure.",
+          },
+        ],
+      },
+      {
+        id: "dlr",
+        name: "DLR",
+        modeName: "dlr",
+        lineStatuses: [
+          {
+            statusSeverity: 9,
+            statusSeverityDescription: "Minor Delays",
+            reason: "DLR: Minor delays between Bank and Lewisham.",
+          },
+        ],
+      },
+      {
+        id: "victoria",
+        name: "Victoria",
+        modeName: "tube",
+        lineStatuses: [
+          {
+            statusSeverity: 10,
+            statusSeverityDescription: "Good Service",
+          },
+        ],
+      },
+      {
+        id: "hammersmith-city",
+        name: "Hammersmith & City",
+        modeName: "tube",
+        lineStatuses: [
+          {
+            statusSeverity: 3,
+            statusSeverityDescription: "Part Suspended",
+            reason: "No service between Baker Street and Barking.",
+          },
+        ],
+      },
+    ]),
+  ).byLine;
+
+  it("renders inline minor and severe badges with reason tooltip on disrupted legs and omits them on good or non-TfL legs", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      bestStationName: "Camden Town",
+      pinAStationName: "Camden Town",
+      pinAWalkMins: 7,
+      legs: [
+        {
+          routeName: "Northern line to Golders Green",
+          mode: "tube",
+          fromStop: "Camden Town",
+          toStop: "Euston",
+          durationMins: 5,
+          cancelRatePct: 2.0,
+          p90DelayMins: 6,
+        },
+        {
+          routeName: "Victoria line to Brixton",
+          mode: "tube",
+          fromStop: "Euston",
+          toStop: "King's Cross St. Pancras",
+          durationMins: 3,
+          cancelRatePct: 1.0,
+          p90DelayMins: 3,
+        },
+        {
+          routeName: "DLR to Bank",
+          mode: "dlr",
+          fromStop: "Shadwell",
+          toStop: "Bank",
+          durationMins: 6,
+          cancelRatePct: 1.2,
+          p90DelayMins: 4,
+        },
+        {
+          routeName: "Northern Rail to Leeds",
+          mode: "national_rail",
+          fromStop: "King's Cross",
+          toStop: "Finsbury Park",
+          durationMins: 6,
+          cancelRatePct: 4.0,
+          p90DelayMins: 10,
+        },
+      ],
+      pinBStationName: "Whitechapel",
+      pinBWalkMins: 5,
+      pinBLegs: [
+        {
+          routeName: "Hammersmith & City line to Barking",
+          mode: "tube",
+          fromStop: "Whitechapel",
+          toStop: "Liverpool Street",
+          durationMins: 5,
+          cancelRatePct: 3.0,
+          p90DelayMins: 9,
+        },
+      ],
+    });
+
+    card.render(
+      exp,
+      "p90",
+      "morning",
+      PIN_A,
+      PIN_B,
+      "wasm",
+      undefined,
+      "1bed",
+      undefined,
+      4000,
+      liveStatuses,
+    );
+
+    const badges = Array.from(
+      container.querySelectorAll<HTMLElement>(".leg-live-badge"),
+    );
+    expect(badges).toHaveLength(3);
+
+    expect(badges[0]?.textContent).toBe("Severe Delays");
+    expect(badges[0]?.classList.contains("leg-live-badge--severe")).toBe(true);
+    expect(badges[0]?.title).toBe(
+      "Northern Line: Severe delays due to signal failure.",
+    );
+
+    expect(badges[1]?.textContent).toBe("Minor Delays");
+    expect(badges[1]?.classList.contains("leg-live-badge--minor")).toBe(true);
+    expect(badges[1]?.title).toBe(
+      "DLR: Minor delays between Bank and Lewisham.",
+    );
+
+    // Couple mode Pin B leg also receives its live disruption badge.
+    expect(badges[2]?.textContent).toBe("Part Suspended");
+    expect(badges[2]?.classList.contains("leg-live-badge--severe")).toBe(true);
+    expect(badges[2]?.title).toBe(
+      "No service between Baker Street and Barking.",
+    );
+
+    // Re-rendering without liveStatuses omits all live badges cleanly.
+    card.render(exp, "p90", "morning", PIN_A, PIN_B, "wasm");
+    expect(container.querySelectorAll(".leg-live-badge")).toHaveLength(0);
 
     card.dispose();
   });

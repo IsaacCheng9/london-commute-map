@@ -22,6 +22,8 @@ import { ComparisonPanel } from "./ui/comparisonPanel";
 import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import { TflStatusPoller, type TflStatusSnapshot } from "./ui/tflStatus";
+import { TflStatusControl } from "./ui/tflStatusControl";
 import {
   ShortlistPanel,
   type ShortlistArea,
@@ -179,6 +181,7 @@ function bootstrap(): void {
     readonly options: SelectHexOptions;
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
+  let liveTflStatus: TflStatusSnapshot | null = null;
   const workerClient = new RouterWorkerClient();
 
   function dismissInspectorForMobileSheet(): void {
@@ -222,6 +225,7 @@ function bootstrap(): void {
     if (nextExpanded) {
       shortlistPanel.collapse();
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
       dismissInspectorForMobileSheet();
     }
     setState({
@@ -244,6 +248,7 @@ function bootstrap(): void {
     if (open) {
       shortlistPanel.collapse();
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
       dismissInspectorForMobileSheet();
       setState({
         comparisonOpen: true,
@@ -262,6 +267,7 @@ function bootstrap(): void {
       onHexClick: (h3Index) => {
         shortlistPanel.collapse();
         coverageBadge.closePopover();
+        tflStatusControl.closePopover();
         if (
           isMobileViewport() &&
           (state.comparisonOpen || state.mobileSheetExpanded)
@@ -518,6 +524,7 @@ function bootstrap(): void {
     onExpandChange: (expanded: boolean) => {
       if (expanded) {
         coverageBadge.closePopover();
+        tflStatusControl.closePopover();
         dismissInspectorForMobileSheet();
         if (state.mobileSheetExpanded || state.comparisonOpen) {
           setState({
@@ -549,6 +556,7 @@ function bootstrap(): void {
         comparisonEl.contains(document.activeElement);
       shortlistPanel.collapse();
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
       setState({
         interactionMode: "inspect",
         mobileSheetExpanded: false,
@@ -616,9 +624,14 @@ function bootstrap(): void {
   mapPickBanner.append(mapPickText, mapPickCancelBtn);
   bannerHost.appendChild(mapPickBanner);
 
-  const coverageBadge = new CoverageBadge(bannerHost, {
+  const topPillsHost = document.createElement("div");
+  topPillsHost.className = "map-top-pills";
+  bannerHost.appendChild(topPillsHost);
+
+  const coverageBadge = new CoverageBadge(topPillsHost, {
     onPopoverOpenChange: (open: boolean) => {
       if (open) {
+        tflStatusControl.closePopover();
         shortlistPanel.collapse();
         if (state.mobileSheetExpanded || state.comparisonOpen) {
           setState({
@@ -632,6 +645,47 @@ function bootstrap(): void {
       }
     },
   });
+
+  const tflStatusPoller = new TflStatusPoller({
+    onUpdate: (snapshot: TflStatusSnapshot) => {
+      liveTflStatus = snapshot;
+      refreshTflStatusControl();
+      mapController.setLiveStatuses(snapshot.byLine);
+      refreshOpenInspector();
+    },
+    onLoadingChange: (loading: boolean) => {
+      tflStatusControl.setLoading(loading);
+    },
+  });
+
+  const tflStatusControl = new TflStatusControl(topPillsHost, {
+    onRefresh: () => {
+      void tflStatusPoller.refresh();
+    },
+    onPopoverOpenChange: (open: boolean) => {
+      if (open) {
+        coverageBadge.closePopover();
+        shortlistPanel.collapse();
+        if (state.mobileSheetExpanded || state.comparisonOpen) {
+          setState({
+            ...(state.mobileSheetExpanded
+              ? { mobileSheetExpanded: false }
+              : {}),
+            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+          });
+          refreshControlPanel();
+        }
+      }
+    },
+  });
+
+  window.addEventListener(
+    "pagehide",
+    () => {
+      tflStatusPoller.dispose();
+    },
+    { once: true },
+  );
 
   const mobileTopChrome = document.createElement("div");
   mobileTopChrome.className = "mobile-top-chrome";
@@ -951,12 +1005,14 @@ function bootstrap(): void {
         shortlistPanel.collapse(false);
       }
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
       dismissInspectorForMobileSheet();
       if (state.mobileSheetExpanded) {
         setState({ mobileSheetExpanded: false });
       }
     } else if (shortlistActive) {
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
       dismissInspectorForMobileSheet();
       if (state.mobileSheetExpanded || state.comparisonOpen) {
         setState({
@@ -966,6 +1022,7 @@ function bootstrap(): void {
       }
     } else if (inspectorActive) {
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
       if (state.mobileSheetExpanded || state.comparisonOpen) {
         setState({
           ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
@@ -1118,6 +1175,7 @@ function bootstrap(): void {
     if (shouldAutoOpen) {
       shortlistPanel.collapse();
       coverageBadge.closePopover();
+      tflStatusControl.closePopover();
     }
     setState({
       comparedHexIds: nextIds,
@@ -1248,6 +1306,11 @@ function bootstrap(): void {
     coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
   }
 
+  function refreshTflStatusControl(): void {
+    const suppressed = state.interactionMode !== "inspect";
+    tflStatusControl.update(liveTflStatus, suppressed);
+  }
+
   function refreshShortlistPanel(): void {
     shortlistPanel.update({
       cells: state.cells,
@@ -1317,7 +1380,12 @@ function bootstrap(): void {
       state.hasCrime,
     );
     controlPanel.update(state, summary);
+    bannerHost.classList.toggle(
+      "app-shell--inspector-open",
+      state.selectedHexId !== null,
+    );
     refreshCoverageBadge();
+    refreshTflStatusControl();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
     refreshComparisonPanel();
@@ -1361,6 +1429,7 @@ function bootstrap(): void {
         max: MAX_COMPARED_HEXES,
       },
       state.maxRentGbp,
+      liveTflStatus?.byLine,
     );
   }
 
@@ -1821,6 +1890,9 @@ function bootstrap(): void {
         maxCrimePer1k: coercedMaxCrimePer1k,
       });
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
+      if (ack.engineSource === "wasm") {
+        tflStatusPoller.start();
+      }
       if (overlayChanged) {
         mapController.setOverlayMode(coercedOverlayMode);
       }

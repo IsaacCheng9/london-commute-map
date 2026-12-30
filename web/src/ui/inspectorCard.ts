@@ -35,6 +35,7 @@ import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
+import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -245,6 +246,7 @@ export class HexInspectorCard {
     rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
     compareState?: InspectorCompareState,
     maxRentGbp: number = MAX_RENT_UNCAPPED_GBP,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
@@ -549,6 +551,7 @@ export class HexInspectorCard {
         pinAAccessMode,
         explanation.pinAOfficeStationName,
         explanation.pinAOfficeWalkMins,
+        liveStatuses,
       ),
     );
     const pinAAlternative = this.renderWalkAlternative(
@@ -592,6 +595,7 @@ export class HexInspectorCard {
           pinBAccessMode,
           explanation.pinBOfficeStationName,
           explanation.pinBOfficeWalkMins,
+          liveStatuses,
         ),
       );
       const pinBAlternative = this.renderWalkAlternative(
@@ -962,6 +966,7 @@ export class HexInspectorCard {
     accessMode: ResolvedAccessMode = "walk",
     officeStationName?: string,
     officeWalkMins?: number,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): HTMLOListElement {
     const list = document.createElement("ol");
     list.className = "leg-list";
@@ -1031,6 +1036,22 @@ export class HexInspectorCard {
       routeName.textContent = leg.routeName;
       if (leg.mode) left.append(modePill);
       left.append(routeName);
+      if (leg.mode) {
+        const liveStatus = matchLineLiveStatus(
+          leg.routeName,
+          leg.mode,
+          liveStatuses,
+        );
+        if (liveStatus && liveStatus.severity !== "good") {
+          const liveBadge = document.createElement("span");
+          liveBadge.className = `leg-live-badge leg-live-badge--${liveStatus.severity}`;
+          liveBadge.textContent = liveStatus.statusDescription;
+          if (liveStatus.reason) {
+            liveBadge.title = liveStatus.reason;
+          }
+          left.append(liveBadge);
+        }
+      }
 
       const dur = document.createElement("span");
       dur.className = "leg-item__mins";
