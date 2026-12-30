@@ -445,9 +445,9 @@ export function getOuterTravelCost({
   const upTo = officeDays >= 4 || cheapest.upTo === true;
   const missesCap =
     upTo && !found && !usesReturn && journeys.some(reachesZones);
-  // A season ticket costs more than two days of fares, even from Reading.
+  // One day a week is too few for a season ticket to cost less.
   const others = [
-    ...(officeDays >= 3 ? ["season ticket"] : []),
+    ...(officeDays >= 2 ? ["season ticket"] : []),
     ...(railcard === "none" || returnGbp !== null
       ? []
       : ["day return with a railcard"]),

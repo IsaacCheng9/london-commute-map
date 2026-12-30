@@ -83,16 +83,16 @@ describe("fares beyond the zones", () => {
       upTo: true,
       note: "Weekly cap not included, so you will often pay less. Contactless, \u00a316.40 each way. A season ticket may cost less",
     });
-    expect(price(HATFIELD, { officeDays: 3 }).note).toBe(
+    expect(price(HATFIELD, { officeDays: 2 }).note).toBe(
       "Contactless, \u00a311.00 each way. A season ticket may cost less",
     );
-    // A season ticket cannot win at two days, but a day return still can.
-    expect(price(HATFIELD, { officeDays: 2 }).note).toBe(
+    // A season ticket cannot win at one day, but a day return still can.
+    expect(price(HATFIELD, { officeDays: 1 }).note).toBe(
       "Contactless, \u00a311.00 each way",
     );
     expect(
       price(ST_ALBANS.replace("St Albans City", "Luton"), {
-        officeDays: 2,
+        officeDays: 1,
         railcard: "anytime",
       }).note,
     ).toMatch(/way\. A day return with a railcard may cost less$/);

@@ -304,6 +304,18 @@ describe("getHomeGaps", () => {
     expect(getHomeGaps(reading, onTube, null, settings).gbp).toBe(
       "both may cost less than shown",
     );
+    // Notes don't say how many buses are charged, so the prices must match too.
+    const bus = { ...outer.legs[0]!, mode: "bus" as const, routeName: "SB1" };
+    // The train takes over an hour, so the second bus costs a new fare.
+    const train = { ...outer.legs[0]!, durationMins: 70 };
+    const oneBus = { ...outer, legs: [bus, train] };
+    const twoBuses = { ...outer, legs: [bus, train, bus] };
+    expect(getTravelCost(oneBus, false, settings.travel).note).toBe(
+      getTravelCost(twoBuses, false, settings.travel).note,
+    );
+    expect(getHomeGaps(oneBus, twoBuses, null, settings).gbp).toBe(
+      "both may cost less than shown",
+    );
     // Two areas on one station save the same, so only their housing differs.
     const dearer = {
       ...outer,
