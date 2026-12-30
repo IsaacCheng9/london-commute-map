@@ -47,7 +47,11 @@ export const GATWICK_GATEWAYS: readonly {
 export const GATWICK_ESTIMATE_NOTE =
   "Gatwick is an estimate: the bad-day (P90) journey to Victoria, London Bridge or East Croydon, plus typical times to change, wait and take a direct train. It doesn't include National Rail delays.";
 
-/** Return whether a place is at Gatwick, including its North Terminal. */
+const NORTH_TERMINAL = { lat: 51.1618, lng: -0.1773 };
+
+/** Match places within 20 minutes' walk of a terminal, to leave out Horley. */
 export function isAtGatwick({ lat, lng }: PinInput): boolean {
-  return estimateDirectWalkMins(lat, lng, GATWICK_PIN.lat, GATWICK_PIN.lng) <= 30;
+  return [GATWICK_PIN, NORTH_TERMINAL].some(
+    (at) => estimateDirectWalkMins(lat, lng, at.lat, at.lng) <= 20,
+  );
 }

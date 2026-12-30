@@ -5,7 +5,7 @@ import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
-import { GATWICK_ESTIMATE_NOTE } from "../src/worker/gatwick";
+import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../src/worker/gatwick";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
   DEFAULT_COMMUTE_TIMES,
@@ -113,6 +113,18 @@ function makeWasmEngine(stops: Record<string, [home: number, away: number]>) {
       .filter(([name]) => name !== "King's Cross St. Pancras");
   return { trips, query, gatwickCalls };
 }
+
+// Use OpenStreetMap's coordinates for each place.
+it.each([
+  ["Gatwick station", 51.1567346, -0.1609224, true],
+  ["North Terminal", 51.1617304, -0.1770612, true],
+  ["Gatwick Airport", 51.1540772, -0.1823226, true],
+  ["Horley", 51.1716895, -0.1640754, false],
+  ["Horley station", 51.1687913, -0.1609516, false],
+  ["Manor Royal", 51.1321256, -0.1776546, false],
+])("tells whether %s is at Gatwick", (label, lat, lng, expected) => {
+  expect(isAtGatwick({ label, lat, lng })).toBe(expected);
+});
 
 describe("Gatwick estimate with real data", () => {
   const base = { "King's Cross St. Pancras": [20, 20] } as Record<
