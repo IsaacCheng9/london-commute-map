@@ -71,8 +71,8 @@ Every hexagon on the map is an [H3 resolution-9](https://h3geo.org) cell (roughl
 
 1. **Home to station** – the data pipeline runs shortest-path searches over OpenStreetMap footpaths at 4.8 km/h (up to 30 minutes) and cycleways at 15 km/h plus a 2-minute lock/unlock allowance (up to 30 minutes), recording the fastest access time from every rail station to each nearby hexagon. Bus stops are grouped into H3 resolution-9 clusters with 2-minute access inside the cluster's own hexagon and 4-minute access to its immediate neighbours.
 2. **Station entry and exit** – published timetables only measure platform-to-platform train times, so the pipeline adds realistic street-to-platform times at each end:
-   - `1 min` for surface, sub-surface, DLR, Overground and National Rail platforms
-   - `2 min` baseline for deep-level Tube lines and the Elizabeth line
+   - `1 min` for sub-surface Tube, DLR, Overground and National Rail platforms
+   - `2 min` baseline for deep-level Tube lines and the Elizabeth line (including their surface stations)
    - `3 min` for 12 smaller deep stations (such as Old Street, Camden Town and Belsize Park)
    - `4 min` for 18 major multi-level hubs and deep lift/escalator stations (such as King's Cross St. Pancras, Bank, Angel, Waterloo and Canary Wharf)
    - `5 min` for Hampstead (the deepest Tube station at 58.5 m, with lift-only access)
@@ -98,9 +98,9 @@ London has tens of thousands of bus stops and hundreds of bus routes; bundling r
 
 `data.police.uk` publishes street crime for all 43 UK police forces in a single archive (`latest.zip`, around 1.7 GB) even though London only needs Metropolitan Police and City of London Police CSVs for the trailing 12 months. Rather than downloading the entire file on every refresh, `crime.py` reads the ZIP64 End of Central Directory and Central Directory over HTTP `Range` requests and fetches only the matching London CSV entries. Validator-bound caching (`If-Match`, `ETag` and `Last-Modified`) plus atomic temp-file staging ensures upstream archive rotations or HTTP 200 error pages cannot silently corrupt local caches.
 
-### Six Cross-Language Binary Formats Shared Across Python, Rust and TypeScript
+### Six Compact Binary Formats
 
-Serialising timetables, delay curves, H3 walk/cycle graphs, rents, crime rates and neighbourhood profiles as JSON would produce tens of megabytes of payload and slow browser parsing. The project uses six tightly packed, little-endian columnar binary formats (`LCMT`, `LCMD`, `LCMW`, `LCMR`, `LCMC` and `LCMN`) with strict header, offset, range and sort-order validation. Shared golden fixtures in `engine/router-core/tests/golden/` are verified in CI across Python (`etl`), Rust (`router-core`) and TypeScript (`web`) so writers and decoders never drift apart.
+Serialising timetables, delay curves, H3 walk/cycle graphs, rents, crime rates and neighbourhood profiles as JSON would produce tens of megabytes of payload and slow browser parsing. The project uses six tightly packed, little-endian columnar binary formats (`LCMT`, `LCMD`, `LCMW`, `LCMR`, `LCMC` and `LCMN`) with strict header, offset, range and sort-order validation. The four core routing and housing formats (`LCMT`, `LCMD`, `LCMW` and `LCMR`) are shared across Python (`etl`), Rust (`router-core`) and TypeScript (`web`), with shared golden fixtures in `engine/router-core/tests/golden/` verified in CI to protect the `LCMT`, `LCMD` and `LCMW` layouts plus legacy `LCMR` v2 decoding (while writers emit `LCMR` v3). The two newer optional overlays (`LCMC` for street crime and `LCMN` for neighbourhood context) are shared between Python (`etl`) and TypeScript (`web`) and decoded directly in the browser Web Worker rather than in Rust.
 
 ## Run It Locally
 
