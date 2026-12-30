@@ -242,16 +242,6 @@ export class RouterWorkerClient {
     return promise;
   }
 
-  /** Return whether the worker still owes an answer. */
-  public isBusy(): boolean {
-    return [
-      this.isochroneSeq,
-      this.explainSeq,
-      this.quickTripsSeq,
-      this.areaTravelSeq,
-    ].some((sequencer) => sequencer.pendingCount() > 0);
-  }
-
   /** Explain home without cancelling an area that is being opened. */
   public explainHome(
     params: Parameters<RouterWorkerClient["explainHex"]>[0],

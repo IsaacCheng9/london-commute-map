@@ -175,8 +175,6 @@ function isMobileViewport(): boolean {
  * than 1636px. Matches styles.css.
  */
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
-/** Long enough for the next step of a dragged slider to start first. */
-const HOME_DELAY_MS = 250;
 /** Long enough for most new prices to arrive, as they take about 0.1 s. */
 const OLD_TOTALS_MS = 250;
 
@@ -1339,12 +1337,6 @@ function bootstrap(): void {
       const shown = state.explanation !== null || state.comparisonOpen;
       if (!shown || request === homeRequest) return;
       homeRequest = request;
-      // The worker does one thing at a time, so let the next step of a slider
-      // and an open area's quick trips go first.
-      do {
-        await new Promise((resolve) => setTimeout(resolve, HOME_DELAY_MS));
-        if (request !== homeRequest) return;
-      } while (workerClient.isBusy());
       try {
         homeDetails = await workerClient.explainHome({
           h3Index,

@@ -278,11 +278,8 @@ describe("current home in the app", () => {
     if (data) port.dispatchEvent(new MessageEvent("message", { data }));
   }
 
-  /**
-   * Answer everything the app asks for, and return the requests. Then let
-   * its timers run, because it asks for home a moment after the rest.
-   */
-  async function answerAll(wait = true): Promise<WorkerRequest[]> {
+  /** Answer everything the app asks for, and return the requests. */
+  async function answerAll(): Promise<WorkerRequest[]> {
     const seen: WorkerRequest[] = [];
     const handle = createRouterWorkerHandler({
       postMessage: reply,
@@ -293,9 +290,24 @@ describe("current home in the app", () => {
       seen.push(request);
       await handle(request);
       for (let i = 0; i < 5; i += 1) await Promise.resolve();
-      if (wait && requests.length === 0) await vi.advanceTimersByTimeAsync(300);
     }
     return seen;
+  }
+
+  /** Hold back home's details, and return a way to send them. */
+  function holdHome(): () => void {
+    const edit = editReply;
+    let held: WorkerResponse | undefined;
+    editReply = (data) => {
+      const isHome =
+        data.type === "EXPLAIN_RESULT" && data.explanation.h3Index === hexB;
+      if (isHome) held = data;
+      return isHome ? null : edit(data);
+    };
+    return () => {
+      editReply = edit;
+      reply(held!);
+    };
   }
 
   async function start(search = "") {
@@ -394,7 +406,6 @@ describe("current home in the app", () => {
     expect(button.hidden).toBe(true);
     expect(document.activeElement).toBe(el(".home-line .home-link"));
     expect(getHomeHex(readCurrentHome()!)).toBe(hexB);
-    await vi.advanceTimersByTimeAsync(300);
     expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
 
     // Opening another area asks for that area only.
@@ -503,7 +514,6 @@ describe("current home in the app", () => {
   it("ignores details of a home that was removed while loading", async () => {
     await start(`?hex=${hexB}`);
     el(".home-link--set").click();
-    await vi.advanceTimersByTimeAsync(300);
     expect(requests).toHaveLength(1);
     el(".current-home .saved-searches-item__delete").click();
     await answerAll();
@@ -521,7 +531,6 @@ describe("current home in the app", () => {
       }),
     );
     el(".home-link--set").click();
-    await vi.advanceTimersByTimeAsync(300);
     // Move home off the map while the first home is still loading.
     await searchFor("AL2 1AA");
     const message =
@@ -550,7 +559,6 @@ describe("current home in the app", () => {
     el(".comparison-col__select").click();
     await answerAll();
     el(".home-link--set").click();
-    await vi.advanceTimersByTimeAsync(300);
     await answerAll();
     expect(document.querySelectorAll('tr[data-metric="home"]')).toHaveLength(1);
     expect(row().children[1]!.textContent).toBe("Your home");
@@ -580,21 +588,21 @@ describe("current home in the app", () => {
   it("asks for home once when its cost changes while it loads", async () => {
     store(homeAt(hexB));
     await start();
-    clickArea(hexA);
-    await answerAll(false);
-    await vi.advanceTimersByTimeAsync(300);
+    const sendHome = holdHome();
+    await openArea(hexA);
     typeCost("900");
-    await vi.advanceTimersByTimeAsync(300);
-    expect(requests).toMatchObject([{ h3Index: hexB }]);
-    await answerAll();
+    expect(requests).toEqual([]);
+    expect(line()).toBe("Comparing with home\u2026");
+    sendHome();
+    await vi.advanceTimersByTimeAsync(0);
     expect(line()).toMatch(/than home|as home/);
   });
 
   it("forgets about home when its area closes before the next map", async () => {
     store(homeAt(hexB));
     await start();
-    clickArea(hexA);
-    await answerAll(false);
+    holdHome();
+    await openArea(hexA);
     el(".inspector-card__close").click();
     setAccess(20);
     expect(types(await answerAll())).toEqual(["COMPUTE_ISOCHRONE"]);
@@ -606,53 +614,41 @@ describe("current home in the app", () => {
     const before = await start(`?cmp=${hexA}`);
     expect(JSON.stringify(before)).not.toContain(hexB);
     el("[data-mobile-chip=compare]").click();
-    await vi.advanceTimersByTimeAsync(300);
     expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
     expect(el('tr[data-metric="home"]').textContent).toMatch(/commute|min/);
   });
 
-  it("lets the next step of a slider go before home", async () => {
+  it("compares with home on every step of a slider", async () => {
     store(homeAt(hexB));
     await start(`?hex=${hexA}`);
-    const seen: WorkerRequest[] = [];
     for (const mins of [20, 25, 30]) {
       setAccess(mins);
-      seen.push(...(await answerAll(false)));
-      await vi.advanceTimersByTimeAsync(100);
+      const seen = await answerAll();
+      expect(seen).toMatchObject([
+        { type: "COMPUTE_ISOCHRONE" },
+        { h3Index: hexA, maxAccessMins: mins },
+        { h3Index: hexB, maxAccessMins: mins },
+      ]);
+      expect(line()).toMatch(/than home|as home/);
     }
-    // Every step shows its map and the open area, without waiting for home.
-    expect(types(seen)).toEqual(
-      [1, 2, 3].flatMap(() => ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"]),
-    );
-    expect(JSON.stringify(seen)).not.toContain(hexB);
-    await vi.advanceTimersByTimeAsync(300);
-    expect(requests).toMatchObject([{ h3Index: hexB, maxAccessMins: 30 }]);
-    await answerAll();
-    expect(line()).toMatch(/than home|as home/);
   });
 
-  it("lets an open area's quick trips finish before asking for home", async () => {
+  it("compares with home before an open area's quick trips", async () => {
     store(homeAt(hexB));
     await start();
-    let held: WorkerResponse | undefined;
     editReply = (data) => {
-      if (data.type === "QUICK_TRIPS_RESULT") held = data;
-      if (data.type !== "EXPLAIN_RESULT") return held === data ? null : data;
+      if (data.type === "QUICK_TRIPS_RESULT") return null;
+      if (data.type !== "EXPLAIN_RESULT") return data;
       const { quickTrips: _, ...explanation } = data.explanation;
       return {
         ...data,
         explanation: { ...explanation, quickTripsStatus: "timing" },
       };
     };
-    expect(types(await openArea(hexA))).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
-    // They can keep the worker busy for seconds, and a slider must not wait
-    // for home as well.
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(requests).toEqual([]);
-    editReply = (data) => data;
-    reply(held!);
-    await vi.advanceTimersByTimeAsync(300);
-    expect(requests).toMatchObject([{ type: "EXPLAIN_HEX", h3Index: hexB }]);
+    // Home reuses the map's search, but quick trips can take seconds.
+    const seen = await openArea(hexA);
+    expect(types(seen)).toEqual(["EXPLAIN_HEX", "EXPLAIN_HEX", "QUICK_TRIPS"]);
+    expect(line()).toMatch(/than home|as home/);
   });
 
   it("refuses a home that is too far away", async () => {
@@ -691,7 +687,6 @@ describe("current home in the app", () => {
 
     // Editing home tries again, and so does opening another area.
     typeCost("900");
-    await vi.advanceTimersByTimeAsync(300);
     await answerAll();
     expect(asked).toBe(2);
     expect(line()).toBe(failed);
@@ -729,14 +724,15 @@ describe("current home in the app", () => {
   it("keeps the focus in the comparison when home's details arrive", async () => {
     store(homeAt(hexB));
     await start(`?cmp=${hexA},${engine.getStationHex("victoria")!}`);
+    const sendHome = holdHome();
     setAccess(20);
-    await answerAll(false);
+    await answerAll();
     const row = () => el('tr[data-metric="home"]').textContent;
     expect(row()).toContain("\u2026");
     const menu = el(".comparison-table select");
     menu.focus();
-    await vi.advanceTimersByTimeAsync(300);
-    await answerAll();
+    sendHome();
+    await vi.advanceTimersByTimeAsync(0);
     expect(row()).toMatch(/commute|min/);
     expect(document.activeElement).toBe(menu);
   });
@@ -758,8 +754,9 @@ describe("current home in the app", () => {
     editReply = (data) =>
       data.type === "INIT_READY" ? { ...data, hasBuses: true } : data;
     await start(`?cmp=${hexA},${engine.getStationHex("victoria")!}`);
+    holdHome();
     setAccess(20);
-    await answerAll(false);
+    await answerAll();
     const row = () => el('tr[data-metric="home"]').textContent;
     expect(row()).toContain("\u2026");
     editReply = (data) =>
