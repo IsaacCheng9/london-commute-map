@@ -54,10 +54,12 @@ export function lineNote(mode: string): string {
     mode === "bus"
       ? "bus network"
       : mode === "national_rail"
-        ? "rail service"
-        : mode === "river_bus"
-          ? "River Bus service"
-          : "whole line";
+        ? "operator's average across all its routes and times of day"
+        : mode === "elizabeth" || mode === "overground"
+          ? "whole line or the operator's average"
+          : mode === "river_bus"
+            ? "River Bus service"
+            : "whole line";
   return (
     "The estimated chance of a cancellation, and the delay on a bad day (about 1 trip in 10 is worse). Based on the " +
     scope +

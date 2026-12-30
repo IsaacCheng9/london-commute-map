@@ -325,7 +325,7 @@ describe("routerWorker message handler", () => {
         satLateMins: 40,
         degradationDriver: "Risk",
         reliabilityNotice: expect.stringMatching(
-          /^National Rail legs use service-level .*HSP.*Tube, Elizabeth line, Overground and DLR.*coarser line-level data.*50 draws/,
+          /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*50 draws/,
         ),
         legs: [
           {
