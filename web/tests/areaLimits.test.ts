@@ -254,6 +254,7 @@ describe("area limits in the app", () => {
 
   afterEach(() => {
     removePopovers();
+    Reflect.deleteProperty(navigator, "clipboard");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     for (const [type, listener] of listeners.splice(0)) {
@@ -286,6 +287,54 @@ describe("area limits in the app", () => {
     expect(window.location.search).toBe("");
     expect(select("maxNo2").value).toBe("");
     expect(count()).toBe(before);
+  });
+
+  it("removes areas over a limit from Top areas and its exports", async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const compute = vi.spyOn(engine, "computeIsochrone");
+    await start("");
+    const { cells } = compute.mock.results.at(-1)!.value as ReturnType<
+      typeof engine.computeIsochrone
+    >;
+    const state = createInitialAppState();
+    const listed = (allowedAreas: ReadonlySet<string> | null) =>
+      buildTopAreasShortlist(cells, {
+        ...state,
+        maxRentGbp: null,
+        sortBy: state.shortlistSort,
+        weights: state.shortlistWeights,
+        allowedAreas,
+      }).map((area) =>
+        area.isApproximateStation ? `Near ${area.stationName}` : area.stationName,
+      );
+    const rows = () =>
+      [...document.querySelectorAll(".shortlist-row__station")].map(
+        (row) => row.textContent,
+      );
+    el(".shortlist-toggle").click();
+    const before = rows();
+    expect(before).toEqual(listed(null));
+
+    choose("maxNo2", "18");
+    const after = listed(withLimits({ maxNo2: 18 }));
+    const removed = before.filter((name) => !after.includes(name!));
+    expect(after.length).toBeGreaterThan(0);
+    expect(removed.length).toBeGreaterThan(0);
+    expect(rows()).toEqual(after);
+    const label = "NO\u2082 up to 18 \u00b5g/m\u00b3";
+    expect(el(".shortlist-drawer__subtitle").textContent).toContain(label);
+
+    el('[data-shortlist-export="markdown"]').click();
+    await settle();
+    const lines = writeText.mock.lastCall![0].trim().split("\n");
+    expect(lines[0]).toContain(label);
+    expect(
+      lines.filter((line) => /^\| \d/.test(line)).map((line) => line.split(" | ")[1]),
+    ).toEqual(after);
   });
 
   it("never draws unfiltered areas when opening a shared link", async () => {
