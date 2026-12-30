@@ -9140,7 +9140,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
   });
 
-  it("shares one office days setting between area details, comparison, link, saved searches, and Reset", async () => {
+  it("shares one office days setting between area details, comparison, Copy MD, link, saved searches, and Reset", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(
       null,
@@ -9208,6 +9208,16 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(
       el('[data-metric="travel"] th').getAttribute("aria-label"),
     ).toBe("Travel (adult), 2 days a week");
+
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    el('[data-shortlist-export="markdown"]').click();
+    expect(writeText.mock.calls[0]![0].split("\n")[0]).toContain(
+      "2 days a week",
+    );
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-form").dispatchEvent(

@@ -89,10 +89,9 @@ export const PEAK_FARE_GBP: PricesByZone = {
  * costs 3.84 weekly caps and a month has 4.33 weeks, so the ticket is already
  * cheaper by the time one of those applies, however many days are travelled.
  *
- * Leave out the 26.10 weekly bus and tram cap too. Four days at the daily cap
- * never reach it. Five days do, so if it also applies in weeks with rail trips,
- * a few routes that need three bus fares a day and Zone 8 or 9 show 7.15 a
- * month too much.
+ * Leave out the weekly bus and tram cap too. TfL offers it only to people who
+ * take just buses and trams, so it does not apply to trips with rail:
+ * https://tfl.gov.uk/how-to-pay/pay-as-you-go/fare-capping
  */
 export const DAILY_CAP_GBP = [
   8.9, 8.9, 10.5, 12.8, 15.3, 16.3, 17.8, 21, 23.3,

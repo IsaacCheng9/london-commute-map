@@ -2885,6 +2885,7 @@ span:has(+ .school-options-btn) {
 
 .office-days::after {
   content: "\25be";
+  content: "\25be" / "";
   display: inline-block;
   padding-left: 2px;
   font-size: 1.2em;

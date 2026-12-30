@@ -298,7 +298,6 @@ describe("caps", () => {
                 Math.min(
                   days * daily,
                   pence(WEEKLY_CAPS[low - 1]![high - low]!),
-                  cappedBus + days * fare,
                 ),
                 pence(
                   getCheapestRange(
@@ -312,12 +311,7 @@ describe("caps", () => {
         }
       }
       expect(checked).toBe(229);
-      // The weekly bus cap could only take 7.15 a month off these, and only if
-      // it still applies in a week with rail trips. Keep the 5-day price.
-      const ranges = ["5-8", "6-8", "6-9", "7-8", "7-9", "8-8", "8-9", "9-9"];
-      expect([...new Set(tooHigh)]).toEqual(
-        days === 5 ? ranges.map((range) => `${range} 2 715`) : [],
-      );
+      expect(tooHigh).toEqual([]);
     },
   );
 });
