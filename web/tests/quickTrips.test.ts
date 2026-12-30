@@ -524,6 +524,7 @@ describe("quick trips in the app", () => {
       maxCrimePer1k: 110,
       areaLimits: { maxPrimary: 15, maxSecondary: 15, maxPark: 15, maxNo2: 15 },
       schoolKey: "outstanding_secondary",
+      officeDays: 3,
       shortlistSort: "commute",
       shortlistWeights: { commute: 33, rent: 33, crime: 34 },
       overlayMode: "fragility",

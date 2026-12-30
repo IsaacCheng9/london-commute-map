@@ -11,6 +11,8 @@ import {
 } from "../src/ui/fareZones";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
+  BUS_TRAM_DAILY_CAP_GBP,
+  BUS_TRAM_FARE_GBP,
   BUS_TRAM_PASS_GBP,
   DAILY_CAP_GBP,
   formatHomeZone,
@@ -199,7 +201,24 @@ describe("getCheapestRange", () => {
   });
 });
 
+/** One Tube station in each of Zones 1-9. */
+const ZONE_STATIONS = [
+  "Victoria",
+  "Brixton",
+  "Tooting Bec",
+  "Morden",
+  "Stanmore",
+  "Uxbridge",
+  "Watford",
+  "Chalfont & Latimer",
+  "Amersham",
+];
+
 describe("caps", () => {
+  it("has a station in every zone to price", () => {
+    expect(ZONE_STATIONS.map(getFareZone)).toEqual([..."123456789"]);
+  });
+
   // Copy of the Monday to Sunday caps in TfL's "Adult rate prices 2026" PDF.
   const WEEKLY_CAPS = [
     [44.7, 44.7, 52.5, 64.2, 76.4, 81.6, 88.9, 104.9, 116.4],
@@ -210,7 +229,10 @@ describe("caps", () => {
     [33.5, 41.9, 70.7, 70.7],
     [41.9, 70.7, 70.7],
     [70.7, 70.7],
+    // Like the Travelcard, use the Zones 8-9 price for Zone 9 only.
+    [70.7],
   ];
+  const WEEKLY_BUS_CAP = 26.1;
 
   it("only leaves out caps that cost more than the monthly ticket", () => {
     WEEKLY_CAPS.forEach((caps, index) => {
@@ -221,12 +243,77 @@ describe("caps", () => {
         );
       });
     });
-    // Compare the bus and tram cap of 26.10 a week.
-    expect((26.1 * 52) / 12).toBeGreaterThan(BUS_TRAM_PASS_GBP);
+    expect((WEEKLY_BUS_CAP * 52) / 12).toBeGreaterThan(BUS_TRAM_PASS_GBP);
     // A tram can need a wider Travelcard than the cap, but five days at the
     // Zones 1-2 daily cap stay below the weekly one.
     expect(5 * DAILY_CAP_GBP[1]).toBeLessThan(WEEKLY_CAPS[0]![1]!);
   });
+
+  it.each([1, 2, 3, 4, 5])(
+    "matches every fare table with weekly caps added for %i days",
+    (days) => {
+      const pence = (gbp: number) => Math.round(gbp * 100);
+      const bus = leg("A (Bus)", "B (Bus)", [], "bus", 61);
+      const tooHigh: string[] = [];
+      let checked = 0;
+      // Try up to two fares each way on buses, trams or both with every range
+      // of rail zones, and with no rail at all.
+      for (const rides of [[], [bus], [bus, bus]]) {
+        for (const tram of rides.length > 0 ? [false, true] : [false]) {
+          const buses = rides.map((ride, index) =>
+            tram && index === 0 ? { ...ride, mode: "tram" as const } : ride,
+          );
+          const busPence = Math.min(
+            2 * buses.length * pence(BUS_TRAM_FARE_GBP),
+            pence(BUS_TRAM_DAILY_CAP_GBP),
+          );
+          const cappedBus = Math.min(days * busPence, pence(WEEKLY_BUS_CAP));
+          const check = (
+            zones: string,
+            legs: RouteLeg[],
+            weekly: number,
+            ticket: number,
+          ) => {
+            // A month is 52/12 = 13/3 weeks, so no price ends in half a penny.
+            const expected = Math.min(Math.round((weekly * 13) / 3), ticket);
+            const extra =
+              pence(getRouteTravelCost(legs, 5, days).gbp!) - expected;
+            checked += 1;
+            if (extra !== 0) tooHigh.push(`${zones} ${rides.length} ${extra}`);
+          };
+          if (buses.length > 0) {
+            check("none", buses, cappedBus, pence(BUS_TRAM_PASS_GBP));
+          }
+          for (let low = 1; low <= 9; low += 1) {
+            for (let high = low; high <= 9; high += 1) {
+              const fare = 2 * pence(PEAK_FARE_GBP[low]![high]!);
+              const daily = Math.min(
+                busPence + fare,
+                pence(DAILY_CAP_GBP[high - 1]!),
+              );
+              const zones = [String(low), String(high)];
+              check(
+                `${low}-${high}`,
+                [leg(ZONE_STATIONS[low - 1]!, ZONE_STATIONS[high - 1]!), ...buses],
+                Math.min(
+                  days * daily,
+                  pence(WEEKLY_CAPS[low - 1]![high - low]!),
+                ),
+                pence(
+                  getCheapestRange(
+                    tram ? [...zones, "3/4/5/6"] : zones,
+                    TRAVELCARD_GBP,
+                  ).gbp,
+                ),
+              );
+            }
+          }
+        }
+      }
+      expect(checked).toBe(229);
+      expect(tooHigh).toEqual([]);
+    },
+  );
 });
 
 // Work out expected prices as fare x 2 trips x 5 days x 52 weeks / 12 months.
@@ -245,6 +332,35 @@ describe("getRouteTravelCost", () => {
       gbp: 156,
       note: "Pay as you go, Zones 1-2",
     });
+  });
+
+  it.each([
+    [1, 31.2, "Pay as you go, Zones 1-2"],
+    [2, 62.4, "Pay as you go, Zones 1-2"],
+    [3, 93.6, "Pay as you go, Zones 1-2"],
+    [4, 124.8, "Pay as you go, Zones 1-2"],
+    [5, 156, "Pay as you go, Zones 1-2"],
+  ])("prices %i days a week from Brixton to Victoria", (days, gbp, note) => {
+    const legs = [leg("Brixton", "Victoria")];
+    expect(getRouteTravelCost(legs, 5, days)).toEqual({ gbp, note });
+  });
+
+  it("switches to a monthly ticket only when enough days are travelled", () => {
+    // 5.45 a trip meets the 8.90 daily cap, or 154.27 a month for four days.
+    const mixed = [bus, leg("Brixton", "Victoria")];
+    expect(getRouteTravelCost(mixed, 5, 4)).toEqual({
+      gbp: 154.27,
+      note: "Pay as you go, Zones 1-2 + bus",
+    });
+    expect(getRouteTravelCost(mixed, 5, 5).note).toBe("Zones 1-2 Travelcard");
+    // Two bus fares each way meet the 5.55 daily cap: 96.20 a month for four
+    // days, against 100.30.
+    const ride = leg("A (Bus)", "B (Bus)", [], "bus", 61);
+    expect(getRouteTravelCost([ride, ride], 5, 4)).toEqual({
+      gbp: 96.2,
+      note: "Pay as you go, bus",
+    });
+    expect(getRouteTravelCost([ride, ride], 5, 5).note).toBe("Bus & Tram Pass");
   });
 
   it("uses the Travelcard when it is cheaper than pay as you go", () => {
@@ -600,6 +716,13 @@ describe("getTravelCost with two workplaces", () => {
     });
   });
 
+  it("uses the same number of days for both", () => {
+    // 7.20 and 4.60 a day for two days a week.
+    expect(getTravelCost(TWO_WORKPLACES, true, 2).gbp).toBeCloseTo(
+      62.4 + 39.87,
+    );
+  });
+
   it("gives no price when either commute has none", () => {
     const exp = { ...TWO_WORKPLACES, pinBLegs: [leg("Slough", "Paddington")] };
     expect(getTravelCost(exp, true)).toEqual({
@@ -725,7 +848,7 @@ describe("monthly cost display", () => {
     expect(renderCard(explanation())).toEqual({
       zone: "Zone 2",
       travel:
-        "Travel (Adult, 5\u2011Day Commute)\u00a3156/moPay as you go, Zones 1-2",
+        "Travel (Adult), 5 days a week\u00a3156/moPay as you go, Zones 1-2",
       total: "Est. Monthly Total\u00a32,256/moRent + council tax + travel",
     });
   });
@@ -750,7 +873,7 @@ describe("monthly cost display", () => {
     expect(card.travel).toContain("\u00a3255.67/mo");
     const row = renderTable(TWO_WORKPLACES, TWO_WORKPLACES, true);
     expect(row("travel").label).toBe(
-      "Travel to both workplaces (adult, 5\u2011day commute)",
+      "Travel to both workplaces (adult), 5 days a week",
     );
     expect(row("travel").cells[0]).toContain("\u00a3255.67/mo");
     expect(row("est-total").cells[0]).toContain("\u00a32,356/mo");

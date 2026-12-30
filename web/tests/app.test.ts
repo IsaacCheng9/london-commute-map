@@ -9140,6 +9140,101 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
   });
 
+  it("shares one office days setting between area details, comparison, Copy MD, link, saved searches, and Reset", async () => {
+    const hexes = [h3Index, secondH3Index];
+    window.history.replaceState(
+      null,
+      "",
+      `/?days=3&hex=${h3Index}&cmp=${hexes.join(",")}`,
+    );
+    const answer = async () => {
+      while (requests.length > 0) {
+        const { requestId, h3Index: id, mode, trip, pinA, pinB } =
+          next("EXPLAIN_HEX");
+        const ride = {
+          ...{ routeName: "Victoria", mode: "tube" as const, viaStops: [] },
+          ...{ fromStop: "Brixton", toStop: "Victoria", durationMins: 10 },
+          ...{ cancelRatePct: 1, p90DelayMins: 2 },
+        };
+        const explanation = {
+          ...engine.explainHex(id, mode, trip, pinA, pinB),
+          legs: [ride],
+          medianRent1BedGbp: 2000,
+          neighbourhood: { councilTaxBandDGbp: 1200 },
+        };
+        await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
+    const menu = (panel: string) =>
+      el(`${panel} .office-days select`) as HTMLSelectElement;
+    const choose = (panel: string, days: string) => {
+      menu(panel).focus();
+      menu(panel).value = days;
+      menu(panel).dispatchEvent(new Event("change"));
+    };
+    const shown = () => [
+      el(".tax-metric--travel .office-days > span").textContent,
+      el(".tax-metric--travel .tax-metric__value").textContent,
+      el(".tax-metric--total .tax-metric__value").textContent,
+      el('[data-metric="travel"] .office-days > span').textContent,
+      el('[data-metric="travel"] .comparison-cell__value').textContent,
+      el('[data-metric="est-total"] .comparison-cell__value').textContent,
+    ];
+    const costs = (days: string, travel: string, total: string) => [
+      ...[days, `\u00a3${travel}/mo`, `\u00a3${total}/mo`],
+      ...[days, `\u00a3${travel}/mo`, `\u00a3${total}/mo`],
+    ];
+
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", hexes);
+    await answer();
+    expect(shown()).toEqual(costs("3 days a week", "93.60", "2,194"));
+
+    // Change it in either place without asking the worker for anything, and
+    // keep the focus on the menu that was used.
+    choose("#inspector-card", "1");
+    expect(requests).toHaveLength(0);
+    expect(shown()).toEqual(costs("1 day a week", "31.20", "2,131"));
+    expect(window.location.search).toContain("days=1");
+    expect(document.activeElement).toBe(menu("#inspector-card"));
+    choose("#comparison-panel", "2");
+    expect(requests).toHaveLength(0);
+    expect(shown()).toEqual(costs("2 days a week", "62.40", "2,162"));
+    expect(document.activeElement).toBe(menu("#comparison-panel"));
+    // Describe the row without reading out every choice in the menu.
+    expect(
+      el('[data-metric="travel"] th').getAttribute("aria-label"),
+    ).toBe("Travel (adult), 2 days a week");
+
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    el('[data-shortlist-export="markdown"]').click();
+    expect(writeText.mock.calls[0]![0].split("\n")[0]).toContain(
+      "2 days a week",
+    );
+
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    el(".header-action-btn--reset").click();
+    await route("demo", hexes);
+    expect(window.location.search).toBe("");
+
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-item__apply").click();
+    expect(window.location.search).toContain("days=2");
+    await route("demo", hexes);
+    await answer();
+    expect(shown()).toEqual(costs("2 days a week", "62.40", "2,162"));
+  });
+
   it("keeps session-only searches through later saves and deletes when storage is full", async () => {
     await import("../src/main");
     const { requestId } = next("INIT");

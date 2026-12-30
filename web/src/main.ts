@@ -35,6 +35,7 @@ import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import { createOfficeDaysControl } from "./ui/officeDays";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
@@ -98,6 +99,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxCrimePer1k",
   "areaLimits",
   "schoolKey",
+  "officeDays",
   "shortlistSort",
   "shortlistWeights",
   "overlayMode",
@@ -313,6 +315,7 @@ function bootstrap(): void {
       maxCrimePer1k: coercedMaxCrimePer1k,
       areaLimits: parsed.areaLimits,
       schoolKey: parsed.schoolKey,
+      officeDays: parsed.officeDays,
       shortlistSort: parsed.shortlistSort,
       shortlistWeights: coercedShortlistWeights,
       overlayMode: coercedOverlayMode,
@@ -550,6 +553,7 @@ function bootstrap(): void {
         maxCrimePer1k: defaults.maxCrimePer1k,
         areaLimits: defaults.areaLimits,
         schoolKey: defaults.schoolKey,
+        officeDays: defaults.officeDays,
         shortlistSort: defaults.shortlistSort,
         shortlistWeights: defaults.shortlistWeights,
         overlayMode: defaults.overlayMode,
@@ -634,6 +638,11 @@ function bootstrap(): void {
     if (allowedAreas) refreshVisualLayers();
     else refreshControlPanel();
   };
+  const onOfficeDaysChange = (officeDays: number) => {
+    setState({ officeDays });
+    inspectorCard.setOfficeDays(officeDays);
+    refreshControlPanel();
+  };
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -643,6 +652,7 @@ function bootstrap(): void {
       toggleComparedHex(h3Index);
     },
     createSchoolOptions(getSchoolKey, onSchoolChange),
+    createOfficeDaysControl(onOfficeDaysChange),
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -753,6 +763,7 @@ function bootstrap(): void {
       setComparisonOpen(open);
     },
     schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
+    officeDaysControl: createOfficeDaysControl(onOfficeDaysChange),
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -1616,6 +1627,7 @@ function bootstrap(): void {
         : undefined,
       sortBy: state.shortlistSort,
       weights: state.shortlistWeights,
+      officeDays: state.officeDays,
       coupleMode: state.coupleMode,
       workplaceLabel: state.pinA.label,
       secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
@@ -1664,6 +1676,7 @@ function bootstrap(): void {
       engineSource: state.engineSource,
       quickTripsOnly,
       schoolKey: state.schoolKey,
+      officeDays: state.officeDays,
     });
   }
 
@@ -1715,6 +1728,7 @@ function bootstrap(): void {
       return;
     }
     inspectorCard.setSchoolKey(state.schoolKey);
+    inspectorCard.setOfficeDays(state.officeDays);
     inspectorCard.render(
       withCurrentPlaces(state.explanation),
       state.mode,

@@ -791,6 +791,20 @@ describe("urlState", () => {
     expect(hasUrlState("?school=outstanding_any")).toBe(true);
   });
 
+  it("round-trips office days, omits five, and treats anything else as five", () => {
+    const base = createInitialAppState();
+    expect(base.officeDays).toBe(5);
+    for (const officeDays of [1, 2, 3, 4, 5]) {
+      const query = serializeUrlState(withPatch({ officeDays }));
+      expect(query).toBe(officeDays === 5 ? "" : `?days=${officeDays}`);
+      expect(parseUrlState(query, base).officeDays).toBe(officeDays);
+    }
+    for (const invalid of ["", "0", "6", "-1", "2.5", "3e0", "three"]) {
+      expect(parseUrlState(`?days=${invalid}`, base)).toEqual(base);
+    }
+    expect(hasUrlState("?days=3")).toBe(true);
+  });
+
   it("round-trips Best match weight presets and custom triples via w= while omitting Balanced", () => {
     const base = createInitialAppState();
     expect(base.shortlistWeights).toEqual({

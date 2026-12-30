@@ -37,6 +37,11 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks } from "./propertyLinks";
+import {
+  DEFAULT_OFFICE_DAYS,
+  formatOfficeDays,
+  type OfficeDaysControl,
+} from "./officeDays";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
@@ -51,6 +56,7 @@ export interface ComparisonPanelHandlers {
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
   readonly schoolTrigger?: SchoolTrigger;
+  readonly officeDaysControl?: OfficeDaysControl;
 }
 
 export interface ComparisonPanelViewState {
@@ -73,6 +79,7 @@ export interface ComparisonPanelViewState {
   readonly engineSource: EngineSource;
   readonly quickTripsOnly?: boolean;
   readonly schoolKey?: SchoolKey;
+  readonly officeDays?: number;
 }
 
 export interface ComparisonModePill {
@@ -908,8 +915,9 @@ export class ComparisonPanel {
     const monthlyTaxes = entries.map(({ exp }) =>
       getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
     );
+    const officeDays = view.officeDays ?? DEFAULT_OFFICE_DAYS;
     const travelCosts = entries.map(({ exp }) =>
-      exp ? getTravelCost(exp, view.coupleMode) : null,
+      exp ? getTravelCost(exp, view.coupleMode, officeDays) : null,
     );
     const monthlyTotals = entries.map(({ exp }, index) =>
       getMonthlyTotal(
@@ -950,9 +958,7 @@ export class ComparisonPanel {
     if (travelCosts.some((travel) => travel !== null)) {
       appendRow(
         "travel",
-        view.coupleMode
-          ? "Travel to both workplaces (adult, 5\u2011day commute)"
-          : "Travel (adult, 5\u2011day commute)",
+        `Travel${view.coupleMode ? " to both workplaces" : ""} (adult), ${formatOfficeDays(officeDays)}`,
         travelCosts.map(
           (travel) =>
             travel && {
@@ -964,6 +970,18 @@ export class ComparisonPanel {
         ),
         notes.travel,
       );
+      // Leave the menu in the live table when this one will be thrown away.
+      if (!access) {
+        const active = document.activeElement;
+        this.handlers.officeDaysControl?.(
+          tbody.lastElementChild!.querySelector("th")!,
+          officeDays,
+        );
+        // Moving the menu to the new table drops its focus.
+        if (active instanceof HTMLElement && tbody.contains(active)) {
+          focusedButton = active;
+        }
+      }
       appendRow(
         "fare-zone",
         "Home station zone",

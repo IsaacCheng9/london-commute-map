@@ -1,6 +1,7 @@
 import type { AreaLimits } from "../map/areaLimits";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
+import { DEFAULT_OFFICE_DAYS } from "../ui/officeDays";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   type ShortlistSortBy,
@@ -64,6 +65,7 @@ export interface AppState {
   /** Undefined while loading, or null if the data has no such figures. */
   readonly areaFigures?: AreaFigures | null;
   readonly schoolKey: SchoolKey;
+  readonly officeDays: number;
   readonly shortlistSort: ShortlistSortBy;
   readonly shortlistWeights: ShortlistWeights;
   readonly overlayMode: MapOverlayMode;
@@ -111,6 +113,7 @@ export function createInitialAppState(): AppState {
     maxCrimePer1k: null,
     areaLimits: {},
     schoolKey: DEFAULT_SCHOOL_KEY,
+    officeDays: DEFAULT_OFFICE_DAYS,
     shortlistSort: "rent",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
     overlayMode: "commute",

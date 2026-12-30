@@ -2874,6 +2874,43 @@ span:has(+ .school-options-btn) {
   grid-auto-flow: row;
 }
 
+/* Days in the office, chosen from the travel cost label */
+.office-days {
+  position: relative;
+  white-space: nowrap;
+  color: var(--accent-primary);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.office-days::after {
+  content: "\25be";
+  content: "\25be" / "";
+  display: inline-block;
+  padding-left: 2px;
+  font-size: 1.2em;
+  line-height: 0.8;
+}
+
+/* Lay the menu over the words, and make it taller for fingers. */
+.office-days select {
+  position: absolute;
+  inset: -8px 0;
+  width: 100%;
+  font-size: 1rem;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.office-days:hover {
+  background: var(--accent-primary-soft);
+}
+
+.office-days:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
 /* Focus Accessibility */
 button:focus-visible,
 input:focus-visible,
