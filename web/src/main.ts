@@ -18,6 +18,7 @@ import {
   type AppState,
 } from "./state/appState";
 import {
+  hasUrlState,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
@@ -52,6 +53,7 @@ import {
   buildLocalPlaces,
   type SearchPlace,
 } from "./ui/search";
+import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   MAX_ACCESS_MINS,
   formatReliabilityLabel,
@@ -239,7 +241,7 @@ function bootstrap(): void {
     refreshControlPanel();
   }
 
-  function applySavedSearch(search: SavedSearch): void {
+  function applySavedSearch(search: Pick<SavedSearch, "query">): void {
     const parsed = parseUrlState(search.query, createInitialAppState());
     const coercedAccessMode: AccessMode =
       !state.hasCycles && parsed.accessMode !== "walk"
@@ -2023,6 +2025,18 @@ function bootstrap(): void {
       });
       refreshControlPanel();
     }
+  }
+
+  const welcomeGuide = new WelcomeGuide(bannerHost, (example) => {
+    shortlistPanel.collapse();
+    applySavedSearch(example);
+    if (example.opensTopAreas) {
+      shortlistPanel.expand();
+    }
+  });
+  // Open shared links straight on the map they describe.
+  if (!hasUrlState(window.location.search) && !hasSeenWelcome()) {
+    welcomeGuide.open();
   }
 
   void start();

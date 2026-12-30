@@ -4527,3 +4527,230 @@ select:focus-visible {
 .saved-searches-empty[hidden] {
   display: none;
 }
+
+/* Welcome Guide Dialog & About Button */
+.about-btn {
+  position: absolute;
+  top: 78px;
+  right: calc(5px + env(safe-area-inset-right, 0px));
+  z-index: 10;
+  /* Fit beside the open inspector card, which stops 54px from the edge. */
+  width: 44px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+}
+
+.welcome-guide {
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  width: min(
+    940px,
+    100vw - 24px - env(safe-area-inset-left, 0px) -
+      env(safe-area-inset-right, 0px)
+  );
+  max-width: none;
+  max-height: calc(
+    100dvh - 24px - env(safe-area-inset-top, 0px) -
+      env(safe-area-inset-bottom, 0px)
+  );
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: #fbf9f4;
+  box-shadow: var(--shadow-panel);
+  color: var(--ink-primary);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.welcome-guide[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.welcome-guide::backdrop {
+  background: rgba(26, 34, 43, 0.42);
+}
+
+:where(.welcome-guide) :is(h2, h3, p, ol, ul, dl, dd) {
+  margin: 0;
+}
+
+.welcome-guide__scroll {
+  padding: 22px 28px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.welcome-guide__name {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.welcome-guide h2 {
+  margin: 2px 0 6px;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  outline: none;
+}
+
+#welcome-guide-lead {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 1rem;
+}
+
+.welcome-guide__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 0 36px;
+}
+
+.welcome-guide section {
+  padding-top: 16px;
+}
+
+.welcome-guide h3 {
+  margin-bottom: 7px;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.welcome-guide :is(ol, ul) {
+  display: grid;
+  gap: 7px;
+  padding-left: 19px;
+}
+
+.welcome-guide li::marker {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.welcome-guide__example {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-bottom: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--ink-secondary);
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.welcome-guide__example:hover {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+
+.welcome-guide__example strong {
+  display: block;
+  color: var(--accent-primary);
+}
+
+.welcome-guide .legend-bar {
+  margin: 8px 0 3px;
+}
+
+.welcome-guide dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 12px;
+  margin: 10px 0;
+}
+
+.welcome-guide dt {
+  font-weight: 700;
+}
+
+.welcome-guide__dots {
+  display: block;
+  color: var(--accent-primary);
+  letter-spacing: 0.2em;
+}
+
+.welcome-guide__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 28px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+}
+
+.welcome-guide__open {
+  flex: none;
+  min-height: 44px;
+  padding: 0 26px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-primary);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.welcome-guide__open:hover {
+  background: #095959;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* Move into the space left by the zoom buttons, which touch screens hide. */
+  .about-btn {
+    top: 10px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 768px) {
+  .about-btn {
+    inset: auto calc(10px + env(safe-area-inset-right, 0px))
+      calc(8px + env(safe-area-inset-bottom, 0px)) auto;
+    width: 68px;
+    height: 44px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+  }
+
+  /* Clear the routing error, which widens the bottom-left pill. */
+  .app-shell:has(
+      .control-panel:not(.control-panel--expanded) .routing-error:not([hidden])
+    )
+    .about-btn {
+    right: auto;
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+  }
+
+  .welcome-guide {
+    font-size: 0.9rem;
+  }
+
+  .welcome-guide__scroll,
+  .welcome-guide__footer {
+    padding-inline: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-guide[open] {
+    animation: welcome-guide-in 200ms ease-out;
+  }
+
+  @keyframes welcome-guide-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+}

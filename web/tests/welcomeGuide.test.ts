@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createInitialAppState } from "../src/state/appState";
+import { parseUrlState, serializeUrlState } from "../src/state/urlState";
+import {
+  WELCOME_EXAMPLES,
+  WELCOME_SEEN_STORAGE_KEY,
+  WelcomeGuide,
+  hasSeenWelcome,
+  type WelcomeExample,
+} from "../src/ui/welcomeGuide";
+
+vi.mock("../src/map/mapController", () => ({
+  CommuteMapController: class {
+    constructor() {
+      return new Proxy({}, { get: () => () => undefined });
+    }
+  },
+}));
+
+const el = <T extends HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector)!;
+const guide = () => el<HTMLDialogElement>(".welcome-guide");
+const pressEscape = () =>
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+
+beforeEach(() => {
+  window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
+  // Add the modal methods that jsdom leaves out of <dialog>.
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      if (this.open) {
+        this.open = false;
+        this.dispatchEvent(new Event("close"));
+      }
+    },
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+  window.history.replaceState(null, "", "/");
+});
+
+describe("WelcomeGuide", () => {
+  function mount(onExample: (example: WelcomeExample) => void = vi.fn()) {
+    return new WelcomeGuide(document.body, onExample);
+  }
+
+  it("labels the dialog and focuses its title first", () => {
+    mount();
+    const title = document.getElementById(
+      guide().getAttribute("aria-labelledby")!,
+    )!;
+    expect(title.textContent).toBe("Where in London could you live?");
+    expect(title.hasAttribute("autofocus")).toBe(true);
+    expect(
+      document.getElementById(guide().getAttribute("aria-describedby")!),
+    ).not.toBeNull();
+  });
+
+  it("reopens from About and remembers that it was closed", () => {
+    mount();
+    expect(guide().open).toBe(false);
+    el(".about-btn").click();
+    expect(guide().open).toBe(true);
+    expect(hasSeenWelcome()).toBe(false);
+    el(".welcome-guide__open").click();
+    expect(guide().open).toBe(false);
+    expect(hasSeenWelcome()).toBe(true);
+  });
+
+  it("closes on Escape without passing the key to other panels", () => {
+    const otherPanel = vi.fn();
+    window.addEventListener("keydown", otherPanel);
+    mount().open();
+    pressEscape();
+    expect(guide().open).toBe(false);
+    expect(otherPanel).not.toHaveBeenCalled();
+    pressEscape();
+    expect(otherPanel).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", otherPanel);
+  });
+
+  it("still opens and closes when storage throws", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Full", "QuotaExceededError");
+      },
+    });
+    expect(hasSeenWelcome()).toBe(false);
+    mount().open();
+    el(".welcome-guide__open").click();
+    expect(guide().open).toBe(false);
+  });
+
+  it("closes before running the chosen example", () => {
+    const onExample = vi.fn(() => expect(guide().open).toBe(false));
+    mount(onExample).open();
+    document
+      .querySelectorAll<HTMLButtonElement>(".welcome-guide__example")[1]!
+      .click();
+    expect(onExample).toHaveBeenCalledExactlyOnceWith(WELCOME_EXAMPLES[1]);
+  });
+
+  it("uses only valid settings in the examples", () => {
+    for (const { query } of WELCOME_EXAMPLES) {
+      const state = parseUrlState(query, createInitialAppState());
+      const params = new URLSearchParams(query);
+      expect(state.pinA.hubId).toBe(params.get("a"));
+      expect(state.maxCutoffMins).toBe(45);
+      if (params.has("b")) {
+        expect(state.pinB.hubId).toBe(params.get("b"));
+      }
+      expect(serializeUrlState(state)).not.toBe("");
+    }
+  });
+});
+
+describe("welcome guide on app start", () => {
+  async function startApp(url: string): Promise<void> {
+    vi.resetModules();
+    window.history.replaceState(null, "", url);
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage() {}
+      },
+    );
+    await import("../src/main");
+  }
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+
+  it("opens on a first visit and leaves the URL alone", async () => {
+    await startApp("/");
+    expect(guide().open).toBe(true);
+    el(".welcome-guide__open").click();
+    expect(window.location.search).toBe("");
+  });
+
+  it("stays closed for a returning visitor", async () => {
+    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
+    await startApp("/");
+    expect(guide().open).toBe(false);
+  });
+
+  it("stays closed for a shared link, even one holding a default", async () => {
+    await startApp("/?mode=p90");
+    expect(guide().open).toBe(false);
+    expect(hasSeenWelcome()).toBe(false);
+  });
+
+  it("still opens when the URL holds only unrelated parameters", async () => {
+    await startApp("/?utm_source=newsletter");
+    expect(guide().open).toBe(true);
+  });
+
+  it("applies an example and opens Top areas when it asks for them", async () => {
+    await startApp("/");
+    el(".welcome-guide__example").click();
+    expect(window.location.search).toBe("?cutoff=45&a=bank_monument");
+    expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("true");
+  });
+});

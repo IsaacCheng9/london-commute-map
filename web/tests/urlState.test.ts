@@ -3,6 +3,8 @@ import { latLngToCell } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
+  URL_STATE_PARAMS,
+  hasUrlState,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
@@ -834,5 +836,18 @@ describe("urlState", () => {
     ]) {
       expect(parseUrlState(invalid, base)).toEqual(base);
     }
+  });
+
+  it("recognises every parameter it reads and ignores unrelated ones", () => {
+    const read = vi.spyOn(URLSearchParams.prototype, "get");
+    parseUrlState("", createInitialAppState());
+    expect(read.mock.calls.map(([name]) => name).sort()).toEqual(
+      [...URL_STATE_PARAMS].sort(),
+    );
+    for (const name of URL_STATE_PARAMS) {
+      expect(hasUrlState(`?${name}=1`)).toBe(true);
+    }
+    expect(hasUrlState("")).toBe(false);
+    expect(hasUrlState("?utm_source=newsletter&fbclid=1")).toBe(false);
   });
 });
