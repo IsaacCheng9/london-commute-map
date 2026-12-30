@@ -34,6 +34,7 @@ export type MapInteractionMode = "inspect" | "drop_a" | "drop_b";
 
 export interface MapControllerCallbacks {
   readonly onHexClick: (h3Index: string) => void;
+  readonly onResize?: () => void;
   readonly onPinDropped: (slot: "A" | "B", lng: number, lat: number) => void;
 }
 
@@ -529,6 +530,7 @@ export class CommuteMapController {
   private compactControls = false;
   private attributionObserver: MutationObserver | null = null;
   private attributionAutoCollapsed = false;
+  private targetZoom: number | null = null;
 
   constructor(
     container: HTMLElement,
@@ -593,6 +595,9 @@ export class CommuteMapController {
       }
       this.applySelectedFilter();
     });
+
+    this.map.on("resize", () => this.callbacks.onResize?.());
+    this.map.on("moveend", () => (this.targetZoom = null));
 
     this.map.on("click", (event) => {
       if (this.interactionMode === "drop_a") {
@@ -808,11 +813,13 @@ export class CommuteMapController {
   }
 
   public flyTo(lng: number, lat: number, zoom?: number): void {
+    const target = zoom ?? Math.max(this.map.getZoom(), 10.6);
     this.map.easeTo({
       center: [lng, lat],
-      zoom: zoom ?? Math.max(this.map.getZoom(), 10.6),
+      zoom: target,
       duration: 420,
     });
+    this.targetZoom = target;
   }
 
   /**
@@ -864,13 +871,17 @@ export class CommuteMapController {
     }
     const lats = places.map(([lat]) => lat);
     const lngs = places.map(([, lng]) => lng);
+    // Part-way through a move, the current zoom is not the one asked for.
+    const maxZoom =
+      (this.map.isMoving() && this.targetZoom) || this.map.getZoom();
     this.map.fitBounds(
       [
         [Math.min(...lngs), Math.min(...lats)],
         [Math.max(...lngs), Math.max(...lats)],
       ],
-      { padding, maxZoom: this.map.getZoom(), linear: true, duration: 420 },
+      { padding, maxZoom, linear: true, duration: 420 },
     );
+    this.targetZoom = maxZoom;
   }
 
   public dispose(): void {

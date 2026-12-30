@@ -202,6 +202,7 @@ function bootstrap(): void {
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   let frontPanel: string | null = null;
+  let destination: readonly [number, number] | null = null;
   let lastFocused: HTMLElement | null = null;
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
@@ -237,6 +238,12 @@ function bootstrap(): void {
     } else if (focusInInspector && isCompactViewport()) {
       focusShownPanel();
     }
+  }
+
+  /** Centre the map on a place, then keep it clear of the panel it opens. */
+  function flyTo(lng: number, lat: number, zoom?: number): void {
+    mapController.flyTo(lng, lat, zoom);
+    destination = [lat, lng];
   }
 
   function toggleMobileFiltersSheet(): void {
@@ -392,8 +399,10 @@ function bootstrap(): void {
               : {}),
           });
         }
+        destination = null;
         void selectHex(h3Index);
       },
+      onResize: () => keepPlacesInView(true),
       onPinDropped: (slot, lng, lat) => {
         const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
         if (slot === "A") {
@@ -520,7 +529,7 @@ function bootstrap(): void {
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
-      mapController.flyTo(hub.lng, hub.lat);
+      flyTo(hub.lng, hub.lat);
       void recomputeIsochrone();
     },
     onSelectHubB: (hub: OfficeHub) => {
@@ -529,7 +538,7 @@ function bootstrap(): void {
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
-      mapController.flyTo(hub.lng, hub.lat);
+      flyTo(hub.lng, hub.lat);
       void recomputeIsochrone();
     },
     onToggleCoupleMode: (coupleMode: boolean) => {
@@ -687,7 +696,7 @@ function bootstrap(): void {
     onSelectArea: (area: ShortlistArea) => {
       setState({ interactionMode: "inspect", mobileSheetExpanded: false });
       mapController.setInteractionMode("inspect");
-      mapController.flyTo(area.lon, area.lat, 12);
+      flyTo(area.lon, area.lat, 12);
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
     },
     onSortChange: (shortlistSort: ShortlistSortBy) => {
@@ -757,7 +766,7 @@ function bootstrap(): void {
       });
       mapController.setInteractionMode("inspect");
       const [lat, lon] = cellToLatLng(h3Index);
-      mapController.flyTo(lon, lat, 12);
+      flyTo(lon, lat, 12);
       void selectHex(h3Index, { focusInspectorClose: focusInComparison });
     },
     onRemoveHex: (h3Index: string) => {
@@ -1048,7 +1057,7 @@ function bootstrap(): void {
           : {}),
       });
       mapController.setInteractionMode("inspect");
-      mapController.flyTo(place.lng, place.lat, 12);
+      flyTo(place.lng, place.lat, 12);
       if (
         isMobileViewport() &&
         document.activeElement instanceof HTMLElement &&
@@ -1098,6 +1107,8 @@ function bootstrap(): void {
       }
       locationSearch.setFeedback(null);
       shortlistPanel.collapse();
+      // Set this again, as collapsing refreshes the old area's details.
+      destination = [place.lat, place.lng];
       void selectHex(h3Index);
     },
     onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
@@ -1122,7 +1133,7 @@ function bootstrap(): void {
         });
       }
       mapController.setInteractionMode("inspect");
-      mapController.flyTo(place.lng, place.lat, 12);
+      flyTo(place.lng, place.lat, 12);
       void recomputeIsochrone();
     },
     onAddPlace: ({ lng, lat, label }: SearchPlace) => {
@@ -1310,6 +1321,8 @@ function bootstrap(): void {
         setState({ mobileSheetExpanded: false });
       }
       refreshControlPanel();
+      // Check the selected area again once the map has its new size.
+      frontPanel = null;
       return;
     }
     const comparisonActive =
@@ -1774,8 +1787,8 @@ function bootstrap(): void {
     }
   }
 
-  /** Keep the selected area and workplaces clear of a panel that opens. */
-  function keepPlacesInView(): void {
+  /** Keep the chosen place and workplaces clear of a panel that opens. */
+  function keepPlacesInView(resized = false): void {
     const { selectedHexId, pinA, pinB, coupleMode } = state;
     const comparing =
       state.comparisonOpen && state.interactionMode === "inspect";
@@ -1786,15 +1799,24 @@ function bootstrap(): void {
       : state.mobileSheetExpanded
         ? "filters"
         : selectedHexId;
-    if (front === frontPanel) return;
+    const chosen = destination;
+    destination = null;
+    const opened = front !== frontPanel || chosen !== null;
+    if (!opened && !resized) return;
     frontPanel = front;
     if (!isCompactViewport() || (selectedHexId === null && !comparing)) return;
     const folded = front !== "filters";
     const filters = panelEl.getBoundingClientRect();
     const tray = comparisonEl.querySelector(".comparison-tray")!;
+    const area = chosen ?? (selectedHexId && cellToLatLng(selectedHexId));
+    const areas = area ? [area] : [];
+    // Zooming out for a workplace would undo the zoom to a chosen place.
+    const pins = chosen ? [] : coupleMode ? [pinA, pinB] : [pinA];
+    const workplaces = pins.map(({ lat, lng }) => [lat, lng] as const);
     mapController.keepInView(
-      selectedHexId === null ? [] : [cellToLatLng(selectedHexId)],
-      (coupleMode ? [pinA, pinB] : [pinA]).map(({ lat, lng }) => [lat, lng]),
+      opened ? areas : [],
+      // Leave the map alone if the user had moved it away from the area.
+      opened ? workplaces : [...areas, ...workplaces],
       {
         top: folded ? filters.bottom : 0,
         left: folded ? 0 : filters.right,

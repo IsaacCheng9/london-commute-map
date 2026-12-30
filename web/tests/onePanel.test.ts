@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
-import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
+import {
+  getOfficeHub,
+  type WorkerRequest,
+  type WorkerResponse,
+} from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
 
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
@@ -12,7 +16,9 @@ const stratford = engine.getStationHex("stratford")!;
 const { map, listeners } = vi.hoisted(() => ({
   listeners: new Map<string, (event: unknown) => void>(),
   map: {
+    easeTo: vi.fn(),
     fitBounds: vi.fn(),
+    getZoom: vi.fn(() => 10),
     isMoving: vi.fn(() => false),
     // Put every place in the middle of a 960px map unless a test moves it.
     project: vi.fn((_place: [number, number]) => ({ x: 480, y: 500 })),
@@ -29,7 +35,6 @@ vi.mock("maplibre-gl", () => {
     on,
     once: on,
     getContainer: () => container,
-    getZoom: () => 10,
     getCanvas: () => document.createElement("canvas"),
     getSource: () => ({ setData: vi.fn() }),
     queryRenderedFeatures: () => [{ properties: { h3Index: clicked } }],
@@ -101,6 +106,20 @@ function resize(to: "phone" | "compact" | "wide"): void {
   const focused = document.activeElement as HTMLElement;
   if (!focused.checkVisibility()) focused.blur();
   for (const query of crossed) onLayoutChange.get(query)!();
+  listeners.get("resize")!({});
+}
+
+/** Lay the panels out as Chrome does at 960x1080, which jsdom cannot. */
+function placePanels(): void {
+  for (const [selector, rect] of [
+    ["#inspector-card", { left: window.innerWidth - 430 }],
+    ["#control-panel", { bottom: 107, right: 388 }],
+    [".comparison-tray", { top: window.innerHeight - 500 }],
+  ] as const) {
+    vi.spyOn(el(selector), "getBoundingClientRect").mockReturnValue(
+      rect as Partial<DOMRect> as DOMRect,
+    );
+  }
 }
 
 /** Search for a place and choose the first result. */
@@ -109,6 +128,12 @@ function choosePlace(name: string): void {
   input.value = name;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   el(".search-result__main").click();
+}
+
+/** Return the latest move that keeps places clear of a panel. */
+function lastFit() {
+  const [bounds, options] = map.fitBounds.mock.lastCall!;
+  return { bounds, ...options };
 }
 
 async function open(query: string): Promise<void> {
@@ -132,7 +157,9 @@ beforeEach(() => {
   compact = true;
   phone = false;
   onLayoutChange = new Map();
-  map.fitBounds.mockClear();
+  map.easeTo.mockClear();
+  map.fitBounds.mockReset();
+  map.getZoom.mockReturnValue(10);
   map.isMoving.mockReturnValue(false);
   map.project.mockImplementation(() => ({ x: 480, y: 500 }));
   vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError())));
@@ -280,13 +307,7 @@ it("leaves the comparison open beside area details in a wide window", async () =
 
 it("moves the map only when a panel would cover the area or workplace", async () => {
   await open("");
-  vi.spyOn(el("#inspector-card"), "getBoundingClientRect").mockReturnValue({
-    left: window.innerWidth - 430,
-  } as DOMRect);
-  vi.spyOn(el("#control-panel"), "getBoundingClientRect").mockReturnValue({
-    bottom: 107,
-    right: 388,
-  } as DOMRect);
+  placePanels();
 
   // Both places sit where the details open.
   await clickArea(hatfield);
@@ -311,6 +332,106 @@ it("moves the map only when a panel would cover the area or workplace", async ()
   expect(map.fitBounds).toHaveBeenCalledTimes(2);
   const [[low, high]] = map.fitBounds.mock.calls[1]!;
   expect(low).toEqual(high);
+});
+
+it("covers the sides that the comparison and open filters take", async () => {
+  await open(`?hex=${hatfield}&cmp=${stratford}`);
+  placePanels();
+  map.project.mockImplementation(() => ({ x: 300, y: 900 }));
+  el(".inspector-card__compare").click();
+  expect(lastFit().padding).toEqual({ top: 163, right: 64, bottom: 524, left: 64 });
+
+  el(".comparison-tray__close").click();
+  toggle().click();
+  expect(lastFit().padding).toEqual({ top: 56, right: 64, bottom: 24, left: 452 });
+});
+
+it("keeps both workplaces in view for a couple", async () => {
+  await open("?couple=1");
+  placePanels();
+  await clickArea(hatfield);
+  const [[west, south], [east, north]] = lastFit().bounds;
+  // Workplace B is east and south of King's Cross, and Hatfield is north.
+  const { lng, lat } = getOfficeHub("canary_wharf");
+  expect([east, south]).toEqual([lng, lat]);
+  expect(west).toBeLessThan(-0.2);
+  expect(north).toBeGreaterThan(51.7);
+});
+
+it("replaces a move under way, which would end behind the panel", async () => {
+  await open("");
+  placePanels();
+  map.project.mockImplementation(() => ({ x: 200, y: 500 }));
+  await clickArea(hatfield);
+  expect(map.fitBounds).not.toHaveBeenCalled();
+  map.isMoving.mockReturnValue(true);
+  await clickArea(stratford);
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+});
+
+it.each(["a search", "a comparison column with cached details"])(
+  "ends at the zoom asked for after choosing %s",
+  async (source) => {
+    const column = source !== "a search";
+    await open(column ? `?hex=${hatfield}&cmp=${hatfield},${stratford}` : "");
+    placePanels();
+    // Replacing a move ends it first.
+    map.fitBounds.mockImplementation(() => listeners.get("moveend")!({}));
+    // Details arrive part-way through the move to zoom 12.
+    map.easeTo.mockImplementationOnce(() => {
+      map.isMoving.mockReturnValue(true);
+      map.getZoom.mockReturnValue(10.7);
+    });
+    if (column) {
+      el(`.comparison-col__select[data-hex-id="${stratford}"]`).click();
+    } else {
+      choosePlace("Stratford");
+    }
+    await settle();
+    const { center, zoom } = map.easeTo.mock.lastCall![0];
+    expect(zoom).toBe(12);
+    // A second point would zoom the map out to fit it.
+    expect(lastFit()).toMatchObject({ bounds: [center, center], maxZoom: 12 });
+
+    // Opening another panel before that ends must not stop it short either.
+    toggle().click();
+    expect(lastFit().maxZoom).toBe(12);
+
+    // A finished move leaves the zoom to the user, moving the map or not.
+    listeners.get("moveend")!({});
+    map.getZoom.mockReturnValue(9);
+    toggle().click();
+    expect(lastFit().maxZoom).toBe(9);
+    map.isMoving.mockReturnValue(false);
+    map.getZoom.mockReturnValue(8.5);
+    toggle().click();
+    toggle().click();
+    expect(lastFit().maxZoom).toBe(8.5);
+  },
+);
+
+it("moves the area clear of the details when the window narrows", async () => {
+  compact = false;
+  await open("");
+  placePanels();
+  await clickArea(hatfield);
+  expect(map.fitBounds).not.toHaveBeenCalled();
+  resize("compact");
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // Dragging the window edge narrows it further without crossing a threshold.
+  listeners.get("resize")!({});
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+
+  // Leave the map where the user moved it, away from the area.
+  map.project.mockImplementation(() => ({ x: -900, y: 500 }));
+  listeners.get("resize")!({});
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+
+  // Bring back an area that a sudden change, such as tiling, pushes off it.
+  resize("wide");
+  resize("compact");
+  expect(map.fitBounds).toHaveBeenCalledTimes(3);
 });
 
 it.each(["compact", "phone"] as const)(
