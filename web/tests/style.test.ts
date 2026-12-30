@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { resolveBasemapStyle } from "../src/map/style";
+import { readStylesCss } from "./readStylesCss";
 
 vi.mock("maplibre-gl", () => ({ default: {} }));
 
@@ -35,4 +36,25 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
     "roads-major": ["in", "kind", "highway", "major_road"],
     railways: ["==", "kind", "rail"],
   });
+});
+
+it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {
+  const css = await readStylesCss();
+  const touch = "@media (max-width: 768px), (hover: none) and (pointer: coarse) {";
+  const [desktop, touchOnwards] = css.split(touch);
+  expect(desktop).toBeDefined();
+  expect(touchOnwards).toMatch(
+    /\.search-input,\s*\.time-row__select \{\s*font-size: 1rem;/,
+  );
+  // Any later rule for these fields would win over the touch rule, so none
+  // may set its own size.
+  const rules = [
+    ...touchOnwards!.matchAll(
+      /([^{}]*\.(?:search-input|time-row__select)(?![\w-])[^{}]*)\{([^}]*)\}/g,
+    ),
+  ];
+  expect(rules.length).toBeGreaterThan(1);
+  for (const [, , body] of rules) {
+    expect(body).not.toMatch(/font-size: (?!1rem;)/);
+  }
 });
