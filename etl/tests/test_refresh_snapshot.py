@@ -25,7 +25,7 @@ import h3
 import httpx
 import polars as pl
 import pytest
-from boto3.exceptions import S3UploadFailedError
+from boto3.exceptions import Boto3Error, RetriesExceededError, S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
 
 from commute_etl import crime as crime_mod
@@ -60,6 +60,7 @@ from commute_etl.snapshot import (
     SnapshotPublishResult,
     TimetableHeader,
     ValidatedSnapshot,
+    parse_timetable_binary,
 )
 from commute_etl.tfl import ARRIVAL_SCHEMA, STATUS_SCHEMA
 from commute_etl.walks import WalksTable, write_walks_bin
@@ -378,7 +379,7 @@ def test_select_target_dates_picks_upcoming_tuesday_and_saturday(
         ],
     )
     # Sunday 2026-12-27 -> Tuesday 2026-12-29, Saturday 2027-01-02.
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2027, 1, 2)
 
@@ -397,7 +398,7 @@ def test_select_target_dates_falls_back_to_most_recent_when_window_ends(
         ],
     )
     # Wednesday 2026-12-30: upcoming Tue/Sat are in Jan 2027 (outside window).
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 30))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 30))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2026, 12, 26)
 
@@ -413,7 +414,7 @@ def test_select_target_dates_picks_future_window_start(tmp_path: Path) -> None:
             )
         ],
     )
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 28))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 28))
     assert weekday == date(2027, 1, 12)
     assert saturday == date(2027, 1, 16)
 
@@ -443,7 +444,7 @@ def test_select_target_dates_skips_temporary_timetable_conflict(
         ],
     )
     # 2026-12-29 conflicts; should advance to Tuesday 2027-01-05.
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday == date(2027, 1, 5)
     assert saturday == date(2027, 1, 2)
 
@@ -474,7 +475,7 @@ def test_select_target_dates_maximises_active_lines_staggered_periods(
         ],
     )
     # On 2027-02-01, February only has Victoria; January has both Victoria and DLR.
-    weekday, saturday = rs.select_target_dates(archive, today=date(2027, 2, 1))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2027, 2, 1))
     assert weekday == date(2027, 1, 26)
     assert saturday == date(2027, 1, 30)
 
@@ -512,7 +513,7 @@ def test_select_target_dates_avoids_single_line_engineering_closure(
         ],
     )
     # Saturday 2027-01-02 closes DLR; advance to 2027-01-09 where both lines run.
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2027, 1, 9)
 
@@ -560,7 +561,7 @@ def test_select_target_dates_partial_coverage_saturday_with_weekday_only_line(
     )
     # 3 total lines, with Waterloo & City closed on Saturday (max 2 active).
     # 2027-01-02 has 1 active line (Victoria); 2027-01-09 has 2 (Vic + DLR).
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2027, 1, 9)
 
@@ -597,7 +598,7 @@ def test_inspect_tfl_archive_ignores_zero_journey_service_documents(
     assert len(by_code["1-VIC-ACTIVE"].profiles) == 1
 
     # Zero-journey document must not cause a same-line conflict on 2026-12-29.
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2027, 1, 2)
 
@@ -643,7 +644,7 @@ def test_inspect_tfl_archive_includes_trams_and_river_bus(tmp_path: Path) -> Non
         ("tram", "Tram"),
         ("river_bus", "RB1"),
     }
-    weekday, saturday = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
     assert weekday > date(2027, 1, 13)
     assert saturday > date(2027, 1, 13)
 
@@ -684,11 +685,231 @@ def test_select_target_dates_warns_when_trams_or_river_bus_inactive(
             weekday_override=expected[0] if use_overrides else None,
             saturday_override=expected[1] if use_overrides else None,
         )
-    assert chosen == expected
+    assert chosen == (*expected, frozenset())
     assert [record.message for record in caplog.records] == [
         "No active River Bus service on 2026-12-29 or 2027-01-02; "
         "the snapshot will omit it."
     ]
+
+
+def _optional_mode_document(
+    mode: str,
+    line: str,
+    code: str,
+    start: str = "2026-12-01",
+    end: str = "2027-03-31",
+) -> str:
+    """Build a Tram or River Bus timetable that runs all season by default."""
+    return _txc_document(code=code, line=line, start=start, end=end).replace(
+        "</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("overlapping", "warned"),
+    [
+        ({"tram"}, "Trams"),
+        ({"river_bus"}, "River Bus"),
+        ({"tram", "river_bus"}, "Trams and River Bus"),
+    ],
+)
+def test_select_target_dates_skips_only_optional_modes_that_always_overlap(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    overlapping: set[str],
+    warned: str,
+) -> None:
+    """Leave out a mode whose timetables overlap on every date."""
+    documents = [
+        ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+        (
+            "tfl_63-TRM-_-y05-2.xml",
+            _optional_mode_document("tram", "Tram", "63-TRM"),
+        ),
+        (
+            "tfl_21-RB1-_-y05-1.xml",
+            _optional_mode_document("ferry", "RB1", "21-RB1"),
+        ),
+    ]
+    if "tram" in overlapping:
+        documents.append(
+            (
+                "tfl_63-TRM-_-y05-3.xml",
+                _optional_mode_document("tram", "Tram", "63-TRM-TEMP"),
+            )
+        )
+    if "river_bus" in overlapping:
+        documents.append(
+            (
+                "tfl_21-RB1-_-y05-2.xml",
+                _optional_mode_document("ferry", "RB1", "21-RB1-TEMP"),
+            )
+        )
+    archive = _write_tfl_archive(tmp_path / "tfl.zip", documents)
+
+    with caplog.at_level("WARNING"):
+        chosen = rs.select_target_dates(archive, today=date(2026, 12, 27))
+
+    assert chosen == (date(2026, 12, 29), date(2027, 1, 2), overlapping)
+    assert [record.message for record in caplog.records] == [
+        f"Leaving {warned} out of the snapshot, because timetables would "
+        "otherwise overlap on every weekday or every Saturday."
+    ]
+
+
+def test_select_target_dates_leaves_out_trams_overlapping_on_saturdays(
+    tmp_path: Path,
+) -> None:
+    """Leave a mode out of both dates when only its Saturdays overlap."""
+    extra_saturdays = _optional_mode_document("tram", "Tram", "63-TRM-SAT").replace(
+        "<MondayToSunday/>", "<Saturday/>"
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                _optional_mode_document("tram", "Tram", "63-TRM"),
+            ),
+            ("tfl_63-TRM-_-y05-3.xml", extra_saturdays),
+        ],
+    )
+    chosen = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert chosen == (date(2026, 12, 29), date(2027, 1, 2), {"tram"})
+
+
+def test_select_target_dates_leaves_out_river_bus_before_trams(
+    tmp_path: Path,
+) -> None:
+    """Keep Trams when leaving out either mode alone would free a date."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                _optional_mode_document("tram", "Tram", "63-TRM"),
+            ),
+            (
+                "tfl_63-TRM-_-y05-3.xml",
+                _optional_mode_document(
+                    "tram", "Tram", "63-TRM-TEMP", end="2027-01-31"
+                ),
+            ),
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                _optional_mode_document("ferry", "RB1", "21-RB1"),
+            ),
+            (
+                "tfl_21-RB1-_-y05-2.xml",
+                _optional_mode_document(
+                    "ferry", "RB1", "21-RB1-TEMP", start="2027-02-01"
+                ),
+            ),
+        ],
+    )
+    chosen = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert chosen == (date(2027, 2, 2), date(2027, 2, 6), {"river_bus"})
+
+
+def test_select_target_dates_prefers_tube_lines_over_river_bus(
+    tmp_path: Path,
+) -> None:
+    """Choose dates with every Tube line even if that loses River Bus routes."""
+
+    def river_bus(line: str) -> str:
+        return _txc_document(code=f"21-{line}", line=line, end="2027-01-05").replace(
+            "</OperatingProfile>", "</OperatingProfile><Mode>ferry</Mode>"
+        )
+
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_1-CEN-_-y05-1.xml",
+                _txc_document(code="1-CEN", line="Central", start="2027-01-06"),
+            ),
+            ("tfl_21-RB1-_-y05-1.xml", river_bus("RB1")),
+            ("tfl_21-RB2-_-y05-1.xml", river_bus("RB2")),
+        ],
+    )
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert (weekday, saturday) == (date(2027, 1, 12), date(2027, 1, 9))
+
+
+def test_select_target_dates_fails_when_tube_always_overlaps(
+    tmp_path: Path,
+) -> None:
+    """Never leave out a Tube line whose timetables overlap on every date."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            ("tfl_1-VIC-_-y05-2.xml", _txc_document(code="1-VIC-TEMP")),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                _optional_mode_document("tram", "Tram", "63-TRM"),
+            ),
+            # Runs after the Tube timetables end, so only River Bus is free.
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                _optional_mode_document("ferry", "RB1", "21-RB1", end="2027-12-20"),
+            ),
+        ],
+    )
+    # Expect the first error, which covers every mode's dates.
+    with pytest.raises(
+        ValueError, match=r"No valid weekday .*2026-12-01\.\.2027-12-20"
+    ):
+        rs.select_target_dates(archive, today=date(2026, 12, 27))
+
+
+@pytest.mark.parametrize(
+    ("overlapping", "route_modes"),
+    [
+        # Route modes are 0 for Tube, 6 for Tram and 7 for River Bus.
+        (("tram", "Tram", "63-TRM"), (0, 7)),
+        (("ferry", "RB1", "21-RB1"), (0, 6)),
+    ],
+    ids=["tram", "river-bus"],
+)
+def test_refresh_snapshot_builds_without_always_overlapping_mode(
+    tmp_path: Path,
+    overlapping: tuple[str, str, str],
+    route_modes: tuple[int, ...],
+) -> None:
+    """Leave only the overlapping Tram or River Bus out of the snapshot."""
+    mode, line, code = overlapping
+    result = rs.refresh_snapshot(
+        out_dir=tmp_path / "out",
+        tfl_archive_path=_write_tfl_archive(
+            tmp_path / "timetables.zip",
+            [
+                ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+                (
+                    "tfl_63-TRM-_-y05-2.xml",
+                    _optional_mode_document("tram", "Tram", "63-TRM"),
+                ),
+                (
+                    "tfl_21-RB1-_-y05-1.xml",
+                    _optional_mode_document("ferry", "RB1", "21-RB1"),
+                ),
+                (
+                    f"tfl_{code}-_-y05-3.xml",
+                    _optional_mode_document(mode, line, f"{code}-TEMP"),
+                ),
+            ],
+        ),
+        osm_path=_write_sample_osm(tmp_path / "london.osm"),
+        lookback_days=0,
+        dry_run=True,
+        today=date(2026, 12, 27),
+    )
+    header = parse_timetable_binary((tmp_path / "out" / "timetable.bin").read_bytes())
+    assert header.route_modes == route_modes
+    assert result.weekday == date(2026, 12, 29)
 
 
 def test_select_target_dates_caps_far_future_end_dates(
@@ -716,7 +937,7 @@ def test_select_target_dates_caps_far_future_end_dates(
             ("tfl_25-DLR-_-y05-1.xml", dlr),
         ],
     )
-    weekday, saturday = rs.select_target_dates(archive, today=date(2027, 2, 1))
+    weekday, saturday, _ = rs.select_target_dates(archive, today=date(2027, 2, 1))
     assert weekday == date(2027, 1, 26)
     assert saturday == date(2027, 1, 30)
 
@@ -734,7 +955,7 @@ def test_select_target_dates_honours_and_validates_overrides(
             )
         ],
     )
-    weekday, saturday = rs.select_target_dates(
+    weekday, saturday, _ = rs.select_target_dates(
         archive,
         today=date(2026, 12, 27),
         weekday_override=date(2027, 1, 13),
@@ -4547,6 +4768,59 @@ def test_refresh_snapshot_r2_ofsted_with_no_nearby_schools_falls_back(
         )
 
     assert "Remote Ofsted schools feed populated 0 London hexes" in caplog.text
+    assert result.neighbourhood_source == "preserved"
+    assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+
+@pytest.mark.parametrize(
+    "error",
+    [BotoCoreError(), RetriesExceededError(Boto3Error("Connection dropped"))],
+    ids=["request-failed", "download-interrupted"],
+)
+def test_refresh_snapshot_failed_r2_ofsted_download_falls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    """Reuse the R2 neighbourhood.bin when the Ofsted download fails."""
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    store, _ = _make_store(
+        {
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes,
+            "reference/ofsted.csv": b"unused",
+        }
+    )
+    real_download = store.download_file
+
+    def flaky_download(key: str, *args: Any, **kwargs: Any) -> Any:
+        if key == "reference/ofsted.csv":
+            raise error
+        return real_download(key, *args, **kwargs)
+
+    monkeypatch.setattr(store, "download_file", flaky_download)
+    out_dir = tmp_path / "out"
+    result = rs.refresh_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=_write_tfl_archive(
+            tmp_path / "timetables.zip",
+            [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
+        ),
+        osm_path=_write_sample_osm(tmp_path / "london.osm"),
+        build_neighbourhood=True,
+        neighbourhood_onspd=str(nb_csvs["onspd"]),
+        neighbourhood_ofsted_csv="r2://reference/ofsted.csv",
+        neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+        neighbourhood_no2_source=str(nb_csvs["no2"]),
+        neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+        neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+        lookback_days=0,
+        prefix="snapshots",
+        dry_run=True,
+        today=date(2026, 12, 27),
+        store=store,
+    )
+
     assert result.neighbourhood_source == "preserved"
     assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
 
