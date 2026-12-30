@@ -607,7 +607,8 @@ def select_target_dates(
     services = inspect_tfl_archive_services(archive_path)
     first_error: ValueError | None = None
     # Try every mode first, then leave out as few optional modes as possible.
-    for skipped in ((), ("tram",), ("river_bus",), ("tram", "river_bus")):
+    # Give up River Bus before Trams, which more people commute on.
+    for skipped in ((), ("river_bus",), ("tram",), ("tram", "river_bus")):
         usable = [svc for svc in services if svc.mode not in skipped]
         if not usable:
             continue
@@ -629,8 +630,8 @@ def select_target_dates(
             continue
         if skipped:
             logger.warning(
-                "Overlapping timetables rule out every date with %s; the "
-                "snapshot will omit it.",
+                "Leaving %s out of the snapshot, because timetables would "
+                "otherwise overlap on every date.",
                 " and ".join(_OPTIONAL_MODE_LABELS[mode] for mode in skipped),
             )
         _warn_inactive_modes(services, chosen_weekday, chosen_saturday)

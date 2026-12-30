@@ -693,10 +693,14 @@ def test_select_target_dates_warns_when_trams_or_river_bus_inactive(
 
 
 def _optional_mode_document(
-    mode: str, line: str, code: str, end: str = "2027-03-31"
+    mode: str,
+    line: str,
+    code: str,
+    start: str = "2026-12-01",
+    end: str = "2027-03-31",
 ) -> str:
-    """Build a Tram or River Bus timetable that runs all season."""
-    return _txc_document(code=code, line=line, end=end).replace(
+    """Build a Tram or River Bus timetable that runs all season by default."""
+    return _txc_document(code=code, line=line, start=start, end=end).replace(
         "</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"
     )
 
@@ -748,9 +752,43 @@ def test_select_target_dates_skips_only_optional_modes_that_always_overlap(
 
     assert chosen == (date(2026, 12, 29), date(2027, 1, 2), overlapping)
     assert [record.message for record in caplog.records] == [
-        f"Overlapping timetables rule out every date with {warned}; "
-        "the snapshot will omit it."
+        f"Leaving {warned} out of the snapshot, because timetables would "
+        "otherwise overlap on every date."
     ]
+
+
+def test_select_target_dates_leaves_out_river_bus_before_trams(
+    tmp_path: Path,
+) -> None:
+    """Keep Trams when leaving out either mode alone would free a date."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                _optional_mode_document("tram", "Tram", "63-TRM"),
+            ),
+            (
+                "tfl_63-TRM-_-y05-3.xml",
+                _optional_mode_document(
+                    "tram", "Tram", "63-TRM-TEMP", end="2027-01-31"
+                ),
+            ),
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                _optional_mode_document("ferry", "RB1", "21-RB1"),
+            ),
+            (
+                "tfl_21-RB1-_-y05-2.xml",
+                _optional_mode_document(
+                    "ferry", "RB1", "21-RB1-TEMP", start="2027-02-01"
+                ),
+            ),
+        ],
+    )
+    chosen = rs.select_target_dates(archive, today=date(2026, 12, 27))
+    assert chosen == (date(2027, 2, 2), date(2027, 2, 6), {"river_bus"})
 
 
 def test_select_target_dates_prefers_tube_lines_over_river_bus(
