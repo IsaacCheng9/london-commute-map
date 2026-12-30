@@ -1,8 +1,9 @@
 name: Figures Due a Check
 
 # Fail when fares or data links in the code are due a check, or the stored copy
-# of TfL's timetables is old, because GitHub emails about failed runs. Keep this apart from Snapshot Refresh, so that the
-# email says which one failed and the map still updates.
+# of TfL's timetables is old, because GitHub emails about failed runs. Keep this
+# apart from Snapshot Refresh, so that the email says which one failed and the
+# map still updates.
 on:
   schedule:
     # Sunday at 05:30 UTC, after the snapshot refresh.
