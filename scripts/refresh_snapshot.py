@@ -1856,6 +1856,8 @@ def refresh_snapshot(
             is provided, or as fallback on remote source failures.
         neighbourhood_onspd: Optional ONSPD `.zip`/`.csv`/`.parquet` local
             path, `http(s)://` URL, or `r2://<key>` for `build_neighbourhood`.
+        neighbourhood_ofsted_csv: Optional Ofsted schools CSV local path,
+            `http(s)://` URL, or `r2://<key>` for `build_neighbourhood`.
         neighbourhood_council_tax_source: Optional MHCLG Council Tax ODS/CSV
             or URL for `build_neighbourhood`.
         neighbourhood_no2_source: Optional Defra NO2 CSV or URL for
@@ -2676,15 +2678,10 @@ def refresh_snapshot(
                     or "No delay profiles produced" not in str(exc)
                 ):
                     raise
-                fallback_desc = (
-                    "calibrated bus-only delays.bin"
-                    if build_buses
-                    else "0-profile delays.bin"
-                )
                 logger.warning(
                     "Live TfL Parquet files have not yet reached minimum sample "
-                    "thresholds for any (line, window); falling back to %s.",
-                    fallback_desc,
+                    "thresholds for any (line, window); using only the built-in "
+                    "Bus, Tram, and River Bus profiles for modes that run.",
                 )
                 live_below_threshold = True
                 active_ejt = None

@@ -1672,7 +1672,7 @@ def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Fall back to 0-profile delays.bin when live samples are too sparse."""
+    """Fall back to built-in profiles when live samples are too sparse."""
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
         [
@@ -1715,7 +1715,7 @@ def test_refresh_snapshot_falls_back_when_live_samples_below_threshold(
 
     assert result.publish_result.snapshot.delays_num_profiles == 0
     assert result.publish_result.snapshot.rents_num_hexes == 0
-    assert "falling back to 0-profile delays.bin" in caplog.text
+    assert "using only the built-in Bus, Tram, and River Bus" in caplog.text
     manifest_json = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert "[below min samples]" in manifest_json["sources"]["tfl_live_days"]
 
@@ -2574,8 +2574,7 @@ def test_refresh_snapshot_build_buses_end_to_end_and_summary(
         )
 
     if lookback_days > 0:
-        assert "falling back to calibrated bus-only delays.bin" in caplog.text
-        assert "0-profile delays.bin" not in caplog.text
+        assert "using only the built-in Bus, Tram, and River Bus" in caplog.text
 
     snap = result.publish_result.snapshot
     assert snap.manifest.sources["tfl_live_days"] == expected_live_source
