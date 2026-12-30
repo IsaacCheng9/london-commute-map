@@ -3,7 +3,7 @@
 A Rust engine that works out door-to-door commute times across London. It runs in the browser as WebAssembly, or natively from the command line, and contains no `unsafe` code.
 
 - **Finding routes** – uses RAPTOR, an algorithm that searches a timetable one change at a time. It can search backwards from a time you must arrive by, or forwards from a time you leave, and can limit how many changes a journey has. Same-stop transit-to-transit changes require a minimum buffer (1 minute between rail services, 3 minutes when either service is a bus); explicit walking transfers and target stops incur no extra buffer
-- **Allowing for delays** – repeats the search with random delays and cancellations (50 draws by default; the map asks for 25 when Greater London buses are active), correlating delays across trips that share a delay profile via a one-factor Gaussian copula (`rho = 0.75`) while keeping cancellations independent per trip, then reports the scheduled, typical (P50) and bad-day (P90) times. A fixed seed makes results repeatable
+- **Allowing for delays** – repeats the search with random delays and cancellations (50 draws by default; the map asks for 25 when Greater London buses are active), correlating delays across trips that share a delay profile via a one-factor Gaussian copula (`rho = 0.75`) while keeping cancellations independent per trip, then reports the scheduled, typical (P50) and bad-day (P90) times. A fixed seed makes results repeatable. The browser version keeps its 24 latest searches, so explaining an area, or changing how people reach a station, needs no new one
 - **Covering the map** – combines train and walking times for each hexagon of the [H3 grid](https://h3geo.org) (resolution 9, about 350 m across)
 
 | Folder | Contents |

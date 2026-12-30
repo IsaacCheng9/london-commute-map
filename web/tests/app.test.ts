@@ -3667,8 +3667,8 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    // Stale rail explanation hides once replacement bus cells install until the bus explanation loads.
-    expect(el("#inspector-card").hidden).toBe(true);
+    // The rail details stay until the bus ones replace them in place.
+    expect(el("#inspector-card").hidden).toBe(false);
 
     const busExplainReq = next("EXPLAIN_HEX");
     expect(busExplainReq.h3Index).toBe(h3Index);
@@ -6440,7 +6440,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").contains(document.activeElement)).toBe(true);
   });
 
-  it("hides stale open rail inspector when silent bus refresh installs new cells and updates inspector and tray together", async () => {
+  it("keeps the open rail inspector until its bus details replace it, after the tray", async () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
@@ -6548,7 +6548,7 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
 
-    // Tray immediately reflects 43/38 while stale 55 min inspector is hidden until re-explained.
+    // The tray changes first, a moment before the open details.
     const trayP90Cells = [
       ...document.querySelectorAll('tr[data-metric="p90"] td'),
     ];
@@ -6556,7 +6556,7 @@ describe("station access mode and max access time app wiring", () => {
       "43 min",
       "38 min",
     ]);
-    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
 
     // Resolve Hatfield's refreshed bus explanation (43 min): inspector and tray agree.
     const busExp1 = next("EXPLAIN_HEX");

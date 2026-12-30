@@ -223,6 +223,30 @@ describe("attachSheetSwipeDismiss", () => {
     handle.destroy();
   });
 
+  it("holds only the latest redraw, and drops it when the sheet closes", () => {
+    const { headerEl, handle } = mountSheet();
+    const [first, latest] = [vi.fn(), vi.fn()];
+    const drag = (type: "pointerdown" | "pointerup") =>
+      headerEl.dispatchEvent(pointerEvent(type, { clientY: 240 }));
+    expect(handle.holdRedraw(first)).toBe(false);
+
+    drag("pointerdown");
+    expect(handle.holdRedraw(first)).toBe(true);
+    expect(handle.holdRedraw(latest)).toBe(true);
+    drag("pointerup");
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledOnce();
+
+    drag("pointerdown");
+    handle.holdRedraw(first);
+    handle.clearDrag();
+    drag("pointerup");
+    drag("pointerdown");
+    drag("pointerup");
+    expect(first).not.toHaveBeenCalled();
+    handle.destroy();
+  });
+
   it("dismisses on a fast velocity flick between 24px and 55px but not on slow or sub-24px drags", () => {
     let nowMs = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => nowMs);

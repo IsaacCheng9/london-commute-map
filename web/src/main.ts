@@ -175,8 +175,8 @@ function isMobileViewport(): boolean {
  * than 1636px. Matches styles.css.
  */
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
-/** Long enough for the next step of a dragged slider to start first. */
-const HOME_DELAY_MS = 250;
+/** Longer than most details take, so that few areas are drawn twice. */
+const EARLY_DETAILS_MS = 50;
 /** Long enough for most new prices to arrive, as they take about 0.1 s. */
 const OLD_TOTALS_MS = 250;
 
@@ -242,6 +242,10 @@ function bootstrap(): void {
   let selectedExplainSeq = 0;
   let activeSelectedExplainSeq: number | null = null;
   let selectedExplanationRevision: number | null = null;
+  let earlyDetails: {
+    readonly seq: number;
+    readonly details: HexExplanation;
+  } | null = null;
   let pendingSelectionFocus: {
     readonly hexId: string;
     readonly options: SelectHexOptions;
@@ -1339,12 +1343,6 @@ function bootstrap(): void {
       const shown = state.explanation !== null || state.comparisonOpen;
       if (!shown || request === homeRequest) return;
       homeRequest = request;
-      // The worker does one thing at a time, so let the next step of a slider
-      // and an open area's quick trips go first.
-      do {
-        await new Promise((resolve) => setTimeout(resolve, HOME_DELAY_MS));
-        if (request !== homeRequest) return;
-      } while (workerClient.isBusy());
       try {
         homeDetails = await workerClient.explainHome({
           h3Index,
@@ -1478,7 +1476,7 @@ function bootstrap(): void {
     mobileTopChrome.hidden = mapPickActive;
 
     const shortlistOpen = shortlistPanel.isExpanded();
-    const inspectorOpen = state.explanation !== null;
+    const inspectorOpen = !inspectorEl.hidden;
     const comparisonOpen = state.comparisonOpen && !mapPickActive;
     const filtersActive = hasNonDefaultFilters(state);
 
@@ -2025,7 +2023,7 @@ function bootstrap(): void {
       secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
       loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
-      inspectorOpen: state.explanation !== null,
+      inspectorOpen: !inspectorEl.hidden,
       mapPickActive: state.interactionMode !== "inspect",
     });
   }
@@ -2063,8 +2061,8 @@ function bootstrap(): void {
       pinALabel: state.pinA.label,
       pinBLabel: state.pinB.label,
       selectedHexId: state.selectedHexId,
-      inspectorOpen: state.explanation !== null,
-      detailsBehind: state.explanation !== null && isCompactViewport(),
+      inspectorOpen: !inspectorEl.hidden,
+      detailsBehind: !inspectorEl.hidden && isCompactViewport(),
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
@@ -2237,16 +2235,28 @@ function bootstrap(): void {
     comparisonPanel.showPlaces();
   }
 
+  /** Return an open area's details, or what the map knows until they arrive. */
+  function getShownDetails(): HexExplanation | null {
+    if (state.explanation) return withCurrentPlaces(state.explanation);
+    return earlyDetails?.seq === activeSelectedExplainSeq &&
+      earlyDetails?.details.h3Index === state.selectedHexId
+      ? earlyDetails!.details
+      : null;
+  }
+
   function refreshOpenInspector(): void {
-    if (!state.explanation || !state.resolvedPinA) {
+    const details = getShownDetails();
+    if (!details || !state.resolvedPinA) {
       return;
     }
+    // Look up the details again afterwards, as another area can open first.
+    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.setTravelOptions(state);
     inspectorCard.setHome(state);
     inspectorCard.setListingRents(state.listingRents);
     inspectorCard.render(
-      withCurrentPlaces(state.explanation),
+      details,
       state.mode,
       state.trip,
       state.resolvedPinA,
@@ -2258,7 +2268,7 @@ function bootstrap(): void {
       },
       state.rentBedrooms,
       {
-        pinned: state.comparedHexIds.includes(state.explanation.h3Index),
+        pinned: state.comparedHexIds.includes(details.h3Index),
         count: state.comparedHexIds.length,
         max: MAX_COMPARED_HEXES,
       },
@@ -2284,6 +2294,9 @@ function bootstrap(): void {
     homeRequest = "";
     isochroneInFlight = true;
     comparisonExplainSeq += 1;
+    // Keep the selected area open, so that someone can go on typing in it, but
+    // not another area that was about to make way for it.
+    if (silent && !getShownDetails()) inspectorCard.hide();
     activeSelectedExplainSeq = null;
     if (silent) {
       refreshControlPanel();
@@ -2340,7 +2353,10 @@ function bootstrap(): void {
       });
       if (explanationStale) {
         mapController.setRouteOverlay(null);
-        inspectorCard.hide();
+        // Opening the area again below replaces its details in place.
+        if (!result.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
+          inspectorCard.hide();
+        }
       }
       locationSearch.updateContext({
         coupleMode: state.coupleMode,
@@ -2487,6 +2503,27 @@ function bootstrap(): void {
     }
   }
 
+  /** Draw the area being opened, and move the focus to it if it should. */
+  function showOpenedArea(options: SelectHexOptions | undefined): void {
+    refreshOpenInspector();
+    const shortlistFocusEligible = isFocusEligible(
+      shortlistEl,
+      mobileShortlistChip,
+    );
+    const comparisonFocusEligible = isFocusEligible(
+      comparisonEl,
+      mobileCompareChip,
+    );
+    refreshShortlistPanel();
+    refreshComparisonPanel();
+    refreshMobileChrome();
+    focusInspectorCloseIfEligible(
+      options,
+      shortlistFocusEligible,
+      comparisonFocusEligible,
+    );
+  }
+
   async function selectHex(
     h3Index: string,
     options?: SelectHexOptions,
@@ -2567,9 +2604,33 @@ function bootstrap(): void {
       explanation: null,
       routingError: undefined,
     });
-    inspectorCard.hide();
     mapController.setRouteOverlay(null);
     refreshControlPanel();
+    // Leave the last area's details up until then, instead of a flash. Its
+    // name stays with its figures.
+    setTimeout(() => {
+      if (
+        activeSelectedExplainSeq !== explainSeq ||
+        state.selectedHexId !== h3Index
+      ) {
+        return;
+      }
+      const cell = state.cells.find((cell) => cell.h3Index === h3Index)!;
+      earlyDetails = {
+        seq: explainSeq,
+        details: {
+          ...cell,
+          // Only the worker knows the route behind these times.
+          bestStationName: undefined,
+          walkMins: undefined,
+          legs: [],
+          degradationDriver: "",
+          reliabilityNotice: "",
+          loading: true,
+        },
+      };
+      showOpenedArea(options);
+    }, EARLY_DETAILS_MS);
 
     try {
       const explanation = await workerClient.explainHex({
@@ -2599,23 +2660,7 @@ function bootstrap(): void {
           : {}),
       });
       mapController.setRouteOverlay(explanation);
-      refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(
-        shortlistEl,
-        mobileShortlistChip,
-      );
-      const comparisonFocusEligible = isFocusEligible(
-        comparisonEl,
-        mobileCompareChip,
-      );
-      refreshShortlistPanel();
-      refreshComparisonPanel();
-      refreshMobileChrome();
-      focusInspectorCloseIfEligible(
-        options,
-        shortlistFocusEligible,
-        comparisonFocusEligible,
-      );
+      showOpenedArea(options);
       void refreshComparedExplanations();
     } catch (error) {
       if (

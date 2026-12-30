@@ -46,6 +46,12 @@ export interface SheetSwipeDismissOptions {
 export interface SheetSwipeDismissHandle {
   /** Abort any active drag and clean up window listeners and inline styles. */
   clearDrag(): void;
+  /**
+   * Hold a redraw until the finger lifts, and return false if none is down.
+   * Replacing what a finger touches would end its drag. Keep only the latest,
+   * and drop it if the drag is aborted.
+   */
+  holdRedraw(redraw: () => void): boolean;
   /** Abort any active drag and go back to the lower height. */
   reset(): void;
   /** Abort any active drag and remove all listeners from the sheet element. */
@@ -103,6 +109,7 @@ export function attachSheetSwipeDismiss(
   let activeDrag: ActiveSheetDrag | null = null;
   /** Whether the last press moved the sheet, so its click must not as well. */
   let dragged = false;
+  let heldRedraw: (() => void) | undefined;
 
   const getBodyScrollTop = (): number =>
     (bodySelector && sheetEl.querySelector(bodySelector)?.scrollTop) || 0;
@@ -182,6 +189,17 @@ export function attachSheetSwipeDismiss(
     sheetEl.style.maxHeight = "";
   };
 
+  const runHeldRedraw = (): void => {
+    const redraw = heldRedraw;
+    heldRedraw = undefined;
+    redraw?.();
+  };
+
+  const abortDrag = (): void => {
+    heldRedraw = undefined;
+    clearDrag();
+  };
+
   const updateDrag = (
     pointerId: number,
     clientX: number,
@@ -197,10 +215,12 @@ export function attachSheetSwipeDismiss(
     if (!drag.lockedVertical) {
       if (Math.abs(dx) >= DRAG_ABORT_X_PX && Math.abs(dx) > Math.abs(dy)) {
         clearDrag();
+        runHeldRedraw();
         return false;
       }
       if (dy !== 0 && !movesSheet(drag, dy)) {
         clearDrag();
+        runHeldRedraw();
         return false;
       }
       if (Math.abs(dy) >= DRAG_LOCK_PX) {
@@ -246,11 +266,13 @@ export function attachSheetSwipeDismiss(
 
     clearDrag();
     dragged = completed;
-    if (!completed) return;
-    if (dy < 0) setTall(true);
-    // Little content can leave nothing to shrink, so go straight to closing.
-    else if (start - low >= DRAG_FLICK_MIN_PX) setTall(false);
-    else onDismiss();
+    if (completed) {
+      if (dy < 0) setTall(true);
+      // Little content can leave nothing to shrink, so go straight to closing.
+      else if (start - low >= DRAG_FLICK_MIN_PX) setTall(false);
+      else onDismiss();
+    }
+    runHeldRedraw();
   };
 
   const handleWindowPointerMove = (event: PointerEvent): void => {
@@ -395,13 +417,18 @@ export function attachSheetSwipeDismiss(
   }
 
   return {
-    clearDrag,
+    clearDrag: abortDrag,
+    holdRedraw(redraw): boolean {
+      if (!activeDrag) return false;
+      heldRedraw = redraw;
+      return true;
+    },
     reset(): void {
-      clearDrag();
+      abortDrag();
       setTall(false);
     },
     destroy(): void {
-      clearDrag();
+      abortDrag();
       handleEl.removeEventListener("click", handleClick);
       if (usePointerEvents) {
         sheetEl.removeEventListener("pointerdown", handleSheetPointerDown);
