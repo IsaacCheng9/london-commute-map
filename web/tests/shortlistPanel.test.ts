@@ -2234,4 +2234,68 @@ describe("ShortlistPanel", () => {
 
     panel.dispose();
   });
+
+  it("disables Export CSV and Copy MD when 0 areas match and triggers export and timed Copy MD feedback when populated", async () => {
+    vi.useFakeTimers();
+    const onExportCsv = vi.fn<
+      (areas: readonly ShortlistArea[], csv: string) => void
+    >();
+    const onCopyMarkdown = vi.fn<
+      (areas: readonly ShortlistArea[], markdown: string) => Promise<boolean>
+    >(async () => true);
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onExportCsv,
+      onCopyMarkdown,
+    });
+
+    panel.update(makeViewState({ cells: [] }));
+    panel.expand();
+
+    const csvBtn = host.querySelector<HTMLButtonElement>(
+      '[data-shortlist-export="csv"]',
+    )!;
+    const mdBtn = host.querySelector<HTMLButtonElement>(
+      '[data-shortlist-export="markdown"]',
+    )!;
+    const statusEl = host.querySelector<HTMLElement>(
+      ".shortlist-drawer__footer .sr-only",
+    )!;
+
+    expect(csvBtn.disabled).toBe(true);
+    expect(mdBtn.disabled).toBe(true);
+
+    panel.update(
+      makeViewState({
+        cells: sampleCells(),
+        hasCrime: false,
+        workplaceLabel: "King's Cross",
+      }),
+    );
+    expect(csvBtn.disabled).toBe(false);
+    expect(mdBtn.disabled).toBe(false);
+
+    csvBtn.click();
+    expect(onExportCsv).toHaveBeenCalledTimes(1);
+    expect(onExportCsv.mock.calls[0]![1]).toContain(
+      "Rank,Area,Commute (min),Rent (GBP/mo)",
+    );
+
+    mdBtn.click();
+    await Promise.resolve();
+    expect(onCopyMarkdown).toHaveBeenCalledTimes(1);
+    expect(onCopyMarkdown.mock.calls[0]![1]).toContain(
+      "| Rank | Area | Commute (min) | Rent (GBP/mo) |",
+    );
+    expect(mdBtn.textContent).toBe("Copied");
+    expect(mdBtn.classList.contains("is-copied")).toBe(true);
+    expect(statusEl.textContent).toBe("Shortlist copied as Markdown.");
+
+    vi.advanceTimersByTime(2000);
+    expect(mdBtn.textContent).toBe("Copy MD");
+    expect(mdBtn.classList.contains("is-copied")).toBe(false);
+
+    panel.dispose();
+    vi.useRealTimers();
+  });
 });

@@ -1610,4 +1610,114 @@ describe("ControlPanel mobile bottom sheet", () => {
     );
     expect(legendKeys.textContent).toBe("Unreachable");
   });
+
+  it("renders Saved header button and accessible popover with Save, Apply, Delete, Escape focus restoration, and outside-click close", () => {
+    const onSaveSearch = vi.fn(() => true);
+    const onApplySavedSearch = vi.fn();
+    const onDeleteSavedSearch = vi.fn();
+    const onSavedPopoverOpenChange = vi.fn();
+
+    const container = document.createElement("aside");
+    document.body.appendChild(container);
+    const panel = new ControlPanel(container, {
+      ...makeHandlers(),
+      onSaveSearch,
+      onApplySavedSearch,
+      onDeleteSavedSearch,
+      onSavedPopoverOpenChange,
+    });
+    mounted.push(panel);
+
+    const state = createInitialAppState();
+    panel.update(state, EMPTY_SUMMARY);
+
+    const savedBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--saved",
+    )!;
+    const popover = container.querySelector<HTMLDivElement>(
+      "#saved-searches-popover",
+    )!;
+    const input = container.querySelector<HTMLInputElement>(
+      ".saved-searches-form__input",
+    )!;
+    const form = container.querySelector<HTMLFormElement>(
+      ".saved-searches-form",
+    )!;
+
+    expect(savedBtn.textContent).toBe("Saved");
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(popover.hidden).toBe(true);
+    expect(input.placeholder).toBe("King's Cross \u00b7 \u226460m \u00b7 1-bed");
+
+    // Clicking Saved opens the popover, sets aria-expanded, and focuses the input.
+    savedBtn.click();
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.hidden).toBe(false);
+    expect(onSavedPopoverOpenChange).toHaveBeenCalledWith(true);
+    expect(document.activeElement).toBe(input);
+
+    // Submitting the form invokes onSaveSearch and clears the input.
+    input.value = "City Budget";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(onSaveSearch).toHaveBeenCalledWith("City Budget");
+    expect(input.value).toBe("");
+
+    // Updating saved searches renders apply + delete buttons.
+    const sampleSaved = [
+      {
+        id: "s1",
+        name: "City Budget",
+        query: "?a=bank_monument&cutoff=45&w=budget",
+        savedAt: 100,
+      },
+      {
+        id: "s2",
+        name: "Canary Commute",
+        query: "?a=canary_wharf&w=commute",
+        savedAt: 200,
+      },
+    ];
+    panel.setSavedSearches(sampleSaved);
+    expect(savedBtn.classList.contains("has-saved")).toBe(true);
+    expect(
+      container.querySelector(".saved-searches-popover__count")!.textContent,
+    ).toBe("2/10");
+
+    // Clicking delete invokes onDeleteSavedSearch and keeps popover open.
+    const deleteBtns = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".saved-searches-item__delete",
+      ),
+    ];
+    deleteBtns[0]!.focus();
+    deleteBtns[0]!.click();
+    expect(onDeleteSavedSearch).toHaveBeenCalledWith("s1");
+    expect(popover.hidden).toBe(false);
+
+    // Pressing Escape closes the popover and restores focus to Saved button.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+    );
+    expect(popover.hidden).toBe(true);
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(savedBtn);
+
+    // Outside click closes an open popover without stealing focus.
+    savedBtn.click();
+    expect(popover.hidden).toBe(false);
+    document.body.click();
+    expect(popover.hidden).toBe(true);
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Clicking a saved search applies it and closes the popover.
+    savedBtn.click();
+    const applyBtns = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".saved-searches-item__apply",
+      ),
+    ];
+    applyBtns[1]!.click();
+    expect(onApplySavedSearch).toHaveBeenCalledWith(sampleSaved[1]);
+    expect(popover.hidden).toBe(true);
+  });
 });

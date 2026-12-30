@@ -1,0 +1,224 @@
+import type { AppState } from "../state/appState";
+import { formatRentBedroomShortLabel } from "../worker/types";
+
+export const SAVED_SEARCHES_STORAGE_KEY = "lcm.savedSearches.v1";
+export const MAX_SAVED_SEARCHES = 10;
+export const MAX_SAVED_SEARCH_NAME_LENGTH = 60;
+const MAX_SAVED_SEARCH_QUERY_LENGTH = 2048;
+
+export interface SavedSearch {
+  readonly id: string;
+  readonly name: string;
+  readonly query: string;
+  readonly savedAt: number;
+}
+
+export interface SaveSearchInput {
+  readonly name: string;
+  readonly query: string;
+  readonly fallbackName?: string;
+  readonly now?: number;
+  readonly id?: string;
+}
+
+export interface SaveSearchResult {
+  readonly searches: SavedSearch[];
+  readonly saved: SavedSearch;
+  readonly persisted: boolean;
+}
+
+export interface DeleteSearchResult {
+  readonly searches: SavedSearch[];
+  readonly persisted: boolean;
+}
+
+function getDefaultStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return null;
+    }
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function truncateCodePoints(value: string, maxLength: number): string {
+  return Array.from(value).slice(0, maxLength).join("");
+}
+
+/** Normalize a user-provided search name, falling back when empty. */
+export function sanitizeSavedSearchName(
+  raw: string,
+  fallback = "Saved search",
+): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (collapsed.length > 0) {
+    return truncateCodePoints(collapsed, MAX_SAVED_SEARCH_NAME_LENGTH);
+  }
+  const cleanFallback = fallback.replace(/\s+/g, " ").trim() || "Saved search";
+  return truncateCodePoints(cleanFallback, MAX_SAVED_SEARCH_NAME_LENGTH);
+}
+
+/** Sanitize a URL search string into either "" or a "?..." query string. */
+export function sanitizeSavedSearchQuery(raw: string): string {
+  // Strip control characters and any hash fragment.
+  const withoutControls = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  const hashIndex = withoutControls.indexOf("#");
+  const withoutHash =
+    hashIndex === -1 ? withoutControls : withoutControls.slice(0, hashIndex);
+  const body = withoutHash.startsWith("?")
+    ? withoutHash.slice(1).trim()
+    : withoutHash.trim();
+  if (!body) {
+    return "";
+  }
+  const limited = body.slice(0, MAX_SAVED_SEARCH_QUERY_LENGTH - 1);
+  return `?${limited}`;
+}
+
+/** Generate a readable default name for the current map filters and workplace. */
+export function formatDefaultSavedSearchName(state: AppState): string {
+  const labelA = state.pinA.label.trim() || "Workplace";
+  const labelB = state.pinB.label.trim() || "Workplace B";
+  const workplace = state.coupleMode
+    ? `${labelA} + ${labelB}`.length <= 32
+      ? `${labelA} + ${labelB}`
+      : "2 workplaces"
+    : labelA;
+  const beds = formatRentBedroomShortLabel(state.rentBedrooms);
+  return sanitizeSavedSearchName(
+    `${workplace} \u00b7 \u2264${state.maxCutoffMins}m \u00b7 ${beds}`,
+  );
+}
+
+function isValidSavedSearchCandidate(value: unknown): value is SavedSearch {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    record.id.trim().length > 0 &&
+    typeof record.name === "string" &&
+    record.name.trim().length > 0 &&
+    typeof record.query === "string" &&
+    typeof record.savedAt === "number" &&
+    Number.isFinite(record.savedAt)
+  );
+}
+
+function persistSearches(
+  searches: readonly SavedSearch[],
+  storage: Storage | null,
+): boolean {
+  if (!storage) {
+    return false;
+  }
+  try {
+    storage.setItem(SAVED_SEARCHES_STORAGE_KEY, JSON.stringify(searches));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createSearchId(now: number): string {
+  const randomSuffix = Math.random().toString(36).slice(2, 8);
+  return `s_${now}_${randomSuffix}`;
+}
+
+/**
+ * Load saved searches from localStorage. Defensively handles unavailable or
+ * corrupt storage without throwing.
+ */
+export function loadSavedSearches(
+  storage: Storage | null = getDefaultStorage(),
+): SavedSearch[] {
+  if (!storage) {
+    return [];
+  }
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(SAVED_SEARCHES_STORAGE_KEY);
+  } catch {
+    return [];
+  }
+  if (!raw) {
+    return [];
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+
+  const seenIds = new Set<string>();
+  const valid: SavedSearch[] = [];
+  for (const item of parsed) {
+    if (!isValidSavedSearchCandidate(item)) {
+      continue;
+    }
+    const id = item.id.trim();
+    if (seenIds.has(id)) {
+      continue;
+    }
+    seenIds.add(id);
+    valid.push({
+      id,
+      name: sanitizeSavedSearchName(item.name),
+      query: sanitizeSavedSearchQuery(item.query),
+      savedAt: item.savedAt,
+    });
+    if (valid.length >= MAX_SAVED_SEARCHES) {
+      break;
+    }
+  }
+  return valid;
+}
+
+/**
+ * Prepend a new saved search (capping stored entries at MAX_SAVED_SEARCHES)
+ * and persist to localStorage without throwing on quota or access errors.
+ */
+export function saveSavedSearch(
+  input: SaveSearchInput,
+  storage: Storage | null = getDefaultStorage(),
+): SaveSearchResult {
+  const existing = loadSavedSearches(storage);
+  const now = input.now ?? Date.now();
+  const id = input.id?.trim() || createSearchId(now);
+  const saved: SavedSearch = {
+    id,
+    name: sanitizeSavedSearchName(input.name, input.fallbackName),
+    query: sanitizeSavedSearchQuery(input.query),
+    savedAt: now,
+  };
+  const next = [saved, ...existing.filter((item) => item.id !== id)].slice(
+    0,
+    MAX_SAVED_SEARCHES,
+  );
+  const persisted = persistSearches(next, storage);
+  return { searches: next, saved, persisted };
+}
+
+/**
+ * Remove a saved search by ID and persist to localStorage without throwing.
+ */
+export function deleteSavedSearch(
+  id: string,
+  storage: Storage | null = getDefaultStorage(),
+): DeleteSearchResult {
+  const existing = loadSavedSearches(storage);
+  const next = existing.filter((item) => item.id !== id);
+  if (next.length === existing.length) {
+    return { searches: existing, persisted: true };
+  }
+  const persisted = persistSearches(next, storage);
+  return { searches: next, persisted };
+}

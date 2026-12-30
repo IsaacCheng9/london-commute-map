@@ -8835,4 +8835,166 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(safetyBtn.disabled).toBe(true);
     expect(balancedBtn.getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("exports Top areas to CSV and copies Markdown table with brief button feedback", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const createObjectURL = vi.fn(() => "blob:shortlist-csv");
+    const revokeObjectURL = vi.fn();
+    const originalCreateObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      "createObjectURL",
+    );
+    const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      "revokeObjectURL",
+    );
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      await import("../src/main");
+      const initReq = next("INIT");
+      await reply({
+        type: "INIT_READY",
+        requestId: initReq.requestId,
+        engineSource: "demo",
+        hasCrime: true,
+      });
+      await route("demo", [h3Index, secondH3Index]);
+
+      el(".shortlist-toggle").click();
+      const csvBtn = el('[data-shortlist-export="csv"]') as HTMLButtonElement;
+      const mdBtn = el('[data-shortlist-export="markdown"]') as HTMLButtonElement;
+      expect(csvBtn.disabled).toBe(false);
+      expect(mdBtn.disabled).toBe(false);
+
+      csvBtn.click();
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:shortlist-csv");
+
+      mdBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const copiedMd = (writeText.mock.calls[0] as unknown as [string])[0];
+      expect(copiedMd).toContain("### Top areas (King's Cross");
+      expect(copiedMd).toContain(
+        "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
+      );
+      expect(mdBtn.textContent).toBe("Copied");
+
+      vi.advanceTimersByTime(2000);
+      expect(mdBtn.textContent).toBe("Copy MD");
+    } finally {
+      if (originalCreateObjectURL) {
+        Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, "createObjectURL");
+      }
+      if (originalRevokeObjectURL) {
+        Object.defineProperty(URL, "revokeObjectURL", originalRevokeObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, "revokeObjectURL");
+      }
+    }
+  });
+
+  it("saves, applies, and deletes named searches in localStorage and restores focus on Escape", async () => {
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: true,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    // Configure non-default search: Bank, 45m cutoff, Best match + Budget preset.
+    const bankChip = [...document.querySelectorAll<HTMLButtonElement>(".hub-chip")].find(
+      (btn) => btn.textContent === "Bank",
+    )!;
+    bankChip.click();
+    await route("demo", [h3Index, secondH3Index]);
+
+    const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
+    cutoffSlider.value = "45";
+    cutoffSlider.dispatchEvent(new Event("input"));
+
+    el(".shortlist-toggle").click();
+    el('[data-shortlist-sort="best"]').click();
+    el('[data-weight-preset="budget"]').click();
+    expect(window.location.search).toBe(
+      "?cutoff=45&sort=best&w=budget&a=bank_monument",
+    );
+
+    // Open Saved popover, save current search with custom name.
+    const savedBtn = el(".header-action-btn--saved") as HTMLButtonElement;
+    const popover = el("#saved-searches-popover");
+    savedBtn.click();
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.hidden).toBe(false);
+
+    const input = el(".saved-searches-form__input") as HTMLInputElement;
+    input.value = "Bank Budget 45m";
+    el(".saved-searches-form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    expect(
+      [...document.querySelectorAll(".saved-searches-item__apply")].map(
+        (n) => n.textContent,
+      ),
+    ).toEqual(["Bank Budget 45m"]);
+    expect(window.localStorage.getItem("lcm.savedSearches.v1")).toContain(
+      "Bank Budget 45m",
+    );
+
+    // Escape closes popover and restores focus to Saved button.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+    );
+    expect(popover.hidden).toBe(true);
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(savedBtn);
+
+    // Reset back to defaults.
+    el(".header-action-btn--reset").click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("");
+
+    // Re-open Saved popover and click saved item to restore URL state and recompute.
+    savedBtn.click();
+    el(".saved-searches-item__apply").click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(popover.hidden).toBe(true);
+    expect(window.location.search).toBe(
+      "?cutoff=45&sort=best&w=budget&a=bank_monument",
+    );
+
+    // Re-open Saved popover and delete the saved search.
+    savedBtn.click();
+    el(".saved-searches-item__delete").click();
+    expect(document.querySelectorAll(".saved-searches-item")).toHaveLength(0);
+    expect(popover.hidden).toBe(false);
+    expect(JSON.parse(window.localStorage.getItem("lcm.savedSearches.v1")!)).toEqual(
+      [],
+    );
+  });
 });

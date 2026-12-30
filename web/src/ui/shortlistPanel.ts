@@ -5,6 +5,7 @@ import {
 } from "../map/hexLayer";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
+  formatReliabilityLabel,
   formatRentBedroomShortLabel,
   getModeMinutes,
   getRentForBand,
@@ -13,6 +14,14 @@ import {
   type RentBedroomBand,
   type ResolvedAccessMode,
 } from "../worker/types";
+import {
+  buildExportFilename,
+  copyTextToClipboard,
+  downloadTextFile,
+  formatShortlistCsv,
+  formatShortlistMarkdown,
+  type ShortlistExportContext,
+} from "./exportData";
 import { formatHousing } from "./housing";
 import {
   attachSheetSwipeDismiss,
@@ -99,6 +108,11 @@ export interface ShortlistPanelHandlers {
   readonly onSortChange?: (sortBy: ShortlistSortBy) => void;
   readonly onWeightsChange?: (weights: ShortlistWeights) => void;
   readonly onMaxCrimeChange?: (maxCrimePer1k: number | null) => void;
+  readonly onExportCsv?: (areas: readonly ShortlistArea[], csv: string) => void;
+  readonly onCopyMarkdown?: (
+    areas: readonly ShortlistArea[],
+    markdown: string,
+  ) => Promise<boolean> | boolean;
   readonly onExpandChange?: (expanded: boolean) => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
@@ -115,6 +129,8 @@ export interface ShortlistPanelViewState {
   readonly sortBy?: ShortlistSortBy;
   readonly weights?: ShortlistWeights;
   readonly coupleMode: boolean;
+  readonly workplaceLabel?: string;
+  readonly secondWorkplaceLabel?: string;
   readonly loading: boolean;
   readonly selectedHexId: string | null;
   readonly inspectorOpen: boolean;
@@ -563,14 +579,21 @@ export class ShortlistPanel {
   >();
   private readonly listEl: HTMLOListElement;
   private readonly emptyEl: HTMLParagraphElement;
+  private readonly footerEl: HTMLDivElement;
+  private readonly exportCsvBtn: HTMLButtonElement;
+  private readonly copyMdBtn: HTMLButtonElement;
+  private readonly exportStatusEl: HTMLSpanElement;
 
   private expanded = false;
   private itemCount = 0;
+  private lastItems: ShortlistArea[] = [];
   private sortBy: ShortlistSortBy = "rent";
   private weights: ShortlistWeights = DEFAULT_SHORTLIST_WEIGHTS;
   private tuneExpanded = false;
   private maxCrimePer1k: number | null = null;
   private view: ShortlistPanelViewState | null = null;
+  private copyMdFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private copyMdFeedbackSeq = 0;
   private readonly handleBar: HTMLDivElement;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
@@ -844,6 +867,40 @@ export class ShortlistPanel {
     this.emptyEl.className = "shortlist-empty";
     this.emptyEl.hidden = true;
 
+    this.footerEl = document.createElement("div");
+    this.footerEl.className = "shortlist-drawer__footer";
+
+    this.exportCsvBtn = document.createElement("button");
+    this.exportCsvBtn.type = "button";
+    this.exportCsvBtn.className = "shortlist-export-btn";
+    this.exportCsvBtn.dataset.shortlistExport = "csv";
+    this.exportCsvBtn.textContent = "Export CSV";
+    this.exportCsvBtn.disabled = true;
+    this.exportCsvBtn.addEventListener("click", () => {
+      this.handleExportCsv();
+    });
+
+    this.copyMdBtn = document.createElement("button");
+    this.copyMdBtn.type = "button";
+    this.copyMdBtn.className = "shortlist-export-btn";
+    this.copyMdBtn.dataset.shortlistExport = "markdown";
+    this.copyMdBtn.textContent = "Copy MD";
+    this.copyMdBtn.disabled = true;
+    this.copyMdBtn.addEventListener("click", () => {
+      void this.handleCopyMarkdown();
+    });
+
+    this.exportStatusEl = document.createElement("span");
+    this.exportStatusEl.className = "sr-only";
+    this.exportStatusEl.setAttribute("role", "status");
+    this.exportStatusEl.setAttribute("aria-live", "polite");
+
+    this.footerEl.append(
+      this.exportCsvBtn,
+      this.copyMdBtn,
+      this.exportStatusEl,
+    );
+
     this.drawerEl.append(
       this.handleBar,
       header,
@@ -852,6 +909,7 @@ export class ShortlistPanel {
       this.crimeFilterRow,
       this.listEl,
       this.emptyEl,
+      this.footerEl,
     );
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
 
@@ -968,8 +1026,106 @@ export class ShortlistPanel {
   }
 
   public dispose(): void {
+    this.copyMdFeedbackSeq += 1;
+    this.clearCopyMdFeedbackTimer();
     this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
+  }
+
+  private clearCopyMdFeedbackTimer(): void {
+    if (this.copyMdFeedbackTimer !== null) {
+      clearTimeout(this.copyMdFeedbackTimer);
+      this.copyMdFeedbackTimer = null;
+    }
+  }
+
+  private setCopyMdFeedback(mode: "idle" | "copied" | "error"): void {
+    this.copyMdBtn.classList.toggle("is-copied", mode === "copied");
+    this.copyMdBtn.classList.toggle("is-error", mode === "error");
+    if (mode === "copied") {
+      this.copyMdBtn.textContent = "Copied";
+      this.exportStatusEl.textContent = "Shortlist copied as Markdown.";
+    } else if (mode === "error") {
+      this.copyMdBtn.textContent = "Copy failed";
+      this.exportStatusEl.textContent = "Could not copy shortlist to clipboard.";
+    } else {
+      this.copyMdBtn.textContent = "Copy MD";
+      this.exportStatusEl.textContent = "";
+    }
+  }
+
+  private buildExportContext(): ShortlistExportContext {
+    const view = this.view;
+    if (!view) {
+      return {};
+    }
+    const hasCrime = view.hasCrime ?? true;
+    const sortLabel =
+      this.sortBy === "best"
+        ? "Best match"
+        : this.sortBy === "commute"
+          ? "Fastest"
+          : "Cheapest";
+    return {
+      workplaceLabel: view.workplaceLabel,
+      secondWorkplaceLabel: view.coupleMode
+        ? view.secondWorkplaceLabel
+        : undefined,
+      modeLabel: formatReliabilityLabel(view.mode),
+      rentBedroomsLabel: formatRentBedroomShortLabel(view.rentBedrooms),
+      sortLabel,
+      maxCutoffMins: view.maxCutoffMins,
+      maxRentGbp: view.maxRentGbp,
+      maxCrimePer1k: hasCrime ? this.maxCrimePer1k : null,
+      hasCrime,
+    };
+  }
+
+  private handleExportCsv(): void {
+    if (this.lastItems.length === 0) {
+      return;
+    }
+    const context = this.buildExportContext();
+    const csv = formatShortlistCsv(this.lastItems, context);
+    if (this.handlers.onExportCsv) {
+      this.handlers.onExportCsv(this.lastItems, csv);
+      return;
+    }
+    const filename = buildExportFilename(
+      "london-commute-top-areas",
+      "csv",
+      context.workplaceLabel,
+    );
+    downloadTextFile(csv, filename, "text/csv;charset=utf-8");
+  }
+
+  private async handleCopyMarkdown(): Promise<void> {
+    if (this.lastItems.length === 0) {
+      return;
+    }
+    this.clearCopyMdFeedbackTimer();
+    const seq = ++this.copyMdFeedbackSeq;
+    const context = this.buildExportContext();
+    const markdown = formatShortlistMarkdown(this.lastItems, context);
+    let copied = false;
+    try {
+      copied = this.handlers.onCopyMarkdown
+        ? Boolean(await this.handlers.onCopyMarkdown(this.lastItems, markdown))
+        : await copyTextToClipboard(markdown);
+    } catch {
+      copied = false;
+    }
+    if (seq !== this.copyMdFeedbackSeq || !this.root.isConnected) {
+      return;
+    }
+    this.setCopyMdFeedback(copied ? "copied" : "error");
+    this.copyMdFeedbackTimer = setTimeout(() => {
+      this.copyMdFeedbackTimer = null;
+      if (seq !== this.copyMdFeedbackSeq || !this.root.isConnected) {
+        return;
+      }
+      this.setCopyMdFeedback("idle");
+    }, 2000);
   }
 
   private setSortBy(next: ShortlistSortBy): void {
@@ -1091,6 +1247,10 @@ export class ShortlistPanel {
       weights: this.weights,
     });
     this.itemCount = items.length;
+    this.lastItems = items;
+    const hasItems = items.length > 0;
+    this.exportCsvBtn.disabled = !hasItems;
+    this.copyMdBtn.disabled = !hasItems;
 
     this.toggleLabelEl.textContent =
       this.view.loading && items.length === 0

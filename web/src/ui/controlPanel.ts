@@ -15,6 +15,12 @@ import {
 } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import { createInitialAppState, type AppState } from "../state/appState";
+import {
+  MAX_SAVED_SEARCHES,
+  MAX_SAVED_SEARCH_NAME_LENGTH,
+  formatDefaultSavedSearchName,
+  type SavedSearch,
+} from "./savedSearches";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import {
   ACCESS_MODES,
@@ -52,7 +58,8 @@ const COLLAPSED_DRAG_MIN_Y = -56;
 const COLLAPSED_DRAG_MAX_Y = 24;
 const EXPANDED_DRAG_MAX_Y = 96;
 const SUPPRESS_CLICK_TIMEOUT_MS = 400;
-const NON_DRAG_HEADER_SELECTOR = "button, a, input, select, textarea";
+const NON_DRAG_HEADER_SELECTOR =
+  "button, a, input, select, textarea, .saved-searches-popover";
 const NON_DRAG_BODY_SELECTOR =
   "input, select, textarea, button, a, label, [contenteditable='true']";
 
@@ -221,6 +228,10 @@ export interface ControlPanelHandlers {
   readonly onToggleMobileSheet: () => void;
   readonly onShareLink: () => Promise<boolean> | boolean;
   readonly onReset: () => void;
+  readonly onSaveSearch?: (name: string) => boolean | void;
+  readonly onApplySavedSearch?: (search: SavedSearch) => void;
+  readonly onDeleteSavedSearch?: (id: string) => void;
+  readonly onSavedPopoverOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -247,6 +258,20 @@ export class ControlPanel {
   private readonly statusRow: HTMLDivElement;
   private readonly demoBadge: HTMLSpanElement;
   private readonly statusBadge: HTMLSpanElement;
+  private readonly savedBtn: HTMLButtonElement;
+  private readonly savedPopoverEl: HTMLDivElement;
+  private readonly savedCountEl: HTMLSpanElement;
+  private readonly savedFormEl: HTMLFormElement;
+  private readonly savedInputEl: HTMLInputElement;
+  private readonly savedSubmitBtn: HTMLButtonElement;
+  private readonly savedListEl: HTMLUListElement;
+  private readonly savedEmptyEl: HTMLParagraphElement;
+  private readonly savedNoteEl: HTMLParagraphElement;
+  private savedPopoverOpen = false;
+  private savedSearches: readonly SavedSearch[] = [];
+  private defaultSavedSearchName = formatDefaultSavedSearchName(
+    DEFAULT_APP_STATE,
+  );
   private readonly shareBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly shareStatusEl: HTMLSpanElement;
@@ -375,6 +400,21 @@ export class ControlPanel {
     const actionsRow = document.createElement("div");
     actionsRow.className = "header-actions";
 
+    this.savedBtn = document.createElement("button");
+    this.savedBtn.type = "button";
+    this.savedBtn.className = "header-action-btn header-action-btn--saved";
+    this.savedBtn.textContent = "Saved";
+    this.savedBtn.title = "Saved searches";
+    this.savedBtn.setAttribute("aria-expanded", "false");
+    this.savedBtn.setAttribute("aria-controls", "saved-searches-popover");
+    this.savedBtn.addEventListener("click", () => {
+      if (this.savedPopoverOpen) {
+        this.closeSavedPopover(false);
+      } else {
+        this.openSavedPopover();
+      }
+    });
+
     this.shareBtn = document.createElement("button");
     this.shareBtn.type = "button";
     this.shareBtn.className = "header-action-btn header-action-btn--share";
@@ -412,12 +452,81 @@ export class ControlPanel {
     this.shareStatusEl.setAttribute("aria-live", "polite");
 
     actionsRow.append(
+      this.savedBtn,
       this.shareBtn,
       this.resetBtn,
       this.mobileCloseBtn,
       this.shareStatusEl,
     );
     titleRow.append(title, mobileSheetTitle, actionsRow);
+
+    this.savedPopoverEl = document.createElement("div");
+    this.savedPopoverEl.id = "saved-searches-popover";
+    this.savedPopoverEl.className = "saved-searches-popover";
+    this.savedPopoverEl.setAttribute("role", "region");
+    this.savedPopoverEl.setAttribute("aria-label", "Saved searches");
+    this.savedPopoverEl.hidden = true;
+
+    const savedHeader = document.createElement("div");
+    savedHeader.className = "saved-searches-popover__header";
+    const savedTitle = document.createElement("span");
+    savedTitle.className = "saved-searches-popover__title";
+    savedTitle.textContent = "Saved searches";
+    this.savedCountEl = document.createElement("span");
+    this.savedCountEl.className = "saved-searches-popover__count";
+    this.savedCountEl.textContent = `0/${MAX_SAVED_SEARCHES}`;
+    savedHeader.append(savedTitle, this.savedCountEl);
+
+    this.savedFormEl = document.createElement("form");
+    this.savedFormEl.className = "saved-searches-form";
+    this.savedInputEl = document.createElement("input");
+    this.savedInputEl.type = "text";
+    this.savedInputEl.className = "saved-searches-form__input";
+    this.savedInputEl.maxLength = MAX_SAVED_SEARCH_NAME_LENGTH;
+    this.savedInputEl.setAttribute("aria-label", "Saved search name");
+    this.savedInputEl.placeholder = this.defaultSavedSearchName;
+
+    this.savedSubmitBtn = document.createElement("button");
+    this.savedSubmitBtn.type = "submit";
+    this.savedSubmitBtn.className = "saved-searches-form__submit";
+    this.savedSubmitBtn.textContent = "Save current";
+
+    this.savedFormEl.append(this.savedInputEl, this.savedSubmitBtn);
+    this.savedFormEl.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const rawName = this.savedInputEl.value;
+      const result = this.handlers.onSaveSearch?.(rawName);
+      this.savedInputEl.value = "";
+      if (result === false) {
+        this.savedNoteEl.textContent =
+          "Could not persist to browser storage; saved for this session.";
+        this.savedNoteEl.hidden = false;
+      } else {
+        this.savedNoteEl.textContent = "";
+        this.savedNoteEl.hidden = true;
+      }
+    });
+
+    this.savedListEl = document.createElement("ul");
+    this.savedListEl.className = "saved-searches-list";
+    this.savedListEl.hidden = true;
+
+    this.savedEmptyEl = document.createElement("p");
+    this.savedEmptyEl.className = "saved-searches-empty";
+    this.savedEmptyEl.textContent =
+      "Save your current filters and workplace to jump back anytime.";
+
+    this.savedNoteEl = document.createElement("p");
+    this.savedNoteEl.className = "saved-searches-note";
+    this.savedNoteEl.hidden = true;
+
+    this.savedPopoverEl.append(
+      savedHeader,
+      this.savedFormEl,
+      this.savedNoteEl,
+      this.savedListEl,
+      this.savedEmptyEl,
+    );
 
     const metaRow = document.createElement("div");
     metaRow.className = "header-meta-row";
@@ -441,7 +550,10 @@ export class ControlPanel {
     this.errorEl = document.createElement("div");
     this.errorEl.setAttribute("role", "alert");
     this.errorEl.className = "routing-error";
-    header.append(titleRow, metaRow, this.errorEl);
+    header.append(titleRow, metaRow, this.errorEl, this.savedPopoverEl);
+
+    document.addEventListener("click", this.handleSavedOutsideClick);
+    window.addEventListener("keydown", this.handleSavedKeyDown);
 
     this.searchContainer = document.createElement("div");
     this.searchContainer.className = "control-panel__search";
@@ -947,7 +1059,130 @@ export class ControlPanel {
     }
   }
 
+  /** Update the list of saved searches rendered in the header popover. */
+  public setSavedSearches(searches: readonly SavedSearch[]): void {
+    this.savedSearches = searches;
+    this.renderSavedSearches();
+  }
+
+  /** Close the saved searches popover if it is currently open. */
+  public closeSavedPopover(restoreFocus = false): void {
+    if (!this.savedPopoverOpen) {
+      return;
+    }
+    this.savedPopoverOpen = false;
+    this.savedPopoverEl.hidden = true;
+    this.savedBtn.setAttribute("aria-expanded", "false");
+    this.savedBtn.classList.remove("is-active");
+    this.handlers.onSavedPopoverOpenChange?.(false);
+    if (restoreFocus && this.root.isConnected) {
+      this.savedBtn.focus();
+    }
+  }
+
+  private openSavedPopover(): void {
+    if (this.savedPopoverOpen) {
+      return;
+    }
+    this.savedPopoverOpen = true;
+    this.savedInputEl.placeholder = this.defaultSavedSearchName;
+    this.savedPopoverEl.hidden = false;
+    this.savedBtn.setAttribute("aria-expanded", "true");
+    this.savedBtn.classList.add("is-active");
+    this.handlers.onSavedPopoverOpenChange?.(true);
+    this.savedInputEl.focus();
+  }
+
+  private readonly handleSavedOutsideClick = (event: MouseEvent): void => {
+    if (!this.savedPopoverOpen || !this.root.isConnected) {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof Node &&
+      (this.savedBtn.contains(target) || this.savedPopoverEl.contains(target))
+    ) {
+      return;
+    }
+    this.closeSavedPopover(false);
+  };
+
+  private readonly handleSavedKeyDown = (event: KeyboardEvent): void => {
+    if (
+      !this.savedPopoverOpen ||
+      event.key !== "Escape" ||
+      !this.root.isConnected ||
+      this.savedPopoverEl.hidden
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    this.closeSavedPopover(true);
+  };
+
+  private renderSavedSearches(): void {
+    const count = this.savedSearches.length;
+    this.savedCountEl.textContent = `${count}/${MAX_SAVED_SEARCHES}`;
+    this.savedBtn.classList.toggle("has-saved", count > 0);
+    this.savedBtn.title =
+      count > 0 ? `Saved searches (${count})` : "Saved searches";
+
+    this.savedListEl.replaceChildren();
+    if (count === 0) {
+      this.savedListEl.hidden = true;
+      this.savedEmptyEl.hidden = false;
+      return;
+    }
+
+    this.savedListEl.hidden = false;
+    this.savedEmptyEl.hidden = true;
+
+    const fragment = document.createDocumentFragment();
+    for (const search of this.savedSearches) {
+      const li = document.createElement("li");
+      li.className = "saved-searches-item";
+
+      const applyBtn = document.createElement("button");
+      applyBtn.type = "button";
+      applyBtn.className = "saved-searches-item__apply";
+      applyBtn.textContent = search.name;
+      applyBtn.title = search.name;
+      applyBtn.addEventListener("click", () => {
+        this.closeSavedPopover(false);
+        this.handlers.onApplySavedSearch?.(search);
+      });
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "saved-searches-item__delete";
+      deleteBtn.setAttribute("aria-label", `Delete ${search.name}`);
+      deleteBtn.textContent = "\u00d7";
+      deleteBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const focusWasHere = document.activeElement === deleteBtn;
+        this.handlers.onDeleteSavedSearch?.(search.id);
+        if (focusWasHere && this.savedPopoverOpen) {
+          const nextFocus =
+            this.savedListEl.querySelector<HTMLButtonElement>(
+              ".saved-searches-item__apply",
+            ) ?? this.savedInputEl;
+          nextFocus.focus();
+        }
+      });
+
+      li.append(applyBtn, deleteBtn);
+      fragment.appendChild(li);
+    }
+    this.savedListEl.appendChild(fragment);
+  }
+
   public update(state: AppState, summary: ReachabilitySummary): void {
+    this.defaultSavedSearchName = formatDefaultSavedSearchName(state);
+    this.savedInputEl.placeholder = this.defaultSavedSearchName;
+    if (!state.mobileSheetExpanded && this.mobileSheetExpanded) {
+      this.closeSavedPopover(false);
+    }
     this.mobileSheetExpanded = state.mobileSheetExpanded;
     if (
       this.activeDrag !== null &&
@@ -1247,6 +1482,9 @@ export class ControlPanel {
   public dispose(): void {
     this.shareFeedbackSeq += 1;
     this.clearShareFeedbackTimer();
+    this.closeSavedPopover(false);
+    document.removeEventListener("click", this.handleSavedOutsideClick);
+    window.removeEventListener("keydown", this.handleSavedKeyDown);
     this.clearDragState();
     this.clearSuppressNextToggleClick();
     this.sheetToggleBtn.removeEventListener("click", this.handleToggleClick);
