@@ -660,7 +660,7 @@ export class WasmEngine {
 
     if (targets.length === 0) {
       throw new Error(
-        `No station in the snapshot for ${pin.label}. Choose a supported hub or drop a pin inside a mapped cell.`,
+        `No mapped station within a ${DEFAULT_MAX_ACCESS_MINS}-minute walk of ${pin.label}. Choose a supported hub or drop a pin closer to a station.`,
       );
     }
     return targets;

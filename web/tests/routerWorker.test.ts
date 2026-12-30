@@ -3362,8 +3362,8 @@ describe("routerWorker message handler", () => {
     it("keeps a dropped workplace within 30 minutes of a station at any walking limit", () => {
       const engine = makeEngine(45);
       const office = pinNear(second, "Remote office");
-      expect(() => query(engine, office, 30)).toThrow(/No station in the snapshot/);
-      expect(() => query(engine, office, 45)).toThrow(/No station in the snapshot/);
+      expect(() => query(engine, office, 30)).toThrow(/within a 30-minute walk of/);
+      expect(() => query(engine, office, 45)).toThrow(/within a 30-minute walk of/);
     });
 
     it("adds areas and direct walks only up to the chosen limit", () => {

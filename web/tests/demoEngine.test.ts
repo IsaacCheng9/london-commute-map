@@ -561,6 +561,38 @@ describe("LondonDemoEngine", () => {
     expect(evening.legs.at(-1)?.toCoords).toEqual(morning.legs[0]?.fromCoords);
   });
 
+  it("walks over 30 minutes to work only when Max Walk allows it", () => {
+    const pins = OFFICE_HUBS.map(hubToPinInput);
+    for (const mode of RELIABILITY_MODES) {
+      let walkedToWork = 0;
+      for (const pin of pins) {
+        const at = (h3Index: string, maxAccessMins: number) =>
+          engine.explainHex(
+            h3Index, mode, "morning", pin, null, undefined, "walk", maxAccessMins,
+          );
+        const { cells } = engine.computeIsochrone({
+          requestId: 1, pinA: pin, pinB: null, mode, trip: "morning",
+          maxCutoffMins: 90, maxAccessMins: 45,
+        });
+        for (const { h3Index } of cells) {
+          const [lat, lng] = cellToLatLng(h3Index);
+          const direct = estimateDirectWalkMins(lat, lng, pin.lat, pin.lng);
+          if (direct <= 30 || direct > 45) continue;
+          const at45 = at(h3Index, 45);
+          expect(at45.directWalkMins).toBe(direct);
+          expect(getModeMinutes(at45, mode)!).toBeLessThanOrEqual(direct);
+          if (at45.legs.length > 0) continue;
+          walkedToWork += 1;
+          expect(getModeMinutes(at45, mode)).toBe(direct);
+          const at30 = at(h3Index, 30);
+          expect(at30.legs.length).toBeGreaterThan(0);
+          expect(getModeMinutes(at30, mode)!).toBeGreaterThanOrEqual(direct);
+        }
+      }
+      expect(walkedToWork, mode).toBeGreaterThan(0);
+    }
+  });
+
   it("caps nearby commutes with direct walk and renders walk-only and alternative inspector views", () => {
     const farringdonHex = engine.getStationHex("farringdon")!;
     const kingsCrossPin = hubToPinInput(kingsCross);
