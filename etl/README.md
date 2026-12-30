@@ -149,6 +149,7 @@ The feed's `transfers.txt` gives the rail industry's minimum change time for eac
 
 - Walking between the street and a train takes a third of the change time, from 2 minutes at most stations to 4 at the main termini, or the usual platform time above if that is longer. That is close to the times in TfL's planner.
 - Changing between two trains takes the official time, from 4 minutes up to 10. The 15 minutes at the main termini includes slack that commuters do not need.
+- Canary Wharf's Elizabeth line station uses the usual 5 minutes. Its official time is 11, which probably includes the walk to the Tube station. The feed does not say so, but the map adds that walk itself, so using 11 would count it twice.
 - Changing between a train and the Tube takes at least the walk out of one plus the walk into the other. So does changing between nearby stations where either end is a train, with the street walk added.
 
 The routing engine allows only 1 minute between trains at one stop, so each National Rail operator has two stops at a station: trains arrive at one and leave from the other. Changing means walking between them, and staying on board costs nothing. The Elizabeth line and each Overground line keep one stop, so changing between two trains on the same line still takes 1 minute.
@@ -171,6 +172,8 @@ uv run commute-etl walks build \
 ```
 
 - Repeat `--osm` to merge Greater London with Home Counties Geofabrik extracts (such as Hertfordshire, Surrey, Kent, Essex or Berkshire) without duplicating edges across borders.
+- Each hexagon gets the walk from its typical (median) street, to stand for a typical home there. Streets beyond the time limit count towards that, so a hexagon is left out when most of its streets are too far away.
+- The walk in a station's own hexagon can read too short. The website places each station in the hexagon with the shortest walk to it, so that hexagon is always given a shorter walk than any other. This lowers about 3 in 10 stations, mostly by 1 or 2 minutes. The worst are river piers with few streets beside them, such as Masthouse Terrace Pier, which shows 2 minutes instead of 31. The worst rail station is Whyteleafe, which shows 2 instead of 15. Cycling times are not changed.
 - Walks start from the nearest connected street, because many platforms are mapped as paths that lead nowhere. If no connected street is in range, they start from the nearest path of any kind.
 - Stations outside the supplied extracts, such as Amersham or Epping when using Greater London alone, only cover the hexagon they are in; the summary counts them as 'unsnapped'.
 - `--max-walk-mins` (default and maximum 45 for walking or 30 with `--mode cycle`), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.

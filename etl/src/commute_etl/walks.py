@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -1029,9 +1030,11 @@ def compute_walks_table(
     isolated paths or one-way dead ends. In 'walk' mode, a station with no
     such node nearby uses the nearest node of any kind. Then runs
     bounded Dijkstra up to max_walk_mins including snap time and any fixed
-    access overhead (e.g. bike locking/unlocking), projects reached nodes onto
-    H3 Resolution-9 cells keeping the minimum access time per (station, hex),
-    and always includes each station's own H3 cell at 0 minutes.
+    access overhead (e.g. bike locking/unlocking), and gives each H3
+    Resolution-9 cell the median access time of its nodes. Nodes past the
+    cutoff count towards the median, so a cell is left out when fewer than
+    half of its nodes are within it. A station's own H3 cell is always
+    included and, in 'walk' mode, never further than any other.
 
     Args:
         graph: Pedestrian or bicycle WalkGraph.
@@ -1093,8 +1096,13 @@ def compute_walks_table(
         _SpatialGridIndex(graph.coords, max_snap_m) if access_mode == "walk" else None
     )
 
-    # Cache node_id -> H3 int across stations with overlapping sheds.
-    node_h3_cache: dict[int, int] = {}
+    def node_cell(node_id: int) -> int:
+        return h3.str_to_int(h3.latlng_to_cell(*graph.coords[node_id], H3_RESOLUTION))
+
+    # Count the connected streets in each cell once, so that a search can tell
+    # how many it did not reach.
+    node_cells = {node_id: node_cell(node_id) for node_id in main_nodes}
+    main_counts = Counter(node_cells.values())
     per_station_hex_mins: list[dict[int, int]] = []
     all_hexes: set[int] = set()
     snapped_stations = 0
@@ -1104,7 +1112,10 @@ def compute_walks_table(
         station_h3 = h3.str_to_int(
             h3.latlng_to_cell(station.lat, station.lon, H3_RESOLUTION)
         )
-        hex_min_secs: dict[int, float] = {station_h3: 0.0}
+        hex_secs: dict[int, float] = {}
+        # Use the time to the first street when the station's own cell has too
+        # few streets within reach to say.
+        initial_secs = overhead_secs
 
         snapped = grid.find_nearest(station.lat, station.lon, max_snap_m)
         if snapped is None and other_grid is not None:
@@ -1114,29 +1125,45 @@ def compute_walks_table(
         else:
             snapped_stations += 1
             snap_node, snap_dist_m = snapped
-            initial_secs = (snap_dist_m / speed_mps) + overhead_secs
+            initial_secs += snap_dist_m / speed_mps
             reached = _dijkstra_bounded(
                 graph.adj,
                 snap_node,
                 initial_secs,
                 max_walk_secs,
             )
+            cell_secs: dict[int, list[float]] = {}
             for node_id, secs in reached.items():
-                cell_int = node_h3_cache.get(node_id)
+                cell_int = node_cells.get(node_id)
                 if cell_int is None:
-                    n_lat, n_lon = graph.coords[node_id]
-                    cell_int = h3.str_to_int(
-                        h3.latlng_to_cell(n_lat, n_lon, H3_RESOLUTION)
-                    )
-                    node_h3_cache[node_id] = cell_int
-                prev_secs = hex_min_secs.get(cell_int)
-                if prev_secs is None or secs < prev_secs:
-                    hex_min_secs[cell_int] = secs
+                    cell_int = node_cells[node_id] = node_cell(node_id)
+                cell_secs.setdefault(cell_int, []).append(secs)
 
+            # Paths cut off from the main streets never reach them, so those
+            # streets say nothing about how far the walk is.
+            counts = main_counts if snap_node in main_nodes else Counter()
+            for cell_int, times in cell_secs.items():
+                # Use the typical street. The closest corner would make homes
+                # look about three minutes nearer than they are, and a single
+                # street near the middle can be a private track or a dead end.
+                middle = (max(counts[cell_int], len(times)) - 1) // 2
+                if middle < len(times):
+                    times.sort()
+                    hex_secs[cell_int] = times[middle]
+
+        hex_secs.setdefault(station_h3, initial_secs)
         rounded: dict[int, int] = {
             cell_int: min(max_walk_mins, _round_access_mins(secs))
-            for cell_int, secs in hex_min_secs.items()
+            for cell_int, secs in hex_secs.items()
         }
+        if access_mode == "walk":
+            # Keep the station's own cell the closest, because the website
+            # places each station in the cell with the shortest walk.
+            next_closest = min(
+                (m for c, m in rounded.items() if c != station_h3),
+                default=max_walk_mins + 1,
+            )
+            rounded[station_h3] = min(rounded[station_h3], max(0, next_closest - 1))
         per_station_hex_mins.append(rounded)
         all_hexes.update(rounded)
 

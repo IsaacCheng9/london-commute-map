@@ -3,6 +3,7 @@
 import math
 import os
 import struct
+from collections.abc import Sequence
 from pathlib import Path
 
 import h3
@@ -387,7 +388,9 @@ class TestDijkstraAndH3Projection:
         assert len({st0_h3, n1_h3, n2_h3, n3_h3, n4_h3, st1_h3}) == 6
 
         st0_edges = dict(result.table.station_edges(0))
-        assert st0_edges[st0_h3] == 0
+        # The station's own cell has no street, so use the walk to the first
+        # one, less a minute to stay the closest.
+        assert st0_edges[st0_h3] == round(expected_snap_secs / 60.0) - 1
         # Walk times include the initial snap walk time to node 1.
         assert st0_edges[n1_h3] == round(expected_snap_secs / 60.0)
         assert st0_edges[n2_h3] == round((expected_snap_secs + 300.0) / 60.0)
@@ -400,52 +403,94 @@ class TestDijkstraAndH3Projection:
         st1_edges = dict(result.table.station_edges(1))
         assert st1_edges == {st1_h3: 0}
 
-    def test_h3_projection_deduplicates_multiple_nodes_to_minimum_minutes(
-        self,
-    ) -> None:
-        """Deduplicate multiple nodes in one H3 Res-9 cell to minimum time."""
-        base_lat, base_lon = 51.5074, -0.1278
-        # Two nodes 500 m north separated by only 5 m: guaranteed same H3 hex.
-        target_lat = _offset_lat_m(base_lat, 500.0)
-        n_fast_lat, n_fast_lon = target_lat, base_lon
-        n_slow_lat, n_slow_lon = _offset_lat_m(target_lat, 5.0), base_lon
+    @staticmethod
+    def _mins_to_streets(
+        street_secs: Sequence[float],
+        *,
+        unlinked: int = 0,
+        isolated_station: bool = False,
+    ) -> int | None:
+        """Return the walk to a cell whose streets are these seconds away.
 
-        fast_h3 = h3.str_to_int(h3.latlng_to_cell(n_fast_lat, n_fast_lon, 9))
-        slow_h3 = h3.str_to_int(h3.latlng_to_cell(n_slow_lat, n_slow_lon, 9))
-        base_h3 = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
-        assert fast_h3 == slow_h3
-        assert fast_h3 != base_h3
+        Args:
+            street_secs: Seconds from the station to each street in the cell.
+            unlinked: Paths to add to the cell that no street leads to.
+            isolated_station: Whether the station only has a separate path to
+                the first street, as at Heathrow.
+        """
+        lat, lon = h3.cell_to_latlng(h3.latlng_to_cell(51.5119, -0.1278, 9))
+        station = _offset_lat_m(lat, -2000.0), lon
+        coords = {0: station} | {
+            i: (_offset_lat_m(lat, 5.0 * i), lon)
+            for i in range(1, len(street_secs) + unlinked + 1)
+        }
+        adj: dict[int, list[tuple[int, float]]] = {
+            0: [(i, secs) for i, secs in enumerate(street_secs, 1)]
+        }
+        adj |= {i: [(0, secs)] for i, secs in adj[0]}
+        if isolated_station:
+            # Link the other streets to each other, but not to the station.
+            others = range(2, len(street_secs) + 1)
+            adj = {0: adj[0][:1], 1: adj[1]}
+            adj |= {i: [(j, 1.0) for j in others if j != i] for i in others}
+        graph = walks.WalkGraph(coords=coords, adj=adj, ways_parsed=1)
+        table = walks.compute_walks_table(graph, [walks.Station(0, *station)]).table
+        cell = h3.str_to_int(h3.latlng_to_cell(lat, lon, 9))
+        assert {h3.latlng_to_cell(*coords[i], 9) for i in coords if i} == {
+            h3.int_to_str(cell)
+        }
+        return dict(table.station_edges(0)).get(cell)
 
-        # Also place another node 5 m from the station inside base_h3 with
-        # a 3-minute detour; station's own cell must stay at 0 minutes.
-        n_same_as_station = (_offset_lat_m(base_lat, 5.0), base_lon)
-        assert h3.str_to_int(h3.latlng_to_cell(*n_same_as_station, 9)) == base_h3
+    def test_each_cell_uses_the_walk_from_its_typical_street(self) -> None:
+        """Use the median street, whichever one is closest or in the middle."""
+        # The first is nearest the middle, but is a long way round.
+        assert self._mins_to_streets([1560, 240, 660, 720, 780]) == 12
 
-        graph = walks.WalkGraph(
-            coords={
-                1: (base_lat, base_lon),
-                2: (n_fast_lat, n_fast_lon),
-                3: (n_slow_lat, n_slow_lon),
-                4: n_same_as_station,
-            },
-            adj={
-                1: [(2, 180.0), (3, 720.0), (4, 180.0)],
-                2: [(1, 180.0)],
-                3: [(1, 720.0)],
-                4: [(1, 180.0)],
-            },
-            ways_parsed=3,
-        )
-        stations = [walks.Station(station_id=0, lat=base_lat, lon=base_lon)]
+    def test_streets_past_the_limit_count_towards_the_median(self) -> None:
+        """Drop a cell once most of its streets are over 45 minutes away."""
+        assert self._mins_to_streets([2400, 2460, 2640, 2760, 2820]) == 44
+        assert self._mins_to_streets([2400, 2460, 2760, 2820, 2880]) is None
+        # Take the lower of two middle streets, so half in reach is enough.
+        assert self._mins_to_streets([2400, 2460, 2760, 2820]) == 41
 
-        result = walks.compute_walks_table(graph, stations)
+    def test_paths_without_a_street_do_not_count_towards_the_median(self) -> None:
+        """Ignore paths that no walk could reach, such as private gardens."""
+        assert self._mins_to_streets([600, 660, 720], unlinked=6) == 11
 
-        assert result.table.num_hexes == 2
-        assert result.table.num_edges == 2
-        edges = dict(result.table.station_edges(0))
-        assert edges[base_h3] == 0
-        # Minimum of 180 s (3 min) and 720 s (12 min) is 3 min.
-        assert edges[fast_h3] == 3
+    def test_station_away_from_the_streets_keeps_the_cells_it_reaches(self) -> None:
+        """Leave out streets that a station's separate paths never join."""
+        streets = [600, 0, 0, 0, 0]
+        assert self._mins_to_streets(streets, isolated_station=True) == 10
+
+    def test_station_cell_has_its_own_walk_but_stays_the_closest(self) -> None:
+        """Count the walk in a station's cell, below any other when walking."""
+        own = h3.latlng_to_cell(51.5119, -0.1278, 9)
+        lat, lon = h3.cell_to_latlng(own)
+        station = (_offset_lat_m(lat, -120.0), lon)
+        other = (_offset_lat_m(lat, -400.0), lon)
+        own_id = h3.str_to_int(own)
+        assert h3.latlng_to_cell(*station, 9) == own
+        assert h3.latlng_to_cell(*other, 9) != own
+
+        def own_mins(other_secs: float, mode: walks.AccessMode = "walk") -> int:
+            graph = walks.WalkGraph(
+                coords={1: station, 2: (lat, lon), 3: other, 4: (lat, lon)},
+                adj={
+                    1: [(2, 240.0), (3, other_secs), (4, 240.0)],
+                    2: [(1, 240.0)],
+                    3: [(1, other_secs)],
+                    4: [(1, 240.0)],
+                },
+                ways_parsed=1,
+            )
+            stations = [walks.Station(0, *station)]
+            table = walks.compute_walks_table(graph, stations, access_mode=mode).table
+            return dict(table.station_edges(0))[own_id]
+
+        assert own_mins(300.0) == 4
+        assert own_mins(180.0) == 2
+        # Cycling adds two minutes to lock up, and does not place the station.
+        assert own_mins(180.0, "cycle") == 6
 
     def test_empty_stations_produces_valid_empty_table(self) -> None:
         """Handle an empty station list cleanly without error."""
@@ -608,7 +653,7 @@ class TestDijkstraAndH3Projection:
         assert st_h3 != n1_h3
         assert result.snapped_stations == 1
         assert result.unsnapped_stations == 0
-        assert dict(result.table.station_edges(0)) == {st_h3: 0}
+        assert dict(result.table.station_edges(0)) == {st_h3: 1}
 
 
 class TestBinaryFormat:
@@ -1818,12 +1863,12 @@ class TestCycleMode:
         assert res.unsnapped_stations == 0
 
         # 500 m at 15 km/h = 2 min ride + 2 min default lock overhead = 4 min.
-        assert dict(res.table.station_edges(0)) == {h3_2: 0, h3_1: 4}
-        assert dict(res.table.station_edges(1)) == {h3_1: 0}
-        assert dict(res.table.station_edges(2)) == {h3_3: 0, h3_4: 4}
-        assert dict(res.table.station_edges(3)) == {h3_4: 0}
-        assert dict(res.table.station_edges(4)) == {h3_5: 0, h3_6: 4}
-        assert dict(res.table.station_edges(5)) == {h3_6: 0, h3_5: 4}
+        assert dict(res.table.station_edges(0)) == {h3_2: 2, h3_1: 4}
+        assert dict(res.table.station_edges(1)) == {h3_1: 2}
+        assert dict(res.table.station_edges(2)) == {h3_3: 2, h3_4: 4}
+        assert dict(res.table.station_edges(3)) == {h3_4: 2}
+        assert dict(res.table.station_edges(4)) == {h3_5: 2, h3_6: 4}
+        assert dict(res.table.station_edges(5)) == {h3_6: 2, h3_5: 4}
 
     @pytest.mark.parametrize(
         ("tags", "expected"),
@@ -2010,10 +2055,10 @@ class TestCycleMode:
         h3_1 = h3.str_to_int(h3.latlng_to_cell(*n1, 9))
         h3_2 = h3.str_to_int(h3.latlng_to_cell(*n2, 9))
         assert dict(res.table.station_edges(0)) == (
-            {h3_2: 0, h3_1: 4} if allow_forward else {h3_2: 0}
+            {h3_2: 2, h3_1: 4} if allow_forward else {h3_2: 2}
         )
         assert dict(res.table.station_edges(1)) == (
-            {h3_1: 0, h3_2: 4} if allow_backward else {h3_1: 0}
+            {h3_1: 2, h3_2: 4} if allow_backward else {h3_1: 2}
         )
 
     def test_cycle_snaps_to_largest_scc_skipping_isolated_island(
@@ -2232,7 +2277,7 @@ class TestCycleMode:
         # n1: 1 min snap + 2 min overhead = 3 min.
         # n2: 1 min snap + 2 min overhead + 2 min ride = 5 min.
         assert dict(res.table.station_edges(0)) == {
-            station_h3: 0,
+            station_h3: 3,
             h3_n1: 3,
             h3_n2: 5,
         }
@@ -2328,7 +2373,8 @@ class TestCycleMode:
         h3_foot_bike = h3.str_to_int(h3.latlng_to_cell(*n_foot_bike, 9))
 
         edges = dict(decoded.station_edges(0))
-        assert edges[h3_origin] == 0
+        # The two minutes to lock up apply beside the station too.
+        assert edges[h3_origin] == 2
         assert edges[h3_500m] == 4
         assert edges[h3_1000m] == 6
         assert h3_foot_bike in edges
@@ -2353,7 +2399,7 @@ class TestCycleMode:
     def test_cycle_overhead_exceeding_max_walk_mins_emits_only_origin_hex(
         self,
     ) -> None:
-        """Emit only {station_h3: 0} when cycle overhead exceeds cutoff."""
+        """Emit only the station's cell when cycle overhead exceeds cutoff."""
         base_lat, base_lon = 51.5308, -0.1238
         n_near = (_offset_lat_m(base_lat, 500.0), base_lon)
         station_h3 = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
@@ -2377,7 +2423,7 @@ class TestCycleMode:
         )
         assert res.snapped_stations == 1
         assert res.unsnapped_stations == 0
-        assert dict(res.table.station_edges(0)) == {station_h3: 0}
+        assert dict(res.table.station_edges(0)) == {station_h3: 1}
 
     @pytest.mark.parametrize(
         ("kwargs", "match"),

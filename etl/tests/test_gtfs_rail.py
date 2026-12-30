@@ -36,7 +36,13 @@ _STATIONS = {
     "STFODOM": ("Stratford International", 51.5448, -0.0088),
 }
 
-_CHANGE_SECONDS = {"VICTRIC": 900, "KNGX": 900, "STPX": 840, "PURLEY": 240}
+_CHANGE_SECONDS = {
+    "VICTRIC": 900,
+    "KNGX": 900,
+    "STPX": 840,
+    "PURLEY": 240,
+    "CANWHRF": 660,
+}
 
 type Call = tuple[str, str] | tuple[str, str, str]
 
@@ -499,6 +505,8 @@ def test_change_times_use_the_station_ids_of_the_stop_times(tmp_path: Path) -> N
     assert mins["TFL-KX"] == 15
     assert mins["910GPURLEY"] == 4
     assert mins["910GECROYDN"] == 5
+    # The 11 minutes in the feed probably include the walk to the Tube.
+    assert mins["910GCANWHRF"] == 5
     # Leave out stations beyond the map.
     assert "910GREDHILL" not in mins
 

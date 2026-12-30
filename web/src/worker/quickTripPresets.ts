@@ -24,24 +24,26 @@ export const SHOREDITCH_PIN: PinInput = {
 };
 
 /**
- * List the stations people walk to Shoreditch from, with the snapshot's walks.
- * A dropped pin uses only its nearest rail station, Shoreditch High Street,
- * which made 6 in 10 areas at least 3 minutes too slow.
+ * List the stations people walk to Shoreditch from. The walks are from the
+ * exact point above along OpenStreetMap paths at 4.8 km/h (6.7, 9.0 and 11.8
+ * minutes on 30 December 2026). A dropped pin uses only its nearest rail
+ * station, Shoreditch High Street, which would make about half of areas at
+ * least 3 minutes too slow.
  */
 const SHOREDITCH_GATEWAYS: readonly Gateway[] = [
   {
     stopNames: ["Shoreditch High Street"],
-    allowanceMins: 4,
+    allowanceMins: 7,
   },
   {
     demoStationId: "old_street",
     stopNames: ["Old Street"],
-    allowanceMins: 6,
+    allowanceMins: 9,
   },
   {
     demoStationId: "liverpool_street",
     stopNames: ["Liverpool Street"],
-    allowanceMins: 11,
+    allowanceMins: 12,
   },
 ];
 
