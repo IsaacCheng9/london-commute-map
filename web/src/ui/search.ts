@@ -44,6 +44,7 @@ const LONDON_LON_MAX = 0.7;
 
 const MAX_LOCAL_RESULTS = 6;
 const DEFAULT_DEBOUNCE_MS = 220;
+const BUS_CLUSTER_SUFFIX = " (Bus)";
 
 interface PostcodeApiResult {
   readonly postcode?: unknown;
@@ -157,25 +158,80 @@ export function buildLocalPlaces(
     seenNames.add(normalizeQuery(hub.timetableStation));
   }
 
-  // Pick the closest mapped cell per station so each station resolves to a real H3 hex.
+  // Pick the canonical entrance hex (coLocatedStations) when present, falling
+  // back to the closest mapped cell ranked strictly by station-entrance access
+  // time with a deterministic H3 tie-breaker (never by workplace commute).
   const bestByStation = new Map<
     string,
-    { cell: HexCommuteCell; walkMins: number }
+    {
+      cell: HexCommuteCell;
+      stationName: string;
+      isCanonical: boolean;
+      accessMins: number;
+    }
   >();
+  const considerStation = (
+    cell: HexCommuteCell,
+    rawId: string | undefined,
+    rawName: string | undefined,
+    accessMins: number,
+    isCanonical: boolean,
+  ): void => {
+    const stationId = rawId?.trim();
+    const stationName = rawName?.trim();
+    if (!stationId || !stationName) return;
+    if (stationName.endsWith(BUS_CLUSTER_SUFFIX)) return;
+    const prev = bestByStation.get(stationId);
+    if (
+      !prev ||
+      (isCanonical && !prev.isCanonical) ||
+      (isCanonical === prev.isCanonical &&
+        (accessMins < prev.accessMins ||
+          (accessMins === prev.accessMins && cell.h3Index < prev.cell.h3Index)))
+    ) {
+      bestByStation.set(stationId, {
+        cell,
+        stationName,
+        isCanonical,
+        accessMins,
+      });
+    }
+  };
+
   for (const cell of cells) {
-    const stationName = cell.bestStationName?.trim();
-    if (!cell.bestStationId || !stationName) continue;
-    const key = cell.bestStationId;
-    const walkMins = cell.walkMins ?? Number.POSITIVE_INFINITY;
-    const prev = bestByStation.get(key);
-    if (!prev || walkMins < prev.walkMins) {
-      bestByStation.set(key, { cell, walkMins });
+    const nearestId = cell.nearestStationId?.trim();
+    const nearestName = cell.nearestStationName?.trim();
+    if (nearestId && nearestName) {
+      considerStation(
+        cell,
+        nearestId,
+        nearestName,
+        cell.nearestStationMins ?? Number.POSITIVE_INFINITY,
+        false,
+      );
+    } else {
+      const routedId = cell.bestStationId?.trim();
+      const routedName = cell.bestStationName?.trim();
+      if (routedId && routedName) {
+        considerStation(
+          cell,
+          routedId,
+          routedName,
+          cell.walkMins ?? Number.POSITIVE_INFINITY,
+          false,
+        );
+      }
+    }
+
+    if (cell.coLocatedStations) {
+      for (const station of cell.coLocatedStations) {
+        considerStation(cell, station.id, station.name, station.mins, true);
+      }
     }
   }
 
   for (const [key, entry] of bestByStation.entries()) {
-    const name = entry.cell.bestStationName?.trim();
-    if (!name) continue;
+    const name = entry.stationName;
     const normalized = normalizeQuery(name);
     if (seenNames.has(normalized)) continue;
     seenNames.add(normalized);
@@ -406,6 +462,10 @@ async function fetchPhotonPlaces(
   return places;
 }
 
+function isRemotePlace(place: SearchPlace): boolean {
+  return place.source !== "hub" && place.source !== "station";
+}
+
 function mergePlaces(
   localMatches: readonly SearchPlace[],
   remoteMatches: readonly SearchPlace[],
@@ -608,9 +668,22 @@ export class LocationSearch {
     readonly localPlaces?: readonly LocalPlace[];
   }): void {
     const coupleChanged = this.coupleMode !== context.coupleMode;
+    const placesChanged =
+      context.localPlaces !== undefined &&
+      context.localPlaces !== this.localPlaces;
     this.coupleMode = context.coupleMode;
     if (context.localPlaces) {
       this.localPlaces = context.localPlaces;
+    }
+    if (placesChanged) {
+      const trimmed = this.inputEl.value.trim();
+      if (trimmed) {
+        this.refreshMergedResults(trimmed, this.results);
+      }
+      if (this.isOpen) {
+        this.renderResults();
+      }
+      return;
     }
     if (coupleChanged && this.isOpen) {
       this.renderResults();
@@ -691,6 +764,30 @@ export class LocationSearch {
     }, this.debounceMs);
   }
 
+  private refreshMergedResults(
+    query: string,
+    remoteSource: readonly SearchPlace[],
+  ): void {
+    const activePlace =
+      this.activeIndex >= 0 ? this.results[this.activeIndex] : undefined;
+    const local = matchLocalPlaces(query, this.localPlaces);
+    const merged = mergePlaces(local, remoteSource.filter(isRemotePlace));
+    this.results = merged;
+    let nextIndex = activePlace
+      ? merged.findIndex((place) => place.id === activePlace.id)
+      : -1;
+    if (nextIndex < 0 && activePlace) {
+      const activeNorm = normalizeQuery(activePlace.label);
+      nextIndex = merged.findIndex(
+        (place) =>
+          normalizeQuery(place.label) === activeNorm &&
+          approxNear(place, activePlace),
+      );
+    }
+    this.activeIndex =
+      nextIndex >= 0 ? nextIndex : merged.length > 0 ? 0 : -1;
+  }
+
   private async runRemoteSearch(query: string, reqId: number): Promise<void> {
     if (this.abortController) {
       this.abortController.abort();
@@ -698,9 +795,11 @@ export class LocationSearch {
     const controller = new AbortController();
     this.abortController = controller;
 
+    // Pass [] for localPlaces so stale pre-await local stations cannot
+    // prematurely deduplicate remote matches before the post-await merge.
     const resolved = await searchPlaces(
       query,
-      this.localPlaces,
+      [],
       this.fetchImpl,
       controller.signal,
     );
@@ -714,8 +813,7 @@ export class LocationSearch {
     if (!this.isOpen) {
       return;
     }
-    this.results = resolved;
-    this.activeIndex = resolved.length > 0 ? 0 : -1;
+    this.refreshMergedResults(query, resolved);
     this.openDropdown();
   }
 
@@ -804,6 +902,19 @@ export class LocationSearch {
   }
 
   private renderResults(): void {
+    let focusedButton: { placeId: string; role: string } | null = null;
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLButtonElement &&
+      this.listEl.contains(activeEl)
+    ) {
+      const placeId = activeEl.closest<HTMLLIElement>("li")?.dataset.placeId;
+      const role = activeEl.dataset.searchRole;
+      if (placeId && role) {
+        focusedButton = { placeId, role };
+      }
+    }
+
     this.listEl.replaceChildren();
 
     if (this.results.length === 0) {
@@ -815,8 +926,27 @@ export class LocationSearch {
         : "No matching London locations found.";
       this.listEl.appendChild(status);
       this.inputEl.removeAttribute("aria-activedescendant");
+      if (focusedButton) {
+        this.focusInputWithoutReopen();
+      }
       return;
     }
+
+    let restoreFocusBtn: HTMLButtonElement | null = null;
+    const trackFocusTarget = (
+      btn: HTMLButtonElement,
+      placeId: string,
+      role: string,
+    ): void => {
+      btn.dataset.searchRole = role;
+      if (
+        focusedButton &&
+        focusedButton.placeId === placeId &&
+        focusedButton.role === role
+      ) {
+        restoreFocusBtn = btn;
+      }
+    };
 
     for (let index = 0; index < this.results.length; index += 1) {
       const place = this.results[index]!;
@@ -825,6 +955,7 @@ export class LocationSearch {
 
       const li = document.createElement("li");
       li.id = itemId;
+      li.dataset.placeId = place.id;
       li.className = "search-result";
       li.classList.toggle("is-active", isActive);
       li.setAttribute("role", "option");
@@ -835,6 +966,7 @@ export class LocationSearch {
       mainBtn.className = "search-result__main";
       mainBtn.title = `Check commute from ${place.label}`;
       mainBtn.addEventListener("click", () => this.chooseInspect(place));
+      trackFocusTarget(mainBtn, place.id, "inspect");
 
       const labelEl = document.createElement("span");
       labelEl.className = "search-result__label";
@@ -859,6 +991,7 @@ export class LocationSearch {
           event.stopPropagation();
           this.chooseWorkplace("A", place);
         });
+        trackFocusTarget(officeABtn, place.id, "workplace-a");
 
         const officeBBtn = document.createElement("button");
         officeBBtn.type = "button";
@@ -869,6 +1002,7 @@ export class LocationSearch {
           event.stopPropagation();
           this.chooseWorkplace("B", place);
         });
+        trackFocusTarget(officeBBtn, place.id, "workplace-b");
 
         actions.append(officeABtn, officeBBtn);
       } else {
@@ -881,6 +1015,7 @@ export class LocationSearch {
           event.stopPropagation();
           this.chooseWorkplace("A", place);
         });
+        trackFocusTarget(setWorkplaceBtn, place.id, "workplace-a");
         actions.appendChild(setWorkplaceBtn);
       }
 
@@ -895,6 +1030,14 @@ export class LocationSearch {
       );
     } else {
       this.inputEl.removeAttribute("aria-activedescendant");
+    }
+
+    if (focusedButton) {
+      if (restoreFocusBtn) {
+        (restoreFocusBtn as HTMLButtonElement).focus();
+      } else {
+        this.focusInputWithoutReopen();
+      }
     }
   }
 }

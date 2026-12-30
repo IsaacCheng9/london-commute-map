@@ -1871,6 +1871,7 @@ interface ModeRouteTable {
  */
 export class LondonDemoEngine {
   private readonly stationMap: ReadonlyMap<string, StationDef>;
+  private readonly canonicalStationsByHex: ReadonlyMap<string, StationDef>;
   private readonly adjacency: ReadonlyMap<string, readonly AdjacencyItem[]>;
   private readonly hexCells: readonly HexGeometryMeta[];
   private readonly hexById: ReadonlyMap<string, HexGeometryMeta>;
@@ -1878,10 +1879,16 @@ export class LondonDemoEngine {
 
   constructor() {
     const stationMap = new Map<string, StationDef>();
+    const canonicalStationsByHex = new Map<string, StationDef>();
     for (const station of STATIONS) {
       stationMap.set(station.id, station);
+      canonicalStationsByHex.set(
+        latLngToCell(station.lat, station.lng, 9),
+        station,
+      );
     }
     this.stationMap = stationMap;
+    this.canonicalStationsByHex = canonicalStationsByHex;
 
     const adj = new Map<string, AdjacencyItem[]>();
     for (const station of STATIONS) {
@@ -2179,6 +2186,7 @@ export class LondonDemoEngine {
     const cells: HexCommuteCell[] = [];
 
     for (const hex of this.hexCells) {
+      const nearestStation = this.nearestStationMetadataForHex(hex);
       const evalA = this.evaluateHexForPin(
         hex,
         resolvedA,
@@ -2203,12 +2211,7 @@ export class LondonDemoEngine {
           crimeRatePer1k: hex.crime.residentialRatePer1k,
           bestStationId: evalA.bestStationId,
           bestStationName: evalA.bestStationName,
-          ...(evalA.nearestStationId && evalA.nearestStationName
-            ? {
-                nearestStationId: evalA.nearestStationId,
-                nearestStationName: evalA.nearestStationName,
-              }
-            : {}),
+          ...nearestStation,
           walkMins: evalA.walkMins,
           ...(evalA.accessMode ? { accessMode: evalA.accessMode } : {}),
           pinAMins: activePinA,
@@ -2246,12 +2249,7 @@ export class LondonDemoEngine {
           crimeRatePer1k: hex.crime.residentialRatePer1k,
           bestStationId: primaryEval.bestStationId,
           bestStationName: primaryEval.bestStationName,
-          ...(primaryEval.nearestStationId && primaryEval.nearestStationName
-            ? {
-                nearestStationId: primaryEval.nearestStationId,
-                nearestStationName: primaryEval.nearestStationName,
-              }
-            : {}),
+          ...nearestStation,
           walkMins: primaryEval.walkMins,
           ...(primaryEval.accessMode
             ? { accessMode: primaryEval.accessMode }
@@ -2735,6 +2733,37 @@ export class LondonDemoEngine {
     }
   }
 
+  private nearestStationMetadataForHex(
+    hex: HexGeometryMeta,
+  ): Pick<
+    HexCommuteCell,
+    "nearestStationId" | "nearestStationName" | "nearestStationMins"
+  > {
+    // Emit 0 min on a station's own entrance hex so neighbouring hexes (whose
+    // rounded walk time is always >= 1 min) can never tie with or beat it.
+    const canonical = this.canonicalStationsByHex.get(hex.h3Index);
+    if (canonical) {
+      return {
+        nearestStationId: canonical.id,
+        nearestStationName: canonical.name,
+        nearestStationMins: 0,
+      };
+    }
+
+    const nearestWalk = hex.walks[0];
+    const nearestStation = nearestWalk
+      ? this.stationMap.get(nearestWalk.stationId)
+      : undefined;
+    if (!nearestStation || !nearestWalk) {
+      return {};
+    }
+    return {
+      nearestStationId: nearestStation.id,
+      nearestStationName: nearestStation.name,
+      nearestStationMins: nearestWalk.walkMins,
+    };
+  }
+
   private evaluateHexForPin(
     hex: HexGeometryMeta,
     pin: ResolvedPin,
@@ -2749,8 +2778,6 @@ export class LondonDemoEngine {
     satLateMins: number | null;
     bestStationId?: string;
     bestStationName?: string;
-    nearestStationId?: string;
-    nearestStationName?: string;
     walkMins?: number;
     accessMode?: ResolvedAccessMode;
     directWalkMins?: number;
@@ -2830,18 +2857,12 @@ export class LondonDemoEngine {
     const directWalkAlternative = getDirectWalkAlternative(directWalk);
 
     if (isDirectWalkBetterOrEqual(rawActive, directWalk)) {
-      const nearestWalk = hex.walks[0];
-      const nearestStation = nearestWalk
-        ? this.stationMap.get(nearestWalk.stationId)
-        : undefined;
       return {
         scheduledMins,
         p50Mins,
         p90Mins,
         satLateMins,
         bestStationName: pin.label,
-        nearestStationId: nearestStation?.id ?? pin.snappedStationId,
-        nearestStationName: nearestStation?.name ?? pin.snappedStationName,
         walkMins: directWalk,
         accessMode: "walk",
         directWalkMins: directWalkAlternative,

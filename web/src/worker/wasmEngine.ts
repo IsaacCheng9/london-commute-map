@@ -280,6 +280,10 @@ export class WasmEngine {
     string,
     { stop: number; mins: number }
   >();
+  private readonly canonicalRailStationsByHex = new Map<
+    string,
+    { readonly id: string; readonly name: string; readonly mins: number }[]
+  >();
   private readonly cellTables = new Map<AccessMode, AccessCellTable>();
   private readonly walkTable: AccessCellTable;
   private cached?: {
@@ -347,11 +351,12 @@ export class WasmEngine {
     }
     this.hasCycles = cyclesAligned && this.router.has_cycles();
     // Invert the station CSR once so a dropped pin needs one H3 lookup.
-    // Derive each entrance station's approximate coordinate from its closest
-    // mapped hex so route overlays work without changing snapshot formats.
+    // Derive each bus entrance stop's approximate coordinate from its closest
+    // mapped hex; rail stops use their canonical entrance hex below.
     for (let stop = 0; stop < walks.header.numStations; stop++) {
-      const isBusStop = isBusStopName(this.stopNames.get(stop));
-      let bestHexId: number | undefined;
+      const stopName = this.stopNames.get(stop)?.trim();
+      const isBusStop = isBusStopName(stopName);
+      let bestH3: string | undefined;
       let bestWalk = Infinity;
       for (
         let i = walks.stationEdgeOffsets[stop]!;
@@ -371,26 +376,30 @@ export class WasmEngine {
         ) {
           this.nearestRailWalk.set(h3, { stop, mins: walk });
         }
-        if (walk < bestWalk) {
+        if (
+          isBusStop &&
+          (walk < bestWalk ||
+            (walk === bestWalk &&
+              h3 !== undefined &&
+              (bestH3 === undefined || h3 < bestH3)))
+        ) {
           bestWalk = walk;
-          bestHexId = id;
+          bestH3 = h3;
         }
       }
-      if (bestHexId !== undefined) {
-        const h3 = walks.hexH3Indices[bestHexId];
-        if (h3) {
-          const [lat, lng] = cellToLatLng(h3);
-          const coords: readonly [number, number] = [lng, lat];
-          this.stopCoords.set(stop, coords);
-          const name = this.router.stop_name(stop);
-          if (name) this.stopCoordsByName.set(name, coords);
-        }
+      if (isBusStop && bestH3) {
+        const [lat, lng] = cellToLatLng(bestH3);
+        const coords: readonly [number, number] = [lng, lat];
+        this.stopCoords.set(stop, coords);
+        const name = this.router.stop_name(stop);
+        if (name) this.stopCoordsByName.set(name, coords);
       }
     }
-    if (this.hasCycles && snapshots.cycles) {
+    const cyclesSnapshot =
+      this.hasCycles && snapshots.cycles ? snapshots.cycles : undefined;
+    if (cyclesSnapshot) {
       // h3_cycles.bin is rail-only (aligned against rail entrance stop names
       // in routerWorker), so nearestCycle never contains " (Bus)" stops.
-      const cyclesSnapshot = snapshots.cycles;
       for (let stop = 0; stop < cyclesSnapshot.header.numStations; stop++) {
         for (
           let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
@@ -404,6 +413,69 @@ export class WasmEngine {
             this.nearestCycle.set(h3, { stop, mins });
           }
         }
+      }
+    }
+    // Choose one canonical entrance hex per rail station independent of active
+    // access mode by minimising (walkMins, cycleMins, h3Index), using cycle
+    // times solely to break ties between walk hexes.
+    for (let stop = 0; stop < walks.header.numStations; stop++) {
+      const rawName = this.stopNames.get(stop);
+      const stopName = rawName?.trim();
+      if (!stopName || isBusStopName(stopName)) continue;
+      let minWalk = Infinity;
+      const tiedH3: string[] = [];
+      for (
+        let i = walks.stationEdgeOffsets[stop]!;
+        i < walks.stationEdgeOffsets[stop + 1]!;
+        i++
+      ) {
+        const h3 = walks.hexH3Indices[walks.edgeHexIds[i]!];
+        if (!h3) continue;
+        const walk = walks.edgeWalkMins[i]!;
+        if (walk < minWalk) {
+          minWalk = walk;
+          tiedH3.length = 0;
+          tiedH3.push(h3);
+        } else if (walk === minWalk) {
+          tiedH3.push(h3);
+        }
+      }
+      if (tiedH3.length === 0) continue;
+
+      // Edges arrive in ascending H3 order, so < keeps the lowest H3 index.
+      let bestH3 = tiedH3[0]!;
+      if (
+        tiedH3.length > 1 &&
+        cyclesSnapshot &&
+        stop < cyclesSnapshot.header.numStations
+      ) {
+        const tiedSet = new Set(tiedH3);
+        let bestCycle = Infinity;
+        for (
+          let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
+          i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
+          i++
+        ) {
+          const h3 =
+            cyclesSnapshot.hexH3Indices[cyclesSnapshot.edgeHexIds[i]!];
+          if (!h3 || !tiedSet.has(h3)) continue;
+          const cycle = cyclesSnapshot.edgeWalkMins[i]!;
+          if (cycle < bestCycle) {
+            bestCycle = cycle;
+            bestH3 = h3;
+          }
+        }
+      }
+      const [lat, lng] = cellToLatLng(bestH3);
+      const coords: readonly [number, number] = [lng, lat];
+      this.stopCoords.set(stop, coords);
+      if (rawName) this.stopCoordsByName.set(rawName, coords);
+      const entry = { id: String(stop), name: stopName, mins: minWalk };
+      const list = this.canonicalRailStationsByHex.get(bestH3);
+      if (list) {
+        list.push(entry);
+      } else {
+        this.canonicalRailStationsByHex.set(bestH3, [entry]);
       }
     }
     // Map platform stops (e.g. "Bank (Northern)") back to their entrance coords.
@@ -620,6 +692,7 @@ export class WasmEngine {
   ): {
     nearestStationId?: string;
     nearestStationName?: string;
+    nearestStationMins?: number;
   } {
     if (!edge) return {};
     const stationName = this.stopNames.get(edge.stop)?.trim();
@@ -627,6 +700,7 @@ export class WasmEngine {
     return {
       nearestStationId: String(edge.stop),
       nearestStationName: stationName,
+      nearestStationMins: edge.mins,
     };
   }
 
@@ -637,6 +711,7 @@ export class WasmEngine {
   ): {
     nearestStationId?: string;
     nearestStationName?: string;
+    nearestStationMins?: number;
   } {
     const cycle =
       accessMode === "cycle" || accessMode === "both"
@@ -850,12 +925,14 @@ export class WasmEngine {
             this.nearestWalk.get(h3Index),
         );
       }
+      const canonicalStations = this.canonicalRailStationsByHex.get(h3Index);
       return {
         h3Index,
         ...horizons,
         ...this.housing(h3Index),
         ...this.crimeCell(h3Index),
         ...station,
+        ...(canonicalStations ? { coLocatedStations: canonicalStations } : {}),
       };
     });
     return {

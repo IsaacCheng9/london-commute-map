@@ -47,9 +47,8 @@ describe("searchPlaces", () => {
     });
 
     // Only the 6 core employment hubs are built as hub presets; local station
-    // search still matches retired hubs when cells carry bestStationId and
-    // bestStationName (such as in the demo engine; live WASM cells rely on
-    // Photon geocoding).
+    // search matches stations from cells carrying nearestStationId/nearestStationName
+    // (or routed bestStationId/bestStationName when nearestStation* is absent).
     const hubIds = localPlaces
       .filter((place) => place.source === "hub")
       .map((place) => place.hubId);
@@ -196,6 +195,143 @@ describe("searchPlaces", () => {
         source: "area",
       },
     ]);
+  });
+
+  it("indexes live WASM nearestStation and coLocatedStations by entrance time invariantly across workplaces and skips bus clusters", () => {
+    const farAngelHex = latLngToCell(51.536, -0.109, 9);
+    const closeAngelHex = latLngToCell(51.5322, -0.1058, 9);
+    const tieHexA = latLngToCell(51.5416, -0.0042, 9);
+    const tieHexB = latLngToCell(51.5425, -0.0031, 9);
+    const expectedTieHex = tieHexA < tieHexB ? tieHexA : tieHexB;
+    const busHex = latLngToCell(51.5461, -0.0751, 9);
+
+    // The closer Angel hex has a LONGER workplace commute than the farther hex
+    // and a different routed bestStationId; buildLocalPlaces must still prefer
+    // nearestStation* and pick the closer entrance hex.
+    const workplaceACells: HexCommuteCell[] = [
+      {
+        h3Index: farAngelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2400,
+        medianPriceKGbp: 680,
+        bestStationId: "stn-other",
+        bestStationName: "Other Station",
+        walkMins: 1,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 9,
+      },
+      {
+        h3Index: closeAngelHex,
+        scheduledMins: 35,
+        p50Mins: 38,
+        p90Mins: 44,
+        satLateMins: 46,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 2,
+        coLocatedStations: [
+          { id: "stn-colocated", name: "Angel Annex", mins: 2 },
+        ],
+      },
+      {
+        h3Index: tieHexB,
+        scheduledMins: 15,
+        p50Mins: 17,
+        p90Mins: 20,
+        satLateMins: 22,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 520,
+        nearestStationId: "stn-stratford",
+        nearestStationName: "Stratford",
+        nearestStationMins: 4,
+      },
+      {
+        h3Index: tieHexA,
+        scheduledMins: 40,
+        p50Mins: 42,
+        p90Mins: 48,
+        satLateMins: 50,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 520,
+        nearestStationId: "stn-stratford",
+        nearestStationName: "Stratford",
+        nearestStationMins: 4,
+      },
+      {
+        h3Index: busHex,
+        scheduledMins: 24,
+        p50Mins: 26,
+        p90Mins: 32,
+        satLateMins: 34,
+        medianRentGbp: 2200,
+        medianPriceKGbp: 590,
+        nearestStationId: "bus-dalston",
+        nearestStationName: "Dalston Junction (Bus)",
+        nearestStationMins: 1,
+      },
+    ];
+
+    // Reversing workplace commutes and cell ordering leaves station coords identical.
+    const workplaceBCells: HexCommuteCell[] = [...workplaceACells]
+      .reverse()
+      .map((cell) => ({
+        ...cell,
+        scheduledMins: cell.h3Index === closeAngelHex ? 12 : 45,
+        p50Mins: cell.h3Index === closeAngelHex ? 14 : 48,
+        p90Mins: cell.h3Index === closeAngelHex ? 17 : 54,
+        satLateMins: cell.h3Index === closeAngelHex ? 19 : 56,
+      }));
+
+    const placesA = buildLocalPlaces(workplaceACells);
+    const placesB = buildLocalPlaces(workplaceBCells);
+
+    const angelA = matchLocalPlaces("Angel", placesA);
+    const angelB = matchLocalPlaces("Angel", placesB);
+    const [expectedLat, expectedLng] = cellToLatLng(closeAngelHex);
+    expect(angelA[0]).toEqual({
+      id: "station:stn-angel",
+      label: "Angel",
+      subtitle: "Station",
+      lat: expectedLat,
+      lng: expectedLng,
+      source: "station",
+    });
+    expect(angelB[0]).toEqual(angelA[0]);
+
+    const colocated = matchLocalPlaces("Angel Annex", placesA);
+    expect(colocated[0]).toEqual({
+      id: "station:stn-colocated",
+      label: "Angel Annex",
+      subtitle: "Station",
+      lat: expectedLat,
+      lng: expectedLng,
+      source: "station",
+    });
+
+    const stratfordA = matchLocalPlaces("Stratford", placesA);
+    const stratfordB = matchLocalPlaces("Stratford", placesB);
+    const [tieLat, tieLng] = cellToLatLng(expectedTieHex);
+    expect(stratfordA[0]).toMatchObject({
+      id: "station:stn-stratford",
+      label: "Stratford",
+      source: "station",
+      lat: tieLat,
+      lng: tieLng,
+    });
+    expect(stratfordB[0]).toEqual(stratfordA[0]);
+
+    expect(
+      placesA.some((place) => place.label.includes("Dalston Junction")),
+    ).toBe(false);
+    expect(placesA.some((place) => place.id === "station:stn-other")).toBe(
+      false,
+    );
   });
 
   it("deduplicates stations in buildLocalPlaces using the minimum walkMins cell", () => {
@@ -961,5 +1097,508 @@ describe("LocationSearch UI", () => {
       window.removeEventListener("keydown", windowEscape);
       search.dispose();
     }
+  });
+
+  it("refreshes open dropdown local matches when updateContext delivers loaded stations without extra fetches", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+    expect(host.querySelectorAll(".search-result")).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 1,
+      },
+    ]);
+
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+
+    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Angel",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    search.dispose();
+  });
+
+  it("merges completed remote results with current localPlaces when updateContext lands mid-flight", async () => {
+    vi.useFakeTimers();
+    let resolveFetch!: (res: Response) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+
+    // Advance past debounce so the remote fetch is in-flight with the old localPlaces.
+    vi.advanceTimersByTime(220);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Stations finish loading while the remote fetch is still pending.
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const angelRoadHex = latLngToCell(51.6122, -0.0488, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 0,
+      },
+      {
+        h3Index: angelRoadHex,
+        scheduledMins: 28,
+        p50Mins: 30,
+        p90Mins: 35,
+        satLateMins: 38,
+        medianRentGbp: 1800,
+        medianPriceKGbp: 450,
+        nearestStationId: "stn-angel-road",
+        nearestStationName: "Angel Road",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+
+    // Highlight the non-first local row ("Angel Road") before the remote fetch resolves.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const beforeItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(beforeItems).toHaveLength(2);
+    expect(beforeItems[1]?.getAttribute("aria-selected")).toBe("true");
+
+    // Remote fetch resolves with a remote feature; local stations and remote row
+    // must merge while preserving the highlighted row without refetching.
+    resolveFetch(
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.097, 51.515] },
+            properties: {
+              osm_id: 201,
+              name: "Angel Street",
+              city: "London",
+            },
+          },
+        ],
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    const afterItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(afterItems).toHaveLength(3);
+    expect(
+      [...afterItems].map(
+        (item) => item.querySelector(".search-result__label")?.textContent,
+      ),
+    ).toEqual(["Angel", "Angel Road", "Angel Street"]);
+    expect(afterItems[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(afterItems[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(afterItems[2]?.getAttribute("aria-selected")).toBe("false");
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    search.dispose();
+  });
+
+  it("preserves remote rows and the active selection when updateContext prepends matching local stations", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 101, name: "Peckham", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.065, 51.475] },
+            properties: { osm_id: 102, name: "Peckham Park", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Highlight the second remote result ("Peckham Park") via ArrowDown.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const initialItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(initialItems).toHaveLength(2);
+    expect(initialItems[1]?.getAttribute("aria-selected")).toBe("true");
+
+    // New local station matching "Peckham" arrives and shifts remote rows down.
+    const peckhamRyeHex = latLngToCell(51.47, -0.069, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: peckhamRyeHex,
+        scheduledMins: 24,
+        p50Mins: 26,
+        p90Mins: 31,
+        satLateMins: 35,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 540,
+        nearestStationId: "stn-peckham-rye",
+        nearestStationName: "Peckham Rye",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+
+    const updatedItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(updatedItems).toHaveLength(3);
+    expect(
+      [...updatedItems].map(
+        (item) => item.querySelector(".search-result__label")?.textContent,
+      ),
+    ).toEqual(["Peckham Rye", "Peckham", "Peckham Park"]);
+    expect(updatedItems[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(updatedItems[1]?.getAttribute("aria-selected")).toBe("false");
+    expect(updatedItems[2]?.getAttribute("aria-selected")).toBe("true");
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-2");
+
+    // Pressing Enter selects the highlighted remote result with no extra fetch.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "area:102",
+        label: "Peckham Park",
+        source: "area",
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    search.dispose();
+  });
+
+  it("preserves the keyboard highlight when a newly loaded local station replaces the active remote row via dedup", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 201, name: "Peckham", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.0693, 51.4701] },
+            properties: { osm_id: 202, name: "Peckham Rye", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Highlight the second remote result ("Peckham Rye") via ArrowDown.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const initialItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(initialItems).toHaveLength(2);
+    expect(initialItems[1]?.getAttribute("aria-selected")).toBe("true");
+
+    // Local stations arrive: "Peckham Alpha" sorts first and "Peckham Rye"
+    // deduplicates the highlighted remote row.
+    const peckhamAlphaHex = latLngToCell(51.476, -0.064, 9);
+    const peckhamRyeHex = latLngToCell(51.4701, -0.0693, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: peckhamAlphaHex,
+        scheduledMins: 22,
+        p50Mins: 24,
+        p90Mins: 29,
+        satLateMins: 33,
+        medianRentGbp: 2050,
+        medianPriceKGbp: 520,
+        nearestStationId: "stn-peckham-alpha",
+        nearestStationName: "Peckham Alpha",
+        nearestStationMins: 0,
+      },
+      {
+        h3Index: peckhamRyeHex,
+        scheduledMins: 24,
+        p50Mins: 26,
+        p90Mins: 31,
+        satLateMins: 35,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 540,
+        nearestStationId: "stn-peckham-rye",
+        nearestStationName: "Peckham Rye",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+
+    const updatedItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(updatedItems).toHaveLength(3);
+    expect(
+      [...updatedItems].map(
+        (item) => item.querySelector(".search-result__label")?.textContent,
+      ),
+    ).toEqual(["Peckham Alpha", "Peckham Rye", "Peckham"]);
+    expect(updatedItems[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(updatedItems[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(updatedItems[2]?.getAttribute("aria-selected")).toBe("false");
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
+
+    // Pressing Enter inspects the local "Peckham Rye" station row.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "station:stn-peckham-rye",
+        label: "Peckham Rye",
+        source: "station",
+      }),
+    );
+
+    search.dispose();
+  });
+
+  it("preserves keyboard focus on matching result buttons across updateContext and falls back to input when the result disappears", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(host, {
+      onInspectPlace: vi.fn(),
+      onSetWorkplace: vi.fn(),
+    });
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Bank";
+    input.dispatchEvent(new Event("input"));
+
+    const initialWorkplaceBtn = host.querySelector<HTMLButtonElement>(
+      ".search-result__action",
+    )!;
+    initialWorkplaceBtn.focus();
+    expect(document.activeElement).toBe(initialWorkplaceBtn);
+
+    // Refresh localPlaces with an additional matching station; focus must stay on Bank's workplace button.
+    const banksideHex = latLngToCell(51.507, -0.097, 9);
+    const updatedPlaces = buildLocalPlaces([
+      {
+        h3Index: banksideHex,
+        scheduledMins: 14,
+        p50Mins: 16,
+        p90Mins: 20,
+        satLateMins: 22,
+        medianRentGbp: 2900,
+        medianPriceKGbp: 820,
+        nearestStationId: "stn-bankside",
+        nearestStationName: "Bankside",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: updatedPlaces });
+
+    const bankRow = [...host.querySelectorAll<HTMLLIElement>(".search-result")].find(
+      (row) => row.querySelector(".search-result__label")?.textContent === "Bank",
+    )!;
+    const updatedBankWorkplaceBtn = bankRow.querySelector<HTMLButtonElement>(
+      ".search-result__action",
+    )!;
+    expect(document.activeElement).toBe(updatedBankWorkplaceBtn);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Focus Bank's main inspect button, refresh localPlaces with a new array,
+    // and assert focus moves to the rebuilt main button (not the workplace button).
+    const bankMainBtn = bankRow.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    bankMainBtn.focus();
+    expect(document.activeElement).toBe(bankMainBtn);
+
+    search.updateContext({
+      coupleMode: false,
+      localPlaces: [...updatedPlaces],
+    });
+
+    const refreshedBankRow = [
+      ...host.querySelectorAll<HTMLLIElement>(".search-result"),
+    ].find(
+      (row) => row.querySelector(".search-result__label")?.textContent === "Bank",
+    )!;
+    const refreshedBankMainBtn = refreshedBankRow.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    const refreshedBankWorkplaceBtn =
+      refreshedBankRow.querySelector<HTMLButtonElement>(
+        ".search-result__action",
+      )!;
+    expect(refreshedBankMainBtn).not.toBe(bankMainBtn);
+    expect(document.activeElement).toBe(refreshedBankMainBtn);
+    expect(document.activeElement).not.toBe(refreshedBankWorkplaceBtn);
+
+    // Focus the station row, then remove it via updateContext; focus must return to the input.
+    const banksideRow = [
+      ...host.querySelectorAll<HTMLLIElement>(".search-result"),
+    ].find(
+      (row) =>
+        row.querySelector(".search-result__label")?.textContent === "Bankside",
+    )!;
+    const banksideInspectBtn = banksideRow.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    banksideInspectBtn.focus();
+    expect(document.activeElement).toBe(banksideInspectBtn);
+
+    search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
+    expect(document.activeElement).toBe(input);
+
+    // When the focused station is the only result and disappears (empty list),
+    // focus must also return to the input.
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const angelPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+
+    const angelRows = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(angelRows).toHaveLength(1);
+    const angelInspectBtn = angelRows[0]!.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    angelInspectBtn.focus();
+    expect(document.activeElement).toBe(angelInspectBtn);
+
+    search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
+    expect(host.querySelectorAll(".search-result")).toHaveLength(0);
+    expect(document.activeElement).toBe(input);
+
+    search.dispose();
+  });
+
+  it("refreshes closed dropdown results on updateContext so refocusing shows newly loaded stations", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const host = document.createElement("div");
+    const outside = document.createElement("div");
+    document.body.append(host, outside);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+    expect(resultsList.hidden).toBe(false);
+    expect(host.querySelectorAll(".search-result")).toHaveLength(0);
+
+    // Dismiss the dropdown via an outside click while stations are still loading.
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(resultsList.hidden).toBe(true);
+
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    expect(resultsList.hidden).toBe(true);
+
+    // Refocusing the input immediately opens the dropdown with the loaded station.
+    input.focus();
+    expect(resultsList.hidden).toBe(false);
+    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Angel",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    search.dispose();
   });
 });
