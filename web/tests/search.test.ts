@@ -1172,6 +1172,7 @@ describe("LocationSearch UI", () => {
 
     // Stations finish loading while the remote fetch is still pending.
     const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const angelRoadHex = latLngToCell(51.6122, -0.0488, 9);
     const loadedPlaces = buildLocalPlaces([
       {
         h3Index: angelHex,
@@ -1185,22 +1186,57 @@ describe("LocationSearch UI", () => {
         nearestStationName: "Angel",
         nearestStationMins: 0,
       },
+      {
+        h3Index: angelRoadHex,
+        scheduledMins: 28,
+        p50Mins: 30,
+        p90Mins: 35,
+        satLateMins: 38,
+        medianRentGbp: 1800,
+        medianPriceKGbp: 450,
+        nearestStationId: "stn-angel-road",
+        nearestStationName: "Angel Road",
+        nearestStationMins: 0,
+      },
     ]);
     search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
-    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
-      "Angel",
-    );
 
-    // Remote fetch resolves with empty features; Angel must stay visible without refetching.
-    resolveFetch(jsonResponse({ type: "FeatureCollection", features: [] }));
-    await Promise.resolve();
-    await Promise.resolve();
+    // Highlight the non-first local row ("Angel Road") before the remote fetch resolves.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const beforeItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(beforeItems).toHaveLength(2);
+    expect(beforeItems[1]?.getAttribute("aria-selected")).toBe("true");
 
-    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
-      "Angel",
+    // Remote fetch resolves with a remote feature; local stations and remote row
+    // must merge while preserving the highlighted row without refetching.
+    resolveFetch(
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.097, 51.515] },
+            properties: {
+              osm_id: 201,
+              name: "Angel Street",
+              city: "London",
+            },
+          },
+        ],
+      }),
     );
+    await vi.advanceTimersByTimeAsync(0);
+
+    const afterItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(afterItems).toHaveLength(3);
+    expect(
+      [...afterItems].map(
+        (item) => item.querySelector(".search-result__label")?.textContent,
+      ),
+    ).toEqual(["Angel", "Angel Road", "Angel Street"]);
+    expect(afterItems[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(afterItems[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(afterItems[2]?.getAttribute("aria-selected")).toBe("false");
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     search.dispose();
