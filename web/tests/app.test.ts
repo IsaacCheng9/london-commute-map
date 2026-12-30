@@ -517,6 +517,10 @@ describe("application routing and map interactions", () => {
     expect(tripSelect().value).toBe("sat_late");
     expect(tripSelect().disabled).toBe(false);
     expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
+    expect(
+      el(`#${el(".time-row__trip-select").getAttribute("aria-describedby")}`)
+        .textContent,
+    ).toBe(SATURDAY_NOTE);
   });
 
   it("shows Saturday as Scheduled only and restores the earlier kind of day", async () => {
@@ -7091,6 +7095,11 @@ describe("station access mode and max access time app wiring", () => {
     horizonChip.click();
     expect(requests).toHaveLength(0);
     expect(window.location.search).toContain("mode=sat_late");
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    // Another tap keeps Filters open.
+    horizonChip.click();
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);

@@ -667,6 +667,8 @@ export class ControlPanel {
 
     this.tripNoteEl = document.createElement("p");
     this.tripNoteEl.className = "trip-note";
+    this.tripNoteEl.id = "trip-note";
+    this.tripSelectEl.setAttribute("aria-describedby", this.tripNoteEl.id);
 
     const statsStrip = document.createElement("div");
     statsStrip.className = "reach-strip";

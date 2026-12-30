@@ -977,7 +977,9 @@ function bootstrap(): void {
   mobileHorizonChip.addEventListener("click", () => {
     // Saturday has one view, so open Filters, where the trip menu is.
     if (state.mode === "sat_late") {
-      toggleMobileFiltersSheet();
+      if (!state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
       return;
     }
     const nextMode = nextHorizonMode(state.mode);
