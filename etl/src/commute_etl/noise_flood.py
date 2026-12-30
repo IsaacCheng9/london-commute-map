@@ -1,6 +1,6 @@
 """Road and rail noise and flood risk for each H3 Res-9 cell around London.
 
-The official maps change about once a year, so the weekly build reads the small
+The official maps rarely change, so the weekly build reads the small
 summary stored beside this module. Recreate it from the `etl` directory with:
 
     uv run python -m commute_etl.noise_flood

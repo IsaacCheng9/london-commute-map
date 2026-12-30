@@ -30,7 +30,7 @@ export const notes = {
   total:
     "Typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
   travel:
-    "The cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly ticket. It is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
+    "The cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
   zone: "The Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse. Likely ones are marked Commercial or High-footfall.",

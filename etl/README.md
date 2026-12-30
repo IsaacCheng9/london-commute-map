@@ -329,7 +329,7 @@ uv run commute-etl neighbourhood build \
 
 ### Noise and Flood Risk
 
-These official maps change about once a year, so the build reads a 180 KB summary, `src/commute_etl/noise_flood.csv.gz`, instead of downloading about 170 MB each week. Recreate it when Defra or the Environment Agency updates a map (about 2 minutes):
+These official maps rarely change, so the build reads a 180 KB summary, `src/commute_etl/noise_flood.csv.gz`, instead of downloading about 170 MB each week. Recreate it when Defra or the Environment Agency updates a map (about 2 minutes):
 
 ```bash
 uv run python -m commute_etl.noise_flood
@@ -339,8 +339,8 @@ Nothing changes if a download fails. Areas missing from the file, or with too li
 
 | Column | Meaning | Source |
 | --- | --- | --- |
-| `noise_db` | Road and rail noise that at least half the land reaches, as a yearly average weighted towards evenings and nights (dB Lden). `0` means below 40 dB, the lowest level mapped. | [Road](https://www.data.gov.uk/dataset/562c9d56-7c2d-4d42-83bb-578d6e97a517/road-noise-all-metrics-england-round-4) and [rail](https://www.data.gov.uk/dataset/3fb3c2d7-292c-4e0a-bd5b-d8e4e1fe2947/rail-noise-all-metrics-england-round-4) noise, Defra round 4 (2021 traffic) |
-| `flood_pct` | Percentage of land with at least a 1 in 100 chance of flooding each year. | [Rivers and sea](https://www.data.gov.uk/dataset/96ab4342-82c1-4095-87f1-0082e8d84ef1/risk-of-flooding-from-rivers-and-sea2) (December 2026) and [surface water](https://www.data.gov.uk/dataset/b5aaa28d-6eb9-460e-8d6f-43caa71fbe0e/risk-of-flooding-from-surface-water3) (November 2026), Environment Agency |
+| `noise_db` | Road and rail noise that at least half the land reaches, as a yearly average weighted towards evenings and nights (dB Lden). `0` means below 40 dB, the lowest level mapped. | [Road](https://environment.data.gov.uk/dataset/562c9d56-7c2d-4d42-83bb-578d6e97a517) and [rail](https://environment.data.gov.uk/dataset/3fb3c2d7-292c-4e0a-bd5b-d8e4e1fe2947) noise, Defra round 4 (2021 traffic) |
+| `flood_pct` | Percentage of land with at least a 1 in 100 chance of flooding each year. | [Rivers and sea](https://environment.data.gov.uk/dataset/96ab4342-82c1-4095-87f1-0082e8d84ef1) (December 2026) and [surface water](https://environment.data.gov.uk/dataset/b5aaa28d-6eb9-460e-8d6f-43caa71fbe0e) (November 2026), Environment Agency |
 
 - **Measure:** each area is sampled at 271 evenly spread points, so one loud road or flooded underpass can't speak for all of it
 - **Rivers:** the flood map counts the Thames itself as flooded, so land likely to be 1.2 m deep in water is left out
