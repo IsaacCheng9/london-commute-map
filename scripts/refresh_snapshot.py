@@ -1496,7 +1496,7 @@ def _validate_remote_neighbourhood_result(
         )
     if (
         ofsted_source is not None
-        and _is_http_url(ofsted_source)
+        and (_is_http_url(ofsted_source) or ofsted_source.startswith("r2://"))
         and validated.neighbourhood_school_hexes == 0
     ):
         raise NeighbourhoodSourceError(
