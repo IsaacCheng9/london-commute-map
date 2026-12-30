@@ -6752,9 +6752,12 @@ def _extract_workflow_run_blocks(workflow_text: str) -> list[str]:
     return blocks
 
 
-@pytest.mark.parametrize("build_rail", ["true", "false"])
+@pytest.mark.parametrize(
+    ("event", "build_rail"),
+    [("workflow_dispatch", "true"), ("workflow_dispatch", "false"), ("schedule", "")],
+)
 def test_snapshot_refresh_workflow_adds_trains_only_when_asked(
-    build_rail: str, tmp_path: Path
+    event: str, build_rail: str, tmp_path: Path
 ) -> None:
     """Run the workflow's script with a stand-in for uv that prints its input."""
     workflow = Path(__file__).parents[2] / ".github/workflows/snapshot-refresh.yml"
@@ -6773,7 +6776,7 @@ def test_snapshot_refresh_workflow_adds_trains_only_when_asked(
         env=env
         | {
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
-            "EVENT_NAME": "workflow_dispatch",
+            "EVENT_NAME": event,
             "INPUT_BUILD_BUSES": "true",
             "INPUT_BUILD_RAIL": build_rail,
         },
@@ -6782,7 +6785,10 @@ def test_snapshot_refresh_workflow_adds_trains_only_when_asked(
         check=True,
     )
     assert "--build-buses" in proc.stdout
-    assert ("--rail-gtfs latest" in proc.stdout) is (build_rail == "true")
+    # Leave trains unchecked on scheduled runs, because docs/hosting.md tells
+    # people to change that setting to turn them off.
+    if event == "workflow_dispatch":
+        assert ("--rail-gtfs latest" in proc.stdout) is (build_rail == "true")
 
 
 def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
