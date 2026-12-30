@@ -668,13 +668,21 @@ function bootstrap(): void {
       if (open) {
         coverageBadge.closePopover();
         shortlistPanel.collapse();
-        if (state.mobileSheetExpanded || state.comparisonOpen) {
+        const dismissedInspector =
+          isMobileViewport() && state.selectedHexId !== null;
+        if (dismissedInspector) {
+          dismissInspectorForMobileSheet();
+        }
+        const closedSheet = state.mobileSheetExpanded || state.comparisonOpen;
+        if (closedSheet) {
           setState({
             ...(state.mobileSheetExpanded
               ? { mobileSheetExpanded: false }
               : {}),
             ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
           });
+        }
+        if (dismissedInspector || closedSheet) {
           refreshControlPanel();
         }
       }

@@ -627,14 +627,14 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(enriched.features[0]?.properties).toMatchObject({
       lineName: "Northern",
       liveSeverity: "severe",
-      liveStatus: "Severe Delays",
     });
+    expect(enriched.features[0]?.properties.liveStatus).toBeUndefined();
     expect(enriched.features[0]?.properties.liveReason).toBeUndefined();
     expect(enriched.features[1]?.properties).toMatchObject({
       lineName: "Victoria",
       liveSeverity: "good",
-      liveStatus: "Good Service",
     });
+    expect(enriched.features[1]?.properties.liveStatus).toBeUndefined();
 
     const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
 
@@ -690,7 +690,6 @@ describe("CommuteMapController attribution and scale controls", () => {
           properties: {
             lineName: "Northern",
             mode: "tube",
-            liveStatus: "Severe Delays",
           },
         },
       ],
@@ -722,7 +721,6 @@ describe("CommuteMapController attribution and scale controls", () => {
           properties: {
             lineName: "Northern",
             mode: "tube",
-            liveStatus: "Severe Delays",
           },
         },
       ],
@@ -786,7 +784,6 @@ describe("CommuteMapController attribution and scale controls", () => {
           properties: {
             lineName: "Northern",
             mode: "tube",
-            liveStatus: "Severe Delays",
           },
         },
       ],
@@ -807,7 +804,6 @@ describe("CommuteMapController attribution and scale controls", () => {
           properties: {
             lineName: "Northern",
             mode: "tube",
-            liveStatus: "Severe Delays",
           },
         },
       ],
@@ -819,6 +815,109 @@ describe("CommuteMapController attribution and scale controls", () => {
     controller.setTransitLinesVisible(false);
     expect(tooltip.hidden).toBe(true);
     expect(document.body.style.cursor).toBe("");
+
+    controller.dispose();
+  });
+
+  it("applies live TfL severity to transit-network-lines when statuses arrive before style.load", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    const sampleOverlay = {
+      lines: {
+        type: "FeatureCollection" as const,
+        features: [
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Northern",
+              mode: "tube" as const,
+              color: "#000000",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.142, 51.539],
+                [-0.133, 51.528],
+              ] as const,
+            },
+          },
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Victoria",
+              mode: "tube" as const,
+              color: "#0098D4",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.1238, 51.5308],
+                [-0.1415, 51.5152],
+              ] as const,
+            },
+          },
+        ],
+      },
+      stations: {
+        type: "FeatureCollection" as const,
+        features: [],
+      },
+    };
+
+    const statuses = buildTflStatusSnapshot(
+      parseTflStatusResponse([
+        {
+          id: "northern",
+          name: "Northern",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 6,
+              statusSeverityDescription: "Severe Delays",
+              reason: "Northern Line: Signal failure at Camden Town.",
+            },
+          ],
+        },
+        {
+          id: "victoria",
+          name: "Victoria",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+      ]),
+    ).byLine;
+
+    controller.setTransitNetwork(sampleOverlay);
+    controller.setLiveStatuses(statuses);
+    expect(mockState.sourceData.size).toBe(0);
+
+    fireOnce("style.load");
+
+    const enriched = mockState.sourceData.get("transit-network-lines")?.at(-1) as {
+      features: Array<{ properties: Record<string, unknown> }>;
+    };
+    expect(enriched.features[0]?.properties).toMatchObject({
+      lineName: "Northern",
+      liveSeverity: "severe",
+    });
+    expect(enriched.features[0]?.properties.liveStatus).toBeUndefined();
+    expect(enriched.features[1]?.properties).toMatchObject({
+      lineName: "Victoria",
+      liveSeverity: "good",
+    });
+    expect(enriched.features[1]?.properties.liveStatus).toBeUndefined();
 
     controller.dispose();
   });

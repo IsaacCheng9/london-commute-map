@@ -7910,7 +7910,7 @@ describe("live TfL disruption status integration", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -7991,7 +7991,7 @@ describe("live TfL disruption status integration", () => {
     expect(el(".tfl-status__dot--severe")).not.toBeNull();
     expect(popover.hidden).toBe(true);
 
-    // Map transit-network-lines GeoJSON source receives liveSeverity and liveStatus.
+    // Map transit-network-lines GeoJSON source receives liveSeverity.
     const enrichedLines = sourceSetData
       .get("transit-network-lines")
       ?.mock.calls.at(-1)?.[0] as {
@@ -8000,18 +8000,18 @@ describe("live TfL disruption status integration", () => {
     expect(enrichedLines.features[0]?.properties).toMatchObject({
       lineName: "Northern",
       liveSeverity: "severe",
-      liveStatus: "Severe Delays",
     });
+    expect(enrichedLines.features[0]?.properties.liveStatus).toBeUndefined();
     expect(enrichedLines.features[1]?.properties).toMatchObject({
       lineName: "DLR",
       liveSeverity: "minor",
-      liveStatus: "Minor Delays",
     });
+    expect(enrichedLines.features[1]?.properties.liveStatus).toBeUndefined();
     expect(enrichedLines.features[2]?.properties).toMatchObject({
       lineName: "Victoria",
       liveSeverity: "good",
-      liveStatus: "Good Service",
     });
+    expect(enrichedLines.features[2]?.properties.liveStatus).toBeUndefined();
 
     // Clicking opens popover and mutually dismisses CoverageBadge popover.
     toggleBtn.click();
@@ -8286,7 +8286,6 @@ describe("live TfL disruption status integration", () => {
       features: Array<{ properties: Record<string, unknown> }>;
     };
     expect(clearedLines.features[0]?.properties.liveSeverity).toBeUndefined();
-    expect(clearedLines.features[0]?.properties.liveStatus).toBeUndefined();
   });
 
   it("preserves TfL status poller across bfcache pagehide and disposes on true unload", async () => {
@@ -8577,5 +8576,135 @@ describe("live TfL disruption status integration", () => {
     expect(refreshBtn.getAttribute("aria-disabled")).toBe("false");
     expect(refreshBtn.textContent).toBe("Refresh");
     expect(document.activeElement).toBe(refreshBtn);
+  });
+
+  it("hides the TfL status pill during map-pick and toggles app-shell--inspector-open when selecting an area", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      transitNetwork: sampleTransitNetwork,
+    });
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+    listeners.get("style.load")?.({});
+    await flushMicrotasks();
+
+    const appShell = el(".app-shell");
+    const statusRoot = el(".tfl-status");
+    expect(statusRoot.hidden).toBe(false);
+    expect(appShell.classList.contains("app-shell--inspector-open")).toBe(
+      false,
+    );
+
+    // Entering map-pick hides the TfL status pill.
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+    expect(statusRoot.hidden).toBe(true);
+
+    // Cancelling map-pick restores the TfL status pill.
+    el(".map-pick-banner__cancel").click();
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    expect(statusRoot.hidden).toBe(false);
+
+    // Selecting an area adds app-shell--inspector-open to .app-shell.
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(appShell.classList.contains("app-shell--inspector-open")).toBe(true);
+    expect(statusRoot.hidden).toBe(false);
+
+    // Closing the inspector removes app-shell--inspector-open.
+    el(".inspector-card__close").click();
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(appShell.classList.contains("app-shell--inspector-open")).toBe(
+      false,
+    );
+  });
+
+  it("dismisses an open Inspector sheet on mobile when opening the TfL status popover", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      transitNetwork: sampleTransitNetwork,
+    });
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+    listeners.get("style.load")?.({});
+    await flushMicrotasks();
+
+    // Open the Inspector bottom sheet on mobile.
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: engine.explainHex(
+        explainReq.h3Index,
+        explainReq.mode,
+        explainReq.trip,
+        explainReq.pinA,
+        explainReq.pinB,
+      ),
+    });
+
+    const appShell = el(".app-shell");
+    const inspectorCardEl = el("#inspector-card");
+    const toggleBtn = el(".tfl-status__toggle") as HTMLButtonElement;
+    const popover = el(".tfl-status__popover");
+    expect(inspectorCardEl.hidden).toBe(false);
+    expect(appShell.classList.contains("app-shell--inspector-open")).toBe(true);
+    expect(appShell.classList.contains("app-shell--mobile-sheet-active")).toBe(
+      true,
+    );
+
+    // Opening the TfL popover on mobile dismisses the Inspector bottom sheet cleanly.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(inspectorCardEl.hidden).toBe(true);
+    expect(routeLines()?.features).toEqual([]);
+    expect(appShell.classList.contains("app-shell--inspector-open")).toBe(
+      false,
+    );
+    expect(appShell.classList.contains("app-shell--mobile-sheet-active")).toBe(
+      false,
+    );
   });
 });

@@ -1286,7 +1286,6 @@ export class CommuteMapController {
           properties: {
             ...feature.properties,
             liveSeverity: status.severity,
-            liveStatus: status.statusDescription,
           },
         };
       }),
@@ -1343,9 +1342,7 @@ export class CommuteMapController {
       rawLineName === "DLR" || /\bline$/i.test(rawLineName)
         ? rawLineName
         : `${rawLineName} line`;
-    const liveStatusText =
-      status?.statusDescription ??
-      (typeof props.liveStatus === "string" ? props.liveStatus.trim() : "");
+    const liveStatusText = status?.statusDescription ?? "";
     const nextText = liveStatusText
       ? `${displayName} \u00b7 ${liveStatusText}`
       : displayName;
