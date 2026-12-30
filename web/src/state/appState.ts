@@ -58,10 +58,12 @@ export interface AppState {
   readonly maxChanges: MaxChanges;
   readonly hasCycles: boolean;
   readonly hasBuses: boolean;
+  readonly hasHighSpeed: boolean;
   readonly hasCrime: boolean;
   readonly busesReady: boolean;
   readonly busesLoading: boolean;
   readonly includeBuses: boolean;
+  readonly includeHighSpeed: boolean;
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k: number | null;
@@ -115,10 +117,12 @@ export function createInitialAppState(): AppState {
     maxChanges: null,
     hasCycles: true,
     hasBuses: false,
+    hasHighSpeed: false,
     hasCrime: true,
     busesReady: false,
     busesLoading: false,
     includeBuses: true,
+    includeHighSpeed: true,
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     maxCrimePer1k: null,

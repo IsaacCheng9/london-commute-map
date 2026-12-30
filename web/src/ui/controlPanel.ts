@@ -188,6 +188,8 @@ function countMoreOptions(state: AppState): number {
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
     state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
     state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
+    state.hasHighSpeed &&
+      state.includeHighSpeed !== DEFAULT_APP_STATE.includeHighSpeed,
     state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines,
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode,
   ].filter(Boolean);
@@ -252,6 +254,7 @@ export interface ControlPanelHandlers {
   readonly onMaxAccessMinsChange: (mins: number) => void;
   readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
   readonly onToggleIncludeBuses: (enabled: boolean) => void;
+  readonly onToggleIncludeHighSpeed?: (enabled: boolean) => void;
   readonly onToggleTransitLines: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
@@ -355,6 +358,8 @@ export class ControlPanel {
   private readonly maxAccessSlider: HTMLInputElement;
   private readonly maxAccessValueEl: HTMLElement;
   private readonly busToggleRow: HTMLLabelElement;
+  private readonly highSpeedToggleRow: HTMLLabelElement;
+  private readonly highSpeedToggle: HTMLInputElement;
   private readonly busToggle: HTMLInputElement;
   private readonly busToggleHintEl: HTMLSpanElement;
   private readonly transitLinesToggleRow: HTMLLabelElement;
@@ -945,6 +950,22 @@ export class ControlPanel {
     busCopy.append(busLabel, this.busToggleHintEl);
     this.busToggleRow.append(this.busToggle, busCopy);
 
+    this.highSpeedToggleRow = document.createElement("label");
+    this.highSpeedToggleRow.className = "bus-toggle";
+    this.highSpeedToggleRow.hidden = true;
+    this.highSpeedToggleRow.title =
+      "Include Southeastern's trains to and from St Pancras, which cost more";
+    this.highSpeedToggle = document.createElement("input");
+    this.highSpeedToggle.type = "checkbox";
+    this.highSpeedToggle.className = "bus-toggle__input";
+    this.highSpeedToggle.addEventListener("change", () => {
+      this.handlers.onToggleIncludeHighSpeed?.(this.highSpeedToggle.checked);
+    });
+    const highSpeedLabel = document.createElement("span");
+    highSpeedLabel.className = "bus-toggle__label";
+    highSpeedLabel.textContent = "High-speed trains";
+    this.highSpeedToggleRow.append(this.highSpeedToggle, highSpeedLabel);
+
     this.transitLinesToggleRow = document.createElement("label");
     this.transitLinesToggleRow.className = "transit-lines-toggle";
     this.transitLinesToggleRow.title =
@@ -963,7 +984,11 @@ export class ControlPanel {
       transitLinesLabel,
     );
 
-    togglesRow.append(this.busToggleRow, this.transitLinesToggleRow);
+    togglesRow.append(
+      this.busToggleRow,
+      this.highSpeedToggleRow,
+      this.transitLinesToggleRow,
+    );
 
     const rentBedroomsGroup = document.createElement("div");
     rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
@@ -1537,6 +1562,8 @@ export class ControlPanel {
 
     this.busToggleRow.hidden = !state.hasBuses;
     this.busToggle.checked = state.includeBuses;
+    this.highSpeedToggleRow.hidden = !state.hasHighSpeed;
+    this.highSpeedToggle.checked = state.includeHighSpeed;
     this.busToggleHintEl.hidden = !state.busesLoading;
     this.busToggleHintEl.textContent = state.busesLoading
       ? "\u00b7 Loading..."

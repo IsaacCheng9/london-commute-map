@@ -117,6 +117,18 @@ describe("HexInspectorCard access mode copy", () => {
 
   });
 
+  it("compares a high-speed route with the normal one", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const line = () => container.querySelector(".normal-route")?.textContent;
+    const exp = makeExplanation();
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    expect(line()).toBeUndefined();
+    const normalRoute = { mins: 41, legs: [], walkMins: 41 };
+    card.render({ ...exp, normalRoute }, "p90", "morning", PIN_A, null, "wasm");
+    expect(line()).toBe("Without high-speed trains: 41 min, travel \u00a30/mo");
+  });
+
   it("keeps walk access labels unchanged for outbound, homebound, and direct walk-only routes", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});

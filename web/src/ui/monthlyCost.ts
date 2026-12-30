@@ -8,6 +8,7 @@ import {
   type CommuteTimes,
   type HexCommuteCell,
   type HexExplanation,
+  type PricedRoute,
   type RentBedroomBand,
   type RouteLeg,
   type TransitMode,
@@ -555,7 +556,7 @@ export function getRouteTravelCost(
  * for each, because the rent and council tax are for the whole home.
  */
 export function getTravelCost(
-  exp: HexExplanation,
+  exp: PricedRoute,
   twoWorkplaces: boolean,
   options?: Omit<RouteCostOptions, "officeWalkMins">,
 ): TravelCost {

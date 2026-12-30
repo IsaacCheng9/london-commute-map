@@ -548,6 +548,7 @@ export interface IsochroneRequest {
   readonly maxAccessMins?: number;
   readonly maxChanges?: MaxChanges;
   readonly includeBuses?: boolean;
+  readonly includeHighSpeed?: boolean;
 }
 
 /** Settings that decide each area's route, as for the map. */
@@ -612,6 +613,18 @@ export interface RouteLeg {
   readonly p90DelayMins: number;
 }
 
+/** The parts of an area's route that decide its price. */
+export type PricedRoute = Pick<
+  HexExplanation,
+  | "legs"
+  | "walkMins"
+  | "pinAWalkMins"
+  | "pinAOfficeWalkMins"
+  | "pinBLegs"
+  | "pinBWalkMins"
+  | "pinBOfficeWalkMins"
+>;
+
 export interface HexExplanation {
   readonly h3Index: string;
   readonly bestStationName?: string;
@@ -657,6 +670,8 @@ export interface HexExplanation {
   readonly pinBOfficeWalkMins?: number;
   readonly pinBDirectWalkMins?: number;
   readonly pinBLegs?: readonly RouteLeg[];
+  /** Best route on other trains, if this one uses a high-speed train. */
+  readonly normalRoute?: PricedRoute & { readonly mins: number };
   readonly degradationDriver: string;
   readonly reliabilityNotice: string;
 }
@@ -696,6 +711,7 @@ export type WorkerRequest =
       readonly maxAccessMins?: number;
       readonly maxChanges?: MaxChanges;
       readonly includeBuses?: boolean;
+      readonly includeHighSpeed?: boolean;
       readonly quickTripPlaces?: readonly PinInput[];
     }
   | {
@@ -720,6 +736,7 @@ export type WorkerResponse =
       readonly engineSource: EngineSource;
       readonly hasCycles?: boolean;
       readonly hasBuses?: boolean;
+      readonly hasHighSpeed?: boolean;
       readonly hasCrime?: boolean;
       /** Whether the snapshot can name the places behind walking times. */
       readonly hasPlaces?: boolean;

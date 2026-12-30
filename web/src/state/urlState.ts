@@ -530,7 +530,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm cutoff access walk changes buses rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
   ),
 ];
@@ -575,6 +575,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const changes = params.get("changes");
   const maxChanges = MAX_CHANGES_OPTIONS.find((n) => String(n) === changes);
   const includeBuses = parseBooleanFlag(params.get("buses"));
+  const includeHighSpeed = parseBooleanFlag(params.get("highspeed"));
   const maxRentGbp = parseClampedInt(
     params.get("rent"),
     MIN_RENT_GBP,
@@ -608,6 +609,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxAccessMins: maxAccessMins ?? base.maxAccessMins,
     maxChanges: maxChanges ?? base.maxChanges,
     includeBuses: includeBuses ?? base.includeBuses,
+    includeHighSpeed: includeHighSpeed ?? base.includeHighSpeed,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     maxCrimePer1k: maxCrimePer1k ?? base.maxCrimePer1k,
@@ -686,6 +688,10 @@ export function serializeUrlState(state: AppState): string {
 
   if (!state.includeBuses) {
     parts.push("buses=0");
+  }
+
+  if (!state.includeHighSpeed) {
+    parts.push("highspeed=0");
   }
 
   if (state.rentBedrooms !== DEFAULT_STATE.rentBedrooms) {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { getRouteTravelCost, type RouteCostOptions } from "../src/ui/monthlyCost";
-import type { RouteLeg } from "../src/worker/types";
+import { describeNormalRoute } from "../src/ui/normalRoute";
+import { hasHighSpeedTrips } from "../src/worker/routeStops";
+import type { HexExplanation, RouteLeg } from "../src/worker/types";
+import { readGoldenTimetable } from "./goldenTimetable";
 
 const ST_PANCRAS = "King's Cross St. Pancras";
 const STRATFORD = "Stratford International";
@@ -91,4 +94,30 @@ describe("high-speed fares", () => {
     expect(price([ride(from, to, via)])).toEqual(none);
     expect(price([ride(from, to, via), tube])).toEqual(none);
   });
+});
+
+describe("the route without high-speed trains", () => {
+  const explain = (legs?: readonly RouteLeg[]) =>
+    ({
+      normalRoute: legs && { mins: 33, legs, walkMins: 5 },
+    }) as unknown as HexExplanation;
+
+  it("gives its time and price", () => {
+    const describeRoute = (legs?: readonly RouteLeg[]) =>
+      describeNormalRoute(explain(legs), false, { officeDays: 5 });
+    expect(describeRoute([tube])).toBe(
+      "Without high-speed trains: 33 min, travel \u00a3134.33/mo",
+    );
+    expect(describeRoute([ride("Gravesend", "Rochester")])).toBe(
+      "Without high-speed trains: 33 min, no travel price",
+    );
+    expect(describeRoute()).toBeNull();
+  });
+});
+
+it("finds high-speed trains by the masks above every window", async () => {
+  expect(hasHighSpeedTrips(await readGoldenTimetable())).toBe(false);
+  expect(hasHighSpeedTrips(await readGoldenTimetable([7, 7]))).toBe(false);
+  expect(hasHighSpeedTrips(await readGoldenTimetable([1, 16]))).toBe(true);
+  expect(hasHighSpeedTrips(await readGoldenTimetable([1, 64]))).toBe(true);
 });

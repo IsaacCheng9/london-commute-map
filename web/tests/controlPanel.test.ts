@@ -37,6 +37,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onMaxAccessMinsChange: vi.fn(),
     onMaxChangesChange: vi.fn(),
     onToggleIncludeBuses: vi.fn(),
+    onToggleIncludeHighSpeed: vi.fn(),
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
@@ -243,6 +244,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       { maxAccessMins: 15 },
       { maxChanges: 0 },
       { hasBuses: true, includeBuses: false },
+      { hasHighSpeed: true, includeHighSpeed: false },
       { showTransitLines: true },
       { overlayMode: "rent" },
       { areaLimits: { maxPark: 10 } },
@@ -258,9 +260,14 @@ describe("ControlPanel mobile bottom sheet", () => {
     // Count each limit, as they are separate choices.
     panel.update({ ...state, areaLimits: { maxPark: 10, maxNo2: 18 } }, EMPTY_SUMMARY);
     expect(count.textContent).toBe("2 changed");
-    // Count only settings inside the section, and ignore buses without data.
+    // Count only settings inside the section that the data can answer.
     panel.update(
-      { ...state, maxCutoffMins: 30, hasBuses: false, includeBuses: false },
+      {
+        ...state,
+        maxCutoffMins: 30,
+        includeBuses: false,
+        includeHighSpeed: false,
+      },
       EMPTY_SUMMARY,
     );
     expect(count.textContent).toBe("");
@@ -1589,6 +1596,19 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(collapsed.handlers.onToggleMobileSheet).not.toHaveBeenCalled();
 
     expect(headerEl).not.toBeNull();
+  });
+
+  it("offers high-speed trains only when the data has them", () => {
+    const { container, handlers, panel, state } = createPanel();
+    const [, row] = container.querySelectorAll<HTMLElement>(".bus-toggle");
+    const input = row!.querySelector("input")!;
+    expect(row!.textContent).toBe("High-speed trains");
+    expect(row!.hidden).toBe(true);
+    panel.update({ ...state, hasHighSpeed: true }, EMPTY_SUMMARY);
+    expect(row!.hidden).toBe(false);
+    expect(input.checked).toBe(true);
+    input.click();
+    expect(handlers.onToggleIncludeHighSpeed).toHaveBeenCalledWith(false);
   });
 
   it("renders Fragility legend and compact Transport lines toggle alongside Include buses", async () => {

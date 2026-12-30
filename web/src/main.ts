@@ -120,6 +120,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxAccessMins",
   "maxChanges",
   "includeBuses",
+  "includeHighSpeed",
   "maxRentGbp",
   "rentBedrooms",
   "maxCrimePer1k",
@@ -409,6 +410,7 @@ function bootstrap(): void {
       maxAccessMins: parsed.maxAccessMins,
       maxChanges: parsed.maxChanges,
       includeBuses: parsed.includeBuses,
+      includeHighSpeed: parsed.includeHighSpeed,
       maxRentGbp: parsed.maxRentGbp,
       rentBedrooms: parsed.rentBedrooms,
       maxCrimePer1k: coercedMaxCrimePer1k,
@@ -559,6 +561,10 @@ function bootstrap(): void {
         refreshControlPanel();
       }
     },
+    onToggleIncludeHighSpeed: (includeHighSpeed: boolean) => {
+      setState({ includeHighSpeed });
+      void recomputeIsochrone();
+    },
     onToggleTransitLines: (showTransitLines: boolean) => {
       if (showTransitLines === state.showTransitLines) {
         return;
@@ -647,6 +653,7 @@ function bootstrap(): void {
         maxAccessMins: defaults.maxAccessMins,
         maxChanges: defaults.maxChanges,
         includeBuses: defaults.includeBuses,
+        includeHighSpeed: defaults.includeHighSpeed,
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
         maxCrimePer1k: defaults.maxCrimePer1k,
@@ -2030,6 +2037,7 @@ function bootstrap(): void {
       maxAccessMins: state.maxAccessMins,
       maxChanges: state.maxChanges,
       includeBuses: state.includeBuses,
+      includeHighSpeed: state.includeHighSpeed,
     };
   }
 
@@ -2866,6 +2874,7 @@ function bootstrap(): void {
         snapshotNotice: ack.notice,
         hasCycles,
         hasBuses,
+        hasHighSpeed: Boolean(ack.hasHighSpeed),
         hasCrime,
         areaFigures,
         busesLoading: hasBuses,

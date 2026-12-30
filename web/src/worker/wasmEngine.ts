@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
@@ -15,6 +16,7 @@ import {
   findViaStops,
   SATURDAY_AFTERNOON_MASK,
   SATURDAY_LATE_MASK,
+  hasHighSpeedTrips,
   hasTripsInWindow,
   readRouteStops,
   type PassedStop,
@@ -229,20 +231,27 @@ function queryArgs(
   walk: number,
   targetTimeMins: number,
   numDraws: number,
+  maskShift: number,
 ): QueryArgs {
   // Allow the office walk after arriving at work and before boarding for home.
   // The masks match the WINDOW_* constants in router-core.
   switch (trip) {
     case "morning":
-      return [0, targetTimeMins - walk, 1, numDraws, 42n];
+      return [0, targetTimeMins - walk, 1 << maskShift, numDraws, 42n];
     case "evening":
-      return [1, targetTimeMins + walk, 4, numDraws, 42n];
+      return [1, targetTimeMins + walk, 4 << maskShift, numDraws, 42n];
     // Skip the simulated delays on a Saturday, as only the timetabled time is
     // shown.
     case "saturdayAfternoon":
-      return [0, targetTimeMins - walk, SATURDAY_AFTERNOON_MASK, 0, 42n];
+      return [
+        0,
+        targetTimeMins - walk,
+        SATURDAY_AFTERNOON_MASK << maskShift,
+        0,
+        42n,
+      ];
     case "saturdayLate":
-      return [1, targetTimeMins + walk, SATURDAY_LATE_MASK, 0, 42n];
+      return [1, targetTimeMins + walk, SATURDAY_LATE_MASK << maskShift, 0, 42n];
   }
 }
 
@@ -425,6 +434,7 @@ function resolveTripPin(place: PinInput): { pin: PinInput; pinKey: string } {
 export class WasmEngine {
   public readonly hasCycles: boolean;
   public readonly hasCrime: boolean;
+  public readonly hasHighSpeed: boolean;
 
   private readonly router: Router;
   private readonly stops = new Map<string, number>();
@@ -486,6 +496,7 @@ export class WasmEngine {
   ) {
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.timetableBytes = snapshots.timetableBytes;
+    this.hasHighSpeed = hasHighSpeedTrips(this.timetableBytes);
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
     this.neighbourhood = snapshots.neighbourhood;
@@ -829,6 +840,11 @@ export class WasmEngine {
         ? { viaDepartureMins: named.map((stop) => stop.departureMins!) }
         : {}),
     };
+  }
+
+  /** Pick the kind of search: timetables without high-speed trains have one. */
+  private maskShift(includeHighSpeed = true): number {
+    return this.hasHighSpeed && includeHighSpeed ? HIGH_SPEED_SHIFT : 0;
   }
 
   private resolveEffectiveAccessMode(mode?: AccessMode): AccessMode {
@@ -1312,6 +1328,8 @@ export class WasmEngine {
     accessMode: AccessMode,
     maxAccessMins: number,
     maxChanges: MaxChanges,
+    // Quick trips are occasional, so they always allow high-speed trains.
+    maskShift = this.maskShift(),
   ): { lookup: TripLookup; results: readonly TargetTimes[] } {
     const table = this.getCellTable(accessMode);
     const n = table.indices.length;
@@ -1321,6 +1339,7 @@ export class WasmEngine {
         target.snapWalkMins,
         targetTimeMins,
         this.numDraws,
+        maskShift,
       );
       const result = this.router.query_isochrone_with_access(
         target.stop,
@@ -1375,6 +1394,7 @@ export class WasmEngine {
     accessMode: AccessMode,
     maxAccessMins: number,
     maxChanges: MaxChanges,
+    maskShift: number,
   ): TripLookup {
     const targetKey = (targets: readonly Target[] | null) =>
       targets
@@ -1388,6 +1408,7 @@ export class WasmEngine {
       accessMode,
       maxAccessMins,
       maxChanges,
+      maskShift,
     ].join("/");
     const entry = this.cached?.key === key ? this.cached : { key, trips: {} };
     this.cached = entry;
@@ -1402,6 +1423,7 @@ export class WasmEngine {
           accessMode,
           maxAccessMins,
           maxChanges,
+          maskShift,
         );
         const right = this.queryPin(
           b,
@@ -1410,6 +1432,7 @@ export class WasmEngine {
           accessMode,
           maxAccessMins,
           maxChanges,
+          maskShift,
         );
         const max = (x: number | null, y: number | null) =>
           x === null || y === null ? null : Math.max(x, y);
@@ -1432,6 +1455,7 @@ export class WasmEngine {
         accessMode,
         maxAccessMins,
         maxChanges,
+        maskShift,
       );
       return { time: targetTimeMins, lookup, pins: [results] };
     };
@@ -1464,6 +1488,7 @@ export class WasmEngine {
       accessMode,
       maxAccessMins,
       request.maxChanges ?? null,
+      this.maskShift(request.includeHighSpeed),
     );
     const walkCap = directWalkCapMins(maxAccessMins);
     const cells = table.indices.flatMap((h3Index, id) => {
@@ -1522,6 +1547,7 @@ export class WasmEngine {
     const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
     const maxAccessMins = clampMaxAccessMins(request.maxAccessMins, accessMode);
     const maxChanges = request.maxChanges ?? null;
+    const maskShift = this.maskShift(request.includeHighSpeed);
     const walkCap = directWalkCapMins(maxAccessMins);
     const table = this.getCellTable(accessMode);
     // Reuse the map's times, which decide between stations and walking.
@@ -1533,6 +1559,7 @@ export class WasmEngine {
       accessMode,
       maxAccessMins,
       maxChanges,
+      maskShift,
     );
     const { pins } = this.cached!.trips[trip]!;
 
@@ -1548,6 +1575,7 @@ export class WasmEngine {
           target.snapWalkMins,
           timeForTrip(trip, times),
           this.numDraws,
+          maskShift,
         );
         const { hex_routes: hexRoutes, routes: legLists } =
           this.router.hex_routes_with_access!(
@@ -1616,6 +1644,7 @@ export class WasmEngine {
     maxAccessMins?: number,
     quickTripPlaces: readonly PinInput[] = [],
     maxChanges: MaxChanges = null,
+    includeHighSpeed = true,
   ): HexExplanation {
     const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
     const resolvedMaxAccessMins = clampMaxAccessMins(
@@ -1633,12 +1662,14 @@ export class WasmEngine {
     const primaryB = targetsB ? targetsB[0]! : null;
     const [homeLat, homeLng] = table.hexLatLngs[id]!;
     const homebound = isHomebound(trip);
-    const explainTarget = (target: Target) => {
+    const maskShift = this.maskShift(includeHighSpeed);
+    const explainTarget = (target: Target, shift: number) => {
       const args = queryArgs(
         trip,
         target.snapWalkMins,
         timeForTrip(trip, resolvedTimes),
         this.numDraws,
+        shift,
       );
       const exp = this.router.explain_hex_with_access(
         id,
@@ -1689,10 +1720,14 @@ export class WasmEngine {
             ) || fallbackDriver,
       };
     };
-    const explainPin = (targets: readonly Target[]) =>
-      pickTarget(targets.map(explainTarget));
+    const explainPin = (targets: readonly Target[], shift = maskShift) =>
+      pickTarget(targets.map((target) => explainTarget(target, shift)));
     const left = explainPin(targetsA);
     const right = targetsB && explainPin(targetsB);
+    const usesHighSpeed = [left, right].some((pin) => pin?.legs.some(isHighSpeed));
+    const normalA = usesHighSpeed ? explainPin(targetsA, 0) : null;
+    const normalB = normalA && targetsB && explainPin(targetsB, 0);
+    const normalMins = Math.max(normalA?.total ?? Infinity, normalB?.total ?? 0);
     const useB = right && right.total > left.total;
     const primary = useB ? right : left;
     const crime = this.crimeSummary(h3Index);
@@ -1712,7 +1747,22 @@ export class WasmEngine {
         effectiveAccessMode,
         resolvedMaxAccessMins,
         maxChanges,
+        maskShift,
       )(id),
+      ...(normalA && Number.isFinite(normalMins)
+        ? {
+            normalRoute: {
+              mins: normalMins,
+              legs: normalA.legs,
+              walkMins: normalA.walkMins,
+              pinAWalkMins: normalA.walkMins,
+              pinAOfficeWalkMins: normalA.target.snapWalkMins,
+              pinBLegs: normalB?.legs,
+              pinBWalkMins: normalB?.walkMins,
+              pinBOfficeWalkMins: normalB?.target.snapWalkMins,
+            },
+          }
+        : {}),
       ...this.housing(h3Index),
       ...this.priceSample(h3Index),
       ...(crime ? { crime } : {}),

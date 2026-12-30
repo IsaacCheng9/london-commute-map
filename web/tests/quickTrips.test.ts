@@ -577,6 +577,7 @@ describe("quick trips in the app", () => {
       maxAccessMins: 15,
       maxChanges: 1,
       includeBuses: false,
+      includeHighSpeed: false,
       rentBedrooms: "3bed",
       maxRentGbp: 2350,
       maxCrimePer1k: 110,

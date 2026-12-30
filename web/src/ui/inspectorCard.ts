@@ -52,6 +52,7 @@ import {
   getMonthlyTotal,
   getTravelCost,
 } from "./monthlyCost";
+import { describeNormalRoute } from "./normalRoute";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
@@ -906,6 +907,17 @@ export class HexInspectorCard {
     const { flatsHere } = this;
     for (const old of [...this.body.children]) {
       if (old !== flatsHere && old !== this.times) old.remove();
+    }
+    const normalRoute = describeNormalRoute(explanation, pinB !== null, {
+      ...this.travelOptions,
+      times: resolvedTimes,
+      homebound,
+    });
+    if (normalRoute) {
+      const normalLine = document.createElement("p");
+      normalLine.className = "normal-route";
+      normalLine.textContent = normalRoute;
+      flatsHere.before(normalLine);
     }
     flatsHere.before(homeLine, costSection);
     flatsHere.after(...sections);
