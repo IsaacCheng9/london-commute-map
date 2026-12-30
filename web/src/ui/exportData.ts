@@ -1,4 +1,5 @@
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
+import { DEFAULT_RAILCARD, formatRailcard, type Railcard } from "./railcard";
 import { formatMaxChanges, type MaxChanges } from "../worker/types";
 import type { ShortlistArea } from "./shortlistPanel";
 
@@ -9,6 +10,7 @@ export interface ShortlistExportContext {
   readonly rentBedroomsLabel?: string;
   readonly sortLabel?: string;
   readonly officeDays?: number;
+  readonly railcard?: Railcard;
   readonly maxCutoffMins?: number;
   readonly maxChanges?: MaxChanges;
   readonly maxRentGbp?: number | null;
@@ -101,6 +103,20 @@ function formatWorkplaceSummary(
   return first || null;
 }
 
+function formatShortlistHeaders(
+  includeTotal: boolean,
+  includeCrime: boolean,
+): string[] {
+  return [
+    "Rank",
+    "Area",
+    "Commute (min)",
+    "Rent (GBP/mo)",
+    ...(includeTotal ? ["Total cost (GBP/mo)"] : []),
+    ...(includeCrime ? ["Crime (/1k/yr)"] : []),
+  ];
+}
+
 /**
  * Format ranked Top areas shortlist rows as an RFC-4180 CSV document.
  */
@@ -110,9 +126,8 @@ export function formatShortlistCsv(
 ): string {
   const includeCrime =
     context?.hasCrime ?? areas.some((area) => area.crimeRatePer1k > 0);
-  const headers = includeCrime
-    ? ["Rank", "Area", "Commute (min)", "Rent (GBP/mo)", "Crime (/1k/yr)"]
-    : ["Rank", "Area", "Commute (min)", "Rent (GBP/mo)"];
+  const includeTotal = areas.some((area) => area.totalGbp !== undefined);
+  const headers = formatShortlistHeaders(includeTotal, includeCrime);
 
   const rows: string[] = [formatCsvRow(headers)];
   areas.forEach((area, index) => {
@@ -121,6 +136,7 @@ export function formatShortlistCsv(
       formatShortlistAreaLabel(area),
       area.activeMins,
       area.rentGbp > 0 ? area.rentGbp : "",
+      ...(includeTotal ? [area.totalGbp ?? ""] : []),
     ];
     if (includeCrime) {
       const crime = formatCrimeInt(area.crimeRatePer1k);
@@ -141,12 +157,9 @@ export function formatShortlistMarkdown(
 ): string {
   const includeCrime =
     context?.hasCrime ?? areas.some((area) => area.crimeRatePer1k > 0);
-  const headers = includeCrime
-    ? ["Rank", "Area", "Commute (min)", "Rent (GBP/mo)", "Crime (/1k/yr)"]
-    : ["Rank", "Area", "Commute (min)", "Rent (GBP/mo)"];
-  const divider = includeCrime
-    ? "| ---: | --- | ---: | ---: | ---: |"
-    : "| ---: | --- | ---: | ---: |";
+  const includeTotal = areas.some((area) => area.totalGbp !== undefined);
+  const headers = formatShortlistHeaders(includeTotal, includeCrime);
+  const divider = `| ${headers.map((name) => (name === "Area" ? "---" : "---:")).join(" | ")} |`;
 
   const lines: string[] = [];
   const metaParts: string[] = [];
@@ -186,6 +199,10 @@ export function formatShortlistMarkdown(
   if (officeDays !== DEFAULT_OFFICE_DAYS) {
     metaParts.push(formatOfficeDays(officeDays));
   }
+  const railcard = context?.railcard ?? DEFAULT_RAILCARD;
+  if (includeTotal && railcard !== DEFAULT_RAILCARD) {
+    metaParts.push(formatRailcard(railcard));
+  }
   if (context?.sortLabel) {
     metaParts.push(context.sortLabel);
   }
@@ -206,6 +223,7 @@ export function formatShortlistMarkdown(
       formatShortlistAreaLabel(area),
       area.activeMins,
       area.rentGbp > 0 ? area.rentGbp.toLocaleString("en-GB") : "-",
+      ...(includeTotal ? [area.totalGbp?.toLocaleString("en-GB") ?? "-"] : []),
     ];
     if (includeCrime) {
       const crime = formatCrimeInt(area.crimeRatePer1k);

@@ -36,7 +36,7 @@ export const notes = {
   zone: "The zone is the Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. The rate is also compared with other parts of London. Places with many visitors can look worse. Likely ones are marked as a busy area.",
-  best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",
+  best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Total cost ranks by rent, council tax (Band D) and travel together, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   school: "Estimated walking time. " + school,

@@ -135,8 +135,12 @@ function nextHorizonMode(current: ReliabilityMode): ReliabilityMode {
 /** Swap choices that need total costs for the usual ones. */
 function withoutTotals({
   overlayMode,
-}: AppState): Pick<AppState, "overlayMode"> {
-  return { overlayMode: overlayMode === "total" ? "commute" : overlayMode };
+  shortlistSort,
+}: AppState): Pick<AppState, "overlayMode" | "shortlistSort"> {
+  return {
+    overlayMode: overlayMode === "total" ? "commute" : overlayMode,
+    shortlistSort: shortlistSort === "total" ? "rent" : shortlistSort,
+  };
 }
 
 function isMobileViewport(): boolean {
@@ -331,7 +335,7 @@ function bootstrap(): void {
       !state.hasCycles && parsed.accessMode !== "walk"
         ? "walk"
         : parsed.accessMode;
-    const { overlayMode } = lacksTotals(state.areaFigures)
+    const { overlayMode, shortlistSort } = lacksTotals(state.areaFigures)
       ? withoutTotals(parsed)
       : parsed;
     const coercedOverlayMode: MapOverlayMode =
@@ -374,7 +378,7 @@ function bootstrap(): void {
       schoolKey: parsed.schoolKey,
       officeDays: parsed.officeDays,
       railcard: parsed.railcard,
-      shortlistSort: parsed.shortlistSort,
+      shortlistSort,
       shortlistWeights: coercedShortlistWeights,
       overlayMode: coercedOverlayMode,
       showTransitLines: parsed.showTransitLines,
@@ -732,6 +736,7 @@ function bootstrap(): void {
       }
       setState({ shortlistSort });
       refreshControlPanel();
+      void refreshTotals();
     },
     onWeightsChange: (nextWeights: ShortlistWeights) => {
       const sanitized = sanitizeShortlistWeights(nextWeights);
@@ -1709,13 +1714,14 @@ function bootstrap(): void {
     }
   }
 
-  /** Return whether a limit still waits for the totals. */
+  /** Return whether a limit or ranking still waits for the totals. */
   function areasPending(): boolean {
     return (
       areaTotals === null &&
       state.cells.length > 0 &&
       !lacksTotals(state.areaFigures) &&
-      state.areaLimits.maxTotal !== undefined
+      (state.areaLimits.maxTotal !== undefined ||
+        state.shortlistSort === "total")
     );
   }
 
@@ -1739,14 +1745,15 @@ function bootstrap(): void {
   }
 
   /**
-   * Price travel for every area, but only while a limit or the map colours need
-   * it. Return undefined if they do not, or if the settings change before the
-   * answer arrives.
+   * Price travel for every area, but only while a limit, the map colours or the
+   * ranking needs it. Return undefined if it does not, or if the settings
+   * change before the answer arrives.
    */
   async function loadAreaTravel(): Promise<AreaTravel | undefined> {
     const needed =
       state.areaLimits.maxTotal !== undefined ||
-      state.overlayMode === "total";
+      state.overlayMode === "total" ||
+      state.shortlistSort === "total";
     if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
     const { officeDays, railcard } = state;
     const seq = ++travelSeq;
@@ -1770,7 +1777,7 @@ function bootstrap(): void {
     }
   }
 
-  /** Add the total costs to the map once they are ready. */
+  /** Add the total costs to the map and Top areas once they are ready. */
   async function refreshTotals(): Promise<void> {
     if (state.areaTravel || state.cells.length === 0) return;
     const areaTravel = await loadAreaTravel();
@@ -1803,6 +1810,8 @@ function bootstrap(): void {
       maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
       hasCrime: state.hasCrime,
       allowedAreas,
+      areaTotals,
+      totalsUnavailable: lacksTotals(state.areaFigures),
       areaLimitsLabel: allowedAreas
         ? describeAreaLimits(
             state.areaFigures,
@@ -1813,6 +1822,7 @@ function bootstrap(): void {
       sortBy: state.shortlistSort,
       weights: state.shortlistWeights,
       officeDays: state.officeDays,
+      railcard: state.railcard,
       coupleMode: state.coupleMode,
       workplaceLabel: state.pinA.label,
       secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
@@ -2469,7 +2479,7 @@ function bootstrap(): void {
       const coercedAccessMode: AccessMode =
         !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
       const areaFigures = ack.areaFigures ?? null;
-      const { overlayMode } = lacksTotals(areaFigures)
+      const { overlayMode, shortlistSort } = lacksTotals(areaFigures)
         ? withoutTotals(state)
         : state;
       const coercedOverlayMode: MapOverlayMode =
@@ -2495,6 +2505,7 @@ function bootstrap(): void {
         accessMode: coercedAccessMode,
         overlayMode: coercedOverlayMode,
         maxCrimePer1k: coercedMaxCrimePer1k,
+        shortlistSort,
         shortlistWeights: coercedShortlistWeights,
       });
       mapController.setTransitNetwork(ack.transitNetwork ?? null);

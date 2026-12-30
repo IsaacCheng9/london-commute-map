@@ -1,5 +1,6 @@
 import { explain, notes } from "./figureInfo";
 import { cellToLatLng } from "h3-js";
+import { NO_TOTALS_TITLE } from "../map/areaLimits";
 import {
   MAX_CRIME_FILTER_OPTIONS,
   isWithinCrimeLimit,
@@ -26,12 +27,13 @@ import {
   type ShortlistExportContext,
 } from "./exportData";
 import { formatHousing } from "./housing";
+import type { Railcard } from "./railcard";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 
-export type ShortlistSortBy = "best" | "rent" | "commute";
+export type ShortlistSortBy = "best" | "rent" | "commute" | "total";
 
 export type ShortlistWeightPresetId =
   | "balanced"
@@ -89,6 +91,8 @@ export interface ShortlistArea {
   readonly walkMins: number | null;
   readonly accessMode: ResolvedAccessMode | null;
   readonly rentGbp: number;
+  /** Rent, council tax and travel, left out unless all are known. */
+  readonly totalGbp?: number;
   readonly crimeRatePer1k: number;
   readonly lat: number;
   readonly lon: number;
@@ -105,6 +109,8 @@ export interface BuildTopAreasShortlistOptions {
   readonly weights?: ShortlistWeights;
   readonly limit?: number;
   readonly allowedAreas?: ReadonlySet<string> | null;
+  /** Monthly total by area where known, or null until worked out. */
+  readonly areaTotals?: ReadonlyMap<string, number> | null;
 }
 
 export interface ShortlistPanelHandlers {
@@ -127,11 +133,15 @@ export interface ShortlistPanelViewState {
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
   readonly allowedAreas?: ReadonlySet<string> | null;
-  /** Describe the school, park and air limits when any apply. */
+  readonly areaTotals?: ReadonlyMap<string, number> | null;
+  /** Say when the data lacks a part of the total, so it cannot rank by it. */
+  readonly totalsUnavailable?: boolean;
+  /** Describe the area limits when any apply. */
   readonly areaLimitsLabel?: string;
   readonly sortBy?: ShortlistSortBy;
   readonly weights?: ShortlistWeights;
   readonly officeDays?: number;
+  readonly railcard?: Railcard;
   readonly coupleMode: boolean;
   readonly workplaceLabel?: string;
   readonly secondWorkplaceLabel?: string;
@@ -250,6 +260,17 @@ function compareEffectiveRent(aRentGbp: number, bRentGbp: number): number {
   return compareNumberAsc(effectiveRent(aRentGbp), effectiveRent(bRentGbp));
 }
 
+/** Compare rents, or totals when ranking by total cost. */
+function compareCost(
+  a: CandidateArea,
+  b: CandidateArea,
+  sortBy: ShortlistSortBy,
+): number {
+  return sortBy === "total"
+    ? compareNumberAsc(a.totalGbp!, b.totalGbp!)
+    : compareEffectiveRent(a.rentGbp, b.rentGbp);
+}
+
 function compareEffectiveCrime(
   aCrimeRatePer1k: number,
   bCrimeRatePer1k: number,
@@ -289,7 +310,7 @@ function compareWithinStation(
     );
   }
   return (
-    compareEffectiveRent(a.rentGbp, b.rentGbp) ||
+    compareCost(a, b, sortBy) ||
     a.activeMins - b.activeMins ||
     compareNumberAsc(a.walkSort, b.walkSort) ||
     a.hexId.localeCompare(b.hexId)
@@ -314,7 +335,7 @@ function compareAcrossStations(
     );
   }
   return (
-    compareEffectiveRent(a.rentGbp, b.rentGbp) ||
+    compareCost(a, b, sortBy) ||
     a.activeMins - b.activeMins ||
     a.stationName.localeCompare(b.stationName) ||
     compareNumberAsc(a.walkSort, b.walkSort) ||
@@ -450,6 +471,11 @@ export function buildTopAreasShortlist(
       continue;
     }
 
+    const totalGbp = options.areaTotals?.get(cell.h3Index);
+    if (sortBy === "total" && totalGbp === undefined) {
+      continue;
+    }
+
     const rawCrime = hasCrime ? (cell.crimeRatePer1k ?? 0) : 0;
     const crimeRatePer1k =
       Number.isFinite(rawCrime) && rawCrime > 0 ? rawCrime : 0;
@@ -477,6 +503,7 @@ export function buildTopAreasShortlist(
       accessMode,
       walkSort: walkMins ?? Number.POSITIVE_INFINITY,
       rentGbp,
+      ...(totalGbp === undefined ? {} : { totalGbp }),
       crimeRatePer1k,
       bestScore: 0,
     });
@@ -513,6 +540,7 @@ export function buildTopAreasShortlist(
       walkMins: item.walkMins,
       accessMode: item.accessMode,
       rentGbp: item.rentGbp,
+      ...(item.totalGbp === undefined ? {} : { totalGbp: item.totalGbp }),
       crimeRatePer1k: item.crimeRatePer1k,
       lat,
       lon,
@@ -522,8 +550,8 @@ export function buildTopAreasShortlist(
 
 /**
  * Collapsible floating shortlist drawer highlighting the best-matching,
- * cheapest, or fastest reachable station neighbourhoods under the active
- * filters.
+ * cheapest, or fastest reachable station neighbourhoods, or those with the
+ * lowest total cost, under the active filters.
  */
 export class ShortlistPanel {
   private readonly root: HTMLElement;
@@ -537,6 +565,7 @@ export class ShortlistPanel {
   private readonly sortBestBtn: HTMLButtonElement;
   private readonly sortCheapestBtn: HTMLButtonElement;
   private readonly sortFastestBtn: HTMLButtonElement;
+  private readonly sortTotalBtn: HTMLButtonElement;
   private readonly weightsSection: HTMLDivElement;
   private readonly weightPresetButtons = new Map<
     ShortlistWeightPresetId,
@@ -682,10 +711,19 @@ export class ShortlistPanel {
       this.setSortBy("commute"),
     );
 
+    this.sortTotalBtn = document.createElement("button");
+    this.sortTotalBtn.type = "button";
+    this.sortTotalBtn.className = "shortlist-sort__btn";
+    this.sortTotalBtn.dataset.shortlistSort = "total";
+    this.sortTotalBtn.textContent = "Total cost";
+    this.sortTotalBtn.setAttribute("aria-pressed", "false");
+    this.sortTotalBtn.addEventListener("click", () => this.setSortBy("total"));
+
     sortGroup.append(
       this.sortBestBtn,
       this.sortCheapestBtn,
       this.sortFastestBtn,
+      this.sortTotalBtn,
     );
 
     // Best match weight presets and collapsible fine-tune sliders (shown only for Best match).
@@ -948,6 +986,9 @@ export class ShortlistPanel {
     this.crimeFilterRow.hidden = !hasCrime;
     this.syncWeightsControls();
 
+    this.sortTotalBtn.disabled = Boolean(view.totalsUnavailable);
+    this.sortTotalBtn.title = view.totalsUnavailable ? NO_TOTALS_TITLE : "";
+
     const mapPickActive = Boolean(view.mapPickActive);
     if (mapPickActive && this.expanded) {
       this.collapse(false);
@@ -1046,7 +1087,9 @@ export class ShortlistPanel {
         ? "Best match"
         : this.sortBy === "commute"
           ? "Fastest"
-          : "Cheapest";
+          : this.sortBy === "total"
+            ? "Total cost"
+            : "Cheapest";
     return {
       workplaceLabel: view.workplaceLabel,
       secondWorkplaceLabel: view.coupleMode
@@ -1056,6 +1099,7 @@ export class ShortlistPanel {
       rentBedroomsLabel: formatRentBedroomShortLabel(view.rentBedrooms),
       sortLabel,
       officeDays: view.officeDays,
+      railcard: view.railcard,
       maxCutoffMins: view.maxCutoffMins,
       maxChanges: view.maxChanges,
       maxRentGbp: view.maxRentGbp,
@@ -1183,6 +1227,9 @@ export class ShortlistPanel {
     this.sortCheapestBtn.setAttribute("aria-pressed", String(isCheapest));
     this.sortFastestBtn.classList.toggle("is-active", isFastest);
     this.sortFastestBtn.setAttribute("aria-pressed", String(isFastest));
+    const isTotal = this.sortBy === "total";
+    this.sortTotalBtn.classList.toggle("is-active", isTotal);
+    this.sortTotalBtn.setAttribute("aria-pressed", String(isTotal));
   }
 
   private syncCrimeFilterButtons(): void {
@@ -1216,6 +1263,7 @@ export class ShortlistPanel {
       maxCrimePer1k: activeMaxCrime,
       hasCrime,
       allowedAreas: this.view.allowedAreas,
+      areaTotals: this.view.areaTotals,
       sortBy: this.sortBy,
       weights: this.weights,
     });
@@ -1337,7 +1385,20 @@ export class ShortlistPanel {
             : "shortlist-row__rent";
       rentEl.textContent = formatHousing(area.rentGbp, "/mo");
 
-      rowBtn.append(rankEl, mainEl, rentEl);
+      const costEl = document.createElement("span");
+      costEl.className = "shortlist-row__cost";
+      costEl.append(rentEl);
+      if (area.totalGbp !== undefined) {
+        const totalEl = document.createElement("span");
+        totalEl.className =
+          this.sortBy === "total"
+            ? "shortlist-row__total is-primary"
+            : "shortlist-row__total";
+        totalEl.textContent = `\u00a3${area.totalGbp.toLocaleString("en-GB")} total`;
+        costEl.append(totalEl);
+      }
+
+      rowBtn.append(rankEl, mainEl, costEl);
       rowBtn.addEventListener("click", () => {
         this.collapse(true);
         this.handlers.onSelectArea(area);

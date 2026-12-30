@@ -1254,6 +1254,7 @@ describe("ShortlistPanel", () => {
       "Best match",
       "Cheapest",
       "Fastest",
+      "Total cost",
     ]);
     const [bestBtn, cheapestBtn, fastestBtn] = sortButtons;
     expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");

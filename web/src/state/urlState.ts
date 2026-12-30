@@ -76,6 +76,7 @@ const SHORTLIST_SORTS: readonly ShortlistSortBy[] = [
   "best",
   "rent",
   "commute",
+  "total",
 ];
 const DEFAULT_STATE = createInitialAppState();
 

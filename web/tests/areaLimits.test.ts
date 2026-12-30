@@ -16,7 +16,7 @@ import {
   parseUrlState,
   serializeUrlState,
 } from "../src/state/urlState";
-import { formatShortlistMarkdown } from "../src/ui/exportData";
+import { formatShortlistCsv, formatShortlistMarkdown } from "../src/ui/exportData";
 import { getAreaTotals, getAreaTravel } from "../src/ui/monthlyCost";
 import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
@@ -192,6 +192,80 @@ describe("area limits on the map, count and shortlist", () => {
     expect(
       formatShortlistMarkdown(areas, { areaLimitsLabel: "Park within 10 min" }),
     ).toContain("### Top areas (Park within 10 min)");
+  });
+});
+
+describe("total cost in Top areas and exports", () => {
+  const engine = new LondonDemoEngine();
+  const { cells } = engine.computeIsochrone({
+    requestId: 1,
+    maxCutoffMins: 60,
+    mode: "p90",
+    trip: "morning",
+    pinA: hubToPinInput(getOfficeHub("kings_cross")),
+    pinB: null,
+  });
+  const [first, second, third] = cells.filter((c) => c.nearestStationId);
+  const make = (cell: typeof first, h3Index: string, station: string, rent: number) => ({
+    ...cell!,
+    h3Index,
+    p90Mins: 20,
+    bestStationId: station,
+    bestStationName: station,
+    medianRent1BedGbp: rent,
+  });
+  const areas = [
+    make(first, "89194ad14d3ffff", "Dear Travel", 1400),
+    make(second, "89194e699c3ffff", "Cheap Travel", 1500),
+    make(third, "89194ad32c7ffff", "Not Known", 1300),
+  ];
+  const areaTotals = new Map([
+    ["89194ad14d3ffff", 2000],
+    ["89194e699c3ffff", 1850],
+  ]);
+  const build = (sortBy: "rent" | "total", totals: typeof areaTotals | null) =>
+    buildTopAreasShortlist(areas, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy,
+      areaTotals: totals,
+    });
+
+  it("ranks by total, leaves out unknown totals, and keeps Cheapest on rent", () => {
+    expect(build("total", areaTotals).map((a) => [a.stationName, a.totalGbp])).toEqual([
+      ["Cheap Travel", 1850],
+      ["Dear Travel", 2000],
+    ]);
+    expect(build("rent", areaTotals).map((a) => [a.stationName, a.totalGbp])).toEqual([
+      ["Not Known", undefined],
+      ["Dear Travel", 2000],
+      ["Cheap Travel", 1850],
+    ]);
+  });
+
+  it("adds a total column only when a total is known", () => {
+    const listed = build("rent", areaTotals);
+    const context = { hasCrime: false, railcard: "anytime" } as const;
+    expect(formatShortlistCsv(listed, context).split("\r\n")).toEqual([
+      "Rank,Area,Commute (min),Rent (GBP/mo),Total cost (GBP/mo)",
+      "1,Not Known,20,1300,",
+      "2,Dear Travel,20,1400,2000",
+      "3,Cheap Travel,20,1500,1850",
+    ]);
+    expect(formatShortlistMarkdown(listed, context).split("\n")).toEqual([
+      "### Top areas (with railcard)",
+      "",
+      "| Rank | Area | Commute (min) | Rent (GBP/mo) | Total cost (GBP/mo) |",
+      "| ---: | --- | ---: | ---: | ---: |",
+      "| 1 | Not Known | 20 | 1,300 | - |",
+      "| 2 | Dear Travel | 20 | 1,400 | 2,000 |",
+      "| 3 | Cheap Travel | 20 | 1,500 | 1,850 |",
+    ]);
+    const without = build("rent", null);
+    expect(formatShortlistCsv(without, context)).not.toContain("Total");
+    expect(formatShortlistMarkdown(without, context)).not.toContain("railcard");
   });
 });
 
@@ -519,6 +593,7 @@ describe("area limits in the app", () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}`);
     expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    expect(document.querySelector(".shortlist-row__total")).toBeNull();
 
     sent.length = 0;
     overlayBtn("total").click();
@@ -587,6 +662,29 @@ describe("area limits in the app", () => {
     expect(drawnTotals()).toEqual(anyRoute);
   });
 
+  it("ranks Top areas by total cost, and empties them while prices update", async () => {
+    await start("");
+    el(".shortlist-toggle").click();
+    const totalsShown = () =>
+      [...document.querySelectorAll(".shortlist-row__total")].map((row) =>
+        Number(row.textContent!.replace(/\D/g, "")),
+      );
+    el('[data-shortlist-sort="total"]').click();
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
+    expect(el(".shortlist-empty").textContent).toContain("Updating");
+    expect(el("#control-panel").textContent).toContain("Updating");
+    await settle();
+    expect(window.location.search).toBe("?sort=total");
+    const shown = totalsShown();
+    expect(shown.length).toBeGreaterThan(3);
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(shown[0]).toBe(
+      Math.min(...drawn.at(-1)!.features
+        .filter(({ properties: p }) => p.reachable && p.totalGbp > 0)
+        .map(({ properties: p }) => p.totalGbp)),
+    );
+  });
+
   it("lists no area that a new total cost limit may still remove", async () => {
     await start("");
     el(".shortlist-toggle").click();
@@ -594,18 +692,23 @@ describe("area limits in the app", () => {
     choose("maxTotal", "1750");
     expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
     await settle();
-    expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
+    const rows = [...document.querySelectorAll(".shortlist-row__total")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(Number(row.textContent!.replace(/\D/g, ""))).toBeLessThanOrEqual(1750);
+    }
   });
 
   it.each([
     ["the data has no council tax", { ...figures, councilTaxBandDGbp: undefined }, true],
     ["the engine cannot price areas", figures, false],
   ])("turns total costs off when %s", async (_, served, canPrice) => {
-    await start("?maxTotal=2000&overlay=total", served, canPrice);
+    await start("?maxTotal=2000&overlay=total&sort=total", served, canPrice);
     expect(placeholder("maxTotal")).toBe("Limit not available");
     expect(overlayBtn("total").disabled).toBe(true);
     expect(overlayBtn("total").title).toBe("Total cost unavailable in this snapshot");
     expect(overlayBtn("commute").classList).toContain("is-active");
+    expect(el<HTMLButtonElement>('[data-shortlist-sort="total"]').disabled).toBe(true);
     expect(el<HTMLButtonElement>('[data-mobile-chip="overlay-total"]').disabled).toBe(true);
     expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
     expect(count()).not.toContain("Updating");
