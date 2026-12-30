@@ -49,6 +49,9 @@ export const BUS_TRAM_PASS_GBP = 100.3;
 /** Adult pay as you go bus or tram fare in GBP, from the same page and date. */
 export const BUS_TRAM_FARE_GBP = 1.85;
 
+/** Most that buses and trams cost in a day, with or without rail trips. */
+export const BUS_TRAM_DAILY_CAP_GBP = 5.55;
+
 /** The Hopper fare makes more buses and trams free for an hour. */
 const HOPPER_MINS = 60;
 
@@ -76,7 +79,7 @@ export const PEAK_FARE_GBP: PricesByZone = {
  * Adult peak daily caps in GBP by highest zone, starting at Zone 1. They cover
  * buses and trams too, and come from the same PDF as the Travelcards.
  *
- * Leave out the weekly caps and the daily bus and tram cap. A monthly ticket
+ * Leave out the weekly caps that cover every zone of a trip. A monthly ticket
  * costs 3.84 weekly caps and a month has 4.33 weeks, so the ticket is already
  * cheaper by the time one of those applies.
  */
@@ -142,9 +145,8 @@ function getFareException(
   // Elizabeth line stations beyond Zone 6 have their own fares. The Overground
   // from Kenton to Wembley Central is also 10p cheaper to Euston, which is too
   // small to lose the price over.
-  return stop.startsWith("Heathrow") || parseInt(zone, 10) > 6
-    ? `Special fares apply at ${stop}`
-    : null;
+  if (stop.startsWith("Heathrow")) return `Special fares apply at ${stop}`;
+  return parseInt(zone, 10) > 6 ? `Fare not confirmed for ${stop}` : null;
 }
 
 /** Count the fares for buses and trams boarded at these times in minutes. */
@@ -218,7 +220,7 @@ export function getRouteTravelCost(
     rides.some((leg) => leg.mode === mode),
   );
   const busFares = countBusFares(boardings) + countBusFares(homeBoardings);
-  let dailyGbp = busFares * BUS_TRAM_FARE_GBP;
+  let dailyGbp = Math.min(busFares * BUS_TRAM_FARE_GBP, BUS_TRAM_DAILY_CAP_GBP);
   let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
   if (railZones.length > 0) {
     for (const stops of railJourneys) {

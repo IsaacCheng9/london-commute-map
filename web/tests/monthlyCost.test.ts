@@ -219,8 +219,7 @@ describe("caps", () => {
         );
       });
     });
-    // Compare the bus and tram caps of 5.55 a day and 26.10 a week.
-    expect((5 * 5.55 * 52) / 12).toBeGreaterThan(BUS_TRAM_PASS_GBP);
+    // Compare the bus and tram cap of 26.10 a week.
     expect((26.1 * 52) / 12).toBeGreaterThan(BUS_TRAM_PASS_GBP);
     // A tram can need a wider Travelcard than the cap, but five days at the
     // Zones 1-2 daily cap stay below the weekly one.
@@ -332,6 +331,17 @@ describe("getRouteTravelCost", () => {
     expect(getRouteTravelCost(legs, 5).gbp).toBe(156);
   });
 
+  it("limits buses to their daily cap before adding rail fares", () => {
+    // Two bus fares each way would be 7.40 a day but stop at 5.55. With two
+    // rail fares of 2.30 that is 10.15 a day, against a 271.50 Travelcard.
+    const ride = leg("A (Bus)", "B (Bus)", [], "bus", 61);
+    const legs = [ride, walk, ride, leg("Amersham", "Chalfont & Latimer")];
+    expect(getRouteTravelCost(legs, 5)).toEqual({
+      gbp: 219.92,
+      note: "Pay as you go, Zones 8-9 + bus",
+    });
+  });
+
   it("charges two rail fares when a bus separates them", () => {
     // 2.30 + 1.85 + 2.10 a trip is 270.83 a month, against 271.50.
     const legs = [
@@ -424,17 +434,24 @@ describe("getRouteTravelCost", () => {
     ).toEqual({ gbp: null, note });
   });
 
-  it("gives no price where TfL charges special fares", () => {
+  it("gives no price where TfL's zone fares may not apply", () => {
     const price = (from: string, to: string, mode: TransitMode) =>
       getRouteTravelCost([leg(from, to, [], mode)], 5);
     expect(price("Heathrow Terminal 5", "Paddington", "elizabeth")).toEqual({
       gbp: null,
       note: "Special fares apply at Heathrow Terminal 5",
     });
-    expect(price("Watford High Street", "Euston", "overground")).toEqual({
-      gbp: null,
-      note: "Special fares apply at Watford High Street",
-    });
+    for (const [stop, terminus] of [
+      ["Carpenders Park", "Euston"],
+      ["Watford High Street", "Euston"],
+      ["Theobalds Grove", "Liverpool Street"],
+      ["Cheshunt", "Liverpool Street"],
+    ] as const) {
+      expect(price(stop, terminus, "overground")).toEqual({
+        gbp: null,
+        note: `Fare not confirmed for ${stop}`,
+      });
+    }
     // The Tube to Heathrow and TfL trains inside Zone 6 use the normal fares.
     expect(price("Heathrow Terminal 5", "Holborn", "tube").gbp).toBe(255.67);
     expect(price("Romford", "Liverpool Street", "elizabeth").gbp).toBe(255.67);
