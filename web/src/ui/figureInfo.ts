@@ -22,6 +22,8 @@ export const notes = {
   fragility:
     "Fragility is how many minutes a bad day (P90) adds to the timetable.",
   rent: "Estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
+  rentTrend:
+    "How private rents have changed across the whole borough, not just this area. It covers existing tenancies as well as new ones, so advertised rents can move faster. Some boroughs have few homes in the sample, so the one-year figure can jump around and the five-year one is a better guide. From the Office for National Statistics. Not available for the City of London or outside Greater London.",
   price:
     "The middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
   tax: "The yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",

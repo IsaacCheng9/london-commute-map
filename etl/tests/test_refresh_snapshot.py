@@ -2088,6 +2088,7 @@ def test_orchestration_with_mocked_build_and_publish_and_cli_summary(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Verify main() wires flags to build/publish and writes summary."""
+    monkeypatch.setattr(rs, "resolve_rent_trends", lambda **_: None)
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
         [
@@ -6571,6 +6572,7 @@ def test_refresh_snapshot_writes_summary_when_mirror_upload_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Keep published snapshot and write summary if mirror upload fails."""
+    monkeypatch.setattr(rs, "resolve_rent_trends", lambda **_: None)
     archive_path = _write_tfl_archive(
         tmp_path / "source_timetables.zip",
         [

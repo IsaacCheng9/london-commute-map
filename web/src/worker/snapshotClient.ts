@@ -1,4 +1,5 @@
 import { getResolution, isValidCell } from "h3-js";
+import { parseRentTrends, type RentTrend } from "./rentTrends";
 
 export type SnapshotMagic =
   | "LCMT"
@@ -169,6 +170,7 @@ export interface SnapshotManifest {
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
   readonly hasNeighbourhood?: boolean;
+  readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   readonly sources?: Readonly<Record<string, string>>;
 }
 
@@ -999,6 +1001,8 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     }
   }
 
+  const rentTrends = parseRentTrends(raw.rentTrends);
+
   return {
     schemaVersion: SNAPSHOT_MANIFEST_SCHEMA_VERSION,
     snapshotId,
@@ -1012,6 +1016,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(hasBuses !== undefined ? { hasBuses } : {}),
     ...(hasCrime !== undefined ? { hasCrime } : {}),
     ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
+    ...(rentTrends ? { rentTrends } : {}),
     ...(sources ? { sources } : {}),
   };
 }

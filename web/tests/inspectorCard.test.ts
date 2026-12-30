@@ -11,6 +11,7 @@ import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
+import type { RentTrend } from "../src/worker/rentTrends";
 import type {
   HexExplanation,
   ResolvedPin,
@@ -1550,6 +1551,29 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(container.querySelector(".inspector-housing button")).toBeNull();
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
     expect(container.querySelector('[data-neighbourhood-row="amenities"] button')).not.toBeNull();
+    card.dispose();
+  });
+
+  it("shows borough rent changes, says when ONS has none, and hides them for old snapshots", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const render = (boroughRentTrend?: RentTrend | null) => {
+      card.render(makeExplanation({
+        neighbourhood: { boroughName: "Camden", parkWalkMins: 2, boroughRentTrend },
+      }), "p90", "morning", PIN_A, null, "wasm");
+      return container.querySelector('[data-neighbourhood-row="rent-trend"]');
+    };
+
+    const row = render({ month: "2026-11", oneYearPct: 3.9, fiveYearPct: 39.1 });
+    expect(row?.querySelector("dt")?.textContent).toBe("Borough rents");
+    expect(row?.querySelector("dd")?.textContent).toBe(
+      "+39% in 5 years \u00b7 +4% in a year (to\u00a0Nov\u00a02026)",
+    );
+    expect(row?.querySelector("button")?.getAttribute("aria-description")).toContain(
+      "whole borough, not just this area",
+    );
+    expect(render(null)?.querySelector("dd")?.textContent).toBe("Not available");
+    expect(render(undefined)).toBeNull();
     card.dispose();
   });
 

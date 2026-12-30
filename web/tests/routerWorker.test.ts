@@ -6749,6 +6749,44 @@ describe("routerWorker message handler", () => {
       bundle,
     );
 
+    // Show borough rents only when the snapshot has them and knows boroughs.
+    const wandsworth = { month: "2026-11", oneYearPct: 2.9, fiveYearPct: 36.5 };
+    const trendIn = (hex: string, overrides: Partial<RemoteSnapshotBundle>) =>
+      new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        {
+          ...bundle,
+          manifest: {
+            schemaVersion: 1,
+            snapshotId: "test",
+            builtAtUtc: "2026-12-30T00:00:00Z",
+            modes: ["Tube"],
+            coverageNote: "Test",
+            stations: 3,
+            hexes: 3,
+            delayProfiles: 0,
+            rentTrends: new Map([["Wandsworth", wandsworth]]),
+          },
+          ...overrides,
+        },
+      ).explainHex(hex, "p90", "morning", hubToPinInput(soho), null)
+        .neighbourhood?.boroughRentTrend;
+    expect(trendIn(homeHex, {})).toEqual(wandsworth);
+    expect(trendIn(sohoHex, {})).toBeNull();
+    expect(trendIn(homeHex, { manifest: undefined })).toBeUndefined();
+    expect(
+      trendIn(homeHex, {
+        neighbourhood: {
+          ...bundle.neighbourhood!,
+          boroughNameIdx: new Uint16Array(3),
+        },
+      }),
+    ).toBeUndefined();
+    queryIso.mockClear();
+
     // Zero startup queries for quickTrips.
     expect(queryIso).not.toHaveBeenCalled();
 
