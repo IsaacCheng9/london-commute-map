@@ -12,6 +12,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
 | [`crime build`](#street-crime) | Builds `crime.bin`, normalised Greater London street crime rates | No |
+| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin`, Greater London council tax, amenities, broadband and air quality | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
 | [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
@@ -241,9 +242,27 @@ uv run commute-etl crime build \
 - `--population-source` downloads ONS Census 2021 TS001 (`census2021-ts001.zip`) by default or reads a local `.zip`, `.csv` or `.parquet` file.
 - `LCMC` v1 stores a 16-byte header (`<4sHHIHH`) and 22 bytes per strictly ascending H3 Res-9 cell: annualised residential-relevant rate per 1,000 residents (8 categories split into violence/weapons, ASB/public order/criminal damage, burglary/robbery and vehicle crime), all-category total rate, 4 category bucket rates, London residential percentile (`1..=100`, `0` = no data) and a high-footfall warning flag (`1 << 0`, set when non-residential share is at least 40%, residential rate is at least 250 per 1,000 residents, or matched resident population is under 500). Hexes with no directly observed street crime fall back to the nearest LSOA centroid within 1 km.
 
+## Neighbourhood Data
+
+Build `neighbourhood.bin` (`LCMN` v1) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms, Ofcom Connected Nations broadband and Defra PCM air quality (NO2 and PM2.5):
+
+```bash
+uv run commute-etl neighbourhood build \
+  --walks-bin ../data/h3_walks.bin \
+  --buses-walks-bin ../data/h3_walks_buses.bin \
+  --cycles-walks-bin ../data/h3_cycles.bin \
+  --onspd-path ../data/housing/postcodes.parquet \
+  --osm-path ../data/osm/greater-london-latest.osm.pbf \
+  --cache-dir ../.cache/neighbourhood \
+  --output ../data/neighbourhood.bin
+```
+
+- `--onspd-path` enables borough, outcode, council tax (`--council-tax-source`, defaulting to MHCLG Table 10) and broadband (`--broadband-coverage-source`, defaulting to Ofcom Connected Nations, plus optional `--broadband-performance-source`). When omitted, those layers are skipped and only OSM amenities (`--osm-path`) and Defra PCM air quality (`--no2-source` / `--pm25-source`) are populated.
+- `LCMN` v1 stores a 16-byte header (`<4sHHII`), 24 bytes per strictly ascending H3 Res-9 cell (borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3) and a UTF-8 string table.
+
 ## Packaging and Publishing Snapshots
 
-`snapshot build` assembles and cross-validates the snapshot files (`timetable.bin`, `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin`, optional `crime.bin` and `manifest.json`) in one directory:
+`snapshot build` assembles and cross-validates the snapshot files (`timetable.bin`, `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin`, optional `crime.bin`, optional `neighbourhood.bin` and `manifest.json`) in one directory:
 
 ```bash
 uv run commute-etl snapshot build \
@@ -264,10 +283,11 @@ uv run commute-etl snapshot build \
 - Pass one or more `--osm` extracts (repeatable) or a pre-built `--walks-bin`; add `--build-cycles` (requires `--osm`) or a pre-built `--cycles-bin` to include `h3_cycles.bin`.
 - Add `--build-buses` (requires `--tfl-archive`), or pass pre-built `--buses-timetable-bin` and `--buses-walks-bin` together, to bundle `timetable_buses.bin` (rail plus H3 Res-9 stop-clustered TfL buses with calibrated `"Bus"` delay profiles) and `h3_walks_buses.bin` (baseline rail walks plus 1-ring bus walks), setting `"hasBuses": true` in `manifest.json` and extending the rent hex filter union to bus-unlocked hexes. When passing pre-built bus binaries, provide the same rail delay inputs that were used to build them so delay profile IDs stay aligned.
 - Add `--build-crime` (optionally with `--police-source`, `--population-source`, `--crime-cache-dir` and `--crime-months`) or a pre-built `--crime-bin` to bundle `crime.bin` (`LCMC` v1) across the union of walk, cycle and bus hex grids, setting `"hasCrime": true` and a `"crime"` provenance entry in `manifest.json`.
+- Add `--build-neighbourhood` (reusing `--osm` and `--postcodes` automatically, or overriding with `--neighbourhood-osm`, `--neighbourhood-onspd`, `--neighbourhood-council-tax-source`, `--neighbourhood-no2-source`, `--neighbourhood-pm25-source`, `--neighbourhood-broadband-coverage-source`, `--neighbourhood-broadband-performance-source` and `--neighbourhood-cache-dir`) or a pre-built `--neighbourhood-bin` to bundle `neighbourhood.bin` (`LCMN` v1) across the union of walk, cycle and bus hex grids, setting `"hasNeighbourhood": true` and a `"neighbourhood"` provenance entry in `manifest.json`.
 - Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`; when omitted, valid empty binaries are written.
 - `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
 
-`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). Publishing a snapshot without cycles, buses or crime also deletes any existing `h3_cycles.bin`, `timetable_buses.bin`, `h3_walks_buses.bin` or `crime.bin` under the target prefixes.
+`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). Publishing a snapshot without cycles, buses, crime or neighbourhood also deletes any existing `h3_cycles.bin`, `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin` or `neighbourhood.bin` under the target prefixes.
 
 ```bash
 uv run commute-etl snapshot publish \
@@ -279,7 +299,7 @@ uv run commute-etl snapshot publish \
 
 Drop `--dry-run` to perform the upload (using the `R2_*` credentials below).
 
-For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), caches the Greater London OSM extract (`--osm-cache`), optionally builds `h3_cycles.bin` (`--build-cycles`), `timetable_buses.bin` + `h3_walks_buses.bin` (`--build-buses`) and `crime.bin` (`--build-crime`, or preserves `<prefix>/latest/crime.bin` from R2 unless `--crime-bin` or `--no-reuse-r2-crime` is set), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `TFL_SERVICE_STATUS_SOURCE` and `TFL_OPERATED_SOURCE` (or matching workflow dispatch inputs). Scheduled weekly runs pass `--build-cycles`, `--build-buses` and `--build-crime` by default; manual runs can toggle `build_cycles`, `build_buses` and `build_crime` (disabling any removes stale copies under the target prefixes on non-dry-run publish). If a remote `--build-crime` download or archive check fails during a refresh, the script logs a warning and falls back to reusing `<prefix>/latest/crime.bin` from R2 (or omits `crime.bin` if none exists); passing `--no-reuse-r2-crime` alongside `--build-crime` also disables this R2 outage fallback so publishing after an outage omits `crime.bin` and removes any existing copy.
+For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive, pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), caches the Greater London OSM extract (`--osm-cache`), optionally builds `h3_cycles.bin` (`--build-cycles`), `timetable_buses.bin` + `h3_walks_buses.bin` (`--build-buses`), `crime.bin` (`--build-crime`, or preserves `<prefix>/latest/crime.bin` from R2 unless `--crime-bin` or `--no-reuse-r2-crime` is set) and `neighbourhood.bin` (`--build-neighbourhood`, reusing the resolved OSM extract and optional `--neighbourhood-onspd`, or preserving `<prefix>/latest/neighbourhood.bin` from R2 unless `--neighbourhood-bin` or `--no-reuse-r2-neighbourhood` is set), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE` and `NEIGHBOURHOOD_ONSPD_SOURCE` (or matching workflow dispatch inputs). Scheduled weekly runs pass `--build-cycles`, `--build-buses`, `--build-crime` and `--build-neighbourhood` by default; manual runs can toggle `build_cycles`, `build_buses`, `build_crime` and `build_neighbourhood` (disabling any removes stale copies under the target prefixes on non-dry-run publish). If a remote `--build-crime` or `--build-neighbourhood` download or data check fails during a refresh, the script logs a warning and falls back to reusing `<prefix>/latest/crime.bin` or `<prefix>/latest/neighbourhood.bin` from R2 (or omits it if none exists); passing `--no-reuse-r2-crime` or `--no-reuse-r2-neighbourhood` also disables this R2 outage fallback.
 
 ## Live TfL Data
 
