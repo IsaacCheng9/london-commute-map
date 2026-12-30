@@ -71,6 +71,9 @@ interface Times {
   num_hexes: number;
 }
 
+const knownU8 = (value: number): number | null =>
+  value < NEIGHBOURHOOD_NO_DATA_U8 ? value : null;
+
 /**
  * List the school columns the file can answer. Older files lack some, and a
  * file built without ratings or school types leaves whole columns blank. That
@@ -871,6 +874,12 @@ export class WasmEngine {
       ...(pm25Raw > 0 ? { pm25Ugm3: pm25Raw / 10 } : {}),
       ...(this.rentTrends
         ? { boroughRentTrend: this.rentTrends.get(boroughRaw ?? "") ?? null }
+        : {}),
+      ...(nb.noiseDb && nb.floodPct
+        ? {
+            noiseDb: knownU8(nb.noiseDb[id]!),
+            floodPct: knownU8(nb.floodPct[id]!),
+          }
         : {}),
     };
     return Object.keys(summary).length > 0 ? summary : undefined;
