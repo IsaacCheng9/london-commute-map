@@ -58,7 +58,7 @@ Hover over, focus or tap an ‘i’ beside a figure to see how to read it. Press
 - **Route and station overlay** – clicking a neighbourhood draws its scheduled walk, transit legs and interchange stops on the map alongside the journey breakdown card.
 - **Two workplaces** – when a second workplace is enabled, each area shows the longer of the two commutes.
 - **Shareable URLs, saved searches and reset** – active filters, clock times, station access (`access`, `walk`, and `buses=0` query parameters), crime cap (`maxCrime=50`, `80` or `110`), school options (`school=`), shortlist sort and `Best match` weights (`sort=best` or `commute`, `w=budget`, `commute`, `safety`, or `commute,rent,crime`), workplaces, bedroom band, overlay mode and selected hexagon stay synced in the URL query string. `Saved` stores up to 10 named searches locally in `localStorage` so you can jump back to previous setups, `Share link` copies the current link and `Reset` restores defaults.
-- **Reliability granularity** – with real data, National Rail reliability is per service, TfL rail reliability is per line, and TfL bus legs use calibrated network-level congestion profiles. Tram and River Bus legs use fixed mode-wide estimates unless TfL performance data is available. The journey card explains this.
+- **Reliability granularity** – with real data, National Rail reliability is an estimate per operator, Tube and DLR reliability is per line, and TfL bus legs use calibrated network-level congestion profiles. The Elizabeth line and Overground use line data where TfL provides it and operator estimates otherwise. Tram and River Bus legs use fixed mode-wide estimates unless TfL performance data is available. The journey card explains this.
 
 ## Deployment
 

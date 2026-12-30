@@ -1072,6 +1072,24 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
             cancelRatePct: 1.0,
             p90DelayMins: 2,
           },
+          {
+            routeName: "Mildmay to Stratford",
+            mode: "overground",
+            fromStop: "Highbury & Islington",
+            toStop: "Hackney Central",
+            durationMins: 8,
+            cancelRatePct: 5.5,
+            p90DelayMins: 3,
+          },
+          {
+            routeName: "Elizabeth line",
+            mode: "elizabeth",
+            fromStop: "Stratford",
+            toStop: "Whitechapel",
+            durationMins: 7,
+            cancelRatePct: 4.0,
+            p90DelayMins: 4,
+          },
         ],
       }),
       "p90",
@@ -1085,9 +1103,21 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
     ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
     expect(tooltips).toEqual([
-      expect.stringContaining("rail service"),
+      expect.stringContaining("operator's average"),
       expect.stringContaining("bus network"),
       expect.stringContaining("whole line"),
+      expect.stringContaining("whole line or the operator's average"),
+      expect.stringContaining("whole line or the operator's average"),
+    ]);
+    const labels = Array.from(
+      container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
+    ).map((node) => node.textContent);
+    expect(labels).toEqual([
+      "Operator estimate: 2.0% cancel \u00b7 +6m operator P90",
+      "Line profile: 3.5% cancel \u00b7 +5m line P90",
+      "Line profile: 1.0% cancel \u00b7 +2m line P90",
+      "Line or operator estimate: 5.5% cancel \u00b7 +3m P90",
+      "Line or operator estimate: 4.0% cancel \u00b7 +4m P90",
     ]);
   });
 
@@ -2193,7 +2223,7 @@ describe("HexInspectorCard explanations", () => {
     ["Broadband", { medianDownloadMbps: 145 }, notes.broadband + notes.speed],
     ["Air Quality", { pm25Ugm3: 9.8 }, notes.air],
     ["Residential Crime", {}, notes.crime],
-    ["Line profile: 8.2% cancel \u00b7 +18m line P90", {}, lineNote("national_rail")],
+    ["Operator estimate: 8.2% cancel \u00b7 +18m operator P90", {}, lineNote("national_rail")],
   ])("explains %s with %o", (label, neighbourhood, note) => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});

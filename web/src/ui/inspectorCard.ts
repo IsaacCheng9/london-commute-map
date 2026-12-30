@@ -107,6 +107,15 @@ function isTransitMode(value: string | undefined): value is TransitMode {
   );
 }
 
+/** Name the source and scope of a leg's delay figures. */
+function legMetricsLabels(mode: TransitMode | undefined): [string, string] {
+  if (mode === "national_rail") return ["Operator estimate", "operator "];
+  if (mode === "elizabeth" || mode === "overground") {
+    return ["Line or operator estimate", ""];
+  }
+  return ["Line profile", "line "];
+}
+
 /**
  * Return true when a commuter route is a direct walk with no transit legs.
  */
@@ -1187,7 +1196,8 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      metrics.textContent = `Line profile: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m line P90`;
+      const [source, scope] = legMetricsLabels(leg.mode);
+      metrics.textContent = `${source}: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m ${scope}P90`;
 
       item.append(head, stops);
       if (leg.mode) {

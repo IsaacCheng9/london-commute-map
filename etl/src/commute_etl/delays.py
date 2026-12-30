@@ -460,21 +460,134 @@ def append_tram_and_river_bus_delay_profiles(
         New tuple containing `profiles` followed by any missing fallback
         priors for `"Tram"` and `"River Bus"`.
     """
+    return _append_uncovered(
+        profiles,
+        [
+            prior
+            for include, prior in (
+                (include_trams, tram_delay_profile()),
+                (include_river_bus, river_bus_delay_profile()),
+            )
+            if include
+        ],
+    )
+
+
+def _append_uncovered(
+    profiles: Sequence[DelayProfile], priors: Iterable[DelayProfile]
+) -> tuple[DelayProfile, ...]:
+    """Append line-wide priors for lines that lack a profile in some window."""
     windows_by_line: dict[str, set[int]] = defaultdict(set)
     for profile in profiles:
         windows_by_line[profile.line].add(profile.window_mask)
-
     additions = [
         prior
-        for include, prior in (
-            (include_trams, tram_delay_profile()),
-            (include_river_bus, river_bus_delay_profile()),
-        )
-        if include
-        and WINDOW_ALL not in windows_by_line[prior.line]
+        for prior in priors
+        if WINDOW_ALL not in windows_by_line[prior.line]
         and not windows_by_line[prior.line] >= _ALL_COMMUTE_WINDOWS
     ]
     return (*profiles, *additions)
+
+
+# Office of Rail and Road figures for each operator in the year to September
+# 2026, published on 10 December 2026. The columns are the percentage of
+# station stops reached within 1, 3 and 15 minutes of the timetable (Table
+# 3133), then the percentage of trains cancelled (Table 3123). A train counts
+# as half cancelled if it ran at least half of its journey, or finished it but
+# skipped a stop, and as fully cancelled if it ran less. They cover all of
+# each operator's trains, at every time of day. Source:
+# https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/
+_GREATER_THAMESLINK = (65.9, 83.2, 97.9, 5.6)
+_LONDON_OVERGROUND = (67.7, 89.4, 99.5, 5.5)
+_GREAT_BRITAIN = (65.6, 83.7, 98.0, 4.0)
+_ORR_PERFORMANCE: dict[str, tuple[float, float, float, float]] = {
+    "Chiltern": (75.3, 87.9, 98.4, 1.8),
+    "Elizabeth": (77.0, 89.5, 99.0, 3.9),
+    "Gatwick Express": _GREATER_THAMESLINK,
+    "Great Northern": _GREATER_THAMESLINK,
+    "Great Western Railway": (58.4, 75.8, 95.9, 4.6),
+    "Greater Anglia": (78.5, 90.5, 98.9, 2.1),
+    "Heathrow Express": (74.9, 89.5, 99.1, 4.0),
+    "Liberty": _LONDON_OVERGROUND,
+    "Lioness": _LONDON_OVERGROUND,
+    # ORR reports this brand as part of West Midlands Trains.
+    "London Northwestern": (64.2, 81.3, 98.0, 4.7),
+    "Mildmay": _LONDON_OVERGROUND,
+    "Overground": _LONDON_OVERGROUND,
+    "South Western Railway": (65.1, 82.7, 97.8, 4.3),
+    "Southeastern": (65.9, 84.3, 98.5, 2.2),
+    "Southern": _GREATER_THAMESLINK,
+    "Suffragette": _LONDON_OVERGROUND,
+    "Thameslink": _GREATER_THAMESLINK,
+    "Weaver": _LONDON_OVERGROUND,
+    "Windrush": _LONDON_OVERGROUND,
+    "c2c": (73.6, 89.8, 99.3, 2.6),
+}
+
+
+def _punctuality_quantiles(
+    within_1: float, within_3: float, within_15: float
+) -> tuple[int, ...]:
+    """Estimate delay quantiles from published punctuality percentages.
+
+    Assume that the share of trains running later than a given delay shrinks
+    at a steady rate between two published points, and keeps shrinking at the
+    last rate beyond 15 minutes. Count trains within the first minute as on
+    time.
+
+    Args:
+        within_1: Percentage of stops reached within 1 minute.
+        within_3: Percentage of stops reached within 3 minutes.
+        within_15: Percentage of stops reached within 15 minutes.
+
+    Returns:
+        Delays in seconds at each of `DELAY_PERCENTILES`.
+    """
+    points = ((1.0, within_1), (3.0, within_3), (15.0, within_15))
+    quantiles: list[int] = []
+    for percentile in DELAY_PERCENTILES:
+        if percentile <= within_1:
+            quantiles.append(0)
+            continue
+        (start, share_a), (end, share_b) = (
+            points[:2] if percentile <= within_3 else points[1:]
+        )
+        late_a, late_b, late = 100 - share_a, 100 - share_b, 100 - percentile
+        progress = math.log(late_a / late) / math.log(late_a / late_b)
+        quantiles.append(_clamp_quantile_s((start + progress * (end - start)) * 60))
+    return tuple(quantiles)
+
+
+def append_rail_operator_delay_profiles(
+    profiles: Sequence[DelayProfile], lines: Iterable[str]
+) -> tuple[DelayProfile, ...]:
+    """Append operator-level estimates for rail lines without their own data.
+
+    Use the average for Great Britain when a line's operator is not listed,
+    because a line without a profile would never appear to run late.
+
+    Args:
+        profiles: Existing ordered DelayProfile sequence.
+        lines: National Rail, Overground, and Elizabeth line names in use.
+
+    Returns:
+        New tuple containing `profiles`, with their IDs unchanged, followed by
+        a line-wide profile for each line that lacks one in some window.
+    """
+    priors: list[DelayProfile] = []
+    for line in sorted(set(lines)):
+        *punctuality, cancelled = _ORR_PERFORMANCE.get(line, _GREAT_BRITAIN)
+        priors.append(
+            DelayProfile(
+                key=f"{line}:{_WINDOW_NAMES[WINDOW_ALL]}",
+                line=line,
+                window_mask=WINDOW_ALL,
+                p_cancel_bps=_clamp_cancel_bps(cancelled * 100),
+                delay_quantiles_s=_punctuality_quantiles(*punctuality),
+                source="orr_operator_average",
+            )
+        )
+    return _append_uncovered(profiles, priors)
 
 
 @dataclass(frozen=True, slots=True)

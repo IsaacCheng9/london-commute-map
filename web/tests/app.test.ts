@@ -619,9 +619,11 @@ describe("application routing and map interactions", () => {
     expect(demoCopy).not.toMatch(
       /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,
     );
-    expect(snapshotCopy).toMatch(/National Rail legs use service-level .*HSP/);
     expect(snapshotCopy).toMatch(
-      /Tube, Elizabeth line, Overground and DLR.* coarser line-level data/,
+      /National Rail legs use operator-level estimates.* not the history of each train/,
+    );
+    expect(snapshotCopy).toMatch(
+      /Elizabeth line and Overground legs.* operator-level estimates otherwise/,
     );
     expect(snapshotCopy).toMatch(
       /Any Tram or River Bus legs use fixed mode-wide estimates/,
@@ -706,7 +708,7 @@ describe("application routing and map interactions", () => {
     const tails = [...document.querySelectorAll(".leg-item__metrics")].map(
       (metrics) => metrics.textContent?.split(" \u00b7 ")[1],
     );
-    expect(tails).toEqual(["+2.8m line P90", "+2m line P90"]);
+    expect(tails).toEqual(["+2.8m operator P90", "+2m operator P90"]);
   });
 
   it("shows partner controls and marker only in couple mode", async () => {

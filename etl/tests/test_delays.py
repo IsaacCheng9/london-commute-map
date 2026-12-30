@@ -2512,3 +2512,60 @@ def test_append_tram_and_river_bus_priors_respects_include_flags() -> None:
     assert [p.line for p in append(())] == ["Tram", "River Bus"]
     assert [p.line for p in append((), include_trams=False)] == ["River Bus"]
     assert append((), include_trams=False, include_river_bus=False) == ()
+
+
+def test_rail_operator_profiles_match_the_published_figures() -> None:
+    """Reproduce ORR's punctuality points and cancellation rate."""
+    (profile,) = delays.append_rail_operator_delay_profiles((), ["Southeastern"])
+    assert profile.p_cancel_bps == 220
+    assert profile.window_mask == WINDOW_ALL
+    assert profile.source == "orr_operator_average"
+    # 65.9% arrive within a minute, 84.3% within 3, and 98.5% within 15, so
+    # the 60th, 80th, 90th and 99th percentiles fall either side of those.
+    by_percentile = dict(
+        zip(delays.DELAY_PERCENTILES, profile.delay_quantiles_s, strict=True)
+    )
+    assert by_percentile[60] == 0
+    assert 60 < by_percentile[70] < by_percentile[80] < 180
+    assert 180 < by_percentile[90] < by_percentile[95] < 900 < by_percentile[99]
+
+
+def test_punctuality_quantiles_pass_through_each_published_point() -> None:
+    """Return exactly 1, 3 and 15 minutes at the published percentages."""
+    assert delays._punctuality_quantiles(50.0, 80.0, 95.0) == (
+        *(0, 0, 0),
+        *(89, 127, 180),
+        *(540, 900, 1736),
+    )
+
+
+def test_rail_operator_profiles_only_fill_gaps() -> None:
+    """Keep existing profiles and IDs, and never leave a line without delays."""
+    existing = DelayProfile(
+        key="Elizabeth:all",
+        line="Elizabeth",
+        window_mask=WINDOW_ALL,
+        p_cancel_bps=100,
+        delay_quantiles_s=(0,) * 9,
+        source="live",
+    )
+    partial = replace(
+        existing, key="Mildmay:am", line="Mildmay", window_mask=WINDOW_WEEKDAY_AM
+    )
+    result = delays.append_rail_operator_delay_profiles(
+        (existing, partial), ["Mildmay", "Elizabeth", "New Operator", "Mildmay"]
+    )
+    assert result[:2] == (existing, partial)
+    added = [(p.line, p.window_mask, p.p_cancel_bps) for p in result[2:]]
+    # Use the average for Great Britain when the operator is unknown.
+    assert added == [("Mildmay", WINDOW_ALL, 550), ("New Operator", WINDOW_ALL, 400)]
+    assert parse_delays_binary(serialize_delays(result)).num_profiles == 4
+
+
+def test_every_operator_figure_is_usable() -> None:
+    """Check that each row is in order and within a plausible range."""
+    for line, row in delays._ORR_PERFORMANCE.items():
+        within_1, within_3, within_15, cancelled = row
+        assert 50 < within_1 < within_3 < within_15 < 100, line
+        assert 0 < cancelled < 10, line
+        assert normalize_line_name(line) == line
