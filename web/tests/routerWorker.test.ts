@@ -22,6 +22,12 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
+import { GATWICK_PIN } from "../src/worker/gatwick";
+import {
+  HEATHROW_PIN,
+  SHOREDITCH_PIN,
+} from "../src/worker/quickTripPresets";
+import { NO_TIMES, tripTo } from "./quickTripTimes";
 
 const first = "89194ad1683ffff";
 const second = "89195da6807ffff";
@@ -6977,9 +6983,19 @@ describe("routerWorker message handler", () => {
     });
     expect("medianDownloadMbps" in exp1.neighbourhood!).toBe(false);
     expect(exp1.quickTrips).toEqual({
-      sohoP90Mins: 26,
-      heathrowP90Mins: 52 + 5,
-      gatwickP90Mins: null,
+      presets: [
+        {
+          ...hubToPinInput(soho),
+          times: { scheduledMins: 18, p50Mins: 21, p90Mins: 26 },
+        },
+        // This network has none of the Shoreditch stations.
+        { ...SHOREDITCH_PIN, times: NO_TIMES },
+        {
+          ...HEATHROW_PIN,
+          times: { scheduledMins: 41 + 5, p50Mins: 46 + 5, p90Mins: 52 + 5 },
+        },
+        { ...GATWICK_PIN, times: NO_TIMES },
+      ],
     });
 
     // Second explainHex with the same access settings reuses the cached quickTrips lookup.
@@ -6990,8 +7006,8 @@ describe("routerWorker message handler", () => {
       outcode: "W1F",
       medianDownloadMbps: 180,
     });
-    expect(exp2.quickTrips?.sohoP90Mins).toBeLessThanOrEqual(10);
-    expect(exp2.quickTrips?.heathrowP90Mins).toBe(52 + 5);
+    expect(tripTo(exp2, "Soho").p90Mins).toBeLessThanOrEqual(10);
+    expect(tripTo(exp2, "Heathrow").p90Mins).toBe(52 + 5);
 
     // Changing maxAccessMins replaces the single active quickTrips cache slot.
     wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 15);
@@ -7017,9 +7033,14 @@ describe("routerWorker message handler", () => {
       ).quickTrips?.places;
     const mum = { lat: 51.4641, lng: -0.1703, label: "Mum" };
     const unmapped = { lat: 51.9, lng: 0.6, label: "Farm" };
+    const mumTimes = {
+      scheduledMins: 14 + 4,
+      p50Mins: 16 + 4,
+      p90Mins: 20 + 4,
+    };
     expect(explainPlaces(sohoHex, mum, unmapped)).toEqual([
-      { ...mum, p90Mins: 20 + 4 },
-      { ...unmapped, p90Mins: null },
+      { ...mum, times: mumTimes },
+      { ...unmapped, times: NO_TIMES },
     ]);
     expect(queryIso).toHaveBeenCalledTimes(13);
     explainPlaces(heathrowHex, { ...mum, label: "Mother" }, unmapped);
@@ -7027,7 +7048,7 @@ describe("routerWorker message handler", () => {
     // Timing an added place alone never repeats the workplace routing.
     const workplaceCalls = explainHex.mock.calls.length;
     const quickTrips = wasmEngine.quickCheckTrips(sohoHex, "walk", 30, [mum]);
-    expect(quickTrips.places).toEqual([{ ...mum, p90Mins: 20 + 4 }]);
+    expect(quickTrips.places).toEqual([{ ...mum, times: mumTimes }]);
     expect(explainHex).toHaveBeenCalledTimes(workplaceCalls);
     expect(queryIso).toHaveBeenCalledTimes(13);
     // Dropping a place frees its result, so adding it back queries again.
@@ -7038,7 +7059,7 @@ describe("routerWorker message handler", () => {
     const walkTo = (metresNorth: number, maxAccessMins: number) => {
       const place = { lat: soho.lat + metresNorth / 111_195, lng: soho.lng, label: "Gym" };
       const trips = wasmEngine.quickCheckTrips(sohoHex, "walk", maxAccessMins, [place]);
-      return trips.places?.[0]?.p90Mins;
+      return trips.places?.[0]?.times.p90Mins;
     };
     expect(walkTo(1250, 15)).toBe(19);
     expect(walkTo(2500, 30)).toBeNull();
@@ -7079,9 +7100,9 @@ describe("routerWorker message handler", () => {
         hubToPinInput(getOfficeHub(hubId)),
         null,
       ).p90Mins;
-    expect(exp1.quickTrips?.sohoP90Mins).toBe(p90To("soho"));
+    expect(tripTo(exp1, "Soho").p90Mins).toBe(p90To("soho"));
     expect(p90To("soho")).not.toBe(p90To("mayfair"));
-    expect(exp1.quickTrips?.heathrowP90Mins).toBeGreaterThan(0);
+    expect(tripTo(exp1, "Heathrow").p90Mins).toBeGreaterThan(0);
   });
 
   it("propagates LCMN v2 school/GP/hospital fields and maps Tram and RiverBus modes in WasmEngine", () => {

@@ -1,22 +1,25 @@
-import { explain, hints, notes, costNote, airReading } from "./figureInfo";
+import { TRIPS_HINT, explain, hints, notes, costNote, airReading, tripsNote } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
-import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
+import { isAtGatwick } from "../worker/gatwick";
 import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
+  formatQuickTripLabel,
   formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
   getModeMinutes,
   getMonthlyCouncilTaxGbp,
+  getQuickTripMins,
   getRentForBand,
   isHomebound,
   type CommuteTimes,
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
+  type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedAccessMode,
@@ -1460,55 +1463,65 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    const hasAnyQuickTrips = entries.some(({ exp }) => {
-      const qt = exp?.quickTrips;
-      return (
-        qt !== undefined &&
-        (qt.sohoP90Mins !== null ||
-          qt.heathrowP90Mins !== null ||
-          qt.gatwickP90Mins !== null)
+    const formatTrip = (place: QuickTripPlaceTime) =>
+      formatQuickTripMins(
+        getQuickTripMins(place.times, view.activeMode),
+        isAtGatwick(place),
       );
+    // Leave out areas that reach none of the fixed places.
+    const presetTrips = entries.map(({ exp }) => {
+      const presets = exp?.quickTrips?.presets ?? [];
+      return presets.some(
+        ({ times }) => getQuickTripMins(times, view.activeMode) !== null,
+      )
+        ? presets
+        : null;
     });
+    const presetNames = presetTrips
+      .find((presets) => presets !== null)
+      ?.map((place) => place.label + (isAtGatwick(place) ? " est." : ""));
     const quickTripPlaces =
       entries.find(({ exp }) => exp)?.exp?.quickTrips?.places ?? [];
-    if (hasAnyQuickTrips) {
+    if (presetNames) {
       const tr = document.createElement("tr");
       tr.dataset.metric = "quick-trips";
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = "Soho / Heathrow / Gatwick est. (P90)";
-      explain(labelTh, `${notes.trips} ${GATWICK_ESTIMATE_NOTE}`);
+      labelTh.textContent = formatQuickTripLabel(
+        presetNames.join(" / "),
+        view.activeMode,
+      );
+      labelTh.dataset.hint = TRIPS_HINT;
+      explain(labelTh, tripsNote(view.activeMode, true));
       tr.append(labelTh);
 
-      for (const { exp, cell } of entries) {
+      entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
         td.className = "comparison-cell";
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
-        const qt = exp?.quickTrips;
+        const presets = presetTrips[index];
         if (!exp) {
           main.textContent =
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
           main.classList.add("is-muted");
-        } else if (
-          !qt ||
-          (qt.sohoP90Mins === null &&
-            qt.heathrowP90Mins === null &&
-            qt.gatwickP90Mins === null)
-        ) {
+        } else if (!presets) {
           main.textContent = "\u2014";
           main.classList.add("is-muted");
         } else {
-          const soho = formatCompactMinutes(qt.sohoP90Mins);
-          const heathrow = formatCompactMinutes(qt.heathrowP90Mins);
-          const gatwick = formatCompactMinutes(qt.gatwickP90Mins);
-          main.textContent = `${soho} / ${heathrow} / ${gatwick}`;
-          main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90 \u00b7 Gatwick est. ${gatwick}`;
+          main.textContent = presets
+            .map(({ times }) =>
+              formatCompactMinutes(getQuickTripMins(times, view.activeMode)),
+            )
+            .join(" / ");
+          main.title = presets
+            .map((place) => `${place.label} ${formatTrip(place)}`)
+            .join(" \u00b7 ");
         }
         td.append(main);
         tr.append(td);
-      }
+      });
 
       tbody.append(tr);
     }
@@ -1519,7 +1532,9 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = `${place.label} (P90)`;
+      labelTh.textContent = formatQuickTripLabel(place.label, view.activeMode);
+      // The row above says it once for them all.
+      if (!presetNames) labelTh.dataset.hint = TRIPS_HINT;
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1533,11 +1548,14 @@ export class ComparisonPanel {
             label === place.label && lat === place.lat && lng === place.lng,
         );
         main.textContent = time
-          ? formatQuickTripMins(time.p90Mins, isAtGatwick(time))
+          ? formatTrip(time)
           : exp || cell !== undefined || view.loading
             ? "\u2026"
             : "Unavailable";
-        main.classList.toggle("is-muted", !time || time.p90Mins === null);
+        main.classList.toggle(
+          "is-muted",
+          !time || getQuickTripMins(time.times, view.activeMode) === null,
+        );
         td.append(main);
         tr.append(td);
       }

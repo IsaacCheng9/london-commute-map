@@ -443,9 +443,37 @@ export function getMonthlyCouncilTaxGbp(
     : null;
 }
 
-/** Time to a place the user added, or null when there is no route. */
+/** Hold every weekday view, so changing view needs no new search. */
+export type QuickTripTimes = Pick<
+  HexCommuteCell,
+  "scheduledMins" | "p50Mins" | "p90Mins"
+>;
+
+/** Times to a quick trip place, each null when there is no route. */
 export interface QuickTripPlaceTime extends PinInput {
-  readonly p90Mins: number | null;
+  readonly times: QuickTripTimes;
+}
+
+/** Use the timetable for late Saturday, which has no delay figures. */
+export function getQuickTripMode(
+  mode: ReliabilityMode,
+): Exclude<ReliabilityMode, "sat_late"> {
+  return mode === "sat_late" ? "scheduled" : mode;
+}
+
+export function getQuickTripMins(
+  times: QuickTripTimes,
+  mode: ReliabilityMode,
+): number | null {
+  return times[`${getQuickTripMode(mode)}Mins`];
+}
+
+/** Name the view beside a quick trip, such as `Soho (P50)`. */
+export function formatQuickTripLabel(
+  name: string,
+  mode: ReliabilityMode,
+): string {
+  return `${name} (${formatReliabilityLabel(getQuickTripMode(mode))})`;
 }
 
 /** Format a quick trip time, stating plainly when no route exists. */
@@ -457,9 +485,8 @@ export function formatQuickTripMins(
 }
 
 export interface QuickCheckTrips {
-  readonly gatwickP90Mins: number | null;
-  readonly heathrowP90Mins: number | null;
-  readonly sohoP90Mins: number | null;
+  /** Times to each of `QUICK_TRIP_PRESETS`, in the same order. */
+  readonly presets: readonly QuickTripPlaceTime[];
   readonly places?: readonly QuickTripPlaceTime[];
 }
 

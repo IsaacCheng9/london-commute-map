@@ -18,6 +18,7 @@ import type {
   ResolvedPin,
   TransitMode,
 } from "../src/worker/types";
+import { presetTimes, tripLine } from "./quickTripTimes";
 
 const PIN_A: ResolvedPin = {
   lng: -0.1238,
@@ -1609,9 +1610,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         pm25Ugm3: 9.8,
       },
       quickTrips: {
-        sohoP90Mins: 24,
-        heathrowP90Mins: 52,
-        gatwickP90Mins: 74,
+        presets: presetTimes({ Soho: 24, Heathrow: 52, Gatwick: 74 }),
       },
     });
 
@@ -1658,7 +1657,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
-      "Soho 24m \u00b7 Heathrow 52m \u00b7 Gatwick est. 74m",
+      tripLine("Soho 24m", "Heathrow 52m", "Gatwick est. 74m"),
     );
 
     const links = Array.from(
@@ -1699,9 +1698,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
           medianDownloadMbps: 145,
         },
         quickTrips: {
-          sohoP90Mins: 19,
-          heathrowP90Mins: null,
-          gatwickP90Mins: null,
+          presets: presetTimes({ Soho: 19 }),
         },
       }),
       "p90",
@@ -1728,7 +1725,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
     expect(
       container.querySelector(".inspector-quick-trips__value")?.textContent,
-    ).toBe("Soho 19m");
+    ).toBe(tripLine("Soho 19m"));
     expect(container.querySelector(".inspector-listings")).toBeNull();
 
     // medianDownloadMbps === 0 omits Mbps and both-null quickTrips hides the bar.
@@ -1739,9 +1736,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
           medianDownloadMbps: 0,
         },
         quickTrips: {
-          sohoP90Mins: null,
-          heathrowP90Mins: null,
-          gatwickP90Mins: null,
+          presets: presetTimes({}),
         },
       }),
       "p90",
@@ -2323,7 +2318,7 @@ describe("HexInspectorCard sections", () => {
             latestYearMonth: 2026 * 12 + 9,
           },
           neighbourhood: { outcode: "AL10", councilTaxBandDGbp: 1200, parkWalkMins: 4, gigabitPct: 92 },
-          quickTrips: { sohoP90Mins: 24, heathrowP90Mins: 52, gatwickP90Mins: null },
+          quickTrips: { presets: presetTimes({ Soho: 24, Heathrow: 52 }) },
           ...overrides,
           ...next,
         }),
@@ -2364,7 +2359,7 @@ describe("HexInspectorCard sections", () => {
       ["Reliability", "", "A bad day (P90) adds 12 min"],
       ["Neighbourhood", "", "Park 4m"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
-      ["Quick Trips (P90)", "", "Soho 24m \u00b7 Heathrow 52m"],
+      ["Quick Trips (P90)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
     ]);
     expect(root.querySelector(".inspector-listings")?.closest(".fold")).toBeNull();
     expect(root.querySelector("summary button")).toBeNull();

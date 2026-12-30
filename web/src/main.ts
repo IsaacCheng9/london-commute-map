@@ -1207,7 +1207,7 @@ function bootstrap(): void {
     if (!explanation.quickTrips) return explanation;
     const places = state.quickTripPlaces.flatMap((place) => {
       const time = findPlaceTime(explanation, place);
-      return time ? [{ ...place, p90Mins: time.p90Mins }] : [];
+      return time ? [{ ...place, times: time.times }] : [];
     });
     return {
       ...explanation,
@@ -1218,7 +1218,7 @@ function bootstrap(): void {
   function refreshShownQuickTrips(): void {
     const shown =
       state.explanation && withCurrentPlaces(state.explanation).quickTrips;
-    if (shown && !inspectorCard.updateQuickTrips(shown)) {
+    if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
       refreshOpenInspector();
     }
   }

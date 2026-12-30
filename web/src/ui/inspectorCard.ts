@@ -1,8 +1,8 @@
-import { explain, hints, notes, costNote, airReading, lineNote } from "./figureInfo";
+import { TRIPS_HINT, explain, hints, notes, costNote, airReading, lineNote, tripsNote } from "./figureInfo";
 import { buildFold, readOpenFolds, rememberFold } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
-import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
+import { isAtGatwick } from "../worker/gatwick";
 import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_RENT_BEDROOM_BAND,
@@ -10,10 +10,12 @@ import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
   formatClockMins,
+  formatQuickTripLabel,
   formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   getMonthlyCouncilTaxGbp,
+  getQuickTripMins,
   getRentForBand,
   isHomebound,
   resolveCommuteTimes,
@@ -23,6 +25,7 @@ import {
   type HexExplanation,
   type NeighbourhoodSummary,
   type QuickCheckTrips,
+  type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedAccessMode,
@@ -311,9 +314,12 @@ export class HexInspectorCard {
   }
 
   /** Redraw only the quick trips, so a click that commits a rename lands. */
-  public updateQuickTrips(quickTrips: QuickCheckTrips): boolean {
+  public updateQuickTrips(
+    quickTrips: QuickCheckTrips,
+    mode: ReliabilityMode,
+  ): boolean {
     const current = this.root.querySelector(".inspector-quick-trips");
-    const next = this.renderQuickTripsSection(quickTrips)?.querySelector(
+    const next = this.renderQuickTripsSection(quickTrips, mode)?.querySelector(
       ".inspector-quick-trips",
     );
     if (!current || !next) return false;
@@ -638,7 +644,7 @@ export class HexInspectorCard {
       : null;
 
     const quickTripsSection = explanation.quickTrips
-      ? this.renderQuickTripsSection(explanation.quickTrips)
+      ? this.renderQuickTripsSection(explanation.quickTrips, activeMode)
       : null;
 
     const listingsSection = this.renderListingsSection(
@@ -1069,26 +1075,21 @@ export class HexInspectorCard {
 
   private renderQuickTripsSection(
     quickTrips: QuickCheckTrips,
+    mode: ReliabilityMode,
   ): HTMLElement | null {
-    const parts: string[] = [];
-    if (
-      quickTrips.sohoP90Mins !== null &&
-      Number.isFinite(quickTrips.sohoP90Mins)
-    ) {
-      parts.push(`Soho ${quickTrips.sohoP90Mins}m`);
-    }
-    if (
-      quickTrips.heathrowP90Mins !== null &&
-      Number.isFinite(quickTrips.heathrowP90Mins)
-    ) {
-      parts.push(`Heathrow ${quickTrips.heathrowP90Mins}m`);
-    }
-    const { gatwickP90Mins } = quickTrips;
-    const hasGatwick =
-      gatwickP90Mins !== null && Number.isFinite(gatwickP90Mins);
-    if (hasGatwick) {
-      parts.push(`Gatwick est. ${gatwickP90Mins}m`);
-    }
+    const format = (place: QuickTripPlaceTime) =>
+      formatQuickTripMins(
+        getQuickTripMins(place.times, mode),
+        isAtGatwick(place),
+      );
+    const reached = quickTrips.presets.filter(
+      ({ times }) => getQuickTripMins(times, mode) !== null,
+    );
+    // Keep each place, its time and the dot after it on one line.
+    const separator = "\u00a0\u00b7 ";
+    const parts = reached.map((place) =>
+      `${place.label} ${format(place)}`.replaceAll(" ", "\u00a0"),
+    );
     const places = quickTrips.places ?? [];
     if (parts.length === 0 && places.length === 0) {
       return null;
@@ -1098,7 +1099,7 @@ export class HexInspectorCard {
     section.className = "inspector-section inspector-quick-trips";
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
-    value.textContent = parts.join(" \u00b7 ");
+    value.textContent = parts.join(separator);
     section.append(value);
     for (const place of places) {
       const row = document.createElement("div");
@@ -1106,17 +1107,15 @@ export class HexInspectorCard {
       const name = document.createElement("span");
       name.textContent = place.label;
       const mins = document.createElement("strong");
-      mins.textContent = formatQuickTripMins(
-        place.p90Mins,
-        isAtGatwick(place),
-      );
+      mins.textContent = format(place);
       row.append(name, mins);
       section.append(row);
       parts.push(`${place.label} ${mins.textContent}`);
     }
-    return this.fold("quick-trips", "Quick Trips (P90)", {
-      line: parts.join(" \u00b7 "),
-      note: hasGatwick ? `${notes.trips} ${GATWICK_ESTIMATE_NOTE}` : notes.trips,
+    return this.fold("quick-trips", formatQuickTripLabel("Quick Trips", mode), {
+      line: parts.join(separator),
+      value: TRIPS_HINT,
+      note: tripsNote(mode, reached.some(isAtGatwick)),
       content: [section],
     });
   }
