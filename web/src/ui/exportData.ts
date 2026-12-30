@@ -1,4 +1,5 @@
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
+import { formatMaxChanges, type MaxChanges } from "../worker/types";
 import type { ShortlistArea } from "./shortlistPanel";
 
 export interface ShortlistExportContext {
@@ -9,6 +10,7 @@ export interface ShortlistExportContext {
   readonly sortLabel?: string;
   readonly officeDays?: number;
   readonly maxCutoffMins?: number;
+  readonly maxChanges?: MaxChanges;
   readonly maxRentGbp?: number | null;
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
@@ -163,6 +165,9 @@ export function formatShortlistMarkdown(
   }
   if (context?.maxCutoffMins !== undefined) {
     metaParts.push(`<=${context.maxCutoffMins}m`);
+  }
+  if (context?.maxChanges != null) {
+    metaParts.push(formatMaxChanges(context.maxChanges));
   }
   if (context?.maxRentGbp !== undefined && context.maxRentGbp !== null) {
     metaParts.push(`<=GBP ${context.maxRentGbp.toLocaleString("en-GB")}/mo`);

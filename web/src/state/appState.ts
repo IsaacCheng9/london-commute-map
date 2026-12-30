@@ -21,6 +21,7 @@ import {
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
+  type MaxChanges,
   type PinInput,
   type ReliabilityMode,
   type RentBedroomBand,
@@ -53,6 +54,7 @@ export interface AppState {
   readonly maxCutoffMins: number;
   readonly accessMode: AccessMode;
   readonly maxAccessMins: number;
+  readonly maxChanges: MaxChanges;
   readonly hasCycles: boolean;
   readonly hasBuses: boolean;
   readonly hasCrime: boolean;
@@ -104,6 +106,7 @@ export function createInitialAppState(): AppState {
     maxCutoffMins: 60,
     accessMode: DEFAULT_ACCESS_MODE,
     maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
+    maxChanges: null,
     hasCycles: true,
     hasBuses: false,
     hasCrime: true,

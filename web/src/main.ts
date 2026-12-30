@@ -67,10 +67,12 @@ import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   DEFAULT_MAX_ACCESS_MINS,
   clampMaxAccessMins,
+  describeAllowedRoute,
   formatReliabilityLabel,
   hubToPinInput,
   type AccessMode,
   type HexExplanation,
+  type MaxChanges,
   type OfficeHub,
   type PinInput,
   type QuickTripPlaceTime,
@@ -93,6 +95,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxCutoffMins",
   "accessMode",
   "maxAccessMins",
+  "maxChanges",
   "includeBuses",
   "maxRentGbp",
   "rentBedrooms",
@@ -346,6 +349,7 @@ function bootstrap(): void {
       maxCutoffMins: parsed.maxCutoffMins,
       accessMode: coercedAccessMode,
       maxAccessMins: parsed.maxAccessMins,
+      maxChanges: parsed.maxChanges,
       includeBuses: parsed.includeBuses,
       maxRentGbp: parsed.maxRentGbp,
       rentBedrooms: parsed.rentBedrooms,
@@ -486,6 +490,10 @@ function bootstrap(): void {
       setState({ maxAccessMins });
       void recomputeIsochrone();
     },
+    onMaxChangesChange: (maxChanges: MaxChanges) => {
+      setState({ maxChanges });
+      void recomputeIsochrone();
+    },
     onToggleIncludeBuses: (includeBuses: boolean) => {
       if (includeBuses === state.includeBuses) {
         return;
@@ -587,6 +595,7 @@ function bootstrap(): void {
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
+        maxChanges: defaults.maxChanges,
         includeBuses: defaults.includeBuses,
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
@@ -1113,7 +1122,9 @@ function bootstrap(): void {
             ? "reachable"
             : "mapped";
           locationSearch.setFeedback(
-            `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
+            excludedByAccessLimit && state.maxChanges !== null
+              ? `No station within ${accessPhrase} of ${place.label} has ${describeAllowedRoute(state.maxChanges)}.`
+              : `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
           );
         }
         refreshControlPanel();
@@ -1586,6 +1597,7 @@ function bootstrap(): void {
       satLateDepartMins,
       accessMode,
       maxAccessMins,
+      maxChanges,
       includeBuses,
       pinA,
       pinB,
@@ -1637,6 +1649,7 @@ function bootstrap(): void {
           satLateDepartMins,
           accessMode,
           maxAccessMins,
+          maxChanges,
           includeBuses,
           quickTripPlaces: state.quickTripPlaces,
         });
@@ -1708,6 +1721,7 @@ function bootstrap(): void {
       mode: state.mode,
       satLateDepartMins: state.satLateDepartMins,
       maxCutoffMins: state.maxCutoffMins,
+      maxChanges: state.maxChanges,
       maxRentGbp:
         state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
       rentBedrooms: state.rentBedrooms,
@@ -1986,6 +2000,7 @@ function bootstrap(): void {
         satLateDepartMins: state.satLateDepartMins,
         accessMode: state.accessMode,
         maxAccessMins: state.maxAccessMins,
+        maxChanges: state.maxChanges,
         includeBuses: state.includeBuses,
       });
 
@@ -2180,6 +2195,7 @@ function bootstrap(): void {
       satLateDepartMins,
       accessMode,
       maxAccessMins,
+      maxChanges,
       includeBuses,
       pinA,
       pinB,
@@ -2254,6 +2270,7 @@ function bootstrap(): void {
         satLateDepartMins,
         accessMode,
         maxAccessMins,
+        maxChanges,
         includeBuses,
         quickTripPlaces,
       });

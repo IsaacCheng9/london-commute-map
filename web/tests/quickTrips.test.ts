@@ -522,6 +522,7 @@ describe("quick trips in the app", () => {
       maxCutoffMins: 75,
       accessMode: "cycle",
       maxAccessMins: 15,
+      maxChanges: 1,
       includeBuses: false,
       rentBedrooms: "3bed",
       maxRentGbp: 2350,

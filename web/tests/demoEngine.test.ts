@@ -417,6 +417,57 @@ describe("LondonDemoEngine", () => {
     }
   });
 
+  it("limits the changes in each commute without hiding slower routes", () => {
+    const pinA = hubToPinInput(kingsCross);
+    const pinB = hubToPinInput(canaryWharf);
+    const countRides = (legs: readonly RouteLeg[] = []) =>
+      legs.filter((leg) => leg.mode).length;
+    for (const mode of RELIABILITY_MODES) {
+      const cellsWith = (maxChanges?: 0 | 1 | 2) =>
+        engine.computeIsochrone({
+          ...{ requestId: 1, mode, trip: "evening", pinA, pinB },
+          ...{ maxCutoffMins: 90, maxChanges },
+        }).cells;
+      const any = cellsWith();
+      let slower = 0;
+      for (const maxChanges of [0, 1, 2] as const) {
+        cellsWith(maxChanges).forEach((cell, index) => {
+          const mins = getModeMinutes(cell, mode);
+          const anyMins = getModeMinutes(any[index]!, mode);
+          if (mins !== null) {
+            expect(mins).toBeGreaterThanOrEqual(anyMins!);
+            if (mins > anyMins!) slower += 1;
+          }
+          if (index % 25 !== 0) return;
+          const explanation = engine.explainHex(
+            ...([cell.h3Index, mode, "evening", pinA, pinB] as const),
+            ...([undefined, undefined, undefined, [], maxChanges] as const),
+          );
+          expect(getModeMinutes(explanation, mode)).toBe(mins);
+          for (const legs of [explanation.legs, explanation.pinBLegs]) {
+            expect(countRides(legs)).toBeLessThanOrEqual(maxChanges + 1);
+          }
+        });
+      }
+      expect(slower).toBeGreaterThan(0);
+      expect(cellsWith()).toEqual(any);
+    }
+
+    // Say why an area has no route, and leave occasional quick trips alone.
+    const home = engine.getStationHex("hatfield")!;
+    const explain = (maxChanges: 0 | null) =>
+      engine.explainHex(
+        ...([home, "p90", "morning", pinB, null] as const),
+        ...([undefined, undefined, undefined, [], maxChanges] as const),
+      );
+    expect(explain(0).p90Mins).toBeNull();
+    expect(explain(0).degradationDriver).toBe(
+      "Unreachable within 150 min by a direct route for P90 to Canary Wharf.",
+    );
+    expect(explain(null).p90Mins).not.toBeNull();
+    expect(explain(0).quickTrips).toEqual(explain(null).quickTrips);
+  });
+
   it("attributes couple overlap governance to the unreachable pin when one pin is reachable and one is unreachable", () => {
     // Far custom pin near Reading / West outer edge to force sat_late unreachability (>150 min)
     // for outer eastern hexes while Stratford remains easily reachable.

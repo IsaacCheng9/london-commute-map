@@ -36,6 +36,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onCutoffChange: vi.fn(),
     onAccessModeChange: vi.fn(),
     onMaxAccessMinsChange: vi.fn(),
+    onMaxChangesChange: vi.fn(),
     onToggleIncludeBuses: vi.fn(),
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
@@ -241,6 +242,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       { quickTripPlaces: [place, { ...place, label: "Mum" }] },
       { accessMode: "cycle" },
       { maxAccessMins: 15 },
+      { maxChanges: 0 },
       { hasBuses: true, includeBuses: false },
       { showTransitLines: true },
       { overlayMode: "rent" },
@@ -1117,6 +1119,34 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(summaryEl.textContent).toBe(
       "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226410m walk/cycle",
     );
+
+    // Offer a labelled menu for changes, and name the choice in the summary.
+    const changes = container.querySelector<HTMLSelectElement>(
+      "#max-changes-select",
+    )!;
+    expect(changes.labels![0]!.textContent).toBe("Changes");
+    expect(Array.from(changes.options, (option) => option.text)).toEqual([
+      "Any",
+      "Direct only",
+      "Up to 1",
+      "Up to 2",
+    ]);
+    for (const [value, expected] of [
+      ["0", 0],
+      ["2", 2],
+      ["", null],
+    ] as const) {
+      changes.value = value;
+      changes.dispatchEvent(new Event("change"));
+      expect(handlers.onMaxChangesChange).toHaveBeenLastCalledWith(expected);
+    }
+    panel.update({ ...state, maxChanges: 1 }, EMPTY_SUMMARY);
+    expect(changes.value).toBe("1");
+    expect(summaryEl.textContent).toBe(
+      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Up to 1 change",
+    );
+    panel.update(state, EMPTY_SUMMARY);
+    expect(changes.selectedOptions[0]!.text).toBe("Any");
 
     // When hasCycles is false, Cycle and Walk or Cycle are disabled with tooltip, while Walk remains enabled.
     panel.update(

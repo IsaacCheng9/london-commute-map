@@ -805,6 +805,20 @@ describe("urlState", () => {
     expect(hasUrlState("?days=3")).toBe(true);
   });
 
+  it("round-trips the limit on changes, omits Any, and ignores unknown ones", () => {
+    const base = createInitialAppState();
+    expect(base.maxChanges).toBeNull();
+    for (const maxChanges of [0, 1, 2] as const) {
+      const query = serializeUrlState(withPatch({ maxChanges }));
+      expect(query).toBe(`?changes=${maxChanges}`);
+      expect(parseUrlState(query, base).maxChanges).toBe(maxChanges);
+    }
+    for (const invalid of ["", "3", "-1", "1.0", "01", "any"]) {
+      expect(parseUrlState(`?changes=${invalid}`, base)).toEqual(base);
+    }
+    expect(hasUrlState("?changes=0")).toBe(true);
+  });
+
   it("round-trips the railcard, omits none, and ignores unknown ones", () => {
     const base = createInitialAppState();
     expect(serializeUrlState(base)).toBe("");

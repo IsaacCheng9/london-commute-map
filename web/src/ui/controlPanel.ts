@@ -35,6 +35,7 @@ import {
   ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
+  MAX_CHANGES_OPTIONS,
   MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
@@ -42,11 +43,13 @@ import {
   RENT_BEDROOM_BANDS,
   SAT_LATE_DEPART_OPTIONS,
   formatClockMins,
+  formatMaxChanges,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
   maxAccessMinsFor,
   type AccessMode,
+  type MaxChanges,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -127,7 +130,11 @@ function formatMobileSummary(state: AppState): string {
     ? "2 workplaces"
     : state.pinA.label.trim() || "Workplace";
   const horizon = formatReliabilityLabel(state.mode, state);
-  const base = `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
+  const changes =
+    state.maxChanges === null
+      ? ""
+      : ` \u00b7 ${formatMaxChanges(state.maxChanges)}`;
+  const base = `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m${changes}`;
   const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
   const maxAccessChanged =
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins;
@@ -172,6 +179,7 @@ function countMoreOptions(state: AppState): number {
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
+    state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
     state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
     state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines,
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode,
@@ -237,6 +245,7 @@ export interface ControlPanelHandlers {
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
+  readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
   readonly onToggleIncludeBuses: (enabled: boolean) => void;
   readonly onToggleTransitLines: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
@@ -330,6 +339,7 @@ export class ControlPanel {
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
 
+  private readonly maxChangesSelect: HTMLSelectElement;
   private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
   private readonly maxAccessLabelEl: HTMLLabelElement;
   private readonly maxAccessSlider: HTMLInputElement;
@@ -885,6 +895,30 @@ export class ControlPanel {
     }
     accessRow.append(accessModeLabel, accessModeGroup);
 
+    const changesRow = document.createElement("div");
+    changesRow.className = "inline-control-row";
+    const changesLabel = document.createElement("label");
+    changesLabel.className = "inline-control-row__label";
+    changesLabel.htmlFor = "max-changes-select";
+    changesLabel.textContent = "Changes";
+    changesRow.title = "Most changes on each commute. Any allows up to 3.";
+    this.maxChangesSelect = document.createElement("select");
+    this.maxChangesSelect.id = changesLabel.htmlFor;
+    this.maxChangesSelect.className = "time-row__select time-row__trip-select";
+    this.maxChangesSelect.append(
+      new Option("Any", ""),
+      ...MAX_CHANGES_OPTIONS.map(
+        (n) => new Option(n === 0 ? "Direct only" : `Up to ${n}`, String(n)),
+      ),
+    );
+    this.maxChangesSelect.addEventListener("change", () => {
+      const { value } = this.maxChangesSelect;
+      this.handlers.onMaxChangesChange?.(
+        MAX_CHANGES_OPTIONS.find((n) => String(n) === value) ?? null,
+      );
+    });
+    changesRow.append(changesLabel, this.maxChangesSelect);
+
     const togglesRow = document.createElement("div");
     togglesRow.className = "panel-toggles-row";
 
@@ -1047,6 +1081,7 @@ export class ControlPanel {
           this.quickTrips.root,
           accessRow,
           maxAccessField,
+          changesRow,
           togglesRow,
           this.areaLimits.root,
           overlayRow,
@@ -1493,6 +1528,8 @@ export class ControlPanel {
     this.maxAccessSlider.max = String(maxAccessMinsFor(state.accessMode));
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
+
+    this.maxChangesSelect.value = String(state.maxChanges ?? "");
 
     this.busToggleRow.hidden = !state.hasBuses;
     this.busToggle.checked = state.includeBuses;

@@ -3869,12 +3869,31 @@ describe("station access mode and max access time app wiring", () => {
       explanation: railExplanation,
     });
 
-    // Clicking Reset restores includeBuses: true and removes buses=0 from the URL.
+    // Limiting changes routes the map and the open area again, and is shared.
+    const changesMenu = el("#max-changes-select") as HTMLSelectElement;
+    changesMenu.value = "1";
+    changesMenu.dispatchEvent(new Event("change"));
+    expect(window.location.search).toContain("changes=1");
+    const limitedIsoReq = next("COMPUTE_ISOCHRONE");
+    expect(limitedIsoReq.payload.maxChanges).toBe(1);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railResult,
+        requestId: limitedIsoReq.payload.requestId,
+        engineSource: "wasm",
+      },
+    });
+    expect(next("EXPLAIN_HEX").maxChanges).toBe(1);
+
+    // Clicking Reset restores both settings and removes them from the URL.
     el(".header-action-btn--reset").click();
     expect(busInput.checked).toBe(true);
+    expect(changesMenu.value).toBe("");
     expect(window.location.search).toBe("");
     const resetIsoReq = next("COMPUTE_ISOCHRONE");
     expect(resetIsoReq.payload.includeBuses).toBe(true);
+    expect(resetIsoReq.payload.maxChanges).toBeNull();
   });
 
   it("hides Include buses without recomputing on BUSES_READY(false) and respects ?buses=0 on startup", async () => {
