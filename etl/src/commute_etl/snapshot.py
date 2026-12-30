@@ -193,7 +193,7 @@ class SnapshotManifest:
         has_neighbourhood: Whether optional `neighbourhood.bin` is bundled
             (omitted from JSON when False).
         rent_trends: Optional borough rent changes (omitted from JSON when
-            None). They live here because they are under 3 KB.
+            None). They live here because they are only about 3 KB.
     """
 
     schema_version: int

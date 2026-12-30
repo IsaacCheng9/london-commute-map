@@ -1598,7 +1598,7 @@ def test_main_snapshot_build_dispatches_crime_flags(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Dispatch --build-crime and --crime-bin flags and print crime summary."""
+    """Dispatch crime and rent trend flags and print crime summary."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     recorded_calls: list[dict[str, Any]] = []
     out_dir = tmp_path / "snap_crime"
@@ -1646,6 +1646,7 @@ def test_main_snapshot_build_dispatches_crime_flags(
         )
 
     monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+    monkeypatch.setattr(snapshot, "fetch_rent_trends", lambda: {"month": "2026-11"})
 
     st = tmp_path / "st.parquet"
     osm = tmp_path / "london.osm"
@@ -1672,11 +1673,13 @@ def test_main_snapshot_build_dispatches_crime_flags(
             str(crime_cache_dir),
             "--crime-months",
             "6",
+            "--build-rent-trends",
             "--out-dir",
             str(out_dir),
         ]
     )
     assert code_build == 0
+    assert recorded_calls[0]["rent_trends"] == {"month": "2026-11"}
     assert recorded_calls[0]["build_crime"] is True
     assert recorded_calls[0]["crime_bin_path"] is None
     assert recorded_calls[0]["police_source"] == police_src
@@ -1702,6 +1705,7 @@ def test_main_snapshot_build_dispatches_crime_flags(
         ]
     )
     assert code_prebuilt == 0
+    assert recorded_calls[1]["rent_trends"] is None
     assert recorded_calls[1]["build_crime"] is False
     assert recorded_calls[1]["crime_bin_path"] == crime_bin
     assert recorded_calls[1]["police_source"] is None

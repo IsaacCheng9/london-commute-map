@@ -33,6 +33,9 @@ _COLUMNS = ("Time period", "Area code", "Area name", "Index")
 _MONTH_RE = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 # ONS covers 32 boroughs, so far fewer means the layout or codes changed.
 _MIN_BOROUGHS = 25
+# Allow far more than recent changes (about 9% in a year and 50% in five), so
+# anything beyond these points to a mistake in the source.
+_CHANGE_LIMITS = {"oneYearPct": (-50, 50), "fiveYearPct": (-50, 200)}
 # The workbook is about 19 MB and normally arrives within seconds.
 _MAX_DOWNLOAD_BYTES = 100_000_000
 _DOWNLOAD_DEADLINE_S = 120.0
@@ -65,8 +68,8 @@ def parse_rent_trends(raw: Any) -> dict[str, Any]:
         raise ValueError("Invalid snapshot manifest: 'rentTrends' is malformed")
     for name, change in raw["boroughs"].items():
         if not isinstance(change, dict) or any(
-            type(change.get(key)) not in (int, float) or not -100 < change[key] < 1000
-            for key in ("oneYearPct", "fiveYearPct")
+            type(change.get(key)) not in (int, float) or not low <= change[key] <= high
+            for key, (low, high) in _CHANGE_LIMITS.items()
         ):
             raise ValueError(
                 f"Invalid snapshot manifest: 'rentTrends.boroughs.{name}' is malformed"
@@ -92,6 +95,7 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
     Raises:
         RentTrendsSourceError: If the table is not recognised, covers too few
             boroughs, or repeats a borough and month.
+        ValueError: If a change is too large to be real.
     """
     columns: list[int] | None = None
     index: dict[str, dict[int, float]] = {}
@@ -132,7 +136,9 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
             f"ONS rent index covers {len(boroughs)} London boroughs, "
             f"expected at least {_MIN_BOROUGHS}"
         )
-    return {"month": f"{latest // 12}-{latest % 12 + 1:02d}", "boroughs": boroughs}
+    return parse_rent_trends(
+        {"month": f"{latest // 12}-{latest % 12 + 1:02d}", "boroughs": boroughs}
+    )
 
 
 def _read_pipr_rows(path: Path) -> list[list[str]]:
@@ -193,6 +199,7 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
             raise
         except (
             httpx.HTTPError,
+            httpx.InvalidURL,
             LookupError,
             OSError,
             RuntimeError,

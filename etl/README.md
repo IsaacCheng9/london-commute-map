@@ -265,7 +265,7 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 
 ### Borough Rent Changes
 
-`snapshot build --build-rent-trends` and `scripts/refresh_snapshot.py` download the newest ONS [Price Index of Private Rents](https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics) workbook (about 19 MB, no key needed) and add under 3 KB to `manifest.json`:
+`snapshot build --build-rent-trends` and `scripts/refresh_snapshot.py` download the newest ONS [Price Index of Private Rents](https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics) workbook (about 19 MB, no key needed) and add about 3 KB to `manifest.json`:
 
 ```json
 "rentTrends": {

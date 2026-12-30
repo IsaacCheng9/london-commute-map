@@ -160,29 +160,53 @@ def test_fetch_rent_trends_follows_the_newest_release(tmp_path: Path) -> None:
         assert len(fetch_rent_trends(client)["boroughs"]) == 32
 
 
-def test_fetch_rent_trends_reports_a_damaged_workbook(tmp_path: Path) -> None:
-    """Let the refresh fall back when the workbook cannot be decompressed."""
-    path = tmp_path / "pipr.xlsx"
-    _write_minimal_xlsx(path, [("Table 1", _rows(BOROUGHS))])
-    damaged = _corrupt_deflate_member(path.read_bytes(), "xl/worksheets/sheet1.xml")
-    # Serve one listing that works for both lookups, then the workbook.
+def _serve_workbook(workbook: bytes) -> httpx.MockTransport:
+    """Serve one listing that works for both lookups, then the workbook."""
     listing = {
         "datasets": [{"uri": f"{PIPR_DATASET_URI}/16december2026"}],
         "downloads": [{"file": "rents.xlsx"}],
     }
-    transport = httpx.MockTransport(
+    return httpx.MockTransport(
         lambda request: (
-            httpx.Response(200, content=damaged)
+            httpx.Response(200, content=workbook)
             if request.url.path == "/file"
             else httpx.Response(200, json=listing)
         )
     )
 
+
+def test_fetch_rent_trends_reports_a_damaged_workbook(tmp_path: Path) -> None:
+    """Let the refresh fall back when the workbook cannot be decompressed."""
+    path = tmp_path / "pipr.xlsx"
+    _write_minimal_xlsx(path, [("Table 1", _rows(BOROUGHS))])
+    damaged = _corrupt_deflate_member(path.read_bytes(), "xl/worksheets/sheet1.xml")
+
     with (
-        httpx.Client(transport=transport) as client,
+        httpx.Client(transport=_serve_workbook(damaged)) as client,
         pytest.raises(RentTrendsSourceError, match="while decompressing"),
     ):
         fetch_rent_trends(client)
+
+
+@pytest.mark.parametrize("newest", ["10400", "0.0104"])
+def test_refresh_reuses_published_trends_when_ons_misplaces_a_decimal_point(
+    tmp_path: Path, newest: str
+) -> None:
+    """Fall back at once, instead of failing when the manifest is checked."""
+    rows = _rows(BOROUGHS)
+    for row in rows:
+        if row[2:3] == ["Camden"] and row[0] == "46327":
+            row[4] = newest
+    path = tmp_path / "pipr.xlsx"
+    _write_minimal_xlsx(path, [("Table 1", rows)])
+    manifest = json.dumps({"rentTrends": PUBLISHED}).encode()
+    store, _ = _make_store({"snapshots/latest/manifest.json": manifest})
+
+    with httpx.Client(transport=_serve_workbook(path.read_bytes())) as client:
+        trends = rs.resolve_rent_trends(
+            prefix="snapshots", staging_dir=tmp_path, store=store, client=client
+        )
+    assert trends == PUBLISHED
 
 
 @pytest.mark.parametrize(
@@ -192,6 +216,10 @@ def test_fetch_rent_trends_reports_a_damaged_workbook(tmp_path: Path) -> None:
         httpx.Response(200, text="<html>Maintenance</html>"),
         httpx.Response(200, json={"datasets": []}),
         httpx.Response(200, json={"datasets": [{"uri": "/somewhere/else"}]}),
+        # An address too long for httpx to accept.
+        httpx.Response(
+            200, json={"datasets": [{"uri": f"{PIPR_DATASET_URI}/{'x' * 70_000}"}]}
+        ),
     ],
 )
 def test_refresh_reuses_published_trends_when_ons_fails(
