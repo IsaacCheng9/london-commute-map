@@ -1459,15 +1459,22 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         """Collect supermarket, gym, GP surgery/clinic, and hospital nodes."""
         if not osm_node.location.valid():
             return
+        is_super = osm_node.tags.get("shop") == "supermarket"
+        is_gym = _is_gym_tags(osm_node.tags)
+        is_gp = _is_gp_tags(osm_node.tags)
+        is_hospital = _is_hospital_tags(osm_node.tags)
+        # Skip the slower name tidying for almost every node on the map.
+        if not (is_super or is_gym or is_gp or is_hospital):
+            return
         location = osm_node.location
         place = osm_place(float(location.lat), float(location.lon), osm_node.tags)
-        if osm_node.tags.get("shop") == "supermarket":
+        if is_super:
             self.supermarkets.append(place)
-        if _is_gym_tags(osm_node.tags):
+        if is_gym:
             self.gyms.append(place)
-        if _is_gp_tags(osm_node.tags):
+        if is_gp:
             self.gps.append(place)
-        if _is_hospital_tags(osm_node.tags):
+        if is_hospital:
             self.hospitals.append(place)
 
     def area(self, osm_area: Any) -> None:
