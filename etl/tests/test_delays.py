@@ -2563,7 +2563,7 @@ def test_rail_operator_profiles_only_fill_gaps() -> None:
 
 
 def test_every_operator_figure_is_usable() -> None:
-    """Catch typing mistakes in the table of published figures."""
+    """Check that each row is in order and within a plausible range."""
     for line, row in delays._ORR_PERFORMANCE.items():
         within_1, within_3, within_15, cancelled = row
         assert 50 < within_1 < within_3 < within_15 < 100, line

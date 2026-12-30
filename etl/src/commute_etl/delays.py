@@ -492,9 +492,10 @@ def _append_uncovered(
 # Office of Rail and Road figures for each operator in the year to September
 # 2026, published on 10 December 2026. The columns are the percentage of
 # station stops reached within 1, 3 and 15 minutes of the timetable (Table
-# 3133), then the percentage of trains cancelled (Table 3123, where a train
-# cancelled for part of its journey counts as half). They cover all of each
-# operator's trains, at every time of day. Source:
+# 3133), then the percentage of trains cancelled (Table 3123). A train counts
+# as half cancelled if it ran at least half of its journey, or finished it but
+# skipped a stop, and as fully cancelled if it ran less. They cover all of
+# each operator's trains, at every time of day. Source:
 # https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/
 _GREATER_THAMESLINK = (65.9, 83.2, 97.9, 5.6)
 _LONDON_OVERGROUND = (67.7, 89.4, 99.5, 5.5)
