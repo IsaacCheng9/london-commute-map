@@ -746,16 +746,12 @@ def _validate_zip_file(path: Path, source_label: str) -> None:
     """
     if not path.is_file() or path.stat().st_size == 0:
         raise zipfile.BadZipFile(f"TfL archive from {source_label} is empty or missing")
-    if not zipfile.is_zipfile(path):
-        raise zipfile.BadZipFile(
-            f"TfL archive from {source_label} is not a valid ZIP archive"
-        )
     try:
         with zipfile.ZipFile(path, "r") as archive:
             entries = archive.infolist()
-    except (zipfile.BadZipFile, zlib.error, OSError) as exc:
+    except (zipfile.BadZipFile, zlib.error) as exc:
         raise zipfile.BadZipFile(
-            f"TfL archive from {source_label} is corrupted: {exc}"
+            f"TfL archive from {source_label} is not a valid ZIP archive: {exc}"
         ) from exc
     if not entries:
         raise zipfile.BadZipFile(
@@ -767,7 +763,7 @@ def _is_valid_zip_file(path: Path) -> bool:
     """Return True when path is a non-empty readable ZIP archive."""
     try:
         _validate_zip_file(path, str(path))
-    except zipfile.BadZipFile, OSError:
+    except zipfile.BadZipFile, zlib.error:
         return False
     return True
 
@@ -2083,12 +2079,6 @@ def refresh_snapshot(
         ),
     )
     if (
-        tfl_archive_r2_key is not None
-        and active_store is not None
-        and not _r2_key_exists(active_store, tfl_archive_r2_key)
-    ):
-        raise ValueError(f"TfL archive not found in R2: {tfl_archive_r2_key}")
-    if (
         rents_r2_key is not None
         and active_store is not None
         and not _r2_key_exists(active_store, rents_r2_key)
@@ -2568,7 +2558,6 @@ def refresh_snapshot(
             else:
                 assert active_store is not None
                 try:
-                    _validate_zip_file(resolved_tfl_archive, tfl_archive_source)
                     logger.info(
                         "Uploading TfL archive mirror to r2://%s.",
                         resolved_tfl_r2_key,
@@ -2585,7 +2574,6 @@ def refresh_snapshot(
                     S3UploadFailedError,
                     OSError,
                     RuntimeError,
-                    zipfile.BadZipFile,
                 ) as exc:
                     tfl_archive_r2_upload_error = f"r2://{resolved_tfl_r2_key}: {exc}"
                     logger.warning(
@@ -3209,6 +3197,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except (
+        BotoCoreError,
+        ClientError,
         CrimeSourceError,
         NeighbourhoodSourceError,
         httpx.HTTPError,

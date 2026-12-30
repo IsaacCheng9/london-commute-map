@@ -26,6 +26,7 @@ import httpx
 import polars as pl
 import pytest
 from boto3.exceptions import S3UploadFailedError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from commute_etl import crime as crime_mod
 from commute_etl.crime import (
@@ -3617,6 +3618,35 @@ def test_main_returns_exit_code_1_on_corrupt_local_tfl_archive(
     assert "error:" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "r2_exc",
+    [
+        BotoCoreError(),
+        ClientError(
+            {"Error": {"Code": "InternalError", "Message": "R2 unavailable"}},
+            "GetObject",
+        ),
+    ],
+)
+def test_main_returns_exit_code_1_on_r2_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    r2_exc: Exception,
+) -> None:
+    """Return CLI exit code 1 cleanly when R2 raises BotoCore/ClientError."""
+
+    def raise_r2_error(**_kwargs: Any) -> Any:
+        raise r2_exc
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", raise_r2_error)
+
+    exit_code = rs.main(["--out-dir", str(tmp_path / "out_r2_err"), "--dry-run"])
+    assert exit_code == 1
+    assert "error:" in capsys.readouterr().err
+
+
 def test_refresh_snapshot_remote_crime_loads_inputs_once_and_forwards(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -5596,8 +5626,9 @@ def test_resolve_tfl_archive_does_not_mask_programming_errors(
 
 def test_resolve_tfl_archive_propagates_local_permission_error(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Propagate local PermissionError instead of falling back to R2."""
+    """Propagate local PermissionError without falling back or unlinking."""
     mirror_bytes = _minimal_valid_zip_bytes("mirror.xml", b"<Mirror/>")
     upstream_bytes = _minimal_valid_zip_bytes("upstream.xml", b"<Upstream/>")
     store, _ = _make_store({rs.DEFAULT_TFL_R2_FALLBACK_KEY: mirror_bytes})
@@ -5605,6 +5636,7 @@ def test_resolve_tfl_archive_propagates_local_permission_error(
     def ok_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, request=request, content=upstream_bytes)
 
+    # 1. Read-only cache directory propagates PermissionError directly.
     readonly_dir = tmp_path / "readonly_cache"
     readonly_dir.mkdir()
     readonly_dir.chmod(0o555)
@@ -5625,6 +5657,53 @@ def test_resolve_tfl_archive_propagates_local_permission_error(
             )
     finally:
         readonly_dir.chmod(0o755)
+
+    # 2. Unreadable cached ZIP propagates PermissionError without unlinking.
+    unreadable_cache = tmp_path / "unreadable_cache" / "timetables.zip"
+    unreadable_cache.parent.mkdir()
+    unreadable_cache.write_bytes(upstream_bytes)
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        unreadable_cache.chmod(0o000)
+        try:
+            with (
+                httpx.Client(transport=httpx.MockTransport(ok_handler)) as client,
+                pytest.raises(PermissionError),
+            ):
+                rs.resolve_tfl_archive(
+                    archive_path=None,
+                    archive_cache_path=unreadable_cache,
+                    archive_url="https://tfl.gov.uk/timetables.zip",
+                    staging_dir=tmp_path / "stage_perm_file",
+                    tfl_r2_fallback="r2",
+                    store=store,
+                    client=client,
+                )
+        finally:
+            unreadable_cache.chmod(0o644)
+    else:
+        orig_zipfile = zipfile.ZipFile
+
+        def deny_cache(file: Any, *args: Any, **kwargs: Any) -> Any:
+            if Path(file) == unreadable_cache:
+                raise PermissionError(f"Permission denied: {file}")
+            return orig_zipfile(file, *args, **kwargs)
+
+        monkeypatch.setattr(zipfile, "ZipFile", deny_cache)
+        with (
+            httpx.Client(transport=httpx.MockTransport(ok_handler)) as client,
+            pytest.raises(PermissionError),
+        ):
+            rs.resolve_tfl_archive(
+                archive_path=None,
+                archive_cache_path=unreadable_cache,
+                archive_url="https://tfl.gov.uk/timetables.zip",
+                staging_dir=tmp_path / "stage_perm_file",
+                tfl_r2_fallback="r2",
+                store=store,
+                client=client,
+            )
+    assert unreadable_cache.is_file()
+    assert unreadable_cache.read_bytes() == upstream_bytes
 
 
 def test_resolve_tfl_archive_fallback_missing_or_corrupt_errors(
@@ -6077,6 +6156,19 @@ def test_cli_tfl_r2_flags_and_env_var_wiring(
     assert explicit_call["tfl_r2_fallback"] == "none"
     assert explicit_call["upload_tfl_archive_to_r2"] is True
     assert explicit_call["tfl_r2_key"] == "inputs/tfl/custom.zip"
+
+    # 5. R2_TFL_ARCHIVE_KEY='r2' resolves to default r2://<key> fallback.
+    monkeypatch.setenv("R2_TFL_ARCHIVE_KEY", "r2")
+    rc_r2 = rs.main(["--out-dir", str(tmp_path / "out_r2"), "--dry-run"])
+    assert rc_r2 == 2
+    assert len(captured) == 5
+    assert captured[4]["tfl_r2_fallback"] == f"r2://{rs.DEFAULT_TFL_R2_FALLBACK_KEY}"
+
+    # 6. Empty 'r2://' env var exits with code 2 before calling refresh.
+    monkeypatch.setenv("R2_TFL_ARCHIVE_KEY", "r2://")
+    rc_empty = rs.main(["--out-dir", str(tmp_path / "out_empty"), "--dry-run"])
+    assert rc_empty == 2
+    assert len(captured) == 5
 
 
 def _extract_workflow_run_blocks(workflow_text: str) -> list[str]:
