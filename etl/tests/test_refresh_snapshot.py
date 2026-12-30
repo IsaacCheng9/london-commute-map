@@ -2657,6 +2657,7 @@ def test_refresh_snapshot_build_crime_end_to_end_and_cli(
 
     summary = rs.format_markdown_summary(result)
     assert "| Crime H3 hexes |" in summary
+    assert f"source: `{result.crime_source}`" in summary
     assert f"`{SNAPSHOT_CRIME_FILE}`" in summary
 
     # CLI flag forwarding.
@@ -2907,6 +2908,9 @@ def test_refresh_snapshot_build_crime_503_outage_falls_back_to_r2_or_omits(
         key == f"snapshots/2026-12-27/{SNAPSHOT_CRIME_FILE}"
         for key, _ in s3_client.upload_log
     )
+    reuse_summary = rs.format_markdown_summary(result_reuse)
+    assert "| Crime H3 hexes |" in reuse_summary
+    assert "source: `r2:snapshots/latest/crime.bin`" in reuse_summary
 
     # Case 2: No crime.bin in R2 omits crime.bin and publishes core snapshot.
     store_empty, s3_client_empty = _make_store()
@@ -2935,6 +2939,27 @@ def test_refresh_snapshot_build_crime_503_outage_falls_back_to_r2_or_omits(
     assert any(
         key == "snapshots/2026-12-27/manifest.json"
         for key, _ in s3_client_empty.upload_log
+    )
+    omit_summary = rs.format_markdown_summary(result_omit)
+    assert (
+        f"| Crime H3 hexes | omitted (`{SNAPSHOT_CRIME_FILE}` not bundled) |"
+        in omit_summary
+    )
+    explicit_omit_summary = rs.format_markdown_summary(
+        rs.RefreshResult(
+            publish_result=result_omit.publish_result,
+            weekday=result_omit.weekday,
+            saturday=result_omit.saturday,
+            live_delays=result_omit.live_delays,
+            tfl_archive_source=result_omit.tfl_archive_source,
+            walks_source=result_omit.walks_source,
+            rents_source=result_omit.rents_source,
+            crime_source="omitted",
+        )
+    )
+    assert (
+        f"| Crime H3 hexes | omitted (`{SNAPSHOT_CRIME_FILE}` not bundled) |"
+        in explicit_omit_summary
     )
 
     # Case 3: reuse_r2_crime=False disables R2 fallback and omits crime.bin.
@@ -3368,6 +3393,178 @@ def test_refresh_snapshot_preserves_r2_crime_on_unprojectable_and_unmatched_forc
             key == f"snapshots/2026-12-27/{SNAPSHOT_CRIME_FILE}"
             for key, _ in s3_client.upload_log
         )
+
+
+def test_refresh_snapshot_preserves_r2_crime_on_renamed_categories_and_swapped_coords(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Preserve R2 crime.bin on zero-residential or off-London remote feeds."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    kx_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    existing_crime_bytes = serialize_crime_binary(
+        CrimeTable(
+            months_covered=12,
+            latest_year_month=encode_year_month(2026, 9),
+            hex_h3_indices=(kx_hex,),
+            residential_rate_x10=(420,),
+            total_rate_x10=(580,),
+            violence_rate_x10=(180,),
+            asb_order_rate_x10=(140,),
+            burglary_robbery_rate_x10=(50,),
+            vehicle_rate_x10=(50,),
+            percentile_rank=(100,),
+            hex_flags=(0,),
+        )
+    )
+    pop_csv = tmp_path / "ts001.csv"
+    pop_csv.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        "2021,Camden 021A,E01000950,1500\n",
+        encoding="utf-8",
+    )
+
+    header = (
+        b"Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
+        b"Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
+    )
+
+    # (a) Renamed categories: all rows fall outside the 4 residential buckets.
+    renamed_met = (
+        header + b"c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        b"-0.1238,51.5308,St,E01000950,Camden 021A,Renamed category A,,\n"
+    )
+    renamed_col = (
+        header + b"c2,2026-10,City of London Police,City of London Police,"
+        b"-0.0900,51.5150,St,E01000950,City of London 001A,Shoplifting,,\n"
+    )
+    renamed_buf = io.BytesIO()
+    with zipfile.ZipFile(renamed_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", renamed_met)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", renamed_col)
+
+    # (b) Swapped lat/lon: residential categories present, coords off London.
+    swapped_met = (
+        header + b"c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        b"51.5308,-0.1238,St,E01000950,Camden 021A,Burglary,,\n"
+    )
+    swapped_col = (
+        header + b"c2,2026-10,City of London Police,City of London Police,"
+        b"51.5150,-0.0900,St,E01000950,City of London 001A,Robbery,,\n"
+    )
+    swapped_buf = io.BytesIO()
+    with zipfile.ZipFile(swapped_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", swapped_met)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", swapped_col)
+
+    range_re = re.compile(r"^bytes=(\d+)-(\d+)$")
+    police_url = "https://data.police.uk/data/archive/latest.zip"
+
+    for label, zip_bytes, expected_warn in (
+        (
+            "renamed_categories",
+            renamed_buf.getvalue(),
+            "zero residential-category crime rows",
+        ),
+        (
+            "swapped_lat_lon",
+            swapped_buf.getvalue(),
+            "no coordinates within Greater London bounds",
+        ),
+    ):
+
+        def handler(
+            request: httpx.Request, *, _body: bytes = zip_bytes
+        ) -> httpx.Response:
+            if request.method == "HEAD":
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Accept-Ranges": "bytes",
+                        "Content-Length": str(len(_body)),
+                    },
+                )
+            match = range_re.fullmatch(request.headers["Range"])
+            assert match is not None
+            start = int(match.group(1))
+            end = min(int(match.group(2)), len(_body) - 1)
+            chunk = _body[start : end + 1]
+            return httpx.Response(
+                206,
+                content=chunk,
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{len(_body)}",
+                    "Content-Length": str(len(chunk)),
+                },
+            )
+
+        # Confirm load_crime_inputs succeeds so refresh_snapshot's guard
+        # triggers the fallback before build_snapshot and validation.
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            preloaded = load_crime_inputs(
+                police_source=police_url,
+                population_source=pop_csv,
+                months=12,
+                client=client,
+            )
+        assert preloaded.lsoa_counts
+        assert preloaded.unique_points
+
+        store, s3_client = _make_store(
+            {"snapshots/latest/crime.bin": existing_crime_bytes}
+        )
+        out_dir = tmp_path / f"out_{label}"
+        caplog.clear()
+        with (
+            caplog.at_level("WARNING"),
+            httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        ):
+            res = rs.refresh_snapshot(
+                out_dir=out_dir,
+                tfl_archive_path=archive_path,
+                osm_path=osm_path,
+                build_crime=True,
+                police_source=police_url,
+                population_source=str(pop_csv),
+                lookback_days=0,
+                prefix="snapshots",
+                update_latest=True,
+                dry_run=False,
+                today=date(2026, 12, 27),
+                built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+                store=store,
+                client=client,
+            )
+
+        assert "Building fresh crime.bin failed" in caplog.text
+        assert expected_warn in caplog.text
+        assert res.publish_result.snapshot.manifest.has_crime is True
+        assert res.publish_result.snapshot.crime_served_hexes == 1
+        assert res.crime_source == "r2:snapshots/latest/crime.bin"
+        assert (out_dir / SNAPSHOT_CRIME_FILE).read_bytes() == existing_crime_bytes
+        assert any(
+            key == f"snapshots/2026-12-27/{SNAPSHOT_CRIME_FILE}"
+            for key, _ in s3_client.upload_log
+        )
+        summary = rs.format_markdown_summary(res)
+        assert "source: `r2:snapshots/latest/crime.bin`" in summary
 
 
 def test_main_returns_exit_code_1_on_corrupt_local_tfl_archive(

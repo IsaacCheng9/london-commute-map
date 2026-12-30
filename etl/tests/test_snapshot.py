@@ -3874,3 +3874,19 @@ def test_build_snapshot_validates_local_crime_sources_upfront(
             police_source=police_csv,
             population_source=pop_dir,
         )
+
+    # Regular file passed as crime_cache_dir fails up front.
+    cache_file = tmp_path / "crime_cache_file"
+    cache_file.write_text("not-a-dir", encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="--crime-cache-dir must be a directory, got file"
+    ):
+        build_snapshot(
+            out_dir=tmp_path / "out_file_cache",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_crime=True,
+            police_source=police_csv,
+            population_source=pop_csv,
+            crime_cache_dir=cache_file,
+        )

@@ -1542,6 +1542,14 @@ def build_snapshot(
             pop_path = Path(population_source)
             _require_input_file(pop_path, "--population-source")
             single_file_inputs.append(("--population-source", pop_path))
+        if (
+            crime_cache_dir is not None
+            and crime_cache_dir.exists()
+            and not crime_cache_dir.is_dir()
+        ):
+            raise ValueError(
+                f"--crime-cache-dir must be a directory, got file: {crime_cache_dir}"
+            )
 
     for target in target_outputs:
         for _, input_path in single_file_inputs:

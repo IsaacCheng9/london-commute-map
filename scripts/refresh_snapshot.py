@@ -96,6 +96,11 @@ _DAILY_KEY_RE = re.compile(
 _WEEKDAY_FALLBACK_ORDER: tuple[int, ...] = (1, 2, 3, 0, 4)
 # Cap far-future EndDates so date selection stays bounded on open-ended feeds.
 _MAX_DATE_SEARCH_HORIZON_DAYS = 365
+# Generous Greater London bounds for remote Police UK coordinate sanity checks.
+_LONDON_CRIME_MIN_LAT = 51.20
+_LONDON_CRIME_MAX_LAT = 51.75
+_LONDON_CRIME_MIN_LON = -0.60
+_LONDON_CRIME_MAX_LON = 0.40
 
 __all__ = [
     "DEFAULT_DOWNLOAD_TIMEOUT_S",
@@ -1462,13 +1467,13 @@ def refresh_snapshot(
         active_crime_source = crime_source
         preloaded_crime_inputs: CrimeSourceData | None = None
         if active_build_crime:
+            effective_police_source = (
+                police_source if police_source is not None else DEFAULT_POLICE_URL
+            )
+            police_is_remote = _is_http_url(effective_police_source)
             try:
                 preloaded_crime_inputs = load_crime_inputs(
-                    police_source=(
-                        police_source
-                        if police_source is not None
-                        else DEFAULT_POLICE_URL
-                    ),
+                    police_source=effective_police_source,
                     population_source=(
                         population_source
                         if population_source is not None
@@ -1478,6 +1483,28 @@ def refresh_snapshot(
                     cache_dir=crime_cache_dir,
                     client=client,
                 )
+                if police_is_remote:
+                    has_residential = any(
+                        viol + asb + burg + veh > 0
+                        for _, viol, asb, burg, veh in (
+                            preloaded_crime_inputs.lsoa_counts.values()
+                        )
+                    )
+                    if not has_residential:
+                        raise CrimeSourceError(
+                            f"Remote police crime feed {effective_police_source} "
+                            "contains zero residential-category crime rows"
+                        )
+                    has_london_point = any(
+                        _LONDON_CRIME_MIN_LAT <= lat <= _LONDON_CRIME_MAX_LAT
+                        and _LONDON_CRIME_MIN_LON <= lon <= _LONDON_CRIME_MAX_LON
+                        for _, lat, lon in preloaded_crime_inputs.unique_points
+                    )
+                    if not has_london_point:
+                        raise CrimeSourceError(
+                            f"Remote police crime feed {effective_police_source} "
+                            "contains no coordinates within Greater London bounds"
+                        )
             except CrimeSourceError as exc:
                 if reuse_r2_crime:
                     logger.warning(
@@ -1640,6 +1667,27 @@ def format_markdown_summary(result: RefreshResult) -> str:
     else:
         live_summary = "none (0 daily files)"
 
+    crime_source = result.crime_source or manifest.sources.get("crime")
+    if manifest.has_crime:
+        crime_source_suffix = (
+            f"; source: `{crime_source}`" if crime_source is not None else ""
+        )
+        crime_summary_row = (
+            f"| Crime H3 hexes | {snapshot.crime_served_hexes:,}/"
+            f"{snapshot.crime_num_hexes:,} "
+            f"({snapshot.crime_months_covered}m ending "
+            f"{format_year_month(snapshot.crime_latest_year_month)})"
+            f"{crime_source_suffix} |"
+        )
+    elif crime_source is None or crime_source == "omitted":
+        crime_summary_row = (
+            f"| Crime H3 hexes | omitted (`{SNAPSHOT_CRIME_FILE}` not bundled) |"
+        )
+    else:
+        crime_summary_row = (
+            f"| Crime H3 hexes | omitted (`{SNAPSHOT_CRIME_FILE}`; `{crime_source}`) |"
+        )
+
     lines: list[str] = [
         f"## Snapshot Refresh ({mode_label}): `{manifest.snapshot_id}`",
         "",
@@ -1675,16 +1723,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
         ),
         f"| Delay profiles | {manifest.delay_profiles:,} |",
         f"| Rent hexes | {snapshot.rents_num_hexes:,} |",
-        *(
-            (
-                f"| Crime H3 hexes | {snapshot.crime_served_hexes:,}/"
-                f"{snapshot.crime_num_hexes:,} "
-                f"({snapshot.crime_months_covered}m ending "
-                f"{format_year_month(snapshot.crime_latest_year_month)}) |",
-            )
-            if manifest.has_crime
-            else ()
-        ),
+        crime_summary_row,
         (
             f"| Total size | {snapshot.total_bytes:,} bytes "
             f"({snapshot.total_bytes / 1024:.1f} KiB) |"
