@@ -2915,6 +2915,31 @@ def refresh_snapshot(
         active_crime_bin = resolved_crime_bin
         active_crime_source = crime_source
         preloaded_crime_inputs: CrimeSourceData | None = None
+
+        def _fallback_crime(exc: CrimeSourceError) -> None:
+            nonlocal active_build_crime, active_crime_bin, active_crime_source
+            if reuse_r2_crime:
+                logger.warning(
+                    "Building fresh crime.bin failed (%s); falling back to "
+                    "existing R2 crime.bin if available.",
+                    exc,
+                )
+            else:
+                logger.warning(
+                    "Building fresh crime.bin failed (%s); omitting "
+                    "crime.bin (--no-reuse-r2-crime disables R2 fallback).",
+                    exc,
+                )
+            active_build_crime = False
+            active_crime_bin, active_crime_source = resolve_crime_input(
+                build_crime=False,
+                crime_bin=None,
+                reuse_r2_crime=reuse_r2_crime,
+                prefix=clean_prefix,
+                staging_dir=staging_dir,
+                store=active_store,
+            )
+
         if active_build_crime:
             effective_police_source = (
                 police_source if police_source is not None else DEFAULT_POLICE_URL
@@ -2955,27 +2980,7 @@ def refresh_snapshot(
                             "contains no coordinates within Greater London bounds"
                         )
             except CrimeSourceError as exc:
-                if reuse_r2_crime:
-                    logger.warning(
-                        "Building fresh crime.bin failed (%s); falling back to "
-                        "existing R2 crime.bin if available.",
-                        exc,
-                    )
-                else:
-                    logger.warning(
-                        "Building fresh crime.bin failed (%s); omitting "
-                        "crime.bin (--no-reuse-r2-crime disables R2 fallback).",
-                        exc,
-                    )
-                active_build_crime = False
-                active_crime_bin, active_crime_source = resolve_crime_input(
-                    build_crime=False,
-                    crime_bin=None,
-                    reuse_r2_crime=reuse_r2_crime,
-                    prefix=clean_prefix,
-                    staging_dir=staging_dir,
-                    store=active_store,
-                )
+                _fallback_crime(exc)
 
         active_ejt = ejt_path
         active_service_status = resolved_service_status
@@ -3043,6 +3048,7 @@ def refresh_snapshot(
                     crime_inputs=(
                         preloaded_crime_inputs if active_build_crime else None
                     ),
+                    crime_client=client if active_build_crime else None,
                     build_neighbourhood=active_build_neighbourhood,
                     neighbourhood_bin_path=active_neighbourhood_bin,
                     neighbourhood_onspd_path=(
@@ -3108,6 +3114,12 @@ def refresh_snapshot(
                 if not active_build_neighbourhood:
                     raise
                 _fallback_neighbourhood(exc)
+            except CrimeSourceError as exc:
+                # Police forces outside London load only once the map's areas
+                # are known.
+                if not active_build_crime:
+                    raise
+                _fallback_crime(exc)
             except ValueError as exc:
                 if (
                     active_build_neighbourhood

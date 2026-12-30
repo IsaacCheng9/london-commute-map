@@ -11,7 +11,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`delays build`](#delays-and-cancellations) | Builds `delays.bin` from TfL performance exports, National Rail HSP and live recordings | No |
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
-| [`crime build`](#street-crime) | Builds `crime.bin`, normalised Greater London street crime rates | No |
+| [`crime build`](#street-crime) | Builds `crime.bin`, normalised street crime rates | No |
 | [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v4) and `places.bin` (`LCMP` v1), Greater London council tax, amenities, schools, GP/hospitals, broadband, air quality, noise and flood risk | No |
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
@@ -294,7 +294,7 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 
 ## Street Crime
 
-Build `crime.bin` (`LCMC` v1) from Metropolitan Police and City of London street crime (`data.police.uk`) normalised by ONS Census 2021 TS001 LSOA usual-resident population:
+Build `crime.bin` (`LCMC` v1) from the street crime records of each police force on the map (`data.police.uk`) normalised by ONS Census 2021 TS001 LSOA usual-resident population:
 
 ```bash
 uv run commute-etl crime build \
@@ -304,9 +304,17 @@ uv run commute-etl crime build \
   --out ../data/crime.bin
 ```
 
-- By default, `--police-source` fetches only the ZIP Central Directory and latest `--months` (default `12`) Metropolitan Police and City of London street CSVs from `https://data.police.uk/data/archive/latest.zip` via HTTP Range requests (about 48 MB instead of the full 1.7 GB national archive), caching a trimmed ZIP when `--cache-dir` is set. Local `.zip` archives, `.csv` files and CSV directories are also accepted.
+- By default, `--police-source` fetches only the ZIP Central Directory, the newest street CSV from every force and the latest `--months` (default `12`) from forces on the map from `https://data.police.uk/data/archive/latest.zip` via HTTP Range requests (about 115 MB instead of the full 1.7 GB national archive), caching a trimmed ZIP when `--cache-dir` is set. Local `.zip` archives, `.csv` files and CSV directories are also accepted.
 - `--population-source` downloads ONS Census 2021 TS001 (`census2021-ts001.zip`) by default or reads a local `.zip`, `.csv` or `.parquet` file.
 - `LCMC` v1 stores a 16-byte header (`<4sHHIHH`) and 22 bytes per strictly ascending H3 Res-9 cell: annualised residential-relevant rate per 1,000 residents (8 categories split into violence/weapons, ASB/public order/criminal damage, burglary/robbery and vehicle crime), all-category total rate, 4 category bucket rates, London residential percentile (`1..=100`, `0` = no data) and a high-footfall warning flag (`1 << 0`, set when non-residential share is at least 40%, residential rate is at least 250 per 1,000 residents, or matched resident population is under 500). Hexes with no directly observed street crime fall back to the nearest LSOA centroid within 1 km.
+
+Forces outside London follow the areas in the map rather than a fixed list:
+
+- **Which forces:** the newest file shows which force records most crime in each district. A force is used if any of its crimes there fall in an area on the map
+- **One force per district:** neighbouring forces record a few crimes in each other's districts, so only a district's own force counts. If that force publishes nothing, the district has no figure instead of a very low one
+- **Missing months:** a month with less than half a force's usual number of crimes is left out, and the rest are scaled up to a full year. A force with less than three quarters of the months is left out, with a warning in the log
+- **Comparison:** the percentile always compares with London, inside and outside it, so adding a town never changes a London area's figure
+- **Edge of London:** an area with crimes recorded in a London LSOA uses London's figures only
 
 ## Neighbourhood Data
 

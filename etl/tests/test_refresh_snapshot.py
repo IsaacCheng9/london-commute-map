@@ -4109,6 +4109,33 @@ def test_refresh_snapshot_remote_crime_loads_inputs_once_and_forwards(
     assert snap.manifest.sources["crime"] == expected_source
     assert result.crime_source == expected_source
 
+    # Forces outside London load later, so a failure there must fall back too.
+    def fail_nearby(**_kwargs: Any) -> Any:
+        raise crime_mod.CrimeSourceError("Kent is unavailable")
+
+    monkeypatch.setattr(crime_mod, "load_nearby_crime_inputs", fail_nearby)
+    published = (out_dir / SNAPSHOT_CRIME_FILE).read_bytes()
+    store, _ = _make_store({f"snapshots/latest/{SNAPSHOT_CRIME_FILE}": published})
+    with httpx.Client(transport=httpx.MockTransport(remote_handler)) as client:
+        result = rs.refresh_snapshot(
+            out_dir=tmp_path / "out_nearby_outage",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_crime=True,
+            police_source=police_url,
+            population_source=pop_url,
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            store=store,
+            client=client,
+        )
+    assert result.crime_source == f"r2:snapshots/latest/{SNAPSHOT_CRIME_FILE}"
+    assert (
+        tmp_path / "out_nearby_outage" / SNAPSHOT_CRIME_FILE
+    ).read_bytes() == published
+
 
 def test_cli_forwards_non_default_crime_flags(
     tmp_path: Path,
