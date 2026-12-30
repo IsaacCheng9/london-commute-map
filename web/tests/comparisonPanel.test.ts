@@ -1159,7 +1159,7 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
-  it("renders School / GP row when v2 data exists and maps tram and river_bus mode pills", () => {
+  it("renders School / GP / Hospital row when v2 data exists and maps tram and river_bus mode pills", () => {
     expect(
       getComparisonModePills([
         {
@@ -1222,13 +1222,43 @@ describe("ComparisonPanel", () => {
     );
 
     const row = root.querySelector('tr[data-metric="school-gp"]')!;
-    expect(row.querySelector("th")?.textContent).toBe("School / GP");
+    expect(row.querySelector("th")?.textContent).toBe(
+      "School / GP / Hospital",
+    );
     const cells = [...row.querySelectorAll("td")];
-    expect(cells[0]?.textContent).toBe("6m / 4m");
+    expect(cells[0]?.textContent).toBe("6m / 4m / 15m");
     expect(cells[0]?.querySelector("span")?.title).toBe(
       "School (Good+) 6m \u00b7 GP 4m \u00b7 Hospital 15m",
     );
-    expect(cells[1]?.textContent).toBe("\u2014 / <1m");
+    expect(cells[1]?.textContent).toBe("\u2014 / <1m / \u2014");
+
+    panel.dispose();
+  });
+
+  it("renders the School / GP / Hospital row when only hospital times exist", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            neighbourhood: { hospitalWalkMins: 12 },
+          }),
+          [HEX_B]: makeExplanation(HEX_B, { neighbourhood: {} }),
+        },
+      }),
+    );
+
+    const cells = [
+      ...root.querySelectorAll('tr[data-metric="school-gp"] td'),
+    ].map((cell) => cell.textContent);
+    expect(cells.slice(0, 2)).toEqual(["\u2014 / \u2014 / 12m", "\u2014"]);
 
     panel.dispose();
   });

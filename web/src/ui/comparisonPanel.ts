@@ -1094,7 +1094,9 @@ export class ComparisonPanel {
       const nb = exp?.neighbourhood;
       return (
         nb !== undefined &&
-        (nb.schoolWalkMins !== undefined || nb.gpWalkMins !== undefined)
+        (nb.schoolWalkMins !== undefined ||
+          nb.gpWalkMins !== undefined ||
+          nb.hospitalWalkMins !== undefined)
       );
     });
     if (hasAnySchoolGp) {
@@ -1103,7 +1105,7 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = "School / GP";
+      labelTh.textContent = "School / GP / Hospital";
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1114,7 +1116,9 @@ export class ComparisonPanel {
         const nb = exp?.neighbourhood;
         const hasData =
           nb !== undefined &&
-          (nb.schoolWalkMins !== undefined || nb.gpWalkMins !== undefined);
+          (nb.schoolWalkMins !== undefined ||
+            nb.gpWalkMins !== undefined ||
+            nb.hospitalWalkMins !== undefined);
         if (!exp) {
           main.textContent =
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
@@ -1125,12 +1129,9 @@ export class ComparisonPanel {
         } else {
           const school = formatAmenitySlot(nb.schoolWalkMins);
           const gp = formatAmenitySlot(nb.gpWalkMins);
-          main.textContent = `${school} / ${gp}`;
-          const hospitalPart =
-            nb.hospitalWalkMins !== undefined
-              ? ` \u00b7 Hospital ${formatAmenitySlot(nb.hospitalWalkMins)}`
-              : "";
-          main.title = `School (Good+) ${school} \u00b7 GP ${gp}${hospitalPart}`;
+          const hospital = formatAmenitySlot(nb.hospitalWalkMins);
+          main.textContent = `${school} / ${gp} / ${hospital}`;
+          main.title = `School (Good+) ${school} \u00b7 GP ${gp} \u00b7 Hospital ${hospital}`;
         }
         td.append(main);
         tr.append(td);
