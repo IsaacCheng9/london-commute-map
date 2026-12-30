@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommuteMapController } from "../src/map/mapController";
+import {
+  buildTflStatusSnapshot,
+  parseTflStatusResponse,
+} from "../src/ui/tflStatus";
 
 const mockState = vi.hoisted(() => {
   const attributionCalls: Array<{ compact?: boolean } | undefined> = [];
@@ -9,9 +13,11 @@ const mockState = vi.hoisted(() => {
   const removedControls: unknown[] = [];
   const onceListeners = new Map<string, Array<(event: unknown) => void>>();
   const onListeners = new Map<string, (event: unknown) => void>();
+  const layerListeners = new Map<string, (event: unknown) => void>();
   const addedLayers: Array<Record<string, unknown>> = [];
   const sourceData = new Map<string, unknown[]>();
   const layoutProps: Array<readonly [string, string, unknown]> = [];
+  let renderedFeaturesByLayer = new Map<string, Array<Record<string, unknown>>>();
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
 
   class MockAttributionControl {
@@ -39,9 +45,27 @@ const mockState = vi.hoisted(() => {
     removedControls,
     onceListeners,
     onListeners,
+    layerListeners,
     addedLayers,
     sourceData,
     layoutProps,
+    getRenderedFeatures: (layers?: readonly string[]) => {
+      if (!layers) return [];
+      const out: Array<Record<string, unknown>> = [];
+      for (const layer of layers) {
+        out.push(...(renderedFeaturesByLayer.get(layer) ?? []));
+      }
+      return out;
+    },
+    setRenderedFeatures: (
+      layer: string,
+      features: Array<Record<string, unknown>>,
+    ) => {
+      renderedFeaturesByLayer.set(layer, features);
+    },
+    clearRenderedFeatures: () => {
+      renderedFeaturesByLayer = new Map();
+    },
     getMountAttributionMode: () => mountAttributionMode,
     setMountAttributionMode: (mode: "immediate" | "deferred") => {
       mountAttributionMode = mode;
@@ -64,8 +88,12 @@ vi.mock("maplibre-gl", () => ({
         this.container = options.container;
       }
 
-      on(name: string, ...args: ((event: unknown) => void)[]) {
-        mockState.onListeners.set(name, args.at(-1)!);
+      on(name: string, ...args: unknown[]) {
+        const handler = args.at(-1) as (event: unknown) => void;
+        mockState.onListeners.set(name, handler);
+        if (typeof args[0] === "string") {
+          mockState.layerListeners.set(`${name}:${args[0]}`, handler);
+        }
       }
 
       once(name: string, listener: (event: unknown) => void) {
@@ -124,8 +152,8 @@ vi.mock("maplibre-gl", () => ({
       setLayoutProperty(layerId: string, name: string, value: unknown) {
         mockState.layoutProps.push([layerId, name, value]);
       }
-      queryRenderedFeatures() {
-        return [];
+      queryRenderedFeatures(_point: unknown, options?: { layers?: string[] }) {
+        return mockState.getRenderedFeatures(options?.layers);
       }
       getCanvas() {
         return document.body;
@@ -165,6 +193,8 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.removedControls.length = 0;
     mockState.onceListeners.clear();
     mockState.onListeners.clear();
+    mockState.layerListeners.clear();
+    mockState.clearRenderedFeatures();
     mockState.addedLayers.length = 0;
     mockState.sourceData.clear();
     mockState.layoutProps.length = 0;
@@ -487,6 +517,407 @@ describe("CommuteMapController attribution and scale controls", () => {
       ],
     });
     expect(tooltip.textContent).toContain("Delay spread: No data");
+
+    controller.dispose();
+  });
+
+  it("enriches transit line overlay features with live TfL status and surfaces disruptions on hover", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    const sampleOverlay = {
+      lines: {
+        type: "FeatureCollection" as const,
+        features: [
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Northern",
+              mode: "tube" as const,
+              color: "#000000",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.142, 51.539],
+                [-0.133, 51.528],
+              ] as const,
+            },
+          },
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Victoria",
+              mode: "tube" as const,
+              color: "#0098D4",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.1238, 51.5308],
+                [-0.1415, 51.5152],
+              ] as const,
+            },
+          },
+        ],
+      },
+      stations: {
+        type: "FeatureCollection" as const,
+        features: [],
+      },
+    };
+
+    const statuses = buildTflStatusSnapshot(
+      parseTflStatusResponse([
+        {
+          id: "northern",
+          name: "Northern",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 6,
+              statusSeverityDescription: "Severe Delays",
+              reason: "Northern Line: Signal failure at Camden Town.",
+            },
+          ],
+        },
+        {
+          id: "victoria",
+          name: "Victoria",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+      ]),
+    ).byLine;
+
+    controller.setTransitNetwork(sampleOverlay);
+    controller.setTransitLinesVisible(true);
+    fireOnce("style.load");
+
+    const casingLayer = mockState.addedLayers.find(
+      (layer) => layer.id === "transit-network-lines-casing",
+    );
+    expect(
+      (casingLayer?.paint as Record<string, unknown>)?.["line-color"],
+    ).toEqual([
+      "match",
+      ["get", "liveSeverity"],
+      "severe",
+      "#fca5a5",
+      "minor",
+      "#fcd34d",
+      "#ffffff",
+    ]);
+
+    controller.setLiveStatuses(statuses);
+    const enriched = mockState.sourceData.get("transit-network-lines")?.at(-1) as {
+      features: Array<{ properties: Record<string, unknown> }>;
+    };
+    expect(enriched.features[0]?.properties).toMatchObject({
+      lineName: "Northern",
+      liveSeverity: "severe",
+    });
+    expect(enriched.features[0]?.properties.liveStatus).toBeUndefined();
+    expect(enriched.features[0]?.properties.liveReason).toBeUndefined();
+    expect(enriched.features[1]?.properties).toMatchObject({
+      lineName: "Victoria",
+      liveSeverity: "good",
+    });
+    expect(enriched.features[1]?.properties.liveStatus).toBeUndefined();
+
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+
+    // Hovering a hex over a disrupted visible transit line appends its live status.
+    mockState.setRenderedFeatures("transit-network-lines", [
+      { properties: { lineName: "Northern", mode: "tube" } },
+    ]);
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    expect(tooltip.textContent).toContain("Northern: Severe Delays");
+
+    // Hiding transit lines omits the line disruption suffix on hex hover.
+    controller.setTransitLinesVisible(false);
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    expect(tooltip.textContent).not.toContain("Northern: Severe Delays");
+
+    // Hovering a visible transit line directly (outside any hex) shows line + live status.
+    controller.setTransitLinesVisible(true);
+    mockState.clearRenderedFeatures();
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 120, y: 140 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+          },
+        },
+      ],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
+
+    // Transitioning from hex directly onto a visible transit line does not wipe the line tooltip.
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 120, y: 140 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mouseleave:commute-hexes-fill")?.({});
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
+    expect(document.body.style.cursor).toBe("pointer");
+
+    // Transitioning from transit line back onto a hex preserves the hex tooltip across line mouseleave.
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mouseleave:transit-network-lines")?.({});
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toContain("Camden Town");
+    expect(document.body.style.cursor).toBe("pointer");
+
+    // Leaving the remaining hovered hex hides the tooltip and clears the cursor.
+    mockState.layerListeners.get("mouseleave:commute-hexes-fill")?.({});
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Mousemove on transit-network-lines over a rendered hex hit leaves the hex tooltip in charge.
+    mockState.setRenderedFeatures("commute-hexes-fill", [
+      { properties: { h3Index: "89195da49b7ffff" } },
+    ]);
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+          },
+        },
+      ],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toContain("Camden Town");
+    expect(tooltip.textContent).not.toBe("Northern line \u00b7 Severe Delays");
+    mockState.layerListeners.get("mouseleave:commute-hexes-fill")?.({});
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Hiding transit lines while a transit line is hovered clears the active line tooltip and cursor.
+    mockState.clearRenderedFeatures();
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 120, y: 140 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+          },
+        },
+      ],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
+    expect(document.body.style.cursor).toBe("pointer");
+
+    controller.setTransitLinesVisible(false);
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    controller.dispose();
+  });
+
+  it("applies live TfL severity to transit-network-lines when statuses arrive before style.load", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    const sampleOverlay = {
+      lines: {
+        type: "FeatureCollection" as const,
+        features: [
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Northern",
+              mode: "tube" as const,
+              color: "#000000",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.142, 51.539],
+                [-0.133, 51.528],
+              ] as const,
+            },
+          },
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Victoria",
+              mode: "tube" as const,
+              color: "#0098D4",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.1238, 51.5308],
+                [-0.1415, 51.5152],
+              ] as const,
+            },
+          },
+        ],
+      },
+      stations: {
+        type: "FeatureCollection" as const,
+        features: [],
+      },
+    };
+
+    const statuses = buildTflStatusSnapshot(
+      parseTflStatusResponse([
+        {
+          id: "northern",
+          name: "Northern",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 6,
+              statusSeverityDescription: "Severe Delays",
+              reason: "Northern Line: Signal failure at Camden Town.",
+            },
+          ],
+        },
+        {
+          id: "victoria",
+          name: "Victoria",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+      ]),
+    ).byLine;
+
+    controller.setTransitNetwork(sampleOverlay);
+    controller.setLiveStatuses(statuses);
+    expect(mockState.sourceData.size).toBe(0);
+
+    fireOnce("style.load");
+
+    const enriched = mockState.sourceData.get("transit-network-lines")?.at(-1) as {
+      features: Array<{ properties: Record<string, unknown> }>;
+    };
+    expect(enriched.features[0]?.properties).toMatchObject({
+      lineName: "Northern",
+      liveSeverity: "severe",
+    });
+    expect(enriched.features[0]?.properties.liveStatus).toBeUndefined();
+    expect(enriched.features[1]?.properties).toMatchObject({
+      lineName: "Victoria",
+      liveSeverity: "good",
+    });
+    expect(enriched.features[1]?.properties.liveStatus).toBeUndefined();
 
     controller.dispose();
   });

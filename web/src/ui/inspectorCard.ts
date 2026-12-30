@@ -35,6 +35,7 @@ import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
+import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -86,6 +87,13 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
     if (pattern.test(trimmed)) return slug;
   }
   return null;
+}
+
+function isTransitMode(value: string | undefined): value is TransitMode {
+  return (
+    value !== undefined &&
+    Object.prototype.hasOwnProperty.call(MODE_LABELS, value)
+  );
 }
 
 /** Return the delay-profile tooltip copy for a transit leg mode. */
@@ -234,6 +242,29 @@ export class HexInspectorCard {
     this.sheetSwipe.destroy();
   }
 
+  /**
+   * Sync live TfL disruption badges on already-rendered transit legs in place
+   * so background status polls never reset focus or scroll position.
+   */
+  public updateLiveStatuses(
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
+  ): void {
+    if (this.root.hidden) {
+      return;
+    }
+    const legContainers = this.root.querySelectorAll<HTMLElement>(
+      ".leg-item__left[data-live-route][data-live-mode]",
+    );
+    for (const left of legContainers) {
+      const routeName = left.dataset.liveRoute;
+      const mode = left.dataset.liveMode;
+      if (routeName === undefined || !isTransitMode(mode)) {
+        continue;
+      }
+      this.syncLegLiveBadge(left, routeName, mode, liveStatuses);
+    }
+  }
+
   public render(
     explanation: HexExplanation,
     activeMode: ReliabilityMode,
@@ -245,6 +276,7 @@ export class HexInspectorCard {
     rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
     compareState?: InspectorCompareState,
     maxRentGbp: number = MAX_RENT_UNCAPPED_GBP,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
@@ -549,6 +581,7 @@ export class HexInspectorCard {
         pinAAccessMode,
         explanation.pinAOfficeStationName,
         explanation.pinAOfficeWalkMins,
+        liveStatuses,
       ),
     );
     const pinAAlternative = this.renderWalkAlternative(
@@ -592,6 +625,7 @@ export class HexInspectorCard {
           pinBAccessMode,
           explanation.pinBOfficeStationName,
           explanation.pinBOfficeWalkMins,
+          liveStatuses,
         ),
       );
       const pinBAlternative = this.renderWalkAlternative(
@@ -962,6 +996,7 @@ export class HexInspectorCard {
     accessMode: ResolvedAccessMode = "walk",
     officeStationName?: string,
     officeWalkMins?: number,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): HTMLOListElement {
     const list = document.createElement("ol");
     list.className = "leg-list";
@@ -1031,6 +1066,11 @@ export class HexInspectorCard {
       routeName.textContent = leg.routeName;
       if (leg.mode) left.append(modePill);
       left.append(routeName);
+      if (leg.mode) {
+        left.dataset.liveRoute = leg.routeName;
+        left.dataset.liveMode = leg.mode;
+        this.syncLegLiveBadge(left, leg.routeName, leg.mode, liveStatuses);
+      }
 
       const dur = document.createElement("span");
       dur.className = "leg-item__mins";
@@ -1057,6 +1097,39 @@ export class HexInspectorCard {
       list.append(officeWalk);
     }
     return list;
+  }
+
+  private syncLegLiveBadge(
+    left: HTMLElement,
+    routeName: string,
+    mode: TransitMode,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
+  ): void {
+    const liveStatus = matchLineLiveStatus(routeName, mode, liveStatuses);
+    const existing = left.querySelector<HTMLSpanElement>(".leg-live-badge");
+    if (!liveStatus || liveStatus.severity === "good") {
+      existing?.remove();
+      return;
+    }
+
+    const badge = existing ?? left.ownerDocument.createElement("span");
+    const nextClass = `leg-live-badge leg-live-badge--${liveStatus.severity}`;
+    if (badge.className !== nextClass) {
+      badge.className = nextClass;
+    }
+    if (badge.textContent !== liveStatus.statusDescription) {
+      badge.textContent = liveStatus.statusDescription;
+    }
+    if (liveStatus.reason) {
+      if (badge.title !== liveStatus.reason) {
+        badge.title = liveStatus.reason;
+      }
+    } else if (badge.hasAttribute("title")) {
+      badge.removeAttribute("title");
+    }
+    if (!existing) {
+      left.append(badge);
+    }
   }
 
   private formatCushionedDriverNote(
