@@ -63,6 +63,7 @@ def download_sales(
 
     Raises:
         httpx.HTTPError: If a file that should exist cannot be downloaded.
+        ValueError: If neither this year nor last year has any sales.
     """
     paths: list[Path] = []
     latest: date | None = None
@@ -89,6 +90,8 @@ def download_sales(
                 # Skip a mistyped future date, which would move the window.
                 past = [day for day in days if day <= today.isoformat()]
                 latest = date.fromisoformat(max(past)) if past else None
+        if latest is None and year < today.year:
+            raise ValueError(f"no sales in {year} or {today.year}")
         year -= 1
     return paths, latest
 

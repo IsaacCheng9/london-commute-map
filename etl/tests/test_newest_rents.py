@@ -116,7 +116,8 @@ def test_download_sales_keeps_the_window_the_same_length(
         # Only this year's file may be missing.
         ({2027: _sale("2027-01-29")}, httpx.HTTPStatusError),
         ({2027: 401, 2026: _sale("2026-12-01")}, httpx.HTTPStatusError),
-        ({2027: "", 2026: "", 2025: _sale("2025-12-01")}, httpx.HTTPStatusError),
+        # Do not look back for ever if every reply is empty.
+        ({2027: "", 2026: "", 2025: _sale("2025-12-01")}, ValueError),
         ({2027: "<html>Maintenance</html>\n"}, IndexError),
     ],
 )
@@ -171,9 +172,11 @@ def sources(tmp_path: Path) -> dict[str, Any]:
 
 
 def test_builds_from_the_newest_sources_in_another_process(
-    tmp_path: Path, sources: dict[str, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sources: dict[str, Any]
 ) -> None:
     """Join the years, leave out sales before the window, and tidy up."""
+    # Another process does not see this, and this one would fail.
+    monkeypatch.setattr(newest_rents, "_CHANGE_LIMITS", (9, 9))
     sales: dict[int, str | int] = {
         2027: _sale("2027-01-29") + _sale("2027-12-01", price=9_000_000),
         2026: _sale("2026-05-05") * newest_rents._MIN_SALES,
@@ -252,6 +255,7 @@ def _run(
     build: Callable[..., str],
     *,
     has_workbook: bool = True,
+    **options: Any,
 ) -> Any:
     """Refresh a small map, with `build` in place of the downloads."""
 
@@ -265,6 +269,7 @@ def _run(
         {_NEW_ONSPD: _ONSPD_CSV, _NEW_OFSTED: _OFSTED_CSV},
         build_rents=True,
         build_rent_trends=True,
+        **options,
     )
     return result, rs.format_markdown_summary(result)
 
@@ -315,14 +320,14 @@ def test_refresh_publishes_new_rents_for_the_areas_on_the_map(
     assert "| Rents and sold prices | new rents |" in summary
 
 
-@pytest.mark.parametrize("has_workbook", [True, False])
+@pytest.mark.parametrize("missing", ["", "workbook", "postcodes"])
 @pytest.mark.parametrize("has_published", [True, False])
 def test_refresh_keeps_the_published_rents_when_new_ones_fail(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     refresh: Callable[..., Any],  # noqa: F811
-    has_workbook: bool,
+    missing: str,
     has_published: bool,
 ) -> None:
     """Update everything else, whatever goes wrong with the rents."""
@@ -332,12 +337,31 @@ def test_refresh_keeps_the_published_rents_when_new_ones_fail(
         _store_rents(monkeypatch, live)
 
     def build(out: Path, **_: Any) -> str:
+        assert not missing, "do not download sales without the other sources"
         out.write_bytes(b"half built")
         raise MemoryError("out of memory")
 
-    result, summary = _run(refresh, monkeypatch, build, has_workbook=has_workbook)
-    assert result.neighbourhood_source == "built"
-    reason = "out of memory" if has_workbook else "no ONS rents"
+    # Switching off the neighbourhood step leaves no postcodes.
+    sources = (
+        "onspd",
+        "ofsted_csv",
+        "council_tax_source",
+        "no2_source",
+        "pm25_source",
+        "broadband_coverage_source",
+    )
+    options: dict[str, Any] = {f"neighbourhood_{name}": None for name in sources}
+    options["build_neighbourhood"] = False
+    result, summary = _run(
+        refresh,
+        monkeypatch,
+        build,
+        has_workbook=missing != "workbook",
+        **(options if missing == "postcodes" else {}),
+    )
+    if missing != "postcodes":
+        assert result.neighbourhood_source == "built"
+    reason = "no ONS postcodes or no ONS rents" if missing else "out of memory"
     assert reason in caplog.text
     if has_published:
         assert (tmp_path / "out" / "rents.bin").read_bytes() == live
