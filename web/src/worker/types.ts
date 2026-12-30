@@ -219,7 +219,7 @@ export function effectiveWeekdayTrip(
 
 /** Describe how the source of real snapshot data differs between modes. */
 export const RELIABILITY_DATA_NOTICE =
-  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL rail legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, and TfL bus legs use calibrated network-level congestion profiles rather than service-level data.";
+  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL rail legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, and TfL bus legs use calibrated network-level congestion profiles rather than service-level data. Any Tram or River Bus legs use fixed mode-wide estimates unless TfL performance data is available.";
 
 export interface OfficeHub {
   readonly id: string;

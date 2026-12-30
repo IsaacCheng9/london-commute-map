@@ -1184,12 +1184,12 @@ describe("ComparisonPanel", () => {
     ).toEqual([
       {
         key: "tram",
-        label: "TRAM",
+        label: "Tram",
         className: "mode-tag mode-tag--tram",
       },
       {
         key: "river_bus",
-        label: "RIVER",
+        label: "River",
         className: "mode-tag mode-tag--river_bus",
       },
     ]);

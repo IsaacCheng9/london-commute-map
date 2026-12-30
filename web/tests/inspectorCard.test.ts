@@ -1778,8 +1778,8 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     const tramTag = container.querySelector(".mode-tag--tram");
     const riverTag = container.querySelector(".mode-tag--river_bus");
-    expect(tramTag?.textContent).toBe("TRAM");
-    expect(riverTag?.textContent).toBe("RIVER");
+    expect(tramTag?.textContent).toBe("Tram");
+    expect(riverTag?.textContent).toBe("River Bus");
 
     const tooltips = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),

@@ -90,8 +90,8 @@ const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   overground: "Overground",
   dlr: "DLR",
   bus: "Bus",
-  tram: "TRAM",
-  river_bus: "RIVER",
+  tram: "Tram",
+  river_bus: "River",
 };
 
 function formatCommuteMinutes(value: number | null): string {

@@ -1480,7 +1480,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(headerEl).not.toBeNull();
   });
 
-  it("renders Fragility legend and compact Tube & DLR lines toggle alongside Include buses", async () => {
+  it("renders Fragility legend and compact Transport lines toggle alongside Include buses", async () => {
     const { container, handlers, panel, state } = createPanel();
 
     const fragilityBtn = container.querySelector<HTMLButtonElement>(
@@ -1515,7 +1515,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       "UnreachableNo Fragility DataExcluded by Rent Filter",
     );
 
-    // Tube & DLR lines checkbox sits alongside Include buses inside one flex row.
+    // Transport lines checkbox sits alongside Include buses inside one flex row.
     const togglesRow =
       container.querySelector<HTMLDivElement>(".panel-toggles-row")!;
     const busToggle = container.querySelector<HTMLLabelElement>(".bus-toggle")!;
@@ -1527,7 +1527,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     )!;
     expect(busToggle.parentElement).toBe(togglesRow);
     expect(linesToggle.parentElement).toBe(togglesRow);
-    expect(linesToggle.textContent).toContain("Tube & DLR lines");
+    expect(linesToggle.textContent).toContain("Transport lines");
+    expect(linesToggle.title).toBe(
+      "Overlay colour-coded transport lines and stations",
+    );
     expect(linesInput.checked).toBe(false);
 
     linesInput.checked = true;
