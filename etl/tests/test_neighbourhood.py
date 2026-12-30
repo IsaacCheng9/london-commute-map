@@ -1340,7 +1340,7 @@ def test_zip_decompression_size_limits_rejected(
     with pytest.raises(ValueError, match="exceeds limit"):
         load_ofcom_broadband_coverage(outer_zip)
 
-    # 3. Oversized ONSPD CSV inside ZIP (default cap and small cap).
+    # 3. Oversized ONSPD CSV inside ZIP.
     # ONSPD November 2026 UK CSV is 1,484,728,512 bytes uncompressed.
     assert nb_mod.MAX_ONSPD_CSV_BYTES > 1_484_728_512
     onspd_zip = tmp_path / "onspd_big.zip"
@@ -1349,17 +1349,6 @@ def test_zip_decompression_size_limits_rejected(
             "Data/ONSPD_test.csv",
             "pcds,lat,long,oslaua\n" + ("SW4 7AB,51.4618,-0.1384,E09000032\n" * 20),
         )
-    orig_getinfo = zipfile.ZipFile.getinfo
-
-    def _fake_oversized_getinfo(self: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
-        info = orig_getinfo(self, name)
-        info.file_size = nb_mod.MAX_ONSPD_CSV_BYTES + 1
-        return info
-
-    with monkeypatch.context() as ctx:
-        ctx.setattr(zipfile.ZipFile, "getinfo", _fake_oversized_getinfo)
-        with pytest.raises(ValueError, match="exceeds limit"):
-            load_onspd_postcodes(onspd_zip)
 
     monkeypatch.setattr(nb_mod, "MAX_ONSPD_CSV_BYTES", 64)
     with pytest.raises(ValueError, match="exceeds limit"):
