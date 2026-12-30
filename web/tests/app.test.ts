@@ -2525,6 +2525,18 @@ describe("application routing and map interactions", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(document.activeElement).toBe(toggle);
+
+    // 4. Narrow viewport cached selection: pin Hatfield, close inspector, re-select from Top areas.
+    narrowViewport = true;
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+    toggle.click();
+    const cachedRow = el(".shortlist-row");
+    cachedRow.focus();
+    cachedRow.click();
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
   });
 
   it("keeps coverage popover and shortlist drawer mutually exclusive while keeping both pills visible", async () => {
@@ -4858,7 +4870,313 @@ describe("station access mode and max access time app wiring", () => {
     );
   });
 
-  it("keeps comparison refreshes working after dismissing a pending selection with Escape", async () => {
+  it("invalidates stale rail explanations during silent bus refresh so tray never mixes revisions", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone: area 1 = 55 min, area 2 = 49 min.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railIsoRes = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railIsoRes,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 55 : 49,
+          })),
+      },
+    });
+
+    // Resolve both rail explanations (55 min and 49 min).
+    const railExp1 = next("EXPLAIN_HEX");
+    expect(railExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp1.h3Index,
+          railExp1.mode,
+          railExp1.trip,
+          railExp1.pinA,
+          railExp1.pinB,
+        ),
+        p90Mins: 55,
+      },
+    });
+    const railExp2 = next("EXPLAIN_HEX");
+    expect(railExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp2.h3Index,
+          railExp2.mode,
+          railExp2.trip,
+          railExp2.pinA,
+          railExp2.pinB,
+        ),
+        p90Mins: 49,
+      },
+    });
+
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Silent bus refresh installs new cells with 43 min and 38 min.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoRes = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoRes,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 43 : 38,
+          })),
+      },
+    });
+
+    // Resolve ONLY the first area's new explanation (43 min) while the second is still pending.
+    const busExp1 = next("EXPLAIN_HEX");
+    expect(busExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExp1.h3Index,
+          busExp1.mode,
+          busExp1.trip,
+          busExp1.pinA,
+          busExp1.pinB,
+        ),
+        p90Mins: 43,
+      },
+    });
+
+    // Second area's EXPLAIN_HEX is still pending; tray must use its new 38 min cell, not stale 49 min rail explanation.
+    const busExp2 = next("EXPLAIN_HEX");
+    expect(busExp2.h3Index).toBe(secondH3Index);
+
+    const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells.map((td) => td.textContent)).toEqual(["43 min", "38 min"]);
+    expect(p90Cells[0]?.classList.contains("is-best")).toBe(false);
+    expect(p90Cells[1]?.classList.contains("is-best")).toBe(true);
+  });
+
+  it("re-enables the open inspector Compare button when BUSES_READY(false) prunes a bus-only pin", async () => {
+    const busOnlyHex = engine.getStationHex("brixton")!;
+    const fourthHex = engine.getStationHex("richmond")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+    );
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Rail isochrone omits busOnlyHex while busesLoading is true.
+    await route("wasm", [h3Index, secondH3Index, fourthHex]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
+    clickedH3Index = fourthHex;
+    clickMap();
+    const expFourth = next("EXPLAIN_HEX");
+    expect(expFourth.h3Index).toBe(fourthHex);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: expFourth.requestId,
+      explanation: engine.explainHex(
+        expFourth.h3Index,
+        expFourth.mode,
+        expFourth.trip,
+        expFourth.pinA,
+        expFourth.pinB,
+      ),
+    });
+
+    const compareBtnBefore = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(compareBtnBefore.disabled).toBe(true);
+    expect(compareBtnBefore.textContent).toBe("Compare (3/3)");
+
+    // BUSES_READY(false) prunes busOnlyHex and must re-enable the open inspector Compare button.
+    await reply({ type: "BUSES_READY", available: false });
+    const compareBtnAfter = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(compareBtnAfter.disabled).toBe(false);
+    expect(compareBtnAfter.textContent).toBe("+ Compare");
+  });
+
+  it("re-enables the open inspector Compare button when unchecking Include buses prunes a bus-only pin", async () => {
+    const busOnlyHex = engine.getStationHex("brixton")!;
+    const fourthHex = engine.getStationHex("richmond")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+    );
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Rail isochrone omits busOnlyHex while busesLoading is true.
+    await route("wasm", [h3Index, secondH3Index, fourthHex]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
+    clickedH3Index = fourthHex;
+    clickMap();
+    const expFourth = next("EXPLAIN_HEX");
+    expect(expFourth.h3Index).toBe(fourthHex);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: expFourth.requestId,
+      explanation: engine.explainHex(
+        expFourth.h3Index,
+        expFourth.mode,
+        expFourth.trip,
+        expFourth.pinA,
+        expFourth.pinB,
+      ),
+    });
+
+    const compareBtnBefore = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(compareBtnBefore.disabled).toBe(true);
+
+    // Uncheck Include buses before BUSES_READY arrives: busOnlyHex is pruned and inspector re-enables.
+    const busInput = el(".bus-toggle__input") as HTMLInputElement;
+    busInput.checked = false;
+    busInput.dispatchEvent(new Event("change"));
+
+    const compareBtnAfter = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(compareBtnAfter.disabled).toBe(false);
+    expect(compareBtnAfter.textContent).toBe("+ Compare");
+  });
+
+  it("resumes an interrupted comparison refresh within the same revision after dismissing a pending selection with Escape", async () => {
     const thirdH3Index = engine.getStationHex("brixton")!;
 
     vi.resetModules();
@@ -4887,34 +5205,35 @@ describe("station access mode and max access time app wiring", () => {
     });
     await route("demo", [h3Index, secondH3Index, thirdH3Index]);
 
-    for (const expectedHex of [h3Index, secondH3Index]) {
-      const req = next("EXPLAIN_HEX");
-      expect(req.h3Index).toBe(expectedHex);
-      await reply({
-        type: "EXPLAIN_RESULT",
-        requestId: req.requestId,
-        explanation: engine.explainHex(
-          req.h3Index,
-          req.mode,
-          req.trip,
-          req.pinA,
-          req.pinB,
-        ),
-      });
-    }
+    // Resolve only the first pinned area; leave the second pinned area's EXPLAIN_HEX outstanding.
+    const cmp1 = next("EXPLAIN_HEX");
+    expect(cmp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: cmp1.requestId,
+      explanation: engine.explainHex(
+        cmp1.h3Index,
+        cmp1.mode,
+        cmp1.trip,
+        cmp1.pinA,
+        cmp1.pinB,
+      ),
+    });
+    const pendingCmp2 = next("EXPLAIN_HEX");
+    expect(pendingCmp2.h3Index).toBe(secondH3Index);
 
     // Collapse tray first so Escape dismisses the pending selection rather than the tray.
     el(".comparison-toggle").click();
     expect(el("#comparison-tray").hidden).toBe(true);
 
-    // Click third hex C and press Escape before C's EXPLAIN_HEX resolves.
+    // Click third hex C (interrupting pendingCmp2) and press Escape before C's EXPLAIN_HEX resolves.
     clickedH3Index = thirdH3Index;
     clickMap();
     const pendingExplainC = next("EXPLAIN_HEX");
     expect(pendingExplainC.h3Index).toBe(thirdH3Index);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 
-    // Resolve C's late EXPLAIN_HEX.
+    // Resolve C's late EXPLAIN_HEX: comparison refresh must resume immediately in the same revision.
     await reply({
       type: "EXPLAIN_RESULT",
       requestId: pendingExplainC.requestId,
@@ -4927,29 +5246,21 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
 
-    // Switch horizon and verify comparison EXPLAIN_HEX requests still run and populate the tray.
-    const p50Pill = [
-      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
-    ][1]!;
-    p50Pill.click();
-    await route("demo", [h3Index, secondH3Index, thirdH3Index]);
-
-    for (const expectedHex of [h3Index, secondH3Index]) {
-      const req = next("EXPLAIN_HEX");
-      expect(req.h3Index).toBe(expectedHex);
-      expect(req.mode).toBe("p50");
-      await reply({
-        type: "EXPLAIN_RESULT",
-        requestId: req.requestId,
-        explanation: engine.explainHex(
-          req.h3Index,
-          req.mode,
-          req.trip,
-          req.pinA,
-          req.pinB,
-        ),
-      });
-    }
+    const resumedCmp2 = next("EXPLAIN_HEX");
+    expect(resumedCmp2.h3Index).toBe(secondH3Index);
+    expect(resumedCmp2.mode).toBe("p90");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: resumedCmp2.requestId,
+      explanation: engine.explainHex(
+        resumedCmp2.h3Index,
+        resumedCmp2.mode,
+        resumedCmp2.trip,
+        resumedCmp2.pinA,
+        resumedCmp2.pinB,
+      ),
+    });
+    expect(requests).toHaveLength(0);
 
     el(".comparison-toggle").click();
     expect(
@@ -4957,8 +5268,11 @@ describe("station access mode and max access time app wiring", () => {
         (btn) => btn.textContent,
       ),
     ).toEqual(["Hatfield", "Stratford"]);
-    expect(el('tr[data-metric="p50"]').classList.contains("is-active-horizon")).toBe(
-      true,
+    const accessCells = [
+      ...document.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[1]?.querySelectorAll(".mode-tag").length).toBeGreaterThan(
+      0,
     );
   });
 

@@ -630,6 +630,7 @@ function bootstrap(): void {
       comparedExplanations: nextExplanations,
       ...(retained.length === 0 ? { comparisonOpen: false } : {}),
     });
+    refreshOpenInspector();
   }
 
   function removeComparedHex(h3Index: string): void {
@@ -830,9 +831,19 @@ function bootstrap(): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = state.comparedHexIds.length > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
+    const activeComparedExplanations: Record<string, HexExplanation> = {};
+    for (const id of state.comparedHexIds) {
+      const existing = state.comparedExplanations[id];
+      if (
+        existing &&
+        comparedExplanationRevisions.get(id) === isochroneRevision
+      ) {
+        activeComparedExplanations[id] = existing;
+      }
+    }
     comparisonPanel.update({
       comparedHexIds: state.comparedHexIds,
-      comparedExplanations: state.comparedExplanations,
+      comparedExplanations: activeComparedExplanations,
       cells: state.cells,
       open: state.comparisonOpen && !mapPickActive,
       activeMode: state.mode,
@@ -955,6 +966,14 @@ function bootstrap(): void {
 
       if (current !== revision) return;
       isochroneRevision = current;
+      const currentComparedExplanations: Record<string, HexExplanation> = {};
+      for (const [id, exp] of Object.entries(state.comparedExplanations)) {
+        if (comparedExplanationRevisions.get(id) === current) {
+          currentComparedExplanations[id] = exp;
+        } else {
+          comparedExplanationRevisions.delete(id);
+        }
+      }
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
@@ -963,6 +982,7 @@ function bootstrap(): void {
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
+        comparedExplanations: currentComparedExplanations,
         loading: false,
         routingError: undefined,
       });
@@ -1014,6 +1034,31 @@ function bootstrap(): void {
     }
   }
 
+  function isShortlistFocusEligible(): boolean {
+    const activeEl = document.activeElement;
+    return (
+      activeEl === null ||
+      activeEl === document.body ||
+      shortlistEl.contains(activeEl)
+    );
+  }
+
+  function focusInspectorCloseIfEligible(
+    options: { readonly focusInspectorOnNarrow?: boolean } | undefined,
+    focusEligible: boolean,
+  ): void {
+    if (
+      options?.focusInspectorOnNarrow &&
+      focusEligible &&
+      getComputedStyle(shortlistEl).display === "none"
+    ) {
+      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__close",
+      );
+      closeBtn?.focus();
+    }
+  }
+
   async function selectHex(
     h3Index: string,
     options?: {
@@ -1038,7 +1083,6 @@ function bootstrap(): void {
       pinB,
       coupleMode,
       resolvedPinA,
-      resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
 
@@ -1057,26 +1101,10 @@ function bootstrap(): void {
         routingError: undefined,
       });
       mapController.setRouteOverlay(cachedCompared);
-      inspectorCard.render(
-        cachedCompared,
-        mode,
-        trip,
-        resolvedPinA,
-        resolvedPinB,
-        state.engineSource,
-        {
-          morningArriveMins,
-          eveningDepartMins,
-          satLateDepartMins,
-        },
-        state.rentBedrooms,
-        {
-          pinned: state.comparedHexIds.includes(cachedCompared.h3Index),
-          count: state.comparedHexIds.length,
-          max: MAX_COMPARED_HEXES,
-        },
-      );
+      refreshOpenInspector();
+      const focusEligible = isShortlistFocusEligible();
       refreshControlPanel();
+      focusInspectorCloseIfEligible(options, focusEligible);
       if (state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }
@@ -1133,42 +1161,11 @@ function bootstrap(): void {
           : {}),
       });
       mapController.setRouteOverlay(explanation);
-      inspectorCard.render(
-        explanation,
-        mode,
-        trip,
-        resolvedPinA,
-        resolvedPinB,
-        state.engineSource,
-        {
-          morningArriveMins,
-          eveningDepartMins,
-          satLateDepartMins,
-        },
-        state.rentBedrooms,
-        {
-          pinned: state.comparedHexIds.includes(explanation.h3Index),
-          count: state.comparedHexIds.length,
-          max: MAX_COMPARED_HEXES,
-        },
-      );
-      const activeEl = document.activeElement;
-      const focusEligible =
-        activeEl === null ||
-        activeEl === document.body ||
-        shortlistEl.contains(activeEl);
+      refreshOpenInspector();
+      const focusEligible = isShortlistFocusEligible();
       refreshShortlistPanel();
       refreshComparisonPanel();
-      if (
-        options?.focusInspectorOnNarrow &&
-        focusEligible &&
-        getComputedStyle(shortlistEl).display === "none"
-      ) {
-        const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
-          ".inspector-card__close",
-        );
-        closeBtn?.focus();
-      }
+      focusInspectorCloseIfEligible(options, focusEligible);
       if (state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }
