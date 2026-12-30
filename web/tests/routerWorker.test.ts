@@ -520,6 +520,7 @@ describe("routerWorker message handler", () => {
           boroughNameIdx: new Uint16Array(2),
           parkWalkMins: new Uint8Array(2),
           no2Ugm3X10: new Uint16Array(2),
+          councilTaxBandDGbp: new Uint16Array(2),
           stringTable: [""],
         },
       } as unknown as Partial<RemoteSnapshotBundle>,

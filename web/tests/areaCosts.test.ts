@@ -163,7 +163,9 @@ describe("travel for every area", () => {
     });
     for (const { asked, travel } of priced) {
       expect([...travel.travelGbp]).toEqual(
-        hexes.map((hex) => priceDetails(engine, hex, asked) ?? NaN),
+        hexes.map(
+          (hex) => priceDetails(engine, hex, asked).travelGbp ?? NaN,
+        ),
       );
     }
   });
