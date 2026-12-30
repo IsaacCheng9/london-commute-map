@@ -1703,6 +1703,7 @@ function bootstrap(): void {
     shortlistPanel.update({
       cells: state.cells,
       mode: state.mode,
+      satLateDepartMins: state.satLateDepartMins,
       maxCutoffMins: state.maxCutoffMins,
       maxRentGbp:
         state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
