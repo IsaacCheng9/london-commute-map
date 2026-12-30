@@ -98,7 +98,7 @@ describe("travel for every area", () => {
   });
 
   it.each(REQUESTS)("matches area details with the routing engine (%#)", (request) => {
-    const { engine, hexes, router } = makeEngine();
+    const { engine, hexes, router, passedStops } = makeEngine();
     // Put one workplace by a station and a closer bus stop, so that each area
     // picks its own.
     const [lat, lng] = cellToLatLng(hexes[1]!);
@@ -112,6 +112,10 @@ describe("travel for every area", () => {
       expect(prices.some(Number.isNaN)).toBe(true);
       expect(new Set(prices).size).toBeGreaterThan(2);
     }
+    // Look up trains in the same part of the timetable as area details.
+    expect(new Set(passedStops.mock.calls.map(([, mask]) => mask))).toEqual(
+      new Set([request.trip === "morning" ? 1 : 4]),
+    );
     // Give the batch the same question as each area's details.
     const [, stop, ...args] = router.explain_hex_with_access.mock.calls.at(-1)!;
     const [direction, time, mask] = args;
@@ -444,9 +448,13 @@ function makeEngine() {
     bundle,
   );
   // Stand in for the stops that the timetable file would list.
-  vi.spyOn(
-    engine as unknown as { describePassedStops: () => { viaStops: string[] } },
-    "describePassedStops",
-  ).mockReturnValue({ viaStops: [] });
-  return { engine, hexes, router, bundle };
+  const passedStops = vi
+    .spyOn(
+      engine as unknown as {
+        describePassedStops: (leg: unknown, mask: number) => object;
+      },
+      "describePassedStops",
+    )
+    .mockReturnValue({ viaStops: [] });
+  return { engine, hexes, router, bundle, passedStops };
 }
