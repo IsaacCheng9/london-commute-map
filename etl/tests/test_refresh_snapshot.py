@@ -648,6 +648,49 @@ def test_inspect_tfl_archive_includes_trams_and_river_bus(tmp_path: Path) -> Non
     assert saturday > date(2027, 1, 13)
 
 
+@pytest.mark.parametrize("use_overrides", [False, True])
+def test_select_target_dates_warns_when_trams_or_river_bus_inactive(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    use_overrides: bool,
+) -> None:
+    """Warn about a mode that runs on neither date without failing."""
+
+    def document(mode: str, line: str, code: str, day: str) -> str:
+        return _txc_document(code=code, line=line, start=day, end=day).replace(
+            "</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"
+        )
+
+    # Trams run only on the Saturday, while River Bus runs only on a Sunday.
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            ("tfl_1-VIC-_-y05-1.xml", _txc_document()),
+            (
+                "tfl_63-TRM-_-y05-2.xml",
+                document("tram", "Tram", "63-TRM", "2027-01-02"),
+            ),
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                document("ferry", "RB1", "21-RB1", "2026-12-27"),
+            ),
+        ],
+    )
+    expected = (date(2026, 12, 29), date(2027, 1, 2))
+    with caplog.at_level("WARNING"):
+        chosen = rs.select_target_dates(
+            archive,
+            today=date(2026, 12, 27),
+            weekday_override=expected[0] if use_overrides else None,
+            saturday_override=expected[1] if use_overrides else None,
+        )
+    assert chosen == expected
+    assert [record.message for record in caplog.records] == [
+        "No active River Bus service on 2026-12-29 or 2027-01-02; "
+        "the snapshot will omit it."
+    ]
+
+
 def test_select_target_dates_caps_far_future_end_dates(
     tmp_path: Path,
 ) -> None:

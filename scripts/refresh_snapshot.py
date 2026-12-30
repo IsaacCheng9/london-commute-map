@@ -380,6 +380,35 @@ def inspect_tfl_archive_services(archive_path: Path) -> list[ArchiveService]:
     return services
 
 
+def _service_runs_on(service: ArchiveService, day: date) -> bool:
+    """Return True when a service has at least one journey on day."""
+    return service.start_date <= day <= service.end_date and any(
+        _profile_runs_on(profile, day) for profile in service.profiles
+    )
+
+
+def _warn_inactive_modes(
+    services: Sequence[ArchiveService], weekday: date, saturday: date
+) -> None:
+    """Log a warning for Trams or River Bus with no service on either date.
+
+    Dates are ranked by total active lines, so a closed or missing mode would
+    otherwise drop out of the snapshot unnoticed.
+    """
+    for mode, label in (("tram", "Trams"), ("river_bus", "River Bus")):
+        if not any(
+            svc.mode == mode and _service_runs_on(svc, day)
+            for svc in services
+            for day in (weekday, saturday)
+        ):
+            logger.warning(
+                "No active %s service on %s or %s; the snapshot will omit it.",
+                label,
+                weekday.isoformat(),
+                saturday.isoformat(),
+            )
+
+
 def _active_line_count(
     services: Sequence[ArchiveService],
     day: date,
@@ -392,9 +421,7 @@ def _active_line_count(
     """
     active_by_line: dict[tuple[str, str], set[str]] = defaultdict(set)
     for svc in services:
-        if not (svc.start_date <= day <= svc.end_date):
-            continue
-        if any(_profile_runs_on(profile, day) for profile in svc.profiles):
+        if _service_runs_on(svc, day):
             key = (svc.mode, svc.line)
             active_by_line[key].add(svc.service_code)
             if len(active_by_line[key]) > 1:
@@ -527,7 +554,8 @@ def select_target_dates(
     validity window) and upcoming Saturday (or most recent Saturday within the
     validity window) that maximise active line coverage while skipping dates
     where temporary timetables overlap on the same line. Explicit CLI overrides
-    take precedence after day-of-week validation.
+    take precedence after day-of-week validation. Logs a warning when Trams or
+    River Bus run on neither chosen date.
 
     Args:
         archive_path: Optional path to the TfL TransXChange zip archive used
@@ -544,9 +572,6 @@ def select_target_dates(
             no valid date exists in the archive.
     """
     _validate_date_overrides(weekday_override, saturday_override)
-    if weekday_override is not None and saturday_override is not None:
-        return weekday_override, saturday_override
-
     ref_today = today if today is not None else datetime.now(UTC).date()
     if archive_path is None:
         chosen_weekday = (
@@ -582,6 +607,7 @@ def select_target_dates(
             label="Saturday",
         )
     )
+    _warn_inactive_modes(services, chosen_weekday, chosen_saturday)
     return chosen_weekday, chosen_saturday
 
 
