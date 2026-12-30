@@ -1866,10 +1866,9 @@ def _parse_ofsted_csv_file(
         def _cell(row: Sequence[str], idx: int | None) -> str | None:
             return row[idx] if idx is not None and idx < len(row) else None
 
-        rows = list(reader)
-        if newest and len(rows) < _MIN_NEWEST_OFSTED_ROWS:
-            raise ValueError(f"has only {len(rows)} rows")
-        for row in rows:
+        row_count = 0
+        for row in reader:
+            row_count += 1
             judgements = (
                 _cell(row, overall_idx),
                 _cell(row, quality_idx),
@@ -1967,6 +1966,8 @@ def _parse_ofsted_csv_file(
                 ):
                     schools.append(school._replace(lat=lat_val, lon=lon_val))
 
+    if newest and row_count < _MIN_NEWEST_OFSTED_ROWS:
+        raise ValueError(f"has only {row_count} rows")
     if osgb_e:
         lons, lats = Transformer.from_crs(
             "EPSG:27700", "EPSG:4326", always_xy=True

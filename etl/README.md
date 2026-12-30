@@ -403,7 +403,7 @@ ONS publishes postcodes every three months and Ofsted publishes ratings every mo
 
 - An address given by option, workflow input or repository variable is always used instead
 - Links from a file list or `manifest.json` must start at `assets.publishing.service.gov.uk` (Ofsted) or `www.arcgis.com` (ONS), or they are ignored
-- A new file is rejected if it is older than the published one, has far fewer postcodes or schools than usual, or lacks a column the map needs, such as a rating, school type or the date a postcode closed
+- A new file is rejected if it is older than the published one, has far fewer postcodes or schools than usual, lacks a column the map needs, such as a rating, school type or the date a postcode closed, or has a school type the code doesn't know
 - If the list can't be read or the new file is rejected, the refresh logs a warning and uses the last good file: the one named in the published `manifest.json`, or in [`newest.py`](src/commute_etl/newest.py) if that is newer
 - If that file can't be used either, or the published `manifest.json` doesn't name one (as after using your own address), the published `neighbourhood.bin` stays
 
@@ -421,7 +421,7 @@ NHS lists decide what counts, because OpenStreetMap tags private clinics, labora
 | Community hospitals with 'Hospital' in their name, even without an A&E | Health centres, clinics, laboratories and offices. Sites the NHS records as outpatient departments or treatment centres don't count either, even when called a hospital, such as Wanstead Hospital, East Ham Memorial Hospital and Cheshunt Community Hospital |
 
 - The lists cover all of England and add about 11 MB of downloads. `--cache-dir` keeps them for later builds.
-- If a list can't be downloaded, or has more than about 5% fewer entries than in December 2026, the build stops. `refresh_snapshot.py` then keeps the last published `neighbourhood.bin` and `places.bin`.
+- If a list can't be downloaded, has more than about 5% fewer entries than in December 2026, or is the hospital list and lacks any of its lines, the build stops. `refresh_snapshot.py` then keeps the last published `neighbourhood.bin` and `places.bin`.
 - The hospital list comes out once a year at a new address. Update `HOSPITALS_URL` and `MIN_HOSPITAL_LINES` in [`nhs.py`](src/commute_etl/nhs.py) each autumn.
 
 ## Train Crowding
