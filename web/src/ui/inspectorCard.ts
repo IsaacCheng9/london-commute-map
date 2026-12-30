@@ -1,3 +1,4 @@
+import { buildCrowdingLine, crowdingNote } from "./crowding";
 import { TRIPS_HINT, explain, hints, notes, costNote, airReading, lineNote, tripsNote } from "./figureInfo";
 import { buildFold, readOpenFolds, rememberFold } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
@@ -758,8 +759,10 @@ export class HexInspectorCard {
       listingsSection ?? "",
       this.fold("journey", pinB ? "Journeys" : journeyTitle, {
         line: journeyLine,
-        note: lineNote(modes),
-        content: journeys,
+        note: [lineNote(modes), demo || modes.length === 0 ? "" : crowdingNote]
+          .filter(Boolean)
+          .join("\n\n"),
+        content: [demo ? "" : buildCrowdingLine(explanation), ...journeys],
       }),
       this.fold("reliability", "Reliability", {
         line:

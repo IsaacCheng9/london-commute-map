@@ -70,6 +70,22 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
     - Stations outside Zones 1-9, the Elizabeth line to Heathrow, and any train station beyond Zone 6
     - A few mixes of National Rail and TfL, mostly those that avoid Zone 1
   - Prices, sources and start dates are in [`monthlyCost.ts`](src/ui/monthlyCost.ts), National Rail fares are in [`nationalRailFares.ts`](src/ui/nationalRailFares.ts), and station zones are in [`fareZones.ts`](src/ui/fareZones.ts). TfL usually changes fares each March, so check both then.
+- **How busy trains are** – the `Journey` section of area details and the comparison name the fullest part of the journey shown, at the time you would be there. For example, a 09:00 arrival at Holborn from Leyton says `Very busy between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`.
+  - Figures are averages for a typical autumn 2025 day from TfL, estimated from ticket data. They don't predict one train, and people rarely spread out evenly along it.
+  - The five labels depend on seats and standing room. The cut-offs are this project's own, not official ones:
+
+    | Label | Average train |
+    | --- | --- |
+    | `Seats usually free` | Under three quarters of the seats taken |
+    | `Standing likely` | From there up to 1 person standing in each square metre |
+    | `Busy` | 1 to 2 people standing in each square metre |
+    | `Very busy` | 2 to 3 people |
+    | `Packed` | 3 or more people |
+
+  - It covers the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrush lines. National Rail, buses, trams, River Bus, the DLR and the Liberty, Lioness and Weaver lines have no reliable figures, so the text says which part is not known, or `Not known` if that is the whole journey.
+  - Evening trips use the evening route and direction, and `Home late on Saturday` uses Saturday figures. Two workplaces show the busier commute, marked `A` or `B`.
+  - It doesn't change the map, filters or `Top areas`, and the demo leaves it out.
+  - Seats, standing room and their sources are in [`crowding.ts`](src/ui/crowding.ts). See [how to update the figures each year](../etl/README.md#train-crowding).
 - **Neighbourhood context and property links** – when `neighbourhood.bin` is present, the inspector shows borough, outcode, Council Tax Band D, walk times to parks, supermarkets and gyms (plus Ofsted-rated schools, GP surgeries and hospitals in `LCMN` v2 and later files), gigabit broadband coverage, NO₂ and PM2.5 air quality, road and rail noise and flood risk (in `LCMN` v4 files), and pre-filled Rightmove, Zoopla and OpenRent search links (gated on the outcode); the comparison tray shows Council Tax Band D, amenity, school, GP and hospital walk times, gigabit broadband, NO₂, noise and flood risk and the outcode-gated property links (without borough, outcode or PM2.5).
 - **Noise and flood risk** – each is shown as `Low`, `Medium` or `High`. Noise is the level that at least half the area reaches from roads and railways (`Medium` from 55 dB, `High` from 60 dB) and leaves out aircraft. Flood risk is the share of land with at least a 1 in 100 chance of flooding each year (`Medium` from 10%, `High` from 30%). The flood cut-offs are this project's own, not official ones. An area without data says `Unavailable`, and older files leave both out. See [the sources and limits](../etl/README.md#noise-and-flood-risk).
 - **Borough rent changes** – beside the rent, area details and the comparison tray show how private rents have moved across the whole borough over five years and one year, such as `+39% in 5 years · +4% in a year (to Nov 2026)` for Camden.

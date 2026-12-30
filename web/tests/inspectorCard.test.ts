@@ -6,6 +6,7 @@ import {
   getTubeLineSlug,
   type TubeLineSlug,
 } from "../src/ui/inspectorCard";
+import { crowdingNote } from "../src/ui/crowding";
 import { costNote, lineNote, notes } from "../src/ui/figureInfo";
 import { floodNote, noiseNote } from "../src/ui/noiseFlood";
 import {
@@ -2208,7 +2209,7 @@ describe("HexInspectorCard explanations", () => {
       `${notes.amenities}\n\n${notes.air}`,
     ],
     ["Crime", {}, notes.crime],
-    ["Journey to King's Cross", {}, lineNote(["national_rail"])],
+    ["Journey to King's Cross", {}, `${lineNote(["national_rail"])}\n\n${crowdingNote}`],
   ])("explains %s with %o", (label, neighbourhood, note) => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});

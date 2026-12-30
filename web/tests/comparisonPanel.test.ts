@@ -7,6 +7,7 @@ import {
   getComparisonModePills,
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
+import { crowdingNote } from "../src/ui/crowding";
 import { costNote, notes } from "../src/ui/figureInfo";
 import { createTravelMenus } from "../src/ui/travelMenus";
 import {
@@ -1438,6 +1439,7 @@ describe("ComparisonPanel explanations", () => {
 
   it.each([
     ["times", notes.times],
+    ["crowding", crowdingNote],
     ["group-Monthly cost", costNote(false, false)],
     [
       "group-Neighbourhood",
@@ -1450,7 +1452,7 @@ describe("ComparisonPanel explanations", () => {
     expect(button(metric)?.getAttribute("aria-description")).toBe(note);
     const header = button(metric)!.closest("th")!;
     expect(header.getAttribute("aria-label")).toBe(header.textContent);
-    expect(root.querySelectorAll(".figure-info")).toHaveLength(5);
+    expect(root.querySelectorAll(".figure-info")).toHaveLength(6);
     panel.dispose();
   });
 
@@ -1459,7 +1461,7 @@ describe("ComparisonPanel explanations", () => {
     const metrics = [...root.querySelectorAll("tbody")].map((group) =>
       [...group.rows].map((row) => row.dataset.metric),
     );
-    expect(metrics[0]).toEqual(["scheduled", "p50", "p90"]);
+    expect(metrics[0]).toEqual(["scheduled", "p50", "p90", "crowding"]);
     expect(metrics[1]).toEqual(
       expect.arrayContaining(["rent", "est-total", "travel", "price"]),
     );
