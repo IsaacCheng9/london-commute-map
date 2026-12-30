@@ -388,7 +388,7 @@ describe("transitNetwork", () => {
     );
 
     // Truncated at every byte boundary below full length
-    for (let len = 36; len < valid.byteLength; len += 7) {
+    for (let len = 36; len < valid.byteLength; len += 1) {
       expect(
         extractTransitNetworkFromTimetable(valid.subarray(0, len), coords),
       ).toEqual(EMPTY_TRANSIT_NETWORK);

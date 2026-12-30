@@ -1,3 +1,9 @@
+import {
+  LCMT_HEADER_BYTES,
+  parseTimetableHeader,
+  type TimetableHeader,
+} from "./snapshotClient";
+
 export type TransitNetworkMode = "tube" | "elizabeth" | "overground" | "dlr";
 
 export interface TransitLineFeatureProperties {
@@ -86,8 +92,6 @@ export const TFL_LINE_COLORS = {
   tubeFallback: "#113880",
 } as const;
 
-const LCMT_HEADER_BYTES = 36;
-const LCMT_VERSION = 1;
 const MIN_SHARED_PAIR_TRIP_SHARE = 0.05;
 const MIN_UNSHARED_PAIR_TRIP_SHARE = 0.01;
 
@@ -426,38 +430,28 @@ export function extractTransitNetworkFromTimetable(
   timetableBytes: Uint8Array,
   stopCoordsByName: ReadonlyMap<string, readonly [number, number]>,
 ): TransitNetworkOverlay {
-  if (timetableBytes.byteLength < LCMT_HEADER_BYTES) {
+  let header: TimetableHeader;
+  try {
+    header = parseTimetableHeader(timetableBytes);
+  } catch {
     return EMPTY_TRANSIT_NETWORK;
   }
 
-  // Validate LCMT v1 magic, version, and flags.
-  if (
-    timetableBytes[0] !== 76 || // L
-    timetableBytes[1] !== 67 || // C
-    timetableBytes[2] !== 77 || // M
-    timetableBytes[3] !== 84 // T
-  ) {
-    return EMPTY_TRANSIT_NETWORK;
-  }
+  const {
+    numStops,
+    numRoutes,
+    numTrips,
+    numRouteStops,
+    numStopTimes,
+    numTransfers,
+    numStopRoutes,
+  } = header;
 
   const view = new DataView(
     timetableBytes.buffer,
     timetableBytes.byteOffset,
     timetableBytes.byteLength,
   );
-  const version = view.getUint16(4, true);
-  const flags = view.getUint16(6, true);
-  if (version !== LCMT_VERSION || flags !== 0) {
-    return EMPTY_TRANSIT_NETWORK;
-  }
-
-  const numStops = view.getUint32(8, true);
-  const numRoutes = view.getUint32(12, true);
-  const numTrips = view.getUint32(16, true);
-  const numRouteStops = view.getUint32(20, true);
-  const numStopTimes = view.getUint32(24, true);
-  const numTransfers = view.getUint32(28, true);
-  const numStopRoutes = view.getUint32(32, true);
 
   let offset = LCMT_HEADER_BYTES;
   const totalBytes = timetableBytes.byteLength;
