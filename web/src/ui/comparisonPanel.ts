@@ -33,6 +33,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
+import { describeHome, type HomeView } from "./homeComparison";
 import { formatHousing, formatRentTrend } from "./housing";
 import {
   formatCrimeRank,
@@ -100,6 +101,7 @@ export interface ComparisonPanelViewState {
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
+  readonly homeView?: HomeView;
 }
 
 export interface ComparisonModePill {
@@ -975,6 +977,40 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    const travelOptions: TravelOptions = {
+      officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,
+      railcard: view.railcard ?? DEFAULT_RAILCARD,
+    };
+    const routeOptions = {
+      ...travelOptions,
+      times: view.times,
+      homebound: isHomebound(view.trip),
+    };
+    const { homeView } = view;
+    if (homeView?.home) {
+      const values = entries.map(({ exp }) => {
+        const result =
+          exp &&
+          describeHome(exp, homeView, {
+            mode: view.activeMode,
+            rentBedrooms: view.rentBedrooms,
+            twoWorkplaces: view.coupleMode,
+            travel: routeOptions,
+          });
+        return result ? { ...result, rank: null } : null;
+      });
+      const typical = values.some((value) => value?.typical);
+      tbody.append(
+        this.buildCostRow(
+          view,
+          entries,
+          "home",
+          `Compared with home${typical ? " (typical costs)" : ""}`,
+          values,
+        ),
+      );
+    }
+
     // 2. Housing rows: Active bedroom-band Median Rent + Est. total + Travel + Zone + Council Tax + Median Sold Price.
     const hasRentTrend = entries.some(
       ({ exp }) => exp?.neighbourhood?.boroughRentTrend !== undefined,
@@ -1029,18 +1065,8 @@ export class ComparisonPanel {
     const monthlyTaxes = entries.map(({ exp }) =>
       getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
     );
-    const travelOptions: TravelOptions = {
-      officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,
-      railcard: view.railcard ?? DEFAULT_RAILCARD,
-    };
     const travelCosts = entries.map(({ exp }) =>
-      exp
-        ? getTravelCost(exp, view.coupleMode, {
-            ...travelOptions,
-            times: view.times,
-            homebound: isHomebound(view.trip),
-          })
-        : null,
+      exp ? getTravelCost(exp, view.coupleMode, routeOptions) : null,
     );
     const monthlyTotals = entries.map(({ exp }, index) =>
       getMonthlyTotal(

@@ -27,6 +27,13 @@ import {
   type AppState,
 } from "./state/appState";
 import {
+  getHomeHex,
+  readCurrentHome,
+  saveCurrentHome,
+  type CurrentHome,
+  type HomeDetails,
+} from "./state/currentHome";
+import {
   hasUrlState,
   parseUrlState,
   serializeUrlState,
@@ -198,6 +205,7 @@ function bootstrap(): void {
   );
   let state: AppState = {
     ...initialParsed,
+    home: readCurrentHome(),
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
@@ -519,6 +527,7 @@ function bootstrap(): void {
         if (!includeBuses) {
           clearUnmatchedSelectedHex();
           pruneUnmatchedComparedHexes();
+          void refreshHome();
         }
         refreshControlPanel();
       }
@@ -685,6 +694,13 @@ function bootstrap(): void {
       }
       locationSearch.startAddingPlace();
     },
+    onStartSetHome: () => {
+      if (state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
+      locationSearch.startAddingPlace(true);
+    },
+    onHomeChange: (home) => setHome(home),
     onAreaLimitsChange: (areaLimits: AreaLimits) => {
       setState({ areaLimits });
       refreshVisualLayers();
@@ -723,6 +739,19 @@ function bootstrap(): void {
     createSchoolOptions(getSchoolKey, onSchoolChange),
     createTravelMenus(onTravelChange),
     getPlaces,
+    {
+      onSet: ({ h3Index, bestStationName, neighbourhood }) => {
+        const [lat, lng] = cellToLatLng(h3Index);
+        const label = cleanQuickTripName(
+          bestStationName ?? neighbourhood?.boroughName ?? "This area",
+        );
+        setHome({ lat, lng, label, housingGbp: null });
+      },
+      onEdit: () => {
+        showFilters();
+        controlPanel.currentHome.focusCost();
+      },
+    },
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -1187,19 +1216,82 @@ function bootstrap(): void {
         locationSearch.setFeedback(`${label} is too far from London to add.`);
         return;
       }
-      // Reopen folded filters, where the new name can be edited.
-      const panelOpen = bannerHost.classList.contains("app-shell--panel-open");
-      const canFold = isMobileViewport() || (isCompactViewport() && panelOpen);
-      if (canFold && !state.mobileSheetExpanded) {
-        toggleMobileFiltersSheet();
-      }
+      showFilters();
       setQuickTripPlaces([
         ...state.quickTripPlaces,
         { lng, lat, label: cleanQuickTripName(label) },
       ]);
       controlPanel.quickTrips.focusLastName();
     },
+    onSetHome: ({ lng, lat, label }: SearchPlace) => {
+      if (!isWithinLondonBounds(lat, lng)) {
+        locationSearch.setFeedback(`${label} is too far from London to compare.`);
+        return;
+      }
+      showFilters();
+      setHome({ lng, lat, label: cleanQuickTripName(label), housingGbp: null });
+      controlPanel.currentHome.focusCost();
+    },
   });
+
+  /** Reopen folded filters, where a place that was just added can be edited. */
+  function showFilters(): void {
+    const panelOpen = bannerHost.classList.contains("app-shell--panel-open");
+    const canFold = isMobileViewport() || (isCompactViewport() && panelOpen);
+    if (canFold && !state.mobileSheetExpanded) {
+      toggleMobileFiltersSheet();
+    }
+  }
+
+  /** Save home, keeping its details when only the cost changes. */
+  function setHome(home: CurrentHome | null): void {
+    const moved =
+      !home || !state.home || getHomeHex(home) !== getHomeHex(state.home);
+    setState({ home, ...(moved ? { homeDetails: undefined } : {}) });
+    saveCurrentHome(home);
+    showHome();
+    void refreshHome();
+  }
+
+  function showHome(): void {
+    controlPanel.currentHome.update(state);
+    inspectorCard.setHome(state);
+    refreshComparisonPanel();
+  }
+
+  /** Explain home with the current settings, unless that is already done. */
+  async function refreshHome(): Promise<void> {
+    const { home, homeDetails: known, cells } = state;
+    if (!home || known || state.loading || isochroneRevision !== revision) {
+      return;
+    }
+    const h3Index = getHomeHex(home);
+    const current = revision;
+    let homeDetails: HomeDetails = "off-map";
+    if (cells.some((cell) => cell.h3Index === h3Index)) {
+      try {
+        homeDetails = await workerClient.explainHome({
+          h3Index,
+          ...getRouteRequest(),
+        });
+      } catch (error) {
+        if (error instanceof SupersededRequestError) return;
+        homeDetails = "failed";
+      }
+    } else if (state.busesLoading && state.includeBuses) {
+      // Buses can still add areas that have no station.
+      return;
+    }
+    if (
+      current !== revision ||
+      !state.home ||
+      getHomeHex(state.home) !== h3Index
+    ) {
+      return;
+    }
+    setState({ homeDetails });
+    showHome();
+  }
 
   /** Show new names and removals at once, then time any added places. */
   function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
@@ -1699,6 +1791,8 @@ function bootstrap(): void {
       selectedExplanationRevision = null;
     }
     state = { ...state, ...patch };
+    // Compare home and each area only when both use the same settings.
+    if ("cells" in patch) state = { ...state, homeDetails: undefined };
     // Never show a price for settings or a map that have since changed.
     if ("cells" in patch || "officeDays" in patch || "railcard" in patch) {
       travelSeq += 1;
@@ -1901,6 +1995,7 @@ function bootstrap(): void {
       schoolKey: state.schoolKey,
       officeDays: state.officeDays,
       railcard: state.railcard,
+      homeView: state,
     });
     void loadNearestPlaces();
   }
@@ -2066,6 +2161,7 @@ function bootstrap(): void {
     }
     inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.setTravelOptions(state);
+    inspectorCard.setHome(state);
     inspectorCard.render(
       withCurrentPlaces(state.explanation),
       state.mode,
@@ -2197,8 +2293,9 @@ function bootstrap(): void {
       if (!explainingSelected && state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }
-      // Ask last, so an open area's details do not wait for every price.
+      // Ask last, so an open area's details do not wait for these.
       void refreshTotals();
+      void refreshHome();
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
@@ -2493,6 +2590,7 @@ function bootstrap(): void {
     clearUnmatchedSelectedHex();
     pruneUnmatchedComparedHexes();
     refreshControlPanel();
+    void refreshHome();
   });
 
   async function start(): Promise<void> {

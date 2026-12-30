@@ -3,6 +3,7 @@ import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import { DEFAULT_OFFICE_DAYS } from "../ui/officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "../ui/railcard";
+import type { CurrentHome, HomeDetails } from "./currentHome";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   type ShortlistSortBy,
@@ -80,6 +81,10 @@ export interface AppState {
   readonly pinA: PinInput;
   readonly pinB: PinInput;
   readonly quickTripPlaces: readonly PinInput[];
+  /** Personal, so keep it out of links, exports and saved searches. */
+  readonly home: CurrentHome | null;
+  /** Undefined until the worker has explained home with these settings. */
+  readonly homeDetails?: HomeDetails;
   readonly interactionMode: MapInteractionMode;
   readonly selectedHexId: string | null;
   readonly comparedHexIds: readonly string[];
@@ -129,6 +134,7 @@ export function createInitialAppState(): AppState {
     pinA: hubToPinInput(getOfficeHub("kings_cross")),
     pinB: hubToPinInput(getOfficeHub("canary_wharf")),
     quickTripPlaces: [],
+    home: null,
     interactionMode: "inspect",
     selectedHexId: null,
     comparedHexIds: [],

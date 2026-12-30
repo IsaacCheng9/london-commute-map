@@ -38,6 +38,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
+import { describeHome, type HomeView } from "./homeComparison";
 import {
   formatHousing,
   formatRentTrend,
@@ -218,6 +219,11 @@ function getExplanationMinutes(
   }
 }
 
+export interface InspectorHomeActions {
+  readonly onSet: (explanation: HexExplanation) => void;
+  readonly onEdit: () => void;
+}
+
 export interface InspectorCompareState {
   readonly pinned: boolean;
   readonly count: number;
@@ -243,6 +249,8 @@ export class HexInspectorCard {
   };
   private redrawCosts?: () => void;
   private h3Index = "";
+  private homeView: HomeView = { home: null };
+  private redrawHome?: () => void;
   private readonly openFolds = readOpenFolds();
 
   constructor(
@@ -252,6 +260,7 @@ export class HexInspectorCard {
     schoolTrigger?: SchoolTrigger,
     private readonly travelMenus?: TravelMenus,
     private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
+    private readonly homeActions?: InspectorHomeActions,
   ) {
     this.schoolTrigger = schoolTrigger;
     this.root = container;
@@ -360,9 +369,16 @@ export class HexInspectorCard {
     this.travelOptions = { officeDays, railcard };
     const focused = document.activeElement;
     this.redrawCosts?.();
+    this.redrawHome?.();
     if (focused instanceof HTMLElement && this.root.contains(focused)) {
       focused.focus({ preventScroll: true });
     }
+  }
+
+  /** Update the comparison with home in place. */
+  public setHome({ home, homeDetails }: HomeView): void {
+    this.homeView = { home, homeDetails };
+    this.redrawHome?.();
   }
 
   public render(
@@ -471,6 +487,12 @@ export class HexInspectorCard {
       zoneTag.textContent = homeZone;
       meta.append(zoneTag);
     }
+    const setHomeBtn = document.createElement("button");
+    setHomeBtn.type = "button";
+    setHomeBtn.className = "home-link home-link--set";
+    setHomeBtn.textContent = "Set as home";
+    setHomeBtn.title =
+      "Compare other areas with this one. Kept only in this browser.";
     titleBlock.append(title, meta);
 
     const actions = document.createElement("div");
@@ -510,7 +532,7 @@ export class HexInspectorCard {
     closeBtn.textContent = "\u00d7";
     closeBtn.addEventListener("click", () => this.onClose());
 
-    actions.append(closeBtn);
+    actions.append(closeBtn, setHomeBtn);
     header.append(titleBlock, actions);
 
     // 4-Horizon Badges
@@ -574,6 +596,29 @@ export class HexInspectorCard {
       explain(horizonTitle, notes.times);
     }
     horizonSection.append(horizonTitle, grid);
+
+    const homeLine = document.createElement("div");
+    homeLine.className = "home-line";
+    homeLine.innerHTML = `<strong></strong><button type="button" class="home-link" aria-label="Edit current home">Edit</button><span></span>`;
+    const [homeText, editHomeBtn, homeNote] = homeLine.children;
+    editHomeBtn!.addEventListener("click", () => this.homeActions?.onEdit());
+    setHomeBtn.addEventListener("click", () => {
+      this.homeActions?.onSet(explanation);
+      (editHomeBtn as HTMLElement).focus({ preventScroll: true });
+    });
+    this.redrawHome = () => {
+      const result = describeHome(explanation, this.homeView, {
+        mode: activeMode,
+        rentBedrooms,
+        twoWorkplaces: pinB !== null,
+        travel: { ...this.travelOptions, times: resolvedTimes, homebound },
+      });
+      setHomeBtn.hidden = result !== null || !this.homeActions;
+      homeLine.hidden = result === null;
+      homeText!.textContent = result?.line ?? "";
+      homeNote!.textContent = result?.typical ?? "";
+    };
+    this.redrawHome();
 
     // Housing Context
     const housingSection = document.createElement("section");
@@ -769,6 +814,7 @@ export class HexInspectorCard {
     body.className = "inspector-card__body";
     body.append(
       horizonSection,
+      homeLine,
       costSection,
       listingsSection ?? "",
       this.fold("journey", pinB ? "Journeys" : journeyTitle, {

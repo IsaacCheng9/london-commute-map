@@ -126,6 +126,21 @@ export interface InitAck {
   readonly notice?: string;
 }
 
+interface ExplainParams {
+  readonly h3Index: string;
+  readonly mode: ReliabilityMode;
+  readonly trip: WeekdayTrip;
+  readonly pinA: PinInput;
+  readonly pinB: PinInput | null;
+  readonly morningArriveMins?: number;
+  readonly eveningDepartMins?: number;
+  readonly accessMode?: AccessMode;
+  readonly maxAccessMins?: number;
+  readonly maxChanges: MaxChanges;
+  readonly includeBuses?: boolean;
+  readonly quickTripPlaces?: readonly PinInput[];
+}
+
 /**
  * Typed Promise wrapper around the routing Web Worker with latest-wins
  * sequencing for isochrone and hex explanation requests.
@@ -140,6 +155,7 @@ export class RouterWorkerClient {
   private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
   private readonly areaTravelSeq = new LatestWinsSequencer<AreaTravel>();
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
+  private readonly homeSeq = new LatestWinsSequencer<HexExplanation>();
   private readonly quickTripsSeq = new LatestWinsSequencer<
     Readonly<Record<string, QuickCheckTrips>>
   >();
@@ -217,28 +233,23 @@ export class RouterWorkerClient {
     return promise;
   }
 
-  public explainHex(params: {
-    readonly h3Index: string;
-    readonly mode: ReliabilityMode;
-    readonly trip: WeekdayTrip;
-    readonly pinA: PinInput;
-    readonly pinB: PinInput | null;
-    readonly morningArriveMins?: number;
-    readonly eveningDepartMins?: number;
-    readonly accessMode?: AccessMode;
-    readonly maxAccessMins?: number;
-    readonly maxChanges: MaxChanges;
-    readonly includeBuses?: boolean;
-    readonly quickTripPlaces?: readonly PinInput[];
-  }): Promise<HexExplanation> {
+  public explainHex(
+    params: ExplainParams,
+    sequencer = this.explainSeq,
+  ): Promise<HexExplanation> {
     const requestId = this.allocateId();
-    const promise = this.explainSeq.enqueue(requestId);
+    const promise = sequencer.enqueue(requestId);
     this.worker.postMessage({
       type: "EXPLAIN_HEX",
       requestId,
       ...params,
     });
     return promise;
+  }
+
+  /** Explain home without cancelling an area that is being opened. */
+  public explainHome(params: ExplainParams): Promise<HexExplanation> {
+    return this.explainHex(params, this.homeSeq);
   }
 
   /** Time quick trips for areas whose workplace routes are already known. */
@@ -285,6 +296,7 @@ export class RouterWorkerClient {
     this.isochroneSeq.clear(err);
     this.areaTravelSeq.clear(err);
     this.explainSeq.clear(err);
+    this.homeSeq.clear(err);
     this.quickTripsSeq.clear(err);
     this.placesSeq.clear(err);
   }
@@ -344,6 +356,7 @@ export class RouterWorkerClient {
 
       case "EXPLAIN_RESULT": {
         this.explainSeq.resolve(message.requestId, message.explanation);
+        this.homeSeq.resolve(message.requestId, message.explanation);
         return;
       }
 
@@ -370,6 +383,7 @@ export class RouterWorkerClient {
         }
         this.areaTravelSeq.reject(message.requestId, err);
         this.explainSeq.reject(message.requestId, err);
+        this.homeSeq.reject(message.requestId, err);
         this.quickTripsSeq.reject(message.requestId, err);
         this.placesSeq.reject(message.requestId, err);
       }
