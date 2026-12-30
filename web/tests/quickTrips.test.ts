@@ -707,6 +707,11 @@ describe("quick trips in the app", () => {
   it("keeps the commute details when timing a place fails", async () => {
     await start(`?hex=${hexA}&cmp=${hexA},${hexB}`);
     const commutes = el(".comparison-row--p90").textContent;
+    const fixedTimes = () =>
+      ["quick-trips", "saturday-home"].map(
+        (metric) => el(`tr[data-metric="${metric}"]`).textContent,
+      );
+    const times = fixedTimes();
     addPlace("Victoria");
     const [failed] = requests.splice(0);
     // An error the app does not catch also fails the whole Vitest run.
@@ -716,6 +721,7 @@ describe("quick trips in the app", () => {
       message: "Routing failed",
     });
     expect(el(".comparison-row--p90").textContent).toBe(commutes);
+    expect(fixedTimes()).toEqual(times);
     // The next edit tries again.
     addPlace("Bank");
     expect(await answerAll()).toEqual(["QUICK_TRIPS"]);

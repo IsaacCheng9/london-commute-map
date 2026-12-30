@@ -1081,7 +1081,6 @@ export class WasmEngine {
     places: readonly PinInput[],
   ): QuickCheckTrips {
     accessMode = this.resolveEffectiveAccessMode(accessMode);
-    maxAccessMins = clampMaxAccessMins(maxAccessMins, accessMode);
     const table = this.getCellTable(accessMode);
     const hexId = table.hexIds.get(h3Index);
     if (hexId === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);

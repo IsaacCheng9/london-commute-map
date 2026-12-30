@@ -1277,9 +1277,10 @@ function bootstrap(): void {
       if (error instanceof SupersededRequestError) return;
     }
     if (current !== revision) return;
-    // Say when timing failed, rather than leave an area waiting for ever.
+    // Say when timing failed, rather than leave an area waiting for ever, but
+    // keep any times it already shows.
     const update = (exp: HexExplanation): HexExplanation =>
-      h3Indexes.includes(exp.h3Index)
+      h3Indexes.includes(exp.h3Index) && (results || !exp.quickTrips)
         ? {
             ...exp,
             quickTrips: results?.[exp.h3Index],
