@@ -363,7 +363,7 @@ Each source is read for the areas on the map plus 5 km around them, so a wider m
 
 ### Noise and Flood Risk
 
-These official maps rarely change, so the build reads a 180 KB summary, `src/commute_etl/noise_flood.csv.gz`, instead of downloading the maps each week. Recreate it when Defra or the Environment Agency updates a map, or to cover more areas. It fetches 521 map tiles (about 540 MB) one at a time, because the service refuses several at once, so allow about an hour:
+These official maps rarely change, so the build reads a 520 KB summary, `src/commute_etl/noise_flood.csv.gz`, instead of downloading the maps each week. Recreate it when Defra or the Environment Agency updates a map, or to cover more areas. It fetches 521 map tiles (about 540 MB) one at a time, because the service refuses several at once, so allow about 45 minutes and 4 GB of memory:
 
 ```bash
 uv run python -m commute_etl.noise_flood
