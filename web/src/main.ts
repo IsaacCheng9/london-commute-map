@@ -2275,8 +2275,8 @@ function bootstrap(): void {
   function changeMode(mode: ReliabilityMode): void {
     if (mode === state.mode) return;
     setState({ mode });
+    inspectorCard.setMode(mode);
     // Areas already hold all three times, but the best route can differ.
-    refreshOpenInspector();
     void recomputeIsochrone({ silent: hasValidIsochrone });
   }
 
@@ -2298,7 +2298,9 @@ function bootstrap(): void {
     comparisonExplainSeq += 1;
     // Keep the selected area open, so that someone can go on typing in it, but
     // not another area that was about to make way for it.
-    if (silent && !getShownDetails()) inspectorCard.hide();
+    if (silent && !inspectorCard.shows(state.selectedHexId)) {
+      inspectorCard.hide();
+    }
     activeSelectedExplainSeq = null;
     if (silent) {
       refreshControlPanel();
@@ -2425,7 +2427,8 @@ function bootstrap(): void {
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
-      refreshControlPanel();
+      // Areas from before a failed change of view still need its colours.
+      refreshVisualLayers();
     } finally {
       if (current === revision) {
         isochroneInFlight = false;

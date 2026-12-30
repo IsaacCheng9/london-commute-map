@@ -92,6 +92,7 @@ body {
 
 .inspector-card__body {
   display: contents;
+  overflow-anchor: none;
 }
 
 .control-panel__header {
@@ -1370,6 +1371,8 @@ body {
   width: 376px;
   max-height: calc(100dvh - 80px);
   overflow-y: auto;
+  /* Redrawing would move the content, as Chrome follows a pressed button. */
+  overflow-anchor: none;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;

@@ -949,6 +949,44 @@ describe("application routing and map interactions", () => {
 
     time("scheduled").click();
     expect(requests).toHaveLength(0);
+
+    // Press again while the last choice is still loading its route. A redraw
+    // must also leave the boxes in place, or it would lose a click under way.
+    const p90 = time("p90");
+    time("p50").click();
+    await route();
+    p90.click();
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(pressed()).toEqual(["p90"]);
+    requests.length = 0;
+    time("p50").click();
+    await route();
+    await explain();
+    expect(time("p90")).toBe(p90);
+  });
+
+  it("empties the map if the view changes while it is out of date", async () => {
+    el('[data-access-mode="cycle"]').click();
+    expect(features()).toHaveLength(0);
+    next("COMPUTE_ISOCHRONE");
+    el(".horizon-pill:first-child").click();
+    expect(features()).toHaveLength(0);
+    expect(el("#control-panel").textContent).toContain("Updating");
+    await route();
+    expect(features()).toHaveLength(1);
+  });
+
+  it("colours the map for the chosen view even if its search fails", async () => {
+    el(".horizon-pill:first-child").click();
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: payload.requestId,
+      message: "Routing failed",
+    });
+    const { activeMins, scheduledMins, p90Mins } = features()[0]!.properties;
+    expect(scheduledMins).not.toBe(p90Mins);
+    expect(activeMins).toBe(scheduledMins);
   });
 
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {

@@ -331,10 +331,20 @@ describe("attachSheetSwipeDismiss", () => {
         ["horizon-stat", true],
       ] as const) {
         const button = document.createElement("button");
+        const onClick = vi.fn();
+        button.addEventListener("click", onClick);
         button.className = className;
         bodyEl.replaceChildren(button);
         drag(button, [400, 340], 200);
         expect(isTall()).toBe(moves);
+        // A mouse lets go over the same button, as the sheet moved with it.
+        const click = () =>
+          button.dispatchEvent(new MouseEvent("click", { detail: 1 }));
+        click();
+        expect(onClick).toHaveBeenCalledTimes(moves ? 0 : 1);
+        drag(button, [400, 400]);
+        click();
+        expect(onClick).toHaveBeenCalledTimes(moves ? 1 : 2);
       }
     });
 
