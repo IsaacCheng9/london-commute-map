@@ -1340,13 +1340,26 @@ def test_zip_decompression_size_limits_rejected(
     with pytest.raises(ValueError, match="exceeds limit"):
         load_ofcom_broadband_coverage(outer_zip)
 
-    # 3. Oversized ONSPD CSV inside ZIP.
+    # 3. Oversized ONSPD CSV inside ZIP (default 2 GiB cap and small cap).
+    assert nb_mod.MAX_ONSPD_CSV_BYTES == 2 * 1024 * 1024 * 1024
     onspd_zip = tmp_path / "onspd_big.zip"
     with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
             "Data/ONSPD_test.csv",
             "pcds,lat,long,oslaua\n" + ("SW4 7AB,51.4618,-0.1384,E09000032\n" * 20),
         )
+    orig_getinfo = zipfile.ZipFile.getinfo
+
+    def _fake_oversized_getinfo(self: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
+        info = orig_getinfo(self, name)
+        info.file_size = nb_mod.MAX_ONSPD_CSV_BYTES + 1
+        return info
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(zipfile.ZipFile, "getinfo", _fake_oversized_getinfo)
+        with pytest.raises(ValueError, match="exceeds limit"):
+            load_onspd_postcodes(onspd_zip)
+
     monkeypatch.setattr(nb_mod, "MAX_ONSPD_CSV_BYTES", 64)
     with pytest.raises(ValueError, match="exceeds limit"):
         load_onspd_postcodes(onspd_zip)
@@ -1712,3 +1725,45 @@ def test_outer_london_postcode_areas_bromley_tn16_coverage(tmp_path: Path) -> No
     assert row["gigabit_pct"] == 85
     assert row["gigabit_pct"] != NO_DATA_U8
     assert stats["broadband_hexes"] == 1
+
+
+def test_onspd_zip_prefers_london_multi_csv_shards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read only London multi_csv shards, skipping full UK and non-London."""
+    full_csv = "pcds,lat,long,oslaua,doterm\n" + (
+        "EC1A 1BB,51.5173,-0.0972,E09000001,\n" * 25
+    )
+    sw_csv = "pcds,lat,long,oslaua,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n"
+    tn_csv = "pcds,lat,long,oslaua,doterm\nTN16 3AA,51.3127,0.0329,E09000006,\n"
+
+    onspd_zip = tmp_path / "ONSPD_NOV_2026.zip"
+    with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Data/ONSPD_NOV_2026_UK.csv", full_csv)
+        zf.writestr("Data/multi_csv/ONSPD_NOV_2026_UK_SW.csv", sw_csv)
+        zf.writestr("data/multi_csv/onspd_nov_2026_uk_tn.csv", tn_csv)
+        # Non-London shard and macOS entries would fail parsing if opened.
+        zf.writestr("Data/multi_csv/ONSPD_NOV_2026_UK_AB.csv", "not,a,valid,header\n")
+        zf.writestr(
+            "__MACOSX/Data/multi_csv/ONSPD_NOV_2026_UK_E.csv",
+            "corrupt_macos_entry\n",
+        )
+        zf.writestr(
+            "Data/multi_csv/._ONSPD_NOV_2026_UK_W.csv",
+            "corrupt_appledouble\n",
+        )
+
+    # Cap below full_csv size so opening Data/ONSPD_NOV_2026_UK.csv fails.
+    monkeypatch.setattr(nb_mod, "MAX_ONSPD_CSV_BYTES", 256)
+    rows = load_onspd_postcodes(onspd_zip)
+    by_pc = {row.postcode_norm: row for row in rows}
+    assert set(by_pc) == {"SW47AB", "TN163AA"}
+    assert by_pc["SW47AB"].borough_name == "Wandsworth"
+    assert by_pc["TN163AA"].borough_name == "Bromley"
+
+    # Without multi_csv shards, fall back to Data/ONSPD_NOV_2026_UK.csv.
+    fallback_zip = tmp_path / "ONSPD_fallback.zip"
+    with zipfile.ZipFile(fallback_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Data/ONSPD_NOV_2026_UK.csv", sw_csv)
+    fallback_rows = load_onspd_postcodes(fallback_zip)
+    assert [row.postcode_norm for row in fallback_rows] == ["SW47AB"]
