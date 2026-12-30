@@ -8,6 +8,7 @@ rules on service days, pick-up restrictions, and splitting trains.
 import io
 import re
 import zipfile
+import zlib
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
@@ -71,6 +72,7 @@ _REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "agency": ("agency_id", "agency_name"),
     "calendar": ("service_id", *_WEEKDAYS, "start_date", "end_date"),
     "calendar_dates": ("service_id", "date", "exception_type"),
+    "feed_info": ("feed_start_date", "feed_end_date"),
     "routes": ("route_id", "agency_id", "route_short_name", "route_type"),
     "stop_times": (
         "trip_id",
@@ -92,6 +94,18 @@ _REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "transfers": ("from_stop_id", "from_trip_id", "to_trip_id", "transfer_type"),
     "trips": ("route_id", "service_id", "trip_id"),
 }
+_NEVER_BLANK = {"arrival_time", "departure_time", "route_type", "stop_lat", "stop_lon"}
+# Name the table and column that must list each value, so that joins never
+# silently drop trains.
+_REFERENCES = (
+    ("routes", "agency_id", "agency", "agency_id"),
+    ("trips", "route_id", "routes", "route_id"),
+    ("trips", "service_id", "calendar", "service_id"),
+    ("trips", "trip_id", "stop_times", "trip_id"),
+    ("stop_times", "trip_id", "trips", "trip_id"),
+    ("stop_times", "stop_id", "stops", "stop_id"),
+    ("stops", "parent_station", "stops", "stop_id"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,10 +136,12 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
         archive: GTFS zip file.
 
     Returns:
-        Table for each file name without its suffix.
+        Table for each file name without its suffix. Each station is its own
+        `parent_station`.
 
     Raises:
-        ValueError: If the zip, a file, or a column is missing or damaged.
+        ValueError: If the zip, a file, a column, or a value is missing or
+            damaged.
     """
     tables: dict[str, pl.DataFrame] = {}
     try:
@@ -136,11 +152,43 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
                     columns=list(columns),
                     infer_schema=False,
                 )
-    except (KeyError, OSError, zipfile.BadZipFile, pl.exceptions.PolarsError) as exc:
+        tables["feed_info"] = tables["feed_info"].select(
+            pl.col("feed_start_date", "feed_end_date").str.to_date("%Y%m%d")
+        )
+    except (
+        KeyError,
+        OSError,
+        zipfile.BadZipFile,
+        zlib.error,
+        pl.exceptions.PolarsError,
+    ) as exc:
         raise ValueError(
             f"Rail feed {archive} is damaged or incomplete: {exc}"
         ) from exc
+    tables["stops"] = tables["stops"].with_columns(
+        pl.coalesce("parent_station", "stop_id").alias("parent_station")
+    )
+    for table in tables.values():
+        for column in _NEVER_BLANK.intersection(table.columns):
+            if table[column].has_nulls():
+                raise ValueError(f"Rail feed {archive} has a blank {column}")
+    for name, column, target, key in _REFERENCES:
+        unknown = tables[name].join(
+            tables[target], left_on=column, right_on=key, how="anti"
+        )
+        if not unknown.is_empty():
+            raise ValueError(
+                f"Rail feed {archive} has {column} {unknown[column][0]} in {name} "
+                f"but not in {target}"
+            )
     return tables
+
+
+def _covers(tables: dict[str, pl.DataFrame], day: date) -> bool:
+    """Check that a date, and the day after a Saturday, are in the period."""
+    last = day + timedelta(days=1) if day.weekday() == 5 else day
+    period = pl.col("feed_start_date") <= day, pl.col("feed_end_date") >= last
+    return not tables["feed_info"].filter(period).is_empty()
 
 
 def _running_services(tables: dict[str, pl.DataFrame], day: date) -> set[str]:
@@ -376,6 +424,10 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
     Returns:
         One row per call, ordered by trip and position. Replacement buses are
         left out.
+
+    Raises:
+        ValueError: If a time is unreadable or a train calls at a station with
+            no known position.
     """
     trains = (
         tables["trips"]
@@ -385,10 +437,10 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
         .join(tables["agency"], on="agency_id")
     )
     boarding_points = tables["stops"].select(
-        "stop_id", station=pl.coalesce("parent_station", "stop_id")
+        "stop_id", "stop_lat", station="parent_station"
     )
     try:
-        return (
+        calls = (
             tables["stop_times"]
             .join(trains, on="trip_id")
             .join(boarding_points, on="stop_id")
@@ -399,8 +451,15 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
             )
             .sort("trip_id", "stop_sequence")
         )
+        # The feed puts stations it cannot place at 0,0. Any that a train uses
+        # could be in London, but some, such as Blackpool's tram links, have
+        # no trains.
+        unplaced = calls.filter(pl.col("stop_lat").cast(pl.Float64) == 0)
     except pl.exceptions.PolarsError as exc:
         raise ValueError(f"Rail feed has calls that cannot be read: {exc}") from exc
+    if not unplaced.is_empty():
+        raise ValueError(f"Rail feed has no position for {unplaced['station'][0]}")
+    return calls
 
 
 def count_london_trains(archive: Path, days: Collection[date]) -> dict[date, int]:
@@ -414,13 +473,16 @@ def count_london_trains(archive: Path, days: Collection[date]) -> dict[date, int
         days: Dates to count.
 
     Returns:
-        Number of trains for each date.
+        Number of trains for each date, or 0 where the feed is incomplete.
 
     Raises:
         ValueError: If the feed is damaged.
     """
     tables = _read_feed(archive)
-    running = {day: _running_services(tables, day) for day in days}
+    running = {
+        day: _running_services(tables, day) if _covers(tables, day) else set[str]()
+        for day in days
+    }
     stations = _match_stations(tables["stops"], None)
     calls = _train_calls(tables, set().union(*running.values())).filter(
         pl.col("station").is_in(list(stations))
@@ -460,8 +522,9 @@ def build_gtfs_stop_times(
         trip, and stop sequence.
 
     Raises:
-        ValueError: If a date is the wrong kind of day, the feed is damaged,
-            or no trains run in London on either date.
+        ValueError: If a date is the wrong kind of day or outside the feed's
+            period, the feed is damaged, or no trains run in London on either
+            date.
     """
     if weekday.weekday() >= 5:
         raise ValueError(f"{weekday} is not a Monday to Friday date")
@@ -469,12 +532,14 @@ def build_gtfs_stop_times(
         raise ValueError(f"{saturday} is not a Saturday")
 
     tables = _read_feed(archive)
+    for day in (weekday, saturday):
+        if not _covers(tables, day):
+            raise ValueError(
+                f"{day} is outside the rail feed's period (a Saturday needs the "
+                "day after too)"
+            )
     stations = _match_stations(tables["stops"], tfl_stop_times)
-    parents = dict(
-        tables["stops"]
-        .select("stop_id", pl.coalesce("parent_station", "stop_id"))
-        .rows()
-    )
+    parents = dict(tables["stops"].select("stop_id", "parent_station").rows())
     links = [
         (parents.get(stop, stop), first, second)
         for stop, first, second in tables["transfers"]

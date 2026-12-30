@@ -42,6 +42,7 @@ def _feed(
     changes: Sequence[tuple[str, str, str]] = (),
     links: Sequence[tuple[str, str, str]] = (),
     operators: dict[str, str] | None = None,
+    period: tuple[str, str] = ("20270101", "20270330"),
 ) -> Path:
     """Write a made-up feed.
 
@@ -54,6 +55,7 @@ def _feed(
         changes: Tuples of (trip, YYYYMMDD date, exception type).
         links: Tuples of (station, from trip, to trip) that split or join.
         operators: Route of each trip (default "SN").
+        period: First and last YYYYMMDD dates on which the feed is complete.
 
     Returns:
         Path of the zip file.
@@ -85,6 +87,7 @@ def _feed(
             "sunday,start_date,end_date"
         ],
         "calendar_dates": ["service_id,date,exception_type"],
+        "feed_info": ["feed_start_date,feed_end_date", ",".join(period)],
         "trips": ["route_id,service_id,trip_id"],
         "stop_times": [
             "trip_id,arrival_time,departure_time,stop_id,stop_sequence,"
@@ -116,6 +119,33 @@ def _feed(
         for name, lines in tables.items():
             feed.writestr(f"{name}.txt", "\n".join(lines) + "\n")
     return path
+
+
+def _damage(source: Path, target: Path, name: str, old: str, new: str) -> Path:
+    """Copy a feed, replacing the first match of some text in one file."""
+    with zipfile.ZipFile(source) as before, zipfile.ZipFile(target, "w") as after:
+        for entry in before.namelist():
+            text = before.read(entry).decode()
+            if entry == f"{name}.txt":
+                assert old in text
+                text = text.replace(old, new, 1)
+            after.writestr(entry, text)
+    return target
+
+
+def _corrupt(source: Path, target: Path) -> Path:
+    """Copy a feed, breaking the compressed data of its first file."""
+    with (
+        zipfile.ZipFile(source) as before,
+        zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as after,
+    ):
+        for entry in before.namelist():
+            after.writestr(entry, before.read(entry))
+    content = bytearray(target.read_bytes())
+    start = 30 + len(before.namelist()[0])  # Skip the entry's header.
+    content[start : start + 4] = b"\xff" * 4
+    target.write_bytes(content)
+    return target
 
 
 # Keep both dates populated in tests about something else.
@@ -398,13 +428,17 @@ def test_count_reveals_holidays_and_late_saturday_closures(tmp_path: Path) -> No
     }
 
 
-@pytest.mark.parametrize("damage", ["truncated", "missing file", "missing column"])
+@pytest.mark.parametrize(
+    "damage", ["truncated", "corrupt", "missing file", "missing column"]
+)
 def test_damaged_feed_is_reported(tmp_path: Path, damage: str) -> None:
     """Explain a damaged download rather than building from part of it."""
     good = _feed(tmp_path / "good.zip", _FILLER)
     bad = tmp_path / "bad.zip"
     if damage == "truncated":
         bad.write_bytes(good.read_bytes()[:-200])
+    elif damage == "corrupt":
+        _corrupt(good, bad)
     else:
         with zipfile.ZipFile(good) as source, zipfile.ZipFile(bad, "w") as target:
             for name in source.namelist():
@@ -418,11 +452,80 @@ def test_damaged_feed_is_reported(tmp_path: Path, damage: str) -> None:
         build_gtfs_stop_times(bad, weekday=WEEKDAY, saturday=SATURDAY)
 
 
+@pytest.mark.parametrize(
+    ("name", "old", "new", "message"),
+    [
+        ("trips", "SN,FILL,FILL", "XX,FILL,FILL", "route_id XX in trips"),
+        ("trips", "SN,FILL,FILL", "SN,XX,FILL", "service_id XX in trips"),
+        ("trips", "SN,FILL,FILL\n", "", "trip_id FILL in stop_times"),
+        ("trips", "SN,FILL,FILL", "SN,FILL,FILL\nSN,FILL,XX", "trip_id XX in trips"),
+        ("routes", "SN,=SN,", "SN,=XX,", "agency_id =XX in routes"),
+        ("routes", "SN,=SN,,2", "SN,=SN,,", "blank route_type"),
+        ("stops", "0,910GVICTRIC", "0,XX", "parent_station XX in stops"),
+        ("stop_times", "9100VICTRIC1", "XX", "stop_id XX in stop_times"),
+        ("stop_times", "12:00:00", "", "blank arrival_time"),
+        ("stop_times", "12:00:00", "noon", "calls that cannot be read"),
+        ("stops", "51.4952", "", "blank stop_lat"),
+        ("stops", "51.4952", "north", "could not convert"),
+        ("feed_info", "20270101", "", "outside the rail feed's period"),
+        ("feed_info", "20270101", "soon", "damaged or incomplete"),
+        ("feed_info", "\n20270101,20270330", "", "outside the rail feed's period"),
+    ],
+)
+def test_gaps_in_the_feed_are_reported(
+    tmp_path: Path, name: str, old: str, new: str, message: str
+) -> None:
+    """Fail rather than quietly leave out the trains affected by a gap."""
+    good = _feed(tmp_path / "good.zip", _FILLER)
+    bad = _damage(good, tmp_path / "bad.zip", name, old, new)
+    with pytest.raises(ValueError, match=message):
+        build_gtfs_stop_times(bad, weekday=WEEKDAY, saturday=SATURDAY)
+
+
+def test_stations_without_a_position_matter_only_if_trains_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Allow an unused station at 0,0, but not one that a train serves."""
+    monkeypatch.setitem(_STATIONS, "NEW", ("Brand New", 0, 0))
+    calls: list[Call] = [("VICTRIC", "08:00"), ("NEW", "08:20")]
+    unused = _feed(
+        tmp_path / "unused.zip",
+        {**_FILLER, "BUS": calls},
+        operators={"BUS": "BUS"},
+    )
+    assert _build(unused) == {}
+    used = _feed(tmp_path / "used.zip", {**_FILLER, "TRAIN": calls})
+    with pytest.raises(ValueError, match="no position for 910GNEW"):
+        _build(used)
+    with pytest.raises(ValueError, match="no position for 910GNEW"):
+        count_london_trains(used, [WEEKDAY])
+
+
+def test_dates_outside_the_feed_period_are_rejected(tmp_path: Path) -> None:
+    """Refuse dates when only some trains are listed, however active they are."""
+    # The made-up calendar runs from 1 January to 30 March, beyond this period.
+    feed = _feed(tmp_path / "feed.zip", _FILLER, period=("20270119", "20270213"))
+    too_early, too_late = date(2027, 1, 18), date(2027, 2, 15)
+    for weekday in (too_early, too_late):
+        with pytest.raises(ValueError, match=f"{weekday} is outside"):
+            build_gtfs_stop_times(feed, weekday=weekday, saturday=date(2027, 2, 6))
+    # The last Saturday is no use without the Sunday that follows it.
+    with pytest.raises(ValueError, match=f"{SATURDAY} is outside"):
+        build_gtfs_stop_times(feed, weekday=WEEKDAY, saturday=SATURDAY)
+    late = _feed(
+        tmp_path / "late.zip",
+        {"LATE": [("VICTRIC", "23:00"), ("ECROYDN", "23:20")]},
+        period=("20270119", "20270213"),
+    )
+    days = [too_early, WEEKDAY, date(2027, 2, 6), SATURDAY, too_late]
+    assert list(count_london_trains(late, days).values()) == [0, 1, 1, 0, 0]
+
+
 def test_dates_without_trains_are_rejected(tmp_path: Path) -> None:
-    """Fail when a date is outside the feed or is the wrong kind of day."""
-    feed = _feed(tmp_path / "feed.zip", _FILLER)
-    with pytest.raises(ValueError, match="no trains in London on 2027-04-10"):
-        build_gtfs_stop_times(feed, weekday=WEEKDAY, saturday=date(2027, 4, 10))
+    """Fail when no trains run or a date is the wrong kind of day."""
+    feed = _feed(tmp_path / "feed.zip", _FILLER, services={"FILL": "1111100"})
+    with pytest.raises(ValueError, match="no trains in London on 2027-02-13"):
+        build_gtfs_stop_times(feed, weekday=WEEKDAY, saturday=SATURDAY)
     with pytest.raises(ValueError, match="not a Monday to Friday"):
         build_gtfs_stop_times(feed, weekday=SATURDAY, saturday=SATURDAY)
     with pytest.raises(ValueError, match="not a Saturday"):

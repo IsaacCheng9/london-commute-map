@@ -123,6 +123,7 @@ uv run commute-etl rail timetable --gtfs \
 - Only stations in Greater London are kept, plus Gatwick Airport. Trains that go further are cut at the last station inside that area.
 - With `--merge-with`, a station within 500 m of a TfL station of the same name becomes part of it. Canary Wharf stays separate, because the Elizabeth line station is a six-minute walk from the Tube.
 - Stops that only pick up or only set down keep that rule. Passengers can stay aboard trains that split or join.
+- Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
 - Replacement buses are left out. The feed does not mark bank holidays, so choose dates that avoid them and engineering work.
 
 ## Walking Times
