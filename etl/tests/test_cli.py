@@ -810,7 +810,7 @@ def test_main_walks_build_dispatches_cycle_mode_flags(
         "stations_path": stations_path,
         "out_path": out_bin,
         "parquet_out": None,
-        "max_walk_mins": walks.DEFAULT_MAX_WALK_MINS,
+        "max_walk_mins": None,
         "walk_speed_kmh": 18.0,
         "max_snap_m": walks.DEFAULT_MAX_SNAP_M,
         "access_mode": "cycle",
@@ -947,7 +947,7 @@ def test_main_walks_build_validation_error_returns_exit_code_2(
             "--out",
             str(tmp_path / "h3_walks.bin"),
             "--max-walk-mins",
-            "31",
+            "46",
         ]
     )
 

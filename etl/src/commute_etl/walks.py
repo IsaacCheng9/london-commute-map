@@ -26,13 +26,16 @@ WALKS_HEADER_STRUCT = struct.Struct("<4sHHIII")
 H3_RESOLUTION = 9
 MAX_HEXES = 65535
 MAX_STATION_ID = 65535
-MAX_WALK_MINS_LIMIT = 30
+MAX_WALK_MINS_LIMIT = 45
+# Cycle sheds stop sooner because a 45-minute ride more than doubles the file.
+MAX_CYCLE_MINS_LIMIT = 30
+# Default Max Walk on the website.
+DEFAULT_WALK_FILTER_MINS = 30
 _MAX_U32 = 0xFFFF_FFFF
 _MAX_U64 = 0xFFFF_FFFF_FFFF_FFFF
 _EARTH_RADIUS_M = 6_371_008.8
 
 DEFAULT_ACCESS_MODE: AccessMode = "walk"
-DEFAULT_MAX_WALK_MINS = 30
 DEFAULT_WALK_SPEED_KMH = 4.8
 DEFAULT_CYCLE_SPEED_KMH = 15.0
 DEFAULT_WALK_OVERHEAD_MINS = 0.0
@@ -164,7 +167,7 @@ class WalksTable:
             of length num_stations + 1, starting at 0 and ending at num_edges.
         edge_hex_ids: Dense u16 hex_id targets sorted ascending within each
             station's CSR slice.
-        edge_walk_mins: Whole walking minutes (0..=30) per edge.
+        edge_walk_mins: Whole walking minutes (0..=45) per edge.
     """
 
     hex_h3_indices: tuple[int, ...]
@@ -261,6 +264,11 @@ class WalksBuildResult:
     unsnapped_stations: int
 
 
+def _max_access_mins_limit(access_mode: AccessMode) -> int:
+    """Return the largest (and default) access cutoff for the chosen mode."""
+    return MAX_CYCLE_MINS_LIMIT if access_mode == "cycle" else MAX_WALK_MINS_LIMIT
+
+
 def _resolve_speed_kmh(
     access_mode: AccessMode,
     walk_speed_kmh: float | None,
@@ -287,7 +295,7 @@ def _resolve_overhead_mins(
 
 def _validate_parameters(
     *,
-    max_walk_mins: int = DEFAULT_MAX_WALK_MINS,
+    max_walk_mins: int = 0,
     walk_speed_kmh: float = DEFAULT_WALK_SPEED_KMH,
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
@@ -297,7 +305,8 @@ def _validate_parameters(
     """Validate access-shed build parameters before parsing OSM data.
 
     Args:
-        max_walk_mins: Maximum access cutoff in minutes (0..=30).
+        max_walk_mins: Maximum access cutoff in minutes (0..=45 in 'walk' mode,
+            0..=30 in 'cycle' mode).
         walk_speed_kmh: Travel speed in km/h (> 0).
         max_snap_m: Maximum station-to-graph snap radius in metres (>= 0).
         steps_penalty: Multiplicative cost penalty on highway=steps (>= 1).
@@ -309,15 +318,16 @@ def _validate_parameters(
     """
     if access_mode not in ("walk", "cycle"):
         raise ValueError(f"access_mode must be 'walk' or 'cycle', got {access_mode!r}")
+    limit = _max_access_mins_limit(access_mode)
     if (
         isinstance(max_walk_mins, bool)
         or not isinstance(max_walk_mins, int)
         or max_walk_mins < 0
-        or max_walk_mins > MAX_WALK_MINS_LIMIT
+        or max_walk_mins > limit
     ):
         raise ValueError(
-            f"max_walk_mins must be an integer in 0..={MAX_WALK_MINS_LIMIT}, "
-            f"got {max_walk_mins!r}"
+            f"max_walk_mins must be an integer in 0..={limit} in "
+            f"{access_mode!r} mode, got {max_walk_mins!r}"
         )
     if not math.isfinite(walk_speed_kmh) or walk_speed_kmh <= 0.0:
         raise ValueError(
@@ -990,11 +1000,23 @@ def _dijkstra_bounded(
     return dist
 
 
+def _round_access_mins(secs: float) -> int:
+    """Round seconds to minutes, keeping walks over 30 minutes above 30.
+
+    Rounding 30.4 minutes down to 30 would let the website's default filter
+    show areas that are really over its limit.
+    """
+    mins = round(secs / 60.0)
+    if secs > DEFAULT_WALK_FILTER_MINS * 60:
+        return max(DEFAULT_WALK_FILTER_MINS + 1, mins)
+    return mins
+
+
 def compute_walks_table(
     graph: WalkGraph,
     stations: Sequence[Station],
     *,
-    max_walk_mins: int = DEFAULT_MAX_WALK_MINS,
+    max_walk_mins: int | None = None,
     walk_speed_kmh: float | None = None,
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
@@ -1013,7 +1035,8 @@ def compute_walks_table(
     Args:
         graph: Pedestrian or bicycle WalkGraph.
         stations: Sequence of stations with contiguous station_id 0..N-1.
-        max_walk_mins: Inclusive access-time cutoff in minutes (0..=30).
+        max_walk_mins: Inclusive access-time cutoff in minutes (defaults to
+            the maximum: 45 in 'walk' mode and 30 in 'cycle' mode).
         walk_speed_kmh: Travel speed in km/h used for snap distance timing
             (defaults to 4.8 in 'walk' mode and 15.0 in 'cycle' mode).
         max_snap_m: Maximum station-to-graph snap distance in metres.
@@ -1031,6 +1054,8 @@ def compute_walks_table(
     """
     resolved_speed_kmh = _resolve_speed_kmh(access_mode, walk_speed_kmh)
     resolved_overhead_mins = _resolve_overhead_mins(access_mode, access_overhead_mins)
+    if max_walk_mins is None:
+        max_walk_mins = _max_access_mins_limit(access_mode)
     _validate_parameters(
         max_walk_mins=max_walk_mins,
         walk_speed_kmh=resolved_speed_kmh,
@@ -1104,7 +1129,7 @@ def compute_walks_table(
                     hex_min_secs[cell_int] = secs
 
         rounded: dict[int, int] = {
-            cell_int: min(max_walk_mins, max(0, round(secs / 60.0)))
+            cell_int: min(max_walk_mins, _round_access_mins(secs))
             for cell_int, secs in hex_min_secs.items()
         }
         per_station_hex_mins.append(rounded)
@@ -1465,7 +1490,7 @@ def build_walks(
     out_path: Path,
     *,
     parquet_out: Path | None = None,
-    max_walk_mins: int = DEFAULT_MAX_WALK_MINS,
+    max_walk_mins: int | None = None,
     walk_speed_kmh: float | None = None,
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
@@ -1486,7 +1511,8 @@ def build_walks(
         out_path: Destination path for h3_walks.bin or h3_cycles.bin.
         parquet_out: Optional path for a (station_id, hex_h3, walk_mins) ZSTD
             Parquet export.
-        max_walk_mins: Maximum access cutoff in minutes (default 30, max 30).
+        max_walk_mins: Maximum access cutoff in minutes (defaults to the
+            maximum: 45 in 'walk' mode and 30 in 'cycle' mode).
         walk_speed_kmh: Travel speed in km/h (defaults to 4.8 in 'walk' mode
             and 15.0 in 'cycle' mode).
         max_snap_m: Maximum station-to-graph snap radius in metres (default
@@ -1508,6 +1534,8 @@ def build_walks(
     """
     resolved_speed_kmh = _resolve_speed_kmh(access_mode, walk_speed_kmh)
     resolved_overhead_mins = _resolve_overhead_mins(access_mode, access_overhead_mins)
+    if max_walk_mins is None:
+        max_walk_mins = _max_access_mins_limit(access_mode)
     _validate_parameters(
         max_walk_mins=max_walk_mins,
         walk_speed_kmh=resolved_speed_kmh,
@@ -1669,10 +1697,10 @@ def register_walks_commands(subparsers: Any) -> None:
     build_parser.add_argument(
         "--max-walk-mins",
         type=int,
-        default=DEFAULT_MAX_WALK_MINS,
+        default=None,
         help=(
-            f"Maximum access cutoff in minutes, up to {MAX_WALK_MINS_LIMIT} "
-            f"(default: {DEFAULT_MAX_WALK_MINS})."
+            f"Maximum access cutoff in minutes (default and maximum: "
+            f"{MAX_WALK_MINS_LIMIT} for walk, {MAX_CYCLE_MINS_LIMIT} for cycle)."
         ),
     )
     build_parser.add_argument(
