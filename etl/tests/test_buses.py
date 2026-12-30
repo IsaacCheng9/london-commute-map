@@ -1057,11 +1057,11 @@ def test_build_buses_timetable_layout_transfers_and_delay_profiles() -> None:
 
     d_kx1 = haversine_m(51.5311, -0.1235, 51.5308, -0.1238)
     expected_base = max(BUS_RAIL_TRANSFER_MIN_MINS, math.ceil(d_kx1 * 1.3 / 80.0))
-    # King's Cross Victoria platform access is 3 mins.
+    # King's Cross Victoria platform access is 4 mins.
     assert transfers[bus_kx1, kx_ent] == expected_base
     assert transfers[kx_ent, bus_kx1] == expected_base
-    assert transfers[bus_kx1, kx_plat] == expected_base + 3
-    assert transfers[kx_plat, bus_kx1] == expected_base + 3
+    assert transfers[bus_kx1, kx_plat] == expected_base + 4
+    assert transfers[kx_plat, bus_kx1] == expected_base + 4
 
     # Far bus cluster (> 400 m) must NOT transfer to King's Cross.
     assert (bus_far, kx_ent) not in transfers
