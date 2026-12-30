@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { GATWICK_GATEWAYS, isAtGatwick } from "./gatwick";
 import {
   buildTransitNetworkOverlay,
   type TransitNetworkOverlay,
@@ -3376,7 +3377,40 @@ export class LondonDemoEngine {
     const sohoP90Mins = p90To(
       this.resolvePin(hubToPinInput(getOfficeHub("soho"))),
     );
+
+    const viaGateways = (
+      gateways: readonly (readonly [string, number])[],
+    ): number | null => {
+      let best: number | null = null;
+      for (const [stationId, airportLegMins] of gateways) {
+        const station = this.stationMap.get(stationId);
+        if (!station) continue;
+        const gatewayPin: ResolvedPin = {
+          lng: station.lng,
+          lat: station.lat,
+          label: station.name,
+          snappedStationId: station.id,
+          snappedStationName: station.name,
+          snapWalkMins: 0,
+        };
+        const toGateway = p90To(gatewayPin);
+        if (toGateway !== null) {
+          best = Math.min(best ?? Infinity, toGateway + airportLegMins);
+        }
+      }
+      return best;
+    };
+    // Estimate Heathrow P90 via West London rail hubs plus typical Elizabeth/Piccadilly leg.
+    const heathrowP90Mins = viaGateways([
+      ["paddington", 22],
+      ["ealing_broadway", 18],
+      ["hammersmith", 34],
+    ]);
+    const gatwickP90Mins = viaGateways(
+      GATWICK_GATEWAYS.map((g) => [g.demoStationId, g.allowanceMins]),
+    );
     const placeTimes = places.map((place) => {
+      if (isAtGatwick(place)) return { ...place, p90Mins: gatwickP90Mins };
       try {
         return { ...place, p90Mins: p90To(this.resolvePin(place)) };
       } catch {
@@ -3387,35 +3421,9 @@ export class LondonDemoEngine {
       }
     });
 
-    // Estimate Heathrow P90 via West London rail hubs plus typical Elizabeth/Piccadilly leg.
-    const gateways: readonly (readonly [string, number])[] = [
-      ["paddington", 22],
-      ["ealing_broadway", 18],
-      ["hammersmith", 34],
-    ];
-    let bestHeathrow: number | null = null;
-    for (const [stationId, airportLegMins] of gateways) {
-      const station = this.stationMap.get(stationId);
-      if (!station) continue;
-      const gatewayPin: ResolvedPin = {
-        lng: station.lng,
-        lat: station.lat,
-        label: station.name,
-        snappedStationId: station.id,
-        snappedStationName: station.name,
-        snapWalkMins: 0,
-      };
-      const toGateway = p90To(gatewayPin);
-      if (toGateway !== null) {
-        const candidate = toGateway + airportLegMins;
-        if (bestHeathrow === null || candidate < bestHeathrow) {
-          bestHeathrow = candidate;
-        }
-      }
-    }
-
     return {
-      heathrowP90Mins: bestHeathrow,
+      gatwickP90Mins,
+      heathrowP90Mins,
       sohoP90Mins,
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };

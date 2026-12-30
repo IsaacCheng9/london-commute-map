@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { GATWICK_GATEWAYS, GATWICK_PIN, isAtGatwick } from "./gatwick";
 import { findViaStops, readRouteStops, type RouteStops } from "./routeStops";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
@@ -698,6 +699,26 @@ export class WasmEngine {
     return targets;
   }
 
+  /** Return each loaded Gatwick gateway, with its allowance as the walk. */
+  private gatwickTargets(): readonly Target[] {
+    const targets = GATWICK_GATEWAYS.flatMap(({ stopNames, allowanceMins }) => {
+      const name = stopNames.find((candidate) => this.stops.has(candidate));
+      if (name === undefined) return [];
+      const stop = this.stops.get(name)!;
+      return {
+        ...GATWICK_PIN,
+        stop,
+        snappedStationId: String(stop),
+        snappedStationName: name,
+        snapWalkMins: allowanceMins,
+      };
+    });
+    if (targets.length === 0) {
+      throw new Error("No station with Gatwick trains in the snapshot.");
+    }
+    return targets;
+  }
+
   private housing(h3: string) {
     const id = this.rentIds.get(h3);
     const { rents } = this;
@@ -818,13 +839,15 @@ export class WasmEngine {
       this.quickTripCache?.key === key ? this.quickTripCache.lookups : undefined;
     // Keep only the current places, so removed ones free their results.
     const lookups = new Map<string, TripLookup | null>();
-    const p90To = (pin: PinInput): number | null => {
+    const p90To = (place: PinInput): number | null => {
+      const atGatwick = isAtGatwick(place);
+      const pin = atGatwick ? GATWICK_PIN : place;
       const pinKey = `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}`;
       let lookup = lookups.get(pinKey) ?? cached?.get(pinKey);
       if (lookup === undefined) {
         try {
           lookup = this.queryPin(
-            this.resolveTargets(pin),
+            atGatwick ? this.gatwickTargets() : this.resolveTargets(pin),
             "morning",
             DEFAULT_COMMUTE_TIMES.morningArriveMins,
             accessMode,
@@ -845,9 +868,11 @@ export class WasmEngine {
     };
     const sohoP90Mins = p90To(QUICK_CHECK_SOHO_PIN);
     const heathrowP90Mins = p90To(QUICK_CHECK_HEATHROW_PIN);
+    const gatwickP90Mins = p90To(GATWICK_PIN);
     const placeTimes = places.map((pin) => ({ ...pin, p90Mins: p90To(pin) }));
     this.quickTripCache = { key, lookups };
     return {
+      gatwickP90Mins,
       heathrowP90Mins,
       sohoP90Mins,
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),

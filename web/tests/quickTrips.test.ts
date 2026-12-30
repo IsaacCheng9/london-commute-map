@@ -595,13 +595,13 @@ describe("quick trips in the app", () => {
     // Renaming and removing need no worker at all.
     const compare = el(".inspector-card__compare");
     const info = el(".inspector-quick-trips .figure-info");
-    expect(info.getAttribute("aria-description")).toBe(notes.trips);
+    expect(info.getAttribute("aria-description")).toContain(notes.trips);
     rename(1, "Office");
     expect(el(".inspector-quick-trips .figure-info")).toBe(info);
     expect(all(".inspector-quick-trips .figure-info")).toHaveLength(1);
     expect(
       el('tr[data-metric="quick-trips"] .figure-info').getAttribute("aria-description"),
-    ).toBe(notes.trips);
+    ).toContain(notes.trips);
     // Keep the button in place, as pressing it can be what commits the name.
     expect(el(".inspector-card__compare")).toBe(compare);
     rows()[0]!.querySelector("button")!.click();
@@ -741,6 +741,7 @@ describe("quick trips in the app", () => {
         [hexA]: {
           sohoP90Mins: 999,
           heathrowP90Mins: 999,
+          gatwickP90Mins: 999,
           places: [{ lat: 51.4965, lng: -0.1448, label: "Late", p90Mins: 999 }],
         },
       },

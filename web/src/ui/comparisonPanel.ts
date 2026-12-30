@@ -1,5 +1,6 @@
 import { explain, notes, airReading } from "./figureInfo";
 import { MAX_COMPARED_HEXES } from "../state/appState";
+import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
 import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
@@ -1106,7 +1107,7 @@ export class ComparisonPanel {
     }
 
     // 3b. Neighbourhood rows: Park / Shop / Gym, School / GP /
-    // Hospital, Gigabit / Air (NO2), Soho / Heathrow.
+    // Hospital, Gigabit / Air (NO2), Soho / Heathrow / Gatwick.
     const hasAnyAmenities = entries.some(({ exp }) => {
       const nb = exp?.neighbourhood;
       return (
@@ -1271,7 +1272,9 @@ export class ComparisonPanel {
       const qt = exp?.quickTrips;
       return (
         qt !== undefined &&
-        (qt.sohoP90Mins !== null || qt.heathrowP90Mins !== null)
+        (qt.sohoP90Mins !== null ||
+          qt.heathrowP90Mins !== null ||
+          qt.gatwickP90Mins !== null)
       );
     });
     const quickTripPlaces =
@@ -1282,8 +1285,8 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = "Soho / Heathrow (P90)";
-      explain(labelTh, notes.trips);
+      labelTh.textContent = "Soho / Heathrow / Gatwick est. (P90)";
+      explain(labelTh, `${notes.trips} ${GATWICK_ESTIMATE_NOTE}`);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1298,15 +1301,18 @@ export class ComparisonPanel {
           main.classList.add("is-muted");
         } else if (
           !qt ||
-          (qt.sohoP90Mins === null && qt.heathrowP90Mins === null)
+          (qt.sohoP90Mins === null &&
+            qt.heathrowP90Mins === null &&
+            qt.gatwickP90Mins === null)
         ) {
           main.textContent = "\u2014";
           main.classList.add("is-muted");
         } else {
           const soho = formatCompactMinutes(qt.sohoP90Mins);
           const heathrow = formatCompactMinutes(qt.heathrowP90Mins);
-          main.textContent = `${soho} / ${heathrow}`;
-          main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90`;
+          const gatwick = formatCompactMinutes(qt.gatwickP90Mins);
+          main.textContent = `${soho} / ${heathrow} / ${gatwick}`;
+          main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90 \u00b7 Gatwick est. ${gatwick}`;
         }
         td.append(main);
         tr.append(td);
@@ -1335,7 +1341,7 @@ export class ComparisonPanel {
             label === place.label && lat === place.lat && lng === place.lng,
         );
         main.textContent = time
-          ? formatQuickTripMins(time.p90Mins)
+          ? formatQuickTripMins(time.p90Mins, isAtGatwick(time))
           : exp || cell !== undefined || view.loading
             ? "\u2026"
             : "Unavailable";

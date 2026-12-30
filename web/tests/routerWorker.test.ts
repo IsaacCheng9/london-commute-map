@@ -6790,6 +6790,7 @@ describe("routerWorker message handler", () => {
     expect(exp1.quickTrips).toEqual({
       sohoP90Mins: 26,
       heathrowP90Mins: 52 + 5,
+      gatwickP90Mins: null,
     });
 
     // Second explainHex with the same access settings reuses the cached quickTrips lookup.

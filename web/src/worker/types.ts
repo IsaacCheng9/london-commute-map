@@ -384,11 +384,15 @@ export interface QuickTripPlaceTime extends PinInput {
 }
 
 /** Format a quick trip time, stating plainly when no route exists. */
-export function formatQuickTripMins(mins: number | null): string {
-  return mins === null ? "No route" : `${mins}m`;
+export function formatQuickTripMins(
+  mins: number | null,
+  isEstimate = false,
+): string {
+  return mins === null ? "No route" : `${isEstimate ? "est. " : ""}${mins}m`;
 }
 
 export interface QuickCheckTrips {
+  readonly gatwickP90Mins: number | null;
   readonly heathrowP90Mins: number | null;
   readonly sohoP90Mins: number | null;
   readonly places?: readonly QuickTripPlaceTime[];
