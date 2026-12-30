@@ -47,9 +47,8 @@ describe("searchPlaces", () => {
     });
 
     // Only the 6 core employment hubs are built as hub presets; local station
-    // search still matches retired hubs when cells carry bestStationId and
-    // bestStationName (such as in the demo engine; live WASM cells rely on
-    // Photon geocoding).
+    // search matches stations from cells carrying nearestStationId/nearestStationName
+    // (or routed bestStationId/bestStationName when nearestStation* is absent).
     const hubIds = localPlaces
       .filter((place) => place.source === "hub")
       .map((place) => place.hubId);
@@ -196,6 +195,143 @@ describe("searchPlaces", () => {
         source: "area",
       },
     ]);
+  });
+
+  it("indexes live WASM nearestStation and coLocatedStations by entrance time invariantly across workplaces and skips bus clusters", () => {
+    const farAngelHex = latLngToCell(51.536, -0.109, 9);
+    const closeAngelHex = latLngToCell(51.5322, -0.1058, 9);
+    const tieHexA = latLngToCell(51.5416, -0.0042, 9);
+    const tieHexB = latLngToCell(51.5425, -0.0031, 9);
+    const expectedTieHex = tieHexA < tieHexB ? tieHexA : tieHexB;
+    const busHex = latLngToCell(51.5461, -0.0751, 9);
+
+    // The closer Angel hex has a LONGER workplace commute than the farther hex
+    // and a different routed bestStationId; buildLocalPlaces must still prefer
+    // nearestStation* and pick the closer entrance hex.
+    const workplaceACells: HexCommuteCell[] = [
+      {
+        h3Index: farAngelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2400,
+        medianPriceKGbp: 680,
+        bestStationId: "stn-other",
+        bestStationName: "Other Station",
+        walkMins: 1,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 9,
+      },
+      {
+        h3Index: closeAngelHex,
+        scheduledMins: 35,
+        p50Mins: 38,
+        p90Mins: 44,
+        satLateMins: 46,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 2,
+        coLocatedStations: [
+          { id: "stn-colocated", name: "Angel Annex", mins: 2 },
+        ],
+      },
+      {
+        h3Index: tieHexB,
+        scheduledMins: 15,
+        p50Mins: 17,
+        p90Mins: 20,
+        satLateMins: 22,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 520,
+        nearestStationId: "stn-stratford",
+        nearestStationName: "Stratford",
+        nearestStationMins: 4,
+      },
+      {
+        h3Index: tieHexA,
+        scheduledMins: 40,
+        p50Mins: 42,
+        p90Mins: 48,
+        satLateMins: 50,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 520,
+        nearestStationId: "stn-stratford",
+        nearestStationName: "Stratford",
+        nearestStationMins: 4,
+      },
+      {
+        h3Index: busHex,
+        scheduledMins: 24,
+        p50Mins: 26,
+        p90Mins: 32,
+        satLateMins: 34,
+        medianRentGbp: 2200,
+        medianPriceKGbp: 590,
+        nearestStationId: "bus-dalston",
+        nearestStationName: "Dalston Junction (Bus)",
+        nearestStationMins: 1,
+      },
+    ];
+
+    // Reversing workplace commutes and cell ordering leaves station coords identical.
+    const workplaceBCells: HexCommuteCell[] = [...workplaceACells]
+      .reverse()
+      .map((cell) => ({
+        ...cell,
+        scheduledMins: cell.h3Index === closeAngelHex ? 12 : 45,
+        p50Mins: cell.h3Index === closeAngelHex ? 14 : 48,
+        p90Mins: cell.h3Index === closeAngelHex ? 17 : 54,
+        satLateMins: cell.h3Index === closeAngelHex ? 19 : 56,
+      }));
+
+    const placesA = buildLocalPlaces(workplaceACells);
+    const placesB = buildLocalPlaces(workplaceBCells);
+
+    const angelA = matchLocalPlaces("Angel", placesA);
+    const angelB = matchLocalPlaces("Angel", placesB);
+    const [expectedLat, expectedLng] = cellToLatLng(closeAngelHex);
+    expect(angelA[0]).toEqual({
+      id: "station:stn-angel",
+      label: "Angel",
+      subtitle: "Station",
+      lat: expectedLat,
+      lng: expectedLng,
+      source: "station",
+    });
+    expect(angelB[0]).toEqual(angelA[0]);
+
+    const colocated = matchLocalPlaces("Angel Annex", placesA);
+    expect(colocated[0]).toEqual({
+      id: "station:stn-colocated",
+      label: "Angel Annex",
+      subtitle: "Station",
+      lat: expectedLat,
+      lng: expectedLng,
+      source: "station",
+    });
+
+    const stratfordA = matchLocalPlaces("Stratford", placesA);
+    const stratfordB = matchLocalPlaces("Stratford", placesB);
+    const [tieLat, tieLng] = cellToLatLng(expectedTieHex);
+    expect(stratfordA[0]).toMatchObject({
+      id: "station:stn-stratford",
+      label: "Stratford",
+      source: "station",
+      lat: tieLat,
+      lng: tieLng,
+    });
+    expect(stratfordB[0]).toEqual(stratfordA[0]);
+
+    expect(
+      placesA.some((place) => place.label.includes("Dalston Junction")),
+    ).toBe(false);
+    expect(placesA.some((place) => place.id === "station:stn-other")).toBe(
+      false,
+    );
   });
 
   it("deduplicates stations in buildLocalPlaces using the minimum walkMins cell", () => {
@@ -961,5 +1097,51 @@ describe("LocationSearch UI", () => {
       window.removeEventListener("keydown", windowEscape);
       search.dispose();
     }
+  });
+
+  it("refreshes open dropdown local matches when updateContext delivers loaded stations without extra fetches", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+    expect(host.querySelectorAll(".search-result")).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 1,
+      },
+    ]);
+
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+
+    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Angel",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    search.dispose();
   });
 });

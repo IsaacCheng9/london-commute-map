@@ -341,6 +341,12 @@ export interface HexCommuteCell {
   readonly bestStationName?: string;
   readonly nearestStationId?: string;
   readonly nearestStationName?: string;
+  readonly nearestStationMins?: number;
+  readonly coLocatedStations?: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly mins: number;
+  }[];
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
   readonly pinAMins?: number | null;

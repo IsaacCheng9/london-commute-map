@@ -2207,6 +2207,9 @@ export class LondonDemoEngine {
             ? {
                 nearestStationId: evalA.nearestStationId,
                 nearestStationName: evalA.nearestStationName,
+                ...(evalA.nearestStationMins !== undefined
+                  ? { nearestStationMins: evalA.nearestStationMins }
+                  : {}),
               }
             : {}),
           walkMins: evalA.walkMins,
@@ -2250,6 +2253,9 @@ export class LondonDemoEngine {
             ? {
                 nearestStationId: primaryEval.nearestStationId,
                 nearestStationName: primaryEval.nearestStationName,
+                ...(primaryEval.nearestStationMins !== undefined
+                  ? { nearestStationMins: primaryEval.nearestStationMins }
+                  : {}),
               }
             : {}),
           walkMins: primaryEval.walkMins,
@@ -2751,6 +2757,7 @@ export class LondonDemoEngine {
     bestStationName?: string;
     nearestStationId?: string;
     nearestStationName?: string;
+    nearestStationMins?: number;
     walkMins?: number;
     accessMode?: ResolvedAccessMode;
     directWalkMins?: number;
@@ -2829,11 +2836,15 @@ export class LondonDemoEngine {
             : sat;
     const directWalkAlternative = getDirectWalkAlternative(directWalk);
 
+    const nearestWalk = hex.walks[0];
+    const nearestStation = nearestWalk
+      ? this.stationMap.get(nearestWalk.stationId)
+      : undefined;
+    const nearestStationMins = nearestStation
+      ? nearestWalk?.walkMins
+      : undefined;
+
     if (isDirectWalkBetterOrEqual(rawActive, directWalk)) {
-      const nearestWalk = hex.walks[0];
-      const nearestStation = nearestWalk
-        ? this.stationMap.get(nearestWalk.stationId)
-        : undefined;
       return {
         scheduledMins,
         p50Mins,
@@ -2842,6 +2853,7 @@ export class LondonDemoEngine {
         bestStationName: pin.label,
         nearestStationId: nearestStation?.id ?? pin.snappedStationId,
         nearestStationName: nearestStation?.name ?? pin.snappedStationName,
+        nearestStationMins,
         walkMins: directWalk,
         accessMode: "walk",
         directWalkMins: directWalkAlternative,
@@ -2856,6 +2868,9 @@ export class LondonDemoEngine {
       satLateMins,
       bestStationId: active.stationId,
       bestStationName: active.stationName,
+      nearestStationId: nearestStation?.id,
+      nearestStationName: nearestStation?.name,
+      nearestStationMins,
       walkMins: active.walkMins,
       accessMode: active.accessMode,
       directWalkMins: directWalkAlternative,

@@ -44,6 +44,7 @@ const LONDON_LON_MAX = 0.7;
 
 const MAX_LOCAL_RESULTS = 6;
 const DEFAULT_DEBOUNCE_MS = 220;
+const BUS_CLUSTER_SUFFIX = " (Bus)";
 
 interface PostcodeApiResult {
   readonly postcode?: unknown;
@@ -157,25 +158,73 @@ export function buildLocalPlaces(
     seenNames.add(normalizeQuery(hub.timetableStation));
   }
 
-  // Pick the closest mapped cell per station so each station resolves to a real H3 hex.
+  // Pick the closest mapped cell per station so each station resolves to a real
+  // H3 hex, ranking strictly by station-entrance access time with a
+  // deterministic H3 tie-breaker (never by workplace commute duration).
   const bestByStation = new Map<
     string,
-    { cell: HexCommuteCell; walkMins: number }
+    {
+      cell: HexCommuteCell;
+      stationName: string;
+      accessMins: number;
+    }
   >();
+  const considerStation = (
+    cell: HexCommuteCell,
+    rawId: string | undefined,
+    rawName: string | undefined,
+    accessMins: number,
+  ): void => {
+    const stationId = rawId?.trim();
+    const stationName = rawName?.trim();
+    if (!stationId || !stationName) return;
+    if (stationName.endsWith(BUS_CLUSTER_SUFFIX)) return;
+    const prev = bestByStation.get(stationId);
+    if (
+      !prev ||
+      accessMins < prev.accessMins ||
+      (accessMins === prev.accessMins && cell.h3Index < prev.cell.h3Index)
+    ) {
+      bestByStation.set(stationId, {
+        cell,
+        stationName,
+        accessMins,
+      });
+    }
+  };
+
   for (const cell of cells) {
-    const stationName = cell.bestStationName?.trim();
-    if (!cell.bestStationId || !stationName) continue;
-    const key = cell.bestStationId;
-    const walkMins = cell.walkMins ?? Number.POSITIVE_INFINITY;
-    const prev = bestByStation.get(key);
-    if (!prev || walkMins < prev.walkMins) {
-      bestByStation.set(key, { cell, walkMins });
+    const nearestId = cell.nearestStationId?.trim();
+    const nearestName = cell.nearestStationName?.trim();
+    if (nearestId && nearestName) {
+      considerStation(
+        cell,
+        nearestId,
+        nearestName,
+        cell.nearestStationMins ?? Number.POSITIVE_INFINITY,
+      );
+    } else {
+      const routedId = cell.bestStationId?.trim();
+      const routedName = cell.bestStationName?.trim();
+      if (routedId && routedName) {
+        considerStation(
+          cell,
+          routedId,
+          routedName,
+          cell.walkMins ?? Number.POSITIVE_INFINITY,
+        );
+      }
+    }
+
+    if (cell.coLocatedStations) {
+      for (const station of cell.coLocatedStations) {
+        considerStation(cell, station.id, station.name, station.mins);
+      }
     }
   }
 
   for (const [key, entry] of bestByStation.entries()) {
-    const name = entry.cell.bestStationName?.trim();
-    if (!name) continue;
+    const name = entry.stationName;
     const normalized = normalizeQuery(name);
     if (seenNames.has(normalized)) continue;
     seenNames.add(normalized);
@@ -608,11 +657,43 @@ export class LocationSearch {
     readonly localPlaces?: readonly LocalPlace[];
   }): void {
     const coupleChanged = this.coupleMode !== context.coupleMode;
+    const placesChanged =
+      context.localPlaces !== undefined &&
+      context.localPlaces !== this.localPlaces;
     this.coupleMode = context.coupleMode;
     if (context.localPlaces) {
       this.localPlaces = context.localPlaces;
     }
-    if (coupleChanged && this.isOpen) {
+    if (!this.isOpen) {
+      return;
+    }
+    if (placesChanged) {
+      const trimmed = this.inputEl.value.trim();
+      if (trimmed) {
+        const activeId =
+          this.activeIndex >= 0
+            ? this.results[this.activeIndex]?.id
+            : undefined;
+        const local = matchLocalPlaces(trimmed, this.localPlaces);
+        const existingRemote = this.results.filter(
+          (place) => place.source !== "hub" && place.source !== "station",
+        );
+        const refreshed = mergePlaces(local, existingRemote);
+        this.results = refreshed;
+        if (activeId) {
+          const nextIndex = refreshed.findIndex(
+            (place) => place.id === activeId,
+          );
+          this.activeIndex =
+            nextIndex >= 0 ? nextIndex : refreshed.length > 0 ? 0 : -1;
+        } else {
+          this.activeIndex = refreshed.length > 0 ? 0 : -1;
+        }
+      }
+      this.renderResults();
+      return;
+    }
+    if (coupleChanged) {
       this.renderResults();
     }
   }
