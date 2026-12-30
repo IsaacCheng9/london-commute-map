@@ -226,20 +226,28 @@ describe("RouterWorkerClient", () => {
     expect(initMsg.type).toBe("INIT");
     if (initMsg.type === "INIT") {
       port.emit({
-        type: "INIT_READY",
-        requestId: initMsg.requestId,
-        engineSource: "wasm",
-        hasCycles: true,
-        hasBuses: true,
-        hasCrime: true,
-        notice: "Live snapshot",
-      });
+      type: "INIT_READY",
+      requestId: initMsg.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+      hasBuses: true,
+      hasCrime: true,
+      transitNetwork: {
+        lines: { type: "FeatureCollection", features: [] },
+        stations: { type: "FeatureCollection", features: [] },
+      },
+      notice: "Live snapshot",
+    });
     }
     await expect(initPromise).resolves.toEqual({
       engineSource: "wasm",
       hasCycles: true,
       hasBuses: true,
       hasCrime: true,
+      transitNetwork: {
+        lines: { type: "FeatureCollection", features: [] },
+        stations: { type: "FeatureCollection", features: [] },
+      },
       notice: "Live snapshot",
     });
 

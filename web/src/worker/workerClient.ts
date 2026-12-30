@@ -6,6 +6,7 @@ import type {
   IsochroneResponse,
   PinInput,
   ReliabilityMode,
+  TransitNetworkOverlay,
   WeekdayTrip,
   WorkerInitConfig,
   WorkerRequest,
@@ -112,6 +113,7 @@ export interface InitAck {
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
+  readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
 }
 
@@ -250,6 +252,9 @@ export class RouterWorkerClient {
               : {}),
             ...(message.hasCrime !== undefined
               ? { hasCrime: message.hasCrime }
+              : {}),
+            ...(message.transitNetwork !== undefined
+              ? { transitNetwork: message.transitNetwork }
               : {}),
             notice: message.notice,
           });

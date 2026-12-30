@@ -8,6 +8,7 @@ import {
 } from "./snapshotClient";
 import type {
   EngineSource,
+  TransitNetworkOverlay,
   WorkerInitConfig,
   WorkerRequest,
   WorkerResponse,
@@ -24,7 +25,8 @@ export interface RouterWorkerDeps {
   readonly demoEngine?: Pick<
     LondonDemoEngine,
     "computeIsochrone" | "explainHex"
-  >;
+  > &
+    Partial<Pick<LondonDemoEngine, "getTransitNetwork">>;
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
   readonly loadBusSnapshots?: (
     baseUrl: string,
@@ -39,6 +41,7 @@ interface WasmInitResult {
   readonly bindings?: WasmRouterBindings;
   readonly snapshots?: RemoteSnapshotBundle;
   readonly hasBuses: boolean;
+  readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
   readonly modes?: readonly string[];
 }
@@ -107,6 +110,9 @@ export function createRouterWorkerHandler(
           ? [...snapshots.manifest.modes]
           : undefined;
       const hasBuses = Boolean(snapshots.manifest?.hasBuses);
+      const transitNetwork = nextRailEngine.extractTransitNetwork(
+        snapshots.timetableBytes,
+      );
 
       return {
         source: "wasm",
@@ -115,6 +121,7 @@ export function createRouterWorkerHandler(
         bindings,
         snapshots,
         hasBuses,
+        transitNetwork,
         notice: snapshots.manifest
           ? formatSnapshotManifestNotice(snapshots.manifest)
           : `Connected to router-wasm (${snapshots.walks.header.numHexes} H3 hexes, ${snapshots.walks.header.numStations} stations, ${snapshots.walks.header.numEdges} walk edges, ${snapshots.rents.header.numHexes} rent cells).`,
@@ -200,6 +207,10 @@ export function createRouterWorkerHandler(
           activeSource = initResult.source;
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
+          const transitNetwork =
+            railEngine !== null
+              ? initResult.transitNetwork
+              : demoEngine.getTransitNetwork?.();
           deps.postMessage({
             type: "INIT_READY",
             requestId: message.requestId,
@@ -207,6 +218,7 @@ export function createRouterWorkerHandler(
             hasCycles: railEngine ? railEngine.hasCycles : true,
             hasBuses: initResult.hasBuses,
             hasCrime: railEngine ? railEngine.hasCrime : true,
+            ...(transitNetwork ? { transitNetwork } : {}),
             notice: snapshotNotice,
           });
           if (

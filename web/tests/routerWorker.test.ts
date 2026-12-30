@@ -601,6 +601,10 @@ describe("routerWorker message handler", () => {
       hasCycles: true,
       hasBuses: false,
       hasCrime: true,
+      transitNetwork: expect.objectContaining({
+        lines: expect.objectContaining({ type: "FeatureCollection" }),
+        stations: expect.objectContaining({ type: "FeatureCollection" }),
+      }),
       notice:
         "Remote WASM snapshots unavailable (HTTP 503 from R2); running built-in London demo engine.",
     });
@@ -651,6 +655,10 @@ describe("routerWorker message handler", () => {
       hasCycles: true,
       hasBuses: false,
       hasCrime: true,
+      transitNetwork: expect.objectContaining({
+        lines: expect.objectContaining({ type: "FeatureCollection" }),
+        stations: expect.objectContaining({ type: "FeatureCollection" }),
+      }),
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
@@ -6060,6 +6068,40 @@ describe("routerWorker message handler", () => {
           expect(cell?.nearestStationMins).toBe(0);
         }
       }
+    }
+  });
+
+  it("returns transitNetwork once in INIT_READY and omits it from ISOCHRONE_RESULT", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+    });
+
+    await handler({ type: "INIT", requestId: 1, config: {} });
+    const initMsg = messages[0];
+    expect(initMsg?.type).toBe("INIT_READY");
+    if (initMsg?.type === "INIT_READY") {
+      expect(initMsg.transitNetwork?.lines.features.length).toBeGreaterThan(40);
+      expect(initMsg.transitNetwork?.stations.features.length).toBeGreaterThan(
+        25,
+      );
+    }
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: hubToPinInput(getOfficeHub("kings_cross")),
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    const isoMsg = messages[1];
+    expect(isoMsg?.type).toBe("ISOCHRONE_RESULT");
+    if (isoMsg?.type === "ISOCHRONE_RESULT") {
+      expect("transitNetwork" in isoMsg.payload).toBe(false);
     }
   });
 });
