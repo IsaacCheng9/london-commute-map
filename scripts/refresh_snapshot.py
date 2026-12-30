@@ -117,8 +117,9 @@ _MAX_RAIL_FEEDS_TO_TRY = 3
 # Allow about four times the size of the real feed, which is 26 MB.
 _MAX_RAIL_DOWNLOAD_BYTES = 100_000_000
 _RAIL_DOWNLOAD_DEADLINE_S = 300.0
-# About 9,000 trains call in London on an ordinary weekday.
-_MIN_LONDON_TRAINS = 5000
+# About 9,000 trains call in London on an ordinary weekday, and at least 1,000
+# of them belong to each of the four busiest operators.
+_MIN_LONDON_TRAINS = 8000
 # Holidays and engineering work cut more trains than this on most dates.
 _ORDINARY_RAIL_SHARE = 0.95
 DEFAULT_LOOKBACK_DAYS = 28
@@ -434,6 +435,11 @@ def _warn_inactive_modes(
             )
 
 
+def _active_lines(services: Sequence[ArchiveService], day: date) -> set[str]:
+    """Name the lines with at least one journey on day."""
+    return {svc.line for svc in services if _service_runs_on(svc, day)}
+
+
 def _split_line_count(lines: Collection[tuple[str, str]]) -> tuple[int, int]:
     """Count (mode, line) pairs as (Tube and DLR, Tram and River Bus)."""
     optional = sum(mode in _OPTIONAL_MODE_LABELS for mode, _ in lines)
@@ -529,7 +535,7 @@ def _pick_valid_date(
     365 days past `max(today, window_start)`) and returns the first
     conflict-free candidate in preferred-weekday, upcoming-then-recent order
     that runs the most Tube and DLR lines, then the most Tram and River Bus
-    lines.
+    lines. Logs a warning naming any lines lost by keeping to `rail_dates`.
 
     Args:
         services: Parsed ArchiveService list from the TfL archive.
@@ -575,6 +581,23 @@ def _pick_valid_date(
                     return best_date
 
     if best_date is not None:
+        if rail_dates is not None:
+            ideal = _pick_valid_date(
+                services,
+                preferred_weekdays=preferred_weekdays,
+                today=today,
+                label=label,
+            )
+            lost = _active_lines(services, ideal) - _active_lines(services, best_date)
+            if lost:
+                logger.warning(
+                    "Choosing %s %s for its ordinary rail service leaves out %s, "
+                    "which would run on %s.",
+                    label,
+                    best_date,
+                    ", ".join(sorted(lost)),
+                    ideal,
+                )
         return best_date
 
     raise ValueError(

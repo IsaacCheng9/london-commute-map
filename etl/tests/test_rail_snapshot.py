@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ import httpx
 import pytest
 from test_gtfs_rail import Call, _corrupt, _damage, _feed
 from test_refresh_snapshot import (
+    _WEEKDAYS_ONLY,
     _txc_document,
     _write_sample_osm,
     _write_tfl_archive,
@@ -68,9 +70,9 @@ def test_dates_avoid_rail_holidays_and_engineering_work(tmp_path: Path) -> None:
 
 
 def test_dates_put_ordinary_rail_service_before_extra_tfl_lines(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Never trade a full rail service for one more Tube or River Bus line."""
+    """Never trade full rail service for one more TfL line, but name the line."""
     holidays = ("20261226", "20261228", "20261229")
     trips = [f"{mode}-{part}" for mode in ("SN", "XR", "LO") for part in ("AM", "LATE")]
     feed = _rail(
@@ -84,13 +86,36 @@ def test_dates_put_ordinary_rail_service_before_extra_tfl_lines(
     tube = _txc_document(
         code="1-CEN", line="Central", start="2026-12-26", end="2026-12-29"
     )
+    # Never blame rail for a line that has no Saturday trains anyway.
+    weekday_only = _txc_document(
+        code="1-WNC", line="Waterloo &amp; City", profile=_WEEKDAYS_ONLY
+    )
+    usual = [victoria, ("tfl_1-WNC-_-y05-1.xml", weekday_only)]
     archive = _write_tfl_archive(
-        tmp_path / "tube.zip", [victoria, ("tfl_1-CEN-_-y05-1.xml", tube)]
+        tmp_path / "tube.zip", [*usual, ("tfl_1-CEN-_-y05-1.xml", tube)]
     )
     without = rs.select_target_dates(archive, today=TODAY)
     assert without[:2] == (date(2026, 12, 29), date(2026, 12, 26))
     expected = (TUESDAY, SATURDAY, frozenset())
+
+    def lost_lines() -> list[str]:
+        return [text for text in caplog.messages if "ordinary rail" in text]
+
+    archive_without_loss = _write_tfl_archive(tmp_path / "usual.zip", usual)
+    assert (
+        rs.select_target_dates(archive_without_loss, today=TODAY, rail_feed=feed)
+        == expected
+    )
+    assert lost_lines() == []
     assert rs.select_target_dates(archive, today=TODAY, rail_feed=feed) == expected
+    assert lost_lines() == [
+        f"Choosing {label} {chosen} for its ordinary rail service leaves out "
+        f"Central, which would run on {ideal}."
+        for label, chosen, ideal in (
+            ("weekday", TUESDAY, without[0]),
+            ("Saturday", SATURDAY, without[1]),
+        )
+    ]
 
     # Start a second River Bus route after the rail feed ends.
     boats = [
@@ -186,6 +211,7 @@ def _checksum(content: bytes) -> str:
         "too few trains",
         "too large",
         "too large unpacked",
+        "too slow",
     ],
 )
 def test_feed_download_moves_on_to_an_older_release(
@@ -219,17 +245,47 @@ def test_feed_download_moves_on_to_an_older_release(
         "too few trains": (few, _checksum(few)),
         "too large": (padded["large"], _checksum(padded["large"])),
         "too large unpacked": (padded["unpacked"], _checksum(padded["unpacked"])),
+        "too slow": (good, _checksum(good)),
     }[problem]
     cache = tmp_path / "cache" / _NAME
-    transport = httpx.MockTransport(
-        _releases({"newest": newest, "older": (good, _checksum(good))})
-    )
-    with httpx.Client(transport=transport) as client:
+    respond = _releases({"newest": newest, "older": (good, _checksum(good))})
+    clock, waited = time.monotonic, 0.0
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + waited)
+
+    def respond_late(request: httpx.Request) -> httpx.Response:
+        nonlocal waited
+        if problem == "too slow" and request.url.path == "/newest":
+            waited += rs._RAIL_DOWNLOAD_DEADLINE_S + 1
+        return respond(request)
+
+    with httpx.Client(transport=httpx.MockTransport(respond_late)) as client:
         path, source = rs.resolve_rail_feed(
             "latest", cache_path=cache, staging_dir=tmp_path, today=TODAY, client=client
         )
     assert (path, source) == (cache, "gb-transit older")
     assert cache.read_bytes() == good
+
+
+def test_feed_without_a_large_operator_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tell a gap from a normal week, using counts from the real feed."""
+    feed = _rail(tmp_path / "rail.zip")
+
+    def resolve(trains: int) -> tuple[Path, str]:
+        monkeypatch.setattr(
+            rs, "count_london_trains", lambda _path, days: dict.fromkeys(days, trains)
+        )
+        return rs.resolve_rail_feed(
+            str(feed), cache_path=None, staging_dir=tmp_path, today=TODAY
+        )
+
+    # The quietest Tuesday outside the Christmas holidays.
+    assert resolve(8_903) == (feed, "local:rail.zip")
+    # Without South Western Railway, then without Southeastern and Southern too.
+    for trains in (7_964, 5_108):
+        with pytest.raises(ValueError, match="expected 8000 or more"):
+            resolve(trains)
 
 
 def test_feed_download_falls_back_to_the_last_good_copy(
