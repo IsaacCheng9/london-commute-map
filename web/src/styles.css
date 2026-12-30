@@ -3529,7 +3529,7 @@ select:focus-visible {
 
 .map-top-pills > .coverage-badge,
 .map-top-pills > .tfl-status {
-  position: relative;
+  position: static;
   top: auto;
   left: auto;
   transform: none;
@@ -3947,11 +3947,6 @@ select:focus-visible {
     display: flex;
     left: calc(10px + env(safe-area-inset-left, 0px));
     max-width: none;
-  }
-
-  .map-top-pills > .coverage-badge,
-  .map-top-pills > .tfl-status {
-    position: static;
   }
 
   .coverage-badge {

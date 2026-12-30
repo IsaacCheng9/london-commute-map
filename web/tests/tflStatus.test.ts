@@ -593,6 +593,76 @@ describe("fetchTflStatus and TflStatusPoller", () => {
 
     poller.dispose();
   });
+
+  it("reschedules cleanly after manual refresh, tolerates timer jitter, and uses remaining interval on visibility return", async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibilityState,
+    });
+
+    let currentNow = Date.UTC(2026, 5, 1, 10, 0);
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([
+        {
+          id: "victoria",
+          name: "Victoria",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+      ]),
+    );
+
+    const poller = new TflStatusPoller({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      refreshIntervalMs: 300_000,
+      now: () => currentNow,
+      onUpdate: () => {},
+    });
+
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Minor wall-clock jitter (299_999ms elapsed when 300_000ms timer fires) must not skip the poll.
+    currentNow += 299_999;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Manual refresh at +120_000ms resets the cadence to 300_000ms after the manual refresh.
+    currentNow += 120_000;
+    await vi.advanceTimersByTimeAsync(120_000);
+    await poller.refresh();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // At +180_000ms (where the old timer would have fired), no extra poll runs.
+    currentNow += 180_000;
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // At +300_000ms after manual refresh (another +120_000ms), the next poll runs on time.
+    currentNow += 120_000;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // Hiding then returning after 60_000ms schedules for the remaining 240_000ms.
+    visibilityState = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    currentNow += 60_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    visibilityState = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(239_999);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    currentNow += 240_000;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+
+    poller.dispose();
+  });
 });
 
 describe("TflStatusControl", () => {
@@ -745,23 +815,28 @@ describe("TflStatusControl", () => {
 
     try {
       const { control, toggleBtn, popover, refreshBtn } = mountControl();
-      control.update(
-        buildTflStatusSnapshot(
-          parseTflStatusResponse([
-            {
-              id: "dlr",
-              name: "DLR",
-              modeName: "dlr",
-              lineStatuses: [
-                {
-                  statusSeverity: 9,
-                  statusSeverityDescription: "Minor Delays",
-                },
-              ],
-            },
-          ]),
-        ),
+      const snapshot = buildTflStatusSnapshot(
+        parseTflStatusResponse([
+          {
+            id: "dlr",
+            name: "DLR",
+            modeName: "dlr",
+            lineStatuses: [
+              {
+                statusSeverity: 9,
+                statusSeverityDescription: "Minor Delays",
+              },
+            ],
+          },
+        ]),
       );
+      control.update(snapshot);
+
+      // Re-applying the same snapshot skips rebuilding line rows.
+      const initialRow = popover.querySelector(".tfl-status__row");
+      expect(initialRow).not.toBeNull();
+      control.update(snapshot);
+      expect(popover.querySelector(".tfl-status__row")).toBe(initialRow);
 
       toggleBtn.click();
       expect(popover.hidden).toBe(false);
@@ -792,15 +867,16 @@ describe("TflStatusControl", () => {
       expect(popover.hidden).toBe(true);
       expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
 
-      // Suppression hides pill and closes popover; clearing restores it.
+      // Suppression hides pill and closes popover; clearing restores it without rebuilding rows.
       toggleBtn.click();
       expect(popover.hidden).toBe(false);
-      control.setSuppressed(true);
+      control.update(snapshot, true);
       expect(popover.hidden).toBe(true);
       expect(toggleBtn.closest<HTMLElement>(".tfl-status")?.hidden).toBe(true);
-      control.setSuppressed(false);
+      control.update(snapshot, false);
       expect(toggleBtn.closest<HTMLElement>(".tfl-status")?.hidden).toBe(false);
       expect(popover.hidden).toBe(true);
+      expect(popover.querySelector(".tfl-status__row")).toBe(initialRow);
     } finally {
       window.removeEventListener("keydown", windowEscape);
     }

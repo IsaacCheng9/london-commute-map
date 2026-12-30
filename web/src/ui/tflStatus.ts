@@ -1,4 +1,6 @@
 import {
+  KNOWN_OVERGROUND_LINE_NAMES,
+  KNOWN_TUBE_LINE_NAMES,
   resolveTflLineStyle,
   type TransitNetworkMode,
 } from "../worker/transitNetwork";
@@ -12,7 +14,6 @@ export const DEFAULT_TFL_STATUS_REFRESH_MS = 5 * 60 * 1_000;
 export type LiveStatusSeverity = "good" | "minor" | "severe";
 
 export interface LineLiveStatus {
-  readonly id: string;
   readonly lineName: string;
   readonly mode: TransitNetworkMode;
   readonly color: string;
@@ -49,93 +50,44 @@ export interface TflStatusPollerOptions {
   readonly onLoadingChange?: (loading: boolean) => void;
 }
 
-// TfL Unified API /Line/Meta/Severity codes mapped to UI severity tiers.
-const GOOD_SEVERITY_CODES = new Set<number>([
-  10, // Good Service
-  18, // No Issues
-  19, // Information
-]);
+// TfL Unified API /Line/Meta/Severity codes mapped to UI severity tier and
+// intra-line priority rank (higher rank wins when a line reports multiple statuses).
+const SEVERITY_CODE_INFO: Readonly<
+  Record<number, { readonly severity: LiveStatusSeverity; readonly rank: number }>
+> = {
+  1: { severity: "severe", rank: 30 }, // Closed
+  2: { severity: "severe", rank: 30 }, // Suspended
+  16: { severity: "severe", rank: 30 }, // Not Running
+  20: { severity: "severe", rank: 30 }, // Service Closed
+  3: { severity: "severe", rank: 25 }, // Part Suspended
+  4: { severity: "severe", rank: 25 }, // Planned Closure
+  5: { severity: "severe", rank: 25 }, // Part Closure
+  11: { severity: "severe", rank: 25 }, // Part Closed
+  6: { severity: "severe", rank: 20 }, // Severe Delays
+  7: { severity: "minor", rank: 12 }, // Reduced Service
+  8: { severity: "minor", rank: 12 }, // Bus Service
+  0: { severity: "minor", rank: 11 }, // Special Service
+  9: { severity: "minor", rank: 10 }, // Minor Delays
+  12: { severity: "minor", rank: 8 }, // Exit Only
+  13: { severity: "minor", rank: 8 }, // No Step Free Access
+  14: { severity: "minor", rank: 8 }, // Change of frequency
+  15: { severity: "minor", rank: 8 }, // Diverted
+  17: { severity: "minor", rank: 8 }, // Issues Reported
+  10: { severity: "good", rank: 2 }, // Good Service
+  18: { severity: "good", rank: 1 }, // No Issues
+  19: { severity: "good", rank: 0 }, // Information
+};
 
-const MINOR_SEVERITY_CODES = new Set<number>([
-  0, // Special Service
-  7, // Reduced Service
-  8, // Bus Service
-  9, // Minor Delays
-  12, // Exit Only
-  13, // No Step Free Access
-  14, // Change of frequency
-  15, // Diverted
-  17, // Issues Reported
-]);
+const SEVERITY_TIER_RANK: Readonly<Record<LiveStatusSeverity, number>> = {
+  good: 0,
+  minor: 1,
+  severe: 2,
+};
 
-const SEVERE_SEVERITY_CODES = new Set<number>([
-  1, // Closed
-  2, // Suspended
-  3, // Part Suspended
-  4, // Planned Closure
-  5, // Part Closure
-  6, // Severe Delays
-  11, // Part Closed
-  16, // Not Running
-  20, // Service Closed
-]);
-
-const KNOWN_TUBE_LINE_NAMES = new Set<string>([
-  "Bakerloo",
-  "Central",
-  "Circle",
-  "District",
-  "Hammersmith & City",
-  "Jubilee",
-  "Metropolitan",
-  "Northern",
-  "Piccadilly",
-  "Victoria",
-  "Waterloo & City",
-]);
-
-const KNOWN_OVERGROUND_LINE_NAMES = new Set<string>([
-  "Liberty",
-  "Lioness",
-  "Mildmay",
-  "Suffragette",
-  "Weaver",
-  "Windrush",
-]);
-
-function severityTierRank(severity: LiveStatusSeverity): number {
-  switch (severity) {
-    case "severe":
-      return 2;
-    case "minor":
-      return 1;
-    case "good":
-      return 0;
-  }
-}
-
-function severityCodeRank(
-  code: number,
-  severity: LiveStatusSeverity,
-): number {
-  if (severity === "severe") {
-    if (code === 1 || code === 2 || code === 16 || code === 20) return 30;
-    if (code === 3 || code === 4 || code === 5 || code === 11) return 25;
-    if (code === 6) return 20;
-    return 15;
-  }
-  if (severity === "minor") {
-    if (code === 7 || code === 8) return 12;
-    if (code === 0) return 11;
-    if (code === 9) return 10;
-    if (code === 14 || code === 15 || code === 17 || code === 12 || code === 13) {
-      return 8;
-    }
-    return 5;
-  }
-  if (code === 10) return 2;
-  if (code === 18) return 1;
-  return 0;
+function statusRank(code: number, severity: LiveStatusSeverity): number {
+  const info = SEVERITY_CODE_INFO[code];
+  if (info) return info.rank;
+  return severity === "severe" ? 15 : severity === "minor" ? 5 : 0;
 }
 
 /** Classify a TfL numeric statusSeverity code into good, minor, or severe. */
@@ -143,14 +95,9 @@ export function classifyTflSeverity(
   severityCode: number,
   description?: string,
 ): LiveStatusSeverity {
-  if (SEVERE_SEVERITY_CODES.has(severityCode)) {
-    return "severe";
-  }
-  if (MINOR_SEVERITY_CODES.has(severityCode)) {
-    return "minor";
-  }
-  if (GOOD_SEVERITY_CODES.has(severityCode)) {
-    return "good";
+  const known = SEVERITY_CODE_INFO[severityCode];
+  if (known) {
+    return known.severity;
   }
   const desc = description?.trim() ?? "";
   if (
@@ -158,82 +105,25 @@ export function classifyTflSeverity(
   ) {
     return "severe";
   }
-  if (severityCode < 10) {
-    return "minor";
-  }
-  return "good";
+  return severityCode < 10 ? "minor" : "good";
 }
 
-function defaultDescriptionForSeverity(
-  code: number,
-  severity: LiveStatusSeverity,
-): string {
-  switch (code) {
-    case 0:
-      return "Special Service";
-    case 1:
-      return "Closed";
-    case 2:
-      return "Suspended";
-    case 3:
-      return "Part Suspended";
-    case 4:
-      return "Planned Closure";
-    case 5:
-      return "Part Closure";
-    case 6:
-      return "Severe Delays";
-    case 7:
-      return "Reduced Service";
-    case 8:
-      return "Bus Service";
-    case 9:
-      return "Minor Delays";
-    case 10:
-      return "Good Service";
-    case 11:
-      return "Part Closed";
-    case 14:
-      return "Change of frequency";
-    case 16:
-      return "Not Running";
-    case 18:
-      return "No Issues";
-    case 20:
-      return "Service Closed";
-    default:
-      return severity === "good"
-        ? "Good Service"
-        : severity === "severe"
-          ? "Severe Disruption"
-          : "Minor Delays";
-  }
+function defaultDescriptionForSeverity(severity: LiveStatusSeverity): string {
+  if (severity === "good") return "Good Service";
+  return severity === "severe" ? "Disrupted" : "Minor Delays";
 }
 
-function mapApiModeName(
-  rawMode: unknown,
-  rawName: string,
-): TransitNetworkMode | null {
-  if (typeof rawMode === "string") {
-    const normalized = rawMode.trim().toLowerCase();
-    if (normalized === "tube") return "tube";
-    if (normalized === "dlr") return "dlr";
-    if (normalized === "elizabeth-line" || normalized === "elizabeth") {
-      return "elizabeth";
-    }
-    if (normalized === "overground" || normalized === "london-overground") {
-      return "overground";
-    }
+function mapApiModeName(rawMode: unknown): TransitNetworkMode | null {
+  if (typeof rawMode !== "string") {
     return null;
   }
-
-  const trimmed = rawName.trim();
-  if (/^(?:dlr|docklands\s+light\s+railway)\b/i.test(trimmed)) return "dlr";
-  if (/^elizabeth\b/i.test(trimmed)) return "elizabeth";
-  const tubeStyle = resolveTflLineStyle(trimmed, "tube");
-  if (KNOWN_TUBE_LINE_NAMES.has(tubeStyle.lineName)) return "tube";
-  const overgroundStyle = resolveTflLineStyle(trimmed, "overground");
-  if (KNOWN_OVERGROUND_LINE_NAMES.has(overgroundStyle.lineName)) {
+  const normalized = rawMode.trim().toLowerCase();
+  if (normalized === "tube") return "tube";
+  if (normalized === "dlr") return "dlr";
+  if (normalized === "elizabeth-line" || normalized === "elizabeth") {
+    return "elizabeth";
+  }
+  if (normalized === "overground" || normalized === "london-overground") {
     return "overground";
   }
   return null;
@@ -247,24 +137,15 @@ function normalizeReason(raw: unknown): string | undefined {
   return collapsed.length > 0 ? collapsed : undefined;
 }
 
-interface ParsedStatusCandidate {
-  readonly severity: LiveStatusSeverity;
-  readonly severityCode: number;
-  readonly statusDescription: string;
-  readonly reason?: string;
-  readonly tierRank: number;
-  readonly codeRank: number;
-}
-
-function isWorseCandidate(
-  candidate: ParsedStatusCandidate,
-  current: ParsedStatusCandidate,
+function isWorseStatus(
+  candidate: LineLiveStatus,
+  current: LineLiveStatus,
 ): boolean {
-  if (candidate.tierRank !== current.tierRank) {
-    return candidate.tierRank > current.tierRank;
-  }
-  if (candidate.codeRank !== current.codeRank) {
-    return candidate.codeRank > current.codeRank;
+  const rankDiff =
+    statusRank(candidate.severityCode, candidate.severity) -
+    statusRank(current.severityCode, current.severity);
+  if (rankDiff !== 0) {
+    return rankDiff > 0;
   }
   return Boolean(candidate.reason) && !current.reason;
 }
@@ -295,7 +176,7 @@ export function parseTflStatusResponse(payload: unknown): LineLiveStatus[] {
       continue;
     }
 
-    const mode = mapApiModeName(record.modeName, rawName);
+    const mode = mapApiModeName(record.modeName);
     if (!mode) {
       continue;
     }
@@ -305,7 +186,8 @@ export function parseTflStatusResponse(payload: unknown): LineLiveStatus[] {
       continue;
     }
 
-    let worst: ParsedStatusCandidate | null = null;
+    const { lineName, color } = resolveTflLineStyle(rawName, mode);
+    let worst: LineLiveStatus | null = null;
     let fallbackReason: string | undefined;
 
     for (const statusEntry of rawStatuses) {
@@ -328,22 +210,24 @@ export function parseTflStatusResponse(payload: unknown): LineLiveStatus[] {
           : "";
       const severity = classifyTflSeverity(severityCode, rawDesc);
       const statusDescription =
-        rawDesc || defaultDescriptionForSeverity(severityCode, severity);
-      const reason = normalizeReason(statusRecord.reason);
-      if (severity !== "good" && reason && !fallbackReason) {
+        rawDesc || defaultDescriptionForSeverity(severity);
+      const reason =
+        severity !== "good" ? normalizeReason(statusRecord.reason) : undefined;
+      if (reason && !fallbackReason) {
         fallbackReason = reason;
       }
 
-      const candidate: ParsedStatusCandidate = {
+      const candidate: LineLiveStatus = {
+        lineName,
+        mode,
+        color,
         severity,
         severityCode,
         statusDescription,
         ...(reason ? { reason } : {}),
-        tierRank: severityTierRank(severity),
-        codeRank: severityCodeRank(severityCode, severity),
       };
 
-      if (!worst || isWorseCandidate(candidate, worst)) {
+      if (!worst || isWorseStatus(candidate, worst)) {
         worst = candidate;
       }
     }
@@ -352,53 +236,20 @@ export function parseTflStatusResponse(payload: unknown): LineLiveStatus[] {
       continue;
     }
 
-    const { lineName, color } = resolveTflLineStyle(rawName, mode);
-    const id =
-      typeof record.id === "string" && record.id.trim().length > 0
-        ? record.id.trim()
-        : lineName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const reason =
-      worst.severity !== "good" ? (worst.reason ?? fallbackReason) : undefined;
-
-    const entry: LineLiveStatus = {
-      id,
-      lineName,
-      mode,
-      color,
-      severity: worst.severity,
-      severityCode: worst.severityCode,
-      statusDescription: worst.statusDescription,
-      ...(reason ? { reason } : {}),
-    };
+    const entry: LineLiveStatus =
+      worst.severity !== "good" && !worst.reason && fallbackReason
+        ? { ...worst, reason: fallbackReason }
+        : worst;
 
     const existing = byLine.get(lineName);
-    if (!existing) {
-      byLine.set(lineName, entry);
-      continue;
-    }
-    const existingCandidate: ParsedStatusCandidate = {
-      severity: existing.severity,
-      severityCode: existing.severityCode,
-      statusDescription: existing.statusDescription,
-      ...(existing.reason ? { reason: existing.reason } : {}),
-      tierRank: severityTierRank(existing.severity),
-      codeRank: severityCodeRank(existing.severityCode, existing.severity),
-    };
-    const nextCandidate: ParsedStatusCandidate = {
-      severity: entry.severity,
-      severityCode: entry.severityCode,
-      statusDescription: entry.statusDescription,
-      ...(entry.reason ? { reason: entry.reason } : {}),
-      tierRank: severityTierRank(entry.severity),
-      codeRank: severityCodeRank(entry.severityCode, entry.severity),
-    };
-    if (isWorseCandidate(nextCandidate, existingCandidate)) {
+    if (!existing || isWorseStatus(entry, existing)) {
       byLine.set(lineName, entry);
     }
   }
 
   return [...byLine.values()].sort((a, b) => {
-    const tierDiff = severityTierRank(b.severity) - severityTierRank(a.severity);
+    const tierDiff =
+      SEVERITY_TIER_RANK[b.severity] - SEVERITY_TIER_RANK[a.severity];
     if (tierDiff !== 0) {
       return tierDiff;
     }
@@ -419,7 +270,7 @@ export function buildTflStatusSnapshot(
     byLine.set(line.lineName, line);
     if (line.severity !== "good") {
       disruptedCount += 1;
-      if (severityTierRank(line.severity) > severityTierRank(worstSeverity)) {
+      if (SEVERITY_TIER_RANK[line.severity] > SEVERITY_TIER_RANK[worstSeverity]) {
         worstSeverity = line.severity;
       }
     }
@@ -631,7 +482,7 @@ export class TflStatusPoller {
 
   private started = false;
   private disposed = false;
-  private intervalId: ReturnType<typeof setInterval> | null = null;
+  private timeoutId: ReturnType<typeof setTimeout> | null = null;
   private inFlight: Promise<TflStatusSnapshot | null> | null = null;
   private inFlightController: AbortController | null = null;
   private lastAttemptAt: number | null = null;
@@ -641,13 +492,21 @@ export class TflStatusPoller {
       return;
     }
     if (this.isDocumentHidden()) {
+      this.clearTimer();
       return;
     }
-    if (
-      this.lastAttemptAt === null ||
-      this.now() - this.lastAttemptAt >= this.refreshIntervalMs
-    ) {
+    if (this.inFlight) {
+      return;
+    }
+    const elapsed =
+      this.lastAttemptAt === null
+        ? this.refreshIntervalMs
+        : Math.max(0, this.now() - this.lastAttemptAt);
+    const remaining = Math.max(0, this.refreshIntervalMs - elapsed);
+    if (remaining === 0) {
       void this.refresh();
+    } else {
+      this.scheduleNext(remaining);
     }
   };
 
@@ -674,18 +533,6 @@ export class TflStatusPoller {
     if (!this.isDocumentHidden()) {
       void this.refresh();
     }
-    this.intervalId = setInterval(() => {
-      if (this.disposed || this.isDocumentHidden()) {
-        return;
-      }
-      if (
-        this.lastAttemptAt !== null &&
-        this.now() - this.lastAttemptAt < this.refreshIntervalMs
-      ) {
-        return;
-      }
-      void this.refresh();
-    }, this.refreshIntervalMs);
   }
 
   /** Trigger a live status fetch immediately, coalescing concurrent calls. */
@@ -697,7 +544,7 @@ export class TflStatusPoller {
       return this.inFlight;
     }
 
-    this.lastAttemptAt = this.now();
+    this.clearTimer();
     const controller = new AbortController();
     this.inFlightController = controller;
     this.onLoadingChange?.(true);
@@ -723,7 +570,11 @@ export class TflStatusPoller {
           this.inFlight = null;
         }
         if (!this.disposed) {
+          this.lastAttemptAt = this.now();
           this.onLoadingChange?.(false);
+          if (this.started && !this.isDocumentHidden()) {
+            this.scheduleNext(this.refreshIntervalMs);
+          }
         }
       });
 
@@ -738,10 +589,7 @@ export class TflStatusPoller {
     }
     this.disposed = true;
     this.started = false;
-    if (this.intervalId !== null) {
-      clearInterval(this.intervalId);
-      this.intervalId = null;
-    }
+    this.clearTimer();
     this.inFlightController?.abort();
     this.inFlightController = null;
     this.inFlight = null;
@@ -749,6 +597,27 @@ export class TflStatusPoller {
       "visibilitychange",
       this.handleVisibilityChange,
     );
+  }
+
+  private clearTimer(): void {
+    if (this.timeoutId !== null) {
+      clearTimeout(this.timeoutId);
+      this.timeoutId = null;
+    }
+  }
+
+  private scheduleNext(delayMs: number): void {
+    this.clearTimer();
+    if (this.disposed || !this.started || this.isDocumentHidden()) {
+      return;
+    }
+    this.timeoutId = setTimeout(() => {
+      this.timeoutId = null;
+      if (this.disposed || !this.started || this.isDocumentHidden()) {
+        return;
+      }
+      void this.refresh();
+    }, delayMs);
   }
 
   private isDocumentHidden(): boolean {

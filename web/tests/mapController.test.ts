@@ -628,8 +628,8 @@ describe("CommuteMapController attribution and scale controls", () => {
       lineName: "Northern",
       liveSeverity: "severe",
       liveStatus: "Severe Delays",
-      liveReason: "Northern Line: Signal failure at Camden Town.",
     });
+    expect(enriched.features[0]?.properties.liveReason).toBeUndefined();
     expect(enriched.features[1]?.properties).toMatchObject({
       lineName: "Victoria",
       liveSeverity: "good",
@@ -697,6 +697,67 @@ describe("CommuteMapController attribution and scale controls", () => {
     });
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
+
+    // Transitioning from hex directly onto a visible transit line does not wipe the line tooltip.
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 120, y: 140 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+            liveStatus: "Severe Delays",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mouseleave:commute-hexes-fill")?.({});
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
+    expect(document.body.style.cursor).toBe("pointer");
+
+    // Transitioning from transit line back onto a hex preserves the hex tooltip across line mouseleave.
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mouseleave:transit-network-lines")?.({});
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toContain("Camden Town");
+    expect(document.body.style.cursor).toBe("pointer");
+
+    // Leaving the remaining hovered hex hides the tooltip and clears the cursor.
+    mockState.layerListeners.get("mouseleave:commute-hexes-fill")?.({});
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
 
     controller.dispose();
   });

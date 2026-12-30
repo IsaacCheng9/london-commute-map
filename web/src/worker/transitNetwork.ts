@@ -144,6 +144,14 @@ const OVERGROUND_LINE_MATCHERS: readonly LineMatcher[] = [
   { pattern: /^windrush\b/i, lineName: "Windrush", color: TFL_LINE_COLORS.windrush },
 ];
 
+export const KNOWN_TUBE_LINE_NAMES: ReadonlySet<string> = new Set(
+  TUBE_LINE_MATCHERS.map((matcher) => matcher.lineName),
+);
+
+export const KNOWN_OVERGROUND_LINE_NAMES: ReadonlySet<string> = new Set(
+  OVERGROUND_LINE_MATCHERS.map((matcher) => matcher.lineName),
+);
+
 /**
  * Strip a trailing "(Line)" platform qualifier while preserving "(Bus)"
  * suffixes so bus stops are never collapsed onto rail stations.

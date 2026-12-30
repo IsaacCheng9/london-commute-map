@@ -498,6 +498,8 @@ export class CommuteMapController {
   private baseTransitNetwork: TransitNetworkOverlay | null = null;
   private liveStatuses: ReadonlyMap<string, LineLiveStatus> | null = null;
   private selectedHexId: string | null = null;
+  private hoveredHex = false;
+  private hoveredTransitLine = false;
   private lastTooltipText = "";
   private tooltipWidth = 0;
   private tooltipHeight = 0;
@@ -724,6 +726,15 @@ export class CommuteMapController {
 
   public setTransitLinesVisible(visible: boolean): void {
     this.transitLinesVisible = visible;
+    if (!visible && this.hoveredTransitLine) {
+      this.hoveredTransitLine = false;
+      if (!this.hoveredHex) {
+        if (this.interactionMode === "inspect") {
+          this.map.getCanvas().style.cursor = "";
+        }
+        this.hideTooltip();
+      }
+    }
     if (!this.mapReady) {
       return;
     }
@@ -1159,12 +1170,14 @@ export class CommuteMapController {
             (candidate) => typeof candidate?.properties?.h3Index === "string",
           )
         ) {
+          this.hoveredTransitLine = false;
           return;
         }
         const feature = event.features?.[0];
         if (!feature || !feature.properties) {
           return;
         }
+        this.hoveredTransitLine = true;
         const canvas = this.map.getCanvas();
         if (canvas.style.cursor !== "pointer") {
           canvas.style.cursor = "pointer";
@@ -1178,6 +1191,10 @@ export class CommuteMapController {
     );
 
     this.map.on("mouseleave", TRANSIT_NETWORK_LINES_LAYER_ID, () => {
+      this.hoveredTransitLine = false;
+      if (this.hoveredHex) {
+        return;
+      }
       if (this.interactionMode === "inspect") {
         this.map.getCanvas().style.cursor = "";
       }
@@ -1192,6 +1209,7 @@ export class CommuteMapController {
       if (!feature || !feature.properties) {
         return;
       }
+      this.hoveredHex = true;
       const canvas = this.map.getCanvas();
       if (canvas.style.cursor !== "pointer") {
         canvas.style.cursor = "pointer";
@@ -1205,6 +1223,10 @@ export class CommuteMapController {
     });
 
     this.map.on("mouseleave", HEX_FILL_LAYER_ID, () => {
+      this.hoveredHex = false;
+      if (this.hoveredTransitLine) {
+        return;
+      }
       if (this.interactionMode === "inspect") {
         this.map.getCanvas().style.cursor = "";
       }
@@ -1213,6 +1235,8 @@ export class CommuteMapController {
   }
 
   private hideTooltip(): void {
+    this.hoveredHex = false;
+    this.hoveredTransitLine = false;
     this.tooltipEl.hidden = true;
     this.lastTooltipText = "";
   }
@@ -1251,7 +1275,6 @@ export class CommuteMapController {
             ...feature.properties,
             liveSeverity: status.severity,
             liveStatus: status.statusDescription,
-            ...(status.reason ? { liveReason: status.reason } : {}),
           },
         };
       }),

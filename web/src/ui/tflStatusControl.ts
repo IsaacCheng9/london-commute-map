@@ -30,7 +30,7 @@ export class TflStatusControl {
 
   private popoverOpen = false;
   private loading = false;
-  private snapshot: TflStatusSnapshot | null = null;
+  private lastRenderedSnapshot: TflStatusSnapshot | null = null;
   private disposed = false;
 
   private readonly handleToggleClick = (): void => {
@@ -149,9 +149,18 @@ export class TflStatusControl {
     if (this.disposed) {
       return;
     }
-    this.snapshot = snapshot;
 
-    if (!snapshot || snapshot.lines.length === 0 || suppressed) {
+    if (!snapshot || snapshot.lines.length === 0) {
+      this.setPopoverOpen(false);
+      this.root.hidden = true;
+      if (this.lastRenderedSnapshot !== null) {
+        this.lastRenderedSnapshot = null;
+        this.listEl.replaceChildren();
+      }
+      return;
+    }
+
+    if (suppressed) {
       this.setPopoverOpen(false);
       this.root.hidden = true;
       return;
@@ -167,11 +176,6 @@ export class TflStatusControl {
 
     this.renderLineList(snapshot);
     this.root.hidden = false;
-  }
-
-  /** Update suppression state without replacing the current snapshot. */
-  public setSuppressed(suppressed: boolean): void {
-    this.update(this.snapshot, suppressed);
   }
 
   /** Update the Refresh button busy state. */
@@ -204,6 +208,10 @@ export class TflStatusControl {
   }
 
   private renderLineList(snapshot: TflStatusSnapshot): void {
+    if (snapshot === this.lastRenderedSnapshot) {
+      return;
+    }
+    this.lastRenderedSnapshot = snapshot;
     const items: HTMLLIElement[] = [];
 
     for (const line of snapshot.lines) {
@@ -256,7 +264,6 @@ export class TflStatusControl {
     this.popoverOpen = open;
     this.popoverEl.hidden = !open;
     this.toggleBtn.setAttribute("aria-expanded", String(open));
-    this.root.classList.toggle("tfl-status--open", open);
     if (changed) {
       this.handlers?.onPopoverOpenChange?.(open);
     }
