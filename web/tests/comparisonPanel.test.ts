@@ -7,7 +7,7 @@ import {
   getComparisonModePills,
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
-import { notes } from "../src/ui/figureInfo";
+import { costNote, notes } from "../src/ui/figureInfo";
 import { createOfficeDaysControl } from "../src/ui/officeDays";
 import {
   DEFAULT_COMMUTE_TIMES,
@@ -278,7 +278,7 @@ describe("ComparisonPanel", () => {
     // Crime row is omitted when no pinned area has crime.
     expect(tray.querySelector('tr[data-metric="crime"]')).toBeNull();
 
-    // Access & Modes highlights shortest station access and reuses TfL Tube line classes.
+    // Access and transport highlights shortest station access and reuses TfL Tube line classes.
     const accessCells = [
       ...tray.querySelectorAll('tr[data-metric="access"] td'),
     ];
@@ -317,7 +317,7 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
-  it("renders Crime row with lowest-rate highlight and Commercial badge, plus couple Pin A / Pin B sub-line", () => {
+  it("renders Crime row with lowest-rate highlight and Busy area badge, plus couple Pin A / Pin B sub-line", () => {
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {
       onSelectHex: vi.fn(),
@@ -423,23 +423,23 @@ describe("ComparisonPanel", () => {
 
     const crimeRow = root.querySelector('tr[data-metric="crime"]')!;
     const crimeCells = [...crimeRow.querySelectorAll("td")];
-    expect(crimeCells[0]?.textContent).toContain("37.2 / 1k");
-    expect(crimeCells[0]?.textContent).toContain("21st pct");
+    expect(crimeCells[0]?.textContent).toContain("37.2");
+    expect(crimeCells[0]?.textContent).toContain("Above 20% of London");
     expect(crimeCells[0]?.classList.contains("is-best")).toBe(true);
     expect(crimeCells[0]?.querySelector(".comparison-footfall-tag")).toBeNull();
 
-    expect(crimeCells[1]?.textContent).toContain("126.4 / 1k");
-    expect(crimeCells[1]?.textContent).toContain("93rd pct");
+    expect(crimeCells[1]?.textContent).toContain("126.4");
+    expect(crimeCells[1]?.textContent).toContain("Above 92% of London");
     expect(crimeCells[1]?.classList.contains("is-best")).toBe(false);
     expect(
       crimeCells[1]?.querySelector(".comparison-footfall-tag")?.textContent,
-    ).toBe("Commercial");
+    ).toBe("Busy area");
 
     expect(crimeCells[2]?.textContent).toBe("No data");
     panel.dispose();
   });
 
-  it("respects missing-data, tie, and direct-walk rules for Sold Price and Access & Modes highlights", () => {
+  it("respects missing-data, tie, and direct-walk rules for Sold Price and Access and transport highlights", () => {
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {
       onSelectHex: vi.fn(),
@@ -463,7 +463,7 @@ describe("ComparisonPanel", () => {
         },
       }),
     );
-    expect(root.querySelector('tr[data-metric="price"] th button')).not.toBeNull();
+    expect(root.querySelector('tr[data-metric="price"] th button')).toBeNull();
     expect(
       [...root.querySelectorAll('tr[data-metric="price"] td')].some((td) =>
         td.classList.contains("is-best"),
@@ -805,7 +805,7 @@ describe("ComparisonPanel", () => {
 
     try {
       panel.update(makeViewState({ open: true }));
-      const button = root.querySelector<HTMLButtonElement>('[data-metric="p90"] button')!;
+      const button = root.querySelector<HTMLButtonElement>('[data-metric="times"] .figure-info')!;
       button.focus();
       expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
       button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1173,6 +1173,11 @@ describe("ComparisonPanel", () => {
     );
 
     const row = root.querySelector('tr[data-metric="rent-trend"]')!;
+    expect(row.previousElementSibling).toBe(root.querySelector('tr[data-metric="rent"]'));
+    expect(
+      root.querySelector('[data-metric="group-Monthly cost"] .figure-info')
+        ?.getAttribute("aria-description"),
+    ).toContain("\n\nBorough rents show how private rents have changed");
     expect(row.querySelector("th")?.textContent).toBe("Borough rents (to Nov 2026)");
     expect([...row.querySelectorAll("td")].map((td) => td.textContent)).toEqual([
       "+36% in 5 years\u22122% in a year",
@@ -1440,34 +1445,45 @@ describe("ComparisonPanel explanations", () => {
   });
 
   it.each([
-    ["scheduled", notes.scheduled],
-    ["p50", notes.p50],
-    ["p90", notes.p90],
-    ["sat_late", notes.sat_late],
-    ["rent", notes.rent],
-    ["est-total", notes.total],
-    ["travel", notes.travel],
-    ["fare-zone", notes.zone],
-    ["council-tax", notes.tax],
-    ["price", notes.price],
+    ["times", notes.times],
+    ["group-Monthly cost", costNote(false)],
+    [
+      "group-Neighbourhood",
+      `${notes.amenities}\n\n${notes.broadband}\n\n${notes.no2}`,
+    ],
     ["crime", notes.crime],
-    ["amenities", notes.amenities],
     ["school-health", notes.services],
-    ["broadband-air", notes.broadband + notes.no2],
-  ])("explains the %s row", (metric, note) => {
+  ])("explains %s", (metric, note) => {
     const { root, panel, button } = mount();
     expect(button(metric)?.getAttribute("aria-description")).toBe(note);
     const header = button(metric)!.closest("th")!;
     expect(header.getAttribute("aria-label")).toBe(header.textContent);
-    expect(root.querySelectorAll(".figure-info")).toHaveLength(14);
+    expect(root.querySelectorAll(".figure-info")).toHaveLength(5);
+    panel.dispose();
+  });
+
+  it("groups the rows under the heading that explains them", () => {
+    const { root, panel } = mount();
+    const metrics = [...root.querySelectorAll("tbody")].map((group) =>
+      [...group.rows].map((row) => row.dataset.metric),
+    );
+    expect(metrics[0]).toEqual(["scheduled", "p50", "p90", "sat_late"]);
+    expect(metrics[1]).toEqual(
+      expect.arrayContaining(["rent", "est-total", "travel", "price"]),
+    );
+    expect(metrics[1]![0]).toBe("group-Monthly cost");
+    expect(metrics[2]).toEqual(
+      expect.arrayContaining(["crime", "amenities", "school-health", "access"]),
+    );
+    expect(metrics[2]![0]).toBe("group-Neighbourhood");
     panel.dispose();
   });
 
   it("explains Mbps only when a speed is shown", () => {
     const { panel, button } = mount(145);
-    expect(button("broadband-air")?.getAttribute("aria-description")).toBe(
-      notes.broadband + notes.speed + notes.no2,
-    );
+    expect(
+      button("group-Neighbourhood")?.getAttribute("aria-description"),
+    ).toContain(notes.broadband + notes.speed);
     panel.dispose();
   });
 

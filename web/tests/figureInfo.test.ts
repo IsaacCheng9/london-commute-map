@@ -6,7 +6,7 @@ function setup() {
   const panel = document.createElement("aside");
   panel.textContent = "P90";
   document.body.append(panel);
-  return explain(panel, notes.p90);
+  return explain(panel, notes.fragility);
 }
 
 const tooltip = () => document.querySelector('[role="tooltip"]');
@@ -22,7 +22,7 @@ it("describes the figure on focus and consumes only the first Escape", () => {
   window.addEventListener("keydown", panelClose);
   try {
     expect(button.getAttribute("aria-label")).toBe("Explain P90");
-    expect(button.getAttribute("aria-description")).toBe(notes.p90);
+    expect(button.getAttribute("aria-description")).toBe(notes.fragility);
     button.focus();
     expect(button.getAttribute("aria-describedby")).toBe(tooltip()?.id);
     expect(tooltip()?.textContent).toBe(button.getAttribute("aria-description"));
@@ -123,7 +123,7 @@ it.each([["h2", "P90"], ["h3", "P90"], ["th", "P90"], ["span", null], ["dt", nul
   (tag, name) => {
     const label = document.createElement(tag!);
     label.textContent = "P90";
-    explain(label, notes.p90);
+    explain(label, notes.fragility);
     expect(label.getAttribute("aria-label")).toBe(name);
   },
 );
@@ -171,7 +171,7 @@ it.each([undefined, 0, -1, NaN, Infinity])("omits invalid reading %s", (value) =
 
 it("describes the travel price as the cheapest option, not only a ticket", () => {
   expect(notes.travel).toBe(
-    "The cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
+    "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
   );
   expect(notes.zone).toMatch(
     /It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling\.$/,

@@ -1,7 +1,6 @@
 import {
   AREA_LIMIT_CHOICES,
   AREA_LIMIT_KEYS,
-  describeAreaLimits,
   findLimitColumn,
   limitSchoolRating,
   type AreaLimitKey,
@@ -18,28 +17,21 @@ const LABELS: Readonly<Record<AreaLimitKey, string>> = {
   maxNo2: "Air quality (NO\u2082)",
 };
 
-/** Hide areas by nearby schools, parks and air quality. Starts closed. */
+/** Hide areas by nearby schools, parks and air quality. */
 export class AreaLimitsSection {
-  public readonly root = document.createElement("details");
-  private readonly summary = document.createElement("summary");
-  private readonly summaryText = document.createElement("span");
+  public readonly root = document.createElement("div");
+  private readonly fields = document.createElement("div");
   private readonly note = document.createElement("p");
   private readonly selects = new Map<AreaLimitKey, HTMLSelectElement>();
   private limits: AreaLimits = {};
 
   constructor(change: (limits: AreaLimits) => void) {
     this.root.className = "area-limits";
-    const title = document.createElement("span");
+    const title = document.createElement("h3");
     title.className = "area-limits__title";
     title.textContent = "Schools, parks & air";
-    this.summaryText.className = "area-limits__summary";
-    this.summary.append(title, this.summaryText);
-    this.summary.addEventListener("click", (event) => {
-      if (this.summary.ariaDisabled === "true") event.preventDefault();
-    });
 
-    const grid = document.createElement("div");
-    grid.className = "slider-pair";
+    this.fields.className = "area-limits__fields";
     for (const key of AREA_LIMIT_KEYS) {
       const field = document.createElement("div");
       field.className = "slider-field";
@@ -49,7 +41,7 @@ export class AreaLimitsSection {
       label.htmlFor = `area-limit-${key}`;
       label.textContent = LABELS[key];
       row.append(label);
-      if (key === "maxNo2") explain(row, notes.no2.trim());
+      if (key === "maxNo2") explain(row, notes.no2);
 
       const select = document.createElement("select");
       select.id = label.htmlFor;
@@ -74,10 +66,10 @@ export class AreaLimitsSection {
       });
       this.selects.set(key, select);
       field.append(row, select);
-      grid.append(field);
+      this.fields.append(field);
     }
     this.note.className = "snap-caption";
-    this.root.append(this.summary, grid, this.note);
+    this.root.append(title, this.fields, this.note);
   }
 
   public update({
@@ -88,16 +80,21 @@ export class AreaLimitsSection {
     this.limits = limits;
     // Undefined means the data is still loading, so leave the choices usable.
     const unavailable = figures === null;
-    if (unavailable) this.root.open = false;
-    this.summary.ariaDisabled = String(unavailable);
-    this.summaryText.textContent = unavailable
-      ? "Not available in this map's data"
-      : describeAreaLimits(figures, limits, schoolKey);
+    this.fields.hidden = unavailable;
     for (const [key, select] of this.selects) {
       const missing = figures && !findLimitColumn(figures, key, schoolKey);
       select.disabled = unavailable || Boolean(missing);
-      select.options[0]!.text = select.disabled ? "Not available" : "Any";
+      // Say when a link's limit has no effect, as the choice itself is cleared.
+      select.options[0]!.text = !select.disabled
+        ? "Any"
+        : limits[key] === undefined
+          ? "Not available"
+          : "Limit not available";
       select.value = select.disabled ? "" : String(limits[key] ?? "");
+    }
+    if (unavailable) {
+      this.note.textContent = "Not available in this map's data";
+      return;
     }
     const hasSchoolLimit =
       !this.selects.get("maxPrimary")!.disabled ||

@@ -6,7 +6,8 @@ import {
   getTubeLineSlug,
   type TubeLineSlug,
 } from "../src/ui/inspectorCard";
-import { lineNote, notes } from "../src/ui/figureInfo";
+import { costNote, lineNote, notes } from "../src/ui/figureInfo";
+import { floodNote, noiseNote } from "../src/ui/noiseFlood";
 import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
@@ -198,10 +199,10 @@ describe("HexInspectorCard access mode copy", () => {
       container.querySelectorAll("section.inspector-section"),
     );
     const pinASection = sections.find((s) =>
-      s.querySelector("h3")?.textContent?.includes("Pin A"),
+      s.querySelector("h4")?.textContent?.includes("Workplace A"),
     )!;
     const pinBSection = sections.find((s) =>
-      s.querySelector("h3")?.textContent?.includes("Pin B"),
+      s.querySelector("h4")?.textContent?.includes("Workplace B"),
     )!;
 
     expect(pinASection.querySelector(".leg-item")?.textContent).toContain(
@@ -222,12 +223,12 @@ describe("HexInspectorCard access mode copy", () => {
     );
     const pinAEveningRows = Array.from(
       eveningSections
-        .find((s) => s.querySelector("h3")?.textContent?.includes("Pin A"))!
+        .find((s) => s.querySelector("h4")?.textContent?.includes("Workplace A"))!
         .querySelectorAll(".leg-item"),
     );
     const pinBEveningRows = Array.from(
       eveningSections
-        .find((s) => s.querySelector("h3")?.textContent?.includes("Pin B"))!
+        .find((s) => s.querySelector("h4")?.textContent?.includes("Workplace B"))!
         .querySelectorAll(".leg-item"),
     );
     expect(pinAEveningRows.at(-1)?.textContent).toContain(
@@ -246,7 +247,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
 
   const oct14Days = Date.UTC(2026, 9, 14) / 86_400_000;
 
-  it("renders sample count and last sold date under Median Sold Price when present", () => {
+  it("renders sample count and last sold date under Typical Sold Price when present", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
     const exp = makeExplanation({
@@ -531,7 +532,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     const morningPinB = Array.from(
       container.querySelectorAll("section.inspector-section"),
-    ).find((s) => s.querySelector("h3")?.textContent?.includes("Pin B"))!;
+    ).find((s) => s.querySelector("h4")?.textContent?.includes("Workplace B"))!;
     const morningPinBRows = Array.from(
       morningPinB.querySelectorAll(".leg-item"),
     ).map((node) => node.textContent ?? "");
@@ -549,7 +550,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     const eveningPinB = Array.from(
       container.querySelectorAll("section.inspector-section"),
-    ).find((s) => s.querySelector("h3")?.textContent?.includes("Pin B"))!;
+    ).find((s) => s.querySelector("h4")?.textContent?.includes("Workplace B"))!;
     const eveningPinBRows = Array.from(
       eveningPinB.querySelectorAll(".leg-item"),
     ).map((node) => node.textContent ?? "");
@@ -838,7 +839,7 @@ describe("HexInspectorCard Residential Crime summary", () => {
     latestYearMonth: 2026 * 12 + 9,
   };
 
-  it("renders rate, percentile pill, live period meta, 4-category breakdown, and total sub-text below Housing Context", () => {
+  it("renders rate, percentile pill, live period meta, 4-category breakdown, and total sub-text", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
@@ -851,48 +852,44 @@ describe("HexInspectorCard Residential Crime summary", () => {
       "wasm",
     );
 
-    const housingEl = container.querySelector(".inspector-housing")!;
-    const crimeEl = container.querySelector(".inspector-crime")!;
-    expect(crimeEl).not.toBeNull();
-    expect(housingEl.nextElementSibling?.nextElementSibling).toBe(crimeEl);
-
-    expect(crimeEl.querySelector(".inspector-section__title")?.textContent).toBe(
-      "Residential Crime",
+    const crimeEl = container.querySelector('[data-section="crime"]')!;
+    expect(crimeEl.querySelector("summary")?.textContent).toBe(
+      "CrimeAbove 41% of London",
     );
     expect(crimeEl.querySelector(".inspector-crime__period")?.textContent).toBe(
-      "12 mo to Oct 2026",
+      "12 months to Oct 2026",
     );
     expect(crimeEl.querySelector(".inspector-crime__rate")?.textContent).toBe(
-      "54.2 / 1k",
+      "54.2 per 1,000 residents",
     );
     expect(crimeEl.querySelector(".inspector-crime__pct")?.textContent).toBe(
-      "42nd pct in London",
+      "Above 41% of London",
     );
     expect(
       crimeEl.querySelector(".inspector-crime__breakdown")?.textContent,
     ).toBe(
-      "Violence 21.4 \u00b7 ASB & order 18.1 \u00b7 Burglary/robbery 7.5 \u00b7 Vehicle 7.2",
+      "Violence 21.4 \u00b7 Antisocial behaviour & public order 18.1 \u00b7 Burglary & robbery 7.5 \u00b7 Vehicle 7.2",
     );
     expect(crimeEl.querySelector(".inspector-crime__total")?.textContent).toBe(
-      "All crime incl. theft: 64.8 / 1k",
+      "All crime, including theft: 64.8 per 1,000",
     );
     expect(crimeEl.querySelector(".inspector-crime__caveat")).toBeNull();
   });
 
-  it("shows Illustrative period in demo mode, renders highFootfall caveat, and formats ordinal percentiles accurately", () => {
+  it("shows Illustrative period in demo mode, renders highFootfall caveat, and words every rank correctly", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
     for (const [rank, expected] of [
-      [1, "1st pct in London"],
-      [2, "2nd pct in London"],
-      [3, "3rd pct in London"],
-      [11, "11th pct in London"],
-      [12, "12th pct in London"],
-      [13, "13th pct in London"],
-      [21, "21st pct in London"],
-      [98, "98th pct in London"],
-      [100, "100th pct in London"],
+      [1, "Lowest 1% in London"],
+      [2, "Above 1% of London"],
+      [3, "Above 2% of London"],
+      [11, "Above 10% of London"],
+      [12, "Above 11% of London"],
+      [13, "Above 12% of London"],
+      [21, "Above 20% of London"],
+      [98, "Above 97% of London"],
+      [100, "Above 99% of London"],
     ] as const) {
       card.render(
         makeExplanation({
@@ -921,7 +918,7 @@ describe("HexInspectorCard Residential Crime summary", () => {
       expect(
         container.querySelector(".inspector-crime__caveat")?.textContent,
       ).toBe(
-        "High-footfall area \u2013 resident-based rate may appear elevated",
+        "Busy area: visitors can make this rate look higher",
       );
     }
   });
@@ -1005,7 +1002,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     document.body.innerHTML = "";
   });
 
-  it("renders per-leg Line profile subtitle with explanatory tooltip", () => {
+  it("renders per-leg Line average figures", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
     const exp = makeExplanation({
@@ -1029,14 +1026,12 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     card.render(exp, "p90", "morning", PIN_A, null, "wasm");
     const metrics = container.querySelector<HTMLElement>(".leg-item__metrics")!;
     expect(metrics.textContent).toBe(
-      "Line profile: 4.5% cancel \u00b7 +15m line P90",
+      "Line average: 4.5% cancelled \u00b7 15 min late on a bad day (P90)",
     );
-    expect(metrics.querySelector("button")?.getAttribute("aria-description")).toContain(
-      "whole line",
-    );
+    expect(metrics.querySelector("button")).toBeNull();
   });
 
-  it("matches leg delay-profile tooltip granularity to National Rail, bus, and TfL rail modes", () => {
+  it("names the source of the delay figures once for each kind of leg", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
@@ -1100,25 +1095,22 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
 
-    const tooltips = Array.from(
-      container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
-    ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
-    expect(tooltips).toEqual([
-      expect.stringContaining("operator's average"),
-      expect.stringContaining("bus network"),
-      expect.stringContaining("whole line"),
-      expect.stringContaining("whole line or the operator's average"),
-      expect.stringContaining("whole line or the operator's average"),
-    ]);
+    expect(
+      container
+        .querySelector('[data-section="journey"] .figure-info')
+        ?.getAttribute("aria-description"),
+    ).toContain(
+      "Based on the operator's average across all its routes and times of day or the bus network or the whole line, so",
+    );
     const labels = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
     ).map((node) => node.textContent);
     expect(labels).toEqual([
-      "Operator estimate: 2.0% cancel \u00b7 +6m operator P90",
-      "Line profile: 3.5% cancel \u00b7 +5m line P90",
-      "Line profile: 1.0% cancel \u00b7 +2m line P90",
-      "Line or operator estimate: 5.5% cancel \u00b7 +3m P90",
-      "Line or operator estimate: 4.0% cancel \u00b7 +4m P90",
+      "Operator estimate: 2.0% cancelled \u00b7 6 min late on a bad day (P90)",
+      "Line average: 3.5% cancelled \u00b7 5 min late on a bad day (P90)",
+      "Line average: 1.0% cancelled \u00b7 2 min late on a bad day (P90)",
+      "Line or operator estimate: 5.5% cancelled \u00b7 3 min late on a bad day (P90)",
+      "Line or operator estimate: 4.0% cancelled \u00b7 4 min late on a bad day (P90)",
     ]);
   });
 
@@ -1152,7 +1144,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
-      "Overall P90 (+7m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.",
+      "A bad day adds less to the whole journey (7 min) when other departures or routes can absorb one line's delays.",
     );
 
     // 5.4m line P90 rounds to 5m (<= +5m spread) -> suppressed.
@@ -1282,7 +1274,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
-      "Overall P90 (+7m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.",
+      "A bad day adds less to the whole journey (7 min) when other departures or routes can absorb one line's delays.",
     );
 
     // Non-transit legs (mode undefined, no displayed line profile) do not trigger the note.
@@ -1353,7 +1345,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
           },
         ],
         degradationDriver:
-          "Couple overlap is governed by Canary Wharf. Jubilee line delays drive P90 risk.",
+          "The longer commute is for Canary Wharf. Jubilee line delays drive P90 risk.",
       }),
       "p90",
       "morning",
@@ -1399,6 +1391,17 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(updatedBtn.textContent).toBe("Pinned \u2713");
     expect(document.activeElement).toBe(updatedBtn);
     expect(document.activeElement).not.toBe(document.body);
+
+    // New figures keep focus on a section's heading too.
+    const heading = () =>
+      container.querySelector<HTMLElement>(
+        '[data-section="cost"] > .fold__summary',
+      )!;
+    const before = heading();
+    before.focus();
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    expect(heading()).not.toBe(before);
+    expect(document.activeElement).toBe(heading());
   });
 });
 
@@ -1539,7 +1542,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     document.body.innerHTML = "";
   });
 
-  it("omits explanations for missing housing and air readings", () => {
+  it("names missing costs and explains only the neighbourhood rows shown", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
     card.render(makeExplanation({
@@ -1548,9 +1551,15 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       neighbourhood: { parkWalkMins: 2, no2Ugm3: 0 },
     }), "p90", "morning", PIN_A, null, "wasm", undefined, "1bed");
     expect(container.querySelector(".inspector-housing")).not.toBeNull();
-    expect(container.querySelector(".inspector-housing button")).toBeNull();
+    expect(container.querySelector('[data-section="cost"] summary')?.textContent).toBe(
+      "Monthly costNo totalno rent figure \u00b7 no council tax figure \u00b7 no travel figure",
+    );
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
-    expect(container.querySelector('[data-neighbourhood-row="amenities"] button')).not.toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="neighbourhood"] .figure-info')
+        ?.getAttribute("aria-description"),
+    ).toBe(notes.amenities);
     card.dispose();
   });
 
@@ -1561,19 +1570,24 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       card.render(makeExplanation({
         neighbourhood: { boroughName: "Camden", parkWalkMins: 2, boroughRentTrend },
       }), "p90", "morning", PIN_A, null, "wasm");
-      return container.querySelector('[data-neighbourhood-row="rent-trend"]');
+      return container.querySelector('[data-section="cost"] [data-metric="rent-trend"]');
     };
 
+    const note = () =>
+      container
+        .querySelector('[data-section="cost"] .figure-info')!
+        .getAttribute("aria-description");
+
     const row = render({ month: "2026-11", oneYearPct: 3.9, fiveYearPct: 39.1 });
-    expect(row?.querySelector("dt")?.textContent).toBe("Borough rents");
-    expect(row?.querySelector("dd")?.textContent).toBe(
-      "+39% in 5 years \u00b7 +4% in a year (to\u00a0Nov\u00a02026)",
+    expect(row?.textContent).toBe(
+      "Borough rents: +39% in 5 years \u00b7 +4% in a year (to\u00a0Nov\u00a02026)",
     );
-    expect(row?.querySelector("button")?.getAttribute("aria-description")).toContain(
-      "whole borough, not just this area",
-    );
-    expect(render(null)?.querySelector("dd")?.textContent).toBe("Not available");
+    // Keep it under the rent, which it helps to judge.
+    expect(row?.parentElement?.textContent).toContain("Rent\u00a3");
+    expect(note()).toContain("Borough rents show how private rents have");
+    expect(render(null)?.textContent).toBe("Borough rents: not available");
     expect(render(undefined)).toBeNull();
+    expect(note()).not.toContain("Borough rents show");
     card.dispose();
   });
 
@@ -1621,8 +1635,9 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     const taxSection = container.querySelector(".inspector-tax")!;
     expect(taxSection.textContent).toContain("Council Tax (Band D)");
     expect(taxSection.textContent).toContain("\u00a385/mo \u00b7 \u00a31,015/yr");
-    expect(taxSection.textContent).toContain("Partial Monthly Total");
-    expect(taxSection.textContent).toContain("\u00a32,185/mo");
+    expect(
+      container.querySelector('[data-section="cost"] summary')?.textContent,
+    ).toMatch(/^Partial monthly cost\u00a32,185\/mo/);
 
     expect(
       container.querySelector('[data-neighbourhood-row="amenities"]')
@@ -1671,7 +1686,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     card.dispose();
   });
 
-  it("shows median Mbps only when > 0, omits Est. Monthly Total without rent, and hides empty blocks", () => {
+  it("shows median Mbps only when > 0, omits the total without rent, and hides empty blocks", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
@@ -1697,7 +1712,9 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     );
 
     expect(container.querySelector(".inspector-card__area")).toBeNull();
-    expect(container.querySelector(".tax-metric--total")).toBeNull();
+    expect(
+      container.querySelector('[data-section="cost"] .fold__value')?.textContent,
+    ).toBe("No total");
     expect(container.querySelector(".inspector-tax")?.textContent).toContain(
       "\u00a3168/mo \u00b7 \u00a32,010/yr",
     );
@@ -1901,13 +1918,11 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(tramTag?.textContent).toBe("Tram");
     expect(riverTag?.textContent).toBe("River Bus");
 
-    const tooltips = Array.from(
-      container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
-    ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
-    expect(tooltips).toEqual([
-      expect.stringContaining("whole line"),
-      expect.stringContaining("River Bus service"),
-    ]);
+    expect(
+      container
+        .querySelector('[data-section="journey"] .figure-info')
+        ?.getAttribute("aria-description"),
+    ).toContain("whole line or the River Bus service");
 
     const nodeFsModule = "node:fs";
     const nodePathModule = "node:path";
@@ -2232,22 +2247,27 @@ describe("HexInspectorCard live TfL leg badges", () => {
 
 describe("HexInspectorCard explanations", () => {
   it.each([
-    ["Door-to-Door Horizons (Weekday Morning)", {}, notes.times],
-    ["1-Bed Median Rent", {}, notes.rent],
-    ["Median Sold Price (all types)", {}, notes.price],
-    ["Council Tax (Band D)", { councilTaxBandDGbp: 1015 }, notes.tax],
-    ["Travel (Adult), 5 days a week", {}, notes.travel],
-    ["Outside Zones 1-9", {}, notes.zone],
-    ["Partial Monthly Total", { councilTaxBandDGbp: 1015 }, notes.total],
-    ["Amenities", { gymWalkMins: 6 }, notes.amenities],
+    ["Commute Times (Weekday Morning)", {}, notes.times],
+    ["Partial monthly cost", { councilTaxBandDGbp: 1015 }, costNote(false)],
+    ["Partial monthly cost", { councilTaxBandDGbp: 1015, boroughRentTrend: null }, costNote(true)],
+    ["Neighbourhood", { gymWalkMins: 6 }, notes.amenities],
+    [
+      "Neighbourhood",
+      { gymWalkMins: 6, noiseDb: 57, floodPct: null },
+      `${notes.amenities}\n\n${noiseNote}\n\n${floodNote}`,
+    ],
     ["Schools", { schoolWalks: { good_any: 6 } }, notes.school],
     ["Health", { gpWalkMins: 4 }, notes.health],
     ["Schools & Health", { schoolWalks: { good_any: 6 }, gpWalkMins: 4 }, notes.services],
-    ["Broadband", { gigabitPct: 92 }, notes.broadband],
-    ["Broadband", { medianDownloadMbps: 145 }, notes.broadband + notes.speed],
-    ["Air Quality", { pm25Ugm3: 9.8 }, notes.air],
-    ["Residential Crime", {}, notes.crime],
-    ["Operator estimate: 8.2% cancel \u00b7 +18m operator P90", {}, lineNote("national_rail")],
+    ["Neighbourhood", { gigabitPct: 92 }, notes.broadband],
+    ["Neighbourhood", { medianDownloadMbps: 145 }, notes.broadband + notes.speed],
+    [
+      "Neighbourhood",
+      { gymWalkMins: 6, gpWalkMins: 4, pm25Ugm3: 9.8 },
+      `${notes.amenities}\n\n${notes.air}`,
+    ],
+    ["Crime", {}, notes.crime],
+    ["Journey to King's Cross", {}, lineNote(["national_rail"])],
   ])("explains %s with %o", (label, neighbourhood, note) => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -2271,6 +2291,191 @@ describe("HexInspectorCard explanations", () => {
       (node) => node.getAttribute("aria-label") === `Explain ${label}`,
     );
     expect(button?.getAttribute("aria-description")).toBe(note);
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard sections", () => {
+  const STORAGE_KEY = "lcm.openSections.v1";
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  function mount(overrides: Partial<HexExplanation> = {}) {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const card = new HexInspectorCard(root, () => {});
+    const render = (next: Partial<HexExplanation> = {}, pinB: ResolvedPin | null = null) =>
+      card.render(
+        makeExplanation({
+          crime: {
+            residentialRatePer1k: 54.2,
+            totalRatePer1k: 64.8,
+            violenceRatePer1k: 21.4,
+            asbOrderRatePer1k: 18.1,
+            burglaryRobberyRatePer1k: 7.5,
+            vehicleRatePer1k: 7.2,
+            percentileRank: 99,
+            highFootfall: true,
+            monthsCovered: 12,
+            latestYearMonth: 2026 * 12 + 9,
+          },
+          neighbourhood: { outcode: "AL10", councilTaxBandDGbp: 1200, parkWalkMins: 4, gigabitPct: 92 },
+          quickTrips: { sohoP90Mins: 24, heathrowP90Mins: 52, gatwickP90Mins: null },
+          ...overrides,
+          ...next,
+        }),
+        "p90", "morning", PIN_A, pinB, "wasm", undefined, "1bed",
+      );
+    render();
+    const section = (key: string) =>
+      root.querySelector<HTMLDetailsElement>(`[data-section="${key}"]`)!;
+    const open = () =>
+      [...root.querySelectorAll<HTMLDetailsElement>("details[open]")].map(
+        (fold) => fold.dataset.section,
+      );
+    /** Open or close a section and wait for the browser to report it. */
+    const toggle = async (key: string) => {
+      const done = new Promise((resolve) =>
+        section(key).addEventListener("toggle", resolve, { once: true }),
+      );
+      section(key).querySelector("summary")!.click();
+      await done;
+    };
+    return { root, card, render, section, open, toggle };
+  }
+
+  it("starts closed, with a summary in each heading and the listings in view", () => {
+    const { root, card, open } = mount();
+    expect(open()).toEqual([]);
+    expect(
+      [...root.querySelectorAll(".fold > summary")].map((node) =>
+        [...node.children].map((child) => child.textContent),
+      ),
+    ).toEqual([
+      [
+        "Partial monthly cost",
+        "\u00a31,550/mo",
+        "Rent \u00a31,450 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
+      ],
+      ["Journey to King's Cross", "", "National Rail"],
+      ["Reliability", "", "A bad day (P90) adds 12 min"],
+      ["Neighbourhood", "", "Park 4m"],
+      ["Crime", "", "Above 98% of London \u00b7 Busy area"],
+      ["Quick Trips (P90)", "", "Soho 24m \u00b7 Heathrow 52m"],
+    ]);
+    expect(root.querySelector(".inspector-listings")?.closest(".fold")).toBeNull();
+    expect(root.querySelector("summary button")).toBeNull();
+    expect(root.textContent).not.toContain("89194ad1683ffff");
+    card.dispose();
+  });
+
+  it("summarises both journeys for two workplaces", () => {
+    const { card, render, section } = mount();
+    render(
+      {
+        pinAWalkMins: 7,
+        pinBWalkMins: 4,
+        pinBLegs: [
+          {
+            routeName: "Jubilee line to Stratford",
+            mode: "tube",
+            fromStop: "Baker Street",
+            toStop: "Canary Wharf",
+            durationMins: 20,
+            cancelRatePct: 1,
+            p90DelayMins: 4,
+          },
+        ],
+      },
+      PIN_B,
+    );
+    const journey = section("journey");
+    expect(journey.querySelector("summary")?.textContent).toBe(
+      "JourneysA: National Rail \u00b7 B: Jubilee line",
+    );
+    expect([...journey.querySelectorAll("h4")].map((h) => h.textContent)).toEqual([
+      "Workplace A: King's Cross",
+      "Workplace B: Canary Wharf",
+    ]);
+    card.dispose();
+  });
+
+  it("remembers open sections between areas and after a reload", async () => {
+    const first = mount();
+    await first.toggle("crime");
+    await first.toggle("cost");
+    first.render({ h3Index: "89195da49b7ffff" });
+    expect(first.open()).toEqual(["cost", "crime"]);
+    await first.toggle("cost");
+    first.card.dispose();
+
+    const reloaded = mount();
+    expect(reloaded.open()).toEqual(["crime"]);
+    // Keep a choice for a section that this area does not have.
+    reloaded.render({ crime: undefined });
+    expect(reloaded.open()).toEqual([]);
+    reloaded.render();
+    expect(reloaded.open()).toEqual(["crime"]);
+    reloaded.card.dispose();
+  });
+
+  it.each(["not json", "{}", "null"])("ignores a damaged saved value: %s", (saved) => {
+    localStorage.setItem(STORAGE_KEY, saved);
+    const { card, open } = mount();
+    expect(open()).toEqual([]);
+    card.dispose();
+  });
+
+  it("still remembers sections until a reload when storage is blocked", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    const { card, open, render, toggle } = mount();
+    await toggle("crime");
+    render();
+    expect(open()).toEqual(["crime"]);
+    card.dispose();
+  });
+
+  it("says in the closed heading when a line is disrupted now", () => {
+    const { card, section } = mount({
+      legs: [
+        {
+          routeName: "Victoria line",
+          mode: "tube",
+          fromStop: "Victoria",
+          toStop: "King's Cross St. Pancras",
+          durationMins: 9,
+          cancelRatePct: 1,
+          p90DelayMins: 4,
+        },
+      ],
+    });
+    const status = () => section("journey").querySelector(".fold__value")!.textContent;
+    const report = (statusSeverity: number, statusSeverityDescription: string) =>
+      card.updateLiveStatuses(
+        buildTflStatusSnapshot(
+          parseTflStatusResponse([
+            {
+              id: "victoria",
+              name: "Victoria",
+              modeName: "tube",
+              lineStatuses: [{ statusSeverity, statusSeverityDescription }],
+            },
+          ]),
+        ).byLine,
+      );
+    expect(status()).toBe("");
+    report(6, "Severe Delays");
+    expect(status()).toBe("Disrupted now");
+    report(10, "Good Service");
+    expect(status()).toBe("");
     card.dispose();
   });
 });

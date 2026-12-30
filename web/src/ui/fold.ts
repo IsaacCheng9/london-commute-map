@@ -1,0 +1,66 @@
+import { explain } from "./figureInfo";
+
+const OPEN_FOLDS_STORAGE_KEY = "lcm.openSections.v1";
+
+interface FoldParts {
+  /** Show a one-line summary while the section is closed. */
+  readonly line?: string;
+  /** Show a key figure or status in the heading, open or closed. */
+  readonly value?: string;
+  readonly note?: string;
+  readonly content: readonly (Node | string)[];
+}
+
+/** Build a section that opens and closes, using the browser's own controls. */
+export function buildFold(
+  title: string,
+  { line = "", value = "", note, content }: FoldParts,
+  headingTag: "h2" | "h3" = "h3",
+): HTMLDetailsElement {
+  const fold = document.createElement("details");
+  fold.className = "fold";
+  fold.innerHTML = `<summary class="fold__summary"><${headingTag} class="inspector-section__title"></${headingTag}><strong class="fold__value"></strong><span class="fold__line"></span></summary><div class="fold__body"></div>`;
+  const [heading, valueEl, lineEl] = fold.firstElementChild!.children;
+  heading!.textContent = title;
+  valueEl!.textContent = value;
+  lineEl!.textContent = line;
+  const body = fold.querySelector<HTMLElement>(".fold__body")!;
+  // Keep the button out of the summary, which is a button itself.
+  if (note) explain(body, note, title).classList.add("fold__info");
+  body.append(...content);
+  return fold;
+}
+
+/** Read which sections were left open, or none if storage fails. */
+export function readOpenFolds(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(
+      window.localStorage.getItem(OPEN_FOLDS_STORAGE_KEY) ?? "[]",
+    );
+    return new Set(Array.isArray(saved) ? saved : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Open the section if it was left open, and remember later changes. */
+export function rememberFold(
+  fold: HTMLDetailsElement,
+  key: string,
+  openFolds: Set<string>,
+): HTMLDetailsElement {
+  fold.dataset.section = key;
+  fold.open = openFolds.has(key);
+  fold.addEventListener("toggle", () => {
+    if (fold.open === openFolds.has(key)) return;
+    if (fold.open) openFolds.add(key);
+    else openFolds.delete(key);
+    try {
+      const saved = JSON.stringify([...openFolds]);
+      window.localStorage.setItem(OPEN_FOLDS_STORAGE_KEY, saved);
+    } catch {
+      // Ignore blocked or full storage: the choice lasts until a reload.
+    }
+  });
+  return fold;
+}

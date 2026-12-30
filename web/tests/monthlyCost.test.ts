@@ -803,7 +803,7 @@ describe("monthly cost display", () => {
     return {
       zone: root.querySelector(".inspector-card__zone")?.textContent,
       travel: root.querySelector(".tax-metric--travel")?.textContent,
-      total: root.querySelector(".tax-metric--total")?.textContent,
+      total: root.querySelector('[data-section="cost"] > summary')?.textContent,
     };
   }
 
@@ -850,21 +850,21 @@ describe("monthly cost display", () => {
       zone: "Zone 2",
       travel:
         "Travel (Adult), 5 days a week\u00a3156/moPay as you go, Zones 1-2",
-      total: "Est. Monthly Total\u00a32,256/moRent + council tax + travel",
+      total: "Monthly cost\u00a32,256/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
     });
   });
 
   it("never calls a partial total complete in the area details", () => {
     const noTax = renderCard(explanation({ neighbourhood: undefined }));
     expect(noTax.total).toBe(
-      "Partial Monthly Total\u00a32,156/moRent + travel, without council tax",
+      "Partial monthly cost\u00a32,156/moRent \u00a32,000 \u00b7 no council tax figure \u00b7 Travel \u00a3156",
     );
     const noTravel = renderCard(
       explanation({ legs: [leg("Reading", "Paddington")] }),
     );
     expect(noTravel.travel).toContain("No priceReading is outside Zones 1-9");
     expect(noTravel.total).toBe(
-      "Partial Monthly Total\u00a32,100/moRent + council tax, without travel",
+      "Partial monthly cost\u00a32,100/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
     );
   });
 

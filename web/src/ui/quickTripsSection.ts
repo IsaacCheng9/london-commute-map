@@ -71,6 +71,9 @@ export class QuickTripsSection {
   }
 
   public focusLastName(): void {
+    // A field inside a closed section cannot take focus.
+    const fold = this.root.closest("details");
+    if (fold) fold.open = true;
     this.inputs[this.places.length - 1]?.select();
   }
 }

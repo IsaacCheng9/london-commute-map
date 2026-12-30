@@ -201,6 +201,91 @@ describe("ControlPanel mobile bottom sheet", () => {
     return ctx;
   }
 
+  it("keeps less common settings in a closed section that counts the changed ones", () => {
+    const { panel, state, container } = createPanel();
+    const more = container.querySelector<HTMLDetailsElement>(
+      ".fold",
+    )!;
+    const count = more.querySelector(".fold__value")!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector("h2")!.textContent).toBe("More options");
+    expect(count.textContent).toBe("");
+    for (const selector of [
+      ".couple-toggle",
+      ".pin-b-section",
+      ".quick-trips",
+      ".segmented-control--access",
+      "#max-access-slider",
+      ".bus-toggle",
+      ".transit-lines-toggle",
+      "#area-limit-maxPark",
+      ".segmented-control--overlay",
+    ]) {
+      expect(more.querySelector(selector), selector).not.toBeNull();
+    }
+    for (const selector of [
+      ".horizon-pills",
+      ".time-row",
+      ".hub-grid",
+      "#cutoff-slider",
+      ".segmented-control--bedrooms",
+      "#rent-slider",
+    ]) {
+      const control = container.querySelector(selector)!;
+      expect(more.contains(control), selector).toBe(false);
+    }
+
+    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
+    const changes: readonly Partial<AppState>[] = [
+      { coupleMode: true },
+      { quickTripPlaces: [place, { ...place, label: "Mum" }] },
+      { accessMode: "cycle" },
+      { maxAccessMins: 15 },
+      { hasBuses: true, includeBuses: false },
+      { showTransitLines: true },
+      { overlayMode: "rent" },
+      { areaLimits: { maxPark: 10 } },
+    ];
+    let combined = state;
+    changes.forEach((change, index) => {
+      panel.update({ ...state, ...change }, EMPTY_SUMMARY);
+      expect(count.textContent).toBe("1 changed");
+      combined = { ...combined, ...change };
+      panel.update(combined, EMPTY_SUMMARY);
+      expect(count.textContent).toBe(`${index + 1} changed`);
+    });
+    // Count each limit, as they are separate choices.
+    panel.update({ ...state, areaLimits: { maxPark: 10, maxNo2: 18 } }, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("2 changed");
+    // Count only settings inside the section, and ignore buses without data.
+    panel.update(
+      { ...state, maxCutoffMins: 30, hasBuses: false, includeBuses: false },
+      EMPTY_SUMMARY,
+    );
+    expect(count.textContent).toBe("");
+  });
+
+  it("opens the section to name a quick trip place that was just added", () => {
+    const { panel, container } = createPanel({
+      quickTripPlaces: [{ lat: 51.5, lng: -0.1, label: "Gym" }],
+    });
+    panel.quickTrips.focusLastName();
+    expect(container.querySelector<HTMLDetailsElement>(".fold")!.open).toBe(true);
+  });
+
+  it("marks a rent or crime limit in the folded summary only when it applies", () => {
+    const { panel, state, container } = createPanel();
+    const marker = container.querySelector(".mobile-toggle-limits")!;
+    panel.update({ ...state, hasCrime: true, maxCrimePer1k: null }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("");
+    panel.update({ ...state, maxRentGbp: 1200 }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("Limits on");
+    panel.update({ ...state, hasCrime: true, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("Limits on");
+    panel.update({ ...state, hasCrime: false, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("");
+  });
+
   it("updates collapsed summary text across hubs, reliability modes, cutoffs, and couple mode", () => {
     const { panel, state, summaryEl, container } = createPanel();
 
@@ -776,7 +861,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       // The folded bar on desktop shows the count only with this class.
       expect(countEl.classList.contains("is-loading")).toBe(true);
       panel.update({ ...state, loading: false }, EMPTY_SUMMARY);
-      expect(countEl.textContent).toBe("420 hexes \u00b7");
+      expect(countEl.textContent).toBe("420 areas \u00b7");
       expect(countEl.classList.contains("is-loading")).toBe(false);
 
       // Re-parenting searchContainer out (mobile top slot) and back into desktop slot works cleanly.
@@ -1384,7 +1469,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       ...container.querySelectorAll<HTMLElement>(".legend-labels span"),
     ].map((el) => el.textContent);
     const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
-    expect(legendTitle.textContent).toBe("Residential Crime Rate (per 1k / yr)");
+    expect(legendTitle.textContent).toBe("Crimes a Year per 1,000 Residents");
     expect(legendLabels).toEqual(["25", "50", "80", "115", "160+"]);
     expect(legendKeys.textContent).toBe("UnreachableNo Crime Data");
 
@@ -1522,7 +1607,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     ].map((el) => el.textContent);
     const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
     expect(legendTitle.textContent).toBe(
-      "Reliability Fragility (P90 - Scheduled)",
+      "Fragility: Minutes Added on a Bad Day (P90)",
     );
     expect(legendLabels).toEqual(["0m", "+5m", "+10m", "+15m", "+25m+"]);
     expect(legendKeys.textContent).toBe("UnreachableNo Fragility Data");
@@ -1770,13 +1855,13 @@ describe("ControlPanel explanations", () => {
       ?.getAttribute("aria-description");
 
   it.each([
-    ["Reliability Horizon", "commute", notes.times],
-    ["hexes", "commute", notes.reach],
-    ["Air quality (NO\u2082)", "commute", notes.no2.trim()],
+    ["Time and Reliability", "commute", notes.times],
+    ["areas", "commute", notes.reach],
+    ["Air quality (NO\u2082)", "commute", notes.no2],
     ["Colour by", "commute", notes.fragility],
     ["Door-to-Door Commute Scale", "commute", notes.commute],
-    ["Residential Crime Rate (per 1k / yr)", "crime", notes.crime],
-    ["Reliability Fragility (P90 - Scheduled)", "fragility", notes.fragility],
+    ["Crimes a Year per 1,000 Residents", "crime", notes.crime],
+    ["Fragility: Minutes Added on a Bad Day (P90)", "fragility", notes.fragility],
     ["1-Bed Monthly Rent Band (GBP/mo)", "rent", notes.rent],
   ] as const)("explains %s", (label, overlayMode, note) => {
     const { container, panel } = mountPanel({ overlayMode, rentBedrooms: "1bed" });
@@ -1791,7 +1876,7 @@ describe("ControlPanel explanations", () => {
   ])("hides the reach explanation %s", (_, change) => {
     const { container, panel, state } = mountPanel({ loading: false });
     const reach = [...container.querySelectorAll<HTMLElement>(".figure-info")]
-      .find((button) => button.getAttribute("aria-label") === "Explain hexes")!;
+      .find((button) => button.getAttribute("aria-label") === "Explain areas")!;
     expect(reach.closest("[hidden]")).toBeNull();
     panel.update({ ...state, ...change }, EMPTY_SUMMARY);
     expect(reach.closest("[hidden]")).not.toBeNull();
@@ -1807,9 +1892,9 @@ describe("ControlPanel explanations", () => {
     expect(document.activeElement).toBe(button);
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(notes.commute);
     panel.update({ ...state, overlayMode: "crime" }, EMPTY_SUMMARY);
-    expect(noteFor(container, "Residential Crime Rate (per 1k / yr)")).toBe(notes.crime);
+    expect(noteFor(container, "Crimes a Year per 1,000 Residents")).toBe(notes.crime);
     expect(container.querySelector(".panel-section--legend h2")?.getAttribute("aria-label")).toBe(
-      "Residential Crime Rate (per 1k / yr)",
+      "Crimes a Year per 1,000 Residents",
     );
     panel.dispose();
   });

@@ -196,8 +196,9 @@ describe("area limits in the app", () => {
   const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
     document.querySelector<T>(selector)!;
   const select = (key: string) => el<HTMLSelectElement>(`#area-limit-${key}`);
-  const summary = () => el(".area-limits__summary").textContent;
+  const placeholder = (key: string) => select(key).options[0]!.text;
   const count = () => el(".reach-stat__value").textContent;
+  const marker = () => el(".mobile-toggle-row .mobile-toggle-limits").textContent;
   const choose = (key: string, value: string) => {
     select(key).value = value;
     select(key).dispatchEvent(new Event("change"));
@@ -263,18 +264,21 @@ describe("area limits in the app", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("starts closed, filters at once, counts, and clears with Reset", async () => {
+  it("filters at once, counts, and clears with Reset", async () => {
     await start("");
-    expect(el<HTMLDetailsElement>(".area-limits").open).toBe(false);
-    expect(summary()).toBe("No limits");
+    // Leave one section to open, not a closed one inside another.
+    expect(el(".area-limits").closest("details")!.open).toBe(false);
+    expect(el(".area-limits").matches("details")).toBe(false);
+    expect(placeholder("maxPark")).toBe("Any");
     const before = count();
 
     drawn.length = 0;
     choose("maxPrimary", "10");
     choose("maxPrimary", "");
+    expect(marker()).toBe("");
     choose("maxNo2", "18");
+    expect(marker()).toBe("Limits on");
     expect(window.location.search).toBe("?maxNo2=18");
-    expect(summary()).toBe("NO\u2082 up to 18 \u00b5g/m\u00b3");
     expect(count()).not.toBe(before);
     expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
     const areas = withLimits({ maxNo2: 18 });
@@ -285,6 +289,7 @@ describe("area limits in the app", () => {
     el(".header-action-btn--reset").click();
     await settle();
     expect(window.location.search).toBe("");
+    expect(marker()).toBe("");
     expect(select("maxNo2").value).toBe("");
     expect(count()).toBe(before);
   });
@@ -339,8 +344,8 @@ describe("area limits in the app", () => {
 
   it("never draws unfiltered areas when opening a shared link", async () => {
     await start("?maxPrimary=10&maxPark=5&school=outstanding_any");
-    expect(summary()).toBe("Primary school within 10 min, park within 5 min");
     expect(select("maxPrimary").value).toBe("10");
+    expect(select("maxPark").value).toBe("5");
     expect(el(".area-limits").textContent).toContain(
       "Minimum school rating: Outstanding only.",
     );
@@ -368,7 +373,7 @@ describe("area limits in the app", () => {
     el(".saved-searches-form__submit").click();
     el(".header-action-btn--reset").click();
     await settle();
-    expect(summary()).toBe("No limits");
+    expect(select("maxSecondary").value).toBe("");
     if (el(".saved-searches-popover").hidden) {
       el(".header-action-btn--saved").click();
     }
@@ -384,13 +389,16 @@ describe("area limits in the app", () => {
     // Older data files have parks and air quality but no school types.
     await start("?maxPrimary=15", { ...figures, schoolWalkMins: {} });
     const note = () => el(".area-limits .snap-caption").textContent;
-    expect(summary()).toBe("Primary school limit not available");
+    expect(placeholder("maxPrimary")).toBe("Limit not available");
+    expect(placeholder("maxSecondary")).toBe("Not available");
     expect(el(".legend-keys").textContent).not.toContain("Excluded");
+    expect(marker()).toBe("");
     expect(note()).not.toContain("school");
     expect(note()).toContain("Outside London many parks are missing");
 
     choose("maxPark", "10");
     expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
+    expect(marker()).toBe("Limits on");
   });
 
   it("keeps the school rating note while one school limit is available", async () => {
@@ -412,14 +420,12 @@ describe("area limits in the app", () => {
     expect(note).not.toContain("parks");
   });
 
-  it("cannot be opened, and says why, without the data", async () => {
+  it("offers no choices, and says why, without the data", async () => {
     await start("?maxPark=10", null);
-    const summaryEl = el(".area-limits > summary");
-    expect(summary()).toBe("Not available in this map's data");
-    expect(summaryEl.getAttribute("aria-disabled")).toBe("true");
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    summaryEl.dispatchEvent(click);
-    expect(click.defaultPrevented).toBe(true);
+    expect(el(".area-limits .snap-caption").textContent).toBe(
+      "Not available in this map's data",
+    );
+    expect(el(".area-limits__fields").hidden).toBe(true);
     expect(select("maxPark").disabled).toBe(true);
     // Keep the limit in the link, since a later visit may have the data.
     expect(window.location.search).toBe("?maxPark=10");

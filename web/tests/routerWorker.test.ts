@@ -325,7 +325,7 @@ describe("routerWorker message handler", () => {
         satLateMins: 40,
         degradationDriver: "Risk",
         reliabilityNotice: expect.stringMatching(
-          /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*50 draws/,
+          /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*50 simulated journeys/,
         ),
         legs: [
           {
@@ -1211,7 +1211,11 @@ describe("routerWorker message handler", () => {
             scheduled_mins: 18,
             p50_mins: 24,
             p90_mins: 45,
-            dominant_risk: { summary: "Circle line delays" },
+            // Match the engine's own wording, from monte_carlo.rs.
+            dominant_risk: {
+              summary:
+                "Circle line (Barbican -> King's Cross St. Pancras): 2.0% cancel, P90 +8m delay",
+            },
             legs: [
               {
                 kind: "Transit" as const,
@@ -1392,6 +1396,8 @@ describe("routerWorker message handler", () => {
         directWalkMins: 35,
         p90Mins: 45,
         legs: [{ routeName: "Circle line" }],
+        degradationDriver:
+          "Biggest delay risk: Circle line (Barbican -> King's Cross St. Pancras): 2.0% cancelled, 8 min late on a bad day (P90)",
       },
     });
 
@@ -1441,7 +1447,7 @@ describe("routerWorker message handler", () => {
         pinBWalkMins: 4,
         pinBLegs: [{ routeName: "Elizabeth line" }],
         degradationDriver:
-          "Couple overlap is governed by Canary Wharf. Elizabeth line delays",
+          "The longer commute is for Canary Wharf. Elizabeth line delays",
       },
     });
     expect(
@@ -4124,7 +4130,7 @@ describe("routerWorker message handler", () => {
       expect(busExplain.explanation.legs[0]?.mode).toBe("bus");
       expect(busExplain.explanation.legs[0]?.fromCoords).toBeDefined();
       expect(busExplain.explanation.legs[1]?.routeName).toBe("Transfer");
-      expect(busExplain.explanation.reliabilityNotice).toContain("25 draws");
+      expect(busExplain.explanation.reliabilityNotice).toContain("25 simulated journeys");
       expect(busExplain.explanation.reliabilityNotice).toContain(
         "network-level congestion profiles",
       );
