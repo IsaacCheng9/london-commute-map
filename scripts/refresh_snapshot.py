@@ -113,6 +113,7 @@ _DAILY_KEY_RE = re.compile(
     r"^tfl/daily/(statuses|arrivals)/dt=(\d{4}-\d{2}-\d{2})/[^/]+\.parquet$"
 )
 
+_OPTIONAL_MODE_LABELS = {"tram": "Trams", "river_bus": "River Bus"}
 # Prefer Tuesday, then mid-week days, when a narrow archive lacks a Tuesday.
 _WEEKDAY_FALLBACK_ORDER: tuple[int, ...] = (1, 2, 3, 0, 4)
 # Cap far-future EndDates so date selection stays bounded on open-ended feeds.
@@ -395,7 +396,7 @@ def _warn_inactive_modes(
     Dates are ranked by total active lines, so a closed or missing mode would
     otherwise drop out of the snapshot unnoticed.
     """
-    for mode, label in (("tram", "Trams"), ("river_bus", "River Bus")):
+    for mode, label in _OPTIONAL_MODE_LABELS.items():
         if not any(
             svc.mode == mode and _service_runs_on(svc, day)
             for svc in services
@@ -547,8 +548,8 @@ def select_target_dates(
     today: date | None = None,
     weekday_override: date | None = None,
     saturday_override: date | None = None,
-) -> tuple[date, date]:
-    """Choose target ordinary weekday and Saturday dates for timetable parsing.
+) -> tuple[date, date, frozenset[str]]:
+    """Choose weekday and Saturday dates, and any modes that must be left out.
 
     Picks the upcoming Tuesday (or most recent Tuesday within the TfL archive
     validity window) and upcoming Saturday (or most recent Saturday within the
@@ -556,6 +557,11 @@ def select_target_dates(
     where temporary timetables overlap on the same line. Explicit CLI overrides
     take precedence after day-of-week validation. Logs a warning when Trams or
     River Bus run on neither chosen date.
+
+    Trams and River Bus are optional, so when their overlapping timetables rule
+    out every date, logs a warning and leaves out as few of them as possible
+    rather than failing. A Tube or DLR overlap on every date still fails, as
+    does an override date with an overlap once the snapshot is built.
 
     Args:
         archive_path: Optional path to the TfL TransXChange zip archive used
@@ -565,11 +571,12 @@ def select_target_dates(
         saturday_override: Optional explicit Saturday date.
 
     Returns:
-        Tuple of `(weekday, saturday)`.
+        Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
+        holds `"tram"` and/or `"river_bus"` when they must be left out.
 
     Raises:
         ValueError: If an override falls on the wrong day of the week, or if
-            no valid date exists in the archive.
+            no valid date exists even without Trams and River Bus.
     """
     _validate_date_overrides(weekday_override, saturday_override)
     ref_today = today if today is not None else datetime.now(UTC).date()
@@ -584,31 +591,42 @@ def select_target_dates(
             if saturday_override is not None
             else _next_day_of_week(ref_today, 5)
         )
-        return chosen_weekday, chosen_saturday
+        return chosen_weekday, chosen_saturday, frozenset()
 
     services = inspect_tfl_archive_services(archive_path)
-    chosen_weekday = (
-        weekday_override
-        if weekday_override is not None
-        else _pick_valid_date(
-            services,
-            preferred_weekdays=_WEEKDAY_FALLBACK_ORDER,
-            today=ref_today,
-            label="weekday",
-        )
-    )
-    chosen_saturday = (
-        saturday_override
-        if saturday_override is not None
-        else _pick_valid_date(
-            services,
-            preferred_weekdays=(5,),
-            today=ref_today,
-            label="Saturday",
-        )
-    )
-    _warn_inactive_modes(services, chosen_weekday, chosen_saturday)
-    return chosen_weekday, chosen_saturday
+    first_error: ValueError | None = None
+    # Try every mode first, then leave out as few optional modes as possible.
+    for skipped in ((), ("tram",), ("river_bus",), ("tram", "river_bus")):
+        usable = [svc for svc in services if svc.mode not in skipped]
+        if not usable:
+            continue
+        try:
+            chosen_weekday = weekday_override or _pick_valid_date(
+                usable,
+                preferred_weekdays=_WEEKDAY_FALLBACK_ORDER,
+                today=ref_today,
+                label="weekday",
+            )
+            chosen_saturday = saturday_override or _pick_valid_date(
+                usable,
+                preferred_weekdays=(5,),
+                today=ref_today,
+                label="Saturday",
+            )
+        except ValueError as exc:
+            first_error = first_error or exc
+            continue
+        if skipped:
+            logger.warning(
+                "Overlapping timetables rule out every date with %s; the "
+                "snapshot will omit it.",
+                " and ".join(_OPTIONAL_MODE_LABELS[mode] for mode in skipped),
+            )
+        _warn_inactive_modes(services, chosen_weekday, chosen_saturday)
+        return chosen_weekday, chosen_saturday, frozenset(skipped)
+
+    assert first_error is not None
+    raise first_error
 
 
 def pull_tfl_daily_parquets(
@@ -2278,7 +2296,7 @@ def refresh_snapshot(
             client=client,
         )
 
-        chosen_weekday, chosen_saturday = select_target_dates(
+        chosen_weekday, chosen_saturday, skipped_modes = select_target_dates(
             resolved_tfl_archive,
             today=ref_today,
             weekday_override=weekday,
@@ -2571,6 +2589,8 @@ def refresh_snapshot(
                     tfl_archive_path=resolved_tfl_archive,
                     weekday=chosen_weekday,
                     saturday=chosen_saturday,
+                    include_trams="tram" not in skipped_modes,
+                    include_river_bus="river_bus" not in skipped_modes,
                     ejt_path=active_ejt,
                     tfl_service_status_path=active_service_status,
                     tfl_operated_path=active_operated,
