@@ -2766,6 +2766,7 @@ span:has(+ .school-options-btn) {
 }
 
 .school-options-btn {
+  position: relative;
   display: inline-grid;
   place-items: center;
   vertical-align: middle;
@@ -2780,8 +2781,7 @@ span:has(+ .school-options-btn) {
   cursor: pointer;
 }
 
-.school-options-btn:hover,
-.school-options-btn[aria-expanded="true"] {
+.school-options-btn:hover {
   background: var(--accent-primary-soft);
 }
 
@@ -2870,6 +2870,17 @@ select:focus-visible {
 }
 
 @media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .school-options .segmented-control__btn {
+    min-height: 32px;
+  }
+
+  /* Reach 44px without growing the row. */
+  .school-options-btn::after {
+    position: absolute;
+    inset: -9px;
+    content: "";
+  }
+
   /* Hide +/- zoom buttons where pinch-to-zoom is standard. */
   .map-canvas .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
     display: none;

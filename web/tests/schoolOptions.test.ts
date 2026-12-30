@@ -121,6 +121,48 @@ describe("createSchoolOptions", () => {
     expect(offered()).toEqual(["Minimum rating"]);
   });
 
+  /** Open the pop-out from a figure at this place, in a 768px tall window. */
+  function openAt(top: number, right: number) {
+    const button = mount(ALL);
+    let rect = new DOMRect(0, top, right, 20);
+    button.parentElement!.getBoundingClientRect = () => rect;
+    Object.defineProperty(panel(), "offsetHeight", { value: 150 });
+    vi.stubGlobal("innerHeight", 768);
+    button.click();
+    reportSizes();
+    return {
+      button,
+      moveTo: (next: number) => (rect = new DOMRect(0, next, right, 20)),
+    };
+  }
+  const position = () => [panel().style.left, panel().style.top];
+
+  it.each([
+    ["below the figure", 100, 300, ["200px", "125px"]],
+    ["above it when there is no room below", 700, 300, ["200px", "545px"]],
+    ["8px from the left edge", 100, 60, ["8px", "125px"]],
+  ])("opens %s", (_name, top, right, expected) => {
+    openAt(top, right);
+    expect(position()).toEqual(expected);
+  });
+
+  it.each([
+    ["below", 580, 620, "645px", "465px"],
+    ["above", 620, 580, "425px", "605px"],
+  ])(
+    "stays %s its figure until it closes",
+    (_side, from, to, held, reopened) => {
+      const { button, moveTo } = openAt(from, 300);
+      moveTo(to);
+      option("Outstanding only").click();
+      expect(position()[1]).toBe(held);
+      button.click();
+      button.click();
+      reportSizes();
+      expect(position()[1]).toBe(reopened);
+    },
+  );
+
   it("closes on Escape without the key reaching the panel behind", () => {
     const behind = vi.fn();
     window.addEventListener("keydown", behind);

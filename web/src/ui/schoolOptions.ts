@@ -125,6 +125,7 @@ export function createSchoolOptions(
     });
   }
 
+  let above: boolean | undefined; // Keep the side chosen on opening.
   function place(): void {
     if (!panel.matches(":popover-open")) return;
     // Close if the button has gone, such as when its panel closes.
@@ -132,13 +133,14 @@ export function createSchoolOptions(
     // Follow the whole figure, not the button, which moves as wording changes.
     const anchor = button.parentElement!.getBoundingClientRect();
     const below = anchor.bottom + 5;
-    const fits = below + panel.offsetHeight <= innerHeight - 8;
-    const top = fits ? below : anchor.top - panel.offsetHeight - 5;
+    above ??= below + panel.offsetHeight > innerHeight - 8;
+    const top = above ? anchor.top - panel.offsetHeight - 5 : below;
     panel.style.left = `${Math.max(8, anchor.right - panel.offsetWidth)}px`;
     panel.style.top = `${Math.max(8, top)}px`;
   }
 
   panel.addEventListener("beforetoggle", refresh);
+  panel.addEventListener("beforetoggle", () => (above = undefined));
   // Sizes change as the pop-out opens and as its button is hidden.
   const sizes = new ResizeObserver(place);
   sizes.observe(panel);
