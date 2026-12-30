@@ -581,6 +581,7 @@ fn project_table_into(
     max_access_mins: u8,
     hex_remap: Option<&[usize]>,
     out_hex_mins: &mut [u16],
+    mut out_stations: Option<&mut [Option<u16>]>,
 ) {
     let station_count = table.num_stations().min(station_mins.len());
 
@@ -603,6 +604,9 @@ fn project_table_into(
             let slot = &mut out_hex_mins[dst_idx];
             if total < *slot {
                 *slot = total;
+                if let Some(stations) = out_stations.as_deref_mut() {
+                    stations[dst_idx] = Some(station_id as u16);
+                }
             }
         }
     }
@@ -617,7 +621,14 @@ pub fn project_to_hexes_with_max_walk(
     max_walk_mins: u8,
 ) -> Vec<u16> {
     let mut hex_mins = vec![UNREACHABLE; walks.num_hexes()];
-    project_table_into(station_mins, walks, max_walk_mins, None, &mut hex_mins);
+    project_table_into(
+        station_mins,
+        walks,
+        max_walk_mins,
+        None,
+        &mut hex_mins,
+        None,
+    );
     hex_mins
 }
 
@@ -672,6 +683,7 @@ pub fn project_to_union_hexes(
         max_walk_mins,
         Some(&union_index.walk_hex_to_union),
         &mut hex_mins,
+        None,
     );
     project_table_into(
         station_mins,
@@ -679,6 +691,7 @@ pub fn project_to_union_hexes(
         max_cycle_mins,
         Some(&union_index.cycle_hex_to_union),
         &mut hex_mins,
+        None,
     );
     hex_mins
 }
@@ -1143,6 +1156,64 @@ pub fn explain_union_hex_from_results(
         rents,
         scheduled_run,
     )
+}
+
+/// Scheduled legs behind every hex, stored once per home station.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct HexRoutes {
+    /// Index into `routes` for each hex, or [`NO_ROUTE`] without a station.
+    pub hex_routes: Vec<u16>,
+    pub routes: Vec<Vec<JourneyLeg>>,
+}
+
+/// Marks a hex with no reachable station in [`HexRoutes`].
+pub const NO_ROUTE: u16 = u16::MAX;
+
+/// Collect the legs that [`explain_hex_with_max_walk`] or [`explain_union_hex`]
+/// would return for every hex, from one scheduled run.
+///
+/// Give the walking table before the cycling one, each with its map to the
+/// shared hexes, because an earlier table wins a tie.
+pub fn collect_hex_routes(
+    timetable: &Timetable,
+    delays: &DelayTable,
+    tables: &[(&WalkTable, Option<&[usize]>)],
+    num_hexes: usize,
+    query: &RaptorQuery<'_>,
+    max_access_mins: u8,
+) -> Result<HexRoutes, QueryError> {
+    let run = run_raptor(timetable, query, None)?;
+    let mut hex_mins = vec![UNREACHABLE; num_hexes];
+    let mut stations = vec![None; num_hexes];
+    for &(table, hex_remap) in tables {
+        project_table_into(
+            &run.durations,
+            table,
+            max_access_mins,
+            hex_remap,
+            &mut hex_mins,
+            Some(&mut stations),
+        );
+    }
+
+    let mut route_of_station = vec![NO_ROUTE; timetable.num_stops()];
+    let mut routes = Vec::new();
+    let hex_routes = stations
+        .into_iter()
+        .map(|station| {
+            let Some(station_id) = station else {
+                return NO_ROUTE;
+            };
+            let route = &mut route_of_station[usize::from(station_id)];
+            if *route == NO_ROUTE {
+                *route = routes.len() as u16;
+                routes.push(run.reconstruct_legs(station_id, timetable, delays));
+            }
+            *route
+        })
+        .collect();
+    Ok(HexRoutes { hex_routes, routes })
 }
 
 #[cfg(test)]
