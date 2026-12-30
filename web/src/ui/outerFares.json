@@ -1,0 +1,3595 @@
+{
+ "source": "https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder",
+ "readOn": "2026-12-30",
+ "noContactless": "Addlestone; Aldermaston; Aldershot; Aldrington; Althorne; Alton; Amberley; Arlesey; Ascot; Ash; Ash Vale; Ashurst (Kent); Ashwell & Morden; Aspley Guise; Audley End; Aylesford; Bagshot; Balcombe; Barming; Basingstoke; Battlesbridge; Bearsted; Bedford; Bedford St Johns; Beltring; Bentley (Hants); Betchworth; Biggleswade; Billingshurst; Blackwater; Bookham; Borough Green & Wrotham; Bow Brickhill; Bracknell; Braintree; Braintree Freeport; Bramley (Hants); Brookwood; Burgess Hill; Burnham-on-Crouch; Buxted; Byfleet & New Haw; Camberley; Charing (Kent); Chatham; Chertsey; Chilworth; Cholsey; Christs Hospital; Clandon; Claygate; Cobham & Stoke d'Abernon; Cooksbridge; Cowden; Crawley; Cressing; Crowborough; Crowthorne; Cuxton; Dorking Deepdene; Dorking West; Earley; East Farleigh; East Malling; Edenbridge; Edenbridge Town; Effingham Junction; Elsenham; Eridge; Esher; Etchingham; Falmer; Farnborough (Main); Farnborough North; Farncombe; Farnham; Farningham Road; Faversham; Faygate; Fenny Stratford; Fleet; Flitwick; Foxton; Frant; Frimley; Gillingham (Kent); Glynde; Godalming; Godstone; Gomshall; Goring & Streatley; Gravesend; Great Chesterford; Greenhithe for Bluewater; Guildford; Haddenham & Thame Parkway; Halling; Harrietsham; Haslemere; Hassocks; Haywards Heath; Headcorn; Hersham; Hever; High Brooms; Higham; Hildenborough; Hinchley Wood; Hollingbourne; Holmwood; Hook; Horsham; Horsley; Hove; Ifield; Kelvedon; Kempston Hardwick; Kemsing; Kemsley; Leigh (Kent); Lenham; Lewes; Lidlington; Liphook; Liss; Littlehaven; London Road (Brighton); London Road (Guildford); Longcross; Longfield; Maidstone Barracks; Maidstone East; Maidstone West; Marden; Martins Heron; Meldreth; Meopham; Midgham; Milford (Surrey); Millbrook (Beds); Milton Keynes Central; Mortimer; Moulsecoomb; New Hythe; Newington; Newport (Essex); North Camp; North Fambridge; Northfleet; Nutfield; Ockley; Oxshott; Paddock Wood; Pangbourne; Penshurst; Pluckley; Plumpton; Portslade; Preston Park; Pulborough; Queenborough; Rainham (Kent); Reading Green Park; Reading West; Ridgmont; Robertsbridge; Rochester; Royston; Sandhurst; Sandy; Shalford (Surrey); Sheerness-on-Sea; Shelford (Cambs); Shepreth; Sittingbourne; Snodland; Sole Street; South Woodham Ferrers; Southminster; Staplehurst; Stewartby; Stone Crossing; Stonegate; Strood; Sunningdale; Swale; Swanscombe; Teynham; Theale; Three Bridges; Tilehurst; Tonbridge; Tunbridge Wells; Uckfield; Wadhurst; Walton-on-Thames; Wanborough; Warnham; Wateringbury; West Byfleet; West Malling; Weybridge; White Notley; Whittlesford Parkway; Winchfield; Winnersh; Winnersh Triangle; Witley; Wivelsfield; Woburn Sands; Woking; Wokingham; Worplesdon; Yalding",
+ "stations": {
+  "Amersham": {
+   "trains": {
+    "12.7/8 away": "Aylesbury Vale Parkway",
+    "11.1/7.2 away": "Aylesbury",
+    "9.6/6.2 away": "Stoke Mandeville",
+    "8.8/5.3 home": "Marylebone",
+    "7.8/5 away": "Wendover",
+    "5.9/4.2 away": "Great Missenden",
+    "3.7/2.4": "Harrow-on-the-Hill",
+    "2.4/2.2": "Chorleywood; Rickmansworth",
+    "2.3/2.1": "Chalfont & Latimer"
+   },
+   "tubeZone1": "8.8/5.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "8.8/5.3": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "8.8/5.3 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "8.8/5.3"
+  },
+  "Apsley": {
+   "trains": {
+    "15.2/8.9 away": "Bletchley",
+    "13.3/9.5 home": "Euston",
+    "11.9/6.8 away": "Leighton Buzzard",
+    "9.6/5.6 away": "Cheddington",
+    "8.1/5.4 home": "Harrow & Wealdstone",
+    "6.7/4.1 away": "Tring",
+    "5.9/3.7 home": "Bushey",
+    "4.9/3.2 home": "Watford Junction",
+    "4.7/3 away": "Berkhamsted",
+    "3.5/2.3 home": "Kings Langley",
+    "2.9/2.2 away": "Hemel Hempstead"
+   },
+   "tubeZone1": "16.2/12.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.1/12.6 home": "Golders Green; Tooting Bec",
+    "16.8/12.4 home": "Canary Wharf; Hammersmith",
+    "16.2/12.3 home": "Farringdon; Liverpool Street",
+    "13.3/9.5 home": "Moorgate"
+   },
+   "canaryWharf": "16.8/12.4 home"
+  },
+  "Ashford (Surrey)": {
+   "trains": {
+    "10.6/7.2 home": "Vauxhall; Waterloo",
+    "8.6/6 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "7.4/5.1 home": "Putney",
+    "6.9/4.7 home": "Barnes; Barnes Bridge; Chiswick",
+    "6.8/4.7 home": "Kew Bridge; Mortlake",
+    "6/4.1 home": "North Sheen",
+    "6/4.1 never": "Windsor & Eton Riverside",
+    "5.8/4 home": "Brentford; Richmond (London); Syon Lane",
+    "5.1/3.6 home": "Isleworth; St Margarets (London); Twickenham",
+    "5.1/3.6 never": "Datchet",
+    "4.7/3.4 home": "Hounslow",
+    "4.7/3.4 never": "Sunnymeads; Virginia Water",
+    "4.5/3 home": "Whitton",
+    "4.5/3 never": "Wraysbury",
+    "3.6/2.4 never": "Egham",
+    "3.4/2.3 home": "Feltham",
+    "2.7/1.9 never": "Staines"
+   },
+   "tubeZone1": "13.5/10 home",
+   "tubeStations": {
+    "14.4/10.3 home": "Golders Green; Tooting Bec",
+    "14.1/10.1 home": "Canary Wharf; Hammersmith",
+    "13.5/10 home": "Liverpool Street; Moorgate",
+    "10.6/7.2 home": "Farringdon"
+   },
+   "canaryWharf": "14.1/10.1 home"
+  },
+  "Ashtead": {
+   "trains": {
+    "9.2/6.3 home": "Vauxhall; Victoria; Waterloo",
+    "6.9/4.3 home": "Earlsfield; Wimbledon",
+    "6.6/4.2 home": "Mitcham Junction",
+    "6.4/4.4 home": "Clapham Junction",
+    "5.8/3.4 home": "Hackbridge",
+    "5.8/3.8 home": "Raynes Park",
+    "5.3/3.6 home": "Motspur Park",
+    "5.2/3.1 home": "Carshalton",
+    "4.7/3.2 home": "Worcester Park",
+    "4.6/2.8 never": "Dorking",
+    "4.6/3.2 home": "Stoneleigh",
+    "4.5/2.7 never": "Box Hill & Westhumble",
+    "4.3/2.8 home": "Cheam; Sutton (London)",
+    "3.3/2.3 never": "Epsom",
+    "3.1/2.1 never": "Leatherhead",
+    "2.7/1.9 home": "Ewell East; Ewell West"
+   },
+   "tubeZone1": "12.1/9.1 home",
+   "tubeStations": {
+    "13/9.4 home": "Golders Green; Tooting Bec",
+    "12.7/9.2 home": "Canary Wharf; Hammersmith",
+    "12.1/9.1 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "12.7/9.2"
+  },
+  "Aylesbury": {
+   "trains": {
+    "21.7/14.7 home": "Marylebone",
+    "21.6/13.3 home": "Northolt Park; Sudbury & Harrow Road; Sudbury Hill Harrow; Wembley Stadium",
+    "20.6/12.3 home": "South Ruislip; West Ruislip",
+    "19.1/11.6 home": "Denham",
+    "18.7/11.2 home": "Denham Golf Club",
+    "17.1/10.3 home": "Gerrards Cross",
+    "14.6/9.5 home": "Seer Green",
+    "14/10.2 home": "Harrow-on-the-Hill",
+    "13.5/8.9 home": "Beaconsfield",
+    "12.4/8.9 home": "Rickmansworth",
+    "12.2/7.9 home": "Chorleywood",
+    "11.2/7.8 home": "Chalfont & Latimer",
+    "7.4/5.4 home": "Great Missenden",
+    "6.4/5.9 home": "High Wycombe",
+    "5.3/4.9 home": "Saunderton",
+    "4.5/2.6 away": "Aylesbury Vale Parkway",
+    "3.8/3.2 home": "Stoke Mandeville",
+    "3.8/3.7 home": "Princes Risborough",
+    "3.2/3.1 home": "Monks Risborough",
+    "3/2.9 home": "Little Kimble"
+   },
+   "tubeZone1": "24.6/17.5 home",
+   "tubeStations": {
+    "25.5/17.8": "Golders Green; Tooting Bec",
+    "25.2/17.6 home": "Canary Wharf; Hammersmith",
+    "24.6/17.5 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "25.2/17.6"
+  },
+  "Aylesbury Vale Parkway": {
+   "trains": {
+    "23.4/15.2 home": "Marylebone",
+    "16/11.6 home": "Harrow-on-the-Hill",
+    "14.4/9.9 home": "Rickmansworth",
+    "14.3/8.9 home": "Chorleywood",
+    "13.5/8.1 home": "Chalfont & Latimer",
+    "9.3/6 home": "Great Missenden",
+    "7/4.7 home": "Wendover",
+    "5.5/4.1 home": "Stoke Mandeville"
+   },
+   "tubeZone1": "26.3/18 home",
+   "tubeStations": {
+    "27.2/18.3": "Golders Green; Tooting Bec",
+    "26.9/18.1 home": "Canary Wharf; Hammersmith",
+    "26.3/18 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "26.9/18.1"
+  },
+  "Baldock": {
+   "trains": {
+    "28.3/16.4": "Gatwick Airport",
+    "19.3/15.9": "East Croydon",
+    "17.8/12.3 home": "Blackfriars; City Thameslink; Farringdon; London Bridge",
+    "16.8/11.3 home": "Kings Cross; St Pancras",
+    "15.6/10.9 home": "Finsbury Park",
+    "15.4/10.5 home": "Alexandra Palace",
+    "11.5/9.2 home": "New Barnet",
+    "8.8/7.2 home": "Potters Bar",
+    "7.6/5.4 home": "Welwyn Garden City",
+    "7.6/6 home": "Hatfield (Herts)",
+    "6.6/5 home": "Welwyn North",
+    "4.9/3.8 home": "Knebworth",
+    "3.8/2.6 home": "Stevenage",
+    "3/2.3 home": "Hitchin",
+    "2.2/1.7 home": "Letchworth Garden City"
+   },
+   "tubeZone1": "19.7/14.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.6/14.4 home": "Golders Green; Tooting Bec",
+    "20.3/14.2 home": "Canary Wharf; Hammersmith",
+    "19.7/14.1 home": "Liverpool Street",
+    "17.8/12.3 home": "Farringdon",
+    "16.8/11.3 home": "Moorgate"
+   },
+   "canaryWharf": "20.3/14.2 home"
+  },
+  "Basildon": {
+   "trains": {
+    "9.5/8.2 home": "Fenchurch Street",
+    "9.3/8 home": "Limehouse",
+    "8.8/7.7 home": "West Ham",
+    "7.7/6.7 home": "Barking",
+    "6.5/5.5 never": "Shoeburyness; Thorpe Bay",
+    "6.3/4.6 never": "Southend Central; Southend East; Westcliff",
+    "6.2/5.4 home": "Upminster",
+    "5.7/4.7": "Chafford Hundred; Ockendon",
+    "5.7/4.7 never": "Grays",
+    "4.2/3.3 never": "Benfleet; Chalkwell; Leigh-on-Sea",
+    "3.1/2.5 never": "Laindon; Pitsea; West Horndon"
+   },
+   "tubeZone1": "12.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.3/11.3 home": "Golders Green; Tooting Bec",
+    "13/11.1 home": "Canary Wharf; Hammersmith",
+    "12.5/11 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13/11.1 home"
+  },
+  "Bat & Ball": {
+   "trains": {
+    "19.2/10.7": "New Barnet; New Southgate; Oakleigh Park",
+    "18.1/13.1": "Hatfield (Herts); Potters Bar; Welwyn Garden City",
+    "16.1/10.2": "Alexandra Palace; Finsbury Park",
+    "15.8/10.7": "Hadley Wood",
+    "15.3/8.4 home": "Blackfriars; City Thameslink; Farringdon",
+    "11.5/6.4 home": "Nunhead; Peckham Rye",
+    "10.7/5.3": "Catford",
+    "10.7/5.3 home": "Bellingham; Crofton Park",
+    "10.4/5.4 home": "Beckenham Hill; Ravensbourne",
+    "10.1/5.1 home": "Shortlands",
+    "9.6/4.9 home": "Bromley South",
+    "8.6/4.6 home": "Bickley",
+    "7.9/4.2 home": "St Mary Cray",
+    "6.4/3.5 never": "Swanley",
+    "5/2.9 never": "Eynsford",
+    "3.9/2.7 never": "Shoreham (Kent)",
+    "2.9/2.1 never": "Sevenoaks",
+    "2.7/2.2 never": "Otford"
+   },
+   "tubeStations": {
+    "19.1/11.5": "Golders Green; Tooting Bec",
+    "19.1/11.5 home": "Moorgate",
+    "18.8/11.3": "Canary Wharf; Hammersmith",
+    "18.2/11.2 home": "Liverpool Street",
+    "15.3/8.4 home": "Farringdon"
+   },
+   "canaryWharf": "18.8/11.3"
+  },
+  "Bayford": {
+   "trains": {
+    "10.5/7.5 home": "Kings Cross; Moorgate; Old Street",
+    "9.7/7.2": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "6.3/6": "Alexandra Palace; Harringay; Hornsey",
+    "5.8/5 away": "Stevenage",
+    "5.2/5": "Bowes Park; Palmers Green; Winchmore Hill",
+    "4.2/4": "Enfield Chase; Gordon Hill; Grange Park",
+    "4.1/3.8": "Crews Hill",
+    "3.2/2.6 away": "Watton-at-Stone",
+    "2.4/2": "Cuffley; Hertford North"
+   },
+   "tubeZone1": "13.4/10.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.3": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "10.5/7.5 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "10.5/7.5"
+  },
+  "Beaconsfield": {
+   "trains": {
+    "16/11.4 home": "Marylebone",
+    "12.2/8.1 home": "Wembley Stadium",
+    "11.9/7.7 away": "Little Kimble",
+    "11.7/7.9 home": "Sudbury & Harrow Road",
+    "11.2/7.3 home": "Sudbury Hill Harrow",
+    "11.1/6.9 away": "Monks Risborough",
+    "10.5/7 home": "Northolt Park",
+    "9.2/6.4 away": "Princes Risborough",
+    "7.6/5.3 away": "Saunderton",
+    "6.2/4.4 home": "Denham",
+    "6.1/4.4 home": "Denham Golf Club",
+    "5.2/4.1 away": "High Wycombe",
+    "5/4 home": "Gerrards Cross",
+    "4.1/3 home": "Seer Green"
+   },
+   "tubeStations": {
+    "19.8/14.5 home": "Golders Green; Tooting Bec",
+    "19.5/14.3 home": "Hammersmith",
+    "18.9/14.2 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Beaulieu Park": {
+   "trains": {
+    "21.3/14 never": "Liverpool Street",
+    "17.7/11.3 home": "Stratford (London)",
+    "14.6/9.3 never": "Seven Kings",
+    "12.3/8.5 never": "Romford",
+    "6.6/6.3 never": "Shenfield",
+    "5.6/5.1 never": "Ingatestone",
+    "4.5/4.4 never": "Witham (Essex)",
+    "2.6/2 never": "Hatfield Peverel",
+    "2.5/2": "Chelmsford"
+   },
+   "tubeZone1": "21.2/14.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "21.5/14.4": "Golders Green; Tooting Bec",
+    "21.3/14 never": "Moorgate",
+    "21.2/14.2": "Hammersmith",
+    "21.2/14.2 home": "Farringdon"
+   }
+  },
+  "Benfleet": {
+   "trains": {
+    "12.5/10.7 home": "Stratford (London)",
+    "11.7/9.4 home": "Fenchurch Street; Liverpool Street",
+    "11.1/8.9 home": "Limehouse",
+    "10.4/8.7 home": "West Ham",
+    "9.7/7.8 home": "Barking",
+    "8.7/6.9 home": "Dagenham Dock",
+    "7.6/6.3 home": "Rainham (London); Upminster",
+    "6.1/4.6 never": "Chafford Hundred; Grays; Ockendon; Purfleet; Tilbury Town; West Horndon",
+    "4.2/3.3 never": "East Tilbury; Laindon; Stanford-le-Hope",
+    "2.8/2.6 never": "Pitsea; Shoeburyness; Thorpe Bay",
+    "2.7/2.2 never": "Southend Central; Southend East; Westcliff",
+    "2.6/2.2 never": "Chalkwell; Leigh-on-Sea"
+   },
+   "tubeZone1": "14.7/12.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.5/12.5 home": "Golders Green; Tooting Bec",
+    "15.2/12.3 home": "Canary Wharf; Hammersmith",
+    "14.7/12.2 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.2/12.3 home"
+  },
+  "Berkhamsted": {
+   "trains": {
+    "14.9/11 home": "Euston",
+    "12.2/7.4 away": "Bletchley",
+    "10.7/6.3 home": "Harrow & Wealdstone",
+    "8.8/5.4 away": "Leighton Buzzard",
+    "7.8/5 home": "Bushey",
+    "7.2/4.6 home": "Watford Junction",
+    "6.7/4.1 away": "Cheddington",
+    "6/3.8 home": "Kings Langley",
+    "4.1/2.7 away": "Tring",
+    "4/2.7 home": "Hemel Hempstead"
+   },
+   "tubeZone1": "17.8/13.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "18.7/14.1 home": "Golders Green; Tooting Bec",
+    "18.4/13.9 home": "Canary Wharf; Hammersmith",
+    "17.8/13.8 home": "Farringdon; Liverpool Street",
+    "14.9/11 home": "Moorgate"
+   },
+   "canaryWharf": "18.4/13.9 home"
+  },
+  "Billericay": {
+   "trains": {
+    "15.5/10.7 never": "Liverpool Street",
+    "12.7/8.5 home": "Stratford (London)",
+    "8/5.8 never": "Romford",
+    "7.7/6.7 never": "Southend Victoria",
+    "7.6/6.1 never": "Prittlewell; Southend Airport",
+    "6.9/5.8": "Rochford",
+    "6/5.6 never": "Hockley",
+    "5.4/5 never": "Rayleigh",
+    "4.2/3.8 never": "Shenfield",
+    "3.7/3.6 never": "Wickford"
+   },
+   "tubeZone1": "16.2/12 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.5/11.6": "Golders Green; Tooting Bec",
+    "16.2/11.4": "Hammersmith",
+    "15.5/10.7 never": "Moorgate"
+   },
+   "canaryWharf": "14.8/10.6"
+  },
+  "Bishops Stortford": {
+   "trains": {
+    "17.8/14": "Lea Bridge",
+    "17.1/13.9 never": "Liverpool Street",
+    "15/10.1 never": "Stratford (London)",
+    "14.4/10 never": "Northumberland Park; Seven Sisters",
+    "14.4/10.1 home": "Tottenham Hale",
+    "13/9.2 never": "Meridian Water",
+    "12.1/9.2 never": "Ponders End",
+    "11/9.2 never": "Brimsdown",
+    "10.6/9.1 never": "Enfield Lock",
+    "8.2/6.7 never": "Waltham Cross",
+    "7.9/6.3 never": "Cheshunt",
+    "7.1/6.2 never": "Broxbourne",
+    "6/5.3": "Roydon",
+    "4.7/4 never": "Harlow Mill",
+    "4.7/4.6": "Harlow Town",
+    "4.6/4.4 never": "Stansted Airport",
+    "3.9/3": "Sawbridgeworth",
+    "1.9/1.8 never": "Stansted Mountfitchet"
+   },
+   "tubeStations": {
+    "18.2/13.2": "Golders Green; Tooting Bec",
+    "18.2/13.2 home": "Farringdon; Hammersmith",
+    "18.2/13.3 home": "Moorgate",
+    "16.5/12.1 never": "Canary Wharf"
+   },
+   "canaryWharf": "16.7/12.4"
+  },
+  "Bletchley": {
+   "trains": {
+    "25.5/11.6 home": "Euston",
+    "21.6/12.9 home": "Harrow & Wealdstone",
+    "18.9/11.1 home": "Bushey",
+    "18.5/10.9 home": "Watford Junction",
+    "16.2/9.5 home": "Kings Langley",
+    "14.9/8.7 home": "Hemel Hempstead",
+    "10.2/5.9 home": "Tring",
+    "7.5/4.6 home": "Cheddington",
+    "5.7/3.7 home": "Leighton Buzzard"
+   },
+   "tubeZone1": "28.4/14.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "29.3/14.7 home": "Golders Green; Tooting Bec",
+    "29/14.5 never": "Canary Wharf; Hammersmith",
+    "28.4/14.4 home": "Farringdon; Liverpool Street",
+    "25.5/11.6 home": "Moorgate"
+   },
+   "canaryWharf": "29/14.5 never"
+  },
+  "Bourne End": {
+   "trains": {
+    "16.7/10.1 home": "Paddington",
+    "2.7/2.6 never": "Maidenhead",
+    "2.6/2.3 never": "Furze Platt",
+    "2.4/2.2 never": "Marlow",
+    "2.2/2 never": "Cookham"
+   },
+   "tubeZone1": "19.6/12.9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.5/13.2 home": "Golders Green; Tooting Bec",
+    "20.2/13 home": "Canary Wharf; Hammersmith",
+    "19.6/12.9 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "20.2/13 home"
+  },
+  "Box Hill & Westhumble": {
+   "trains": {
+    "14.6/7.9 home": "Vauxhall; Victoria; Waterloo",
+    "11.7/7.2 home": "Clapham Junction",
+    "9.8/7.5 home": "Balham; Mitcham Eastfields",
+    "9.4/6.1 home": "Earlsfield; Wimbledon",
+    "9.3/6 home": "Raynes Park",
+    "8.9/5.9 home": "Hackbridge; Mitcham Junction",
+    "8.3/5.3 home": "Carshalton; Cheam; Sutton (London)",
+    "8/5.5 home": "Motspur Park",
+    "7.5/5 home": "Worcester Park",
+    "5.9/3.9 home": "Stoneleigh",
+    "5.7/3.7 home": "Ewell East; Ewell West",
+    "5.6/3.1 never": "Epsom",
+    "3.5/2.4 never": "Leatherhead",
+    "2.3/1.6 never": "Dorking"
+   },
+   "tubeZone1": "17.5/10.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "18.4/11 home": "Golders Green; Tooting Bec",
+    "18.1/10.8 home": "Canary Wharf; Hammersmith",
+    "17.5/10.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "18.1/10.8"
+  },
+  "Brentwood": {
+   "trains": {
+    "11.2/7.7 home": "Bond Street (Elizabeth line); Farringdon; Liverpool Street; Tottenham Court Road (Elizabeth line)",
+    "9.2/6.1": "Whitechapel",
+    "7.8/4.7": "Forest Gate; Maryland; Stratford (London)",
+    "5.1/3.4": "Goodmayes; Ilford; Manor Park; Seven Kings",
+    "4.2/3.4": "Chadwell Heath",
+    "3.4/3.1": "Gidea Park; Harold Wood; Romford",
+    "2.1/2": "Shenfield"
+   },
+   "direct": {
+    "20.8/17.3": "Heathrow Terminal 4; Heathrow Terminal 5; Heathrow Terminals 2 & 3",
+    "11.2/7.7": "Acton Main Line; Ealing Broadway; Hanwell; Hayes & Harlington; Southall; West Ealing"
+   },
+   "tubeZone1": "11.2/7.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "11.2/7.7": "Golders Green; Hammersmith; Tooting Bec",
+    "11.2/7.7 home": "Farringdon; Liverpool Street; Moorgate",
+    "9.2/6.1": "Canary Wharf"
+   },
+   "canaryWharf": "9.2/6.1"
+  },
+  "Bricket Wood": {
+   "trains": {
+    "11.6/8.2 home": "Euston",
+    "3.8/2.8 never": "St Albans Abbey",
+    "3.7/2.8 never": "Watford Junction",
+    "3.6/2.3 never": "Watford North",
+    "3.2/2.2 never": "Garston (Herts); Park Street",
+    "2.2/1.9 never": "How Wood (Herts)"
+   },
+   "tubeZone1": "14.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.4/11.3 home": "Golders Green; Tooting Bec",
+    "15.1/11.1 home": "Canary Wharf; Hammersmith",
+    "14.5/11 home": "Farringdon; Liverpool Street",
+    "11.6/8.2 home": "Moorgate"
+   },
+   "canaryWharf": "15.1/11.1 home"
+  },
+  "Brookmans Park": {
+   "trains": {
+    "9.5/6.2 home": "Kings Cross; Moorgate; Old Street",
+    "8.7/5.3": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "5.3/5.2": "Alexandra Palace; Harringay; Hornsey",
+    "4.2/4.1": "New Southgate; Oakleigh Park",
+    "3.9/3.5": "New Barnet",
+    "3.7/3.2": "Hadley Wood",
+    "2.7/2.2": "Hatfield (Herts)",
+    "2.1/1.4": "Welham Green",
+    "1.8/1.7": "Potters Bar"
+   },
+   "tubeZone1": "12.4/9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "12.4/9": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "9.5/6.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "9.5/6.2"
+  },
+  "Broxbourne": {
+   "trains": {
+    "14.5/9.2 never": "Stansted Airport",
+    "10.6/8 home": "Liverpool Street",
+    "9.3/6.5": "Hackney Downs",
+    "7.6/5.3": "Northumberland Park; Tottenham Hale",
+    "7.3/6.3 never": "Stansted Mountfitchet",
+    "6.7/4.9 never": "Sawbridgeworth",
+    "6.2/4.5": "Meridian Water",
+    "5.3/4.3 never": "Harlow Mill",
+    "5.1/3.8": "Brimsdown; Ponders End",
+    "4.7/3.2": "Enfield Lock",
+    "4.7/3.8 never": "Harlow Town",
+    "4.1/2.4": "Waltham Cross",
+    "4.1/3": "Roydon",
+    "3.5/2.4": "Cheshunt",
+    "2.8/1.9": "Hertford East; Rye House; St Margarets (Herts); Ware"
+   },
+   "direct": {
+    "7.6/5.3": "Lea Bridge"
+   },
+   "tubeZone1": "13.4/10.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.8": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/8 home": "Farringdon; Liverpool Street; Moorgate",
+    "9.3/6.6": "Canary Wharf"
+   }
+  },
+  "Burnham (Berks)": {
+   "trains": {
+    "15.3/10.3 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "12.4/7.5 home": "Paddington",
+    "9.9/5.5 home": "Acton Main Line",
+    "9.7/5.4 home": "Ealing Broadway",
+    "7/4.4 home": "Southall",
+    "6.7/3.9 home": "Hayes & Harlington",
+    "6/5.4 away": "Reading",
+    "5.8/3 home": "Iver",
+    "5.2/3.3 home": "West Drayton",
+    "4.6/2.6 home": "Langley (Berks)",
+    "4.5/3.9 away": "Twyford",
+    "2.6/2.2 away": "Maidenhead",
+    "2.4/2.3 home": "Slough",
+    "2.3/1.9 away": "Taplow"
+   },
+   "direct": {
+    "16.2/10.6 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "15.9/10.4 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "15.3/10.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/10.6 home": "Golders Green; Tooting Bec",
+    "15.9/10.4 home": "Canary Wharf; Hammersmith",
+    "15.3/10.3 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.9/10.4 home"
+  },
+  "Bushey": {
+   "trains": {
+    "16/9.4 away": "Leighton Buzzard",
+    "13.2/7.8 away": "Cheddington",
+    "10.3/5.9 away": "Tring",
+    "8.3/5.2 home": "Euston",
+    "6.1/3.8 away": "Hemel Hempstead",
+    "5.9/3.8 home": "Kensal Green; Kilburn High Road; Queens Park (London); South Hampstead",
+    "5.1/2.5 home": "Harlesden; Stonebridge Park; Willesden Junction",
+    "4.4/3 away": "Kings Langley",
+    "4.2/2.4 home": "Kenton; North Wembley; South Kenton; Wembley Central",
+    "3.4/2.4 home": "Harrow & Wealdstone; Headstone Lane",
+    "3.1/2.3 home": "Hatch End",
+    "2.3/2.1 away": "Watford Junction",
+    "2.3/2.1 home": "Carpenders Park",
+    "2.1/2 away": "Watford High Street"
+   },
+   "tubeZone1": "8.7/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "8.7/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "8.7/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "8.7/5.2"
+  },
+  "Carpenders Park": {
+   "trains": {
+    "6.8/5.2 home": "Euston",
+    "5.2/3.7 home": "Kensal Green; Kilburn High Road; Queens Park (London); South Hampstead",
+    "4.2/2.5 home": "Harlesden; Stonebridge Park; Willesden Junction",
+    "3.4/2.4 home": "Kenton; North Wembley; South Kenton; Wembley Central",
+    "3.1/2.4 home": "Harrow & Wealdstone; Headstone Lane",
+    "2.4/2.2 away": "Watford Junction",
+    "2.3/2.1 away": "Watford High Street",
+    "2.3/2.1 home": "Hatch End"
+   },
+   "tubeZone1": "7.1/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "7.1/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "7.1/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "7.1/5.2"
+  },
+  "Chafford Hundred": {
+   "trains": {
+    "8.6/6.9 never": "Shoeburyness; Thorpe Bay",
+    "7.7/6.6 home": "Fenchurch Street",
+    "7.5/6.2 never": "Southend Central; Southend East; Westcliff",
+    "6.9/5.9": "Limehouse",
+    "6.7/5.7": "West Ham",
+    "6.1/4.6 never": "Chalkwell; Leigh-on-Sea",
+    "5.8/4.9": "Barking",
+    "5.7/4.7": "Laindon",
+    "4.8/4.2 never": "Pitsea",
+    "4.3/3.7 never": "East Tilbury; Stanford-le-Hope",
+    "4.2/3.7": "West Horndon",
+    "3.9/3.2": "Upminster",
+    "3.8/3.2": "Grays; Ockendon",
+    "3/2.7 never": "Tilbury Town"
+   },
+   "tubeZone1": "10.6/9.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "10.6/9.4": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/9.4 home": "Farringdon; Liverpool Street; Moorgate",
+    "6.9/5.9": "Canary Wharf"
+   },
+   "canaryWharf": "6.9/5.9"
+  },
+  "Chalfont & Latimer": {
+   "trains": {
+    "8.7/5.2 home": "Marylebone",
+    "8.1/5 away": "Wendover",
+    "6.8/4.6 away": "Great Missenden",
+    "3.4/2.4": "Harrow-on-the-Hill",
+    "2.3/2.1": "Chorleywood; Rickmansworth"
+   },
+   "tubeZone1": "8.7/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "8.7/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "8.7/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "8.7/5.2"
+  },
+  "Chalkwell": {
+   "trains": {
+    "12.5/10.7 home": "Stratford (London)",
+    "11.7/9.4 home": "Fenchurch Street; Liverpool Street",
+    "11.1/8.9 home": "Limehouse",
+    "10.4/8.7 home": "West Ham",
+    "9.7/7.8 home": "Barking",
+    "8.7/6.9 home": "Dagenham Dock",
+    "7.6/6.3 home": "Rainham (London); Upminster",
+    "6.1/4.6 never": "Grays; Ockendon; Purfleet; Tilbury Town; West Horndon",
+    "4.2/3.3 never": "East Tilbury; Laindon; Pitsea; Stanford-le-Hope",
+    "2.8/2.6 never": "Shoeburyness; Thorpe Bay",
+    "2.7/2.2 never": "Southend Central; Southend East; Westcliff",
+    "2.6/2.1 never": "Leigh-on-Sea"
+   },
+   "tubeZone1": "14.7/12.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.5/12.5 home": "Golders Green; Tooting Bec",
+    "15.2/12.3 home": "Canary Wharf; Hammersmith",
+    "14.7/12.2 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.2/12.3 home"
+  },
+  "Cheddington": {
+   "trains": {
+    "16.6/11.3 home": "Euston",
+    "15.4/9.4 home": "Harrow & Wealdstone",
+    "12.2/7.4 home": "Watford Junction",
+    "10.8/6.2 home": "Kings Langley",
+    "8.4/5.3 home": "Hemel Hempstead",
+    "4.8/3 home": "Tring",
+    "4.7/3 away": "Leighton Buzzard"
+   },
+   "tubeZone1": "19.5/14.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/14.4 home": "Golders Green; Tooting Bec",
+    "20.1/14.2 home": "Canary Wharf; Hammersmith",
+    "19.5/14.1 home": "Farringdon; Liverpool Street",
+    "16.6/11.3 home": "Moorgate"
+   },
+   "canaryWharf": "20.1/14.2 home"
+  },
+  "Chelmsford": {
+   "trains": {
+    "19/12.9 never": "Liverpool Street",
+    "15.6/9.9 home": "Stratford (London)",
+    "13/8.5 never": "Seven Kings",
+    "5.4/5.1 never": "Shenfield; Witham (Essex)",
+    "4.6/4.3 never": "Ingatestone",
+    "4.1/3.9 never": "Hatfield Peverel"
+   },
+   "tubeZone1": "19.1/12.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.4/13": "Golders Green; Tooting Bec",
+    "19.1/12.8": "Hammersmith",
+    "19.1/12.8 home": "Farringdon",
+    "19/12.9 never": "Moorgate"
+   }
+  },
+  "Cheshunt": {
+   "trains": {
+    "16.3/10.1 never": "Stansted Airport",
+    "8.7/5.2 home": "Liverpool Street",
+    "8/7.2 never": "Stansted Mountfitchet",
+    "7.8/6.1 never": "Sawbridgeworth",
+    "7.1/4.2": "Bethnal Green; Cambridge Heath (London); Hackney Downs; London Fields; Rectory Road; Stoke Newington",
+    "6.8/4.8 never": "Harlow Mill",
+    "5.8/4.4": "Harlow Town",
+    "5.4/3.3": "Bruce Grove; Northumberland Park; Seven Sisters; Stamford Hill; Tottenham Hale; White Hart Lane",
+    "5.2/4.2": "Roydon",
+    "4.2/3.3": "Edmonton Green; Meridian Water; Silver Street",
+    "3.5/2.4": "Hertford East; Rye House; St Margarets (Herts); Ware",
+    "3.4/2.5": "Brimsdown; Ponders End; Southbury",
+    "3.1/2.3": "Enfield Lock; Turkey Street",
+    "2.3/2.1": "Theobalds Grove; Waltham Cross"
+   },
+   "direct": {
+    "5.4/3.3": "Lea Bridge"
+   },
+   "tubeZone1": "8.7/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "8.7/5.2": "Golders Green; Hammersmith; Tooting Bec",
+    "8.7/5.2 home": "Farringdon; Liverpool Street; Moorgate",
+    "7.1/4.2": "Canary Wharf"
+   }
+  },
+  "Chorleywood": {
+   "trains": {
+    "8/5 away": "Great Missenden",
+    "7.1/5.2 home": "Marylebone",
+    "3.1/2.4": "Harrow-on-the-Hill",
+    "2.1/2": "Rickmansworth"
+   },
+   "tubeZone1": "7.1/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "7.1/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "7.1/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "7.1/5.2"
+  },
+  "Cookham": {
+   "trains": {
+    "16/9.5 home": "Paddington",
+    "2.7/2.4 never": "Marlow",
+    "2.4/2.2 never": "Maidenhead",
+    "2.2/2 never": "Furze Platt"
+   },
+   "tubeZone1": "18.9/12.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.8/12.6 home": "Golders Green; Tooting Bec",
+    "19.5/12.4 home": "Canary Wharf; Hammersmith",
+    "18.9/12.3 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "19.5/12.4 home"
+  },
+  "Cuffley": {
+   "trains": {
+    "9.4/6.4 home": "Kings Cross; Moorgate; Old Street",
+    "7.9/5.4 away": "Stevenage",
+    "7.3/5.3": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "4.9/3.8 away": "Watton-at-Stone",
+    "4.8/4.2": "Alexandra Palace; Harringay; Hornsey",
+    "4.1/3.6": "Bowes Park; Palmers Green; Winchmore Hill",
+    "3.6/3": "Enfield Chase; Gordon Hill; Grange Park",
+    "3.5/3.1": "Hertford North",
+    "2.2/2": "Crews Hill"
+   },
+   "tubeZone1": "12.3/9.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "12.3/9.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "9.4/6.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "9.4/6.4"
+  },
+  "Dartford": {
+   "trains": {
+    "31.2/19.2": "Harlington (Beds)",
+    "26.4/16.8": "Leagrave; Luton",
+    "9.6/5.7 home": "Blackfriars; Cannon Street; Charing Cross; London Bridge; Victoria; Waterloo East",
+    "6.5/4.2": "Deptford; New Cross; St Johns (London)",
+    "5.8/3.7": "Blackheath; Charlton; Greenwich; Hither Green; Kidbrooke; Lee; Lewisham; Maze Hill; Westcombe Park; Woolwich Dockyard",
+    "4.8/3.7": "Abbey Wood (London); Albany Park; Belvedere; Bexleyheath; Eltham; Falconwood; Mottingham; New Eltham; Plumstead; Sidcup; Welling; Woolwich Arsenal",
+    "4/3.2": "Barnehurst; Bexley; Crayford; Erith; Slade Green"
+   },
+   "direct": {
+    "21.2/15.5": "Luton Airport Parkway",
+    "20.2/15": "Harpenden",
+    "17.5/13.2": "St Albans City",
+    "14.6/9.6": "Radlett",
+    "9.6/5.7": "Brent Cross West; Cricklewood; Elstree & Borehamwood; Hendon; Kentish Town; Mill Hill Broadway; West Hampstead Thameslink",
+    "9.6/5.7 home": "City Thameslink; Farringdon; St Pancras",
+    "6.5/4.2": "Denmark Hill; Nunhead; Peckham Rye"
+   },
+   "tubeZone1": "10.4/7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "10.4/7": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "10.4/7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "6.5/4.2"
+  },
+  "Datchet": {
+   "trains": {
+    "12.7/8.7 home": "Vauxhall; Waterloo",
+    "10.6/7.2 home": "Putney",
+    "10.5/7.2 home": "Clapham Junction",
+    "9/6.3 home": "Richmond (London)",
+    "8/5.6 home": "Twickenham",
+    "7.4/5.1 home": "Whitton",
+    "6.8/4.7 home": "Feltham",
+    "4.5/3 never": "Staines",
+    "3.4/2.3 never": "Wraysbury",
+    "2.7/1.9 never": "Sunnymeads; Windsor & Eton Riverside"
+   },
+   "tubeZone1": "15.6/11.5 home",
+   "tubeStations": {
+    "16.5/11.8 home": "Golders Green; Tooting Bec",
+    "16.2/11.6 home": "Canary Wharf; Hammersmith",
+    "15.6/11.5 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.2/11.6 home"
+  },
+  "Denham": {
+   "trains": {
+    "15.7/9.7 away": "Little Kimble",
+    "14.7/9.1 away": "Monks Risborough",
+    "14.5/8.9 away": "Princes Risborough",
+    "12.1/7.8 away": "Saunderton",
+    "10.1/7.7 home": "Marylebone",
+    "9.1/6.3 away": "High Wycombe",
+    "7.7/5.1 home": "Wembley Stadium",
+    "6.9/4.4 home": "Sudbury Hill Harrow",
+    "6.9/4.8 home": "Sudbury & Harrow Road",
+    "6.4/4.4 home": "Northolt Park",
+    "6/4.1 away": "Seer Green",
+    "4.4/3.4 away": "Gerrards Cross",
+    "3.7/2.6 away": "Denham Golf Club"
+   },
+   "tubeStations": {
+    "13.9/10.8": "Golders Green",
+    "13.9/10.8 home": "Tooting Bec",
+    "13.6/10.6 home": "Hammersmith",
+    "13/10.5 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Denham Golf Club": {
+   "trains": {
+    "15.2/9.5 away": "Little Kimble",
+    "14.7/9.1 away": "Monks Risborough",
+    "14.5/8.9 away": "Princes Risborough",
+    "11.7/7.5 away": "Saunderton",
+    "10.7/7.9 home": "Marylebone",
+    "8.6/5.9 away": "High Wycombe",
+    "8.2/5.9 home": "Wembley Stadium",
+    "8.1/5.9 home": "Sudbury & Harrow Road",
+    "7.3/4.8 home": "Sudbury Hill Harrow",
+    "6.9/4.8 home": "Northolt Park",
+    "5.9/4 away": "Seer Green",
+    "4.1/3 away": "Gerrards Cross"
+   },
+   "tubeStations": {
+    "14.5/11 home": "Golders Green; Tooting Bec",
+    "14.2/10.8 home": "Hammersmith",
+    "13.6/10.7 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Dorking": {
+   "trains": {
+    "14.6/7.9 home": "Vauxhall; Victoria; Waterloo",
+    "11.7/7.2 home": "Clapham Junction",
+    "9.8/7.5 home": "Balham; Mitcham Eastfields",
+    "9.4/6.1 home": "Earlsfield; Wimbledon",
+    "9.3/6 home": "Raynes Park",
+    "8.9/5.9 home": "Hackbridge; Mitcham Junction",
+    "8.3/5.3 home": "Carshalton; Cheam; Sutton (London)",
+    "8/5.5 home": "Motspur Park",
+    "7.5/5 home": "Worcester Park",
+    "5.9/3.9 home": "Stoneleigh",
+    "5.7/3.7 home": "Ewell East; Ewell West",
+    "5.6/3.1 never": "Epsom",
+    "4.5/2.7 never": "Leatherhead"
+   },
+   "tubeZone1": "17.5/10.7 home",
+   "tubeStations": {
+    "18.4/11 home": "Golders Green; Tooting Bec",
+    "18.1/10.8 home": "Canary Wharf; Hammersmith",
+    "17.5/10.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "18.1/10.8"
+  },
+  "Dormans": {
+   "trains": {
+    "38.8/24.4": "Harlington (Beds)",
+    "29.9/19.4": "Harpenden",
+    "29.9/19.5": "Leagrave; Luton; Luton Airport Parkway",
+    "22/13": "St Albans City",
+    "16.6/10.7": "West Hampstead Thameslink",
+    "16/9.7 home": "Blackfriars; City Thameslink; Farringdon; London Bridge; St Pancras; Victoria",
+    "13.2/8.2 home": "Clapham Junction",
+    "11.5/7.1 home": "Norwood Junction",
+    "10.2/6.4 home": "East Croydon; South Croydon",
+    "7.2/4.4 home": "Woldingham",
+    "5.8/3.1 home": "Oxted",
+    "5.4/3 home": "Hurst Green",
+    "3.1/2.2 away": "East Grinstead",
+    "2.9/2 home": "Lingfield"
+   },
+   "direct": {
+    "7.6/5.3 home": "Riddlesdown; Sanderstead; Upper Warlingham"
+   },
+   "tubeZone1": "18.9/12.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.8/12.8 home": "Golders Green; Tooting Bec",
+    "19.5/12.6 home": "Canary Wharf; Hammersmith",
+    "18.9/12.5 home": "Liverpool Street; Moorgate",
+    "16/9.7 home": "Farringdon"
+   },
+   "canaryWharf": "19.5/12.6 home"
+  },
+  "Dunton Green": {
+   "trains": {
+    "14.8/7.4 home": "Cannon Street; Charing Cross; London Bridge; Waterloo East",
+    "10.1/5.1 home": "Hither Green",
+    "8.4/4.6 home": "Grove Park",
+    "7.8/4.4 home": "Elmstead Woods",
+    "7.4/4.2 home": "Chislehurst",
+    "6.2/3.5 home": "Petts Wood",
+    "6.1/3.2 home": "Orpington",
+    "5.3/2.9 home": "Chelsfield",
+    "3.7/2.7 home": "Knockholt",
+    "3/2.2 never": "Sevenoaks"
+   },
+   "tubeZone1": "17.7/10.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "18.6/10.5": "Golders Green; Tooting Bec",
+    "18.3/10.3": "Canary Wharf; Hammersmith",
+    "17.7/10.2 home": "Liverpool Street",
+    "14.8/7.4 home": "Farringdon"
+   }
+  },
+  "Earlswood (Surrey)": {
+   "trains": {
+    "31.8/16.8": "Harlington (Beds)",
+    "26.3/14.2": "Hitchin",
+    "26.2/12.7": "Leagrave; Luton",
+    "24.2/14.2": "Knebworth; Stevenage",
+    "13.9/8.1 home": "Blackfriars; London Bridge",
+    "9.2/5.2": "Norwood Junction",
+    "6.6/4.1": "East Croydon; South Croydon",
+    "5.5/3.2": "Coulsdon South; Purley",
+    "4.6/2.7": "Gatwick Airport; Horley",
+    "3.1/2.5": "Merstham",
+    "3/2.3": "Salfords (Surrey)",
+    "2.5/2.1": "Redhill"
+   },
+   "direct": {
+    "25.5/16.5": "Luton Airport Parkway",
+    "22.9/15.1": "Harpenden",
+    "20.4/13.4": "St Albans City",
+    "19/13.1": "Welwyn Garden City",
+    "13.9/8.1": "Finsbury Park; West Hampstead Thameslink",
+    "13.9/8.1 home": "City Thameslink; Farringdon; St Pancras; Victoria",
+    "9.5/5.8": "Clapham Junction"
+   },
+   "tubeZone1": "16.8/10.9 home",
+   "tubeStations": {
+    "16.8/10.9": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "16.8/10.9 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.9/8.1"
+  },
+  "East Grinstead": {
+   "trains": {
+    "38.8/24.4": "Harlington (Beds)",
+    "29.9/19.4": "Harpenden",
+    "29.9/19.5": "Leagrave; Luton; Luton Airport Parkway",
+    "22/13": "St Albans City",
+    "16.6/10.7": "West Hampstead Thameslink",
+    "16.6/9.9 home": "Blackfriars; City Thameslink; Farringdon; London Bridge; St Pancras; Victoria",
+    "13.2/8.2 home": "Clapham Junction",
+    "11.5/7.1 home": "Norwood Junction",
+    "10.5/7.1 home": "East Croydon; South Croydon",
+    "7.6/4.8 home": "Woldingham",
+    "7.6/5.8 home": "Riddlesdown; Sanderstead; Upper Warlingham",
+    "7.2/4.4 home": "Oxted",
+    "6.8/4.2 home": "Hurst Green",
+    "4.3/2.4 home": "Lingfield"
+   },
+   "tubeZone1": "19.5/12.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13 home": "Golders Green; Tooting Bec",
+    "20.1/12.8 home": "Canary Wharf; Hammersmith",
+    "19.5/12.7 home": "Liverpool Street; Moorgate",
+    "16.6/9.9 home": "Farringdon"
+   },
+   "canaryWharf": "20.1/12.8 home"
+  },
+  "East Tilbury": {
+   "trains": {
+    "10.9/9.7 home": "Stratford (London)",
+    "9.5/8.2 home": "Fenchurch Street; Liverpool Street",
+    "9.3/8 home": "Limehouse",
+    "8.8/7.7 home": "West Ham",
+    "7.7/6.7 home": "Barking",
+    "6.9/6 home": "Dagenham Dock",
+    "6.5/5.5 never": "Shoeburyness; Thorpe Bay",
+    "6.3/4.6 never": "Southend Central; Southend East; Westcliff",
+    "6.2/5.4 home": "Rainham (London); Upminster",
+    "4.3/3.7 never": "Grays; Ockendon; Purfleet",
+    "4.2/3.3 never": "Leigh-on-Sea",
+    "3.1/2.5 never": "Stanford-le-Hope",
+    "3.1/2.6 never": "Pitsea",
+    "3/2.5 never": "Tilbury Town"
+   },
+   "tubeZone1": "12.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.3/11.3 home": "Golders Green; Tooting Bec",
+    "13/11.1 home": "Hammersmith",
+    "12.5/11 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13/11.1 home"
+  },
+  "Egham": {
+   "trains": {
+    "13.5/10.5": "Reading",
+    "12.7/8.7 home": "Vauxhall; Waterloo",
+    "11/7.7 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "10/6.8 home": "Putney",
+    "8.6/6 home": "Barnes; Barnes Bridge; Chiswick",
+    "8/5.6 home": "Kew Bridge; Mortlake; North Sheen",
+    "7.4/5.1 home": "Brentford; Richmond (London)",
+    "6.9/4.7 home": "St Margarets (London); Syon Lane",
+    "6.8/4.7 home": "Isleworth; Twickenham",
+    "6/4.1 home": "Hounslow; Whitton",
+    "5.1/3.6 home": "Feltham",
+    "3.4/2.3 never": "Staines; Virginia Water"
+   },
+   "tubeZone1": "15.6/11.5 home",
+   "tubeStations": {
+    "16.5/11.8 home": "Golders Green; Tooting Bec",
+    "16.2/11.6 home": "Canary Wharf; Hammersmith",
+    "15.6/11.5 home": "Liverpool Street; Moorgate",
+    "12.7/8.7 home": "Farringdon"
+   },
+   "canaryWharf": "16.2/11.6 home"
+  },
+  "Epsom": {
+   "trains": {
+    "9.2/6.4 home": "Vauxhall; Victoria; Waterloo",
+    "6.4/4.4": "Clapham Junction",
+    "5.9/3.7": "Balham; Earlsfield",
+    "5.5/3.7": "Wimbledon",
+    "4.9/3.6": "Hackbridge; Mitcham Junction",
+    "4.6/3.6": "Raynes Park",
+    "4.4/3.5": "Motspur Park",
+    "3.6/2.5 never": "Leatherhead",
+    "3.6/2.8": "Worcester Park",
+    "3.5/2.7": "Carshalton; Carshalton Beeches; Cheam; Stoneleigh; Sutton (London); Waddon; Wallington",
+    "2.7/2.6": "Ewell East; Ewell West"
+   },
+   "direct": {
+    "9.2/6.4 home": "London Bridge"
+   },
+   "tubeZone1": "11.2/8.3 home",
+   "tubeStations": {
+    "11.2/8.3": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "11.2/8.3 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "9.2/6.4"
+  },
+  "Eynsford": {
+   "trains": {
+    "18.1/13.1": "Hatfield (Herts); Potters Bar; Welwyn Garden City",
+    "17.1/10.8": "New Barnet",
+    "15.7/9.6": "Hadley Wood; New Southgate; Oakleigh Park",
+    "13.3/9.2": "Alexandra Palace; Finsbury Park",
+    "11.9/7.2 home": "Blackfriars; City Thameslink; Farringdon",
+    "9.6/5.1 home": "Denmark Hill; Elephant & Castle; Nunhead; Peckham Rye",
+    "9.2/4.9 home": "Bellingham; Catford; Crofton Park",
+    "8.6/4.6 home": "Beckenham Hill; Ravensbourne",
+    "7.8/4.4 home": "Shortlands",
+    "7.5/4.2 home": "Bromley South",
+    "7/3.8 home": "Bickley",
+    "6.1/3.2 never": "Sevenoaks",
+    "5/2.8 home": "St Mary Cray",
+    "3.9/2.7 never": "Otford",
+    "3.4/2.5 never": "Shoreham (Kent); Swanley"
+   },
+   "tubeStations": {
+    "15.7/10.3": "Golders Green; Tooting Bec",
+    "15.7/10.3 home": "Moorgate",
+    "15.4/10.1": "Canary Wharf; Hammersmith",
+    "14.8/10 home": "Liverpool Street",
+    "11.9/7.2 home": "Farringdon"
+   },
+   "canaryWharf": "15.4/10.1"
+  },
+  "Furze Platt": {
+   "trains": {
+    "15.2/8.6 home": "Paddington",
+    "2.8/2.6 never": "Marlow",
+    "2/1.8 never": "Maidenhead"
+   },
+   "tubeZone1": "18.1/11.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19/11.7 home": "Golders Green; Tooting Bec",
+    "18.7/11.5 home": "Canary Wharf; Hammersmith",
+    "18.1/11.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "18.7/11.5 home"
+  },
+  "Garston (Herts)": {
+   "trains": {
+    "11.6/8.1 home": "Euston",
+    "4.6/3 never": "St Albans Abbey",
+    "3.8/2.8 never": "Park Street",
+    "3.6/2.3 never": "How Wood (Herts)",
+    "3/2.2 never": "Watford Junction",
+    "2.6/1.9 never": "Watford North"
+   },
+   "tubeZone1": "14.5/10.9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.4/11.2 home": "Golders Green; Tooting Bec",
+    "15.1/11 home": "Canary Wharf; Hammersmith",
+    "14.5/10.9 home": "Farringdon; Liverpool Street",
+    "11.6/8.1 home": "Moorgate"
+   },
+   "canaryWharf": "15.1/11 home"
+  },
+  "Gatwick Airport": {
+   "trains": {
+    "46.1/22.1 away": "Reading",
+    "35.6/17.5": "Harlington (Beds)",
+    "30.3/15.8": "Leagrave; Luton",
+    "28.3/16.4": "Hitchin; Letchworth Garden City",
+    "25.8/16.4": "Knebworth; Stevenage",
+    "19.2/10.7 home": "Blackfriars; London Bridge",
+    "11/8.1": "Norwood Junction; Selhurst",
+    "6.6/4.1": "Coulsdon South; East Croydon; Purley; Purley Oaks; South Croydon",
+    "5.5/3.2": "Merstham",
+    "5.2/2.8 home": "Reigate",
+    "5/2.8": "Redhill",
+    "3.7/2.6": "Salfords (Surrey)",
+    "2.5/2.1": "Horley"
+   },
+   "direct": {
+    "30.8/19.1": "Luton Airport Parkway",
+    "28.2/17.7": "Harpenden",
+    "25.7/16": "St Albans City",
+    "24.3/15.7": "Welwyn Garden City",
+    "23.2/14.6": "Radlett",
+    "19.2/10.7": "Brent Cross West; Cricklewood; Elstree & Borehamwood; Finsbury Park; Hendon; Kentish Town; Mill Hill Broadway; West Hampstead Thameslink",
+    "19.2/10.7 home": "City Thameslink; Farringdon; St Pancras; Victoria",
+    "13.3/9": "Clapham Junction"
+   },
+   "tubeZone1": "22.1/13.5 home",
+   "tubeStations": {
+    "22.1/13.5": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "22.1/13.5 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "19.2/10.7"
+  },
+  "Gerrards Cross": {
+   "trains": {
+    "14.7/9.1 away": "Little Kimble",
+    "14/8.3 away": "Monks Risborough",
+    "12.8/8 away": "Princes Risborough",
+    "12.3/10 home": "Marylebone",
+    "11.2/6.9 away": "Saunderton",
+    "10/6.3 home": "Wembley Stadium",
+    "8.2/5.9 home": "Sudbury & Harrow Road",
+    "8.1/5.8 home": "Northolt Park; Sudbury Hill Harrow",
+    "7.4/5.7 away": "High Wycombe",
+    "4.1/3.4 away": "Seer Green"
+   },
+   "tubeStations": {
+    "16.1/13.1 home": "Golders Green; Tooting Bec",
+    "15.8/12.9 home": "Hammersmith",
+    "15.2/12.8 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Grays": {
+   "trains": {
+    "8.6/6.9 never": "Shoeburyness; Thorpe Bay",
+    "7.7/6.6 home": "Fenchurch Street; Liverpool Street",
+    "7.5/6.2 never": "Southend Central; Southend East; Westcliff",
+    "6.9/5.9": "Limehouse",
+    "6.7/5.7": "Stratford (London); West Ham",
+    "6.1/4.6 never": "Leigh-on-Sea",
+    "5.8/4.9": "Barking",
+    "5.7/4.7 never": "Laindon",
+    "4.8/4.2 never": "Pitsea",
+    "4.3/3.7 never": "Stanford-le-Hope",
+    "4.2/3.7": "West Horndon",
+    "3.9/3.2": "Dagenham Dock; Rainham (London); Upminster",
+    "3.8/3.2": "Ockendon; Purfleet",
+    "3/2.7 never": "Tilbury Town"
+   },
+   "tubeZone1": "10.6/9.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "10.6/9.4": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/9.4 home": "Farringdon; Liverpool Street; Moorgate",
+    "6.9/5.9": "Canary Wharf"
+   },
+   "canaryWharf": "6.9/5.9"
+  },
+  "Great Missenden": {
+   "trains": {
+    "12.7/7.9 home": "Marylebone",
+    "11.4/7.8 home": "Harrow-on-the-Hill",
+    "8.5/5.7 home": "Rickmansworth",
+    "5.9/4.3 away": "Stoke Mandeville",
+    "5.1/4.1 away": "Wendover"
+   },
+   "tubeZone1": "15.6/10.7 home",
+   "tubeStations": {
+    "16.5/11": "Golders Green; Tooting Bec",
+    "16.2/10.8 home": "Canary Wharf; Hammersmith",
+    "15.6/10.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.2/10.8"
+  },
+  "Harlington (Beds)": {
+   "trains": {
+    "38.8/24.4": "Lingfield",
+    "34/17.3": "Horley; Salfords (Surrey)",
+    "33.7/20.1": "Hurst Green; Oxted",
+    "31.8/16.8": "Merstham; Redhill",
+    "31.2/20.1": "Woldingham",
+    "25.8/14.4": "Carshalton; East Croydon; Hackbridge; Haydons Road; Herne Hill; Loughborough Junction; Mitcham Eastfields; Mitcham Junction; Morden South; South Croydon; South Merton; St Helier (London); Streatham; Sutton (London); Sutton Common; Tooting; Tulse Hill; West Sutton; Wimbledon; Wimbledon Chase",
+    "25.8/17.6": "Abbey Wood (London); Charlton; Coulsdon South; Deptford; Greenwich; Maze Hill; Norwood Junction; Plumstead; Purley; Riddlesdown; Sanderstead; Slade Green; Upper Warlingham; Westcombe Park; Woolwich Arsenal",
+    "21.3/12.2 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "20.1/10.6 home": "Kentish Town; West Hampstead Thameslink",
+    "19.3/8.4 home": "Brent Cross West; Cricklewood; Hendon",
+    "18/8.4 home": "Mill Hill Broadway",
+    "16/8.4 home": "Elstree & Borehamwood",
+    "12/6 home": "Radlett",
+    "9.6/5.2 home": "St Albans City",
+    "7.9/4.8 home": "Harpenden",
+    "5.3/2.5 home": "Luton; Luton Airport Parkway",
+    "4.6/2.5 home": "Leagrave"
+   },
+   "tubeZone1": "23.6/13.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "23.9/13.7 home": "Golders Green; Tooting Bec",
+    "23.6/13.5 home": "Canary Wharf; Hammersmith; Liverpool Street; Moorgate",
+    "21.3/12.2 home": "Farringdon"
+   },
+   "canaryWharf": "23.6/13.5 home"
+  },
+  "Harlow Mill": {
+   "trains": {
+    "14.1/11.9 never": "Liverpool Street",
+    "13.5/9 home": "Lea Bridge; Stratford (London)",
+    "11.7/8.1 home": "Tottenham Hale",
+    "11.2/8.1 never": "Seven Sisters",
+    "11/6.4 never": "Meridian Water",
+    "11/8.1 never": "Northumberland Park",
+    "9.2/6.2 never": "Ponders End",
+    "8.9/6.2 never": "Brimsdown",
+    "8.6/6.2 never": "Enfield Lock",
+    "7.5/4.9 never": "Waltham Cross",
+    "4.8/4.7 never": "Stansted Mountfitchet",
+    "4.7/3.4 never": "Roydon",
+    "3.9/2.9 never": "Sawbridgeworth",
+    "3/2.3": "Harlow Town"
+   },
+   "tubeStations": {
+    "15.5/11.2": "Golders Green; Hammersmith; Tooting Bec",
+    "15.5/11.2 home": "Farringdon",
+    "15.5/11.9 home": "Moorgate"
+   },
+   "canaryWharf": "14/10.4"
+  },
+  "Harlow Town": {
+   "trains": {
+    "13.6/10.9 never": "Liverpool Street",
+    "13.5/9 home": "Lea Bridge",
+    "13.5/9 never": "Stratford (London)",
+    "11.2/8.1 away": "Seven Sisters",
+    "11.2/8.1 home": "Tottenham Hale",
+    "10.9/7.6 never": "Northumberland Park",
+    "9.2/6.4 never": "Meridian Water",
+    "8.5/6.2 never": "Ponders End",
+    "8/6.2 never": "Brimsdown",
+    "7.8/6 never": "Enfield Lock",
+    "7.6/7.1 never": "Stansted Airport",
+    "6.1/4.5 never": "Waltham Cross",
+    "3.9/2.9 never": "Roydon"
+   },
+   "tubeStations": {
+    "15/11.2 home": "Farringdon; Golders Green; Hammersmith; Tooting Bec",
+    "15/11.9 home": "Moorgate",
+    "13.8/10.2 never": "Canary Wharf",
+    "13.6/10.9 never": "Liverpool Street"
+   },
+   "canaryWharf": "13.5/10.4"
+  },
+  "Harpenden": {
+   "trains": {
+    "29.9/19.4": "Lingfield",
+    "25.9/15.2": "Hurst Green; Oxted; Woldingham",
+    "16.2/11.8 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "15.3/8.7": "West Hampstead Thameslink",
+    "11.1/7": "Brent Cross West; Cricklewood; Hendon",
+    "10.5/7": "Mill Hill Broadway",
+    "9/7": "Elstree & Borehamwood",
+    "5.9/3.5": "Radlett",
+    "5.3/2.5 away": "Leagrave",
+    "5/3": "Luton Airport Parkway",
+    "4.9/2.6 away": "Luton",
+    "4.2/2.6": "St Albans City"
+   },
+   "direct": {
+    "23.2/15.9": "Horley; Salfords (Surrey)",
+    "22.9/15.1": "Redhill",
+    "21.4/14.5": "Merstham",
+    "16.2/11.8": "Abbey Wood (London); Beckenham Hill; Bellingham; Bickley; Bromley South; Carshalton; Catford; Charlton; Coulsdon South; Crofton Park; Denmark Hill; Deptford; East Croydon; Greenwich; Hackbridge; Haydons Road; Herne Hill; Loughborough Junction; Maze Hill; Mitcham Eastfields; Mitcham Junction; Morden South; Norwood Junction; Nunhead; Orpington; Peckham Rye; Petts Wood; Plumstead; Purley; Ravensbourne; Riddlesdown; Sanderstead; Shortlands; Slade Green; South Croydon; South Merton; St Helier (London); Streatham; Sutton (London); Sutton Common; Tooting; Tulse Hill; Upper Warlingham; West Sutton; Westcombe Park; Wimbledon; Wimbledon Chase; Woolwich Arsenal",
+    "15.3/8.7": "Kentish Town"
+   },
+   "tubeZone1": "19.1/14.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.1/14.6": "Canary Wharf; Hammersmith; Tooting Bec",
+    "16.2/11.8 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "19.1/14.6"
+  },
+  "Hatfield (Herts)": {
+   "trains": {
+    "18.1/13.1": "Otford; Sevenoaks; Shoreham (Kent)",
+    "11/8.4 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; Kings Cross; Moorgate; Old Street; St Pancras",
+    "9.7/8.1": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "7.6/5.4 away": "Letchworth Garden City",
+    "6/5.6": "Alexandra Palace; Harringay; Hornsey",
+    "5.8/5 away": "Hitchin",
+    "5.1/4.8": "New Southgate; Oakleigh Park",
+    "4.9/4.1 away": "Stevenage",
+    "4.4/4.2": "New Barnet",
+    "3.9/3.7": "Hadley Wood",
+    "3.8/2.6 away": "Knebworth",
+    "3/2.3 away": "Welwyn North",
+    "2.7/2.6": "Potters Bar",
+    "2.3/2": "Welwyn Garden City",
+    "2.3/2.2": "Welham Green"
+   },
+   "direct": {
+    "15/11.6": "Swanley",
+    "11/8.4": "Beckenham Hill; Bellingham; Bickley; Bromley South; Catford; Crofton Park; Denmark Hill; Nunhead; Peckham Rye; Ravensbourne; Shortlands; St Mary Cray"
+   },
+   "tubeZone1": "13.9/11.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.9/11.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "11/8.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "11/8.4"
+  },
+  "Hatfield Peverel": {
+   "trains": {
+    "24.4/15.5 home": "Liverpool Street",
+    "20.5/12.8": "Stratford (London)",
+    "16.6/10.2": "Seven Kings",
+    "14.4/9.5 home": "Romford",
+    "8.2/7.7": "Shenfield",
+    "6.9/6.1 never": "Ingatestone",
+    "3.3/3.1": "Witham (Essex)"
+   },
+   "tubeZone1": "27.9/18.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "28.2/18.6": "Golders Green; Tooting Bec",
+    "27.9/18.4": "Hammersmith",
+    "27.9/18.4 home": "Farringdon",
+    "24.4/15.5 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Hemel Hempstead": {
+   "trains": {
+    "14/10 home": "Euston",
+    "10.7/6.2 away": "Leighton Buzzard",
+    "9.1/5.7 home": "Harrow & Wealdstone",
+    "6.1/3.8 away": "Tring",
+    "5.9/3.8 home": "Watford Junction",
+    "3.9/2.7 home": "Kings Langley"
+   },
+   "tubeZone1": "16.9/12.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.8/13.1 home": "Golders Green; Tooting Bec",
+    "17.5/12.9 home": "Canary Wharf; Hammersmith",
+    "16.9/12.8 home": "Farringdon; Liverpool Street",
+    "14/10 home": "Moorgate"
+   },
+   "canaryWharf": "17.5/12.9 home"
+  },
+  "Henley-on-Thames": {
+   "trains": {
+    "20.1/11.9 home": "Paddington",
+    "4.4/3.9 never": "Reading",
+    "2.7/2.6 never": "Twyford",
+    "2.4/2.2 never": "Wargrave",
+    "2.2/2 never": "Shiplake"
+   },
+   "tubeZone1": "23/14.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "23.9/15 home": "Golders Green; Tooting Bec",
+    "23.6/14.8 home": "Canary Wharf; Hammersmith",
+    "23/14.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "23.6/14.8 home"
+  },
+  "Hertford East": {
+   "trains": {
+    "10.6/8 home": "Liverpool Street",
+    "9.3/6.5": "Hackney Downs",
+    "7.6/5.3": "Northumberland Park; Tottenham Hale",
+    "6.2/4.5": "Meridian Water",
+    "5.1/3.8": "Brimsdown; Ponders End",
+    "4.7/3.2": "Enfield Lock",
+    "4.1/2.4": "Waltham Cross",
+    "2.8/1.9": "Rye House; St Margarets (Herts); Ware"
+   },
+   "direct": {
+    "7.6/5.3": "Lea Bridge"
+   },
+   "tubeZone1": "13.4/10.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.8": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/8 home": "Farringdon; Liverpool Street; Moorgate",
+    "9.3/6.6": "Canary Wharf"
+   }
+  },
+  "Hertford North": {
+   "trains": {
+    "10.5/7.5 home": "Kings Cross; Moorgate; Old Street",
+    "9.9/7.4": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "8.4/7.2": "Alexandra Palace; Harringay; Hornsey",
+    "7.6/5.4 away": "Letchworth Garden City",
+    "5.8/5 away": "Hitchin",
+    "5.8/5.3": "Bowes Park; Palmers Green; Winchmore Hill",
+    "5/4.5": "Enfield Chase; Gordon Hill; Grange Park",
+    "4.9/4.1 away": "Stevenage",
+    "4.3/4": "Crews Hill",
+    "2.2/1.8 away": "Watton-at-Stone"
+   },
+   "tubeZone1": "13.4/10.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.3": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "10.5/7.5 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "10.5/7.5"
+  },
+  "High Wycombe": {
+   "trains": {
+    "18/13.7 home": "Marylebone",
+    "15.3/9.6 home": "Wembley Stadium",
+    "14.7/9.2 home": "Sudbury & Harrow Road",
+    "14.6/9.1 home": "Sudbury Hill Harrow",
+    "14.1/8.9 home": "Northolt Park",
+    "6.2/4.3 home": "Seer Green",
+    "5.3/4.9 away": "Little Kimble",
+    "4.4/4.3 away": "Monks Risborough",
+    "4.2/4.1 away": "Princes Risborough",
+    "3.3/3.2 away": "Saunderton"
+   },
+   "tubeStations": {
+    "21.8/16.8": "Tooting Bec",
+    "21.8/16.8 home": "Golders Green",
+    "21.5/16.6 home": "Hammersmith",
+    "20.9/16.5 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Hitchin": {
+   "trains": {
+    "28.3/16.3": "Horley; Salfords (Surrey)",
+    "26.3/14.2": "Merstham; Redhill",
+    "19.3/15.9": "Coulsdon South; East Croydon; Norwood Junction; Purley; South Croydon",
+    "17.8/12.3 home": "Blackfriars; City Thameslink; Farringdon; London Bridge",
+    "16.8/11.3 home": "Kings Cross; Moorgate; Old Street; St Pancras",
+    "15.6/10.9 home": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "12.7/10.1 home": "Alexandra Palace; Harringay; Hornsey",
+    "9.9/8.3 home": "Enfield Chase; Gordon Hill; New Barnet",
+    "8.3/6 home": "Potters Bar",
+    "5.3/4.6 home": "Welwyn Garden City",
+    "4.9/3.8 home": "Welwyn North",
+    "4.9/3.8 never": "Watton-at-Stone",
+    "3.2/2.6 home": "Knebworth",
+    "2.6/1.9 home": "Stevenage",
+    "2.2/1.7 away": "Letchworth Garden City"
+   },
+   "tubeZone1": "19.7/14.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.6/14.4 home": "Golders Green; Tooting Bec",
+    "20.3/14.2 home": "Canary Wharf; Hammersmith",
+    "19.7/14.1 home": "Liverpool Street",
+    "17.8/12.3 home": "Farringdon",
+    "16.8/11.3 home": "Moorgate"
+   },
+   "canaryWharf": "20.3/14.2 home"
+  },
+  "Hockley": {
+   "trains": {
+    "20.1/13.2 never": "Liverpool Street",
+    "16.6/10.7 home": "Stratford (London)",
+    "11/8.6": "Romford",
+    "7.8/6.7 never": "Shenfield",
+    "5.4/5": "Wickford",
+    "3.7/3.6": "Southend Victoria",
+    "3.7/3.6 never": "Prittlewell",
+    "3.3/3.1 never": "Rayleigh",
+    "3.1/2.9": "Southend Airport",
+    "3.1/2.9 never": "Rochford"
+   },
+   "tubeZone1": "20.1/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13.8": "Golders Green; Tooting Bec",
+    "20.1/13.6": "Hammersmith",
+    "20.1/13.6 home": "Farringdon",
+    "20.1/14.2 home": "Moorgate"
+   }
+  },
+  "Horley": {
+   "trains": {
+    "28.3/15.4": "Leagrave; Luton",
+    "25.8/16.3": "Knebworth; Stevenage",
+    "14.2/8.3 home": "Blackfriars; London Bridge",
+    "11.5/6.2": "Norwood Junction; Selhurst",
+    "6.6/4.1": "Coulsdon South; East Croydon; Purley; Purley Oaks; South Croydon",
+    "5.5/3.1": "Merstham",
+    "5/2.8": "Redhill",
+    "3/2.5": "Salfords (Surrey)"
+   },
+   "direct": {
+    "25.8/16.7": "Luton Airport Parkway",
+    "20.7/14.1": "St Albans City",
+    "19.3/13.3": "Welwyn Garden City",
+    "18.2/12.2": "Radlett",
+    "14.2/8.3": "Brent Cross West; Cricklewood; Elstree & Borehamwood; Finsbury Park; Hendon; Kentish Town; Mill Hill Broadway; West Hampstead Thameslink",
+    "14.2/8.3 home": "City Thameslink; Farringdon; St Pancras; Victoria",
+    "12.8/6.6": "Clapham Junction"
+   },
+   "tubeZone1": "17.1/11.1 home",
+   "tubeStations": {
+    "17.1/11.1": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "17.1/11.1 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "14.2/8.3"
+  },
+  "How Wood (Herts)": {
+   "trains": {
+    "11.6/8.2 home": "Euston",
+    "4.2/2.9 never": "Watford Junction",
+    "3.8/2.6 never": "Watford North",
+    "3.5/2.3 never": "St Albans Abbey",
+    "1.8/1.4 never": "Park Street"
+   },
+   "tubeZone1": "14.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.4/11.3 home": "Golders Green; Tooting Bec",
+    "15.1/11.1 home": "Canary Wharf; Hammersmith",
+    "14.5/11 home": "Farringdon; Liverpool Street",
+    "11.6/8.2 home": "Moorgate"
+   },
+   "canaryWharf": "15.1/11.1 home"
+  },
+  "Hurst Green": {
+   "trains": {
+    "26.9/16": "Luton Airport Parkway",
+    "26.4/15.2": "Leagrave; Luton",
+    "17.3/10.8": "St Albans City",
+    "14/7.5 home": "Blackfriars; City Thameslink; Farringdon; London Bridge; St Pancras; Victoria",
+    "11.4/6.5 home": "Clapham Junction",
+    "11.1/7.8": "West Hampstead Thameslink",
+    "9.4/5.2 home": "Norwood Junction",
+    "6.3/4.4 home": "East Croydon; South Croydon",
+    "4.6/2.7 away": "Lingfield",
+    "4.5/2.6 home": "Woldingham",
+    "2.2/1.8 home": "Oxted"
+   },
+   "tubeZone1": "16.9/10.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.8/10.6 home": "Golders Green; Tooting Bec",
+    "17.5/10.4 home": "Canary Wharf; Hammersmith",
+    "16.9/10.3 home": "Liverpool Street; Moorgate",
+    "14/7.5 home": "Farringdon"
+   },
+   "canaryWharf": "17.5/10.4 home"
+  },
+  "Ingatestone": {
+   "trains": {
+    "15.3/11 never": "Liverpool Street",
+    "12.7/8.5 home": "Stratford (London)",
+    "9.9/5.8 never": "Seven Kings",
+    "7.8/5.6 never": "Romford",
+    "7.7/6.8": "Witham (Essex)",
+    "3.3/3.1 never": "Shenfield"
+   },
+   "tubeZone1": "16.2/12 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.5/11.6": "Golders Green; Tooting Bec",
+    "16.2/11.4": "Hammersmith",
+    "16.2/11.4 home": "Farringdon",
+    "15.3/11 never": "Moorgate"
+   }
+  },
+  "Iver": {
+   "trains": {
+    "13.4/7.3 away": "Reading",
+    "11.7/9 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "9.9/5.2 away": "Twyford",
+    "8.9/5.7 home": "Woolwich (Elizabeth line)",
+    "8.8/6.2 home": "Paddington",
+    "6.3/3.3 away": "Maidenhead",
+    "6/3 away": "Taplow",
+    "5.6/3.5 home": "Ealing Broadway",
+    "4.7/3 home": "Southall",
+    "3.6/2.4 away": "Slough",
+    "3.2/2.6 home": "Hayes & Harlington",
+    "3.1/2.1 away": "Langley (Berks)",
+    "3/2.2 home": "West Drayton"
+   },
+   "direct": {
+    "12.6/9.3 home": "Abbey Wood (London); Custom House (Elizabeth line)",
+    "12.3/9.1 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "11.7/9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "12.6/9.3 home": "Golders Green; Tooting Bec",
+    "12.3/9.1 home": "Canary Wharf; Hammersmith",
+    "11.7/9 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "12.3/9.1 home"
+  },
+  "Kempton Park": {
+   "trains": {
+    "10.2/6.9 home": "Vauxhall; Waterloo",
+    "8.8/6.1 home": "Clapham Junction; Wandsworth Town",
+    "7.4/5.1 home": "Earlsfield; Putney; Wimbledon",
+    "6.8/4.7 home": "Barnes; Mortlake",
+    "6.1/4.2 home": "New Malden; Raynes Park",
+    "6/4.1 home": "North Sheen; Richmond (London)",
+    "5.1/3.6 home": "St Margarets (London); Twickenham",
+    "4.9/3.5 home": "Kingston; Norbiton",
+    "4.7/3.4 home": "Strawberry Hill",
+    "4.6/3.1 home": "Hampton Wick",
+    "4.3/2.9 home": "Teddington",
+    "3.4/2.3 never": "Shepperton",
+    "3/2.1 home": "Fulwell",
+    "2.7/1.9 home": "Hampton (London)",
+    "2.7/1.9 never": "Upper Halliford",
+    "2.3/1.6 never": "Sunbury"
+   },
+   "tubeZone1": "13.1/9.7 home",
+   "tubeStations": {
+    "14/10 home": "Golders Green; Tooting Bec",
+    "13.7/9.8 home": "Canary Wharf; Hammersmith",
+    "13.1/9.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.7/9.8 home"
+  },
+  "Kings Langley": {
+   "trains": {
+    "12.8/7.7 away": "Leighton Buzzard",
+    "12.3/8.7 home": "Euston",
+    "7.5/4.6 away": "Tring",
+    "6.9/4.3 home": "Harrow & Wealdstone",
+    "3.9/2.8 home": "Watford Junction"
+   },
+   "tubeZone1": "15.2/11.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.1/11.8 home": "Golders Green; Tooting Bec",
+    "15.8/11.6 home": "Canary Wharf; Hammersmith",
+    "15.2/11.5 home": "Farringdon; Liverpool Street",
+    "12.3/8.7 home": "Moorgate"
+   },
+   "canaryWharf": "15.8/11.6 home"
+  },
+  "Knebworth": {
+   "trains": {
+    "25.8/16.3": "Salfords (Surrey)",
+    "24.2/14.2": "Merstham; Redhill",
+    "16.8/13.3": "East Croydon; South Croydon",
+    "16.8/15.2": "Coulsdon South; Norwood Junction; Purley",
+    "13.4/9.3 home": "Blackfriars; City Thameslink; Farringdon; London Bridge",
+    "12.4/8.3 home": "Kings Cross; St Pancras",
+    "12/7.7 home": "Finsbury Park",
+    "9.1/7.6 home": "Alexandra Palace",
+    "7.9/7.3 home": "New Barnet",
+    "4.9/3.8 away": "Letchworth Garden City",
+    "4.9/4.1 home": "Potters Bar",
+    "3/2.3 home": "Welwyn Garden City",
+    "2.2/1.7 home": "Welwyn North",
+    "2.2/1.8 away": "Stevenage"
+   },
+   "tubeZone1": "15.3/11.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/11.4 home": "Golders Green; Tooting Bec",
+    "15.9/11.2 home": "Canary Wharf; Hammersmith",
+    "15.3/11.1 home": "Liverpool Street",
+    "13.4/9.3 home": "Farringdon",
+    "12.4/8.3 home": "Moorgate"
+   },
+   "canaryWharf": "15.9/11.2 home"
+  },
+  "Laindon": {
+   "trains": {
+    "9.5/8.2 home": "Fenchurch Street",
+    "9.3/8 home": "Limehouse",
+    "8.8/7.7 home": "West Ham",
+    "7.7/6.7 home": "Barking",
+    "6.5/5.5 never": "Shoeburyness; Thorpe Bay",
+    "6.3/4.6 never": "Southend Central; Southend East; Westcliff",
+    "6.2/5.4 home": "Upminster",
+    "5.7/4.7": "Ockendon",
+    "4.2/3.3 never": "Leigh-on-Sea",
+    "3.1/2.5 never": "West Horndon",
+    "3.1/2.6 never": "Pitsea"
+   },
+   "tubeZone1": "12.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.3/11.3 home": "Golders Green; Tooting Bec",
+    "13/11.1 home": "Canary Wharf; Hammersmith",
+    "12.5/11 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13/11.1 home"
+  },
+  "Langley (Berks)": {
+   "trains": {
+    "13.2/9.6 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "12.4/6.9 away": "Reading",
+    "10.3/6.8 home": "Paddington",
+    "8.8/4.7 away": "Twyford",
+    "6.5/3.9 home": "Ealing Broadway",
+    "5.9/3 away": "Maidenhead",
+    "5.8/2.6 away": "Taplow",
+    "5.4/3.3 home": "Southall",
+    "4.6/2.8 home": "Hayes & Harlington",
+    "3.3/2.2 away": "Slough",
+    "2.9/2.6 home": "West Drayton"
+   },
+   "direct": {
+    "14.1/9.9 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "13.8/9.7 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "13.2/9.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "14.1/9.9 home": "Golders Green; Tooting Bec",
+    "13.8/9.7 home": "Canary Wharf; Hammersmith",
+    "13.2/9.6 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.8/9.7 home"
+  },
+  "Leagrave": {
+   "trains": {
+    "29.9/19.5": "Lingfield",
+    "28.3/15.4": "Salfords (Surrey)",
+    "26.4/15.2": "Oxted; Woldingham",
+    "26.2/12.7": "Merstham; Redhill",
+    "25/12.4": "Carshalton; East Croydon; Hackbridge; Haydons Road; Mitcham Junction; Morden South; South Croydon; South Merton; St Helier (London); Sutton (London); Sutton Common; Tooting; West Sutton; Wimbledon; Wimbledon Chase",
+    "25/15.6": "Abbey Wood (London); Charlton; Coulsdon South; Deptford; Greenwich; Maze Hill; Norwood Junction; Plumstead; Purley; Riddlesdown; Sanderstead; Slade Green; Upper Warlingham; Westcombe Park; Woolwich Arsenal",
+    "23.4/12.4": "Herne Hill; Loughborough Junction; Mitcham Eastfields; Streatham; Tulse Hill",
+    "19/10.5 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "18.5/8.1 home": "Kentish Town; West Hampstead Thameslink",
+    "15.4/7.1 home": "Brent Cross West; Cricklewood; Hendon",
+    "14.6/7.1 home": "Mill Hill Broadway",
+    "12.7/6.6 home": "Elstree & Borehamwood",
+    "9.6/5.2 home": "Radlett",
+    "7.9/3.6 home": "St Albans City",
+    "3.2/1.8 home": "Luton",
+    "3.2/2.1 home": "Luton Airport Parkway"
+   },
+   "tubeZone1": "22/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "22.3/11.2 home": "Golders Green; Tooting Bec",
+    "22/11 home": "Canary Wharf; Hammersmith; Liverpool Street; Moorgate",
+    "19/10.5 home": "Farringdon"
+   },
+   "canaryWharf": "22/11 home"
+  },
+  "Leatherhead": {
+   "trains": {
+    "10.5/7.2 home": "Vauxhall; Victoria; Waterloo",
+    "8.6/4.9 home": "Clapham Junction",
+    "7.5/4.5 home": "Balham",
+    "7.2/4.5 home": "Mitcham Junction",
+    "6.9/4.3 home": "Earlsfield; Wimbledon",
+    "6.8/4.3 home": "Raynes Park",
+    "6.6/4.2 home": "Carshalton; Hackbridge",
+    "6.1/3.9 home": "Motspur Park",
+    "5.8/3.8 home": "Worcester Park",
+    "5.2/3.1 home": "Cheam; Sutton (London)",
+    "5.2/3.6 home": "Stoneleigh",
+    "4.7/3.2 home": "Ewell East; Ewell West"
+   },
+   "tubeZone1": "13.4/10 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "14.3/10.3 home": "Golders Green; Tooting Bec",
+    "14/10.1 home": "Canary Wharf; Hammersmith",
+    "13.4/10 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "14/10.1"
+  },
+  "Leigh-on-Sea": {
+   "trains": {
+    "12.5/10.7 home": "Stratford (London)",
+    "11.7/9.4 home": "Fenchurch Street; Liverpool Street",
+    "11.1/8.9 home": "Limehouse",
+    "10.4/8.7 home": "West Ham",
+    "9.7/7.8 home": "Barking",
+    "8.7/6.9 home": "Dagenham Dock",
+    "7.6/6.3 home": "Rainham (London); Upminster",
+    "6.1/4.6 never": "Ockendon; Purfleet; Tilbury Town; West Horndon",
+    "4.2/3.3 never": "Pitsea; Stanford-le-Hope",
+    "2.8/2.6 never": "Shoeburyness; Thorpe Bay",
+    "2.7/2.2 never": "Southend Central; Southend East; Westcliff"
+   },
+   "tubeZone1": "14.7/12.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.5/12.5 home": "Golders Green; Tooting Bec",
+    "15.2/12.3 home": "Canary Wharf; Hammersmith",
+    "14.7/12.2 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.2/12.3 home"
+  },
+  "Leighton Buzzard": {
+   "trains": {
+    "20.9/11.5 home": "Euston",
+    "17.9/10.6 home": "Harrow & Wealdstone",
+    "15/8.7 home": "Watford Junction",
+    "6.7/4.1 home": "Tring"
+   },
+   "tubeZone1": "23.8/14.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "24.7/14.6 home": "Golders Green; Tooting Bec",
+    "24.4/14.4 home": "Canary Wharf; Hammersmith",
+    "23.8/14.3 home": "Farringdon; Liverpool Street",
+    "20.9/11.5 home": "Moorgate"
+   },
+   "canaryWharf": "24.4/14.4 home"
+  },
+  "Letchworth Garden City": {
+   "trains": {
+    "19.3/15.9": "East Croydon",
+    "17.8/12.3 home": "Blackfriars; City Thameslink; Farringdon; London Bridge",
+    "16.8/11.3 home": "Kings Cross; Moorgate; Old Street; St Pancras",
+    "15.6/10.9 home": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "14.4/10.5 home": "Alexandra Palace; Harringay; Hornsey",
+    "10.2/8.9 home": "Enfield Chase; Gordon Hill; New Barnet",
+    "8.3/6.3 home": "Potters Bar",
+    "5.8/5 home": "Welwyn Garden City",
+    "5.3/4.9 home": "Welwyn North",
+    "4.9/3.8 home": "Watton-at-Stone",
+    "3.2/2.3 home": "Stevenage"
+   },
+   "tubeZone1": "19.7/14.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.6/14.4 home": "Golders Green; Tooting Bec",
+    "20.3/14.2 home": "Canary Wharf; Hammersmith",
+    "19.7/14.1 home": "Liverpool Street",
+    "17.8/12.3 home": "Farringdon",
+    "16.8/11.3 home": "Moorgate"
+   },
+   "canaryWharf": "20.3/14.2 home"
+  },
+  "Lingfield": {
+   "trains": {
+    "29.9/19.5": "Luton; Luton Airport Parkway",
+    "22/13": "St Albans City",
+    "16.6/10.7": "West Hampstead Thameslink",
+    "16/9.7 home": "Blackfriars; City Thameslink; Farringdon; London Bridge; St Pancras; Victoria",
+    "13.2/8.2 home": "Clapham Junction",
+    "11.5/7.1 home": "Norwood Junction",
+    "9.4/6 home": "East Croydon; South Croydon",
+    "6.8/4.2 home": "Woldingham",
+    "5.3/3 home": "Oxted"
+   },
+   "direct": {
+    "7.3/5 home": "Riddlesdown; Sanderstead; Upper Warlingham"
+   },
+   "tubeZone1": "18.9/12.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.8/12.8 home": "Golders Green; Tooting Bec",
+    "19.5/12.6 home": "Canary Wharf; Hammersmith",
+    "18.9/12.5 home": "Liverpool Street; Moorgate",
+    "16/9.7 home": "Farringdon"
+   },
+   "canaryWharf": "19.5/12.6 home"
+  },
+  "Little Kimble": {
+   "trains": {
+    "21.7/14.6 home": "Marylebone",
+    "21.4/12.7 home": "Sudbury Hill Harrow",
+    "21.4/12.8 home": "Sudbury & Harrow Road",
+    "21.4/13.3 home": "Wembley Stadium",
+    "20.6/12.4 home": "Northolt Park",
+    "17.7/11.1 home": "South Ruislip; West Ruislip",
+    "12.9/8 home": "Seer Green",
+    "4.5/3.8 home": "Saunderton",
+    "3.1/3 home": "Princes Risborough",
+    "2.9/2.8 home": "Monks Risborough"
+   },
+   "tubeZone1": "24.6/17.4 home",
+   "tubeStations": {
+    "25.5/17.7": "Tooting Bec",
+    "25.2/17.5 home": "Hammersmith",
+    "24.6/17.4 home": "Farringdon; Moorgate"
+   },
+   "canaryWharf": "25.2/17.5"
+  },
+  "Luton": {
+   "trains": {
+    "28.3/15.4": "Salfords (Surrey)",
+    "26.4/15.2": "Oxted; Woldingham",
+    "26.2/12.7": "Merstham; Redhill",
+    "25/12.4": "Carshalton; East Croydon; South Croydon; Sutton (London); West Sutton",
+    "25/15.6": "Bellingham; Bickley; Bromley South; Catford; Charlton; Coulsdon South; Crofton Park; Deptford; Greenwich; Maze Hill; Orpington; Petts Wood; Purley; Riddlesdown; Sanderstead; Slade Green; Upper Warlingham; Westcombe Park",
+    "23.5/12.4": "Hackbridge; Mitcham Junction; Morden South; South Merton; St Helier (London); Sutton Common",
+    "23.5/15.6": "Abbey Wood (London); Beckenham Hill; Norwood Junction; Plumstead; Ravensbourne; Shortlands; Woolwich Arsenal",
+    "23.4/12.4": "Denmark Hill; Haydons Road; Herne Hill; Loughborough Junction; Mitcham Eastfields; Nunhead; Peckham Rye; Streatham; Tooting; Tulse Hill; Wimbledon; Wimbledon Chase",
+    "19/10.5 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "18.5/8.1 home": "Kentish Town; West Hampstead Thameslink",
+    "15.4/7.1 home": "Brent Cross West; Cricklewood; Hendon",
+    "14.6/7.1 home": "Mill Hill Broadway",
+    "12.1/6.6 home": "Elstree & Borehamwood",
+    "8.8/4.8 home": "Radlett",
+    "5.8/3.6 home": "St Albans City",
+    "3.2/1.7 home": "Luton Airport Parkway"
+   },
+   "tubeZone1": "22/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "22.3/11.2 home": "Golders Green; Tooting Bec",
+    "22/11 home": "Canary Wharf; Hammersmith; Liverpool Street; Moorgate",
+    "19/10.5 home": "Farringdon"
+   },
+   "canaryWharf": "22/11 home"
+  },
+  "Luton Airport Parkway": {
+   "trains": {
+    "26.9/16": "Oxted; Woldingham",
+    "16.6/12.3 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "15.3/9.9": "West Hampstead Thameslink",
+    "13.5/8.7": "Brent Cross West; Cricklewood; Hendon; Mill Hill Broadway",
+    "11.6/8.4": "Elstree & Borehamwood",
+    "8.7/5.3": "Radlett",
+    "5.9/4.4": "St Albans City"
+   },
+   "direct": {
+    "25.8/16.7": "Salfords (Surrey)",
+    "25.5/16.5": "Redhill",
+    "24/15.9": "Merstham",
+    "16.6/12.3": "Abbey Wood (London); Beckenham Hill; Bellingham; Bickley; Bromley South; Carshalton; Catford; Charlton; Coulsdon South; Crofton Park; Denmark Hill; Deptford; East Croydon; Greenwich; Hackbridge; Haydons Road; Herne Hill; Loughborough Junction; Maze Hill; Mitcham Eastfields; Mitcham Junction; Morden South; Norwood Junction; Nunhead; Orpington; Peckham Rye; Petts Wood; Plumstead; Purley; Ravensbourne; Riddlesdown; Sanderstead; Shortlands; Slade Green; South Croydon; South Merton; St Helier (London); Streatham; Sutton (London); Sutton Common; Tooting; Tulse Hill; Upper Warlingham; West Sutton; Westcombe Park; Wimbledon; Wimbledon Chase; Woolwich Arsenal",
+    "15.3/9.9": "Kentish Town"
+   },
+   "tubeZone1": "19.5/15.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.5/15.1": "Canary Wharf; Hammersmith; Tooting Bec",
+    "16.6/12.3 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "19.5/15.1"
+  },
+  "Maidenhead": {
+   "trains": {
+    "17.7/11.4 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "14.8/8.6 home": "Paddington",
+    "12.2/6.9 home": "Acton Main Line",
+    "10.9/6.5 home": "Ealing Broadway",
+    "9.7/5.3 home": "Southall",
+    "8.2/4.5 home": "Hayes & Harlington",
+    "6.8/3.9 home": "West Drayton",
+    "4.9/4.7 away": "Reading",
+    "3.3/3 never": "Marlow",
+    "3.1/3 away": "Twyford",
+    "2.2/1.9 home": "Taplow"
+   },
+   "direct": {
+    "18.6/11.7 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "18.3/11.5 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "17.7/11.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "18.6/11.7 home": "Golders Green; Tooting Bec",
+    "18.3/11.5 home": "Canary Wharf; Hammersmith",
+    "17.7/11.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "18.3/11.5 home"
+  },
+  "Marlow": {
+   "trains": {
+    "17.8/11.4 home": "Paddington"
+   },
+   "tubeZone1": "20.7/14.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "21.6/14.5 home": "Golders Green; Tooting Bec",
+    "21.3/14.3 home": "Canary Wharf; Hammersmith",
+    "20.7/14.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "21.3/14.3 home"
+  },
+  "Merstham": {
+   "trains": {
+    "24.2/14.2": "Stevenage",
+    "12.4/7.5 home": "Blackfriars; London Bridge; Victoria",
+    "8.4/5.1": "Norwood Junction; Selhurst",
+    "6.6/3.7": "East Croydon",
+    "6.5/3.7": "South Croydon",
+    "5.5/3.2": "Purley; Purley Oaks",
+    "4.6/2.7": "Salfords (Surrey)",
+    "4.4/2.6": "Coulsdon South",
+    "3.4/2.3 away": "Reigate",
+    "3/2.3": "Redhill"
+   },
+   "direct": {
+    "18.9/12.8": "St Albans City",
+    "17.5/12.5": "Welwyn Garden City",
+    "12.4/7.5": "Brent Cross West; Finsbury Park; West Hampstead Thameslink",
+    "12.4/7.5 home": "City Thameslink; Farringdon; St Pancras",
+    "9.5/5.8": "Clapham Junction"
+   },
+   "tubeZone1": "15.3/10.3 home",
+   "tubeStations": {
+    "15.3/10.3": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "15.3/10.3 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "12.4/7.5"
+  },
+  "Monks Risborough": {
+   "trains": {
+    "21.4/12.4 home": "Wembley Stadium",
+    "21.4/14.6 home": "Marylebone",
+    "20.6/12.1 home": "Sudbury & Harrow Road",
+    "19.3/11.5 home": "Sudbury Hill Harrow",
+    "18.9/11.5 home": "Northolt Park",
+    "16/10 home": "South Ruislip; West Ruislip",
+    "11.7/7.5 home": "Seer Green",
+    "4.4/3.7 home": "Saunderton",
+    "3/2.9 home": "Princes Risborough"
+   },
+   "tubeZone1": "24.3/17.4 home",
+   "tubeStations": {
+    "25.2/17.7": "Tooting Bec",
+    "24.9/17.5 home": "Hammersmith",
+    "24.3/17.4 home": "Farringdon; Moorgate"
+   },
+   "canaryWharf": "24.9/17.5"
+  },
+  "Ockendon": {
+   "trains": {
+    "8.6/6.9 never": "Shoeburyness; Thorpe Bay",
+    "7.7/6.6 home": "Fenchurch Street",
+    "7.5/6.2 never": "Southend Central; Southend East; Westcliff",
+    "6.9/5.9": "Limehouse",
+    "6.7/5.7": "West Ham",
+    "5.8/4.9": "Barking",
+    "4.8/4.2 never": "Pitsea",
+    "4.3/3.7 never": "Stanford-le-Hope",
+    "4.2/3.7": "West Horndon",
+    "3.9/3.2": "Upminster",
+    "3/2.7 never": "Tilbury Town"
+   },
+   "tubeZone1": "10.6/9.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "10.6/9.4": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/9.4 home": "Farringdon; Liverpool Street; Moorgate",
+    "6.9/5.9": "Canary Wharf"
+   },
+   "canaryWharf": "6.9/5.9"
+  },
+  "Otford": {
+   "trains": {
+    "19.2/10.7": "New Barnet; New Southgate; Oakleigh Park",
+    "18.1/13.1": "Potters Bar; Welwyn Garden City",
+    "16.1/10.2": "Alexandra Palace; Finsbury Park",
+    "15.8/10.7": "Hadley Wood",
+    "15.3/8.4 home": "Blackfriars; Cannon Street; Charing Cross; City Thameslink; Farringdon; London Bridge; Victoria; Waterloo East",
+    "11.5/6.4 home": "Nunhead; Peckham Rye",
+    "10.7/5.3": "Catford",
+    "10.7/5.3 home": "Bellingham; Crofton Park",
+    "10.4/5.4 home": "Beckenham Hill; Ravensbourne",
+    "10.1/5.1 home": "Shortlands",
+    "9.6/4.9 home": "Bromley South",
+    "8.6/4.6 home": "Bickley",
+    "7.5/4 home": "St Mary Cray",
+    "6.1/3.2 never": "Swanley",
+    "3.4/2.5 never": "Sevenoaks",
+    "2.7/2.2 never": "Shoreham (Kent)"
+   },
+   "tubeStations": {
+    "19.1/11.5": "Golders Green; Tooting Bec",
+    "19.1/11.5 home": "Moorgate",
+    "18.8/11.3": "Canary Wharf; Hammersmith",
+    "18.2/11.2 home": "Liverpool Street",
+    "15.3/8.4 home": "Farringdon"
+   },
+   "canaryWharf": "18.8/11.3"
+  },
+  "Oxted": {
+   "trains": {
+    "17.3/10.8": "St Albans City",
+    "13.3/7.4 home": "Blackfriars; City Thameslink; Farringdon; London Bridge; St Pancras; Victoria",
+    "11.4/6.5 home": "Clapham Junction",
+    "11.1/7.8": "West Hampstead Thameslink",
+    "9.1/5.2 home": "Norwood Junction",
+    "6.3/4.4 home": "East Croydon; South Croydon",
+    "3.3/2.3 home": "Woldingham"
+   },
+   "tubeZone1": "16.2/10.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.1/10.5 home": "Golders Green; Tooting Bec",
+    "16.8/10.3 home": "Canary Wharf; Hammersmith",
+    "16.2/10.2 home": "Liverpool Street; Moorgate",
+    "13.3/7.4 home": "Farringdon"
+   },
+   "canaryWharf": "16.8/10.3 home"
+  },
+  "Park Street": {
+   "trains": {
+    "11.6/8.2 home": "Euston",
+    "4.5/3 never": "Watford Junction",
+    "3.8/2.8 never": "Watford North",
+    "3.2/2.2 never": "St Albans Abbey"
+   },
+   "tubeZone1": "14.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.4/11.3 home": "Golders Green; Tooting Bec",
+    "15.1/11.1 home": "Canary Wharf; Hammersmith",
+    "14.5/11 home": "Farringdon; Liverpool Street",
+    "11.6/8.2 home": "Moorgate"
+   },
+   "canaryWharf": "15.1/11.1 home"
+  },
+  "Pitsea": {
+   "trains": {
+    "11.9/10 home": "Stratford (London)",
+    "10.1/8.4 home": "Fenchurch Street; Limehouse; Liverpool Street",
+    "9.8/8 home": "West Ham",
+    "8.6/6.9 home": "Barking",
+    "7.7/6.9 home": "Dagenham Dock",
+    "6.8/5.7 home": "Rainham (London); Upminster",
+    "5.3/4.4 never": "Shoeburyness; Thorpe Bay",
+    "4.8/4.2 never": "Purfleet; Tilbury Town; West Horndon",
+    "4.5/3.8 never": "Southend Central; Southend East; Westcliff",
+    "3.1/2.6 never": "Stanford-le-Hope"
+   },
+   "tubeZone1": "13.1/11.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.9/11.5 home": "Golders Green; Tooting Bec",
+    "13.6/11.3 home": "Canary Wharf; Hammersmith",
+    "13.1/11.2 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.6/11.3 home"
+  },
+  "Potters Bar": {
+   "trains": {
+    "18.1/13.1": "Sevenoaks; Shoreham (Kent)",
+    "9.5/6.2 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; Kings Cross; Moorgate; Old Street; St Pancras",
+    "8.1/5.3": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "7.9/5.4 away": "Stevenage",
+    "5/4.2": "Alexandra Palace; Harringay; Hornsey",
+    "4.9/3.8 away": "Welwyn North",
+    "3.9/3.5": "Welwyn Garden City",
+    "3.6/3.5": "New Southgate; Oakleigh Park",
+    "3/2.5": "Hadley Wood",
+    "3/2.8": "New Barnet",
+    "2.3/2.2": "Welham Green"
+   },
+   "direct": {
+    "13.5/9.4": "Swanley",
+    "9.5/6.2": "Beckenham Hill; Bellingham; Bickley; Bromley South; Catford; Crofton Park; Denmark Hill; Nunhead; Peckham Rye; Ravensbourne; Shortlands; St Mary Cray"
+   },
+   "tubeZone1": "12.4/9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "12.4/9": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "9.5/6.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "9.5/6.2"
+  },
+  "Princes Risborough": {
+   "trains": {
+    "20.9/14.5 home": "Marylebone",
+    "20.6/12.1 home": "Wembley Stadium",
+    "18.9/11.5 home": "Sudbury & Harrow Road; Sudbury Hill Harrow",
+    "18.8/11.5 home": "Northolt Park",
+    "15.7/10 home": "South Ruislip",
+    "15.4/10 home": "West Ruislip",
+    "11.2/6.9 home": "Seer Green",
+    "3.8/3.2 home": "Saunderton"
+   },
+   "tubeZone1": "23.8/17.3 home",
+   "tubeStations": {
+    "24.7/17.6 home": "Tooting Bec",
+    "24.4/17.4 home": "Canary Wharf",
+    "23.8/17.3 home": "Farringdon; Moorgate"
+   },
+   "canaryWharf": "24.4/17.4"
+  },
+  "Prittlewell": {
+   "trains": {
+    "20.1/13.2 never": "Liverpool Street",
+    "16.6/10.7 home": "Stratford (London)",
+    "11/8.7 never": "Romford",
+    "7.8/7.1": "Shenfield",
+    "6.2/5.8": "Wickford",
+    "4.7/4.2 never": "Rayleigh",
+    "3/2.7": "Southend Airport",
+    "3/2.7 never": "Rochford",
+    "2.1/2": "Southend Victoria"
+   },
+   "tubeZone1": "20.1/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13.8": "Golders Green; Tooting Bec",
+    "20.1/13.6": "Hammersmith",
+    "20.1/13.6 home": "Farringdon",
+    "20.1/14.2 home": "Moorgate"
+   }
+  },
+  "Purfleet": {
+   "trains": {
+    "8.6/6.9 never": "Shoeburyness; Thorpe Bay",
+    "7.7/6.6 home": "Fenchurch Street; Liverpool Street",
+    "7.5/6.2 never": "Southend Central; Southend East; Westcliff",
+    "6.9/5.9": "Limehouse",
+    "6.7/5.7": "Stratford (London); West Ham",
+    "5.8/4.9": "Barking",
+    "4.3/3.7 never": "Stanford-le-Hope",
+    "3.9/3.2": "Dagenham Dock; Rainham (London)",
+    "3/2.7 never": "Tilbury Town"
+   },
+   "tubeZone1": "10.6/9.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "10.6/9.4": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/9.4 home": "Farringdon; Liverpool Street; Moorgate",
+    "6.9/5.9": "Canary Wharf"
+   },
+   "canaryWharf": "6.9/5.9"
+  },
+  "Radlett": {
+   "trains": {
+    "10.6/6.2 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "10.3/5.8": "West Hampstead Thameslink",
+    "8.1/5": "Brent Cross West; Cricklewood; Hendon",
+    "5/2.6": "St Albans City",
+    "5/4.2": "Mill Hill Broadway",
+    "4/3.9": "Elstree & Borehamwood"
+   },
+   "direct": {
+    "17.9/12": "Redhill",
+    "10.6/6.2": "Abbey Wood (London); Beckenham Hill; Bellingham; Bickley; Bromley South; Carshalton; Catford; Charlton; Crofton Park; Denmark Hill; Deptford; East Croydon; Greenwich; Hackbridge; Haydons Road; Herne Hill; Loughborough Junction; Maze Hill; Mitcham Eastfields; Mitcham Junction; Morden South; Nunhead; Orpington; Peckham Rye; Petts Wood; Plumstead; Purley; Ravensbourne; Shortlands; Slade Green; South Merton; St Helier (London); Streatham; Sutton (London); Sutton Common; Tooting; Tulse Hill; West Sutton; Westcombe Park; Wimbledon; Wimbledon Chase; Woolwich Arsenal",
+    "10.3/5.8": "Kentish Town"
+   },
+   "tubeZone1": "13.5/9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.5/9": "Canary Wharf; Hammersmith; Tooting Bec",
+    "10.6/6.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.5/9"
+  },
+  "Rayleigh": {
+   "trains": {
+    "20.1/13.1 never": "Liverpool Street",
+    "16.6/10.7": "Stratford (London)",
+    "11/8.4 never": "Romford",
+    "6.9/5.8 never": "Shenfield",
+    "4.7/4.2": "Southend Victoria",
+    "4.2/4": "Southend Airport",
+    "4.2/4 never": "Rochford",
+    "3.7/3.6": "Wickford"
+   },
+   "tubeZone1": "20.1/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13.8": "Golders Green; Tooting Bec",
+    "20.1/13.1 never": "Moorgate",
+    "20.1/13.6": "Hammersmith"
+   },
+   "canaryWharf": "18.7/12.8"
+  },
+  "Reading": {
+   "trains": {
+    "38.8/20.9 home": "Redhill",
+    "38.8/21 never": "Reigate",
+    "33.3/16.8 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "30.4/14 home": "Paddington",
+    "21.6/11.4 home": "Acton Main Line",
+    "21.1/10.8 home": "Ealing Broadway",
+    "18.3/9.5 home": "Southall",
+    "15.4/9.5 home": "Hayes & Harlington",
+    "14.4/8.1 home": "West Drayton",
+    "14.2/11.1": "Staines",
+    "11.7/9.6": "Virginia Water",
+    "6.8/6.5 home": "Slough",
+    "5.3/4.7 home": "Taplow",
+    "3.8/3 never": "Shiplake",
+    "3.3/3 never": "Wargrave"
+   },
+   "direct": {
+    "34.2/17.1 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "33.9/16.9 home": "Canary Wharf (Elizabeth line); Putney; Whitechapel",
+    "28.9/13.4 home": "Clapham Junction; Vauxhall",
+    "21.1/10.8 home": "Richmond (London)"
+   },
+   "tubeZone1": "33.3/16.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "34.2/17.1 home": "Golders Green; Tooting Bec",
+    "33.9/16.9 home": "Canary Wharf",
+    "33.3/16.8 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "33.9/16.9 home"
+  },
+  "Redhill": {
+   "trains": {
+    "24.2/14.2": "Stevenage",
+    "13.4/7.6 home": "Blackfriars; London Bridge; Victoria",
+    "9.2/5.2": "Norwood Junction; Selhurst",
+    "6.6/4.1": "East Croydon; South Croydon",
+    "5.5/3.2": "Coulsdon South; Purley; Purley Oaks",
+    "3.1/2.5": "Salfords (Surrey)",
+    "1.8/1.7 away": "Reigate"
+   },
+   "direct": {
+    "20.4/13.4": "St Albans City",
+    "19/13.1": "Welwyn Garden City",
+    "13.4/7.6": "Brent Cross West; Cricklewood; Elstree & Borehamwood; Finsbury Park; Hendon; Kentish Town; Mill Hill Broadway; West Hampstead Thameslink",
+    "13.4/7.6 home": "City Thameslink; Farringdon; St Pancras",
+    "9.5/5.8": "Clapham Junction"
+   },
+   "tubeZone1": "16.3/10.4 home",
+   "tubeStations": {
+    "16.3/10.4": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "16.3/10.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.4/7.6"
+  },
+  "Reigate": {
+   "trains": {
+    "13.4/7.6 home": "Victoria",
+    "12.9/6.4 home": "Clapham Junction",
+    "12.9/7.6 home": "Selhurst",
+    "6.7/4.2 home": "East Croydon",
+    "5.5/3.1 home": "Coulsdon South; Purley"
+   },
+   "tubeZone1": "16.3/10.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.2/10.7 home": "Golders Green; Tooting Bec",
+    "16.9/10.5 home": "Canary Wharf; Hammersmith",
+    "16.3/10.4 home": "Liverpool Street; Moorgate",
+    "13.4/7.6 home": "Farringdon"
+   },
+   "canaryWharf": "16.9/10.5 home"
+  },
+  "Rickmansworth": {
+   "trains": {
+    "11.5/7.8 away": "Stoke Mandeville",
+    "9.5/7.6 away": "Wendover",
+    "7.1/5.2 home": "Marylebone",
+    "3.1/2.4": "Harrow-on-the-Hill"
+   },
+   "tubeZone1": "7.1/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "7.1/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "7.1/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "7.1/5.2"
+  },
+  "Rochford": {
+   "trains": {
+    "20.1/13.2 never": "Liverpool Street",
+    "16.6/10.7 home": "Stratford (London)",
+    "11/8.7 never": "Romford",
+    "7.8/6.7 never": "Shenfield",
+    "5.4/5.1": "Wickford",
+    "3/2.7": "Southend Victoria",
+    "2.7/2.3": "Southend Airport"
+   },
+   "tubeZone1": "20.1/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13.8": "Golders Green; Tooting Bec",
+    "20.1/13.6": "Hammersmith",
+    "20.1/13.6 home": "Farringdon",
+    "20.1/14.2 home": "Moorgate"
+   }
+  },
+  "Roydon": {
+   "trains": {
+    "13.5/9 home": "Lea Bridge",
+    "11/9.5 never": "Liverpool Street",
+    "10.3/9 never": "Stratford (London)",
+    "10.1/6.8 home": "Tottenham Hale",
+    "10.1/6.8 never": "Seven Sisters",
+    "9/6.8 never": "Northumberland Park",
+    "8/6": "Meridian Water",
+    "7.8/5.3": "Ponders End",
+    "7.6/5.3": "Brimsdown",
+    "6.9/5 never": "Enfield Lock",
+    "6.1/6": "Stansted Mountfitchet",
+    "6/4.2 never": "Sawbridgeworth",
+    "5.3/4.3": "Waltham Cross"
+   },
+   "tubeStations": {
+    "13.9/10.3 home": "Moorgate",
+    "13.9/10.6 home": "Farringdon; Hammersmith",
+    "13.9/9.9": "Golders Green; Tooting Bec",
+    "12.2/8.8 never": "Canary Wharf",
+    "11/9.5 never": "Liverpool Street"
+   },
+   "canaryWharf": "12.4/9.1"
+  },
+  "Rye House": {
+   "trains": {
+    "10.6/8 home": "Liverpool Street",
+    "9.3/6.5": "Hackney Downs",
+    "7.6/5.3": "Northumberland Park; Tottenham Hale",
+    "6.2/4.5": "Meridian Water",
+    "5.1/3.8": "Brimsdown; Ponders End",
+    "4.7/3.2": "Enfield Lock",
+    "4.1/2.4": "Waltham Cross",
+    "2.8/1.9": "St Margarets (Herts); Ware"
+   },
+   "direct": {
+    "7.6/5.3": "Lea Bridge"
+   },
+   "tubeZone1": "13.4/10.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.8": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/8 home": "Farringdon; Liverpool Street; Moorgate",
+    "9.3/6.6": "Canary Wharf"
+   }
+  },
+  "Salfords (Surrey)": {
+   "trains": {
+    "25.8/16.3": "Stevenage",
+    "14.2/8.3 home": "Blackfriars; London Bridge",
+    "11.5/6.2": "Norwood Junction",
+    "6.6/4.1": "Coulsdon South; East Croydon; Purley; South Croydon"
+   },
+   "direct": {
+    "20.7/14.1": "St Albans City",
+    "19.3/13.3": "Welwyn Garden City",
+    "14.2/8.3": "Finsbury Park; West Hampstead Thameslink",
+    "14.2/8.3 home": "City Thameslink; Farringdon; St Pancras; Victoria",
+    "12.8/6.6": "Clapham Junction"
+   },
+   "tubeZone1": "17.1/11.1 home",
+   "tubeStations": {
+    "17.1/11.1": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "17.1/11.1 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "14.2/8.3"
+  },
+  "Saunderton": {
+   "trains": {
+    "19.7/14.3 home": "Marylebone",
+    "18.7/11.2 home": "Wembley Stadium",
+    "16/10 home": "Northolt Park",
+    "14.5/9.2 home": "South Ruislip; West Ruislip",
+    "8.9/5.8 home": "Seer Green"
+   },
+   "tubeZone1": "22.6/17.1 home",
+   "tubeStations": {
+    "23.5/17.4 home": "Tooting Bec",
+    "22.6/17.1 home": "Farringdon; Moorgate"
+   },
+   "canaryWharf": "23.2/17.2"
+  },
+  "Sawbridgeworth": {
+   "trains": {
+    "17.8/13": "Lea Bridge",
+    "14.9/12.9 never": "Liverpool Street",
+    "14.9/9.3": "Stratford (London)",
+    "14.4/9.3 away": "Seven Sisters",
+    "14.2/9.3 home": "Tottenham Hale",
+    "14.2/9.3 never": "Northumberland Park",
+    "11.7/9.1 never": "Meridian Water",
+    "11/8.1": "Ponders End",
+    "10.7/7.6 never": "Brimsdown",
+    "10.5/7.6 never": "Enfield Lock",
+    "8/6.2 never": "Waltham Cross",
+    "6/5.3 never": "Stansted Airport",
+    "4.1/4": "Stansted Mountfitchet"
+   },
+   "tubeStations": {
+    "18/12.4": "Golders Green; Tooting Bec",
+    "18/12.7 home": "Moorgate",
+    "18/13.1": "Hammersmith",
+    "18/13.1 home": "Farringdon",
+    "14.9/12.9 never": "Liverpool Street"
+   },
+   "canaryWharf": "16.5/11.6"
+  },
+  "Seer Green": {
+   "trains": {
+    "13.6/10.6 home": "Marylebone",
+    "11.2/7 home": "Wembley Stadium",
+    "10/6.3 home": "Sudbury Hill Harrow",
+    "9/6.3 home": "Northolt Park"
+   },
+   "tubeStations": {
+    "17.4/13.7 home": "Golders Green; Tooting Bec",
+    "17.1/13.5 home": "Hammersmith",
+    "16.5/13.4 home": "Liverpool Street; Moorgate"
+   }
+  },
+  "Sevenoaks": {
+   "trains": {
+    "19.2/10.7": "New Barnet; New Southgate; Oakleigh Park",
+    "18.1/13.1": "Welwyn Garden City",
+    "16.1/10.2": "Alexandra Palace; Finsbury Park",
+    "15.8/10.7": "Hadley Wood",
+    "15.3/8.4 home": "Blackfriars; Cannon Street; Charing Cross; City Thameslink; Farringdon; London Bridge; Victoria; Waterloo East",
+    "11.5/6.4 home": "Nunhead",
+    "10.7/5.3": "Catford",
+    "10.7/5.3 home": "Bellingham; Crofton Park",
+    "10.4/5.4 home": "Beckenham Hill; Ravensbourne",
+    "10.1/5.1 home": "Shortlands",
+    "10.1/5.3 home": "Hither Green",
+    "10/5.1 home": "Grove Park",
+    "9.6/4.9 home": "Bromley South",
+    "8.6/4.4 home": "St Mary Cray",
+    "8.6/4.6 home": "Bickley",
+    "8.4/4.6 home": "Elmstead Woods",
+    "7.8/4.4 home": "Chislehurst",
+    "7.4/4.2 home": "Petts Wood",
+    "7.4/4.2 never": "Swanley",
+    "6.8/3.8 home": "Orpington",
+    "6.1/3.2 home": "Chelsfield",
+    "4.9/3 home": "Knockholt",
+    "4.5/2.7 never": "Shoreham (Kent)"
+   },
+   "tubeStations": {
+    "19.1/11.5": "Golders Green; Tooting Bec",
+    "18.8/11.3": "Canary Wharf; Hammersmith",
+    "18.2/11.2 home": "Liverpool Street",
+    "15.3/8.4 home": "Farringdon"
+   }
+  },
+  "Shenfield": {
+   "trains": {
+    "15/11.9 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "12.1/9.1 home": "Liverpool Street",
+    "11.2/8.2": "Whitechapel",
+    "9.8/6.4": "Forest Gate; Maryland; Stratford (London)",
+    "8.9/8.3": "Witham (Essex)",
+    "7.8/6.7": "Southend Airport",
+    "7.8/7.1": "Southend Victoria",
+    "7.1/4.2": "Goodmayes; Ilford; Manor Park; Seven Kings",
+    "5.4/3.4": "Chadwell Heath",
+    "4.7/4.2": "Wickford",
+    "4.2/3.4": "Gidea Park; Harold Wood; Romford"
+   },
+   "direct": {
+    "24.6/21.5": "Heathrow Terminal 4; Heathrow Terminal 5; Heathrow Terminals 2 & 3",
+    "15/11.9": "Acton Main Line; Ealing Broadway; Hanwell; Hayes & Harlington; Southall; West Ealing"
+   },
+   "tubeZone1": "15/11.9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15/11.9": "Golders Green; Hammersmith; Tooting Bec",
+    "15/11.9 home": "Farringdon",
+    "12.1/9.1 home": "Liverpool Street; Moorgate",
+    "11.2/8.2": "Canary Wharf"
+   },
+   "canaryWharf": "11.2/8.2"
+  },
+  "Shepperton": {
+   "trains": {
+    "11.1/7.8 home": "Vauxhall; Waterloo",
+    "9/6.3 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "8.6/6 home": "Earlsfield; Putney; Wimbledon",
+    "8/5.6 home": "Barnes",
+    "7.8/5.2 home": "New Malden; Raynes Park",
+    "7.4/5.1 home": "Mortlake",
+    "6.9/4.7 home": "North Sheen; Richmond (London)",
+    "6.8/4.7 home": "Norbiton; St Margarets (London)",
+    "6/4.1 home": "Hampton Wick; Kingston; Twickenham",
+    "5.8/4 home": "Strawberry Hill; Teddington",
+    "4.7/3.4 home": "Fulwell",
+    "4.5/3 home": "Hampton (London)",
+    "3.4/2.3 never": "Sunbury",
+    "2.7/1.9 never": "Upper Halliford"
+   },
+   "tubeZone1": "14/10.6 home",
+   "tubeStations": {
+    "14.9/10.9 home": "Golders Green; Tooting Bec",
+    "14.6/10.7 home": "Canary Wharf; Hammersmith",
+    "14/10.6 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "14.6/10.7 home"
+  },
+  "Shiplake": {
+   "trains": {
+    "19.4/11.9 home": "Paddington",
+    "2.4/2.2 never": "Twyford",
+    "2.1/1.8 never": "Wargrave"
+   },
+   "tubeZone1": "22.3/14.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "23.2/15 home": "Golders Green; Tooting Bec",
+    "22.9/14.8 home": "Canary Wharf; Hammersmith",
+    "22.3/14.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "22.9/14.8 home"
+  },
+  "Shoeburyness": {
+   "trains": {
+    "13.9/12.2 home": "Stratford (London)",
+    "13.1/11.3 home": "Fenchurch Street; Liverpool Street",
+    "12.1/10.5 home": "Limehouse",
+    "11.8/10.2 home": "West Ham",
+    "10.8/9.4 home": "Barking",
+    "10.2/8.8 home": "Dagenham Dock",
+    "9.7/8.4 home": "Rainham (London); Upminster",
+    "8.6/6.9 never": "Tilbury Town; West Horndon",
+    "6.5/5.5 never": "Stanford-le-Hope",
+    "2.6/2.2 never": "Southend Central; Southend East; Westcliff",
+    "2.4/2.1 never": "Thorpe Bay"
+   },
+   "tubeZone1": "16.1/14.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.9/14.4 home": "Golders Green; Tooting Bec",
+    "16.6/14.2 home": "Canary Wharf; Hammersmith",
+    "16.1/14.1 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.6/14.2 home"
+  },
+  "Shoreham (Kent)": {
+   "trains": {
+    "19.2/10.7": "New Barnet; New Southgate; Oakleigh Park",
+    "18.1/13.1": "Welwyn Garden City",
+    "16.1/10.2": "Alexandra Palace; Finsbury Park",
+    "15.8/10.7": "Hadley Wood",
+    "14.5/8.1 home": "Blackfriars; City Thameslink; Farringdon",
+    "11.5/6.4 home": "Nunhead; Peckham Rye",
+    "10.7/5.3": "Catford",
+    "10.7/5.3 home": "Bellingham; Crofton Park",
+    "10.4/5.1 home": "Ravensbourne",
+    "10.4/5.4 home": "Beckenham Hill",
+    "9.2/4.9 home": "Shortlands",
+    "8.6/4.6 home": "Bromley South",
+    "7.8/4.4 home": "Bickley",
+    "6/3.2 home": "St Mary Cray",
+    "4.4/2.7 never": "Swanley"
+   },
+   "tubeStations": {
+    "18.3/11.2": "Golders Green; Tooting Bec",
+    "18.3/11.2 home": "Moorgate",
+    "18/11": "Canary Wharf; Hammersmith",
+    "17.4/10.9 home": "Liverpool Street",
+    "14.5/8.1 home": "Farringdon"
+   },
+   "canaryWharf": "18/11"
+  },
+  "Slough": {
+   "trains": {
+    "13.7/9.9 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "10.8/7.1 home": "Paddington",
+    "8.9/4.7 home": "Acton Main Line",
+    "8.2/4.5 home": "Ealing Broadway",
+    "6.5/3.9 home": "Southall",
+    "5.3/3.3 home": "Hayes & Harlington",
+    "4.7/4.6 away": "Twyford",
+    "4.5/3 home": "West Drayton",
+    "2.6/2.3 away": "Taplow",
+    "2.4/1.9 never": "Windsor & Eton Central"
+   },
+   "direct": {
+    "14.6/10.2 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "14.3/10 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "13.7/9.9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "14.6/10.2 home": "Golders Green; Tooting Bec",
+    "14.3/10 home": "Canary Wharf; Hammersmith",
+    "13.7/9.9 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "14.3/10 home"
+  },
+  "Southend Airport": {
+   "trains": {
+    "16.6/10.7 home": "Stratford (London)",
+    "11/8.7 never": "Romford",
+    "5.4/5.1": "Wickford",
+    "3/2.7": "Southend Victoria"
+   },
+   "tubeZone1": "20.1/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13.8": "Golders Green; Tooting Bec",
+    "20.1/13.6": "Hammersmith",
+    "20.1/13.6 home": "Farringdon",
+    "20.1/14.2 home": "Moorgate"
+   }
+  },
+  "Southend Central": {
+   "trains": {
+    "13.4/11.8 home": "Stratford (London)",
+    "12.4/10.8 home": "Fenchurch Street; Liverpool Street",
+    "11.8/10.2 home": "Limehouse",
+    "11.3/9.8 home": "West Ham",
+    "10.5/9.1 home": "Barking",
+    "9.8/8.5 home": "Dagenham Dock",
+    "9.1/7.9 home": "Rainham (London); Upminster",
+    "7.6/6.2 never": "West Horndon",
+    "7.5/6.2 never": "Tilbury Town",
+    "6.3/4.6 never": "Stanford-le-Hope",
+    "2.6/2.2 never": "Thorpe Bay",
+    "2.4/2.1 never": "Southend East; Westcliff"
+   },
+   "tubeZone1": "15.4/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/13.9 home": "Golders Green; Tooting Bec",
+    "15.9/13.7 home": "Canary Wharf; Hammersmith",
+    "15.4/13.6 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.9/13.7 home"
+  },
+  "Southend East": {
+   "trains": {
+    "13.4/11.8 home": "Stratford (London)",
+    "12.4/10.8 home": "Fenchurch Street; Liverpool Street",
+    "11.8/10.2 home": "Limehouse",
+    "11.3/9.8 home": "West Ham",
+    "10.5/9.1 home": "Barking",
+    "9.8/8.5 home": "Dagenham Dock",
+    "9.1/7.9 home": "Rainham (London); Upminster",
+    "7.6/6.2 never": "West Horndon",
+    "7.5/6.2 never": "Tilbury Town",
+    "6.3/4.6 never": "Stanford-le-Hope",
+    "2.6/2.2 never": "Thorpe Bay",
+    "2.4/2.1 never": "Westcliff"
+   },
+   "tubeZone1": "15.4/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/13.9 home": "Golders Green; Tooting Bec",
+    "15.9/13.7 home": "Canary Wharf; Hammersmith",
+    "15.4/13.6 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.9/13.7 home"
+  },
+  "Southend Victoria": {
+   "trains": {
+    "20.1/13.2 never": "Liverpool Street",
+    "16.6/10.7 never": "Stratford (London)",
+    "11/8.7 never": "Romford",
+    "6.2/5.8": "Wickford"
+   },
+   "tubeZone1": "20.1/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "20.4/13.8": "Golders Green; Tooting Bec",
+    "20.1/13.6": "Hammersmith",
+    "20.1/13.6 home": "Farringdon",
+    "20.1/14.2 home": "Moorgate"
+   },
+   "canaryWharf": "18.7/12.8"
+  },
+  "St Albans Abbey": {
+   "trains": {
+    "11.8/8.5 home": "Euston",
+    "4.9/3.8 never": "Watford Junction",
+    "4.8/3.4 never": "Watford North"
+   },
+   "tubeZone1": "14.7/11.3 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.6/11.6 home": "Golders Green; Tooting Bec",
+    "15.3/11.4 home": "Canary Wharf; Hammersmith",
+    "14.7/11.3 home": "Farringdon; Liverpool Street",
+    "11.8/8.5 home": "Moorgate"
+   },
+   "canaryWharf": "15.3/11.4 home"
+  },
+  "St Albans City": {
+   "trains": {
+    "17.3/10.8": "Woldingham",
+    "13.5/10 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; London Bridge; St Pancras",
+    "12.8/7.4": "West Hampstead Thameslink",
+    "9.5/5.3": "Brent Cross West; Cricklewood; Hendon",
+    "9.3/5.3": "Mill Hill Broadway",
+    "6.5/5.3": "Elstree & Borehamwood"
+   },
+   "direct": {
+    "13.5/10": "Abbey Wood (London); Beckenham Hill; Bellingham; Bickley; Bromley South; Carshalton; Catford; Charlton; Coulsdon South; Crofton Park; Denmark Hill; Deptford; East Croydon; Greenwich; Hackbridge; Haydons Road; Herne Hill; Loughborough Junction; Maze Hill; Mitcham Eastfields; Mitcham Junction; Morden South; Norwood Junction; Nunhead; Orpington; Peckham Rye; Petts Wood; Plumstead; Purley; Ravensbourne; Riddlesdown; Sanderstead; Shortlands; Slade Green; South Croydon; South Merton; St Helier (London); Streatham; Sutton (London); Sutton Common; Tooting; Tulse Hill; Upper Warlingham; West Sutton; Westcombe Park; Wimbledon; Wimbledon Chase; Woolwich Arsenal",
+    "12.8/7.4": "Kentish Town"
+   },
+   "tubeZone1": "16.4/12.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.4/12.8": "Canary Wharf; Hammersmith; Tooting Bec",
+    "13.5/10 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.4/12.8"
+  },
+  "St Margarets (Herts)": {
+   "trains": {
+    "10.6/8 home": "Liverpool Street",
+    "9.3/6.5": "Hackney Downs",
+    "7.6/5.3": "Northumberland Park; Tottenham Hale",
+    "6.2/4.5": "Meridian Water",
+    "5.1/3.8": "Brimsdown; Ponders End",
+    "4.7/3.2": "Enfield Lock",
+    "4.1/2.4": "Waltham Cross",
+    "2.8/1.9": "Ware"
+   },
+   "direct": {
+    "7.6/5.3": "Lea Bridge"
+   },
+   "tubeZone1": "13.4/10.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.8": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/8 home": "Farringdon; Liverpool Street; Moorgate",
+    "9.3/6.6": "Canary Wharf"
+   }
+  },
+  "Staines": {
+   "trains": {
+    "10.9/7.4 home": "Vauxhall; Waterloo",
+    "9/6.3 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "8.6/6 home": "Putney",
+    "7.4/5.1 home": "Barnes; Barnes Bridge; Chiswick",
+    "6.9/4.7 home": "Kew Bridge; Mortlake",
+    "6.8/4.7 home": "Brentford; North Sheen",
+    "6.2/4.3 home": "Richmond (London)",
+    "6/4.1 home": "St Margarets (London); Syon Lane",
+    "5.8/4 home": "Isleworth; Twickenham",
+    "5.1/3.6 home": "Hounslow; Whitton",
+    "5.1/3.6 never": "Windsor & Eton Riverside",
+    "4.5/3 home": "Feltham",
+    "4.5/3 never": "Virginia Water",
+    "3.6/2.4 never": "Sunnymeads",
+    "3.4/2.3 never": "Wraysbury"
+   },
+   "tubeZone1": "13.8/10.2 home",
+   "tubeStations": {
+    "14.7/10.5 home": "Golders Green; Tooting Bec",
+    "14.4/10.3 home": "Canary Wharf; Hammersmith",
+    "13.8/10.2 home": "Liverpool Street; Moorgate",
+    "10.9/7.4 home": "Farringdon"
+   },
+   "canaryWharf": "14.4/10.3 home"
+  },
+  "Stanford-le-Hope": {
+   "trains": {
+    "10.9/9.7 home": "Stratford (London)",
+    "9.5/8.2 home": "Fenchurch Street; Liverpool Street",
+    "9.3/8 home": "Limehouse",
+    "8.8/7.7 home": "West Ham",
+    "7.7/6.7 home": "Barking",
+    "6.9/6 home": "Dagenham Dock",
+    "6.5/5.5 never": "Thorpe Bay",
+    "6.3/4.6 never": "Westcliff",
+    "6.2/5.4 home": "Rainham (London); Upminster",
+    "4.3/3.7 never": "Tilbury Town"
+   },
+   "tubeZone1": "12.5/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.3/11.3 home": "Golders Green; Tooting Bec",
+    "13/11.1 home": "Hammersmith",
+    "12.5/11 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13/11.1 home"
+  },
+  "Stansted Airport": {
+   "trains": {
+    "23/21 never": "Liverpool Street",
+    "22/19": "Seven Sisters",
+    "22/19 home": "Tottenham Hale",
+    "3.3/2.9 never": "Stansted Mountfitchet"
+   },
+   "tubeZone1": "25.8/22.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "25.8/22.1": "Golders Green; Hammersmith; Tooting Bec",
+    "25.8/22.1 home": "Farringdon; Moorgate"
+   },
+   "canaryWharf": "24.3/21.3"
+  },
+  "Stansted Mountfitchet": {
+   "trains": {
+    "17.7/14 never": "Liverpool Street",
+    "15/10.8 away": "Seven Sisters",
+    "15/10.8 home": "Tottenham Hale",
+    "13.6/9.2 never": "Ponders End",
+    "13/9.2 never": "Brimsdown",
+    "11.7/9.2 never": "Enfield Lock",
+    "8.2/7.8": "Waltham Cross"
+   },
+   "tubeZone1": "18.8/14 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "18.8/13.9": "Golders Green; Hammersmith; Tooting Bec",
+    "18.8/14 home": "Farringdon; Moorgate",
+    "17.7/14 never": "Liverpool Street"
+   },
+   "canaryWharf": "24.3/21.3"
+  },
+  "Stevenage": {
+   "trains": {
+    "16.8/13.3": "East Croydon; South Croydon",
+    "16.8/15.2": "Coulsdon South; Norwood Junction; Purley",
+    "15.4/11 home": "Blackfriars; City Thameslink; Farringdon; London Bridge",
+    "14.4/10 home": "Kings Cross; Moorgate; Old Street; St Pancras",
+    "14.4/9.6 home": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "12.4/9.4 home": "Alexandra Palace; Harringay; Hornsey",
+    "9.9/8.3 home": "Bowes Park; Palmers Green; Winchmore Hill",
+    "9.1/8 home": "Enfield Chase; Gordon Hill; Grange Park; New Barnet",
+    "8.9/7.1 home": "Crews Hill",
+    "4.6/3.8 home": "Welwyn Garden City",
+    "3.2/2.6 home": "Welwyn North",
+    "3/2.3 home": "Watton-at-Stone"
+   },
+   "tubeZone1": "17.3/12.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "18.2/13.1 home": "Golders Green; Tooting Bec",
+    "17.9/12.9 home": "Canary Wharf; Hammersmith",
+    "17.3/12.8 home": "Liverpool Street",
+    "15.4/11 home": "Farringdon",
+    "14.4/10 home": "Moorgate"
+   },
+   "canaryWharf": "17.9/12.9 home"
+  },
+  "Stoke Mandeville": {
+   "trains": {
+    "17.7/12.4 home": "Marylebone",
+    "13.9/9.6 home": "Harrow-on-the-Hill",
+    "3.8/3.2 home": "Wendover"
+   },
+   "tubeZone1": "20.6/15.2 home",
+   "tubeStations": {
+    "21.5/15.5": "Golders Green; Tooting Bec",
+    "21.2/15.3 home": "Canary Wharf; Hammersmith",
+    "20.6/15.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "21.2/15.3"
+  },
+  "Sunbury": {
+   "trains": {
+    "10.2/6.9 home": "Vauxhall; Waterloo",
+    "8.8/6.1 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "7.4/5.1 home": "Earlsfield; Putney; Wimbledon",
+    "6.8/4.7 home": "Barnes; Mortlake",
+    "6.1/4.2 home": "New Malden; Raynes Park",
+    "6/4.1 home": "North Sheen; Richmond (London)",
+    "5.8/4 home": "Norbiton",
+    "5.1/3.6 home": "Hampton Wick; Kingston; St Margarets (London); Twickenham",
+    "4.7/3.4 home": "Strawberry Hill; Teddington",
+    "3.6/2.4 home": "Fulwell",
+    "3.4/2.3 home": "Hampton (London)",
+    "2.3/1.6 never": "Upper Halliford"
+   },
+   "tubeZone1": "13.1/9.7 home",
+   "tubeStations": {
+    "14/10 home": "Golders Green; Tooting Bec",
+    "13.7/9.8 home": "Canary Wharf; Hammersmith",
+    "13.1/9.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.7/9.8 home"
+  },
+  "Sunnymeads": {
+   "trains": {
+    "12.7/8.7 home": "Vauxhall; Waterloo",
+    "10.5/7.2 home": "Clapham Junction",
+    "10.1/6.9 home": "Putney",
+    "8/5.6 home": "Richmond (London)",
+    "7.4/5.1 home": "Twickenham",
+    "6.8/4.7 home": "Whitton",
+    "5.8/4 home": "Feltham",
+    "3.6/2.4 never": "Windsor & Eton Riverside",
+    "2.7/1.9 never": "Wraysbury"
+   },
+   "tubeZone1": "15.6/11.5 home",
+   "tubeStations": {
+    "16.5/11.8 home": "Golders Green; Tooting Bec",
+    "16.2/11.6 home": "Canary Wharf; Hammersmith",
+    "15.6/11.5 home": "Liverpool Street; Moorgate",
+    "12.7/8.7 home": "Farringdon"
+   },
+   "canaryWharf": "16.2/11.6 home"
+  },
+  "Swanley": {
+   "trains": {
+    "9.6/5.7 home": "Blackfriars; Cannon Street; Charing Cross; London Bridge; Victoria; Waterloo East",
+    "5.8/3.7": "Bellingham; Catford; Crofton Park",
+    "4.8/3.7": "Beckenham Hill; Bickley; Bromley South; Ravensbourne; Shortlands",
+    "4/3.2": "St Mary Cray"
+   },
+   "direct": {
+    "15.6/11.6": "Welwyn Garden City",
+    "9.6/5.7": "Alexandra Palace; Finsbury Park; Hadley Wood; New Barnet; New Southgate; Oakleigh Park",
+    "9.6/5.7 home": "City Thameslink; Farringdon; St Pancras",
+    "6.5/4.2": "Elephant & Castle"
+   },
+   "tubeZone1": "10.4/7 home",
+   "tubeStations": {
+    "10.4/7": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "10.4/7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "6.5/4.2"
+  },
+  "Taplow": {
+   "trains": {
+    "16.8/11 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "13.9/8.2 home": "Paddington",
+    "10.2/6.1 home": "Ealing Broadway",
+    "8.8/4.8 home": "Southall",
+    "8/4.4 home": "Hayes & Harlington",
+    "6.9/3.9 home": "West Drayton",
+    "3.6/3.3 away": "Twyford"
+   },
+   "direct": {
+    "17.7/11.3 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "17.4/11.1 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "16.8/11 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.7/11.3 home": "Golders Green; Tooting Bec",
+    "17.4/11.1 home": "Canary Wharf; Hammersmith",
+    "16.8/11 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "17.4/11.1 home"
+  },
+  "Theobalds Grove": {
+   "trains": {
+    "7.1/5.2 home": "Liverpool Street",
+    "5.5/3.4": "Bethnal Green; Cambridge Heath (London); Hackney Downs; London Fields; Rectory Road; Stoke Newington",
+    "4.2/3.3": "Bruce Grove; Seven Sisters; Stamford Hill; White Hart Lane",
+    "3.4/2.9": "Edmonton Green; Silver Street",
+    "3.1/2.4": "Southbury",
+    "2.3/2.1": "Turkey Street"
+   },
+   "tubeZone1": "7.1/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "7.1/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "7.1/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "7.1/5.2"
+  },
+  "Thorpe Bay": {
+   "trains": {
+    "13.9/12.2 home": "Stratford (London)",
+    "13.1/11.3 home": "Fenchurch Street; Liverpool Street",
+    "12.1/10.5 home": "Limehouse",
+    "11.8/10.2 home": "West Ham",
+    "10.8/9.4 home": "Barking",
+    "10.2/8.8 home": "Dagenham Dock",
+    "9.7/8.4 home": "Rainham (London); Upminster",
+    "8.6/6.9 never": "Tilbury Town; West Horndon",
+    "2.6/2.2 never": "Westcliff"
+   },
+   "tubeZone1": "16.1/14.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.9/14.4 home": "Golders Green; Tooting Bec",
+    "16.6/14.2 home": "Canary Wharf; Hammersmith",
+    "16.1/14.1 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.6/14.2 home"
+  },
+  "Tilbury Town": {
+   "trains": {
+    "8.8/7.8 home": "Stratford (London)",
+    "7.7/6.7 home": "Fenchurch Street; Liverpool Street",
+    "7.5/6.2 never": "Westcliff",
+    "6.9/6.1 home": "Limehouse",
+    "6.7/5.8 home": "West Ham",
+    "5.8/5 home": "Barking",
+    "4.8/4.3 home": "Dagenham Dock",
+    "3.9/3.3 home": "Rainham (London); Upminster"
+   },
+   "tubeZone1": "10.7/9.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "11.5/9.8 home": "Golders Green; Tooting Bec",
+    "11.2/9.6 home": "Hammersmith",
+    "10.7/9.5 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "11.2/9.6 home"
+  },
+  "Tring": {
+   "trains": {
+    "16.1/11.1 home": "Euston",
+    "13.2/7.9 home": "Harrow & Wealdstone",
+    "10.1/5.9 home": "Watford Junction"
+   },
+   "tubeZone1": "19/13.9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "19.9/14.2 home": "Golders Green; Tooting Bec",
+    "19.6/14 home": "Canary Wharf; Hammersmith",
+    "19/13.9 home": "Farringdon; Liverpool Street",
+    "16.1/11.1 home": "Moorgate"
+   },
+   "canaryWharf": "19.6/14 home"
+  },
+  "Twyford": {
+   "trains": {
+    "21/13.7 home": "Bond Street (Elizabeth line); Farringdon; Tottenham Court Road (Elizabeth line)",
+    "18.1/10.9 home": "Paddington",
+    "15.8/9 home": "Acton Main Line",
+    "15.2/8.9 home": "Ealing Broadway",
+    "12.9/7.1 home": "Southall",
+    "10.4/6.7 home": "Hayes & Harlington",
+    "9.4/6.1 home": "West Drayton",
+    "2.3/2 never": "Wargrave"
+   },
+   "direct": {
+    "21.9/14 home": "Abbey Wood (London); Custom House (Elizabeth line); Woolwich (Elizabeth line)",
+    "21.6/13.8 home": "Canary Wharf (Elizabeth line); Whitechapel"
+   },
+   "tubeZone1": "21/13.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "21.9/14 home": "Golders Green; Tooting Bec",
+    "21.6/13.8 home": "Canary Wharf; Hammersmith",
+    "21/13.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "21.6/13.8 home"
+  },
+  "Upper Halliford": {
+   "trains": {
+    "10.7/7.3 home": "Vauxhall; Waterloo",
+    "9/6.3 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "8/5.1 home": "Putney",
+    "8/5.6 home": "Earlsfield; Wimbledon",
+    "7.4/5.1 home": "Barnes",
+    "6.9/4.7 home": "Mortlake",
+    "6.8/4.7 home": "New Malden; North Sheen; Raynes Park",
+    "6/4.1 home": "Norbiton; Richmond (London)",
+    "5.9/4.1 home": "Kingston",
+    "5.8/4 home": "St Margarets (London)",
+    "5.1/3.6 home": "Hampton Wick; Strawberry Hill; Twickenham",
+    "4.7/3.4 home": "Teddington",
+    "4.5/3 home": "Fulwell",
+    "3.4/2.3 home": "Hampton (London)"
+   },
+   "tubeZone1": "13.6/10.1 home",
+   "tubeStations": {
+    "14.5/10.4 home": "Golders Green; Tooting Bec",
+    "14.2/10.2 home": "Canary Wharf; Hammersmith",
+    "13.6/10.1 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "14.2/10.2 home"
+  },
+  "Virginia Water": {
+   "trains": {
+    "13/8.9 home": "Vauxhall; Waterloo",
+    "11.1/7.8 home": "Clapham Junction; Queenstown Road (Battersea); Wandsworth Town",
+    "10.6/7.2 home": "Putney",
+    "10.1/6.9 home": "Barnes; Barnes Bridge",
+    "10/6.8 home": "Chiswick",
+    "9/6.3 home": "Kew Bridge; Mortlake; North Sheen",
+    "8.6/6 home": "Brentford; Richmond (London)",
+    "8/5.6 home": "Isleworth; St Margarets (London); Syon Lane",
+    "7.4/5.1 home": "Twickenham",
+    "6.9/4.7 home": "Hounslow; Whitton",
+    "6/4.1 home": "Feltham"
+   },
+   "tubeZone1": "15.9/11.7 home",
+   "tubeStations": {
+    "16.8/12 home": "Golders Green; Tooting Bec",
+    "16.5/11.8 home": "Canary Wharf; Hammersmith",
+    "15.9/11.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.5/11.8 home"
+  },
+  "Waltham Cross": {
+   "trains": {
+    "7.1/5.2 home": "Liverpool Street",
+    "5.5/3.4": "Hackney Downs",
+    "4.2/3.3": "Northumberland Park; Tottenham Hale",
+    "4.1/2.4": "Ware",
+    "3.4/2.9": "Meridian Water",
+    "3.1/2.4": "Brimsdown; Ponders End",
+    "2.3/2.1": "Enfield Lock"
+   },
+   "direct": {
+    "4.2/3.3": "Lea Bridge"
+   },
+   "tubeZone1": "7.1/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "7.1/5.2": "Golders Green; Hammersmith; Tooting Bec",
+    "7.1/5.2 home": "Farringdon; Liverpool Street; Moorgate",
+    "5.5/3.4": "Canary Wharf"
+   }
+  },
+  "Ware": {
+   "trains": {
+    "10.6/8 home": "Liverpool Street",
+    "9.3/6.5": "Hackney Downs",
+    "7.6/5.3": "Northumberland Park; Tottenham Hale",
+    "6.2/4.5": "Meridian Water",
+    "5.1/3.8": "Brimsdown; Ponders End",
+    "4.7/3.2": "Enfield Lock"
+   },
+   "direct": {
+    "7.6/5.3": "Lea Bridge"
+   },
+   "tubeZone1": "13.4/10.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.4/10.8": "Golders Green; Hammersmith; Tooting Bec",
+    "10.6/8 home": "Farringdon; Liverpool Street; Moorgate",
+    "9.3/6.6": "Canary Wharf"
+   }
+  },
+  "Wargrave": {
+   "trains": {
+    "18.7/11.4 home": "Paddington"
+   },
+   "tubeZone1": "21.6/14.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "22.5/14.5 home": "Golders Green; Tooting Bec",
+    "22.2/14.3 home": "Canary Wharf; Hammersmith",
+    "21.6/14.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "22.2/14.3 home"
+  },
+  "Watford High Street": {
+   "trains": {
+    "8.3/5.2 home": "Euston",
+    "5.9/3.8 home": "Kensal Green; Kilburn High Road; Queens Park (London); South Hampstead",
+    "5.1/2.5 home": "Harlesden; Stonebridge Park; Willesden Junction",
+    "4.2/2.4 home": "Kenton; North Wembley; South Kenton; Wembley Central",
+    "3.4/2.4 home": "Harrow & Wealdstone; Headstone Lane",
+    "3.1/2.3 home": "Hatch End",
+    "2.3/2.1 away": "Watford Junction"
+   },
+   "tubeZone1": "8.7/5.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "8.7/5.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "8.7/5.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "8.7/5.2"
+  },
+  "Watford Junction": {
+   "trains": {
+    "11.1/7.2 home": "Euston",
+    "5.9/3.8": "Kensington (Olympia); Shepherds Bush",
+    "5.9/3.8 home": "Kensal Green; Kilburn High Road; Queens Park (London); South Hampstead",
+    "5.3/2.4 home": "Harlesden; Stonebridge Park; Willesden Junction",
+    "4.3/2.4 home": "Kenton; North Wembley; South Kenton; Wembley Central",
+    "3.7/2.4 home": "Harrow & Wealdstone; Headstone Lane",
+    "3.2/2.4 home": "Hatch End",
+    "2.5/1.9 never": "Watford North"
+   },
+   "direct": {
+    "6.5/4.2": "Balham; East Croydon; Norbury; Selhurst; Streatham Common; Thornton Heath; Wandsworth Common",
+    "5.9/3.8": "Clapham Junction; Imperial Wharf; West Brompton"
+   },
+   "tubeZone1": "13.1/9.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "13.1/9.4": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "13.1/9.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "13.1/9.4"
+  },
+  "Watford North": {
+   "trains": {
+    "11.6/8 home": "Euston"
+   },
+   "tubeZone1": "14.5/10.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "15.4/11.1 home": "Golders Green; Tooting Bec",
+    "15.1/10.9 home": "Canary Wharf; Hammersmith",
+    "14.5/10.8 home": "Farringdon; Liverpool Street",
+    "11.6/8 home": "Moorgate"
+   },
+   "canaryWharf": "15.1/10.9 home"
+  },
+  "Watton-at-Stone": {
+   "trains": {
+    "12.4/8.3 home": "Kings Cross; Moorgate; Old Street",
+    "12/7.6 home": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "9.1/7.2 home": "Alexandra Palace; Harringay; Hornsey",
+    "8.3/6.7 home": "Bowes Park",
+    "7.9/6.7 home": "Palmers Green; Winchmore Hill",
+    "7/5.8 home": "Grange Park",
+    "6.6/5.8 home": "Enfield Chase; Gordon Hill",
+    "5.3/4.6 home": "Crews Hill"
+   },
+   "tubeZone1": "15.3/11.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/11.4 home": "Golders Green; Tooting Bec",
+    "15.9/11.2 home": "Canary Wharf; Hammersmith",
+    "15.3/11.1 home": "Liverpool Street",
+    "13.4/9.3 home": "Farringdon",
+    "12.4/8.3 home": "Moorgate"
+   },
+   "canaryWharf": "15.9/11.2 home"
+  },
+  "Welham Green": {
+   "trains": {
+    "9.5/6.2 home": "Kings Cross; Moorgate; Old Street",
+    "9.1/6": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "5.9/5.3": "Alexandra Palace; Harringay; Hornsey",
+    "4.2/4.1": "New Southgate; Oakleigh Park",
+    "3.9/3.6": "Hadley Wood",
+    "3.9/3.8": "New Barnet",
+    "3/2.6": "Welwyn Garden City"
+   },
+   "tubeZone1": "12.4/9 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "12.4/9": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "9.5/6.2 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "9.5/6.2"
+  },
+  "Welwyn Garden City": {
+   "trains": {
+    "11.6/8.4 home": "Blackfriars; City Thameslink; Elephant & Castle; Farringdon; Kings Cross; London Bridge; Moorgate; Old Street; St Pancras",
+    "10.8/8.1": "Drayton Park; Essex Road; Finsbury Park; Highbury & Islington",
+    "8.4/7.4": "Alexandra Palace; Harringay; Hornsey",
+    "5.8/5.4": "New Southgate; Oakleigh Park",
+    "5.3/5.2": "New Barnet",
+    "5.1/5": "Hadley Wood",
+    "1.5/1.1 away": "Welwyn North"
+   },
+   "direct": {
+    "11.6/8.4": "Beckenham Hill; Bellingham; Bickley; Bromley South; Catford; Coulsdon South; Crofton Park; Denmark Hill; East Croydon; Norwood Junction; Nunhead; Peckham Rye; Purley; Ravensbourne; Shortlands; St Mary Cray"
+   },
+   "tubeZone1": "14.5/11.2 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "14.5/11.2": "Canary Wharf; Golders Green; Hammersmith; Tooting Bec",
+    "11.6/8.4 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "11.6/8.4"
+  },
+  "Welwyn North": {
+   "trains": {
+    "12.4/7.7 home": "Kings Cross",
+    "10.9/7.4 home": "Finsbury Park",
+    "8.3/7.2 home": "Alexandra Palace",
+    "5.3/5 home": "New Barnet"
+   },
+   "tubeZone1": "15.3/10.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/10.8 home": "Golders Green; Tooting Bec",
+    "15.9/10.6 home": "Canary Wharf; Hammersmith",
+    "15.3/10.5 home": "Liverpool Street",
+    "13.4/8.7 home": "Farringdon",
+    "12.4/7.7 home": "Moorgate"
+   },
+   "canaryWharf": "15.9/10.6 home"
+  },
+  "Wendover": {
+   "trains": {
+    "15/12.1 home": "Marylebone",
+    "13/9.1 home": "Harrow-on-the-Hill"
+   },
+   "tubeZone1": "17.9/14.9 home",
+   "tubeStations": {
+    "18.8/15.2": "Golders Green; Tooting Bec",
+    "18.5/15 home": "Canary Wharf; Hammersmith",
+    "17.9/14.9 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "18.5/15"
+  },
+  "West Horndon": {
+   "trains": {
+    "7.8/6.7 home": "Fenchurch Street",
+    "7.6/6.2 never": "Westcliff",
+    "6.9/6.1 home": "Limehouse",
+    "6.7/5.8 home": "West Ham",
+    "5.8/5 home": "Barking",
+    "3.9/3.4 home": "Upminster"
+   },
+   "tubeZone1": "10.8/9.5 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "11.6/9.8 home": "Golders Green; Tooting Bec",
+    "11.3/9.6 home": "Canary Wharf; Hammersmith",
+    "10.8/9.5 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "11.3/9.6 home"
+  },
+  "Westcliff": {
+   "trains": {
+    "13.4/11.8 home": "Stratford (London)",
+    "12.4/10.8 home": "Fenchurch Street; Liverpool Street",
+    "11.8/10.2 home": "Limehouse",
+    "11.3/9.8 home": "West Ham",
+    "10.5/9.1 home": "Barking",
+    "9.8/8.5 home": "Dagenham Dock",
+    "9.1/7.9 home": "Rainham (London); Upminster"
+   },
+   "tubeZone1": "15.4/13.6 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/13.9 home": "Golders Green; Tooting Bec",
+    "15.9/13.7 home": "Canary Wharf; Hammersmith",
+    "15.4/13.6 home": "Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.9/13.7 home"
+  },
+  "Wickford": {
+   "trains": {
+    "16.7/12.4 home": "Liverpool Street",
+    "13.8/9.2 home": "Stratford (London)",
+    "9.9/6.7": "Romford"
+   },
+   "tubeZone1": "17.3/12.1 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "17.6/12.3": "Golders Green; Tooting Bec",
+    "17.3/12.1": "Hammersmith",
+    "17.3/12.1 home": "Farringdon",
+    "16.7/12.4 home": "Moorgate"
+   },
+   "canaryWharf": "15.9/11.3"
+  },
+  "Windsor & Eton Central": {
+   "trains": {
+    "12.4/7.9 home": "Paddington"
+   },
+   "tubeZone1": "15.3/10.7 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "16.2/11 home": "Golders Green; Tooting Bec",
+    "15.9/10.8 home": "Canary Wharf; Hammersmith",
+    "15.3/10.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.9/10.8 home"
+  },
+  "Windsor & Eton Riverside": {
+   "trains": {
+    "13/8.9 home": "Vauxhall; Waterloo",
+    "10.8/7.4 home": "Clapham Junction",
+    "10.6/7.2 home": "Putney",
+    "10/6.8 home": "Richmond (London)",
+    "9/6.3 home": "Twickenham",
+    "8/5.6 home": "Whitton",
+    "6.9/4.7 home": "Feltham",
+    "4.5/3 never": "Wraysbury"
+   },
+   "tubeZone1": "15.9/11.7 home",
+   "tubeStations": {
+    "16.8/12 home": "Golders Green; Tooting Bec",
+    "16.5/11.8 home": "Canary Wharf; Hammersmith",
+    "15.9/11.7 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "16.5/11.8 home"
+  },
+  "Witham (Essex)": {
+   "trains": {
+    "24.8/17.5 never": "Liverpool Street",
+    "21.2/14.2": "Stratford (London)",
+    "17.4/11.5": "Seven Kings",
+    "14.4/10.7 never": "Romford"
+   },
+   "tubeZone1": "28.3/20.4 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "28.6/20.6": "Golders Green; Tooting Bec",
+    "28.3/20.4": "Canary Wharf; Hammersmith",
+    "28.3/20.4 home": "Farringdon",
+    "24.8/17.5 never": "Moorgate"
+   }
+  },
+  "Woldingham": {
+   "trains": {
+    "10.7/7 home": "Blackfriars; City Thameslink; Farringdon; London Bridge; St Pancras; Victoria",
+    "6.2/4.8 home": "Clapham Junction",
+    "3/2.1 home": "Riddlesdown; Sanderstead; Upper Warlingham",
+    "3/2.6 home": "East Croydon; South Croydon"
+   },
+   "tubeZone1": "13.6/9.8 home",
+   "anyRoute": true,
+   "tubeStations": {
+    "14.5/10.1 never": "Golders Green; Tooting Bec",
+    "14.2/9.9 never": "Canary Wharf; Hammersmith",
+    "13.6/9.8 home": "Liverpool Street; Moorgate",
+    "10.7/7 home": "Farringdon"
+   },
+   "canaryWharf": "14.2/9.9 home"
+  },
+  "Wraysbury": {
+   "trains": {
+    "11.9/8.3 home": "Vauxhall; Waterloo",
+    "10.2/6.9 home": "Clapham Junction",
+    "10/6.8 home": "Putney",
+    "7.4/5.1 home": "Richmond (London)",
+    "6.9/4.7 home": "Twickenham",
+    "6/4.1 home": "Whitton",
+    "5.1/3.6 home": "Feltham"
+   },
+   "tubeZone1": "14.8/11.1 home",
+   "tubeStations": {
+    "15.7/11.4 home": "Golders Green; Tooting Bec",
+    "15.4/11.2 home": "Canary Wharf; Hammersmith",
+    "14.8/11.1 home": "Farringdon; Liverpool Street; Moorgate"
+   },
+   "canaryWharf": "15.4/11.2 home"
+  }
+ }
+}
