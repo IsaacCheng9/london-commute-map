@@ -1,10 +1,24 @@
 name: CI
 
+# Pull requests check the code as merged, so don't check it again on main.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+    # The pipeline's tests read the files outside etl/ and scripts/.
+    paths:
+      - "etl/**"
+      - "scripts/**"
+      - "engine/router-core/tests/golden/**"
+      - "web/src/ui/crowding.json"
+      # Prices typed in by hand, which must say when to check them again.
+      - "web/src/ui/fareZones.ts"
+      - "web/src/ui/monthlyCost.ts"
+      - "web/src/ui/nationalRailFares.ts"
+      - "web/src/ui/outerFares.ts"
+      - "web/src/ui/railcard.ts"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/snapshot-refresh.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

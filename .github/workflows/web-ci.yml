@@ -1,15 +1,13 @@
 name: Web CI
 
+# Pull requests check the code as merged, so don't check it again on main.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - ".github/workflows/web-ci.yml"
   pull_request:
     branches: [main]
     paths:
       - "web/**"
+      # The website's tests read these files too.
+      - "engine/router-core/tests/golden/**"
       - ".github/workflows/web-ci.yml"
   workflow_dispatch:
 

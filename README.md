@@ -1,8 +1,8 @@
 # London Commute Map
 
-[![CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/ci.yml/badge.svg)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/ci.yml)
-[![Rust CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/rust-ci.yml/badge.svg)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/rust-ci.yml)
-[![Web CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/web-ci.yml/badge.svg)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/web-ci.yml)
+[![CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/ci.yml)
+[![Rust CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/rust-ci.yml/badge.svg?event=pull_request)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/rust-ci.yml)
+[![Web CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/web-ci.yml/badge.svg?event=pull_request)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/web-ci.yml)
 
 **Find where you could live in and around London, based on how long the commute really takes – including on a bad day.**
 
@@ -191,7 +191,7 @@ You can also enable cycling (`--build-cycles`), buses (`--build-buses`), street 
 
 ### 4. Tests and Checks
 
-Pull requests always run the data pipeline checks, and run the others when those parts change:
+Pull requests run the checks for the parts they change:
 
 | Part | Folder | Commands |
 | --- | --- | --- |
