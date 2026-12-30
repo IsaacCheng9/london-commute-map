@@ -556,6 +556,11 @@ export class CommuteMapController {
       maxZoom: 15.5,
       attributionControl: false,
     });
+    // Safari can run this before the stylesheet applies, when the container is
+    // the wrong size. MapLibre skips its first resize notice, so measure again.
+    if (document.readyState !== "complete") {
+      window.addEventListener("load", () => this.map.resize(), { once: true });
+    }
 
     this.tooltipEl = document.createElement("div");
     this.tooltipEl.className = "map-tooltip";

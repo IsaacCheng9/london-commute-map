@@ -69,7 +69,7 @@ body {
   left: calc(16px + env(safe-area-inset-left, 0px));
   z-index: 10;
   width: 372px;
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
@@ -1357,7 +1357,7 @@ body {
   right: calc(54px + env(safe-area-inset-right, 0px));
   z-index: 12;
   width: 376px;
-  max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px);
   overflow-y: auto;
   padding: 12px 14px;
   display: flex;
@@ -2175,7 +2175,7 @@ body {
 .shortlist-drawer {
   pointer-events: auto;
   width: 344px;
-  max-height: min(544px, calc(100vh - 204px));
+  max-height: min(544px, calc(100dvh - 204px));
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -2579,7 +2579,7 @@ body {
   transform: translateX(-50%);
   pointer-events: auto;
   width: min(620px, calc(100vw - 440px));
-  max-height: min(540px, calc(100vh - 96px));
+  max-height: min(540px, calc(100dvh - 96px));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3236,7 +3236,11 @@ select:focus-visible {
 
   /* Stay clear of the area details on the narrowest windows. */
   .app-shell--panel-open .control-panel:not(.control-panel--expanded) {
-    width: min(372px, calc(100vw - 462px));
+    width: min(
+      372px,
+      100vw - 462px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
 
     /* Keep the site's name in view, with the filters on one line below it. */
     .control-panel__header {
@@ -3276,7 +3280,7 @@ select:focus-visible {
   .comparison-panel .comparison-tray {
     left: 50%;
     width: min(720px, calc(100vw - 32px));
-    max-height: min(max(50vh - 74px, 320px), 100vh - 190px);
+    max-height: min(max(50dvh - 74px, 320px), 100dvh - 190px);
     transform: translateX(-50%);
   }
 
@@ -4170,6 +4174,11 @@ select:focus-visible {
     font-size: 1.02rem;
   }
 
+  /* Wrap at Safari's larger text sizes, which would push Close off screen. */
+  .header-title-row {
+    flex-wrap: wrap;
+  }
+
   .header-meta-row {
     flex-wrap: nowrap;
     gap: 6px 4px;
@@ -4471,7 +4480,7 @@ select:focus-visible {
   transform: translateX(-50%);
   pointer-events: auto;
   width: min(330px, calc(100vw - 420px));
-  max-height: min(440px, calc(100vh - 90px));
+  max-height: min(440px, calc(100dvh - 90px));
   overflow-y: auto;
   padding: 10px 12px;
   border-radius: 12px;
@@ -4783,6 +4792,12 @@ select:focus-visible {
       360px,
       calc(100dvh - 142px - env(safe-area-inset-bottom, 0px))
     );
+    /* Scroll everything, as the controls can leave the list no height. */
+    overflow-y: auto;
+  }
+
+  .shortlist-list {
+    flex-shrink: 0;
   }
 }
 
@@ -5544,6 +5559,29 @@ select:focus-visible {
 
   span:has(+ .school-options-btn) {
     padding-right: 0 !important;
+  }
+
+  /* Safari stretches grid boxes down the printed page. */
+  .horizon-grid {
+    display: flex;
+  }
+
+  .horizon-stat {
+    flex: 1;
+  }
+
+  /* iPhones and portrait paper print the phone layout, where these float over
+     the details and the comparison hangs above the page. */
+  @media (max-width: 768px) {
+    .mobile-top-chrome,
+    .map-top-pills,
+    .about-btn {
+      display: none !important;
+    }
+
+    .comparison-panel .comparison-tray {
+      position: static;
+    }
   }
 
   .place-figure {

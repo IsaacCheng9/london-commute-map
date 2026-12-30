@@ -84,3 +84,28 @@ it("keeps the current home's name and cost off the printed page", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.current-home \{\s*display: none !important;/);
 });
+
+it("limits heights to the part of the page that Safari's toolbars leave", async () => {
+  // Safari counts vh with its toolbars hidden, so vh alone runs off the screen.
+  const css = await readStylesCss();
+  const fallback = /([\w-]+): [^;]*\dvh[^;]*;(?=\s*\1: [^;]*\ddvh)/g;
+  expect(css.match(fallback)?.length).toBeGreaterThan(0);
+  expect(css.replace(fallback, "")).not.toMatch(/\dvh/);
+});
+
+it("prints the phone layout without its floating search bar", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  const [, phone] = print!.split("@media (max-width: 768px)");
+  expect(phone).toMatch(/\.mobile-top-chrome,[^{}]*\{\s*display: none !important;/);
+  expect(phone).toMatch(/\.comparison-tray \{\s*position: static;/);
+  // Safari stretches grid boxes down the page.
+  expect(print).toMatch(/\.horizon-grid \{\s*display: flex;/);
+});
+
+it("scrolls all of the Top areas drawer on a sideways phone", async () => {
+  const css = await readStylesCss();
+  const [, short] = css.split("(min-width: 769px) and (max-height: 500px)");
+  const [rules] = short!.split("@media");
+  expect(rules).toMatch(/\.shortlist-drawer \{[^}]*overflow-y: auto;/);
+  expect(rules).toMatch(/\.shortlist-list \{\s*flex-shrink: 0;/);
+});
