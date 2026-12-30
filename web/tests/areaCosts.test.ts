@@ -99,7 +99,8 @@ describe("travel for every area", () => {
 
   it.each(REQUESTS)("matches area details with the routing engine (%#)", (request) => {
     const { engine, hexes, router } = makeEngine();
-    // Put one workplace between two stations, so each area picks its own.
+    // Put one workplace by a station and a closer bus stop, so that each area
+    // picks its own.
     const [lat, lng] = cellToLatLng(hexes[1]!);
     for (const pinA of [request.pinA, { lat, lng, label: "Pin" }]) {
       const moved = { ...request, pinA };
@@ -121,6 +122,22 @@ describe("travel for every area", () => {
       mask,
       ...args.slice(5),
     ]);
+  });
+
+  it("keeps each trip's own stops when one engine prices both", () => {
+    const { engine, hexes } = makeEngine();
+    const [lat, lng] = cellToLatLng(hexes[1]!);
+    const request = { ...REQUESTS[0]!, pinA: { lat, lng, label: "Pin" } };
+    // Price both trips first, so that the second finds the first one cached.
+    const priced = (["morning", "evening"] as const).map((trip) => {
+      const asked = { ...request, trip };
+      return { asked, travel: priceAreas(engine, asked) };
+    });
+    for (const { asked, travel } of priced) {
+      expect([...travel.travelGbp]).toEqual(
+        hexes.map((hex) => priceDetails(engine, hex, asked) ?? NaN),
+      );
+    }
   });
 });
 
@@ -350,29 +367,32 @@ function makeEngine() {
       },
     ];
   };
-  const minsOf = (hex: number, stop: number) =>
-    hex === hexes.length - 1 ? NONE : 25 + ((hex * 7 + stop * 5) % 11);
-  const timesFor = (stop: number) =>
-    hexes.map((_, hex) => minsOf(hex, stop));
+  // Vary times by direction, so that each trip can pick a different stop.
+  const minsOf = (hex: number, stop: number, direction: number) =>
+    hex === hexes.length - 1
+      ? NONE
+      : 25 + ((hex * 7 + (stop ^ direction) * 5) % 11);
+  const timesFor = (stop: number, direction: number) =>
+    hexes.map((_, hex) => minsOf(hex, stop, direction));
   const router = {
-    num_stops: () => 2,
+    num_stops: () => 3,
     num_hexes: () => hexes.length,
     stop_name: (id: number) =>
-      ["Canary Wharf", "King's Cross St. Pancras"][id],
+      ["Canary Wharf", "King's Cross St. Pancras", "Bank (Bus)"][id],
     load_cycles: () => {},
     has_cycles: () => false,
     hex_h3_indices_for_access: () =>
       BigUint64Array.from(hexes, (hex) => BigInt(`0x${hex}`)),
-    query_isochrone_with_access: (stop: number) => ({
+    query_isochrone_with_access: (stop: number, direction: number) => ({
       num_hexes: hexes.length,
-      scheduled_mins: timesFor(stop),
-      p50_mins: timesFor(stop),
-      p90_mins: timesFor(stop),
+      scheduled_mins: timesFor(stop, direction),
+      p50_mins: timesFor(stop, direction),
+      p90_mins: timesFor(stop, direction),
     }),
     explain_hex_with_access: vi.fn(
       (hex: number, stop: number, direction: number, ..._rest: unknown[]) => {
         const route = routeOf(hex, stop, direction);
-        const mins = minsOf(hex, stop);
+        const mins = minsOf(hex, stop, direction);
         return {
           hex_index: BigInt(hex),
           h3_index: BigInt(`0x${hexes[hex]!}`),
@@ -395,14 +415,14 @@ function makeEngine() {
   };
   const none = new Uint16Array(0);
   const bundle = {
-    timetable: { numStops: 2 },
+    timetable: { numStops: 3 },
     delays: { numProfiles: 1 },
     walks: {
-      header: { numHexes: hexes.length, numStations: 2, numEdges: 3 },
+      header: { numHexes: hexes.length, numStations: 3, numEdges: 4 },
       hexH3Indices: hexes,
-      stationEdgeOffsets: Uint32Array.of(0, 2, 3),
-      edgeHexIds: Uint16Array.of(0, 1, 1),
-      edgeWalkMins: Uint8Array.of(4, 4, 7),
+      stationEdgeOffsets: Uint32Array.of(0, 2, 3, 4),
+      edgeHexIds: Uint16Array.of(0, 1, 1, 1),
+      edgeWalkMins: Uint8Array.of(4, 4, 7, 2),
     },
     rents: {
       header: { numHexes: 0 },
