@@ -151,7 +151,11 @@ export function describeHome(
   settings: HomeSettings,
 ): HomeText | null {
   if (!home) return null;
-  if (area.h3Index === getHomeHex(home)) {
+  // A listing near home can still cost more or less than home does.
+  if (
+    area.h3Index === getHomeHex(home) &&
+    area.listingRentGbp === undefined
+  ) {
     return { line: "Your current home is in this area", text: "Your home" };
   }
   if (homeDetails === undefined) {

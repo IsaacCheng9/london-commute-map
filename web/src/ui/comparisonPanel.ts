@@ -33,6 +33,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
+import { withListingRent, type ListingRents } from "../state/listingRents";
 import { describeHome, type HomeView } from "./homeComparison";
 import { formatHousing, formatRentTrend } from "./housing";
 import {
@@ -103,6 +104,7 @@ export interface ComparisonPanelViewState {
   readonly officeDays?: number;
   readonly railcard?: Railcard;
   readonly homeView?: HomeView;
+  readonly listingRents?: ListingRents;
 }
 
 export interface ComparisonModePill {
@@ -767,8 +769,10 @@ export class ComparisonPanel {
     }
 
     const entries = view.comparedHexIds.map((hexId) => {
-      const exp = view.comparedExplanations[hexId];
-      const cell = cellMap.get(hexId);
+      const areaExp = view.comparedExplanations[hexId];
+      const areaCell = cellMap.get(hexId);
+      const exp = areaExp && withListingRent(areaExp, view.listingRents);
+      const cell = areaCell && withListingRent(areaCell, view.listingRents);
       const name = getAreaDisplayName(hexId, exp, cell, view.loading);
       return { hexId, exp, cell, name };
     });
@@ -1059,6 +1063,12 @@ export class ComparisonPanel {
           }
         }
         td.append(main);
+        if (source?.listingRentGbp !== undefined) {
+          const sub = document.createElement("span");
+          sub.className = "comparison-cell__sub";
+          sub.textContent = "Listing's rent";
+          td.append(sub);
+        }
         tr.append(td);
       });
 
@@ -1113,10 +1123,13 @@ export class ComparisonPanel {
         "est-total",
         "Est. monthly total",
         monthlyTotals.map(
-          (total) =>
+          (total, index) =>
             total && {
               text: formatMonthlyGbp(total.gbp),
-              sub: total.parts,
+              sub:
+                entries[index]!.exp?.listingRentGbp === undefined
+                  ? total.parts
+                  : total.parts.replace("Rent", "Listing's rent"),
               rank: comparable ? total.gbp : null,
             },
         ),

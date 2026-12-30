@@ -35,6 +35,13 @@ import {
   type HomeDetails,
 } from "./state/currentHome";
 import {
+  LISTING_RENTS_STORAGE_KEY,
+  readListingRents,
+  saveListingRents,
+  setListingRent,
+  type ListingRents,
+} from "./state/listingRents";
+import {
   hasUrlState,
   parseUrlState,
   serializeUrlState,
@@ -211,6 +218,7 @@ function bootstrap(): void {
   let state: AppState = {
     ...initialParsed,
     home: readCurrentHome(),
+    listingRents: readListingRents(),
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
@@ -758,6 +766,11 @@ function bootstrap(): void {
         controlPanel.currentHome.focusCost();
       },
     },
+    (h3Index, gbp) => {
+      const listingRents = setListingRent(state.listingRents, h3Index, gbp);
+      saveListingRents(listingRents);
+      showListingRents(listingRents);
+    },
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -1278,7 +1291,17 @@ function bootstrap(): void {
     if (key === CURRENT_HOME_STORAGE_KEY || key === null) {
       useHome(readCurrentHome());
     }
+    if (key === LISTING_RENTS_STORAGE_KEY || key === null) {
+      showListingRents(readListingRents());
+    }
   });
+
+  /** Use new listing rents in details and the comparison, not on the map. */
+  function showListingRents(listingRents: ListingRents): void {
+    setState({ listingRents });
+    inspectorCard.setListingRents(listingRents);
+    refreshComparisonPanel();
+  }
 
   function showHome(): void {
     controlPanel.currentHome.update(state);
@@ -2040,6 +2063,7 @@ function bootstrap(): void {
       officeDays: state.officeDays,
       railcard: state.railcard,
       homeView: state,
+      listingRents: state.listingRents,
     });
     void loadNearestPlaces();
   }
@@ -2208,6 +2232,7 @@ function bootstrap(): void {
     inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.setTravelOptions(state);
     inspectorCard.setHome(state);
+    inspectorCard.setListingRents(state.listingRents);
     inspectorCard.render(
       withCurrentPlaces(state.explanation),
       state.mode,

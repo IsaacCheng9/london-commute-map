@@ -38,12 +38,14 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
+import { withListingRent, type ListingRents } from "../state/listingRents";
 import { describeHome, type HomeView } from "./homeComparison";
 import {
   formatHousing,
   formatRentTrend,
   formatSoldPriceSample,
 } from "./housing";
+import { ListingRentField } from "./listingRentField";
 import {
   formatHomeZone,
   formatMonthlyGbp,
@@ -247,6 +249,8 @@ export class HexInspectorCard {
   private h3Index = "";
   private homeView: HomeView = { home: null };
   private redrawHome?: () => void;
+  private listingRents: ListingRents = {};
+  private readonly listingRent: ListingRentField;
   private readonly openFolds = readOpenFolds();
 
   constructor(
@@ -257,7 +261,11 @@ export class HexInspectorCard {
     private readonly travelMenus?: TravelMenus,
     private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
     private readonly homeActions?: InspectorHomeActions,
+    onListingRent?: (h3Index: string, gbp: number | null) => void,
   ) {
+    this.listingRent = new ListingRentField((gbp) =>
+      onListingRent?.(this.h3Index, gbp),
+    );
     this.schoolTrigger = schoolTrigger;
     this.root = container;
     this.onClose = onClose;
@@ -377,6 +385,15 @@ export class HexInspectorCard {
     this.redrawHome?.();
   }
 
+  /** Update every cost that a listing's rent changes, in place. */
+  public setListingRents(rents: ListingRents): void {
+    if (rents === this.listingRents) return;
+    this.listingRents = rents;
+    this.listingRent.update(this.h3Index, rents[this.h3Index]);
+    this.redrawCosts?.();
+    this.redrawHome?.();
+  }
+
   public render(
     explanation: HexExplanation,
     activeMode: ReliabilityMode,
@@ -401,10 +418,14 @@ export class HexInspectorCard {
     const focusedSection = this.root.querySelector<HTMLElement>(
       ".fold:has(> .fold__summary:focus)",
     )?.dataset.section;
+    const typingRent =
+      this.listingRent.root.contains(activeEl) &&
+      this.h3Index === explanation.h3Index;
     this.sheetSwipe.clearDrag();
     this.root.hidden = false;
     this.root.replaceChildren();
     this.h3Index = explanation.h3Index;
+    this.listingRent.update(this.h3Index, this.listingRents[this.h3Index]);
 
     // Mobile sheet drag handle (hidden on desktop via CSS).
     const handleBar = document.createElement("div");
@@ -608,7 +629,8 @@ export class HexInspectorCard {
       (editHomeBtn as HTMLElement).focus({ preventScroll: true });
     });
     this.redrawHome = () => {
-      const result = describeHome(explanation, this.homeView, {
+      const area = withListingRent(explanation, this.listingRents);
+      const result = describeHome(area, this.homeView, {
         mode: activeMode,
         rentBedrooms,
         twoWorkplaces: pinB !== null,
@@ -630,13 +652,10 @@ export class HexInspectorCard {
     rentBox.className = "housing-metric";
     const rentLabel = document.createElement("span");
     rentLabel.className = "housing-metric__label";
-    rentLabel.textContent = demo
-      ? `Illustrative ${bedroomLabel} Rent`
-      : `Typical ${bedroomLabel} Rent`;
-    const activeRent = getRentForBand(explanation, rentBedrooms);
+    const typicalLabel = `${demo ? "Illustrative" : "Typical"} ${bedroomLabel} Rent`;
+    const typicalRent = getRentForBand(explanation, rentBedrooms);
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
-    rentVal.textContent = formatHousing(activeRent, "/mo");
     rentBox.append(rentLabel, rentVal);
     const rentTrend = explanation.neighbourhood?.boroughRentTrend;
     if (rentTrend !== undefined) {
@@ -681,14 +700,22 @@ export class HexInspectorCard {
 
     housingSection.append(rentBox, priceBox);
 
-    const drawCosts = () =>
-      this.renderMonthlyCostSection(
-        explanation,
+    const drawCosts = () => {
+      const area = withListingRent(explanation, this.listingRents);
+      const activeRent = getRentForBand(area, rentBedrooms);
+      rentLabel.textContent =
+        area.listingRentGbp === undefined
+          ? typicalLabel
+          : `Listing's Rent (${typicalLabel}: ${formatHousing(typicalRent, "/mo")})`;
+      rentVal.textContent = formatHousing(activeRent, "/mo");
+      return this.renderMonthlyCostSection(
+        area,
         activeRent,
         pinB !== null,
         { times: resolvedTimes, homebound },
         housingSection,
       );
+    };
     let costSection = drawCosts();
     this.redrawCosts = () => {
       const next = drawCosts();
@@ -817,6 +844,7 @@ export class HexInspectorCard {
       horizonSection,
       homeLine,
       costSection,
+      this.listingRent.root,
       listingsSection ?? "",
       this.fold("journey", pinB ? "Journeys" : journeyTitle, {
         line: journeyLine,
@@ -850,6 +878,9 @@ export class HexInspectorCard {
       } else {
         closeBtn.focus();
       }
+    } else if (typingRent && activeEl instanceof HTMLElement) {
+      // Quick trips can arrive and redraw the card while someone is typing.
+      activeEl.focus({ preventScroll: true });
     } else if (focusedSection) {
       this.root
         .querySelector<HTMLElement>(
@@ -925,9 +956,11 @@ export class HexInspectorCard {
         : [formatOfficeDays(officeDays)]),
       ...(railcard === DEFAULT_RAILCARD ? [] : [formatRailcard(railcard)]),
     ];
+    const isListing = explanation.listingRentGbp !== undefined;
     const parts = Object.entries({
-      Rent: activeRent > 0 ? activeRent : null,
-      "Council tax": monthlyTax,
+      [isListing ? "Listing's rent" : "Rent"]:
+        activeRent > 0 ? activeRent : null,
+      [isListing ? "Typical council tax" : "Council tax"]: monthlyTax,
       Travel: travel.gbp,
     }).map(([label, gbp]) =>
       gbp === null
