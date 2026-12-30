@@ -982,13 +982,15 @@ def parse_tfl_bus_network(
 
     Reads bus TransXChange XML files from TfL's journey-planner archive
     (nested `*bus*.zip` excluding `*replacement*`), a flat bus `.zip`, or a
-    directory of `.xml` files. Deduplicates each bus line separately per
-    service day (weekday, Saturday, and Sunday post-midnight) to its latest
-    active XML file, filters trips to weekday AM (`06:00-10:00`), weekday PM
-    (`16:00-21:00`), and Saturday late (`22:30-03:00`, including Sunday
-    `00:00-03:00` shifted `+1440`), snaps stops to H3 Res-9 cells, and
-    collapses consecutive calls in the same H3 cell (keeping first arrival and
-    last departure, dropping degenerate `<2`-stop trips).
+    directory of `.xml` files. Deduplicates each bus line separately for
+    weekdays, Saturday afternoon, late Saturday, and Sunday post-midnight to
+    its latest active XML file, filters trips to weekday AM (`06:00-10:00`),
+    weekday PM (`16:00-21:00`), Saturday afternoon (`12:00-14:00`), and
+    Saturday late (`22:30-03:00`, including Sunday `00:00-03:00` shifted
+    `+1440`), snaps stops to H3 Res-9 cells, and collapses consecutive calls
+    in the same H3 cell (keeping first arrival and last departure, dropping
+    degenerate `<2`-stop trips). Blanks Saturday times that no search can use,
+    and drops stops used only on Saturday afternoons.
 
     Args:
         archive_or_dir: Path to TfL timetable zip, bus zip, or XML directory.
@@ -1017,10 +1019,11 @@ def parse_tfl_bus_network(
     )
 
     # Deduplicate each bus line separately per service day (weekday, Saturday,
-    # Sunday post-midnight) so a one-day diversion or weekend schedule handover
-    # never drops another service day's trips.
+    # Sunday post-midnight), and per Saturday window, so a one-day diversion or
+    # weekend schedule handover never drops another service's trips.
+    saturday_windows = (WINDOW_SATURDAY_AFTERNOON, WINDOW_SATURDAY_LATE)
     latest_weekday_by_line: dict[str, _ParsedBusFile] = {}
-    latest_saturday_by_line: dict[str, _ParsedBusFile] = {}
+    latest_saturday_by_line: dict[tuple[str, int], _ParsedBusFile] = {}
     latest_sunday_late_by_line: dict[str, _ParsedBusFile] = {}
     for parsed in parsed_files:
         line_key = parsed.line.upper()
@@ -1028,10 +1031,10 @@ def parse_tfl_bus_network(
             existing_wd = latest_weekday_by_line.get(line_key)
             if existing_wd is None or parsed.sort_key > existing_wd.sort_key:
                 latest_weekday_by_line[line_key] = parsed
-        if parsed.saturday_trips:
-            existing_sat = latest_saturday_by_line.get(line_key)
+        for window in {trip.window_mask for trip in parsed.saturday_trips}:
+            existing_sat = latest_saturday_by_line.get((line_key, window))
             if existing_sat is None or parsed.sort_key > existing_sat.sort_key:
-                latest_saturday_by_line[line_key] = parsed
+                latest_saturday_by_line[line_key, window] = parsed
         if parsed.sunday_late_trips:
             existing_sun = latest_sunday_late_by_line.get(line_key)
             if existing_sun is None or parsed.sort_key > existing_sun.sort_key:
@@ -1039,7 +1042,7 @@ def parse_tfl_bus_network(
 
     all_line_keys = sorted(
         set(latest_weekday_by_line)
-        | set(latest_saturday_by_line)
+        | {line for line, _ in latest_saturday_by_line}
         | set(latest_sunday_late_by_line)
     )
     if not all_line_keys:
@@ -1061,11 +1064,17 @@ def parse_tfl_bus_network(
             winning_slices.append(
                 (wd_file.sort_key, wd_file.weekday_trips, wd_file.weekday_stops)
             )
-        sat_file = latest_saturday_by_line.get(line_key)
-        if sat_file is not None:
-            winning_slices.append(
-                (sat_file.sort_key, sat_file.saturday_trips, sat_file.saturday_stops)
-            )
+        for window in saturday_windows:
+            sat_file = latest_saturday_by_line.get((line_key, window))
+            if sat_file is not None:
+                trips = tuple(
+                    trip
+                    for trip in sat_file.saturday_trips
+                    if trip.window_mask == window
+                )
+                winning_slices.append(
+                    (sat_file.sort_key, trips, sat_file.saturday_stops)
+                )
         sun_file = latest_sunday_late_by_line.get(line_key)
         if sun_file is not None:
             winning_slices.append(

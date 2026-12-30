@@ -446,6 +446,30 @@ def test_saturday_buses_keep_only_times_the_map_can_use(tmp_path: Path) -> None:
     ]
 
 
+def test_each_saturday_window_uses_its_own_newest_file(tmp_path: Path) -> None:
+    """Keep the late buses when a newer file only has daytime ones."""
+    for name, start, departures in (
+        ("100", "2026-12-19", ("13:00", "23:45")),
+        ("200", "2027-01-10", ("13:10",)),
+    ):
+        journeys = "".join(
+            f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
+            f"<VehicleJourneyCode>VJ{time}</VehicleJourneyCode>"
+            "<JourneyPatternRef>JP1</JourneyPatternRef>"
+            f"<DepartureTime>{time}:00</DepartureTime></VehicleJourney>"
+            for time in departures
+        )
+        (tmp_path / f"tfl_40-38-_-y05-{name}.xml").write_text(
+            _bus_xml(line="38", start=start, journeys=journeys), encoding="utf-8"
+        )
+
+    net = parse_tfl_bus_network(tmp_path, weekday=WEEKDAY, saturday=SATURDAY)
+    assert sorted((t.window_mask, t.arrivals[0]) for t in net.trips) == [
+        (WINDOW_SATURDAY_LATE, 1425),
+        (WINDOW_SATURDAY_AFTERNOON, 790),
+    ]
+
+
 def test_saturday_afternoon_never_moves_other_stops(tmp_path: Path) -> None:
     """Keep the usual stops as they were, and skip any used only then."""
     usual = tmp_path / "tfl_40-38-_-y05-1.xml"
