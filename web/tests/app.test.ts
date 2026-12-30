@@ -3488,6 +3488,27 @@ describe("station access mode and max access time app wiring", () => {
     expect(requests).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
 
+    // With two workplaces, it may have one to either of them.
+    const coupleToggle = el(".couple-toggle input") as HTMLInputElement;
+    const toggleCouple = async () => {
+      coupleToggle.click();
+      const iso = next("COMPUTE_ISOCHRONE");
+      await reply({
+        type: "ISOCHRONE_RESULT",
+        payload: {
+          ...engine.computeIsochrone(iso.payload),
+          engineSource: "wasm",
+          cells: [nullCell],
+        },
+      });
+    };
+    await toggleCouple();
+    await search();
+    expect(el(".search-feedback").textContent).toBe(
+      "No station within a 15-minute walk of SE15 4QN has a direct route to both workplaces.",
+    );
+    await toggleCouple();
+
     // At maxAccessMins = 30, a present cell with null duration still opens the inspector.
     slider.value = "30";
     slider.dispatchEvent(new Event("input"));

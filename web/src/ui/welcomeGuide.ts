@@ -88,7 +88,7 @@ function guideHtml(): string {
         <div>
           <section>
             <h3>How to read it</h3>
-            <p>Colours show the door-to-door time. Blue is quickest and red is slowest. Grey areas have no route within your walking or cycling limit. Once you set a budget, areas over it or without a rent figure go grey too.</p>
+            <p>Colours show the door-to-door time. Blue is quickest and red is slowest. Grey areas have no route within your walking, cycling or changes limit. Once you set a budget, areas over it or without a rent figure go grey too.</p>
             <div class="legend-bar" style="background: linear-gradient(90deg, ${gradient})"></div>
             <div class="legend-labels">${ticks}</div>
             <dl>

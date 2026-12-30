@@ -18,6 +18,9 @@ import {
   RELIABILITY_MODES,
   getModeMinutes,
   hubToPinInput,
+  type MaxChanges,
+  type PinInput,
+  type ReliabilityMode,
   type RouteLeg,
   type WeekdayTrip,
 } from "../src/worker/types";
@@ -420,6 +423,18 @@ describe("LondonDemoEngine", () => {
   it("limits the changes in each commute without hiding slower routes", () => {
     const pinA = hubToPinInput(kingsCross);
     const pinB = hubToPinInput(canaryWharf);
+    // Skip the optional arguments between the workplaces and the limit.
+    const explain = (
+      h3Index: string,
+      mode: ReliabilityMode,
+      trip: WeekdayTrip,
+      workplaces: readonly [PinInput, PinInput | null],
+      maxChanges: MaxChanges,
+    ) => {
+      const [a, b] = workplaces;
+      const skipped = undefined;
+      return engine.explainHex(h3Index, mode, trip, a, b, skipped, skipped, skipped, [], maxChanges);
+    };
     const countRides = (legs: readonly RouteLeg[] = []) =>
       legs.filter((leg) => leg.mode).length;
     for (const mode of RELIABILITY_MODES) {
@@ -439,10 +454,7 @@ describe("LondonDemoEngine", () => {
             if (mins > anyMins!) slower += 1;
           }
           if (index % 25 !== 0) return;
-          const explanation = engine.explainHex(
-            ...([cell.h3Index, mode, "evening", pinA, pinB] as const),
-            ...([undefined, undefined, undefined, [], maxChanges] as const),
-          );
+          const explanation = explain(cell.h3Index, mode, "evening", [pinA, pinB], maxChanges);
           expect(getModeMinutes(explanation, mode)).toBe(mins);
           for (const legs of [explanation.legs, explanation.pinBLegs]) {
             expect(countRides(legs)).toBeLessThanOrEqual(maxChanges + 1);
@@ -456,26 +468,20 @@ describe("LondonDemoEngine", () => {
     // Keep a slower way to a station that needs fewer rides, as only that one
     // can finish this route within the limit.
     const liverpoolStreet = hubToPinInput(getOfficeHub("liverpool_street"));
-    const viaBromleySouth = engine.explainHex(
-      ...(["89194ad0d3bffff", "p90", "morning", liverpoolStreet, null] as const),
-      ...([undefined, undefined, undefined, [], 1] as const),
-    );
+    const viaBromleySouth = explain("89194ad0d3bffff", "p90", "morning", [liverpoolStreet, null], 1);
     expect(viaBromleySouth.scheduledMins).toBe(71);
     expect(countRides(viaBromleySouth.legs)).toBe(2);
 
     // Say why an area has no route, and leave occasional quick trips alone.
     const home = engine.getStationHex("hatfield")!;
-    const explain = (maxChanges: 0 | null) =>
-      engine.explainHex(
-        ...([home, "p90", "morning", pinB, null] as const),
-        ...([undefined, undefined, undefined, [], maxChanges] as const),
-      );
-    expect(explain(0).p90Mins).toBeNull();
-    expect(explain(0).degradationDriver).toBe(
+    const direct = explain(home, "p90", "morning", [pinB, null], 0);
+    const any = explain(home, "p90", "morning", [pinB, null], null);
+    expect(direct.p90Mins).toBeNull();
+    expect(direct.degradationDriver).toBe(
       "Unreachable within 150 min by a direct route for P90 to Canary Wharf.",
     );
-    expect(explain(null).p90Mins).not.toBeNull();
-    expect(explain(0).quickTrips).toEqual(explain(null).quickTrips);
+    expect(any.p90Mins).not.toBeNull();
+    expect(direct.quickTrips).toEqual(any.quickTrips);
   });
 
   it("attributes couple overlap governance to the unreachable pin when one pin is reachable and one is unreachable", () => {

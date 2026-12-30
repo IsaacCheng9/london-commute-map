@@ -1123,7 +1123,7 @@ function bootstrap(): void {
             : "mapped";
           locationSearch.setFeedback(
             excludedByAccessLimit && state.maxChanges !== null
-              ? `No station within ${accessPhrase} of ${place.label} has ${describeAllowedRoute(state.maxChanges)}.`
+              ? `No station within ${accessPhrase} of ${place.label} has ${describeAllowedRoute(state.maxChanges)}${state.coupleMode ? " to both workplaces" : ""}.`
               : `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
           );
         }
