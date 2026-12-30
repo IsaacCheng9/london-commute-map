@@ -33,6 +33,7 @@ const secondH3Index = engine.getStationHex("stratford")!;
 let clickedH3Index = h3Index;
 const requests: WorkerRequest[] = [];
 const listeners = new Map<string, (event: unknown) => void>();
+const onceListeners = new Map<string, Array<(event: unknown) => void>>();
 const sourceSetData = new Map<
   string,
   ReturnType<typeof vi.fn<(data: unknown) => void>>
@@ -61,10 +62,20 @@ vi.mock("maplibre-gl", () => ({
         listeners.set(name, args.at(-1)!);
       }
       once(name: string, listener: (event: unknown) => void) {
-        listeners.set(name, listener);
+        const list = onceListeners.get(name) ?? [];
+        list.push(listener);
+        onceListeners.set(name, list);
+        listeners.set(name, (event: unknown) => {
+          const pending = onceListeners.get(name) ?? [];
+          onceListeners.delete(name);
+          for (const fn of pending) {
+            fn(event);
+          }
+        });
       }
       addLayer = addLayer;
       addControl() {}
+      removeControl() {}
       addSource() {}
       getSource(id: string) {
         return { setData: getSourceSetData(id) };
@@ -164,6 +175,7 @@ describe("application routing and map interactions", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
+    onceListeners.clear();
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
@@ -3056,6 +3068,7 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
+    onceListeners.clear();
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
@@ -6291,5 +6304,184 @@ describe("station access mode and max access time app wiring", () => {
       true,
     );
     expect(mobileSearchSlot.contains(el(".control-panel__search"))).toBe(false);
+  });
+
+  it("reconciles simultaneously open desktop overlays to a single mobile sheet when resizing to <= 768px", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    let isMobile = false;
+    const changeListeners: Array<() => void> = [];
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)" ? isMobile : false,
+      media: query,
+      addEventListener: (_event: string, cb: () => void) => {
+        if (query === "(max-width: 768px)") changeListeners.push(cb);
+      },
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    // Open Inspector and pin two hexes on desktop so Inspector + Comparison are both open.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Resize from desktop to mobile: only Comparison remains open; Inspector, Shortlist, and Filters are closed.
+    isMobile = true;
+    changeListeners.forEach((cb) => cb());
+
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(el(".mobile-search-slot").contains(el(".control-panel__search"))).toBe(
+      true,
+    );
+  });
+
+  it("restores keyboard focus to mobile quick chips and inspector close across mobile sheet actions", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
+    const compareChip = el('[data-mobile-chip="compare"]') as HTMLButtonElement;
+    const shortlistChip = el(
+      '[data-mobile-chip="shortlist"]',
+    ) as HTMLButtonElement;
+
+    // 1. Closing Shortlist on mobile returns focus to the Top areas quick chip.
+    shortlistChip.click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+    const shortlistClose = el(".shortlist-drawer__close") as HTMLButtonElement;
+    shortlistClose.focus();
+    shortlistClose.click();
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(document.activeElement).toBe(shortlistChip);
+
+    // 2. Picking a Shortlist row on mobile moves focus to .inspector-card__close once rendered.
+    shortlistChip.click();
+    const row = el(".shortlist-row") as HTMLButtonElement;
+    row.focus();
+    row.click();
+    const shortlistExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: shortlistExplain.requestId,
+      explanation: engine.explainHex(
+        shortlistExplain.h3Index,
+        shortlistExplain.mode,
+        shortlistExplain.trip,
+        shortlistExplain.pinA,
+        shortlistExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // Pin the inspected area so Compare chip appears, then open Comparison sheet.
+    el(".inspector-card__compare").click();
+    expect(compareChip.hidden).toBe(false);
+    compareChip.click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // 3. Closing Comparison on mobile returns focus to the Compare quick chip.
+    const comparisonClose = el(".comparison-tray__close") as HTMLButtonElement;
+    comparisonClose.focus();
+    comparisonClose.click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(document.activeElement).toBe(compareChip);
+
+    // 4. Clear All in Comparison on mobile hides Compare chip and returns focus to Filters quick chip.
+    compareChip.click();
+    const clearAllBtn = el(".comparison-tray__clear") as HTMLButtonElement;
+    clearAllBtn.focus();
+    clearAllBtn.click();
+    expect(el("#comparison-panel").hidden).toBe(true);
+    expect(compareChip.hidden).toBe(true);
+    expect(document.activeElement).toBe(filtersChip);
   });
 });

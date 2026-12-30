@@ -441,6 +441,13 @@ function bootstrap(): void {
         refreshControlPanel();
       }
     },
+    onRestoreFocus: () => {
+      if (!isMobileViewport()) {
+        return false;
+      }
+      mobileShortlistChip.focus();
+      return true;
+    },
   });
 
   const comparisonPanel = new ComparisonPanel(comparisonEl, {
@@ -499,6 +506,17 @@ function bootstrap(): void {
         setState({ comparisonOpen: false });
       }
       refreshControlPanel();
+    },
+    onRestoreFocus: () => {
+      if (!isMobileViewport()) {
+        return false;
+      }
+      if (!mobileCompareChip.hidden) {
+        mobileCompareChip.focus();
+      } else {
+        mobileFiltersChip.focus();
+      }
+      return true;
     },
   });
 
@@ -838,10 +856,47 @@ function bootstrap(): void {
     mobileShortlistChip.setAttribute("aria-expanded", String(shortlistOpen));
   }
 
+  function reconcileMobileSheetsOnResize(): void {
+    if (!isMobileViewport()) {
+      syncSearchPlacement();
+      return;
+    }
+    const comparisonActive =
+      state.comparisonOpen &&
+      state.comparedHexIds.length > 0 &&
+      state.interactionMode === "inspect";
+    const shortlistActive = shortlistPanel.isExpanded();
+    const inspectorActive =
+      state.selectedHexId !== null || state.explanation !== null;
+
+    if (comparisonActive) {
+      if (shortlistActive) {
+        shortlistPanel.collapse(false);
+      }
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+      if (state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+      }
+    } else if (shortlistActive) {
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+      if (state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+      }
+    } else if (inspectorActive) {
+      coverageBadge.closePopover();
+      if (state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+      }
+    }
+    refreshControlPanel();
+  }
+
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     const mobileQuery = window.matchMedia("(max-width: 768px)");
     mobileQuery.addEventListener?.("change", () => {
-      syncSearchPlacement();
+      reconcileMobileSheetsOnResize();
     });
   }
   syncSearchPlacement();
@@ -1351,12 +1406,16 @@ function bootstrap(): void {
     }
   }
 
-  function isFocusEligible(originContainer: HTMLElement): boolean {
+  function isFocusEligible(
+    originContainer: HTMLElement,
+    fallbackTrigger?: HTMLElement,
+  ): boolean {
     const activeEl = document.activeElement;
     return (
       activeEl === null ||
       activeEl === document.body ||
-      originContainer.contains(activeEl)
+      originContainer.contains(activeEl) ||
+      (fallbackTrigger !== undefined && activeEl === fallbackTrigger)
     );
   }
 
@@ -1376,6 +1435,14 @@ function bootstrap(): void {
         closeBtn.focus();
         return;
       }
+    }
+    if (isMobileViewport()) {
+      if (!mobileCompareChip.hidden) {
+        mobileCompareChip.focus();
+      } else {
+        mobileFiltersChip.focus();
+      }
+      return;
     }
     if (!shortlistEl.hidden) {
       const shortlistToggle = shortlistEl.querySelector<HTMLButtonElement>(
@@ -1405,7 +1472,7 @@ function bootstrap(): void {
     const shouldFocusFromShortlist =
       options?.focusInspectorOnNarrow &&
       shortlistFocusEligible &&
-      getComputedStyle(shortlistEl).display === "none";
+      (isMobileViewport() || getComputedStyle(shortlistEl).display === "none");
     const shouldFocusFromComparison =
       options?.focusInspectorClose && comparisonFocusEligible;
     if (shouldFocusFromShortlist || shouldFocusFromComparison) {
@@ -1474,8 +1541,14 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(cachedCompared);
       refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(shortlistEl);
-      const comparisonFocusEligible = isFocusEligible(comparisonEl);
+      const shortlistFocusEligible = isFocusEligible(
+        shortlistEl,
+        mobileShortlistChip,
+      );
+      const comparisonFocusEligible = isFocusEligible(
+        comparisonEl,
+        mobileCompareChip,
+      );
       refreshControlPanel();
       focusInspectorCloseIfEligible(
         options,
@@ -1537,8 +1610,14 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(explanation);
       refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(shortlistEl);
-      const comparisonFocusEligible = isFocusEligible(comparisonEl);
+      const shortlistFocusEligible = isFocusEligible(
+        shortlistEl,
+        mobileShortlistChip,
+      );
+      const comparisonFocusEligible = isFocusEligible(
+        comparisonEl,
+        mobileCompareChip,
+      );
       refreshShortlistPanel();
       refreshComparisonPanel();
       refreshMobileChrome();

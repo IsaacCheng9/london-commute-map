@@ -487,6 +487,8 @@ export class CommuteMapController {
   private pinBMarker: maplibregl.Marker | null = null;
   private pinALabelEl: HTMLSpanElement | null = null;
   private pinBLabelEl: HTMLSpanElement | null = null;
+  private attributionObserver: MutationObserver | null = null;
+  private attributionAutoCollapsed = false;
 
   constructor(
     container: HTMLElement,
@@ -524,24 +526,17 @@ export class CommuteMapController {
       "bottom-right",
     );
     if (isCompactViewport) {
-      const collapseCompactAttribution = () => {
-        const attrib = this.container.querySelector<HTMLElement>(
-          ".maplibregl-ctrl-attrib.maplibregl-compact",
-        );
-        if (!attrib) return;
-        attrib.classList.remove("maplibregl-compact-show");
-        attrib.removeAttribute("open");
-      };
-      collapseCompactAttribution();
-      this.map.once("style.load", collapseCompactAttribution);
-      this.map.once("load", collapseCompactAttribution);
+      this.scheduleCompactAttributionCollapse();
     }
     this.map.addControl(
       new maplibregl.NavigationControl({ showCompass: false }),
       "top-right",
     );
     this.map.addControl(
-      new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }),
+      new maplibregl.ScaleControl({
+        maxWidth: isCompactViewport ? 72 : 110,
+        unit: "metric",
+      }),
       "bottom-right",
     );
 
@@ -714,10 +709,65 @@ export class CommuteMapController {
   }
 
   public dispose(): void {
+    this.disconnectAttributionObserver();
     this.pinAMarker?.remove();
     this.pinBMarker?.remove();
     this.tooltipEl.remove();
     this.map.remove();
+  }
+
+  private disconnectAttributionObserver(): void {
+    if (this.attributionObserver) {
+      this.attributionObserver.disconnect();
+      this.attributionObserver = null;
+    }
+  }
+
+  private collapseCompactAttributionOnce(): boolean {
+    if (this.attributionAutoCollapsed) {
+      return true;
+    }
+    const attrib = this.container.querySelector<HTMLElement>(
+      ".maplibregl-ctrl-attrib.maplibregl-compact",
+    );
+    if (!attrib) {
+      return false;
+    }
+    attrib.classList.remove("maplibregl-compact-show");
+    attrib.removeAttribute("open");
+    this.attributionAutoCollapsed = true;
+    this.disconnectAttributionObserver();
+    return true;
+  }
+
+  private scheduleCompactAttributionCollapse(): void {
+    this.attributionAutoCollapsed = false;
+    this.disconnectAttributionObserver();
+    if (this.collapseCompactAttributionOnce()) {
+      return;
+    }
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(() => {
+        this.collapseCompactAttributionOnce();
+      });
+    }
+    if (typeof MutationObserver !== "undefined") {
+      this.attributionObserver = new MutationObserver(() => {
+        this.collapseCompactAttributionOnce();
+      });
+      this.attributionObserver.observe(this.container, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "open"],
+      });
+    }
+    this.map.once("style.load", () => {
+      this.collapseCompactAttributionOnce();
+    });
+    this.map.once("load", () => {
+      this.collapseCompactAttributionOnce();
+    });
   }
 
   private setupHexLayers(): void {

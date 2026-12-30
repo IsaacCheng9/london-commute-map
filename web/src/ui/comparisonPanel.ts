@@ -25,12 +25,18 @@ import {
   isDirectWalkOnly,
   type TubeLineSlug,
 } from "./inspectorCard";
+import {
+  attachSheetSwipeDismiss,
+  type SheetSwipeDismissHandle,
+} from "./sheetSwipe";
 
 export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
   readonly onRemoveHex: (h3Index: string) => void;
   readonly onClearAll: () => void;
   readonly onToggleOpen: (open: boolean) => void;
+  /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
+  readonly onRestoreFocus?: () => boolean;
 }
 
 export interface ComparisonPanelViewState {
@@ -334,11 +340,7 @@ export class ComparisonPanel {
   private readonly closeBtn: HTMLButtonElement;
   private readonly tableWrapEl: HTMLDivElement;
   private readonly handleBar: HTMLDivElement;
-  private dragPointerId: number | null = null;
-  private dragStartX = 0;
-  private dragStartY = 0;
-  private dragStartTime = 0;
-  private dragLocked = false;
+  private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private view: ComparisonPanelViewState | null = null;
   private pendingFocus:
@@ -421,7 +423,7 @@ export class ComparisonPanel {
     this.closeBtn.addEventListener("click", () => {
       this.handlers.onToggleOpen(false);
       if (!this.root.hidden) {
-        this.toggleBtn.focus();
+        this.focusToggle();
       }
     });
 
@@ -434,9 +436,16 @@ export class ComparisonPanel {
     this.trayEl.append(this.handleBar, header, this.tableWrapEl);
     this.root.replaceChildren(this.toggleBtn, this.trayEl);
 
-    if ("PointerEvent" in window) {
-      this.trayEl.addEventListener("pointerdown", this.handleTrayPointerDown);
-    }
+    this.sheetSwipe = attachSheetSwipeDismiss({
+      sheetEl: this.trayEl,
+      headerSelector: ".comparison-tray__handle, .comparison-tray__header",
+      isActive: () =>
+        Boolean(this.view?.open) &&
+        !this.root.hidden &&
+        !this.trayEl.hidden &&
+        window.getComputedStyle(this.handleBar).display !== "none",
+      onDismiss: () => this.handlers.onToggleOpen(false),
+    });
 
     this.onWindowKeyDown = (event: KeyboardEvent) => {
       if (
@@ -454,7 +463,7 @@ export class ComparisonPanel {
           this.root.contains(document.activeElement);
         this.handlers.onToggleOpen(false);
         if (focusInside && !this.root.hidden) {
-          this.toggleBtn.focus();
+          this.focusToggle();
         }
       }
     };
@@ -484,6 +493,7 @@ export class ComparisonPanel {
     );
 
     if (hidden) {
+      this.sheetSwipe.clearDrag();
       this.trayEl.hidden = true;
       this.toggleBtn.setAttribute("aria-expanded", "false");
       this.toggleChevronEl.textContent = "\u25b4";
@@ -497,9 +507,9 @@ export class ComparisonPanel {
     this.trayEl.hidden = !view.open;
 
     if (!view.open) {
-      this.clearTrayDrag();
+      this.sheetSwipe.clearDrag();
       if (canRestoreFocus) {
-        this.toggleBtn.focus();
+        this.focusToggle();
       }
       return;
     }
@@ -538,7 +548,7 @@ export class ComparisonPanel {
       if (nextBtn) {
         nextBtn.focus();
       } else {
-        this.toggleBtn.focus();
+        this.focusToggle();
       }
       return;
     }
@@ -551,91 +561,20 @@ export class ComparisonPanel {
     if (matchingBtn) {
       matchingBtn.focus();
     } else {
-      this.toggleBtn.focus();
+      this.focusToggle();
     }
+  }
+
+  private focusToggle(): void {
+    if (this.handlers.onRestoreFocus?.()) {
+      return;
+    }
+    this.toggleBtn.focus();
   }
 
   public dispose(): void {
-    this.clearTrayDrag();
-    this.trayEl.removeEventListener("pointerdown", this.handleTrayPointerDown);
+    this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
-  }
-
-  private readonly handleTrayPointerDown = (event: PointerEvent): void => {
-    if (
-      (event.pointerType === "mouse" && event.button !== 0) ||
-      !this.view?.open ||
-      this.dragPointerId !== null ||
-      window.getComputedStyle(this.handleBar).display === "none"
-    ) {
-      return;
-    }
-    const target = event.target instanceof Element ? event.target : null;
-    if (
-      !target ||
-      target.closest("button, a, input, select, textarea") !== null ||
-      (target.closest(".comparison-tray__handle") === null &&
-        target.closest(".comparison-tray__header") === null)
-    ) {
-      return;
-    }
-    this.dragPointerId = event.pointerId;
-    this.dragStartX = event.clientX;
-    this.dragStartY = event.clientY;
-    this.dragStartTime = performance.now();
-    this.dragLocked = false;
-    window.addEventListener("pointermove", this.handleTrayPointerMove);
-    window.addEventListener("pointerup", this.handleTrayPointerUp);
-    window.addEventListener("pointercancel", this.handleTrayPointerCancel);
-  };
-
-  private readonly handleTrayPointerMove = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return;
-    const dx = event.clientX - this.dragStartX;
-    const dy = event.clientY - this.dragStartY;
-    if (!this.dragLocked) {
-      if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
-        this.clearTrayDrag();
-        return;
-      }
-      if (dy >= 6) {
-        this.dragLocked = true;
-        this.trayEl.classList.add("is-dragging");
-      }
-    }
-    if (!this.dragLocked) return;
-    if (dy <= 0) {
-      this.clearTrayDrag();
-      return;
-    }
-    this.trayEl.style.transform = `translateY(${Math.min(180, dy)}px)`;
-  };
-
-  private readonly handleTrayPointerUp = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return;
-    const dy = event.clientY - this.dragStartY;
-    const elapsedMs = performance.now() - this.dragStartTime;
-    const velocity = elapsedMs > 0 ? dy / elapsedMs : 0;
-    const shouldDismiss = dy >= 56 || (dy >= 24 && velocity >= 0.35);
-    this.clearTrayDrag();
-    if (shouldDismiss) {
-      this.handlers.onToggleOpen(false);
-    }
-  };
-
-  private readonly handleTrayPointerCancel = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return;
-    this.clearTrayDrag();
-  };
-
-  private clearTrayDrag(): void {
-    this.dragPointerId = null;
-    this.dragLocked = false;
-    window.removeEventListener("pointermove", this.handleTrayPointerMove);
-    window.removeEventListener("pointerup", this.handleTrayPointerUp);
-    window.removeEventListener("pointercancel", this.handleTrayPointerCancel);
-    this.trayEl.classList.remove("is-dragging");
-    this.trayEl.style.transform = "";
   }
 
   private renderTable(view: ComparisonPanelViewState): void {

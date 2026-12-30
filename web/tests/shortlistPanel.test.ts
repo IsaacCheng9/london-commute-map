@@ -1097,4 +1097,105 @@ describe("ShortlistPanel", () => {
 
     panel.dispose();
   });
+
+  it("supports handle/header swipe-to-dismiss, snap-back, horizontal abort, button exclusion, desktop no-op, and mid-drag hide cleanup", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const makePointer = (
+      type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+      clientY: number,
+      clientX = 180,
+      pointerId = 1,
+    ): PointerEvent =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        pointerId,
+        pointerType: "touch",
+        button: 0,
+      });
+
+    const onExpandChange = vi.fn();
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onExpandChange,
+    });
+    panel.update(makeViewState({ cells: sampleCells() }));
+    panel.expand();
+
+    const drawer = host.querySelector<HTMLElement>("#shortlist-drawer")!;
+    const handle = host.querySelector<HTMLElement>(".shortlist-drawer__handle")!;
+    const header = host.querySelector<HTMLElement>(".shortlist-drawer__header")!;
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+
+    // 1. Short slow drag snaps back without collapsing.
+    handle.dispatchEvent(makePointer("pointerdown", 300));
+    now += 300;
+    window.dispatchEvent(makePointer("pointermove", 324));
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(24px)");
+    now += 300;
+    window.dispatchEvent(makePointer("pointerup", 324));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    expect(panel.isExpanded()).toBe(true);
+
+    // 2. Horizontal drag aborts cleanly without dismissing.
+    now += 100;
+    handle.dispatchEvent(makePointer("pointerdown", 300, 180));
+    window.dispatchEvent(makePointer("pointermove", 302, 210));
+    window.dispatchEvent(makePointer("pointermove", 390, 210));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    window.dispatchEvent(makePointer("pointerup", 390, 210));
+    expect(panel.isExpanded()).toBe(true);
+
+    // 3. Interactive button inside header does not initiate drag.
+    closeBtn.dispatchEvent(makePointer("pointerdown", 300));
+    window.dispatchEvent(makePointer("pointermove", 390));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointer("pointerup", 390));
+    expect(panel.isExpanded()).toBe(true);
+
+    // 4. Desktop no-op when handle is hidden.
+    handle.style.display = "none";
+    header.dispatchEvent(makePointer("pointerdown", 300));
+    window.dispatchEvent(makePointer("pointermove", 390));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointer("pointerup", 390));
+    expect(panel.isExpanded()).toBe(true);
+
+    // 5. Header downward swipe past threshold collapses drawer.
+    handle.style.display = "flex";
+    now += 100;
+    header.dispatchEvent(makePointer("pointerdown", 300));
+    now += 50;
+    window.dispatchEvent(makePointer("pointermove", 370));
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(70px)");
+    window.dispatchEvent(makePointer("pointerup", 370));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    expect(panel.isExpanded()).toBe(false);
+
+    // 6. Mid-drag hide (mapPickActive) cleans up drag state and window listeners.
+    panel.expand();
+    handle.dispatchEvent(makePointer("pointerdown", 300));
+    window.dispatchEvent(makePointer("pointermove", 330));
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(30px)");
+    panel.update(makeViewState({ cells: sampleCells(), mapPickActive: true }));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    window.dispatchEvent(makePointer("pointermove", 390));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+
+    vi.restoreAllMocks();
+    panel.dispose();
+  });
 });

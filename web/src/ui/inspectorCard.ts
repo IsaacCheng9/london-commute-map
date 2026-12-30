@@ -26,6 +26,10 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 import { formatHousing, formatSoldPriceSample } from "./housing";
+import {
+  attachSheetSwipeDismiss,
+  type SheetSwipeDismissHandle,
+} from "./sheetSwipe";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -170,38 +174,6 @@ export interface InspectorCompareState {
   readonly max: number;
 }
 
-const INSPECTOR_DRAG_LOCK_PX = 6;
-const INSPECTOR_DRAG_ABORT_X_PX = 10;
-const INSPECTOR_DRAG_DISMISS_PX = 56;
-const INSPECTOR_DRAG_FLICK_MIN_PX = 24;
-const INSPECTOR_DRAG_FLICK_VELOCITY = 0.35;
-const INSPECTOR_DRAG_MAX_Y = 180;
-const INSPECTOR_NON_DRAG_SELECTOR =
-  "button, a, input, select, textarea, [contenteditable='true']";
-
-interface InspectorDragState {
-  readonly source: "header" | "body";
-  readonly pointerId: number;
-  readonly startX: number;
-  readonly startY: number;
-  readonly startTime: number;
-  lockedVertical: boolean;
-  horizontalAborted: boolean;
-}
-
-function findInspectorTouch(
-  touches: TouchList,
-  identifier: number,
-): Touch | undefined {
-  for (let i = 0; i < touches.length; i += 1) {
-    const touch = touches.item(i);
-    if (touch && touch.identifier === identifier) {
-      return touch;
-    }
-  }
-  return undefined;
-}
-
 /**
  * Floating Hex Inspector Card displaying station walk time, 4-horizon
  * reliability breakdown, rent/price context, leg-by-leg route timeline,
@@ -211,8 +183,7 @@ export class HexInspectorCard {
   private readonly root: HTMLElement;
   private readonly onClose: () => void;
   private readonly onToggleCompare?: (h3Index: string) => void;
-  private readonly usePointerEvents: boolean;
-  private activeDrag: InspectorDragState | null = null;
+  private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   constructor(
     container: HTMLElement,
@@ -224,34 +195,23 @@ export class HexInspectorCard {
     this.onToggleCompare = onToggleCompare;
     this.root.className = "inspector-card";
     this.root.hidden = true;
-    this.usePointerEvents = "PointerEvent" in window;
-
-    if (this.usePointerEvents) {
-      this.root.addEventListener("pointerdown", this.handleRootPointerDown);
-      this.root.addEventListener("touchmove", this.handleRootTouchMoveGuard, {
-        passive: false,
-      });
-    } else {
-      this.root.addEventListener("touchstart", this.handleRootTouchStart, {
-        passive: true,
-      });
-    }
+    this.sheetSwipe = attachSheetSwipeDismiss({
+      sheetEl: this.root,
+      headerSelector: ".inspector-card__handle, .inspector-card__header",
+      bodySelector: ".inspector-card__body",
+      isActive: () => !this.root.hidden && this.isMobileSheetActive(),
+      onDismiss: () => this.onClose(),
+    });
   }
 
   public hide(): void {
-    this.clearDragState();
+    this.sheetSwipe.clearDrag();
     this.root.hidden = true;
     this.root.replaceChildren();
   }
 
   public dispose(): void {
-    this.clearDragState();
-    if (this.usePointerEvents) {
-      this.root.removeEventListener("pointerdown", this.handleRootPointerDown);
-      this.root.removeEventListener("touchmove", this.handleRootTouchMoveGuard);
-    } else {
-      this.root.removeEventListener("touchstart", this.handleRootTouchStart);
-    }
+    this.sheetSwipe.destroy();
   }
 
   public render(
@@ -273,7 +233,7 @@ export class HexInspectorCard {
       activeEl instanceof HTMLElement &&
       this.root.contains(activeEl) &&
       activeEl.classList.contains("inspector-card__compare");
-    this.clearDragState();
+    this.sheetSwipe.clearDrag();
     this.root.hidden = false;
     this.root.replaceChildren();
 
@@ -876,242 +836,5 @@ export class HexInspectorCard {
     return (
       handle !== null && window.getComputedStyle(handle).display !== "none"
     );
-  }
-
-  private getBodyScrollTop(): number {
-    const body = this.root.querySelector<HTMLElement>(".inspector-card__body");
-    return body ? body.scrollTop : 0;
-  }
-
-  private resolveDragSource(
-    target: EventTarget | null,
-  ): "header" | "body" | null {
-    const el =
-      target instanceof Element
-        ? target
-        : target instanceof Node
-          ? target.parentElement
-          : null;
-    if (!el || el.closest(INSPECTOR_NON_DRAG_SELECTOR) !== null) {
-      return null;
-    }
-    if (
-      el.closest(".inspector-card__handle") !== null ||
-      el.closest(".inspector-card__header") !== null
-    ) {
-      return "header";
-    }
-    if (el.closest(".inspector-card__body") !== null) {
-      return this.getBodyScrollTop() <= 0 ? "body" : null;
-    }
-    return null;
-  }
-
-  private readonly handleRootPointerDown = (event: PointerEvent): void => {
-    if (event.pointerType === "mouse" && event.button !== 0) {
-      return;
-    }
-    this.startDrag(event.target, event.pointerId, event.clientX, event.clientY);
-  };
-
-  private readonly handleRootTouchStart = (event: TouchEvent): void => {
-    if (event.touches.length !== 1) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    this.startDrag(event.target, touch.identifier, touch.clientX, touch.clientY);
-  };
-
-  private startDrag(
-    target: EventTarget | null,
-    pointerId: number,
-    clientX: number,
-    clientY: number,
-  ): void {
-    if (this.root.hidden || !this.isMobileSheetActive() || this.activeDrag !== null) {
-      return;
-    }
-    const source = this.resolveDragSource(target);
-    if (!source) {
-      return;
-    }
-    this.activeDrag = {
-      source,
-      pointerId,
-      startX: clientX,
-      startY: clientY,
-      startTime: performance.now(),
-      lockedVertical: false,
-      horizontalAborted: false,
-    };
-    if (this.usePointerEvents) {
-      window.addEventListener("pointermove", this.handleWindowPointerMove);
-      window.addEventListener("pointerup", this.handleWindowPointerUp);
-      window.addEventListener("pointercancel", this.handleWindowPointerCancel);
-    } else {
-      window.addEventListener("touchmove", this.handleWindowTouchMove, {
-        passive: false,
-      });
-      window.addEventListener("touchend", this.handleWindowTouchEnd);
-      window.addEventListener("touchcancel", this.handleWindowTouchCancel);
-    }
-  }
-
-  private detachDragListeners(): void {
-    window.removeEventListener("pointermove", this.handleWindowPointerMove);
-    window.removeEventListener("pointerup", this.handleWindowPointerUp);
-    window.removeEventListener("pointercancel", this.handleWindowPointerCancel);
-    window.removeEventListener("touchmove", this.handleWindowTouchMove);
-    window.removeEventListener("touchend", this.handleWindowTouchEnd);
-    window.removeEventListener("touchcancel", this.handleWindowTouchCancel);
-  }
-
-  private clearDragState(): void {
-    this.activeDrag = null;
-    this.detachDragListeners();
-    this.root.classList.remove("is-dragging");
-    this.root.style.transform = "";
-  }
-
-  private readonly handleRootTouchMoveGuard = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag || drag.horizontalAborted || !event.cancelable || event.touches.length !== 1) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    const dx = touch.clientX - drag.startX;
-    const dy = touch.clientY - drag.startY;
-    if (
-      dy > 0 &&
-      Math.abs(dy) >= Math.abs(dx) &&
-      (drag.source === "header" || this.getBodyScrollTop() <= 0)
-    ) {
-      event.preventDefault();
-    }
-  };
-
-  private readonly handleWindowPointerMove = (event: PointerEvent): void => {
-    this.updateDrag(event.pointerId, event.clientX, event.clientY);
-  };
-
-  private readonly handleWindowPointerUp = (event: PointerEvent): void => {
-    this.finishDrag(event.pointerId, event.clientY, false);
-  };
-
-  private readonly handleWindowPointerCancel = (event: PointerEvent): void => {
-    this.finishDrag(event.pointerId, event.clientY, true);
-  };
-
-  private readonly handleWindowTouchMove = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findInspectorTouch(event.touches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    const locked = this.updateDrag(touch.identifier, touch.clientX, touch.clientY);
-    if (locked && event.cancelable) {
-      event.preventDefault();
-    }
-  };
-
-  private readonly handleWindowTouchEnd = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findInspectorTouch(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    this.finishDrag(touch.identifier, touch.clientY, false);
-  };
-
-  private readonly handleWindowTouchCancel = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findInspectorTouch(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    this.finishDrag(touch.identifier, touch.clientY, true);
-  };
-
-  private updateDrag(
-    pointerId: number,
-    clientX: number,
-    clientY: number,
-  ): boolean {
-    const drag = this.activeDrag;
-    if (!drag || drag.pointerId !== pointerId || drag.horizontalAborted) {
-      return false;
-    }
-    const dx = clientX - drag.startX;
-    const dy = clientY - drag.startY;
-
-    if (!drag.lockedVertical) {
-      if (Math.abs(dx) >= INSPECTOR_DRAG_ABORT_X_PX && Math.abs(dx) > Math.abs(dy)) {
-        drag.horizontalAborted = true;
-        this.root.classList.remove("is-dragging");
-        this.root.style.transform = "";
-        return false;
-      }
-      if (drag.source === "body" && (dy < 0 || this.getBodyScrollTop() > 0)) {
-        this.clearDragState();
-        return false;
-      }
-      if (dy >= INSPECTOR_DRAG_LOCK_PX) {
-        drag.lockedVertical = true;
-        this.root.classList.add("is-dragging");
-      }
-    }
-
-    if (!drag.lockedVertical) {
-      return false;
-    }
-
-    if (dy <= 0 || (drag.source === "body" && this.getBodyScrollTop() > 0)) {
-      this.clearDragState();
-      return false;
-    }
-
-    const offsetY = Math.min(INSPECTOR_DRAG_MAX_Y, dy);
-    this.root.style.transform = `translateY(${offsetY}px)`;
-    return true;
-  }
-
-  private finishDrag(
-    pointerId: number,
-    clientY: number,
-    cancelled: boolean,
-  ): void {
-    const drag = this.activeDrag;
-    if (!drag || drag.pointerId !== pointerId) {
-      return;
-    }
-    const dy = clientY - drag.startY;
-    const elapsedMs = performance.now() - drag.startTime;
-    const velocity = elapsedMs > 0 ? dy / elapsedMs : 0;
-    const shouldDismiss =
-      !cancelled &&
-      !drag.horizontalAborted &&
-      (dy >= INSPECTOR_DRAG_DISMISS_PX ||
-        (dy >= INSPECTOR_DRAG_FLICK_MIN_PX &&
-          velocity >= INSPECTOR_DRAG_FLICK_VELOCITY));
-
-    this.clearDragState();
-    if (shouldDismiss) {
-      this.onClose();
-    }
   }
 }

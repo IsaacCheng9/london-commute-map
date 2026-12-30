@@ -728,10 +728,16 @@ describe("ControlPanel mobile bottom sheet", () => {
       onSetWorkplace: vi.fn(),
     });
     try {
-      // Mobile header shows compact Filters label and close button while keeping desktop h1.
-      expect(
-        container.querySelector(".control-panel__mobile-title")?.textContent,
-      ).toBe("Filters");
+      // Mobile header shows accessible h2 Filters heading and close button while keeping desktop h1.
+      const mobileTitle = container.querySelector(
+        ".control-panel__mobile-title",
+      )!;
+      expect(mobileTitle.tagName).toBe("H2");
+      expect(mobileTitle.textContent).toBe("Filters");
+      expect(mobileTitle.hasAttribute("aria-hidden")).toBe(false);
+      expect(mobileMediaCss).toMatch(
+        /\.map-canvas\s+\.maplibregl-ctrl-bottom-right\s*\{[^}]*inset:\s*auto\s+10px\s+calc\(56px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)\s+auto/,
+      );
       const closeBtn = container.querySelector<HTMLButtonElement>(
         ".header-action-btn--close",
       )!;

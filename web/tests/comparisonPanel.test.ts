@@ -810,4 +810,129 @@ describe("ComparisonPanel", () => {
       panel.dispose();
     }
   });
+
+  it("supports handle/header swipe-to-dismiss, snap-back, horizontal abort, button exclusion, desktop no-op, and mid-drag hide cleanup", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const makePointer = (
+      type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+      clientY: number,
+      clientX = 180,
+      pointerId = 1,
+    ): PointerEvent =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        pointerId,
+        pointerType: "touch",
+        button: 0,
+      });
+
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const onToggleOpen = vi.fn();
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen,
+    });
+
+    try {
+      panel.update(makeViewState({ open: true }));
+      const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
+      const handle = root.querySelector<HTMLElement>(
+        ".comparison-tray__handle",
+      )!;
+      const header = root.querySelector<HTMLElement>(
+        ".comparison-tray__header",
+      )!;
+      const clearBtn = root.querySelector<HTMLButtonElement>(
+        ".comparison-tray__clear",
+      )!;
+
+      // 1. Short slow drag snaps back without dismissing.
+      handle.dispatchEvent(makePointer("pointerdown", 320));
+      now += 300;
+      window.dispatchEvent(makePointer("pointermove", 344));
+      expect(tray.classList.contains("is-dragging")).toBe(true);
+      expect(tray.style.transform).toBe("translateY(24px)");
+      now += 300;
+      window.dispatchEvent(makePointer("pointerup", 344));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      expect(tray.style.transform).toBe("");
+      expect(onToggleOpen).not.toHaveBeenCalled();
+
+      // 2. Horizontal drag aborts cleanly.
+      now += 100;
+      handle.dispatchEvent(makePointer("pointerdown", 320, 180));
+      window.dispatchEvent(makePointer("pointermove", 322, 210));
+      window.dispatchEvent(makePointer("pointermove", 420, 210));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      expect(tray.style.transform).toBe("");
+      window.dispatchEvent(makePointer("pointerup", 420, 210));
+      expect(onToggleOpen).not.toHaveBeenCalled();
+
+      // 3. Interactive header buttons do not initiate drag.
+      clearBtn.dispatchEvent(makePointer("pointerdown", 320));
+      window.dispatchEvent(makePointer("pointermove", 420));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      window.dispatchEvent(makePointer("pointerup", 420));
+      expect(onToggleOpen).not.toHaveBeenCalled();
+
+      // 4. Desktop no-op when handle is hidden.
+      handle.style.display = "none";
+      header.dispatchEvent(makePointer("pointerdown", 320));
+      window.dispatchEvent(makePointer("pointermove", 420));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      window.dispatchEvent(makePointer("pointerup", 420));
+      expect(onToggleOpen).not.toHaveBeenCalled();
+
+      // 5. Header downward swipe past threshold invokes onToggleOpen(false).
+      handle.style.display = "flex";
+      now += 100;
+      header.dispatchEvent(makePointer("pointerdown", 320));
+      now += 50;
+      window.dispatchEvent(makePointer("pointermove", 390));
+      expect(tray.classList.contains("is-dragging")).toBe(true);
+      expect(tray.style.transform).toBe("translateY(70px)");
+      window.dispatchEvent(makePointer("pointerup", 390));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      expect(tray.style.transform).toBe("");
+      expect(onToggleOpen).toHaveBeenCalledTimes(1);
+      expect(onToggleOpen).toHaveBeenLastCalledWith(false);
+
+      // 6. Hiding panel mid-drag (comparedHexIds becomes empty) cleans up drag state and listeners.
+      onToggleOpen.mockClear();
+      handle.dispatchEvent(makePointer("pointerdown", 320));
+      window.dispatchEvent(makePointer("pointermove", 355));
+      expect(tray.classList.contains("is-dragging")).toBe(true);
+      expect(tray.style.transform).toBe("translateY(35px)");
+      panel.update(makeViewState({ comparedHexIds: [], open: false }));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      expect(tray.style.transform).toBe("");
+      window.dispatchEvent(makePointer("pointermove", 420));
+      window.dispatchEvent(makePointer("pointerup", 420));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      expect(tray.style.transform).toBe("");
+      expect(onToggleOpen).not.toHaveBeenCalled();
+
+      // 7. Hiding panel mid-drag via mapPickActive cleans up drag state and listeners too.
+      panel.update(makeViewState({ open: true }));
+      handle.dispatchEvent(makePointer("pointerdown", 320));
+      window.dispatchEvent(makePointer("pointermove", 360));
+      expect(tray.classList.contains("is-dragging")).toBe(true);
+      panel.update(makeViewState({ open: true, mapPickActive: true }));
+      expect(tray.classList.contains("is-dragging")).toBe(false);
+      expect(tray.style.transform).toBe("");
+      window.dispatchEvent(makePointer("pointermove", 430));
+      window.dispatchEvent(makePointer("pointerup", 430));
+      expect(onToggleOpen).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      panel.dispose();
+    }
+  });
 });

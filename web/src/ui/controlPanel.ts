@@ -343,9 +343,8 @@ export class ControlPanel {
     title.className = "control-panel__title";
     title.textContent = "London Commute Map";
 
-    const mobileSheetTitle = document.createElement("span");
+    const mobileSheetTitle = document.createElement("h2");
     mobileSheetTitle.className = "control-panel__mobile-title";
-    mobileSheetTitle.setAttribute("aria-hidden", "true");
     mobileSheetTitle.textContent = "Filters";
 
     const actionsRow = document.createElement("div");

@@ -10,6 +10,10 @@ import {
   type ResolvedAccessMode,
 } from "../worker/types";
 import { formatHousing } from "./housing";
+import {
+  attachSheetSwipeDismiss,
+  type SheetSwipeDismissHandle,
+} from "./sheetSwipe";
 
 export type ShortlistSortBy = "rent" | "commute";
 
@@ -38,6 +42,8 @@ export interface BuildTopAreasShortlistOptions {
 export interface ShortlistPanelHandlers {
   readonly onSelectArea: (area: ShortlistArea) => void;
   readonly onExpandChange?: (expanded: boolean) => void;
+  /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
+  readonly onRestoreFocus?: () => boolean;
 }
 
 export interface ShortlistPanelViewState {
@@ -240,11 +246,7 @@ export class ShortlistPanel {
   private sortBy: ShortlistSortBy = "rent";
   private view: ShortlistPanelViewState | null = null;
   private readonly handleBar: HTMLDivElement;
-  private dragPointerId: number | null = null;
-  private dragStartX = 0;
-  private dragStartY = 0;
-  private dragStartTime = 0;
-  private dragLocked = false;
+  private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
@@ -359,9 +361,16 @@ export class ShortlistPanel {
     );
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
 
-    if ("PointerEvent" in window) {
-      this.drawerEl.addEventListener("pointerdown", this.handleDrawerPointerDown);
-    }
+    this.sheetSwipe = attachSheetSwipeDismiss({
+      sheetEl: this.drawerEl,
+      headerSelector: ".shortlist-drawer__handle, .shortlist-drawer__header",
+      isActive: () =>
+        this.expanded &&
+        !this.root.hidden &&
+        !this.drawerEl.hidden &&
+        window.getComputedStyle(this.handleBar).display !== "none",
+      onDismiss: () => this.collapse(false),
+    });
 
     // Close an expanded drawer on Escape without clobbering unrelated window
     // Escape handlers (inspector or map-pick mode). Ignore Escape if the
@@ -418,7 +427,7 @@ export class ShortlistPanel {
   }
 
   public collapse(restoreFocus = false): void {
-    this.clearDrawerDrag();
+    this.sheetSwipe.clearDrag();
     if (!this.expanded) {
       return;
     }
@@ -426,7 +435,9 @@ export class ShortlistPanel {
     this.syncExpandedState();
     this.handlers.onExpandChange?.(false);
     if (restoreFocus && !this.root.hidden) {
-      this.toggleBtn.focus();
+      if (!this.handlers.onRestoreFocus?.()) {
+        this.toggleBtn.focus();
+      }
     }
   }
 
@@ -440,89 +451,8 @@ export class ShortlistPanel {
   }
 
   public dispose(): void {
-    this.clearDrawerDrag();
-    this.drawerEl.removeEventListener(
-      "pointerdown",
-      this.handleDrawerPointerDown,
-    );
+    this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
-  }
-
-  private readonly handleDrawerPointerDown = (event: PointerEvent): void => {
-    if (
-      (event.pointerType === "mouse" && event.button !== 0) ||
-      !this.expanded ||
-      this.dragPointerId !== null ||
-      window.getComputedStyle(this.handleBar).display === "none"
-    ) {
-      return;
-    }
-    const target = event.target instanceof Element ? event.target : null;
-    if (
-      !target ||
-      target.closest("button, a, input, select, textarea") !== null ||
-      (target.closest(".shortlist-drawer__handle") === null &&
-        target.closest(".shortlist-drawer__header") === null)
-    ) {
-      return;
-    }
-    this.dragPointerId = event.pointerId;
-    this.dragStartX = event.clientX;
-    this.dragStartY = event.clientY;
-    this.dragStartTime = performance.now();
-    this.dragLocked = false;
-    window.addEventListener("pointermove", this.handleDrawerPointerMove);
-    window.addEventListener("pointerup", this.handleDrawerPointerUp);
-    window.addEventListener("pointercancel", this.handleDrawerPointerCancel);
-  };
-
-  private readonly handleDrawerPointerMove = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return;
-    const dx = event.clientX - this.dragStartX;
-    const dy = event.clientY - this.dragStartY;
-    if (!this.dragLocked) {
-      if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
-        this.clearDrawerDrag();
-        return;
-      }
-      if (dy >= 6) {
-        this.dragLocked = true;
-        this.drawerEl.classList.add("is-dragging");
-      }
-    }
-    if (!this.dragLocked) return;
-    if (dy <= 0) {
-      this.clearDrawerDrag();
-      return;
-    }
-    this.drawerEl.style.transform = `translateY(${Math.min(180, dy)}px)`;
-  };
-
-  private readonly handleDrawerPointerUp = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return;
-    const dy = event.clientY - this.dragStartY;
-    const elapsedMs = performance.now() - this.dragStartTime;
-    const velocity = elapsedMs > 0 ? dy / elapsedMs : 0;
-    const shouldDismiss = dy >= 56 || (dy >= 24 && velocity >= 0.35);
-    this.clearDrawerDrag();
-    if (shouldDismiss) {
-      this.collapse(false);
-    }
-  };
-
-  private readonly handleDrawerPointerCancel = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return;
-    this.clearDrawerDrag();
-  };
-
-  private clearDrawerDrag(): void {
-    this.dragPointerId = null;
-    this.dragLocked = false;
-    window.removeEventListener("pointermove", this.handleDrawerPointerMove);
-    window.removeEventListener("pointerup", this.handleDrawerPointerUp);
-    window.removeEventListener("pointercancel", this.handleDrawerPointerCancel);
-    this.drawerEl.classList.remove("is-dragging");
-    this.drawerEl.style.transform = "";
   }
 
   private setSortBy(next: ShortlistSortBy): void {
