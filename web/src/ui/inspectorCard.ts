@@ -901,10 +901,11 @@ export class HexInspectorCard {
     );
 
     for (const old of [...this.root.children]) {
-      if (old !== this.body) old.remove();
+      // Moving the handle would take keyboard focus off it.
+      if (old !== this.body && old !== this.handleBar) old.remove();
     }
-    if (!this.body.isConnected) this.root.append(this.body);
-    this.body.before(this.handleBar, header);
+    if (!this.body.isConnected) this.root.append(this.handleBar, this.body);
+    this.body.before(header);
     this.showPlaces();
     this.syncJourneyStatus();
     if (restoreCompareFocus) {

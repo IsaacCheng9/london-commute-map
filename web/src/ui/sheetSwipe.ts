@@ -101,11 +101,11 @@ export function attachSheetSwipeDismiss(
   } = options;
   const usePointerEvents = "PointerEvent" in window;
   let activeDrag: ActiveSheetDrag | null = null;
+  /** Whether the last press moved the sheet, so its click must not as well. */
   let dragged = false;
 
-  const getBody = (): HTMLElement | null =>
-    bodySelector ? sheetEl.querySelector<HTMLElement>(bodySelector) : null;
-  const getBodyScrollTop = (): number => getBody()?.scrollTop ?? 0;
+  const getBodyScrollTop = (): number =>
+    (bodySelector && sheetEl.querySelector(bodySelector)?.scrollTop) || 0;
 
   const setTall = (tall: boolean): void => {
     sheetEl.classList.toggle(TALL_CLASS, tall);
@@ -114,8 +114,9 @@ export function attachSheetSwipeDismiss(
 
   /** Try both heights without showing either, as content can limit them. */
   const measureHeights = (): SheetHeights => {
-    const body = getBody();
-    const scrollTop = getBodyScrollTop();
+    const scrolled = [...sheetEl.querySelectorAll("*")]
+      .filter((el) => el.scrollTop > 0)
+      .map((el) => [el, el.scrollTop] as const);
     const wasTall = sheetEl.classList.contains(TALL_CLASS);
     // Dragging turns off the transition, which would delay each height.
     sheetEl.classList.add("is-dragging");
@@ -125,7 +126,7 @@ export function attachSheetSwipeDismiss(
     const tall = sheetEl.offsetHeight;
     sheetEl.classList.toggle(TALL_CLASS, wasTall);
     // The taller height can leave less to scroll, which moves the content.
-    if (body) body.scrollTop = scrollTop;
+    for (const [el, scrollTop] of scrolled) el.scrollTop = scrollTop;
     sheetEl.classList.remove("is-dragging");
     return { start: wasTall ? tall : low, low, tall };
   };
@@ -203,7 +204,6 @@ export function attachSheetSwipeDismiss(
       if (Math.abs(dy) >= DRAG_LOCK_PX) {
         drag.heights ??= measureHeights();
         drag.lockedVertical = true;
-        dragged = true;
         sheetEl.classList.add("is-dragging");
       }
     }
@@ -243,6 +243,7 @@ export function attachSheetSwipeDismiss(
     const { start, low } = drag.heights ?? { start: 0, low: 0 };
 
     clearDrag();
+    dragged = completed;
     if (!completed) return;
     if (dy < 0) setTall(true);
     // Little content can leave nothing to shrink, so go straight to closing.
@@ -374,7 +375,7 @@ export function attachSheetSwipeDismiss(
   };
 
   const handleClick = (event: MouseEvent): void => {
-    // A mouse also clicks the handle it has just dragged. Keys have no detail.
+    // Ignore the click at the end of a drag. Keys have no detail.
     if (dragged && event.detail > 0) return;
     setTall(!sheetEl.classList.contains(TALL_CLASS));
   };

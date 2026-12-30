@@ -629,6 +629,68 @@ it.each(["compact", "phone"] as const)(
   },
 );
 
+it("pulls a phone's panels up to just below the top until each one closes", async () => {
+  const reports = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly report: () => void) {}
+      observe(element: Element) {
+        reports.set(element, this.report);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  phone = true;
+  compact = false;
+  await open(`?hex=${hatfield}`);
+
+  // Measure from the lowest thing showing, with or without the live status.
+  const chrome = el(".mobile-top-chrome");
+  const pills = el(".map-top-pills");
+  const place = (element: Element, offsetTop: number, offsetHeight: number) =>
+    Object.defineProperties(element, {
+      offsetTop: { value: offsetTop, configurable: true },
+      offsetHeight: { value: offsetHeight, configurable: true },
+    });
+  const sheetTop = () => el("main").style.getPropertyValue("--sheet-top");
+  place(chrome, 10, 90);
+  place(pills, 106, 28);
+  reports.get(pills)!();
+  expect(sheetTop()).toBe("142px");
+  place(pills, 0, 0);
+  reports.get(chrome)!();
+  expect(sheetTop()).toBe("108px");
+
+  const isTall = (selector: string) =>
+    el(selector).classList.contains("sheet--tall");
+  el(".inspector-card__handle").click();
+  expect(isTall("#inspector-card")).toBe(true);
+  await clickArea(stratford);
+  expect(isTall("#inspector-card")).toBe(true);
+  el(".inspector-card__close").click();
+  await clickArea(hatfield);
+  expect(isTall("#inspector-card")).toBe(false);
+
+  for (const [panel, open, close] of [
+    [".shortlist-drawer", ".shortlist-toggle", ".shortlist-drawer__close"],
+    [".comparison-tray", ".comparison-toggle", ".comparison-tray__close"],
+  ] as const) {
+    el(open).click();
+    el(`${panel} .sheet-handle`).click();
+    expect(isTall(panel), panel).toBe(true);
+    el(close).click();
+    expect(isTall(panel), panel).toBe(false);
+  }
+
+  const css = await readStylesCss();
+  const [, rules] = /\.sheet--tall \{([^}]*)\}/.exec(css)!;
+  expect(rules).toContain(
+    "max-height: max(var(--sheet-low), 100dvh - var(--sheet-top, 100dvh));",
+  );
+});
+
 it("reopens folded filters to name an added place", async () => {
   await open(`?hex=${hatfield}`);
   toggle().click();

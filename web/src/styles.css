@@ -3907,7 +3907,6 @@ select:focus-visible {
     left: 0;
     right: 0;
     width: auto;
-    height: 100%;
     --sheet-low: 60dvh;
     max-height: var(--sheet-low);
     padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
@@ -3947,7 +3946,7 @@ select:focus-visible {
     content: "";
     position: absolute;
     top: 0;
-    width: 80px;
+    width: 56px;
     height: 28px;
   }
 
@@ -5540,7 +5539,6 @@ select:focus-visible {
 /* Let bottom sheets grow from their usual height to just below the top. */
 @media screen and (max-width: 768px) {
   .inspector-card {
-    height: auto;
     min-height: var(--sheet-low);
   }
 

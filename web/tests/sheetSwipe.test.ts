@@ -91,6 +91,7 @@ function withNoPointerEvents(fn: () => void): void {
 function mountSheet({ low, tall } = { low: 0, tall: 0 }) {
   const sheetEl = document.createElement("aside");
   Object.defineProperty(sheetEl, "offsetHeight", {
+    configurable: true,
     get: () => (sheetEl.classList.contains("sheet--tall") ? tall : low),
   });
   const handleEl = createSheetHandle("sheet__handle");
@@ -317,6 +318,34 @@ describe("attachSheetSwipeDismiss", () => {
       window.dispatchEvent(pointerEvent("pointerup", { clientY: 380 }));
       expect(sheetEl.style.maxHeight).toBe("");
       expect(isTall()).toBe(false);
+    });
+
+    it("still counts a tap that wobbles, but not the click after a drag", () => {
+      const { handleEl, isTall } = mountTallSheet();
+      const click = () =>
+        handleEl.dispatchEvent(new MouseEvent("click", { detail: 1 }));
+      drag(handleEl, [400, 391]);
+      expect(isTall()).toBe(false);
+      click();
+      expect(isTall()).toBe(true);
+      drag(handleEl, [400, 460]);
+      expect(isTall()).toBe(false);
+      click();
+      expect(isTall()).toBe(false);
+    });
+
+    it("keeps a list's place when a small pull changes nothing", () => {
+      const { sheetEl, headerEl } = mountTallSheet();
+      const list = document.createElement("div");
+      sheetEl.append(list);
+      list.scrollTop = 100;
+      // A list that fits at the taller height goes back to its top.
+      vi.spyOn(sheetEl, "offsetHeight", "get").mockImplementation(() => {
+        if (sheetEl.classList.contains("sheet--tall")) list.scrollTop = 0;
+        return 500;
+      });
+      drag(headerEl, [400, 420]);
+      expect(list.scrollTop).toBe(100);
     });
 
     it("grows from the content first, then leaves it to scroll", () => {

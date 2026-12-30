@@ -1352,6 +1352,17 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     card.render(exp, "p90", "morning", PIN_A, null, "wasm");
     expect(heading()).not.toBe(before);
     expect(document.activeElement).toBe(heading());
+
+    // So does the bar that resizes the panel on phones.
+    const bar = container.querySelector<HTMLElement>(".inspector-card__handle")!;
+    bar.focus();
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    expect(document.activeElement).toBe(bar);
+    expect([...bar.parentElement!.children].map((el) => el.className)).toEqual([
+      "inspector-card__handle",
+      "inspector-card__header",
+      "inspector-card__body",
+    ]);
   });
 });
 
