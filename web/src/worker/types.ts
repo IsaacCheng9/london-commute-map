@@ -329,6 +329,25 @@ export interface CrimeSummary {
   readonly latestYearMonth: number;
 }
 
+export interface NeighbourhoodSummary {
+  readonly boroughName?: string;
+  readonly outcode?: string;
+  readonly councilTaxBandDGbp?: number;
+  readonly councilTaxMonthlyGbp?: number;
+  readonly parkWalkMins?: number;
+  readonly supermarketWalkMins?: number;
+  readonly gymWalkMins?: number;
+  readonly gigabitPct?: number;
+  readonly medianDownloadMbps?: number;
+  readonly no2Ugm3?: number;
+  readonly pm25Ugm3?: number;
+}
+
+export interface QuickCheckTrips {
+  readonly heathrowP90Mins: number | null;
+  readonly sohoP90Mins: number | null;
+}
+
 export interface HexCommuteCell {
   readonly h3Index: string;
   readonly scheduledMins: number | null;
@@ -415,6 +434,8 @@ export interface HexExplanation {
   readonly priceSalesCount?: number;
   readonly lastSoldDays?: number;
   readonly crime?: CrimeSummary;
+  readonly neighbourhood?: NeighbourhoodSummary;
+  readonly quickTrips?: QuickCheckTrips;
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];
   readonly pinBOfficeCoords?: readonly [number, number];

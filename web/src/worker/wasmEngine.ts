@@ -9,8 +9,10 @@ import {
 } from "./directWalk";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
+  NEIGHBOURHOOD_NO_DATA_U8,
   formatH3Index,
   type CrimeSnapshot,
+  type NeighbourhoodSnapshot,
   type RemoteSnapshotBundle,
   type RentSnapshot,
 } from "./snapshotClient";
@@ -21,6 +23,7 @@ import {
 } from "./transitNetwork";
 import {
   DEFAULT_ACCESS_MODE,
+  DEFAULT_COMMUTE_TIMES,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
@@ -34,7 +37,9 @@ import {
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
+  type NeighbourhoodSummary,
   type PinInput,
+  type QuickCheckTrips,
   type ReliabilityMode,
   type ResolvedAccessMode,
   type ResolvedPin,
@@ -59,6 +64,18 @@ interface Times {
 
 export const DEFAULT_WASM_NUM_DRAWS = 50;
 export const BUS_WASM_NUM_DRAWS = 25;
+
+const QUICK_CHECK_SOHO_PIN: PinInput = {
+  lat: 51.5136,
+  lng: -0.1365,
+  label: "Soho / West End",
+};
+
+const QUICK_CHECK_HEATHROW_PIN: PinInput = {
+  lat: 51.4713,
+  lng: -0.4524,
+  label: "Heathrow",
+};
 
 export interface WasmEngineOptions {
   readonly numDraws?: number;
@@ -265,6 +282,11 @@ export class WasmEngine {
   >();
   private readonly rentIds = new Map<string, number>();
   private readonly crimeIds = new Map<string, number>();
+  private readonly neighbourhoodIds = new Map<string, number>();
+  private readonly quickTripCache = new Map<
+    string,
+    { readonly soho: TripLookup | null; readonly heathrow: TripLookup | null }
+  >();
   private readonly nearestWalk = new Map<
     string,
     { stop: number; mins: number }
@@ -291,6 +313,7 @@ export class WasmEngine {
 
   private readonly rents: RentSnapshot;
   private readonly crime?: CrimeSnapshot;
+  private readonly neighbourhood?: NeighbourhoodSnapshot;
   private readonly numDraws: number;
 
   constructor(
@@ -301,12 +324,18 @@ export class WasmEngine {
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
+    this.neighbourhood = snapshots.neighbourhood;
     this.hasCrime = Boolean(
       snapshots.crime && snapshots.crime.header.numHexes > 0,
     );
     if (snapshots.crime) {
       snapshots.crime.hexH3Indices.forEach((h3, id) =>
         this.crimeIds.set(h3, id),
+      );
+    }
+    if (snapshots.neighbourhood) {
+      snapshots.neighbourhood.hexH3Indices.forEach((h3, id) =>
+        this.neighbourhoodIds.set(h3, id),
       );
     }
     this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
@@ -693,6 +722,78 @@ export class WasmEngine {
     };
   }
 
+  private neighbourhoodSummary(h3: string): NeighbourhoodSummary | undefined {
+    if (!this.neighbourhood) return undefined;
+    const id = this.neighbourhoodIds.get(h3);
+    if (id === undefined) return undefined;
+    const nb = this.neighbourhood;
+    const boroughRaw = nb.stringTable[nb.boroughNameIdx[id]!];
+    const outcodeRaw = nb.stringTable[nb.outcodeIdx[id]!];
+    const bandD = nb.councilTaxBandDGbp[id]!;
+    const parkRaw = nb.parkWalkMins[id]!;
+    const shopRaw = nb.supermarketWalkMins[id]!;
+    const gymRaw = nb.gymWalkMins[id]!;
+    const gigabitRaw = nb.gigabitPct[id]!;
+    const mbpsRaw = nb.medianDownloadMbps[id]!;
+    const no2Raw = nb.no2Ugm3X10[id]!;
+    const pm25Raw = nb.pm25Ugm3X10[id]!;
+
+    const summary: NeighbourhoodSummary = {
+      ...(boroughRaw ? { boroughName: boroughRaw } : {}),
+      ...(outcodeRaw ? { outcode: outcodeRaw } : {}),
+      ...(bandD > 0
+        ? {
+            councilTaxBandDGbp: bandD,
+            councilTaxMonthlyGbp: Math.round(bandD / 12),
+          }
+        : {}),
+      ...(parkRaw < NEIGHBOURHOOD_NO_DATA_U8 ? { parkWalkMins: parkRaw } : {}),
+      ...(shopRaw < NEIGHBOURHOOD_NO_DATA_U8
+        ? { supermarketWalkMins: shopRaw }
+        : {}),
+      ...(gymRaw < NEIGHBOURHOOD_NO_DATA_U8 ? { gymWalkMins: gymRaw } : {}),
+      ...(gigabitRaw <= 100 ? { gigabitPct: gigabitRaw } : {}),
+      ...(mbpsRaw > 0 ? { medianDownloadMbps: mbpsRaw } : {}),
+      ...(no2Raw > 0 ? { no2Ugm3: no2Raw / 10 } : {}),
+      ...(pm25Raw > 0 ? { pm25Ugm3: pm25Raw / 10 } : {}),
+    };
+    return Object.keys(summary).length > 0 ? summary : undefined;
+  }
+
+  private quickCheckTrips(
+    hexId: number,
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): QuickCheckTrips {
+    const key = `${accessMode}/${maxAccessMins}`;
+    let entry = this.quickTripCache.get(key);
+    if (!entry) {
+      const buildLookup = (pin: PinInput): TripLookup | null => {
+        try {
+          const targets = this.resolveTargets(pin);
+          return this.queryPin(
+            targets,
+            "morning",
+            DEFAULT_COMMUTE_TIMES.morningArriveMins,
+            accessMode,
+            maxAccessMins,
+          );
+        } catch {
+          return null;
+        }
+      };
+      entry = {
+        soho: buildLookup(QUICK_CHECK_SOHO_PIN),
+        heathrow: buildLookup(QUICK_CHECK_HEATHROW_PIN),
+      };
+      this.quickTripCache.set(key, entry);
+    }
+    return {
+      heathrowP90Mins: entry.heathrow ? entry.heathrow(hexId).p90Mins : null,
+      sohoP90Mins: entry.soho ? entry.soho(hexId).p90Mins : null,
+    };
+  }
+
   private formatNearestStation(
     edge: { stop: number; mins: number } | undefined,
   ): {
@@ -1062,6 +1163,12 @@ export class WasmEngine {
     const useB = right && right.total > left.total;
     const primary = useB ? right : left;
     const crime = this.crimeSummary(h3Index);
+    const neighbourhood = this.neighbourhoodSummary(h3Index);
+    const quickTrips = this.quickCheckTrips(
+      id,
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
+    );
     return {
       h3Index,
       ...this.horizons(
@@ -1075,6 +1182,8 @@ export class WasmEngine {
       ...this.housing(h3Index),
       ...this.priceSample(h3Index),
       ...(crime ? { crime } : {}),
+      ...(neighbourhood ? { neighbourhood } : {}),
+      quickTrips,
       homeCoords: [homeLng, homeLat],
       officeCoords: [primaryA.lng, primaryA.lat],
       ...(primaryB ? { pinBOfficeCoords: [primaryB.lng, primaryB.lat] as const } : {}),
