@@ -1,5 +1,10 @@
 import { estimateDirectWalkMins } from "./directWalk";
-import type { PinInput } from "./types";
+import {
+  formatReliabilityLabel,
+  getQuickTripMode,
+  type PinInput,
+  type ReliabilityMode,
+} from "./types";
 
 /** Locate Gatwick by its railway station, which is in the South Terminal. */
 export const GATWICK_PIN: PinInput = {
@@ -17,6 +22,11 @@ export const GATWICK_PIN: PinInput = {
  * wait and train time together: Victoria 11 + 8 + 32, London Bridge 6 + 20 + 29,
  * East Croydon 4 + 8 + 15. Delays to the Gatwick train are not included.
  *
+ * Someone arriving at any moment waits half the longest wait on average, so
+ * allow that for Scheduled and P50, and keep the longest wait for P90. Against
+ * the timetable for the snapshot's own Gatwick stop on 30 December 2026, half
+ * the longest wait cut the typical Scheduled error from 10 minutes to 6.
+ *
  * Sources, checked on 30 December 2026: the National Rail timetable feed
  * (RJTTF066) for direct weekday trains reaching Gatwick between 08:00 and
  * 09:15 in January and February 2027, skipping slower ones that a later train
@@ -31,22 +41,38 @@ export const GATWICK_GATEWAYS: readonly {
   // Use the first name loaded. The bus stop covers data without trams.
   readonly stopNames: readonly string[];
   readonly allowanceMins: number;
+  readonly badDayAllowanceMins: number;
 }[] = [
-  { demoStationId: "victoria", stopNames: ["Victoria"], allowanceMins: 51 },
+  {
+    demoStationId: "victoria",
+    stopNames: ["Victoria"],
+    allowanceMins: 47,
+    badDayAllowanceMins: 51,
+  },
   {
     demoStationId: "london_bridge",
     stopNames: ["London Bridge"],
-    allowanceMins: 55,
+    allowanceMins: 45,
+    badDayAllowanceMins: 55,
   },
   {
     demoStationId: "east_croydon",
     stopNames: ["East Croydon", "East Croydon Rail Station (Bus)"],
-    allowanceMins: 27,
+    allowanceMins: 23,
+    badDayAllowanceMins: 27,
   },
 ];
 
-export const GATWICK_ESTIMATE_NOTE =
-  "Gatwick is an estimate: the bad-day (P90) journey to Victoria, London Bridge or East Croydon, plus time to change, the longest usual wait and a direct train to Gatwick Airport station. It doesn't include delays to the Gatwick train.";
+/** Explain the Gatwick estimate in the view it is shown in. */
+export function gatwickNote(mode: ReliabilityMode): string {
+  const shown = getQuickTripMode(mode);
+  const wait = shown === "p90" ? "the longest usual wait" : "an average wait";
+  const delays =
+    shown === "scheduled"
+      ? ""
+      : " It doesn't include delays to the Gatwick train.";
+  return `Gatwick is an estimate: the ${formatReliabilityLabel(shown)} journey to Victoria, London Bridge or East Croydon, plus time to change, ${wait} and a direct train to Gatwick Airport station.${delays}`;
+}
 
 const NORTH_TERMINAL = { lat: 51.1618, lng: -0.1773 };
 

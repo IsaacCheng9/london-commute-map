@@ -1,3 +1,6 @@
+import { gatwickNote } from "../worker/gatwick";
+import { getQuickTripMode, type ReliabilityMode } from "../worker/types";
+
 // Good+ follows the first available judgement in neighbourhood.py. On newer
 // report cards that means Strong standard or Exceptional for teaching, and
 // Expected+ adds Expected standard.
@@ -39,14 +42,15 @@ export const notes = {
     "Estimated walking times to the nearest GP or similar clinic, and the nearest hospital, which may not have an A&E.",
   services:
     "Estimated walking times. " + school + " The hospital may not have an A&E.",
-  trips:
-    "Door-to-door times on a bad weekday, arriving at 09:00. About 1 journey in 10 takes longer.",
   broadband: gigabit,
   speed: " Mbps is the typical local download speed.",
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
 };
+
+/** Say when quick trips are for, as the commute times can differ. */
+export const TRIPS_HINT = "weekday by 09:00";
 
 /** Say what each commute time means beside its label. */
 export const hints = {
@@ -55,6 +59,17 @@ export const hints = {
   p90: "bad day",
   sat_late: "trip home",
 };
+
+/** Explain quick trips in the view they are shown in. */
+export function tripsNote(mode: ReliabilityMode, hasGatwick: boolean): string {
+  const times = {
+    scheduled: "on a weekday with no delays, arriving at 09:00.",
+    p50: "on a typical weekday, arriving at 09:00. Half of journeys take this long or less.",
+    p90: "on a bad weekday, arriving at 09:00. About 1 journey in 10 takes longer.",
+  }[getQuickTripMode(mode)];
+  const gatwick = hasGatwick ? ` ${gatwickNote(mode)}` : "";
+  return `Door-to-door times ${times}${gatwick}`;
+}
 
 /** Explain every figure under Monthly cost, with a paragraph for each. */
 export const costNote = (hasRentTrend: boolean, hasRailcard: boolean) =>

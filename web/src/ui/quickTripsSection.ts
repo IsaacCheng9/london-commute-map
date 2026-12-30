@@ -16,7 +16,7 @@ export class QuickTripsSection {
     this.root.className = "panel-section quick-trips";
     this.root.innerHTML = `
       <div class="panel-section__row"><h2 class="panel-section__title">Quick Trips</h2></div>
-      <p class="snap-caption">The page link includes these places and their names.</p>`;
+      <p class="snap-caption">Times follow the view you choose, for a weekday 09:00 arrival. The page link includes these places and their names.</p>`;
     this.add.type = "button";
     this.add.className = "pin-drop-btn";
     this.add.textContent = "Add a place";
@@ -67,7 +67,7 @@ export class QuickTripsSection {
     this.add.disabled = places.length >= MAX_QUICK_TRIP_PLACES;
     this.add.title = this.add.disabled
       ? "Remove a place to add another"
-      : "Add up to 3 places to see bad-day times from any area";
+      : "Add up to 3 places to see travel times from any area";
   }
 
   public focusLastName(): void {

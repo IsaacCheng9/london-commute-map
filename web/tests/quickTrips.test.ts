@@ -8,7 +8,7 @@ import {
   serializeUrlState,
   writeUrlState,
 } from "../src/state/urlState";
-import { notes } from "../src/ui/figureInfo";
+import { tripsNote } from "../src/ui/figureInfo";
 import { LocationSearch } from "../src/ui/search";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
@@ -150,18 +150,28 @@ describe("quick trips in the demo engine", () => {
       places,
     );
 
-  it("times each place as a bad-day morning trip", () => {
-    const direct = engine.explainHex(hexB, "p90", "morning", mum, null);
+  it("times each place as a morning trip in every weekday view", () => {
+    const { scheduledMins, p50Mins, p90Mins } = engine.explainHex(
+      hexB,
+      "p90",
+      "morning",
+      mum,
+      null,
+    );
     const { quickTrips, ...rest } = explain([mum, remote]);
-    expect(direct.p90Mins).toBeGreaterThan(0);
+    expect(scheduledMins).toBeGreaterThan(0);
+    expect(p90Mins).toBeGreaterThan(scheduledMins!);
     expect(quickTrips?.places).toEqual([
-      { ...mum, p90Mins: direct.p90Mins },
-      { ...remote, p90Mins: null },
+      { ...mum, times: { scheduledMins, p50Mins, p90Mins } },
+      {
+        ...remote,
+        times: { scheduledMins: null, p50Mins: null, p90Mins: null },
+      },
     ]);
     const { quickTrips: base, ...baseRest } = explain();
     expect(base).not.toHaveProperty("places");
     expect(rest).toEqual(baseRest);
-    expect(quickTrips?.sohoP90Mins).toBe(base?.sohoP90Mins);
+    expect(quickTrips?.presets).toEqual(base?.presets);
   });
 
   it("walks to a place with no station nearby", () => {
@@ -171,7 +181,7 @@ describe("quick trips in the demo engine", () => {
       const place = { lat: lat + metresNorth / 111_195, lng, label: "Gym" };
       expect(() => engine.explainHex(hex, "p90", "morning", place, null)).toThrow();
       const trips = engine.quickCheckTrips(hex, "walk", maxAccessMins, [place]);
-      return trips.places?.[0]?.p90Mins;
+      return trips.places?.[0]?.times.p90Mins;
     };
     expect(walkTo(1750, 15)).toBe(29);
     expect(walkTo(2500, 30)).toBeNull();
@@ -466,6 +476,47 @@ describe("quick trips in the app", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("follows the view without timing the places again", async () => {
+    const search = serializeUrlState(withPlaces(mum));
+    await start(`${search}&hex=${hexB}&cmp=${hexB},${hexA}`);
+    const { times } = engine.quickCheckTrips(hexB, "walk", 30, [mum]).places![0]!;
+    expect(new Set(Object.values(times)).size).toBe(3);
+    for (const [mode, label, mins] of [
+      ["p50", "P50", times.p50Mins],
+      ["scheduled", "Scheduled", times.scheduledMins],
+      ["p90", "P90", times.p90Mins],
+      // Late Saturday has no delay figures, so it shows the timetable.
+      ["sat_late", "Scheduled", times.scheduledMins],
+    ] as const) {
+      if (mode === "sat_late") {
+        const trip = el<HTMLSelectElement>("#trip-select");
+        trip.value = mode;
+        trip.dispatchEvent(new Event("change"));
+      } else {
+        all(".horizon-pill")
+          .find((pill) => pill.textContent === label)!
+          .click();
+      }
+      expect(await answerAll()).not.toContain("QUICK_TRIPS");
+      expect(el('[data-section="quick-trips"] h3').textContent).toBe(
+        `Quick Trips (${label})`,
+      );
+      expect(el(".inspector-quick-trips__place").textContent).toBe(
+        `${mum.label}${mins}m`,
+      );
+      expect(tableRows()[0]!.slice(0, 2)).toEqual([
+        `${mum.label} (${label})`,
+        `${mins}m`,
+      ]);
+      // A rename redraws the times on their own, so check it keeps the view.
+      rename(0, "Home");
+      expect(el(".inspector-quick-trips__place").textContent).toBe(
+        `Home${mins}m`,
+      );
+      rename(0, mum.label);
+    }
+  });
+
   it("stops at three places and allows another after a removal", async () => {
     await start();
     for (const query of ["Victoria", "Bank", "Mayfair"]) addPlace(query);
@@ -480,7 +531,7 @@ describe("quick trips in the app", () => {
     await start(serializeUrlState(withPlaces(mum, gym)));
     expect(names()).toEqual([mum.label, gym.label]);
     expect(el(".quick-trips .snap-caption").textContent).toBe(
-      "The page link includes these places and their names.",
+      "Times follow the view you choose, for a weekday 09:00 arrival. The page link includes these places and their names.",
     );
     const reset = el<HTMLButtonElement>(".header-action-btn--reset");
     expect(reset.disabled).toBe(false);
@@ -604,13 +655,13 @@ describe("quick trips in the app", () => {
     // Renaming and removing need no worker at all.
     const compare = el(".inspector-card__compare");
     const info = el('[data-section="quick-trips"] .figure-info');
-    expect(info.getAttribute("aria-description")).toContain(notes.trips);
+    expect(info.getAttribute("aria-description")).toContain(tripsNote("p90", true));
     rename(1, "Office");
     expect(el('[data-section="quick-trips"] .figure-info')).toBe(info);
     expect(all('[data-section="quick-trips"] .figure-info')).toHaveLength(1);
     expect(
       el('tr[data-metric="quick-trips"] .figure-info').getAttribute("aria-description"),
-    ).toContain(notes.trips);
+    ).toContain(tripsNote("p90", true));
     // Keep the button in place, as pressing it can be what commits the name.
     expect(el(".inspector-card__compare")).toBe(compare);
     rows()[0]!.querySelector("button")!.click();
@@ -743,15 +794,14 @@ describe("quick trips in the app", () => {
     await answerAll();
     const row = () => el(".inspector-quick-trips__place").textContent;
     const shown = row();
+    const late = { scheduledMins: 999, p50Mins: 999, p90Mins: 999 };
     await reply({
       type: "QUICK_TRIPS_RESULT",
       requestId: (stale as { requestId: number }).requestId,
       quickTrips: {
         [hexA]: {
-          sohoP90Mins: 999,
-          heathrowP90Mins: 999,
-          gatwickP90Mins: 999,
-          places: [{ lat: 51.4965, lng: -0.1448, label: "Late", p90Mins: 999 }],
+          presets: [],
+          places: [{ lat: 51.4965, lng: -0.1448, label: "Late", times: late }],
         },
       },
     });

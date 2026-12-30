@@ -8,6 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { GATWICK_GATEWAYS, GATWICK_PIN, isAtGatwick } from "./gatwick";
+import { QUICK_TRIP_PRESETS } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
 import { findViaStops, readRouteStops, type RouteStops } from "./routeStops";
 import {
@@ -34,8 +35,6 @@ import {
   clampMaxAccessMins,
   describeAllowedRoute,
   effectiveWeekdayTrip,
-  getOfficeHub,
-  hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
   type AccessMode,
@@ -50,6 +49,7 @@ import {
   type NeighbourhoodSummary,
   type PinInput,
   type QuickCheckTrips,
+  type QuickTripTimes,
   type ReliabilityMode,
   type ResolvedAccessMode,
   type ResolvedPin,
@@ -107,14 +107,6 @@ function answerableSchoolColumns(
 
 export const DEFAULT_WASM_NUM_DRAWS = 50;
 export const BUS_WASM_NUM_DRAWS = 25;
-
-const QUICK_CHECK_SOHO_PIN = hubToPinInput(getOfficeHub("soho"));
-
-const QUICK_CHECK_HEATHROW_PIN: PinInput = {
-  lat: 51.4713,
-  lng: -0.4524,
-  label: "Heathrow",
-};
 
 export interface WasmEngineOptions {
   readonly numDraws?: number;
@@ -193,6 +185,8 @@ export interface WasmRouterBindings {
 
 interface Target extends ResolvedPin {
   stop: number;
+  /** Walk to assume on a bad day, when it is longer than usual. */
+  badDaySnapWalkMins?: number;
 }
 
 function timeForWindow(
@@ -323,7 +317,7 @@ type Horizons = Pick<
   "scheduledMins" | "p50Mins" | "p90Mins" | "satLateMins"
 >;
 type Lookup = (id: number) => Horizons;
-type TripLookup = (id: number) => Omit<Horizons, "satLateMins">;
+type TripLookup = (id: number) => QuickTripTimes;
 
 export class WasmEngine {
   public readonly hasCycles: boolean;
@@ -767,7 +761,7 @@ export class WasmEngine {
 
   /** Return each loaded Gatwick gateway, with its allowance as the walk. */
   private gatwickTargets(): readonly Target[] {
-    const targets = GATWICK_GATEWAYS.flatMap(({ stopNames, allowanceMins }) => {
+    const targets = GATWICK_GATEWAYS.flatMap(({ stopNames, ...gateway }) => {
       const name = stopNames.find((candidate) => this.stops.has(candidate));
       if (name === undefined) return [];
       const stop = this.stops.get(name)!;
@@ -776,7 +770,8 @@ export class WasmEngine {
         stop,
         snappedStationId: String(stop),
         snappedStationName: name,
-        snapWalkMins: allowanceMins,
+        snapWalkMins: gateway.allowanceMins,
+        badDaySnapWalkMins: gateway.badDayAllowanceMins,
       };
     });
     if (targets.length === 0) {
@@ -939,7 +934,7 @@ export class WasmEngine {
       this.quickTripCache?.key === key ? this.quickTripCache.lookups : undefined;
     // Keep only the current places, so removed ones free their results.
     const lookups = new Map<string, TripLookup | null>();
-    const p90To = (place: PinInput): number | null => {
+    const timesTo = (place: PinInput): QuickTripTimes => {
       const atGatwick = isAtGatwick(place);
       const pin = atGatwick ? GATWICK_PIN : place;
       const pinKey = `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}`;
@@ -960,23 +955,21 @@ export class WasmEngine {
         }
       }
       lookups.set(pinKey, lookup);
-      if (lookup) return lookup(hexId).p90Mins;
+      if (lookup) return lookup(hexId);
       // A place with no station nearby can still be a short walk away.
-      return capWithDirectWalk(
+      const walk = capWithDirectWalk(
         null,
         this.directWalkMinsFor(hexId, pin, table),
         directWalkCapMins(maxAccessMins),
       );
+      return { scheduledMins: walk, p50Mins: walk, p90Mins: walk };
     };
-    const sohoP90Mins = p90To(QUICK_CHECK_SOHO_PIN);
-    const heathrowP90Mins = p90To(QUICK_CHECK_HEATHROW_PIN);
-    const gatwickP90Mins = p90To(GATWICK_PIN);
-    const placeTimes = places.map((pin) => ({ ...pin, p90Mins: p90To(pin) }));
+    const addTimes = (pin: PinInput) => ({ ...pin, times: timesTo(pin) });
+    const presets = QUICK_TRIP_PRESETS.map(addTimes);
+    const placeTimes = places.map(addTimes);
     this.quickTripCache = { key, lookups };
     return {
-      gatwickP90Mins,
-      heathrowP90Mins,
-      sohoP90Mins,
+      presets,
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };
   }
@@ -1059,12 +1052,9 @@ export class WasmEngine {
     const table = this.getCellTable(accessMode);
     const n = table.indices.length;
     const results = targets.map((target) => {
-      const args = queryArgs(
-        trip,
-        target.snapWalkMins,
-        targetTimeMins,
-        this.numDraws,
-      );
+      const badDayWalkMins = target.badDaySnapWalkMins ?? target.snapWalkMins;
+      // Search once, early enough for a bad day, rather than once per view.
+      const args = queryArgs(trip, badDayWalkMins, targetTimeMins, this.numDraws);
       const result = this.router.query_isochrone_with_access(
         target.stop,
         ...args,
@@ -1078,7 +1068,7 @@ export class WasmEngine {
       ) {
         throw new Error("Router result does not match the walk table.");
       }
-      return { target, result };
+      return { target, badDayWalkMins, result };
     });
     const primary = targets[0]!;
     const walkCap = directWalkCapMins(maxAccessMins);
@@ -1087,7 +1077,7 @@ export class WasmEngine {
       let scheduled: number | null = null;
       let p50: number | null = null;
       let p90: number | null = null;
-      for (const { target, result } of results) {
+      for (const { target, badDayWalkMins, result } of results) {
         scheduled = minNullable(
           scheduled,
           minutes(result.scheduled_mins[id]!, target.snapWalkMins),
@@ -1098,7 +1088,7 @@ export class WasmEngine {
         );
         p90 = minNullable(
           p90,
-          minutes(result.p90_mins[id]!, target.snapWalkMins),
+          minutes(result.p90_mins[id]!, badDayWalkMins),
         );
       }
       return {

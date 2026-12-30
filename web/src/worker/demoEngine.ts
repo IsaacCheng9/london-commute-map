@@ -8,6 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { GATWICK_GATEWAYS, isAtGatwick } from "./gatwick";
+import { HEATHROW_PIN, QUICK_TRIP_PRESETS } from "./quickTripPresets";
 import {
   buildTransitNetworkOverlay,
   type TransitNetworkOverlay,
@@ -21,8 +22,6 @@ import {
   describeAllowedRoute,
   formatClockMins,
   formatReliabilityLabel,
-  getOfficeHub,
-  hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
   SCHOOL_KEYS,
@@ -38,6 +37,8 @@ import {
   type NeighbourhoodSummary,
   type PinInput,
   type QuickCheckTrips,
+  type QuickTripPlaceTime,
+  type QuickTripTimes,
   type ReliabilityMode,
   type ResolvedAccessMode,
   type ResolvedPin,
@@ -3426,24 +3427,27 @@ export class LondonDemoEngine {
   ): QuickCheckTrips {
     const hex = this.hexById.get(h3Index);
     if (!hex) throw new Error(`Unknown H3 cell: ${h3Index}`);
-    const p90To = (pin: ResolvedPin): number | null =>
-      this.evaluateHexForPin(
+    const timesTo = (pin: ResolvedPin): QuickTripTimes => {
+      const { scheduledMins, p50Mins, p90Mins } = this.evaluateHexForPin(
         hex,
         pin,
         this.getTablesForTarget(pin.snappedStationId, "morning"),
         "p90",
         accessMode,
         maxAccessMins,
-      ).p90Mins;
-    const sohoP90Mins = p90To(
-      this.resolvePin(hubToPinInput(getOfficeHub("soho"))),
-    );
+      );
+      return { scheduledMins, p50Mins, p90Mins };
+    };
 
     const viaGateways = (
-      gateways: readonly (readonly [string, number])[],
-    ): number | null => {
-      let best: number | null = null;
-      for (const [stationId, airportLegMins] of gateways) {
+      gateways: readonly (readonly [string, number, number?])[],
+    ): QuickTripTimes => {
+      const best = {
+        scheduledMins: null as number | null,
+        p50Mins: null as number | null,
+        p90Mins: null as number | null,
+      };
+      for (const [stationId, legMins, badDayLegMins = legMins] of gateways) {
         const station = this.stationMap.get(stationId);
         if (!station) continue;
         const gatewayPin: ResolvedPin = {
@@ -3454,38 +3458,53 @@ export class LondonDemoEngine {
           snappedStationName: station.name,
           snapWalkMins: 0,
         };
-        const toGateway = p90To(gatewayPin);
-        if (toGateway !== null) {
-          best = Math.min(best ?? Infinity, toGateway + airportLegMins);
+        const toGateway = timesTo(gatewayPin);
+        for (const key of ["scheduledMins", "p50Mins", "p90Mins"] as const) {
+          const mins = toGateway[key];
+          if (mins === null) continue;
+          const total = mins + (key === "p90Mins" ? badDayLegMins : legMins);
+          best[key] = Math.min(best[key] ?? Infinity, total);
         }
       }
       return best;
     };
-    // Estimate Heathrow P90 via West London rail hubs plus typical Elizabeth/Piccadilly leg.
-    const heathrowP90Mins = viaGateways([
-      ["paddington", 22],
-      ["ealing_broadway", 18],
-      ["hammersmith", 34],
-    ]);
-    const gatwickP90Mins = viaGateways(
-      GATWICK_GATEWAYS.map((g) => [g.demoStationId, g.allowanceMins]),
-    );
-    const placeTimes = places.map((place) => {
-      if (isAtGatwick(place)) return { ...place, p90Mins: gatwickP90Mins };
+    const addTimes = (place: PinInput): QuickTripPlaceTime => {
+      if (place === HEATHROW_PIN) {
+        // Go via West London rail hubs plus a typical Elizabeth/Piccadilly leg.
+        const times = viaGateways([
+          ["paddington", 22],
+          ["ealing_broadway", 18],
+          ["hammersmith", 34],
+        ]);
+        return { ...place, times };
+      }
+      if (isAtGatwick(place)) {
+        const times = viaGateways(
+          GATWICK_GATEWAYS.map((g) => [
+            g.demoStationId,
+            g.allowanceMins,
+            g.badDayAllowanceMins,
+          ]),
+        );
+        return { ...place, times };
+      }
       try {
-        return { ...place, p90Mins: p90To(this.resolvePin(place)) };
+        return { ...place, times: timesTo(this.resolvePin(place)) };
       } catch {
         // A place with no station nearby can still be a short walk away.
-        const walk = estimateDirectWalkMins(hex.lat, hex.lng, place.lat, place.lng);
-        const cap = directWalkCapMins(maxAccessMins);
-        return { ...place, p90Mins: capWithDirectWalk(null, walk, cap) };
+        const walk = capWithDirectWalk(
+          null,
+          estimateDirectWalkMins(hex.lat, hex.lng, place.lat, place.lng),
+          directWalkCapMins(maxAccessMins),
+        );
+        const times = { scheduledMins: walk, p50Mins: walk, p90Mins: walk };
+        return { ...place, times };
       }
-    });
+    };
+    const placeTimes = places.map(addTimes);
 
     return {
-      gatwickP90Mins,
-      heathrowP90Mins,
-      sohoP90Mins,
+      presets: QUICK_TRIP_PRESETS.map(addTimes),
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };
   }

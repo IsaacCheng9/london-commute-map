@@ -2845,6 +2845,12 @@ span:has(+ .school-options-btn) {
   margin-left: 4px;
 }
 
+/* Keep the day and time together on phones. */
+.comparison-table [data-metric^="quick-trip"] [data-hint]::after {
+  display: block;
+  margin-left: 0;
+}
+
 .comparison-group th {
   padding-block: 3px;
   background: var(--bg-muted);
