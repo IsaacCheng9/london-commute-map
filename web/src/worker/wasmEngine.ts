@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { findViaStops, readRouteStops, type RouteStops } from "./routeStops";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
   NEIGHBOURHOOD_NO_DATA_U8,
@@ -204,6 +205,7 @@ function routeLeg(
   leg: JourneyLeg,
   fromCoords?: readonly [number, number],
   toCoords?: readonly [number, number],
+  viaStops?: readonly string[],
 ): RouteLeg {
   return {
     routeName:
@@ -212,6 +214,7 @@ function routeLeg(
     mode: leg.mode && modes[leg.mode],
     fromStop: leg.from_stop_name,
     toStop: leg.to_stop_name,
+    ...(viaStops ? { viaStops } : {}),
     ...(fromCoords ? { fromCoords } : {}),
     ...(toCoords ? { toCoords } : {}),
     durationMins: leg.duration_mins,
@@ -317,6 +320,8 @@ export class WasmEngine {
   private readonly crime?: CrimeSnapshot;
   private readonly neighbourhood?: NeighbourhoodSnapshot;
   private readonly numDraws: number;
+  private readonly timetableBytes: Uint8Array;
+  private routeStops?: RouteStops;
 
   constructor(
     bindings: WasmRouterBindings,
@@ -324,6 +329,7 @@ export class WasmEngine {
     options?: WasmEngineOptions,
   ) {
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
+    this.timetableBytes = snapshots.timetableBytes;
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
     this.neighbourhood = snapshots.neighbourhood;
@@ -585,8 +591,35 @@ export class WasmEngine {
         leg,
         resolve(leg.from_stop_id, leg.from_stop_name),
         resolve(leg.to_stop_id, leg.to_stop_name),
+        this.viaStopNames(leg),
       ),
     );
+  }
+
+  /** Name the stops a rail leg passes, reading the timetable on first use. */
+  private viaStopNames(leg: JourneyLeg): readonly string[] | undefined {
+    if (
+      leg.kind !== "Transit" ||
+      leg.route_name === undefined ||
+      leg.from_stop_id === undefined ||
+      leg.to_stop_id === undefined
+    ) {
+      return undefined;
+    }
+    if (!this.routeStops) {
+      try {
+        this.routeStops = readRouteStops(this.timetableBytes);
+      } catch {
+        // Only the travel price needs these stops, so keep the route working.
+        this.routeStops = new Map();
+      }
+    }
+    return findViaStops(
+      this.routeStops,
+      leg.route_name,
+      leg.from_stop_id,
+      leg.to_stop_id,
+    )?.map((stop) => this.stopNames.get(stop) ?? "");
   }
 
   private resolveEffectiveAccessMode(mode?: AccessMode): AccessMode {

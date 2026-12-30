@@ -7537,7 +7537,10 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(el(".inspector-card__area").textContent).toContain("AL10");
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
-    expect(el(".inspector-tax").textContent).toContain("Est. Monthly Total");
+    // Hatfield is outside the fare zones, so the total must say it is partial.
+    expect(el(".tax-metric--total").textContent).toContain(
+      "Rent + council tax, without travel",
+    );
     expect(el(".inspector-neighbourhood").textContent).toContain("Gigabit");
     expect(el(".inspector-quick-trips").textContent).toContain("Soho");
     expect(el(".inspector-quick-trips").textContent).toContain("Heathrow");

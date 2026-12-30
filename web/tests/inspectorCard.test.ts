@@ -852,7 +852,7 @@ describe("HexInspectorCard Residential Crime summary", () => {
     const housingEl = container.querySelector(".inspector-housing")!;
     const crimeEl = container.querySelector(".inspector-crime")!;
     expect(crimeEl).not.toBeNull();
-    expect(housingEl.nextElementSibling).toBe(crimeEl);
+    expect(housingEl.nextElementSibling?.nextElementSibling).toBe(crimeEl);
 
     expect(crimeEl.querySelector(".inspector-section__title")?.textContent).toBe(
       "Residential Crime",
@@ -1550,7 +1550,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     const taxSection = container.querySelector(".inspector-tax")!;
     expect(taxSection.textContent).toContain("Council Tax (Band D)");
     expect(taxSection.textContent).toContain("\u00a385/mo \u00b7 \u00a31,015/yr");
-    expect(taxSection.textContent).toContain("Est. Monthly Total");
+    expect(taxSection.textContent).toContain("Partial Monthly Total");
     expect(taxSection.textContent).toContain("\u00a32,185/mo");
 
     expect(
