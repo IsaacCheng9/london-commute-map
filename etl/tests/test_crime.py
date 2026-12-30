@@ -5,9 +5,10 @@ from __future__ import annotations
 import io
 import re
 import struct
+import tempfile
 import zipfile
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -2326,11 +2327,11 @@ def test_exact_integer_ties_to_even_rounding_for_50_1600_and_51_1632(
     assert table.percentile_rank[ia] == table.percentile_rank[ib] == 100
 
 
-def test_corrupt_deflate_payload_cache_recovery_and_cli_exit_code_1(
+def test_corrupt_deflate_payload_cache_recovery_and_cli_exit_code_2(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Recover from corrupt DEFLATE caches and exit 1 on damaged local ZIP."""
+    """Recover from corrupt DEFLATE caches and exit 2 on damaged local ZIP."""
     met_bytes = _police_csv([("2026-10", "E01000001", 51.5, -0.1, "Burglary")])
     col_bytes = _police_csv(
         [("2026-10", "E01000002", 51.51, -0.09, "Robbery")],
@@ -2411,7 +2412,7 @@ def test_corrupt_deflate_payload_cache_recovery_and_cli_exit_code_1(
         }
         assert pop_gets == 2
 
-    # 3. Damaged local police ZIP returns CLI exit code 1 cleanly.
+    # 3. Damaged local police ZIP raises ValueError -> CLI exit code 2 cleanly.
     damaged_local = tmp_path / "damaged_local.zip"
     damaged_local.write_bytes(
         _corrupt_zip_deflate_payload(
@@ -2433,7 +2434,7 @@ def test_corrupt_deflate_payload_cache_recovery_and_cli_exit_code_1(
             str(tmp_path / "out_damaged.bin"),
         ]
     )
-    assert code == 1
+    assert code == 2
     assert "Corrupt deflate stream" in capsys.readouterr().err
 
 
@@ -3736,3 +3737,481 @@ def test_invalid_remote_url_raises_crime_source_error_and_cli_exits_1(
     )
     assert code == 1
     assert "error:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("validator_kind", ["weak_etag", "last_modified"])
+@pytest.mark.parametrize("support_range", [True, False])
+def test_remote_police_skips_cache_when_weak_validator_omitted_on_get(
+    tmp_path: Path,
+    validator_kind: str,
+    support_range: bool,
+) -> None:
+    """Bypass police cache when HEAD lacks strong ETag and GET omits validator."""
+    range_re = re.compile(r"^bytes=(\d+)-(\d+)$")
+
+    def _build_zip(crime_type: str) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr(
+                "2026-10/2026-10-metropolitan-street.csv",
+                _police_csv([("2026-10", "E01000001", 51.5, -0.1, crime_type)]),
+            )
+            zf.writestr(
+                "2026-10/2026-10-city-of-london-street.csv",
+                _police_csv(
+                    [("2026-10", "E01000002", 51.51, -0.09, "Robbery")],
+                    reported_by="City of London Police",
+                    lsoa_name="City of London 001A",
+                ),
+            )
+        return buf.getvalue()
+
+    zip_v1 = _build_zip("Burglary")
+    zip_v2 = _build_zip("Robbery")
+    active_zip = [zip_v1]
+    seen_if_match: list[str | None] = []
+    get_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_count
+        current = active_zip[0]
+        if request.method == "HEAD":
+            headers = {"Content-Length": str(len(current))}
+            if support_range:
+                headers["Accept-Ranges"] = "bytes"
+            if validator_kind == "weak_etag":
+                headers["ETag"] = 'W/"v2"'
+            else:
+                headers["Last-Modified"] = "Thu, 22 Oct 2026 07:00:00 GMT"
+            return httpx.Response(200, headers=headers)
+
+        get_count += 1
+        seen_if_match.append(request.headers.get("If-Match"))
+        if not support_range:
+            return httpx.Response(
+                200,
+                content=current,
+                headers={"Content-Length": str(len(current))},
+            )
+        match = range_re.fullmatch(request.headers["Range"])
+        assert match is not None
+        start = int(match.group(1))
+        end = min(int(match.group(2)), len(current) - 1)
+        chunk = current[start : end + 1]
+        return httpx.Response(
+            206,
+            content=chunk,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{len(current)}",
+                "Content-Length": str(len(chunk)),
+            },
+        )
+
+    cache_dir = tmp_path / f"cache_{validator_kind}_{support_range}"
+    url = "https://data.police.uk/data/archive/latest.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        first = _fetch_remote_police_csvs(
+            url, months=12, cache_dir=cache_dir, client=client
+        )
+        assert any(b"Burglary" in data for _, data in first)
+        assert not (cache_dir / "police").exists()
+        assert all(hdr is None for hdr in seen_if_match)
+
+        first_gets = get_count
+        active_zip[0] = zip_v2
+        second = _fetch_remote_police_csvs(
+            url, months=12, cache_dir=cache_dir, client=client
+        )
+        assert any(
+            b"Robbery" in data for name, data in second if "metropolitan" in name
+        )
+        assert get_count > first_gets
+        assert not (cache_dir / "police").exists()
+
+
+@pytest.mark.parametrize("validator_kind", ["weak_etag", "last_modified"])
+def test_remote_population_skips_cache_when_weak_validator_omitted_on_get(
+    tmp_path: Path,
+    validator_kind: str,
+) -> None:
+    """Bypass population cache when HEAD lacks strong ETag and GET omits it."""
+    pop_v1 = _ts001_zip(tmp_path / "pop_v1.zip", {"E01000001": 1500}).read_bytes()
+    pop_v2 = _ts001_zip(tmp_path / "pop_v2.zip", {"E01000001": 2200}).read_bytes()
+    active_pop = [pop_v1]
+    seen_if_match: list[str | None] = []
+    get_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_count
+        current = active_pop[0]
+        if request.method == "HEAD":
+            headers = {"Content-Length": str(len(current))}
+            if validator_kind == "weak_etag":
+                headers["ETag"] = 'W/"v2"'
+            else:
+                headers["Last-Modified"] = "Thu, 22 Oct 2026 07:00:00 GMT"
+            return httpx.Response(200, headers=headers)
+        get_count += 1
+        seen_if_match.append(request.headers.get("If-Match"))
+        return httpx.Response(
+            200,
+            content=current,
+            headers={"Content-Length": str(len(current))},
+        )
+
+    cache_dir = tmp_path / f"pop_cache_{validator_kind}"
+    url = "https://nomis.example.test/census2021-ts001.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert load_lsoa_population(url, cache_dir=cache_dir, client=client) == {
+            "E01000001": 1500
+        }
+        assert seen_if_match == [None]
+        assert not (cache_dir / "population").exists()
+
+        active_pop[0] = pop_v2
+        assert load_lsoa_population(url, cache_dir=cache_dir, client=client) == {
+            "E01000001": 2200
+        }
+        assert get_count == 2
+        assert not (cache_dir / "population").exists()
+
+
+def test_generic_csv_month_with_only_blank_crime_type_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """Reject trailing months with zero valid Crime type rows."""
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1000})
+
+    # September burglary (rate 120 x10 over 1 month) plus an October row with
+    # blank Crime type must raise ValueError instead of halving rate to 60.
+    csv_path = tmp_path / "mixed_blank_month.csv"
+    csv_path.write_bytes(
+        _police_csv(
+            [
+                ("2026-09", "E01000001", pt[0], pt[1], "Burglary"),
+                ("2026-10", "E01000001", pt[0], pt[1], ""),
+            ]
+        )
+    )
+    with pytest.raises(
+        ValueError,
+        match="selected months with no valid Crime type rows: 2026-10",
+    ):
+        build_crime_table(
+            target_hexes=[_hex(*pt)],
+            police_source=csv_path,
+            population_source=pop_zip,
+            months=12,
+        )
+
+    # Confirm the same defect raises ValueError even with remote population.
+    pop_bytes = pop_zip.read_bytes()
+
+    def pop_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": str(len(pop_bytes))})
+        return httpx.Response(200, content=pop_bytes)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_handler)) as client,
+        pytest.raises(
+            ValueError,
+            match="selected months with no valid Crime type rows: 2026-10",
+        ),
+    ):
+        load_crime_inputs(
+            police_source=csv_path,
+            population_source="https://nomis.example.test/census2021-ts001.zip",
+            months=12,
+            client=client,
+        )
+
+
+def test_local_blank_lsoa_code_raises_value_error_with_remote_population(
+    tmp_path: Path,
+) -> None:
+    """Raise ValueError (not CrimeSourceError) for local blank LSOA code."""
+    pt = (51.5308, -0.1238)
+    pop_bytes = _ts001_zip(tmp_path / "ts001.zip", {"E01000950": 1500}).read_bytes()
+
+    def pop_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": str(len(pop_bytes))})
+        return httpx.Response(200, content=pop_bytes)
+
+    blank_lsoa_csv = tmp_path / "blank_lsoa.csv"
+    blank_lsoa_csv.write_bytes(
+        _police_csv(
+            [
+                ("2026-10", "", pt[0], pt[1], "Burglary"),
+                ("2026-10", "   ", pt[0], pt[1], "Robbery"),
+            ]
+        )
+    )
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_handler)) as client,
+        pytest.raises(
+            ValueError,
+            match="Police crime source contains no rows with a valid LSOA code",
+        ),
+    ):
+        load_crime_inputs(
+            police_source=blank_lsoa_csv,
+            population_source="https://nomis.example.test/census2021-ts001.zip",
+            months=12,
+            client=client,
+        )
+
+
+def test_local_corrupt_archives_and_malformed_csv_raise_value_error(
+    tmp_path: Path,
+) -> None:
+    """Translate local BadZipFile/zlib/Polars errors into ValueError."""
+    pop_zip = _ts001_zip(tmp_path / "valid_ts001.zip", {"E01000001": 1500})
+
+    # 1. Corrupt local police ZIP (non-ZIP bytes and corrupt DEFLATE stream).
+    bad_police_zip = tmp_path / "bad_police.zip"
+    bad_police_zip.write_bytes(b"not-a-zip-archive")
+    with pytest.raises(ValueError, match="Invalid local police ZIP archive"):
+        load_crime_inputs(
+            police_source=bad_police_zip,
+            population_source=pop_zip,
+            months=12,
+        )
+
+    valid_police_buf = io.BytesIO()
+    with zipfile.ZipFile(valid_police_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "2026-10/2026-10-metropolitan-street.csv",
+            _police_csv([("2026-10", "E01000001", 51.5, -0.1, "Burglary")]),
+        )
+        zf.writestr(
+            "2026-10/2026-10-city-of-london-street.csv",
+            _police_csv(
+                [("2026-10", "E01000002", 51.51, -0.09, "Robbery")],
+                reported_by="City of London Police",
+                lsoa_name="City of London 001A",
+            ),
+        )
+    corrupt_deflate_police = tmp_path / "corrupt_deflate_police.zip"
+    corrupt_deflate_police.write_bytes(
+        _corrupt_zip_deflate_payload(
+            valid_police_buf.getvalue(), "2026-10/2026-10-metropolitan-street.csv"
+        )
+    )
+    with pytest.raises(ValueError, match="Corrupt deflate stream"):
+        load_crime_inputs(
+            police_source=corrupt_deflate_police,
+            population_source=pop_zip,
+            months=12,
+        )
+
+    bad_utf8_police = tmp_path / "bad_utf8_police.csv"
+    bad_utf8_police.write_bytes(b"\xff\xfeinvalid-utf8\n\x80\x81\n")
+    with pytest.raises(ValueError, match="Invalid local police crime source"):
+        load_crime_inputs(
+            police_source=bad_utf8_police,
+            population_source=pop_zip,
+            months=12,
+        )
+
+    # 2. Corrupt local population ZIP (non-ZIP bytes and corrupt DEFLATE).
+    bad_pop_zip = tmp_path / "bad_pop.zip"
+    bad_pop_zip.write_bytes(b"not-a-zip-archive")
+    with pytest.raises(ValueError, match="Invalid local population source"):
+        load_lsoa_population(bad_pop_zip)
+
+    corrupt_deflate_pop = tmp_path / "corrupt_deflate_pop.zip"
+    corrupt_deflate_pop.write_bytes(
+        _corrupt_zip_deflate_payload(pop_zip.read_bytes(), "census2021-ts001-lsoa.csv")
+    )
+    with pytest.raises(ValueError, match="Corrupt deflate stream"):
+        load_lsoa_population(corrupt_deflate_pop)
+
+    # 3. Malformed local population CSV (extra column -> Polars ComputeError).
+    ragged_pop_csv = tmp_path / "ragged_pop.csv"
+    ragged_pop_csv.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        "2021,Camden 001A,E01000001,1500,EXTRA_COL\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid local population source"):
+        load_lsoa_population(ragged_pop_csv)
+
+    # 4. Genuine missing local file still propagates FileNotFoundError (OSError).
+    with pytest.raises(FileNotFoundError):
+        load_lsoa_population(tmp_path / "missing_pop.csv")
+
+
+class _PartialThenReadErrorStream(httpx.SyncByteStream):
+    """Yield one partial byte chunk then raise httpx.ReadError mid-body."""
+
+    def __init__(self, partial: bytes) -> None:
+        self._partial = partial
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield self._partial
+        raise httpx.ReadError("simulated mid-body read error")
+
+
+@pytest.mark.parametrize("support_range", [True, False])
+@pytest.mark.parametrize("failure_mode", ["http_503", "mid_body_read_error"])
+@pytest.mark.parametrize("exhaust", [False, True])
+def test_stream_range_or_spool_retries_and_cleans_up_temp_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    support_range: bool,
+    failure_mode: str,
+    exhaust: bool,
+) -> None:
+    """Retry 503 and mid-body ReadError in _stream_range_or_spool cleanly."""
+    spool_tmp = tmp_path / "spool_tmp"
+    spool_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spool_tmp))
+    sleeps: list[float] = []
+    monkeypatch.setattr("commute_etl.crime.time.sleep", sleeps.append)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr(
+            "2026-10/2026-10-metropolitan-street.csv",
+            _police_csv([("2026-10", "E01000001", 51.5, -0.1, "Burglary")]),
+        )
+        zf.writestr(
+            "2026-10/2026-10-city-of-london-street.csv",
+            _police_csv(
+                [("2026-10", "E01000002", 51.51, -0.09, "Robbery")],
+                reported_by="City of London Police",
+                lsoa_name="City of London 001A",
+            ),
+        )
+    zip_bytes = buf.getvalue()
+    range_re = re.compile(r"^bytes=(\d+)-(\d+)$")
+    get_attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_attempts
+        if request.method == "HEAD":
+            headers = {
+                "ETag": '"retry-police-v1"',
+                "Content-Length": str(len(zip_bytes)),
+            }
+            if support_range:
+                headers["Accept-Ranges"] = "bytes"
+            return httpx.Response(200, headers=headers)
+
+        get_attempts += 1
+        should_fail = exhaust or get_attempts == 1
+        if should_fail:
+            if failure_mode == "http_503":
+                return httpx.Response(503, headers={"Retry-After": "0"})
+            if support_range:
+                return httpx.Response(
+                    206,
+                    headers={
+                        "ETag": '"retry-police-v1"',
+                        "Content-Range": f"bytes 0-15/{len(zip_bytes)}",
+                    },
+                    stream=_PartialThenReadErrorStream(zip_bytes[:8]),
+                )
+            return httpx.Response(
+                200,
+                headers={"ETag": '"retry-police-v1"'},
+                stream=_PartialThenReadErrorStream(zip_bytes[: len(zip_bytes) // 2]),
+            )
+
+        if not support_range:
+            return httpx.Response(
+                200,
+                content=zip_bytes,
+                headers={"ETag": '"retry-police-v1"'},
+            )
+        match = range_re.fullmatch(request.headers["Range"])
+        assert match is not None
+        start = int(match.group(1))
+        end = min(int(match.group(2)), len(zip_bytes) - 1)
+        chunk = zip_bytes[start : end + 1]
+        return httpx.Response(
+            206,
+            content=chunk,
+            headers={
+                "ETag": '"retry-police-v1"',
+                "Content-Range": f"bytes {start}-{end}/{len(zip_bytes)}",
+                "Content-Length": str(len(chunk)),
+            },
+        )
+
+    url = "https://s3.example.test/archive/2026-10.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        if exhaust:
+            with pytest.raises(CrimeSourceError):
+                _fetch_remote_police_csvs(url, months=12, cache_dir=None, client=client)
+            assert get_attempts == 4
+            assert len(sleeps) == 3
+        else:
+            payloads = _fetch_remote_police_csvs(
+                url, months=12, cache_dir=None, client=client
+            )
+            assert len(payloads) == 2
+            assert len(sleeps) == 1
+    assert list(spool_tmp.glob("crime-zip-*")) == []
+
+
+@pytest.mark.parametrize("failure_mode", ["http_503", "mid_body_read_error"])
+@pytest.mark.parametrize("exhaust", [False, True])
+def test_download_verified_to_file_retries_and_cleans_up_temp_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_mode: str,
+    exhaust: bool,
+) -> None:
+    """Retry 503 and mid-body ReadError in _download_verified_to_file."""
+    pop_tmp = tmp_path / "pop_tmp"
+    pop_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(pop_tmp))
+    sleeps: list[float] = []
+    monkeypatch.setattr("commute_etl.crime.time.sleep", sleeps.append)
+
+    pop_bytes = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500}).read_bytes()
+    get_attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_attempts
+        headers = {
+            "ETag": '"retry-pop-v1"',
+            "Content-Length": str(len(pop_bytes)),
+        }
+        if request.method == "HEAD":
+            return httpx.Response(200, headers=headers)
+        get_attempts += 1
+        should_fail = exhaust or get_attempts == 1
+        if should_fail:
+            if failure_mode == "http_503":
+                return httpx.Response(503, headers={"Retry-After": "0"})
+            return httpx.Response(
+                200,
+                headers={"ETag": '"retry-pop-v1"'},
+                stream=_PartialThenReadErrorStream(pop_bytes[: len(pop_bytes) // 2]),
+            )
+        return httpx.Response(200, content=pop_bytes, headers=headers)
+
+    cache_dir = tmp_path / "cache"
+    url = "https://nomis.example.test/census2021-ts001.zip"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        if exhaust:
+            with pytest.raises(CrimeSourceError):
+                load_lsoa_population(url, cache_dir=cache_dir, client=client)
+            assert get_attempts == 4
+            assert len(sleeps) == 3
+            assert not (cache_dir / "population").exists()
+        else:
+            assert load_lsoa_population(url, cache_dir=cache_dir, client=client) == {
+                "E01000001": 1500
+            }
+            assert get_attempts == 2
+            assert len(sleeps) == 1
+            assert len(list((cache_dir / "population").glob("*.zip"))) == 1
+            assert list((cache_dir / "population").glob("*.tmp")) == []
+    assert list(pop_tmp.glob("crime-pop-*")) == []
+    assert list(pop_tmp.glob("crime-zip-*")) == []

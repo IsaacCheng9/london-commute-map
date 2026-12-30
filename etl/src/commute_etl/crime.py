@@ -9,6 +9,7 @@ import hashlib
 import io
 import math
 import re
+import shutil
 import struct
 import sys
 import tempfile
@@ -954,10 +955,16 @@ def _verify_response_validators(
     expected: _RemoteValidators | None,
     *,
     url: str,
-) -> None:
-    """Verify GET response ETag/Last-Modified against probed HEAD headers."""
+) -> bool:
+    """Verify GET response ETag/Last-Modified against probed HEAD headers.
+
+    Returns True when caching is safe for this response: either strong
+    `If-Match` protected the request, or the response echoed a matching
+    validator (`ETag` when HEAD advertised one, otherwise `Last-Modified`).
+    Raises `CrimeSourceError` on conflicting validators.
+    """
     if expected is None or not expected.has_validator:
-        return
+        return False
     resp_etag = response_headers.get("ETag", "").strip() or None
     if (
         expected.etag is not None
@@ -978,6 +985,11 @@ def _verify_response_validators(
             f"Remote resource {url} changed between HEAD and GET: "
             f"Last-Modified mismatch ({expected.last_modified!r} != {resp_lm!r})"
         )
+    if expected.if_match_header is not None:
+        return True
+    if expected.etag is not None:
+        return resp_etag == expected.etag
+    return expected.last_modified is not None and resp_lm == expected.last_modified
 
 
 def _stream_range_or_spool(
@@ -990,14 +1002,15 @@ def _stream_range_or_spool(
     max_retries: int = 3,
     base_backoff_s: float = 0.5,
     max_backoff_s: float = 30.0,
-) -> tuple[int, str, httpx.Headers, bytes | None, Path | None]:
+) -> tuple[int, str, httpx.Headers, bytes | None, Path | None, bool]:
     """Stream an HTTP Range GET, spooling ignored-Range 200 responses to disk.
 
     Inspects the response status code and verifies HEAD validators before
     reading the body. When the server honours Range (`206`), returns the
     bounded slice in memory; when the server ignores Range (`200`), streams
     the body straight into a temporary file registered on `stack` so large
-    archives never buffer in RAM or get fetched twice.
+    archives never buffer in RAM or get fetched twice. The trailing boolean
+    reports whether the response was confirmed cacheable against HEAD.
     """
     req_headers = _build_conditional_headers(
         validators,
@@ -1029,7 +1042,7 @@ def _stream_range_or_spool(
                         "and GET (HTTP 412 Precondition Failed)"
                     )
                 response.raise_for_status()
-                _verify_response_validators(
+                cacheable = _verify_response_validators(
                     response.headers,
                     validators,
                     url=str(response.url),
@@ -1041,6 +1054,7 @@ def _stream_range_or_spool(
                         response.headers,
                         response.read(),
                         None,
+                        cacheable,
                     )
                 if response.status_code == 200:
                     with tempfile.NamedTemporaryFile(
@@ -1061,6 +1075,7 @@ def _stream_range_or_spool(
                         response.headers,
                         None,
                         spooled_path,
+                        cacheable,
                     )
                 raise RuntimeError(
                     f"Unexpected HTTP status {response.status_code} for "
@@ -1095,8 +1110,12 @@ def _download_verified_to_file(
     max_retries: int = 3,
     base_backoff_s: float = 0.5,
     max_backoff_s: float = 30.0,
-) -> None:
-    """Stream an HTTP(S) resource to `dest` atomically, verifying validators."""
+) -> bool:
+    """Stream an HTTP(S) resource to `dest` atomically, verifying validators.
+
+    Returns True when the response is confirmed safe to publish to cache
+    (strong `If-Match` or matching validator echoed on GET).
+    """
     req_headers = _build_conditional_headers(
         validators,
         extra={"User-Agent": DEFAULT_USER_AGENT},
@@ -1126,7 +1145,7 @@ def _download_verified_to_file(
                         "and GET (HTTP 412 Precondition Failed)"
                     )
                 response.raise_for_status()
-                _verify_response_validators(
+                cacheable = _verify_response_validators(
                     response.headers,
                     validators,
                     url=str(response.url),
@@ -1140,7 +1159,7 @@ def _download_verified_to_file(
                     ):
                         if chunk:
                             out_file.write(chunk)
-                return
+                return cacheable
         except httpx.TransportError:
             if attempt == max_retries:
                 raise
@@ -1163,12 +1182,12 @@ def _extract_entry_from_remote_zip(
     *,
     validators: _RemoteValidators | None,
     stack: contextlib.ExitStack,
-) -> tuple[bytes | None, Path | None]:
+) -> tuple[bytes | None, Path | None, bool]:
     """Fetch and decompress one ZIP member via HTTP Range requests.
 
-    Returns `(member_bytes, None)` on a normal `206` Range read, or
-    `(None, spooled_zip_path)` if the server ignored Range and returned a
-    full `200 OK` archive spooled to disk.
+    Returns `(member_bytes, None, cacheable)` on a normal `206` Range read, or
+    `(None, spooled_zip_path, cacheable)` if the server ignored Range and
+    returned a full `200 OK` archive spooled to disk.
     """
     if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
         raise zipfile.BadZipFile(
@@ -1186,7 +1205,7 @@ def _extract_entry_from_remote_zip(
         + entry.comp_size
         - 1,
     )
-    status, _url, _hdrs, chunk, spooled_path = _stream_range_or_spool(
+    status, _url, _hdrs, chunk, spooled_path, cacheable = _stream_range_or_spool(
         client,
         url,
         f"bytes={fetch_start}-{estimated_end}",
@@ -1194,7 +1213,7 @@ def _extract_entry_from_remote_zip(
         stack=stack,
     )
     if status == 200 and spooled_path is not None:
-        return None, spooled_path
+        return None, spooled_path, cacheable
     assert chunk is not None
 
     if len(chunk) < _ZIP_LFH_STRUCT.size:
@@ -1212,17 +1231,23 @@ def _extract_entry_from_remote_zip(
     if data_end > len(chunk):
         missing_start = fetch_start + len(chunk)
         missing_end = fetch_start + data_end - 1
-        extra_status, _eurl, _ehdrs, extra_chunk, extra_spooled = (
-            _stream_range_or_spool(
-                client,
-                url,
-                f"bytes={missing_start}-{missing_end}",
-                validators=validators,
-                stack=stack,
-            )
+        (
+            extra_status,
+            _eurl,
+            _ehdrs,
+            extra_chunk,
+            extra_spooled,
+            extra_cacheable,
+        ) = _stream_range_or_spool(
+            client,
+            url,
+            f"bytes={missing_start}-{missing_end}",
+            validators=validators,
+            stack=stack,
         )
+        cacheable = cacheable and extra_cacheable
         if extra_status == 200 and extra_spooled is not None:
-            return None, extra_spooled
+            return None, extra_spooled, cacheable
         assert extra_chunk is not None
         chunk = chunk + extra_chunk
 
@@ -1254,7 +1279,7 @@ def _extract_entry_from_remote_zip(
             f"CRC-32 mismatch for {entry.filename}: "
             f"expected 0x{entry.crc32:08x}, got 0x{actual_crc:08x}"
         )
-    return raw, None
+    return raw, None, cacheable
 
 
 def _read_local_zip_police_csvs(
@@ -1317,13 +1342,14 @@ def _resolve_remote_zip_metadata(
     url: str,
     *,
     stack: contextlib.ExitStack,
-) -> tuple[str, int, _RemoteValidators, Path | None]:
+) -> tuple[str, int, _RemoteValidators, Path | None, bool]:
     """Resolve redirected URL, archive byte length, and HEAD validators.
 
     When HEAD omits Content-Length or returns 405/501, probes `bytes=0-0` via
     streaming GET. If the server ignores Range and returns `200 OK`, spools
     that single response to disk and returns its path so the archive is never
-    buffered in RAM or downloaded twice.
+    buffered in RAM or downloaded twice. The trailing boolean reports whether
+    probing so far remains safe to publish to cache.
     """
     head_validators = _RemoteValidators()
     final_url = url
@@ -1335,19 +1361,27 @@ def _resolve_remote_zip_metadata(
         if content_length is not None and content_length.strip().isdigit():
             size = int(content_length.strip())
             if size > 0:
-                return final_url, size, head_validators, None
+                return (
+                    final_url,
+                    size,
+                    head_validators,
+                    None,
+                    head_validators.has_validator,
+                )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code not in {405, 501}:
             raise
 
     # Fallback when HEAD omits Content-Length or returns 405/501: stream-probe
     # 1 byte to read Content-Range, or spool a 200 OK body once to disk.
-    status, final_url, probe_headers, _body, spooled_path = _stream_range_or_spool(
-        client,
-        final_url,
-        "bytes=0-0",
-        validators=head_validators if head_validators.has_validator else None,
-        stack=stack,
+    status, final_url, probe_headers, _body, spooled_path, cacheable = (
+        _stream_range_or_spool(
+            client,
+            final_url,
+            "bytes=0-0",
+            validators=head_validators if head_validators.has_validator else None,
+            stack=stack,
+        )
     )
     if status == 206:
         content_range = probe_headers.get("Content-Range", "")
@@ -1355,11 +1389,11 @@ def _resolve_remote_zip_metadata(
         if match is not None:
             size = int(match.group(1))
             if size > 0:
-                return final_url, size, head_validators, None
+                return final_url, size, head_validators, None, cacheable
     if status == 200 and spooled_path is not None:
         size = spooled_path.stat().st_size
         if size > 0:
-            return final_url, size, head_validators, spooled_path
+            return final_url, size, head_validators, spooled_path, cacheable
     raise RuntimeError(f"Could not determine byte length of remote ZIP {url}")
 
 
@@ -1400,7 +1434,7 @@ def _fetch_remote_police_csvs(
     try:
         try:
             with contextlib.ExitStack() as stack:
-                final_url, total_size, head_validators, spooled_zip = (
+                final_url, total_size, head_validators, spooled_zip, can_cache = (
                     _resolve_remote_zip_metadata(active_client, url, stack=stack)
                 )
                 validators = head_validators if head_validators.has_validator else None
@@ -1426,30 +1460,35 @@ def _fetch_remote_police_csvs(
                         except zipfile.BadZipFile, zlib.error, OSError, ValueError:
                             cache_zip.unlink(missing_ok=True)
 
-                def _finish_from_spooled(path: Path) -> list[tuple[str, bytes]]:
+                def _finish_from_spooled(
+                    path: Path, *, publish_cache: bool
+                ) -> list[tuple[str, bytes]]:
                     payloads = _read_local_zip_police_csvs(
                         path,
                         months=months,
                         require_london_names=True,
                     )
-                    if cache_zip is not None:
+                    if cache_zip is not None and publish_cache:
                         _write_trimmed_police_cache(payloads, cache_zip)
                     return payloads
 
                 if spooled_zip is not None:
-                    return _finish_from_spooled(spooled_zip)
+                    return _finish_from_spooled(spooled_zip, publish_cache=can_cache)
 
                 tail_len = min(total_size, _ZIP_INITIAL_TAIL_BYTES)
                 tail_start = total_size - tail_len
-                status, _turl, _thdrs, tail, tail_spooled = _stream_range_or_spool(
-                    active_client,
-                    final_url,
-                    f"bytes={tail_start}-{total_size - 1}",
-                    validators=validators,
-                    stack=stack,
+                status, _turl, _thdrs, tail, tail_spooled, tail_cacheable = (
+                    _stream_range_or_spool(
+                        active_client,
+                        final_url,
+                        f"bytes={tail_start}-{total_size - 1}",
+                        validators=validators,
+                        stack=stack,
+                    )
                 )
+                can_cache = can_cache and tail_cacheable
                 if status == 200 and tail_spooled is not None:
-                    return _finish_from_spooled(tail_spooled)
+                    return _finish_from_spooled(tail_spooled, publish_cache=can_cache)
                 assert tail is not None
 
                 cd_offset, cd_size, _eocd_pos, zip64_eocd_offset = (
@@ -1460,18 +1499,26 @@ def _fetch_remote_police_csvs(
                         rel = zip64_eocd_offset - tail_start
                         z64_bytes = tail[rel : rel + _ZIP64_EOCD_STRUCT.size]
                     else:
-                        z64_status, _zu, _zh, z64_bytes, z64_spooled = (
-                            _stream_range_or_spool(
-                                active_client,
-                                final_url,
-                                f"bytes={zip64_eocd_offset}-"
-                                f"{zip64_eocd_offset + _ZIP64_EOCD_STRUCT.size - 1}",
-                                validators=validators,
-                                stack=stack,
-                            )
+                        (
+                            z64_status,
+                            _zu,
+                            _zh,
+                            z64_bytes,
+                            z64_spooled,
+                            z64_cacheable,
+                        ) = _stream_range_or_spool(
+                            active_client,
+                            final_url,
+                            f"bytes={zip64_eocd_offset}-"
+                            f"{zip64_eocd_offset + _ZIP64_EOCD_STRUCT.size - 1}",
+                            validators=validators,
+                            stack=stack,
                         )
+                        can_cache = can_cache and z64_cacheable
                         if z64_status == 200 and z64_spooled is not None:
-                            return _finish_from_spooled(z64_spooled)
+                            return _finish_from_spooled(
+                                z64_spooled, publish_cache=can_cache
+                            )
                         assert z64_bytes is not None
                     cd_offset, cd_size = _parse_zip64_eocd(z64_bytes)
 
@@ -1479,15 +1526,18 @@ def _fetch_remote_police_csvs(
                     rel_start = cd_offset - tail_start
                     cd_bytes = tail[rel_start : rel_start + cd_size]
                 else:
-                    cd_status, _cu, _ch, cd_bytes, cd_spooled = _stream_range_or_spool(
-                        active_client,
-                        final_url,
-                        f"bytes={cd_offset}-{cd_offset + cd_size - 1}",
-                        validators=validators,
-                        stack=stack,
+                    cd_status, _cu, _ch, cd_bytes, cd_spooled, cd_cacheable = (
+                        _stream_range_or_spool(
+                            active_client,
+                            final_url,
+                            f"bytes={cd_offset}-{cd_offset + cd_size - 1}",
+                            validators=validators,
+                            stack=stack,
+                        )
                     )
+                    can_cache = can_cache and cd_cacheable
                     if cd_status == 200 and cd_spooled is not None:
-                        return _finish_from_spooled(cd_spooled)
+                        return _finish_from_spooled(cd_spooled, publish_cache=can_cache)
                     assert cd_bytes is not None
 
                 entries = _parse_central_directory(cd_bytes)
@@ -1507,19 +1557,24 @@ def _fetch_remote_police_csvs(
 
                 payloads: list[tuple[str, bytes]] = []
                 for name in selected_names:
-                    member_bytes, entry_spooled = _extract_entry_from_remote_zip(
-                        active_client,
-                        final_url,
-                        total_size,
-                        entry_by_name[name],
-                        validators=validators,
-                        stack=stack,
+                    member_bytes, entry_spooled, entry_cacheable = (
+                        _extract_entry_from_remote_zip(
+                            active_client,
+                            final_url,
+                            total_size,
+                            entry_by_name[name],
+                            validators=validators,
+                            stack=stack,
+                        )
                     )
+                    can_cache = can_cache and entry_cacheable
                     if entry_spooled is not None:
-                        return _finish_from_spooled(entry_spooled)
+                        return _finish_from_spooled(
+                            entry_spooled, publish_cache=can_cache
+                        )
                     assert member_bytes is not None
                     payloads.append((name, member_bytes))
-                if cache_zip is not None:
+                if cache_zip is not None and can_cache:
                     _write_trimmed_police_cache(payloads, cache_zip)
                 return payloads
         except CrimeSourceError:
@@ -1573,7 +1628,12 @@ def _load_police_csv_payloads(
         chosen_keys = selected_rel if selected_rel else sorted(rel_map.keys())
         return [(key, rel_map[key].read_bytes()) for key in chosen_keys]
     if local_path.suffix.lower() == ".zip":
-        return _read_local_zip_police_csvs(local_path, months=months)
+        try:
+            return _read_local_zip_police_csvs(local_path, months=months)
+        except (zipfile.BadZipFile, zlib.error) as exc:
+            raise ValueError(
+                f"Invalid local police ZIP archive {local_path}: {exc}"
+            ) from exc
     if local_path.suffix.lower() == ".csv":
         match = _NATIONAL_POLICE_CSV_RE.search(local_path.name)
         if match is not None and 1 <= int(match.group(2)) <= 12:
@@ -1695,12 +1755,13 @@ def _load_lsoa_population_with_meta(
                     )
                     remote_meta = head_validators.to_cache_meta(content_length=head_len)
                 validators = head_validators if head_validators.has_validator else None
+                stem = _safe_cache_stem(final_url)
+                ext = _population_url_extension(final_url)
+                cache_path: Path | None = None
+                df: pl.DataFrame | None = None
                 if cache_dir is not None and remote_meta is not None:
-                    stem = _safe_cache_stem(final_url)
-                    ext = _population_url_extension(final_url)
                     identity = _cache_identity_hash(final_url, remote_meta)
                     cache_path = cache_dir / "population" / f"{stem}-{identity}{ext}"
-                    df: pl.DataFrame | None = None
                     if cache_path.is_file() and cache_path.stat().st_size > 0:
                         try:
                             df = _read_population_dataframe(cache_path)
@@ -1712,30 +1773,19 @@ def _load_lsoa_population_with_meta(
                             pl.exceptions.PolarsError,
                         ):
                             cache_path.unlink(missing_ok=True)
-                    if df is None:
-                        _download_verified_to_file(
-                            active_client,
-                            final_url,
-                            cache_path,
-                            validators=validators,
-                        )
-                        try:
-                            df = _read_population_dataframe(cache_path)
-                        except Exception:
-                            cache_path.unlink(missing_ok=True)
-                            raise
-                else:
-                    stem = _safe_cache_stem(final_url)
-                    ext = _population_url_extension(final_url)
+                if df is None:
                     with tempfile.TemporaryDirectory(prefix="crime-pop-") as tmp_str:
                         tmp_file = Path(tmp_str) / f"{stem}{ext}"
-                        _download_verified_to_file(
+                        can_cache = _download_verified_to_file(
                             active_client,
                             final_url,
                             tmp_file,
                             validators=validators,
                         )
                         df = _read_population_dataframe(tmp_file)
+                        if cache_path is not None and can_cache:
+                            with _staged_output(cache_path) as staged_path:
+                                shutil.copyfile(tmp_file, staged_path)
             finally:
                 if owns_client:
                     active_client.close()
@@ -1817,6 +1867,10 @@ def _load_lsoa_population_with_meta(
             raise CrimeSourceError(
                 f"Failed to load remote population source {source}: {exc}"
             ) from exc
+        if isinstance(exc, (zipfile.BadZipFile, zlib.error, pl.exceptions.PolarsError)):
+            raise ValueError(
+                f"Invalid local population source {source}: {exc}"
+            ) from exc
         raise
 
 
@@ -1840,8 +1894,10 @@ def load_lsoa_population(
     Raises:
         CrimeSourceError: If a remote HTTP population source fails or is
             invalid.
-        ValueError: If local inputs lack required columns, match zero Greater
-            London LSOAs, or contain no valid positive rows.
+        ValueError: If local inputs are corrupt or unparseable, lack required
+            columns, match zero Greater London LSOAs, or contain no valid
+            positive rows.
+        OSError: If a local input file cannot be read.
     """
     population, _ = _load_lsoa_population_with_meta(
         source,
@@ -2213,8 +2269,9 @@ def load_crime_inputs(
         latest_year, latest_month, _ = selected_month_tuples[-1]
         latest_year_month = encode_year_month(latest_year, latest_month)
 
-        # Validate non-empty Crime type before joining against population so
-        # local police defects raise ValueError even with remote population.
+        # Validate non-empty Crime type and LSOA code before joining against
+        # population so local police defects raise ValueError even when
+        # population is remote.
         valid_police = crimes_df.filter(
             pl.col("month").is_in(selected_month_strs)
             & pl.col("crime_type").is_not_null()
@@ -2224,10 +2281,34 @@ def load_crime_inputs(
             raise ValueError(
                 "Police crime source contains no rows with a valid Crime type"
             )
+        months_with_valid_crime_type = set(
+            valid_police.select("month").unique().to_series().to_list()
+        )
+        missing_crime_type_months = [
+            month_str
+            for month_str in selected_month_strs
+            if month_str not in months_with_valid_crime_type
+        ]
+        if missing_crime_type_months:
+            raise ValueError(
+                "Police crime source contains selected months with no valid "
+                f"Crime type rows: {', '.join(missing_crime_type_months)}"
+            )
+        valid_lsoa = valid_police.filter(
+            pl.col("lsoa").is_not_null() & (pl.col("lsoa").str.len_chars() > 0)
+        )
+        if valid_lsoa.is_empty():
+            raise ValueError(
+                "Police crime source contains no rows with a valid LSOA code"
+            )
     except (ValueError, pl.exceptions.PolarsError) as exc:
         if police_is_remote:
             raise CrimeSourceError(
                 f"Invalid remote police crime feed {police_source}: {exc}"
+            ) from exc
+        if isinstance(exc, pl.exceptions.PolarsError):
+            raise ValueError(
+                f"Invalid local police crime source {police_source}: {exc}"
             ) from exc
         raise
 
@@ -2244,7 +2325,7 @@ def load_crime_inputs(
         & ~((pl.col("lat") == 0.0) & (pl.col("lon") == 0.0))
     )
 
-    filtered = valid_police.filter(pl.col("lsoa").is_in(pop_lsoa_series.implode()))
+    filtered = valid_lsoa.filter(pl.col("lsoa").is_in(pop_lsoa_series.implode()))
     if filtered.is_empty():
         msg = "No Police UK crime rows matched any LSOA in the population table"
         if police_is_remote or pop_is_remote:
