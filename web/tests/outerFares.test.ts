@@ -83,16 +83,26 @@ describe("fares beyond the zones", () => {
       upTo: true,
       note: "Weekly cap not included, so you will often pay less. Contactless, \u00a316.40 each way. A season ticket may cost less",
     });
-    expect(price(HATFIELD, { officeDays: 2 }).note).toBe(
+    expect(price(HATFIELD, { officeDays: 3 }).note).toBe(
       "Contactless, \u00a311.00 each way. A season ticket may cost less",
     );
+    // A season ticket cannot win at two days, but a day return still can.
+    expect(price(HATFIELD, { officeDays: 2 }).note).toBe(
+      "Contactless, \u00a311.00 each way",
+    );
+    expect(
+      price(ST_ALBANS.replace("St Albans City", "Luton"), {
+        officeDays: 2,
+        railcard: "anytime",
+      }).note,
+    ).toMatch(/way\. A day return with a railcard may cost less$/);
     expect(
       price(HATFIELD, {
         times: { ...OFF_PEAK, morningArriveMins: 540 },
         officeDays: 1,
       }).note,
     ).toBe(
-      "Contactless, \u00a311.00 there, \u00a38.40 back. A season ticket may cost less",
+      "Contactless, \u00a311.00 there, \u00a38.40 back",
     );
   });
 
@@ -113,6 +123,15 @@ describe("fares beyond the zones", () => {
       expect(price(route, { ...options, officeDays: 4 }).upTo).toBe(true);
       expect(price(route, { ...options, officeDays: 3 }).upTo).toBe(false);
     }
+    // Reading reaches its weekly cap of 177.80 in three days of 60.80.
+    expect(price("Elizabeth: Reading; Paddington", { officeDays: 3 })).toEqual({
+      gbp: 770.47,
+      upTo: true,
+      note: "Contactless, \u00a330.40 each way, up to the weekly cap. A season ticket may cost less",
+    });
+    expect(
+      price("Elizabeth: Reading; Paddington", { officeDays: 2 }).upTo,
+    ).toBe(false);
     // Trips inside the zones have Travelcards for the same journeys.
     expect(price("Tube: Brixton; Victoria").upTo).toBeUndefined();
   });
@@ -209,15 +228,22 @@ describe("fares beyond the zones", () => {
       ["Southern: Epsom; Victoria + Tube: Victoria; Oxford Circus", 18],
     ] as const) {
       expect(daily(route, { times })).toBeCloseTo(gbp, 2);
+      expect(price(route, { times, officeDays: 1 }).note).toMatch(
+        /(way|back), up to the daily cap$/,
+      );
       expect(daily(route)).toBeGreaterThan(gbp);
     }
+    expect(price("Elizabeth: Slough; Paddington").note).not.toContain("cap");
   });
 
   it("uses the peak daily cap", () => {
     // Two fares of 22.10 would be 44.20.
-    expect(
-      daily("Southern: Gatwick Airport; Victoria + Tube: Victoria; Oxford Circus"),
-    ).toBeCloseTo(40.8, 2);
+    const route =
+      "Southern: Gatwick Airport; Victoria + Tube: Victoria; Oxford Circus";
+    expect(daily(route)).toBeCloseTo(40.8, 2);
+    expect(price(route, { officeDays: 3 }).note).toBe(
+      "Pay as you go, \u00a322.10 each way, up to the daily cap. A season ticket may cost less",
+    );
   });
 
   it("only uses caps that cover the whole trip", () => {
@@ -250,7 +276,7 @@ describe("fares beyond the zones", () => {
       officeDays: 1,
     });
     expect((gbp! * 12) / 52).toBeCloseTo(22 + 2 * 1.85, 2);
-    expect(note).toContain("\u00a311.00 each way + bus.");
+    expect(note).toMatch(/\u00a311\.00 each way \+ bus$/);
   });
 
   it("uses separate fares for some Tube stations", () => {

@@ -396,6 +396,9 @@ export function getOuterTravelCost({
     );
     const weeklyGbp = dailyGbp * officeDays;
     const capped = weeklyGbp > (found?.weekly ?? Infinity);
+    // Leave room for rounding, as these add the same fares in another order.
+    const dailyCapped = sum(fares) - dailyGbp > 0.001;
+    const cap = capped ? "weekly" : dailyCapped ? "daily" : null;
     const [there, back] = [0, 1].map(
       (trip) => `\u00a3${sum(paid.filter((_, i) => i % 2 === trip)).toFixed(2)}`,
     );
@@ -404,7 +407,8 @@ export function getOuterTravelCost({
       there === back ? `${there} each way` : `${there} there, ${back} back`;
     return {
       gbp: getMonthly(capped ? found!.weekly : weeklyGbp),
-      note: `${oyster ? "Pay as you go" : "Contactless"}, ${trips}${plusBus}${capped ? ", up to the weekly cap" : ""}`,
+      upTo: capped,
+      note: `${oyster ? "Pay as you go" : "Contactless"}, ${trips}${plusBus}${cap ? `, up to the ${cap} cap` : ""}`,
     };
   };
 
@@ -412,7 +416,7 @@ export function getOuterTravelCost({
   if (oyster && railcard !== "none") {
     const saves = cheapest.gbp < getPayAsYouGo("none").gbp;
     cheapest = {
-      gbp: cheapest.gbp,
+      ...cheapest,
       note: cheapest.note + (saves ? " with railcard" : " (no railcard saving)"),
     };
   }
@@ -435,18 +439,22 @@ export function getOuterTravelCost({
     };
   }
   // Season tickets, which have no free list of prices, and weekly caps start to
-  // matter at four days. Caps are only for trips to London, and cost more than a
-  // week of day returns with a railcard.
-  const upTo = officeDays >= 4;
+  // matter at four days, or sooner for a price that has reached its weekly cap.
+  // Caps are only for trips to London, and cost more than a week of day returns
+  // with a railcard.
+  const upTo = officeDays >= 4 || cheapest.upTo === true;
   const missesCap =
     upTo && !found && !usesReturn && journeys.some(reachesZones);
-  const others =
-    railcard === "none" || returnGbp !== null
-      ? "season ticket"
-      : "season ticket or day return with a railcard";
+  // A season ticket costs more than two days of fares, even from Reading.
+  const others = [
+    ...(officeDays >= 3 ? ["season ticket"] : []),
+    ...(railcard === "none" || returnGbp !== null
+      ? []
+      : ["day return with a railcard"]),
+  ].join(" or ");
   return {
     gbp: cheapest.gbp,
     upTo,
-    note: `${missesCap ? "Weekly cap not included, so you will often pay less. " : ""}${cheapest.note}. A ${others} may cost less`,
+    note: `${missesCap ? "Weekly cap not included, so you will often pay less. " : ""}${cheapest.note}${others && `. A ${others} may cost less`}`,
   };
 }

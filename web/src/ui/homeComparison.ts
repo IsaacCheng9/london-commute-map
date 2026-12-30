@@ -103,6 +103,13 @@ export function getHomeGaps(
     getMonthlyGbp(area, "this area", areaTravel.gbp, settings),
     getMonthlyGbp(home, "home", homeTravel.gbp, settings, housingGbp),
   );
+  // The same travel leaves out the same saving, so the gap is still right.
+  if (
+    areaTravel.gbp === homeTravel.gbp &&
+    areaTravel.note === homeTravel.note
+  ) {
+    return { mins, gbp };
+  }
   // Two costs that may both be lower say nothing about the gap between them.
   if (areaTravel.upTo && homeTravel.upTo && typeof gbp === "number") {
     return { mins, gbp: "both may cost less than shown" };
