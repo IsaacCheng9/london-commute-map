@@ -19,32 +19,11 @@ from pathlib import Path
 import polars as pl
 
 from commute_etl.cif import TOC_NAMES
+from commute_etl.map_area import MAP_CENTRE, MAP_RADIUS_M
 from commute_etl.timetable import MAX_STOP_TIME_MINS, NOT_SERVED
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import haversine_m
 
-# Trace Greater London in few enough points to read, as (lat, lon). Every
-# station falls on the same side of this line as of the full boundary.
-_LONDON_OUTLINE: tuple[tuple[float, float], ...] = (
-    (51.286, -0.126),
-    (51.378, -0.247),
-    (51.325, -0.329),
-    (51.378, -0.310),
-    (51.466, -0.511),
-    (51.614, -0.457),
-    (51.644, -0.258),
-    (51.690, -0.164),
-    (51.682, -0.010),
-    (51.606, 0.088),
-    (51.633, 0.225),
-    (51.539, 0.334),
-    (51.526, 0.249),
-    (51.343, 0.137),
-    (51.297, 0.093),
-    (51.325, -0.046),
-)
-# Keep Gatwick Airport as a destination, although no homes near it are mapped.
-_EXTRA_STATIONS = frozenset({"910GGTWK"})
 # Both termini share one Tube station, whose name differs from theirs.
 _TFL_STATION_NAMES = {
     "910GKNGX": "King's Cross St. Pancras",
@@ -52,11 +31,13 @@ _TFL_STATION_NAMES = {
 }
 # The Elizabeth line station is a six-minute walk from the Tube station.
 _SEPARATE_STATIONS = frozenset({"910GCANWHRF"})
-# Only high-speed trains call at Stratford International. They usually save
-# under 10 minutes but cost about twice as much, as caps and Travelcards leave
-# them out, so show the normal route instead. The DLR station of the same name
-# stays.
-_HIGH_SPEED_STATIONS = frozenset({"910GSTFODOM"})
+# Only high-speed trains call at Stratford International and Ebbsfleet. They
+# cost more than normal trains, and caps and Travelcards leave them out, so show
+# the normal route instead. The DLR station of the same name stays.
+_HIGH_SPEED_STATIONS = frozenset({"910GEBSFDOM", "910GSTFODOM"})
+# Southeastern reaches St Pancras only on the high-speed line. Leave out that
+# call but keep the rest of the train, which costs the normal fare within Kent.
+_HIGH_SPEED_CALL = ("SE", "910GSTPX")
 _MAX_MATCH_M = 500.0
 
 _TRAIN_ROUTE_TYPE = "2"
@@ -252,21 +233,6 @@ def _running_services(tables: dict[str, pl.DataFrame], day: date) -> set[str]:
     return (set(weekly["service_id"]) | changed[_ADDED]) - changed[_REMOVED]
 
 
-def _in_london(lat: float, lon: float) -> bool:
-    """Check whether a point lies inside the outline of Greater London."""
-    inside = False
-    # Count how many edges a line running east from the point would cross.
-    previous = _LONDON_OUTLINE[-1]
-    for point in _LONDON_OUTLINE:
-        (lat_a, lon_a), (lat_b, lon_b) = point, previous
-        if (lat_a > lat) != (lat_b > lat) and lon < (
-            (lon_b - lon_a) * (lat - lat_a) / (lat_b - lat_a) + lon_a
-        ):
-            inside = not inside
-        previous = point
-    return inside
-
-
 def _match_key(name: str) -> str:
     """Reduce a station name to a form that both sources share."""
     without_brackets = re.sub(r"\s*\(.*?\)", "", name).casefold()
@@ -310,7 +276,7 @@ def _match_stations(
         if stop_id in _HIGH_SPEED_STATIONS:
             continue
         lat, lon = float(raw_lat), float(raw_lon)
-        if stop_id not in _EXTRA_STATIONS and not _in_london(lat, lon):
+        if haversine_m(*MAP_CENTRE, lat, lon) > MAP_RADIUS_M:
             continue
         nearby = [
             (metres, station)
@@ -491,7 +457,7 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
             .sort("trip_id", "stop_sequence")
         )
         # The feed puts stations it cannot place at 0,0. Any that a train uses
-        # could be in London, but some, such as Blackpool's tram links, have
+        # could be on the map, but some, such as Blackpool's tram links, have
         # no trains.
         unplaced = calls.filter(pl.col("stop_lat").cast(pl.Float64) == 0)
     except pl.exceptions.PolarsError as exc:
@@ -501,8 +467,8 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
     return calls
 
 
-def count_london_trains(archive: Path, days: Collection[date]) -> dict[date, int]:
-    """Count the trains that call in London on each date.
+def count_trains(archive: Path, days: Collection[date]) -> dict[date, int]:
+    """Count the trains that call in the map's area on each date.
 
     Count only late trains on Saturdays, because that is the only part of the
     day the map uses. A low count reveals a holiday or engineering work.
@@ -542,7 +508,7 @@ def count_london_trains(archive: Path, days: Collection[date]) -> dict[date, int
 def read_change_mins(
     archive: Path, tfl_stop_times: pl.DataFrame | None = None
 ) -> dict[str, int]:
-    """Read the rail industry's minimum change time for each London station.
+    """Read the rail industry's minimum change time for each mapped station.
 
     Args:
         archive: Feed that `build_gtfs_stop_times` has already checked.
@@ -599,8 +565,8 @@ def build_gtfs_stop_times(
 
     Raises:
         ValueError: If a date is the wrong kind of day or outside the feed's
-            period, the feed is damaged, or no trains run in London on either
-            date.
+            period, the feed is damaged, or no trains run in the map's area on
+            either date.
     """
     if weekday.weekday() >= 5:
         raise ValueError(f"{weekday} is not a Monday to Friday date")
@@ -648,6 +614,8 @@ def build_gtfs_stop_times(
             )
             .iter_rows()
         ):
+            if (operator, station) == _HIGH_SPEED_CALL:
+                continue
             calls[trip].append(
                 _Call(
                     station,
@@ -683,5 +651,5 @@ def build_gtfs_stop_times(
     )
     for service_day, day in (("weekday", weekday), ("saturday", saturday)):
         if service_day not in result["service_day"]:
-            raise ValueError(f"Rail feed has no trains in London on {day}")
+            raise ValueError(f"Rail feed has no trains in the map's area on {day}")
     return result

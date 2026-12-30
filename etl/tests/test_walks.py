@@ -1180,8 +1180,11 @@ class TestMultiOsmExtracts:
     def test_disjoint_extracts_build_full_sheds_for_london_and_commuter_belt(
         self,
         tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Snap and route stations across two disjoint regional OSM extracts."""
+        # Two short streets are too few homes to map otherwise.
+        monkeypatch.setattr(walks, "_MIN_HOME_CELLS", 1)
         # Station 0: King's Cross (Greater London).
         ldn_lat, ldn_lon = 51.5308, -0.1238
         ldn_north = _offset_lat_m(ldn_lat, 400.0)  # 5 min at 4.8 km/h.
@@ -1209,7 +1212,7 @@ class TestMultiOsmExtracts:
             <way id="20">
               <nd ref="101"/>
               <nd ref="102"/>
-              <tag k="highway" v="footway"/>
+              <tag k="highway" v="residential"/>
             </way>
             """,
         )
@@ -1507,6 +1510,7 @@ class TestMultiOsmExtracts:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Accept repeatable --osm flags in `commute-etl walks build`."""
+        monkeypatch.setattr(walks, "_MIN_HOME_CELLS", 1)
         monkeypatch.setattr(cli, "load_dotenv", lambda: None)
         ldn_lat, ldn_lon = 51.5308, -0.1238
         ldn_north = _offset_lat_m(ldn_lat, 400.0)
@@ -1528,7 +1532,7 @@ class TestMultiOsmExtracts:
             <way id="20">
               <nd ref="101"/>
               <nd ref="102"/>
-              <tag k="highway" v="footway"/>
+              <tag k="highway" v="residential"/>
             </way>
             """,
         )
@@ -1568,6 +1572,46 @@ class TestMultiOsmExtracts:
         assert table.num_stations == 2
         assert len(table.station_edges(0)) == 2
         assert len(table.station_edges(1)) == 2
+
+    def test_open_country_is_only_mapped_around_london_stations(
+        self, tmp_path: Path
+    ) -> None:
+        """Keep London whole, but only places with homes elsewhere."""
+
+        def walk_north(lat: float, lon: float, road: str) -> tuple[set[int], int]:
+            """Map a station on a 2 km road, and find an area well along it."""
+            nodes = [_offset_lat_m(lat, 100.0 * step) for step in range(21)]
+            osm = _write_osm_xml(
+                tmp_path / "road.osm",
+                "".join(
+                    f'<node id="{i}" lat="{at:.7f}" lon="{lon}"/>'
+                    for i, at in enumerate(nodes, 1)
+                )
+                + '<way id="1">'
+                + "".join(f'<nd ref="{i}"/>' for i in range(1, len(nodes) + 1))
+                + f'<tag k="highway" v="{road}"/></way>',
+            )
+            table = walks.compute_walks_table(
+                walks.extract_walk_graph(osm), [walks.Station(0, lat, lon)]
+            ).table
+            along = h3.str_to_int(h3.latlng_to_cell(nodes[12], lon, 9))
+            return set(table.hex_h3_indices), along
+
+        london = (51.5308, -0.1238)
+        hatfield = (51.7636, -0.2165)
+        mapped, along = walk_north(*london, "tertiary")
+        assert along in mapped
+        mapped, along = walk_north(*hatfield, "residential")
+        assert along in mapped
+        mapped, _ = walk_north(*hatfield, "tertiary")
+        assert mapped == {h3.str_to_int(h3.latlng_to_cell(*hatfield, 9))}
+
+        # A lone lane in a field is not a place to live, but a village is.
+        lane, *around = h3.grid_disk(h3.latlng_to_cell(*hatfield, 9), 1)
+        assert walks._cells_to_map([], [], {lane, around[0]}) == set()
+        assert h3.str_to_int(lane) in walks._cells_to_map(
+            [], [], {lane, around[0], around[1]}
+        )
 
     def test_multi_osm_error_paths(
         self,

@@ -18,7 +18,7 @@ import httpx
 import polars as pl
 import pytest
 
-from commute_etl import cli, hsp, r2, snapshot
+from commute_etl import cli, hsp, r2, snapshot, walks
 from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
 from commute_etl.crime import (
     CrimeSourceData,
@@ -1942,6 +1942,8 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Support single Path and Sequence[Path] --osm in API and CLI."""
+    # One short street is too few homes to map otherwise.
+    monkeypatch.setattr(walks, "_MIN_HOME_CELLS", 1)
     cif_zip = _write_sample_cif_zip(tmp_path / "rail.zip")
     # Split footways across two regional extracts: London (KGX) + Herts (HAT).
     osm_london = tmp_path / "london.osm"
@@ -1967,7 +1969,7 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
         '  <way id="20">\n'
         '    <nd ref="101"/>\n'
         '    <nd ref="102"/>\n'
-        '    <tag k="highway" v="footway"/>\n'
+        '    <tag k="highway" v="residential"/>\n'
         "  </way>\n"
         "</osm>\n",
         encoding="utf-8",

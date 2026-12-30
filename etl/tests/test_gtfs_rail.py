@@ -8,10 +8,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from commute_etl import cli, gtfs_rail
+from commute_etl import cli
 from commute_etl.gtfs_rail import (
     build_gtfs_stop_times,
-    count_london_trains,
+    count_trains,
     read_change_mins,
 )
 from commute_etl.timetable import NOT_SERVED, build_timetable
@@ -26,14 +26,17 @@ _STATIONS = {
     "VICTRIC": ("London Victoria", 51.4952, -0.1441),
     "ECROYDN": ("East Croydon", 51.3754, -0.0927),
     "PURLEY": ("Purley", 51.3376, -0.1140),
-    "REDHILL": ("Redhill", 51.2402, -0.1659),
     "GTWK": ("Gatwick Airport", 51.1565, -0.1610),
-    "REIGATE": ("Reigate", 51.2419, -0.2039),
+    "BRGHTN": ("Brighton", 50.8290, -0.1413),
+    "HOVE": ("Hove", 50.8352, -0.1707),
     "KNGX": ("London Kings Cross", 51.5309, -0.1229),
     "STPX": ("London St Pancras International", 51.5322, -0.1262),
     "CANWHRF": ("Canary Wharf (Elizabeth line)", 51.5061, -0.0158),
     "BTHNLGR": ("Bethnal Green", 51.5239, -0.0595),
     "STFODOM": ("Stratford International", 51.5448, -0.0088),
+    "EBSFDOM": ("Ebbsfleet International", 51.4430, 0.3210),
+    "GRVSEND": ("Gravesend", 51.4413, 0.3666),
+    "RCHT": ("Rochester", 51.3855, 0.5103),
 }
 
 _CHANGE_SECONDS = {
@@ -85,6 +88,7 @@ def _feed(
             "=XR,Elizabeth line",
             "=LO,London Overground",
             "=LE,Greater Anglia",
+            "=SE,Southeastern",
             "=BUS,Replacement Bus",
         ],
         "routes": [
@@ -93,6 +97,7 @@ def _feed(
             "XR,=XR,Elizabeth line,2",
             "LO,=LO,Mildmay,2",
             "LE,=LE,,2",
+            "SE,=SE,,2",
             "BUS,=BUS,,714",
         ],
         "stops": [
@@ -306,13 +311,13 @@ def test_split_train_carries_passengers_without_a_second_chance(
             "MAIN": [
                 ("VICTRIC", "08:00"),
                 ("ECROYDN", "08:17"),
-                ("REDHILL", "08:30"),
-                ("REIGATE", "08:40"),
+                ("BRGHTN", "08:30"),
+                ("HOVE", "08:40"),
             ],
-            "PORTION": [("REDHILL", "08:34", "up"), ("GTWK", "08:45")],
+            "PORTION": [("BRGHTN", "08:34", "up"), ("GTWK", "08:45")],
         },
         services={"MAIN": "0100000", "PORTION": "0100000"},
-        links=[("REDHILL", "MAIN", "PORTION")],
+        links=[("BRGHTN", "MAIN", "PORTION")],
     )
     assert _build(feed) == {
         ("weekday", "nr:MAIN"): [
@@ -381,8 +386,8 @@ def test_a_train_that_joins_twice_passes_on_every_call(tmp_path: Path) -> None:
         {
             **_FILLER,
             "A1": [("GTWK", "08:00"), ("PURLEY", "08:18")],
-            "B2": [("REDHILL", "08:05"), ("PURLEY", "08:20"), ("ECROYDN", "08:28")],
-            "C3": [("REIGATE", "08:05"), ("ECROYDN", "08:30"), ("VICTRIC", "08:50")],
+            "B2": [("BRGHTN", "08:05"), ("PURLEY", "08:20"), ("ECROYDN", "08:28")],
+            "C3": [("HOVE", "08:05"), ("ECROYDN", "08:30"), ("VICTRIC", "08:50")],
         },
         services={"A1": "0100000", "B2": "0100000", "C3": "0100000"},
         links=[("PURLEY", "A1", "B2"), ("ECROYDN", "B2", "C3")],
@@ -456,7 +461,7 @@ def test_stations_match_tfl_by_name_and_distance(tmp_path: Path) -> None:
                 ("KNGX", "08:05"),
                 ("CANWHRF", "08:20"),
                 ("BTHNLGR", "08:30"),
-                ("REDHILL", "09:00"),
+                ("BRGHTN", "09:00"),
                 ("GTWK", "09:10"),
             ],
             "THAMES": [("STPX", "08:00"), ("ECROYDN", "08:30")],
@@ -497,6 +502,32 @@ def test_high_speed_trains_are_left_out(tmp_path: Path) -> None:
     assert "T-SI" not in read_change_mins(feed, tfl)
 
 
+def test_high_speed_trains_only_run_within_kent(tmp_path: Path) -> None:
+    """Keep the part of a high-speed train that costs the normal fare."""
+    feed = _feed(
+        tmp_path / "feed.zip",
+        {
+            **_FILLER,
+            "FAST": [
+                ("STPX", "08:00"),
+                ("STFODOM", "08:07"),
+                ("EBSFDOM", "08:18"),
+                ("GRVSEND", "08:24"),
+                ("RCHT", "08:36"),
+            ],
+            "THAMES": [("STPX", "08:00"), ("ECROYDN", "08:30")],
+        },
+        services={"FAST": "0100000", "THAMES": "0100000"},
+        operators={"FAST": "SE"},
+    )
+    trains = _build(feed)
+    assert trains["weekday", "nr:FAST"] == [
+        ("Gravesend", 504, 504),
+        ("Rochester", 516, 516),
+    ]
+    assert trains["weekday", "nr:THAMES"][0][0] == "London St Pancras International"
+
+
 def test_change_times_use_the_station_ids_of_the_stop_times(tmp_path: Path) -> None:
     """Share the longer time where two termini share one Tube station."""
     feed = _feed(tmp_path / "feed.zip", _FILLER)
@@ -508,7 +539,7 @@ def test_change_times_use_the_station_ids_of_the_stop_times(tmp_path: Path) -> N
     # The 11 minutes in the feed probably include the walk to the Tube.
     assert mins["910GCANWHRF"] == 5
     # Leave out stations beyond the map.
-    assert "910GREDHILL" not in mins
+    assert "910GBRGHTN" not in mins
 
 
 def test_stations_without_a_change_time_use_the_usual_one(tmp_path: Path) -> None:
@@ -544,11 +575,11 @@ def test_count_reveals_holidays_and_late_saturday_closures(tmp_path: Path) -> No
             "DAY1": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")],
             "DAY2": [("VICTRIC", "09:00"), ("ECROYDN", "09:20")],
             "LATE": [("VICTRIC", "22:20"), ("ECROYDN", "22:40")],
-            "OUTSIDE": [("REDHILL", "23:00"), ("REIGATE", "23:10")],
+            "OUTSIDE": [("BRGHTN", "23:00"), ("HOVE", "23:10")],
         },
         changes=[("DAY1", "20270126", "2"), ("LATE", "20270220", "2")],
     )
-    assert count_london_trains(
+    assert count_trains(
         feed, [WEEKDAY, date(2027, 1, 26), SATURDAY, date(2027, 2, 20)]
     ) == {
         WEEKDAY: 3,
@@ -643,7 +674,7 @@ def test_stations_without_a_position_matter_only_if_trains_call(
     with pytest.raises(ValueError, match="no position for 910GNEW"):
         _build(used)
     with pytest.raises(ValueError, match="no position for 910GNEW"):
-        count_london_trains(used, [WEEKDAY])
+        count_trains(used, [WEEKDAY])
 
 
 def test_dates_outside_the_feed_period_are_rejected(tmp_path: Path) -> None:
@@ -663,34 +694,18 @@ def test_dates_outside_the_feed_period_are_rejected(tmp_path: Path) -> None:
         period=("20270119", "20270213"),
     )
     days = [too_early, WEEKDAY, date(2027, 2, 6), SATURDAY, too_late]
-    assert list(count_london_trains(late, days).values()) == [0, 1, 1, 0, 0]
+    assert list(count_trains(late, days).values()) == [0, 1, 1, 0, 0]
 
 
 def test_dates_without_trains_are_rejected(tmp_path: Path) -> None:
     """Fail when no trains run or a date is the wrong kind of day."""
     feed = _feed(tmp_path / "feed.zip", _FILLER, services={"FILL": "1111100"})
-    with pytest.raises(ValueError, match="no trains in London on 2027-02-13"):
+    with pytest.raises(ValueError, match="no trains in the map's area on 2027-02-13"):
         build_gtfs_stop_times(feed, weekday=WEEKDAY, saturday=SATURDAY)
     with pytest.raises(ValueError, match="not a Monday to Friday"):
         build_gtfs_stop_times(feed, weekday=SATURDAY, saturday=SATURDAY)
     with pytest.raises(ValueError, match="not a Saturday"):
         build_gtfs_stop_times(feed, weekday=WEEKDAY, saturday=WEEKDAY)
-
-
-@pytest.mark.parametrize(
-    ("lat", "lon", "expected"),
-    [
-        (51.5309, -0.1229, True),  # King's Cross.
-        (51.3376, -0.1140, True),  # Purley.
-        (51.2402, -0.1659, False),  # Redhill.
-        (51.7639, -0.2155, False),  # Hatfield.
-        (51.4710, -0.4543, True),  # Heathrow.
-        (51.5111, -0.5919, False),  # Slough.
-    ],
-)
-def test_outline_of_london(lat: float, lon: float, expected: bool) -> None:
-    """Agree with the real boundary on both sides of each edge."""
-    assert gtfs_rail._in_london(lat, lon) is expected
 
 
 def test_command_merges_rail_into_tfl_stop_times(
