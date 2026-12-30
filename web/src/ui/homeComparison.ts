@@ -159,7 +159,7 @@ export function describeHome(
   }
   if (homeDetails === "failed") return cannotCompare("its details didn't load");
   if (homeDetails === "off-map") {
-    return cannotCompare("the map has no station near it");
+    return cannotCompare("the map doesn't cover it");
   }
   const gaps = getHomeGaps(area, homeDetails, home.housingGbp, settings);
   const beds =

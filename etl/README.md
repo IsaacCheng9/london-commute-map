@@ -353,7 +353,7 @@ uv run commute-etl neighbourhood build \
 - An area inside a park gets that park's name. Where parks overlap, one with a name wins.
 - Names of GP surgeries and hospitals come from the NHS lists, changed from capitals to normal lettering. A few hospital names are corrected in [`nhs.py`](src/commute_etl/nhs.py). Where several share a postcode, one name stands for all of them.
 
-The file is gzipped, because R2 sends binary files uncompressed: about 250 KB, or 760 KB unpacked, for all of Greater London. Unpacked, `LCMP` v1 is little-endian and holds:
+The file is gzipped, because R2 sends binary files uncompressed: about 470 KB, or 1.7 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v1 is little-endian and holds:
 
 1. A 48-byte header (`<4sHHII32s`): magic, version, flags, number of areas, number of places, and the SHA-256 of the `neighbourhood.bin` built with it. Readers must ignore the file if that doesn't match, or if the file's own SHA-256 differs from `placesSha256` in `manifest.json`. The second check catches two builds with the same walking times but different names, such as after a school is renamed.
 2. Fourteen `u16` columns, one per walking time, in the order of `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py). Areas follow the order of `neighbourhood.bin`. `0` means no place, and `1` is the first place in the table.

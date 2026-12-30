@@ -2,9 +2,10 @@
 """Automate building and publishing a routing snapshot bundle to R2.
 
 Gathers the TfL TransXChange timetable archive, recent compacted live TfL
-Parquet files from R2, Greater London OSM data (or a pre-built walks binary),
-and optionally reuses an existing rents binary from R2. Builds, validates, and
-publishes the resulting v1 snapshot via `commute_etl.snapshot`.
+Parquet files from R2, OSM data for London and the counties around it (or a
+pre-built walks binary), and optionally reuses an existing rents binary from R2.
+Builds, validates, and publishes the resulting v1 snapshot via
+`commute_etl.snapshot`.
 """
 
 from __future__ import annotations
