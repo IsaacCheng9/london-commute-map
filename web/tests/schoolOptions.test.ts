@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notes } from "../src/ui/figureInfo";
 import { createSchoolOptions, describeSchool } from "../src/ui/schoolOptions";
 import type { SchoolKey, SchoolWalks } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 
 const ALL: SchoolWalks = {
+  expected_any: 4,
+  expected_primary: 4,
+  expected_secondary: 11,
   good_any: 5,
   good_primary: 6,
   good_secondary: 12,
@@ -12,11 +16,25 @@ const ALL: SchoolWalks = {
   outstanding_primary: 14,
   outstanding_secondary: null,
 };
-const RATINGS_ONLY: SchoolWalks = { good_any: 5, outstanding_any: 9 };
+const RATINGS_ONLY: SchoolWalks = {
+  expected_any: 3,
+  good_any: 5,
+  outstanding_any: 9,
+};
+// Built from an Ofsted file from before report cards.
+const {
+  expected_any: _any,
+  expected_primary: _primary,
+  expected_secondary: _secondary,
+  ...NO_EXPECTED
+} = ALL;
 const OLD: SchoolWalks = { good_any: 5 };
 
 describe("describeSchool", () => {
   it.each([
+    ["expected_any", "School (Expected+)", "4m"],
+    ["expected_primary", "School (Expected+, primary)", "4m"],
+    ["expected_secondary", "School (Expected+, secondary)", "11m"],
     ["good_any", "School (Good+)", "5m"],
     ["good_primary", "School (Good+, primary)", "6m"],
     ["good_secondary", "School (Good+, secondary)", "12m"],
@@ -29,6 +47,7 @@ describe("describeSchool", () => {
     ],
   ] as const)("names the choice shown for %s", (key, label, value) => {
     expect(describeSchool(ALL, key)).toEqual({ label, value });
+    expect(notes.school).toContain(`${label.match(/[A-Z][a-z]+\+?(?=[,)])/)![0]} `);
   });
 
   it("labels what older data can answer rather than what was asked for", () => {
@@ -39,6 +58,10 @@ describe("describeSchool", () => {
     expect(describeSchool(OLD, "outstanding_primary")).toEqual({
       label: "School (Good+)",
       value: "5m",
+    });
+    expect(describeSchool(NO_EXPECTED, "expected_secondary")).toEqual({
+      label: "School (Good+, secondary)",
+      value: "12m",
     });
     expect(describeSchool(undefined, "good_any")).toBeNull();
     expect(describeSchool({}, "good_any")).toBeNull();
@@ -65,6 +88,14 @@ describe("createSchoolOptions", () => {
     [...panel().querySelectorAll<HTMLElement>('[role="group"]')]
       .filter((group) => !group.hidden)
       .map((group) => group.getAttribute("aria-label"));
+  const ratings = () =>
+    [
+      ...panel().querySelectorAll<HTMLElement>(
+        '[aria-label="Minimum rating"] button',
+      ),
+    ]
+      .filter((button) => !button.hidden)
+      .map((button) => button.textContent);
 
   function mount(walks: SchoolWalks): HTMLElement {
     const button = createSchoolOptions(() => key, onChange)(walks)!;
@@ -93,6 +124,11 @@ describe("createSchoolOptions", () => {
     button.click();
     expect(isOpen()).toBe(true);
     expect(offered()).toEqual(["Minimum rating", "Type"]);
+    expect(ratings()).toEqual([
+      "Expected standard or better",
+      "Good or better",
+      "Outstanding only",
+    ]);
     expect(pressed()).toEqual(["Good or better", "Any"]);
 
     option("Outstanding only").click();
@@ -102,6 +138,9 @@ describe("createSchoolOptions", () => {
     expect(pressed()).toEqual(["Outstanding only", "Primary"]);
     option("Good or better").click();
     expect(onChange).toHaveBeenLastCalledWith("good_primary");
+    option("Expected standard or better").click();
+    expect(onChange).toHaveBeenLastCalledWith("expected_primary");
+    expect(pressed()).toEqual(["Expected standard or better", "Primary"]);
     expect(isOpen()).toBe(true);
   });
 
@@ -119,6 +158,11 @@ describe("createSchoolOptions", () => {
     document.body.replaceChildren();
     mount(RATINGS_ONLY).click();
     expect(offered()).toEqual(["Minimum rating"]);
+
+    document.body.replaceChildren();
+    mount(NO_EXPECTED).click();
+    expect(offered()).toEqual(["Minimum rating", "Type"]);
+    expect(ratings()).toEqual(["Good or better", "Outstanding only"]);
   });
 
   /** Open the pop-out from a figure at this place, in a 768px tall window. */

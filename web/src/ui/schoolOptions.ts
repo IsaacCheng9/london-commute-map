@@ -4,32 +4,51 @@ import {
   type SchoolWalks,
 } from "../worker/types";
 
-// Follow the two halves of a SchoolKey. Data that can answer the "needs"
-// choice can answer the whole group.
+// Follow the two halves of a SchoolKey. Offer each choice only when the data
+// can answer its "needs" key.
 const GROUPS = [
   {
     label: "Minimum rating",
-    needs: "outstanding_any",
-    choices: { good: "Good or better", outstanding: "Outstanding only" },
+    choices: [
+      ["expected", "Expected standard or better", "expected_any"],
+      ["good", "Good or better", "good_any"],
+      ["outstanding", "Outstanding only", "outstanding_any"],
+    ],
   },
   {
     label: "Type",
-    needs: "good_primary",
-    choices: { any: "Any", primary: "Primary", secondary: "Secondary" },
+    choices: [
+      ["any", "Any", "good_any"],
+      ["primary", "Primary", "good_primary"],
+      ["secondary", "Secondary", "good_secondary"],
+    ],
   },
 ] as const;
+const RATING_LABELS: Readonly<Record<string, string>> = {
+  expected: "Expected+",
+  good: "Good+",
+  outstanding: "Outstanding",
+};
 
 export type SchoolTrigger = (walks: SchoolWalks) => HTMLElement | null;
+
+/** Check that the data can answer more than one of a group's choices. */
+function hasChoice(
+  { choices }: (typeof GROUPS)[number],
+  walks: SchoolWalks,
+): boolean {
+  return choices.filter(([, , key]) => walks[key] !== undefined).length > 1;
+}
 
 /** Split the closest choice the data can answer into its rating and type. */
 function resolveChoice(
   walks: SchoolWalks | undefined,
   wanted: SchoolKey,
 ): [string, string] | undefined {
-  const anyType = `${wanted.split("_")[0]}_any` as SchoolKey;
-  const key = [wanted, anyType, DEFAULT_SCHOOL_KEY].find(
-    (option) => walks?.[option] !== undefined,
-  );
+  const [rating, type] = wanted.split("_");
+  const key = (
+    [wanted, `${rating}_any`, `good_${type}`, DEFAULT_SCHOOL_KEY] as SchoolKey[]
+  ).find((option) => walks?.[option] !== undefined);
   return key?.split("_") as [string, string] | undefined;
 }
 
@@ -46,7 +65,7 @@ export function describeSchool(
   const [rating, type] = choice;
   const mins = walks![choice.join("_") as SchoolKey]!;
   return {
-    label: `School (${rating === "good" ? "Good+" : "Outstanding"}${type === "any" ? "" : `, ${type}`})`,
+    label: `School (${RATING_LABELS[rating]}${type === "any" ? "" : `, ${type}`})`,
     value:
       mins === null ? "none within 5 km" : mins === 0 ? "<1m" : `${mins}m`,
   };
@@ -87,13 +106,13 @@ export function createSchoolOptions(
     '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 5h6.5M12.5 5H14M2 11h1.5M7.5 11H14"/><circle cx="10.5" cy="5" r="2"/><circle cx="5.5" cy="11" r="2"/></svg>';
 
   let walks: SchoolWalks = {};
-  const groups = GROUPS.map(({ label, needs, choices }, part) => {
+  const groups = GROUPS.map(({ label, choices }, part) => {
     const group = document.createElement("div");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", label);
     const row = document.createElement("div");
     row.className = "segmented-control segmented-control--bedrooms";
-    const options = Object.entries(choices).map(([value, text]) => {
+    const options = choices.map(([value, text, needs]) => {
       const option = document.createElement("button");
       option.type = "button";
       option.className = "segmented-control__btn";
@@ -105,19 +124,20 @@ export function createSchoolOptions(
         refresh();
         place();
       });
-      return { option, value };
+      return { option, value, needs };
     });
     row.append(...options.map(({ option }) => option));
     group.append(label, row);
     panel.append(group);
-    return { group, needs, options };
+    return { group, options };
   });
 
   function refresh(): void {
     const choice = resolveChoice(walks, getKey());
-    groups.forEach(({ group, needs, options }, part) => {
-      group.hidden = walks[needs] === undefined;
-      for (const { option, value } of options) {
+    groups.forEach(({ group, options }, part) => {
+      group.hidden = !hasChoice(GROUPS[part]!, walks);
+      for (const { option, value, needs } of options) {
+        option.hidden = walks[needs] === undefined;
         const active = choice?.[part] === value;
         option.classList.toggle("is-active", active);
         option.setAttribute("aria-pressed", String(active));
@@ -162,8 +182,6 @@ export function createSchoolOptions(
 
   return (latest) => {
     walks = latest;
-    return GROUPS.some(({ needs }) => walks[needs] !== undefined)
-      ? button
-      : null;
+    return GROUPS.some((group) => hasChoice(group, walks)) ? button : null;
   };
 }

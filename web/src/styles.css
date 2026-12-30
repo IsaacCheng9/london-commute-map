@@ -2822,6 +2822,11 @@ span:has(+ .school-options-btn) {
   margin: 3px 0 8px;
 }
 
+/* Stack the ratings, whose names are too long to share a row. */
+.school-options [aria-label="Minimum rating"] .segmented-control {
+  grid-auto-flow: row;
+}
+
 /* Focus Accessibility */
 button:focus-visible,
 input:focus-visible,
@@ -3600,8 +3605,9 @@ select:focus-visible {
     padding: 0;
   }
 
+  /* Fit "(Outstanding)" and its school options button on one line. */
   .comparison-table__corner {
-    width: 86px;
+    width: 98px;
   }
 
   .comparison-col {
