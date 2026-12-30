@@ -333,7 +333,6 @@ export interface NeighbourhoodSummary {
   readonly boroughName?: string;
   readonly outcode?: string;
   readonly councilTaxBandDGbp?: number;
-  readonly councilTaxMonthlyGbp?: number;
   readonly parkWalkMins?: number;
   readonly supermarketWalkMins?: number;
   readonly gymWalkMins?: number;
@@ -341,6 +340,15 @@ export interface NeighbourhoodSummary {
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;
   readonly pm25Ugm3?: number;
+}
+
+/** Return rounded monthly Band D council tax from an annual GBP figure. */
+export function getMonthlyCouncilTaxGbp(
+  bandDGbp: number | undefined,
+): number | null {
+  return bandDGbp !== undefined && Number.isFinite(bandDGbp) && bandDGbp > 0
+    ? Math.round(bandDGbp / 12)
+    : null;
 }
 
 export interface QuickCheckTrips {

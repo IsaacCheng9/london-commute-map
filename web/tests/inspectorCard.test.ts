@@ -1457,7 +1457,6 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         boroughName: "Wandsworth",
         outcode: "SW11",
         councilTaxBandDGbp: 1015,
-        councilTaxMonthlyGbp: 85,
         parkWalkMins: 0,
         supermarketWalkMins: 2,
         gymWalkMins: 6,
@@ -1547,7 +1546,6 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         medianRent1BedGbp: 0,
         neighbourhood: {
           councilTaxBandDGbp: 2010,
-          councilTaxMonthlyGbp: 168,
           gigabitPct: 88,
           medianDownloadMbps: 145,
         },

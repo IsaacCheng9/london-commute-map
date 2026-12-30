@@ -2789,7 +2789,6 @@ export class LondonDemoEngine {
         boroughName: nbProfile.boroughName,
         outcode: nbProfile.outcode,
         councilTaxBandDGbp: nbProfile.councilTaxBandDGbp,
-        councilTaxMonthlyGbp: Math.round(nbProfile.councilTaxBandDGbp / 12),
         parkWalkMins,
         supermarketWalkMins,
         gymWalkMins,

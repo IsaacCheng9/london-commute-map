@@ -11,6 +11,7 @@ import {
   formatClockMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
+  getMonthlyCouncilTaxGbp,
   getRentForBand,
   isHomebound,
   resolveCommuteTimes,
@@ -623,15 +624,10 @@ export class HexInspectorCard {
     activeRent: number,
   ): HTMLElement | null {
     const bandD = neighbourhood.councilTaxBandDGbp;
-    if (bandD === undefined || !Number.isFinite(bandD) || bandD <= 0) {
+    const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
+    if (bandD === undefined || monthlyTax === null) {
       return null;
     }
-    const monthlyTax =
-      neighbourhood.councilTaxMonthlyGbp !== undefined &&
-      Number.isFinite(neighbourhood.councilTaxMonthlyGbp) &&
-      neighbourhood.councilTaxMonthlyGbp > 0
-        ? neighbourhood.councilTaxMonthlyGbp
-        : Math.round(bandD / 12);
     const hasRent = Number.isFinite(activeRent) && activeRent > 0;
 
     const section = document.createElement("section");

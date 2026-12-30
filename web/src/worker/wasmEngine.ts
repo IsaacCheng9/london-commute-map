@@ -742,12 +742,7 @@ export class WasmEngine {
     const summary: NeighbourhoodSummary = {
       ...(boroughRaw ? { boroughName: boroughRaw } : {}),
       ...(outcodeRaw ? { outcode: outcodeRaw } : {}),
-      ...(bandD > 0
-        ? {
-            councilTaxBandDGbp: bandD,
-            councilTaxMonthlyGbp: Math.round(bandD / 12),
-          }
-        : {}),
+      ...(bandD > 0 ? { councilTaxBandDGbp: bandD } : {}),
       ...(parkRaw < NEIGHBOURHOOD_NO_DATA_U8 ? { parkWalkMins: parkRaw } : {}),
       ...(shopRaw < NEIGHBOURHOOD_NO_DATA_U8
         ? { supermarketWalkMins: shopRaw }

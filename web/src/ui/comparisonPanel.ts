@@ -1,4 +1,3 @@
-import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import {
   RELIABILITY_MODES,
@@ -7,6 +6,7 @@ import {
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
   getModeMinutes,
+  getMonthlyCouncilTaxGbp,
   getRentForBand,
   type CommuteTimes,
   type EngineSource,
@@ -50,7 +50,7 @@ export interface ComparisonPanelViewState {
   readonly trip: WeekdayTrip;
   readonly times: CommuteTimes;
   readonly rentBedrooms: RentBedroomBand;
-  readonly maxRentGbp?: number;
+  readonly maxRentGbp: number;
   readonly coupleMode: boolean;
   readonly pinALabel: string;
   readonly pinBLabel: string;
@@ -823,25 +823,9 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    const monthlyTaxes = entries.map(({ exp }) => {
-      const nb = exp?.neighbourhood;
-      if (!nb) return null;
-      if (
-        nb.councilTaxMonthlyGbp !== undefined &&
-        Number.isFinite(nb.councilTaxMonthlyGbp) &&
-        nb.councilTaxMonthlyGbp > 0
-      ) {
-        return nb.councilTaxMonthlyGbp;
-      }
-      if (
-        nb.councilTaxBandDGbp !== undefined &&
-        Number.isFinite(nb.councilTaxBandDGbp) &&
-        nb.councilTaxBandDGbp > 0
-      ) {
-        return Math.round(nb.councilTaxBandDGbp / 12);
-      }
-      return null;
-    });
+    const monthlyTaxes = entries.map(({ exp }) =>
+      getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
+    );
     const monthlyTotals = entries.map((_, index) => {
       const rent = rents[index] ?? null;
       const tax = monthlyTaxes[index] ?? null;
@@ -1270,12 +1254,11 @@ export class ComparisonPanel {
     }
 
     // 5. Property listing links row: shown when any pinned area has a valid outcode.
-    const maxRentGbp = view.maxRentGbp ?? MAX_RENT_UNCAPPED_GBP;
     const linksByEntry = entries.map(({ exp }) =>
       buildPropertyLinks(
         exp?.neighbourhood?.outcode,
         view.rentBedrooms,
-        maxRentGbp,
+        view.maxRentGbp,
       ),
     );
     if (linksByEntry.some((links) => links.length > 0)) {

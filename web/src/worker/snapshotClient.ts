@@ -734,7 +734,7 @@ export function parseNeighbourhoodBinary(
     throw new Error("LCMN string table count must be >= 1.");
   }
 
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const stringTable: string[] = [];
   let prevSlice: Uint8Array | null = null;
   for (let idx = 0; idx < strCount; idx += 1) {

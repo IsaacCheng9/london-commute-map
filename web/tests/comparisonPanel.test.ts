@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import {
   ComparisonPanel,
   findBestMin,
@@ -111,6 +112,7 @@ function makeViewState(
     trip: "morning",
     times: DEFAULT_COMMUTE_TIMES,
     rentBedrooms: "1bed",
+    maxRentGbp: MAX_RENT_UNCAPPED_GBP,
     coupleMode: false,
     pinALabel: "King's Cross",
     pinBLabel: "Canary Wharf",
@@ -1038,7 +1040,6 @@ describe("ComparisonPanel", () => {
               boroughName: "Wandsworth",
               outcode: "SW11",
               councilTaxBandDGbp: 1015,
-              councilTaxMonthlyGbp: 85,
               parkWalkMins: 4,
               supermarketWalkMins: 2,
               gymWalkMins: 6,
@@ -1057,7 +1058,6 @@ describe("ComparisonPanel", () => {
               boroughName: "Islington",
               outcode: "N1",
               councilTaxBandDGbp: 2010,
-              councilTaxMonthlyGbp: 168,
               parkWalkMins: 0,
               supermarketWalkMins: 3,
               gymWalkMins: 4,

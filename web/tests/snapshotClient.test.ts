@@ -2348,6 +2348,17 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       parseNeighbourhoodBinary(
         buildRawLcmn({
           ...oneHexBase,
+          // count = 1, entry 0 = 3-byte UTF-8 BOM (must not be silently stripped to "")
+          rawStringTableBytes: new Uint8Array([1, 0, 3, 0xef, 0xbb, 0xbf]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/string_table\[0\]/i);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
           stringTable: ["", "", "SW11"],
         }),
       ),
