@@ -12,7 +12,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
 | [`crime build`](#street-crime) | Builds `crime.bin`, normalised Greater London street crime rates | No |
-| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v2), Greater London council tax, amenities, schools, GP/hospitals, broadband and air quality | No |
+| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v3), Greater London council tax, amenities, schools, GP/hospitals, broadband and air quality | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
 | [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
@@ -244,7 +244,7 @@ uv run commute-etl crime build \
 
 ## Neighbourhood Data
 
-Build `neighbourhood.bin` (`LCMN` v2, 27 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms/GPs/hospitals, Ofsted Good/Outstanding state schools, Ofcom Connected Nations broadband and Defra PCM air quality (NO2 and PM2.5):
+Build `neighbourhood.bin` (`LCMN` v3, 32 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms/GPs/hospitals, Ofsted Good/Outstanding state schools, Ofcom Connected Nations broadband and Defra PCM air quality (NO2 and PM2.5):
 
 ```bash
 uv run commute-etl neighbourhood build \
@@ -259,9 +259,33 @@ uv run commute-etl neighbourhood build \
 ```
 
 - `--onspd-path` enables borough, outcode, council tax (`--council-tax-source`, defaulting to MHCLG Table 10) and broadband (`--broadband-coverage-source`, defaulting to Ofcom Connected Nations, plus optional `--broadband-performance-source`). When omitted, those layers are skipped and only OSM amenities (`--osm-path`), optional Ofsted schools (`--ofsted-csv`, if coordinates are embedded) and Defra PCM air quality (`--no2-source` / `--pm25-source`) are populated.
-- `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest Good/Outstanding school.
-- `--format-version` defaults to `2` (`LCMN` v2); pass `--format-version 1` to emit a legacy 24-byte/hex `LCMN` v1 binary.
-- `LCMN` v2 stores a 16-byte header (`<4sHHII`), 27 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data) and a UTF-8 string table.
+- `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest school for two minimum ratings (Good or better, and Outstanding only) and three types (any, primary and secondary). See [school ratings and types](#school-ratings-and-types).
+- `--format-version` defaults to `3` (`LCMN` v3); pass `2` or `1` to emit an older 27-byte/hex or 24-byte/hex file. A website deployed before v3 support can't read v3 files, so deploy the website first.
+- `LCMN` v3 stores a 16-byte header (`<4sHHII`), 32 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 5 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary and Outstanding secondary) and a UTF-8 string table.
+
+### School Ratings and Types
+
+A school's rating comes from the first of these that Ofsted has judged:
+
+| Judgement | Good or better | Outstanding only |
+| --- | --- | --- |
+| `Curriculum and teaching` (report cards since November 2025) | `Strong standard` or `Exceptional` | `Exceptional` |
+| `Overall effectiveness` | Good or Outstanding | Outstanding |
+| `Quality of education` | Good or Outstanding | Outstanding |
+| `Ungraded inspection overall outcome` | `School remains Good` or `Outstanding`, `Standards maintained`, or `Improved significantly` | `School remains Outstanding` |
+
+Ofsted only lists an ungraded inspection beside a grade when the inspection came later, so for Outstanding only:
+
+- `Standards maintained` keeps an existing Outstanding grade
+- `Some aspects not as strong` cancels it
+- `Standards maintained` with no grade in the file doesn't count, because it could describe a Good school. This leaves out some schools whose Outstanding grade is from before September 2019
+
+Types follow the `Ofsted phase` column:
+
+- Infant, junior and first schools are primary, and middle schools follow the phase Ofsted gives them
+- All-through schools count as both primary and secondary. Ofsted files them under Secondary, so `Statutory lowest age` (7 or under) identifies them
+- Nursery, special and alternative provision schools, and sixth forms that start at 16, only count towards any type
+- Files without a phase column still build, with the primary and secondary columns left blank
 
 ## Packaging and Publishing Snapshots
 
@@ -286,7 +310,7 @@ uv run commute-etl snapshot build \
 - Pass one or more `--osm` extracts (repeatable) or a pre-built `--walks-bin`; add `--build-cycles` (requires `--osm`) or a pre-built `--cycles-bin` to include `h3_cycles.bin`.
 - Add `--build-buses` (requires `--tfl-archive`), or pass pre-built `--buses-timetable-bin` and `--buses-walks-bin` together, to bundle `timetable_buses.bin` (rail plus H3 Res-9 stop-clustered TfL buses with calibrated `"Bus"` delay profiles) and `h3_walks_buses.bin` (baseline rail walks plus 1-ring bus walks), setting `"hasBuses": true` in `manifest.json` and extending the rent hex filter union to bus-unlocked hexes. When passing pre-built bus binaries, provide the same rail delay inputs that were used to build them so delay profile IDs stay aligned.
 - Add `--build-crime` (optionally with `--police-source`, `--population-source`, `--crime-cache-dir` and `--crime-months`) or a pre-built `--crime-bin` to bundle `crime.bin` (`LCMC` v1) across the union of walk, cycle and bus hex grids, setting `"hasCrime": true` and a `"crime"` provenance entry in `manifest.json`.
-- Add `--build-neighbourhood` (reusing `--osm` and `--postcodes` automatically, or overriding with `--neighbourhood-osm`, `--neighbourhood-onspd`, `--neighbourhood-ofsted-csv`, `--neighbourhood-council-tax-source`, `--neighbourhood-no2-source`, `--neighbourhood-pm25-source`, `--neighbourhood-broadband-coverage-source`, `--neighbourhood-broadband-performance-source` and `--neighbourhood-cache-dir`; when multiple `--osm` extracts are given without `--neighbourhood-osm`, only the first `--osm` extract is used for neighbourhood amenities) or a pre-built `--neighbourhood-bin` to bundle `neighbourhood.bin` (`LCMN` v2 by default, or v1 when pre-built) across the union of walk, cycle and bus hex grids, setting `"hasNeighbourhood": true` and a `"neighbourhood"` provenance entry in `manifest.json`.
+- Add `--build-neighbourhood` (reusing `--osm` and `--postcodes` automatically, or overriding with `--neighbourhood-osm`, `--neighbourhood-onspd`, `--neighbourhood-ofsted-csv`, `--neighbourhood-council-tax-source`, `--neighbourhood-no2-source`, `--neighbourhood-pm25-source`, `--neighbourhood-broadband-coverage-source`, `--neighbourhood-broadband-performance-source` and `--neighbourhood-cache-dir`; when multiple `--osm` extracts are given without `--neighbourhood-osm`, only the first `--osm` extract is used for neighbourhood amenities) or a pre-built `--neighbourhood-bin` to bundle `neighbourhood.bin` (`LCMN` v3 by default, or v1/v2 when pre-built) across the union of walk, cycle and bus hex grids, setting `"hasNeighbourhood": true` and a `"neighbourhood"` provenance entry in `manifest.json`.
 - Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`. Without delay inputs, `delays.bin` holds only the built-in fallback profiles for modes in the timetable (Tram, River Bus and, with `--build-buses`, Bus); without housing inputs, `rents.bin` is valid but empty.
 - `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
 

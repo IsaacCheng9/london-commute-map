@@ -3189,7 +3189,7 @@ def test_build_snapshot_includes_trams_and_river_bus_with_fallback_delays(
     assert no_inputs.delays_num_profiles == 2
 
 
-def test_build_snapshot_wires_ofsted_schools_into_neighbourhood_v2(
+def test_build_snapshot_wires_ofsted_schools_into_neighbourhood_v3(
     tmp_path: Path,
 ) -> None:
     """Pass the Ofsted CSV through and report school coverage and source."""
@@ -3218,7 +3218,7 @@ def test_build_snapshot_wires_ofsted_schools_into_neighbourhood_v2(
     assert result.neighbourhood_hospital_hexes == 0
     assert "Ofsted" in result.manifest.sources["neighbourhood"]
     payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
-    assert struct.unpack_from("<H", payload, 4) == (2,)
+    assert struct.unpack_from("<H", payload, 4) == (3,)
 
 
 def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(
