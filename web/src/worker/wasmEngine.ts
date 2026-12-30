@@ -660,7 +660,10 @@ export class WasmEngine {
       leg.route_name,
       leg.from_stop_id,
       leg.to_stop_id,
-    )?.map((stop) => this.stopNames.get(stop) ?? "");
+    )
+      ?.map((stop) => this.stopNames.get(stop) ?? "")
+      // National Rail trains call at an arrival and a departure stop in turn.
+      .filter((name, index, names) => name !== names[index - 1]);
   }
 
   private resolveEffectiveAccessMode(mode?: AccessMode): AccessMode {

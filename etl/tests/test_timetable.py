@@ -930,6 +930,40 @@ def test_trains_use_official_change_times(
     assert ("A (Mildmay)", "A (Mildmay)") not in walks
 
 
+def test_changes_between_nearby_stations_include_the_street_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Add both platform walks, but not the change time inside one station."""
+    # E is a 1-minute walk from A.
+    monkeypatch.setitem(_STATIONS, "S5", ("E", 51.5005))
+    _, walks = _rail_walks(
+        *(
+            _with_change_mins(_trip(line, line, calls, mode="National Rail"), 9)
+            for line, calls in (
+                ("Southern", [("S1", 480), ("S3", 490)]),
+                ("Thameslink", [("S5", 480), ("S3", 490)]),
+            )
+        ),
+        _with_change_mins(_trip("V", "Victoria", [("S5", 480), ("S3", 490)]), None),
+    )
+    assert walks["A (Southern)", "E (Thameslink)"] == {3 + 1 + 3}
+    assert walks["A (Southern)", "E (Victoria)"] == {3 + 1 + 2}
+    assert walks["A (Southern)", "A (Southern)"] == {9}
+
+
+def test_deep_elizabeth_line_platforms_keep_their_longer_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the usual platform time where it beats a third of the change time."""
+    monkeypatch.setitem(_STATIONS, "S5", ("Tottenham Court Road", 51.560))
+    calls = [("S5", 480), ("S3", 490)]
+    _, walks = _rail_walks(
+        _with_change_mins(_trip("E", "Elizabeth", calls, mode="elizabeth"), 5)
+    )
+    assert walks["Tottenham Court Road", "Tottenham Court Road (Elizabeth)"] == {4}
+    assert walks["C", "C (Elizabeth)"] == {2}
+
+
 def test_national_rail_trains_arrive_and_depart_at_separate_stops() -> None:
     """Make changes within an operator a walk, but keep through trains as fast."""
     train = _trip(

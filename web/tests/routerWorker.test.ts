@@ -839,13 +839,18 @@ describe("routerWorker message handler", () => {
         ),
       ),
     );
-    const stopNames = ["Canary Wharf", "King's Cross St. Pancras", "Angel"];
+    const stopNames = [
+      "Canary Wharf",
+      "King's Cross St. Pancras",
+      "Angel",
+      "King's Cross St. Pancras",
+    ];
     const wasmEngine = new WasmEngine(
       {
         default: async () => undefined,
         WasmRouter: {
           from_snapshots: () => ({
-            num_stops: () => 3,
+            num_stops: () => 4,
             num_hexes: () => 2,
             stop_name: (id: number) => stopNames[id],
             load_cycles: vi.fn(),
@@ -886,14 +891,20 @@ describe("routerWorker message handler", () => {
       },
       { ...makeMockBundle(), timetableBytes },
     );
-    const { legs } = wasmEngine.explainHex(
-      second,
-      "p90",
-      "morning",
-      hubToPinInput(getOfficeHub("kings_cross")),
-      null,
-    );
-    expect(legs[0]?.viaStops).toEqual(["King's Cross St. Pancras"]);
+    const viaStops = () =>
+      wasmEngine.explainHex(
+        second,
+        "p90",
+        "morning",
+        hubToPinInput(getOfficeHub("kings_cross")),
+        null,
+      ).legs[0]?.viaStops;
+    expect(viaStops()).toEqual(["King's Cross St. Pancras"]);
+    // Name a station once if trains arrive and depart at separate stops.
+    wasmEngine["routeStops"] = new Map([
+      ["R", [Uint16Array.of(0, 1, 3, 2)]],
+    ]);
+    expect(viaStops()).toEqual(["King's Cross St. Pancras"]);
   });
 
   it("labels non-zero entrance-to-platform legs as Station entry/exit and preserves coordinates", async () => {

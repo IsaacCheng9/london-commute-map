@@ -95,7 +95,14 @@ _REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
         "location_type",
         "parent_station",
     ),
-    "transfers": ("from_stop_id", "from_trip_id", "to_trip_id", "transfer_type"),
+    "transfers": (
+        "from_stop_id",
+        "to_stop_id",
+        "from_trip_id",
+        "to_trip_id",
+        "transfer_type",
+        "min_transfer_time",
+    ),
     "trips": ("route_id", "service_id", "trip_id"),
 }
 # The real feed unpacks to about 254 MB. Refuse to fill memory with far more.
@@ -170,6 +177,10 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
                 )
         tables["feed_info"] = tables["feed_info"].select(
             pl.col("feed_start_date", "feed_end_date").str.to_date("%Y%m%d")
+        )
+        # Fail here if a time cannot be read, while an older feed can be tried.
+        tables["transfers"] = tables["transfers"].with_columns(
+            pl.col("min_transfer_time").cast(pl.Int32)
         )
     except (
         KeyError,
