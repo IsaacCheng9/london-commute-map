@@ -84,7 +84,7 @@ DEFAULT_BROADBAND_PERFORMANCE_URL: str | None = None
 MAX_ODS_CONTENT_BYTES = 50 * 1024 * 1024
 MAX_OFCOM_NESTED_ZIP_BYTES = 200 * 1024 * 1024
 MAX_OFCOM_CSV_BYTES = 200 * 1024 * 1024
-# Full-UK ONSPD CSV extracts are around 1.5 GB uncompressed; cap at 2 GiB.
+# ONSPD November 2026 UK CSV is 1.48 GB uncompressed; cap at 2 GiB.
 MAX_ONSPD_CSV_BYTES = 2 * 1024 * 1024 * 1024
 
 # 32 London Boroughs + City of London in ONS E09000001..E09000033 order.
@@ -181,7 +181,7 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
 _BOROUGH_BY_LOWER = {name.lower(): name for name in GREATER_LONDON_LOCAL_AUTHORITIES}
 _OUTCODE_RE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?$")
 _POSTCODE_AREA_RE = re.compile(r"^([A-Z]{1,2})\d")
-_POSTCODE_AREA_FILE_RE = re.compile(r"_([A-Z]{1,2})\.csv$", re.IGNORECASE)
+_OFCOM_AREA_FILE_RE = re.compile(r"_([A-Z]{1,2})\.csv$", re.IGNORECASE)
 _OFCOM_RES_TOKEN_RE = re.compile(r"(?:^|[_\-/])res(?:$|[_\-/.])", re.IGNORECASE)
 _GYM_KEYWORD_RE = re.compile(r"\b(?:gym|fitness|weightlifting)\b", re.IGNORECASE)
 _BOROUGH_PREFIX_RE = re.compile(
@@ -1069,40 +1069,6 @@ def _read_onspd_csv(
             out.append(record)
 
 
-def _select_london_onspd_zip_members(archive: zipfile.ZipFile) -> list[str]:
-    """Select London ONSPD Data/multi_csv shards, else fall back to full CSV.
-
-    Official ONS ONSPD archives bundle both a roughly 1.5 GB full-UK CSV and
-    per-postcode-area shards under Data/multi_csv/. Reading only the 22
-    LONDON_POSTCODE_AREAS shards skips most non-London postcodes.
-    """
-    london_shards: list[str] = []
-    for info in archive.infolist():
-        name = info.filename
-        if (
-            info.is_dir()
-            or not name.lower().endswith(".csv")
-            or _is_macos_metadata_entry(name)
-        ):
-            continue
-        dir_parts = [
-            part.lower()
-            for part in posixpath.dirname(name).strip("/").split("/")
-            if part
-        ]
-        if len(dir_parts) < 2 or dir_parts[-2:] != ["data", "multi_csv"]:
-            continue
-        area_match = _POSTCODE_AREA_FILE_RE.search(posixpath.basename(name))
-        if (
-            area_match is not None
-            and area_match.group(1).upper() in LONDON_POSTCODE_AREAS
-        ):
-            london_shards.append(name)
-    if london_shards:
-        return sorted(london_shards)
-    return _select_onspd_zip_members(archive)
-
-
 def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
     """Load live Greater London postcode centroids from ONSPD CSV/ZIP/Parquet.
 
@@ -1168,7 +1134,7 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
     try:
         if is_zip:
             with zipfile.ZipFile(path, "r") as archive:
-                for member in _select_london_onspd_zip_members(archive):
+                for member in _select_onspd_zip_members(archive):
                     with (
                         _open_bounded_zip_member(
                             archive, member, MAX_ONSPD_CSV_BYTES, "ONSPD CSV"
@@ -1503,7 +1469,7 @@ def _iter_ofcom_csv_streams(path: Path) -> Iterator[io.TextIOBase]:
         matched = [
             name
             for name in candidates
-            if (area_match := _POSTCODE_AREA_FILE_RE.search(posixpath.basename(name)))
+            if (area_match := _OFCOM_AREA_FILE_RE.search(posixpath.basename(name)))
             is not None
             and area_match.group(1).upper() in LONDON_POSTCODE_AREAS
         ]

@@ -1340,8 +1340,9 @@ def test_zip_decompression_size_limits_rejected(
     with pytest.raises(ValueError, match="exceeds limit"):
         load_ofcom_broadband_coverage(outer_zip)
 
-    # 3. Oversized ONSPD CSV inside ZIP (default 2 GiB cap and small cap).
-    assert nb_mod.MAX_ONSPD_CSV_BYTES == 2 * 1024 * 1024 * 1024
+    # 3. Oversized ONSPD CSV inside ZIP (default cap and small cap).
+    # ONSPD November 2026 UK CSV is 1,484,728,512 bytes uncompressed.
+    assert nb_mod.MAX_ONSPD_CSV_BYTES > 1_484_728_512
     onspd_zip = tmp_path / "onspd_big.zip"
     with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -1727,43 +1728,47 @@ def test_outer_london_postcode_areas_bromley_tn16_coverage(tmp_path: Path) -> No
     assert stats["broadband_hexes"] == 1
 
 
-def test_onspd_zip_prefers_london_multi_csv_shards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_onspd_zip_preserves_neighbouring_commuter_outcodes(
+    tmp_path: Path,
 ) -> None:
-    """Read only London multi_csv shards, skipping full UK and non-London."""
-    full_csv = "pcds,lat,long,oslaua,doterm\n" + (
-        "EC1A 1BB,51.5173,-0.0972,E09000001,\n" * 25
-    )
-    sw_csv = "pcds,lat,long,oslaua,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n"
-    tn_csv = "pcds,lat,long,oslaua,doterm\nTN16 3AA,51.3127,0.0329,E09000006,\n"
+    """Read full ONSPD CSV from ZIP so non-London border postcodes remain."""
+    slough_lat, slough_lon = 51.4840, -0.5170
+    ub7_lat, ub7_lon = 51.4840, -0.5047
+    dist_m = haversine_m(slough_lat, slough_lon, ub7_lat, ub7_lon)
+    assert 800.0 < dist_m < POSTCODE_MAX_DIST_M
 
+    full_csv = (
+        "pcds,lat,long,oslaua,doterm\n"
+        f"SL3 0AA,{slough_lat},{slough_lon},E06000039,\n"
+        f"UB7 0AA,{ub7_lat},{ub7_lon},E09000017,\n"
+    )
+    ub_shard_csv = (
+        f"pcds,lat,long,oslaua,doterm\nUB7 0AA,{ub7_lat},{ub7_lon},E09000017,\n"
+    )
     onspd_zip = tmp_path / "ONSPD_NOV_2026.zip"
     with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("Data/ONSPD_NOV_2026_UK.csv", full_csv)
-        zf.writestr("Data/multi_csv/ONSPD_NOV_2026_UK_SW.csv", sw_csv)
-        zf.writestr("data/multi_csv/onspd_nov_2026_uk_tn.csv", tn_csv)
-        # Non-London shard and macOS entries would fail parsing if opened.
-        zf.writestr("Data/multi_csv/ONSPD_NOV_2026_UK_AB.csv", "not,a,valid,header\n")
-        zf.writestr(
-            "__MACOSX/Data/multi_csv/ONSPD_NOV_2026_UK_E.csv",
-            "corrupt_macos_entry\n",
-        )
-        zf.writestr(
-            "Data/multi_csv/._ONSPD_NOV_2026_UK_W.csv",
-            "corrupt_appledouble\n",
-        )
+        zf.writestr("Data/multi_csv/ONSPD_NOV_2026_UK_UB.csv", ub_shard_csv)
 
-    # Cap below full_csv size so opening Data/ONSPD_NOV_2026_UK.csv fails.
-    monkeypatch.setattr(nb_mod, "MAX_ONSPD_CSV_BYTES", 256)
-    rows = load_onspd_postcodes(onspd_zip)
-    by_pc = {row.postcode_norm: row for row in rows}
-    assert set(by_pc) == {"SW47AB", "TN163AA"}
-    assert by_pc["SW47AB"].borough_name == "Wandsworth"
-    assert by_pc["TN163AA"].borough_name == "Bromley"
+    ct_csv = tmp_path / "council_tax.csv"
+    ct_csv.write_text("Authority,Band D\nHillingdon,1950.00\n", encoding="utf-8")
 
-    # Without multi_csv shards, fall back to Data/ONSPD_NOV_2026_UK.csv.
-    fallback_zip = tmp_path / "ONSPD_fallback.zip"
-    with zipfile.ZipFile(fallback_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Data/ONSPD_NOV_2026_UK.csv", sw_csv)
-    fallback_rows = load_onspd_postcodes(fallback_zip)
-    assert [row.postcode_norm for row in fallback_rows] == ["SW47AB"]
+    slough_hex = _hex(slough_lat, slough_lon)
+    hillingdon_hex = _hex(ub7_lat, ub7_lon)
+    tbl, _stats = build_neighbourhood_table(
+        target_hexes=[slough_hex, hillingdon_hex],
+        council_tax_source=ct_csv,
+        onspd_path=onspd_zip,
+        osm_path=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
+    assert by_hex[slough_hex]["outcode"] == "SL3"
+    assert by_hex[slough_hex]["borough_name"] == ""
+    assert by_hex[slough_hex]["council_tax_band_d_gbp"] == 0
+    assert by_hex[hillingdon_hex]["outcode"] == "UB7"
+    assert by_hex[hillingdon_hex]["borough_name"] == "Hillingdon"
+    assert by_hex[hillingdon_hex]["council_tax_band_d_gbp"] == 1950
