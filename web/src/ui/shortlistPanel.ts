@@ -677,20 +677,26 @@ export class ShortlistPanel {
     if (this.sortBy === next) {
       return;
     }
+    if (this.handlers.onSortChange) {
+      this.handlers.onSortChange(next);
+      return;
+    }
     this.sortBy = next;
     this.syncSortButtons();
     this.recomputeAndRender();
-    this.handlers.onSortChange?.(next);
   }
 
   private setMaxCrimePer1k(next: number | null): void {
     if (this.maxCrimePer1k === next) {
       return;
     }
+    if (this.handlers.onMaxCrimeChange) {
+      this.handlers.onMaxCrimeChange(next);
+      return;
+    }
     this.maxCrimePer1k = next;
     this.syncCrimeFilterButtons();
     this.recomputeAndRender();
-    this.handlers.onMaxCrimeChange?.(next);
   }
 
   private syncSortButtons(): void {

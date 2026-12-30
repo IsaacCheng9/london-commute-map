@@ -23,8 +23,7 @@ export const H3_RES9_AREA_KM2 = 0.1053325;
 export const MAX_RENT_UNCAPPED_GBP = 4000;
 
 /**
- * Residential crime rate filter presets (offences per 1,000 residents/yr),
- * aligned with CRIME_RAMP_STOPS.
+ * Preset maximum residential crime caps (offences per 1,000 residents/year).
  */
 export const MAX_CRIME_FILTER_OPTIONS = [50, 80, 110] as const;
 
