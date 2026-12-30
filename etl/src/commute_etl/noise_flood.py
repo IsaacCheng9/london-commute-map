@@ -26,7 +26,7 @@ NOISE_FLOOD_PATH = Path(__file__).with_name("noise_flood.csv.gz")
 NO_DATA = 255
 
 # Cover commuter towns up to 62 km from Charing Cross, in British National Grid
-# kilometres. Areas outside both the rectangle and the circle read as unknown.
+# kilometres. Areas outside the circle read as unknown.
 _X_MIN_KM, _X_MAX_KM, _Y_MIN_KM, _Y_MAX_KM = 465, 595, 115, 245
 _CENTRE_KM, _RADIUS_KM = (530, 180.4), 62
 _RINGS = 9
