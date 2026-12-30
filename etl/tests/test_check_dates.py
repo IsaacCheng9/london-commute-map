@@ -72,6 +72,11 @@ def test_reports_timetables_over_four_weeks_old(
     assert check_dates.main(["2027-01-27", "--timetables", str(end)]) == 1
     assert "timetables is from 2026-12-29" in capsys.readouterr().out
 
+    # Accept tomorrow, but report a later date instead of calling it new.
+    assert check_dates.main(["2026-12-28", "--timetables", str(end)]) == 0
+    assert check_dates.main(["2026-12-27", "--timetables", str(end)]) == 1
+    assert "in the future" in capsys.readouterr().out
+
 
 @pytest.mark.parametrize("content", [None, b"<html>Forbidden</html>", b""])
 def test_fails_when_it_cannot_date_the_timetables(

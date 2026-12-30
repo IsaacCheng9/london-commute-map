@@ -53,6 +53,8 @@ def find_overdue(root: Path, today: date) -> tuple[list[str], int]:
 def find_old_timetables(archive: Path, today: date) -> list[str]:
     """Return a GitHub error if TfL made the archive over four weeks ago.
 
+    A date in the future is an error too, because it would hide the real age.
+
     Read the dates TfL gave the files inside, because uploading an old archive
     again would make the upload date look new. They are listed at the end of a
     zip, so the rest of it can be missing.
@@ -64,6 +66,12 @@ def find_old_timetables(archive: Path, today: date) -> list[str]:
     """
     with zipfile.ZipFile(archive) as contents:
         made = date(*max(info.date_time for info in contents.infolist())[:3])
+    # Allow a day, because zip dates have no time zone.
+    if made > today + timedelta(days=1):
+        return [
+            f"::error::The stored copy of TfL's timetables is dated {made}, in "
+            "the future, so its age is unknown. See docs/hosting.md"
+        ]
     if today - made <= _MAX_TIMETABLE_AGE:
         return []
     return [
@@ -84,7 +92,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             overdue += find_old_timetables(args.timetables, today)
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
-            overdue.append(f"::error::Cannot date the stored timetables: {exc}")
+            overdue.append(
+                f"::error::Cannot date the stored timetables: {exc}. Check the "
+                "download step above, then see docs/hosting.md"
+            )
     print("\n".join(overdue) or f"Nothing is due a check ({total} groups).")
     # Finding no comments at all means that this script looked in the wrong place.
     return 1 if overdue or not total else 0
