@@ -37,6 +37,7 @@ import {
   isHomebound,
   resolveCommuteTimes,
   type AccessMode,
+  type AreaFigures,
   type CommuteTimes,
   type CrimeSummary,
   type HexCommuteCell,
@@ -860,6 +861,25 @@ export class WasmEngine {
       ...(pm25Raw > 0 ? { pm25Ugm3: pm25Raw / 10 } : {}),
     };
     return Object.keys(summary).length > 0 ? summary : undefined;
+  }
+
+  /** Collect the figures behind the school, park and air limits. */
+  public getAreaFigures(): AreaFigures | undefined {
+    const nb = this.neighbourhood;
+    if (!nb) return undefined;
+    // Leave out a column that is blank everywhere, so a limit on it shows as
+    // unavailable instead of hiding all of London.
+    const hasParks = nb.parkWalkMins.some((v) => v < NEIGHBOURHOOD_NO_DATA_U8);
+    const hasNo2 = nb.no2Ugm3X10.some((v) => v > 0);
+    if (!hasParks && !hasNo2 && this.schoolColumns.length === 0) {
+      return undefined;
+    }
+    return {
+      h3Indexes: nb.hexH3Indices,
+      ...(hasParks ? { parkWalkMins: nb.parkWalkMins } : {}),
+      schoolWalkMins: Object.fromEntries(this.schoolColumns),
+      ...(hasNo2 ? { no2Ugm3X10: nb.no2Ugm3X10 } : {}),
+    };
   }
 
   /** Time quick trips from an area without routing to the workplaces. */

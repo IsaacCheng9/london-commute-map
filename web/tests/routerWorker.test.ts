@@ -606,6 +606,7 @@ describe("routerWorker message handler", () => {
       hasCycles: true,
       hasBuses: false,
       hasCrime: true,
+      areaFigures: expect.objectContaining({ h3Indexes: expect.any(Array) }),
       transitNetwork: expect.objectContaining({
         lines: expect.objectContaining({ type: "FeatureCollection" }),
         stations: expect.objectContaining({ type: "FeatureCollection" }),
@@ -660,6 +661,7 @@ describe("routerWorker message handler", () => {
       hasCycles: true,
       hasBuses: false,
       hasCrime: true,
+      areaFigures: expect.objectContaining({ h3Indexes: expect.any(Array) }),
       transitNetwork: expect.objectContaining({
         lines: expect.objectContaining({ type: "FeatureCollection" }),
         stations: expect.objectContaining({ type: "FeatureCollection" }),
@@ -7043,15 +7045,17 @@ describe("routerWorker message handler", () => {
     expect(expOther.neighbourhood?.hospitalWalkMins).toBeUndefined();
 
     // Offer only the choices each kind of file can answer.
-    const schoolWalks = (patch: Partial<NeighbourhoodSnapshot>) =>
+    const engineWith = (patch: Partial<NeighbourhoodSnapshot>) =>
       new WasmEngine(
         {
           default: async () => undefined,
           WasmRouter: { from_snapshots: () => router },
         },
         { ...bundle, neighbourhood: { ...bundle.neighbourhood!, ...patch } },
-      ).explainHex(homeHex, "p90", "morning", pinA, null).neighbourhood
-        ?.schoolWalks;
+      );
+    const schoolWalks = (patch: Partial<NeighbourhoodSnapshot>) =>
+      engineWith(patch).explainHex(homeHex, "p90", "morning", pinA, null)
+        .neighbourhood?.schoolWalks;
     const minutes = (home: number, other = 255) =>
       new Uint8Array(ordered.map((h) => (h === homeHex ? home : other)));
     const blank = minutes(255);
@@ -7112,6 +7116,24 @@ describe("routerWorker message handler", () => {
     // Built without Ofsted data, and version 1.
     expect(schoolWalks({ schoolWalkMins: blank })).toBeUndefined();
     expect(schoolWalks({ schoolWalkMins: undefined })).toBeUndefined();
+
+    // Give the area limits only the columns with something in them.
+    const nb = bundle.neighbourhood!;
+    expect(engineWith({ schoolOptionWalkMins: v3 }).getAreaFigures()).toEqual({
+      h3Indexes: nb.hexH3Indices,
+      parkWalkMins: nb.parkWalkMins,
+      schoolWalkMins: { good_any: nb.schoolWalkMins, ...v3 },
+      no2Ugm3X10: nb.no2Ugm3X10,
+    });
+    const noAir = { no2Ugm3X10: new Uint16Array(ordered.length) };
+    expect(engineWith(noAir).getAreaFigures()).not.toHaveProperty("no2Ugm3X10");
+    expect(
+      engineWith({
+        ...noAir,
+        parkWalkMins: blank,
+        schoolWalkMins: blank,
+      }).getAreaFigures(),
+    ).toBeUndefined();
   });
 
   it("gives demo areas consistent school choices, some without a match", () => {

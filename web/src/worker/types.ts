@@ -390,6 +390,19 @@ export interface NeighbourhoodSummary {
   readonly pm25Ugm3?: number;
 }
 
+/**
+ * Figures behind the school, park and air limits, one entry per area in the
+ * order of h3Indexes. A column the data cannot answer is left out.
+ */
+export interface AreaFigures {
+  readonly h3Indexes: readonly string[];
+  /** Minutes on foot, or 255 when none is in range. */
+  readonly parkWalkMins?: Uint8Array;
+  readonly schoolWalkMins: Readonly<Partial<Record<SchoolKey, Uint8Array>>>;
+  /** Tenths of a microgram per cubic metre, or 0 when unknown. */
+  readonly no2Ugm3X10?: Uint16Array;
+}
+
 /** Return rounded monthly Band D council tax from an annual GBP figure. */
 export function getMonthlyCouncilTaxGbp(
   bandDGbp: number | undefined,
@@ -579,6 +592,7 @@ export type WorkerResponse =
       readonly hasCycles?: boolean;
       readonly hasBuses?: boolean;
       readonly hasCrime?: boolean;
+      readonly areaFigures?: AreaFigures;
       readonly transitNetwork?: TransitNetworkOverlay;
       readonly notice?: string;
     }

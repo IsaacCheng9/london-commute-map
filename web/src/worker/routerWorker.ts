@@ -26,7 +26,7 @@ export interface RouterWorkerDeps {
     LondonDemoEngine,
     "computeIsochrone" | "explainHex" | "quickCheckTrips"
   > &
-    Partial<Pick<LondonDemoEngine, "getTransitNetwork">>;
+    Partial<Pick<LondonDemoEngine, "getTransitNetwork" | "getAreaFigures">>;
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
   readonly loadBusSnapshots?: (
     baseUrl: string,
@@ -211,6 +211,7 @@ export function createRouterWorkerHandler(
             railEngine !== null
               ? initResult.transitNetwork
               : demoEngine.getTransitNetwork?.();
+          const areaFigures = (railEngine ?? demoEngine).getAreaFigures?.();
           deps.postMessage({
             type: "INIT_READY",
             requestId: message.requestId,
@@ -218,6 +219,7 @@ export function createRouterWorkerHandler(
             hasCycles: railEngine ? railEngine.hasCycles : true,
             hasBuses: initResult.hasBuses,
             hasCrime: railEngine ? railEngine.hasCrime : true,
+            ...(areaFigures ? { areaFigures } : {}),
             ...(transitNetwork ? { transitNetwork } : {}),
             notice: snapshotNotice,
           });

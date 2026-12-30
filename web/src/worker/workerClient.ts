@@ -1,5 +1,6 @@
 import type {
   AccessMode,
+  AreaFigures,
   EngineSource,
   HexExplanation,
   IsochroneRequest,
@@ -114,6 +115,7 @@ export interface InitAck {
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
+  readonly areaFigures?: AreaFigures;
   readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
 }
@@ -271,6 +273,9 @@ export class RouterWorkerClient {
               : {}),
             ...(message.hasCrime !== undefined
               ? { hasCrime: message.hasCrime }
+              : {}),
+            ...(message.areaFigures !== undefined
+              ? { areaFigures: message.areaFigures }
               : {}),
             ...(message.transitNetwork !== undefined
               ? { transitNetwork: message.transitNetwork }
