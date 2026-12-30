@@ -2734,6 +2734,9 @@ body {
 .comparison-table-wrap {
   overflow-x: auto;
   overflow-y: auto;
+  /* Chrome would come back from printing further down the table. On screen,
+     rows may then move slightly when something above them changes height. */
+  overflow-anchor: none;
   min-height: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
@@ -5601,14 +5604,41 @@ select:focus-visible {
     inset: auto !important;
   }
 
+  /* Print both when details and the comparison are open, whichever is in
+     front, with the comparison on a page of its own. */
+  .app-shell > .inspector-card {
+    visibility: visible;
+  }
+
+  .inspector-card:not([hidden]) ~ .comparison-panel--expanded {
+    break-before: page;
+  }
+
+  .comparison-panel .comparison-tray {
+    position: static;
+    box-shadow: none;
+    transform: none;
+  }
+
   .figure-info,
   .figure-tip,
   .home-link,
   .inspector-card__actions,
   .school-options-btn,
   .listing-rent,
+  .comparison-toggle,
+  .comparison-tray__actions,
+  .comparison-col__select,
+  .comparison-col__remove,
   .current-home {
     display: none !important;
+  }
+
+  /* Chrome repeats the names on each page only if they aren't buttons. */
+  .comparison-col__head::before {
+    content: attr(data-name);
+    color: var(--ink-primary);
+    font-size: 0.75rem;
   }
 
   /* Print a menu's choice as plain words, and close the gap its button left. */
@@ -5636,16 +5666,12 @@ select:focus-visible {
   }
 
   /* iPhones and portrait paper print the phone layout, where these float over
-     the details and the comparison hangs above the page. */
+     the details. */
   @media (max-width: 768px) {
     .mobile-top-chrome,
     .map-top-pills,
     .about-btn {
       display: none !important;
-    }
-
-    .comparison-panel .comparison-tray {
-      position: static;
     }
   }
 

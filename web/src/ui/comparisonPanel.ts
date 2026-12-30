@@ -802,6 +802,7 @@ export class ComparisonPanel {
 
       const headWrap = document.createElement("div");
       headWrap.className = "comparison-col__head";
+      headWrap.dataset.name = entry.name;
 
       const selectBtn = document.createElement("button");
       selectBtn.type = "button";
@@ -1011,7 +1012,7 @@ export class ComparisonPanel {
           view,
           entries,
           "home",
-          `Compared with home${typical ? " (typical costs)" : ""}`,
+          `Compared with home${typical ? " (its typical costs)" : ""}`,
           values,
         ),
       );

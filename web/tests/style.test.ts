@@ -73,10 +73,23 @@ it("leaves controls that do nothing on paper off the printed page", async () => 
   const hidden = /([^{}]*)\{\s*display: none !important;/.exec(print!)![1]!;
   const listed = hidden.split(",").map((selector) => selector.trim());
   expect(listed).toEqual(
-    expect.arrayContaining([".inspector-card__actions", ".school-options-btn"]),
+    expect.arrayContaining([
+      ".inspector-card__actions",
+      ".school-options-btn",
+      ".comparison-tray__actions",
+      ".comparison-col__select",
+    ]),
   );
+  // An area's name is a button, so print it as plain words instead.
+  expect(print).toMatch(/\.comparison-col__head::before \{\s*content: attr\(data-name\);/);
   expect(print).toMatch(
     /\.label-menu::after,\s*\.fold__summary::after \{\s*content: none !important;/,
+  );
+});
+
+it("keeps the comparison where it was after printing", async () => {
+  expect(await readStylesCss()).toMatch(
+    /\.comparison-table-wrap \{[^}]*overflow-anchor: none;/,
   );
 });
 
@@ -97,7 +110,7 @@ it("prints the phone layout without its floating search bar", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   const [, phone] = print!.split("@media (max-width: 768px)");
   expect(phone).toMatch(/\.mobile-top-chrome,[^{}]*\{\s*display: none !important;/);
-  expect(phone).toMatch(/\.comparison-tray \{\s*position: static;/);
+  expect(print).toMatch(/\.comparison-tray \{\s*position: static;/);
   // Safari stretches grid boxes down the page.
   expect(print).toMatch(/\.horizon-grid \{\s*display: flex;/);
 });

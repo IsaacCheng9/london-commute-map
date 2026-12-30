@@ -299,6 +299,42 @@ describe("a listing's rent in the app", () => {
     expect(readListingRents()).toEqual({ [hexA]: 1650 });
   });
 
+  it("puts the last rent back on Escape before closing anything", async () => {
+    await start(`?cmp=${hexA},${hexB}&hex=${hexA}`);
+    const escape = () =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    const open = () => [
+      !el("#inspector-card").hidden,
+      !el(".comparison-tray").hidden,
+    ];
+    addButton().click();
+    input().value = "165";
+    escape();
+    expect(input().parentElement!.hidden).toBe(true);
+    expect(document.activeElement).toBe(addButton());
+    expect(readListingRents()).toEqual({});
+    expect(open()).toEqual([true, true]);
+
+    typeRent("1,650");
+    for (const typed of ["1,6", "lots", ""]) {
+      input().focus();
+      input().value = typed;
+      escape();
+      expect(input().value).toBe("1,650");
+      expect(document.activeElement).toBe(input());
+      expect(open()).toEqual([true, true]);
+    }
+
+    // Then it closes the panels in turn, as it does elsewhere.
+    escape();
+    expect(open()).toEqual([true, false]);
+    escape();
+    expect(open()).toEqual([false, false]);
+    expect(readListingRents()).toEqual({ [hexA]: 1650 });
+  });
+
   it("says why a rent was refused and keeps using the last one", async () => {
     await start(`?hex=${hexA}`);
     typeRent("1,650 pcm");
@@ -318,6 +354,7 @@ describe("a listing's rent in the app", () => {
   });
 
   it("marks and ranks the rent in the comparison", async () => {
+    setHome(hexB, null);
     await start(`?cmp=${hexA},${hexB}&hex=${hexA}`);
     const best = () =>
       ["rent", "est-total"].map((metric) =>
@@ -330,8 +367,18 @@ describe("a listing's rent in the app", () => {
       expect.not.stringContaining("Listing"),
     ]);
     expect(row("est-total")[0]!.textContent).toContain("Listing's rent + ");
+    expect(row("home").map((cell) => cell.textContent)).toEqual([
+      expect.stringMatching(/\u00a3[\d,]+ a month less \u00b7 Listing's rent$/),
+      "Your home",
+    ]);
+    // Only home's own costs are typical here.
+    expect(text('[data-metric="home"] th')).toBe(
+      "Compared with home (its typical costs)",
+    );
     typeRent("20,000");
     expect(best()).toEqual([[false, true], [false, true]]);
+    useTypical().click();
+    expect(text("#comparison-panel")).not.toContain("Listing's");
   });
 
   it("leaves the map, Top areas and links on typical rents", async () => {

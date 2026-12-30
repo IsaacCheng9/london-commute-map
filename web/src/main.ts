@@ -188,6 +188,11 @@ function isOnePanelViewport(): boolean {
   return isMobileViewport() || isCompactViewport();
 }
 
+function getLayout(): "phone" | "compact" | "wide" {
+  if (isMobileViewport()) return "phone";
+  return isCompactViewport() ? "compact" : "wide";
+}
+
 /** Return whether a control is on screen, assuming so in older browsers. */
 function isShown(el: Element): boolean {
   return (
@@ -1388,6 +1393,8 @@ function bootstrap(): void {
   }
 
   function refreshShownQuickTrips(): void {
+    // Safari can miss the end of a touch if its row is replaced meanwhile.
+    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     const shown = state.explanation && withCurrentPlaces(state.explanation);
     if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
       refreshOpenInspector();
@@ -1576,7 +1583,13 @@ function bootstrap(): void {
     refreshControlPanel();
   }
 
+  let layout = getLayout();
+
   function handleLayoutChange(): void {
+    // Paper is often narrower than the window, but printing must not change
+    // the panels. The screen reports its own layout again afterwards.
+    if (window.matchMedia("print").matches || layout === getLayout()) return;
+    layout = getLayout();
     // Skip controls that were already hidden or removed before the resize.
     const lost = lastFocused;
     const wasShown = lost?.isConnected && !lost.closest("[hidden]");
@@ -1628,7 +1641,10 @@ function bootstrap(): void {
       : state.interactionMode === "drop_b"
         ? "Workplace B"
         : "Workplace A";
-    mapPickText.textContent = `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
+    // The banner's own Cancel button is enough on a touchscreen.
+    mapPickText.textContent = window.matchMedia?.("(pointer: coarse)").matches
+      ? `Tap anywhere on the map to set ${target}`
+      : `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
   }
 
   window.addEventListener("keydown", (event) => {
