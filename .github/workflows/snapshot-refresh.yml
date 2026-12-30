@@ -119,11 +119,11 @@ jobs:
         id: osm_cache
         run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Geofabrik Greater London OSM PBF
+      - name: Cache street map joined from Geofabrik county extracts
         uses: actions/cache@v4
         with:
-          path: .cache/greater-london-latest.osm.pbf
-          key: osm-greater-london-${{ steps.osm_cache.outputs.month }}
+          path: .cache/commuter-belt.osm.pbf
+          key: osm-commuter-belt-${{ steps.osm_cache.outputs.month }}
 
       - name: Cache London crime source archives
         uses: actions/cache@v4
@@ -145,6 +145,18 @@ jobs:
           path: .cache/rail
           key: gb-transit-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gb-transit-
+
+      # The street map of the commuter towns needs about 7 GB, and GitHub's
+      # machines for private repositories only have 8. Some of them freeze when
+      # swapping to a file made with fallocate, so write it in full instead:
+      # https://github.com/actions/runner-images/issues/15576
+      - name: Add swap space
+        run: |
+          sudo dd if=/dev/zero of=/refresh.swap bs=1M count=4096 oflag=direct
+          sudo chmod 600 /refresh.swap
+          sudo mkswap /refresh.swap
+          sudo swapon /refresh.swap
+          free -h
 
       - name: Build and publish routing snapshot
         env:
@@ -174,7 +186,7 @@ jobs:
 
           args=(
             --out-dir ../build/snapshot
-            --osm-cache ../.cache/greater-london-latest.osm.pbf
+            --osm-cache ../.cache/commuter-belt.osm.pbf
             --lookback-days "$LOOKBACK_DAYS"
             --prefix "$SNAPSHOT_PREFIX"
           )

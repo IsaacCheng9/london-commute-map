@@ -1,5 +1,6 @@
 """Unit and end-to-end tests for commute_etl.snapshot."""
 
+import gzip
 import hashlib
 import io
 import json
@@ -17,7 +18,7 @@ import httpx
 import polars as pl
 import pytest
 
-from commute_etl import cli, hsp, r2, snapshot
+from commute_etl import cli, hsp, r2, snapshot, walks
 from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
 from commute_etl.crime import (
     CrimeSourceData,
@@ -882,6 +883,7 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": IMMUTABLE_CACHE_CONTROL,
+            "ContentEncoding": "gzip",
         }
     assert client.upload_log[4][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
@@ -894,11 +896,20 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": LATEST_CACHE_CONTROL,
+            "ContentEncoding": "gzip",
         }
     assert client.upload_log[9][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
         "CacheControl": LATEST_CACHE_CONTROL,
     }
+
+    # The next refresh reads these files back, so it must get the originals.
+    for name in (*SNAPSHOT_BINARY_FILES, "manifest.json"):
+        copy = tmp_path / "copy" / name
+        store.download_file(f"snapshots/latest/{name}", copy)
+        assert copy.read_bytes() == (snap_dir / name).read_bytes()
+    stored = client.objects[("commute-bucket", "snapshots/latest/timetable.bin")]
+    assert gzip.decompress(stored) == (snap_dir / "timetable.bin").read_bytes()
 
 
 def test_publish_snapshot_verifies_head_size_before_uploading_manifest(
@@ -1957,6 +1968,8 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Support single Path and Sequence[Path] --osm in API and CLI."""
+    # One short street is too few homes to map otherwise.
+    monkeypatch.setattr(walks, "_MIN_HOME_CELLS", 1)
     cif_zip = _write_sample_cif_zip(tmp_path / "rail.zip")
     # Split footways across two regional extracts: London (KGX) + Herts (HAT).
     osm_london = tmp_path / "london.osm"
@@ -1982,7 +1995,7 @@ def test_build_snapshot_repeatable_osm_merges_extracts_and_validates(
         '  <way id="20">\n'
         '    <nd ref="101"/>\n'
         '    <nd ref="102"/>\n'
-        '    <tag k="highway" v="footway"/>\n'
+        '    <tag k="highway" v="residential"/>\n'
         "  </way>\n"
         "</osm>\n",
         encoding="utf-8",
@@ -2329,10 +2342,12 @@ def test_build_snapshot_build_cycles_rent_union_and_publish(tmp_path: Path) -> N
     assert client.upload_log[4][1] == {
         "ContentType": BINARY_CONTENT_TYPE,
         "CacheControl": IMMUTABLE_CACHE_CONTROL,
+        "ContentEncoding": "gzip",
     }
     assert client.upload_log[10][1] == {
         "ContentType": BINARY_CONTENT_TYPE,
         "CacheControl": LATEST_CACHE_CONTROL,
+        "ContentEncoding": "gzip",
     }
 
 
@@ -4269,6 +4284,16 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
         SNAPSHOT_NEIGHBOURHOOD_FILE not in key
         for batch in client.delete_log
         for key in batch
+    )
+
+    # places.bin is a gzip file itself, so it must not be packed or unpacked.
+    for name in (SNAPSHOT_NEIGHBOURHOOD_FILE, SNAPSHOT_PLACES_FILE):
+        copy = tmp_path / "copy" / name
+        store.download_file(f"snapshots/latest/{name}", copy)
+        assert copy.read_bytes() == (built_dir / name).read_bytes()
+    assert (
+        client.objects[(bucket, f"snapshots/latest/{SNAPSHOT_PLACES_FILE}")]
+        == (built_dir / SNAPSHOT_PLACES_FILE).read_bytes()
     )
 
     # Rebuild without neighbourhood removes local file and stale R2 keys.

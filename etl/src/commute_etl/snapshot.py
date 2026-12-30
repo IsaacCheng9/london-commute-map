@@ -1,6 +1,7 @@
 """Build, validate, and publish complete routing snapshot bundles to R2."""
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -2648,14 +2649,14 @@ def publish_snapshot(
 ) -> SnapshotPublishResult:
     """Validate and upload a snapshot directory to Cloudflare R2.
 
-    Uploads the binary assets before `manifest.json` and verifies each
-    object's remote byte length immediately via `head_content_length` so
-    readers never observe a manifest pointing at missing or truncated binaries.
-    When publishing a snapshot without cycles, buses, crime, neighbourhood, or
-    places, deletes any stale `h3_cycles.bin`, `timetable_buses.bin`,
-    `h3_walks_buses.bin`, `crime.bin`, `neighbourhood.bin`, and `places.bin`
-    objects under the target prefix(es) after all uploads and size checks
-    complete.
+    Uploads the binary assets, compressed with gzip, before `manifest.json`
+    and verifies each object's remote byte length immediately via
+    `head_content_length` so readers never observe a manifest pointing at
+    missing or truncated binaries. When publishing a snapshot without cycles,
+    buses, crime, neighbourhood, or places, deletes any stale `h3_cycles.bin`,
+    `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`,
+    `neighbourhood.bin`, and `places.bin` objects under the target prefix(es)
+    after all uploads and size checks complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -2695,12 +2696,25 @@ def publish_snapshot(
                 f"Local file changed during publish for {item.local_path}: "
                 f"validated {item.size_bytes} bytes, now {expected_size} bytes"
             )
-        active_store.upload_file(
-            item.local_path,
-            item.key,
-            content_type=item.content_type,
-            cache_control=item.cache_control,
-        )
+        # R2 does not compress binary files, and browsers unpack gzip as they
+        # download, so compress here to cut the wait for the first map.
+        # places.bin is a gzip file already.
+        compress = item.filename not in (SNAPSHOT_PLACES_FILE, SNAPSHOT_MANIFEST_FILE)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            upload_path = item.local_path
+            if compress:
+                upload_path = Path(temp_dir) / item.filename
+                upload_path.write_bytes(
+                    gzip.compress(item.local_path.read_bytes(), mtime=0)
+                )
+                expected_size = upload_path.stat().st_size
+            active_store.upload_file(
+                upload_path,
+                item.key,
+                content_type=item.content_type,
+                cache_control=item.cache_control,
+                content_encoding="gzip" if compress else None,
+            )
         remote_size = active_store.head_content_length(item.key)
         if remote_size != expected_size:
             raise RuntimeError(

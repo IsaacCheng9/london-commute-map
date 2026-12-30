@@ -1,5 +1,6 @@
 """Unit tests for commute_etl.r2."""
 
+import gzip
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -197,6 +198,18 @@ def test_r2_store_upload_download_and_head(tmp_path: Path) -> None:
     dest = tmp_path / "nested" / "out" / "sample.bin"
     store.download_file("tfl/raw/statuses/dt=2026-04-01/120000.parquet", dest)
     assert dest.read_bytes() == b"hello-r2-parquet"
+
+    # Unpack snapshot files, but not places.bin, which is itself a gzip file.
+    packed = gzip.compress(b"figures")
+    src.write_bytes(packed)
+    for key, expected in (
+        ("snapshots/latest/rents.bin", b"figures"),
+        ("snapshots/latest/places.bin", packed),
+        ("places.bin", packed),
+    ):
+        store.upload_file(src, key)
+        store.download_file(key, dest)
+        assert dest.read_bytes() == expected
 
 
 def test_r2_store_upload_file_passes_extra_args_when_set(tmp_path: Path) -> None:

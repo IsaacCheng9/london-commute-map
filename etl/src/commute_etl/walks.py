@@ -8,7 +8,7 @@ import struct
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Collection, Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -16,6 +16,8 @@ from typing import Any, Literal
 import h3
 import osmium
 import polars as pl
+
+from commute_etl.map_area import in_london
 
 AccessMode = Literal["walk", "cycle"]
 
@@ -120,6 +122,12 @@ _STREET_HIGHWAYS: frozenset[str] = frozenset(
 )
 _MIN_STREET_NODES = 3
 
+# Residential streets show where people live. Outside London, leave out an area
+# unless this many of it and its six neighbours have one, because open country
+# would more than double the map and pass the file format's limit.
+_HOME_HIGHWAYS: frozenset[str] = frozenset({"living_street", "residential"})
+_MIN_HOME_CELLS = 3
+
 _FORBIDDEN_ACCESS_VALUES: frozenset[str] = frozenset({"no", "private"})
 _PERMITTED_FOOT_VALUES: frozenset[str] = frozenset({"yes", "designated", "permissive"})
 _RESTRICTED_FOOT_ALLOW_VALUES: frozenset[str] = frozenset(
@@ -177,12 +185,14 @@ class WalkGraph:
             directed and reversed from direction of travel in cycle mode).
         ways_parsed: Count of routable OSM ways contributing edges.
         street_nodes: OSM node IDs on the kinds of street that most homes front.
+        home_cells: H3 cells that a residential street runs through.
     """
 
     coords: dict[int, tuple[float, float]]
     adj: dict[int, list[tuple[int, float]]]
     ways_parsed: int
     street_nodes: Set[int] = frozenset()
+    home_cells: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,6 +551,7 @@ class _WalkGraphHandler(osmium.SimpleHandler):
         self.adj: dict[int, list[tuple[int, float]]] = {}
         self.street_nodes: set[int] = set()
         self.ways_parsed = 0
+        self.home_cells: set[str] = set()
 
     def _add_directed_edge(self, u: int, v: int, edge_s: float) -> bool:
         """Insert or improve directed edge u -> v without duplicating it.
@@ -566,6 +577,13 @@ class _WalkGraphHandler(osmium.SimpleHandler):
 
     def way(self, w: Any) -> None:
         """Process one OSM way and add routable consecutive node edges."""
+        # Count private streets too, because people still live on them.
+        if w.tags.get("highway") in _HOME_HIGHWAYS:
+            self.home_cells.update(
+                h3.latlng_to_cell(node.lat, node.lon, H3_RESOLUTION)
+                for node in w.nodes
+                if node.location.valid()
+            )
         if self._access_mode == "cycle":
             if not is_cyclable_way(w.tags):
                 return
@@ -735,6 +753,7 @@ def extract_walk_graph(
         adj=handler.adj,
         ways_parsed=handler.ways_parsed,
         street_nodes=handler.street_nodes,
+        home_cells=frozenset(handler.home_cells),
     )
 
 
@@ -1048,6 +1067,39 @@ def _round_access_mins(secs: float) -> int:
     return mins
 
 
+def _cells_to_map(
+    stations: Sequence[Station],
+    reached: Sequence[Mapping[int, int]],
+    home_cells: Collection[str],
+) -> set[int]:
+    """Choose which areas to map, leaving out open country outside London.
+
+    Args:
+        stations: Stations in the same order as `reached`.
+        reached: Areas and minutes within reach of each station.
+        home_cells: H3 cells that a residential street runs through.
+
+    Returns:
+        Every area within reach of a London station, every station's own area,
+        and the other areas that have homes in or next to them.
+    """
+    homes_nearby = Counter(
+        neighbour for cell in home_cells for neighbour in h3.grid_disk(cell, 1)
+    )
+    cells = {
+        h3.str_to_int(cell)
+        for cell, homes in homes_nearby.items()
+        if homes >= _MIN_HOME_CELLS
+    }
+    for station, areas in zip(stations, reached, strict=True):
+        cells.add(
+            h3.str_to_int(h3.latlng_to_cell(station.lat, station.lon, H3_RESOLUTION))
+        )
+        if in_london(station.lat, station.lon):
+            cells.update(areas)
+    return cells
+
+
 def compute_walks_table(
     graph: WalkGraph,
     stations: Sequence[Station],
@@ -1069,7 +1121,8 @@ def compute_walks_table(
     Resolution-9 cell the median access time of its nodes, or only of those on
     streets that homes front when it has at least 3. Nodes past the cutoff
     count towards the median, so a cell is left out when fewer than half of
-    its nodes are within it. A station's own H3 cell is always included.
+    its nodes are within it. A station's own H3 cell is always included. Open
+    country outside London is left out.
 
     Args:
         graph: Pedestrian or bicycle WalkGraph.
@@ -1145,7 +1198,6 @@ def compute_walks_table(
         if cell not in street_cells or node_id in graph.street_nodes
     )
     per_station_hex_mins: list[dict[int, int]] = []
-    all_hexes: set[int] = set()
     snapped_stations = 0
     unsnapped_stations = 0
 
@@ -1202,7 +1254,9 @@ def compute_walks_table(
             for cell_int, secs in hex_secs.items()
         }
         per_station_hex_mins.append(rounded)
-        all_hexes.update(rounded)
+
+    mapped = _cells_to_map(ordered_stations, per_station_hex_mins, graph.home_cells)
+    all_hexes = mapped & set[int]().union(*per_station_hex_mins)
 
     if len(all_hexes) > MAX_HEXES:
         raise ValueError(
@@ -1217,7 +1271,9 @@ def compute_walks_table(
     edge_walk_mins: list[int] = []
     for station_hexes in per_station_hex_mins:
         pairs = sorted(
-            (hex_to_id[cell_int], mins) for cell_int, mins in station_hexes.items()
+            (hex_to_id[cell_int], mins)
+            for cell_int, mins in station_hexes.items()
+            if cell_int in hex_to_id
         )
         for hex_id, mins in pairs:
             edge_hex_ids.append(hex_id)

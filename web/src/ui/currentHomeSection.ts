@@ -56,7 +56,7 @@ export class CurrentHomeSection {
       ? "See how each area compares with where you live now. Kept only in this browser."
       : `${
           homeDetails === "off-map"
-            ? "The map has no station near here, so areas can't be compared with it. "
+            ? "The map doesn't cover this place, so areas can't be compared with it. "
             : ""
         }Kept only in this browser, never in links or saved searches. Reset doesn't remove it.`;
     // Leave a half-typed amount alone when other settings refresh the panel.

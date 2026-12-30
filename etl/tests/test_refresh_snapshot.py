@@ -1491,7 +1491,7 @@ def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
             rs.resolve_walks_input(
                 osm_path=None,
                 osm_cache_path=None,
-                osm_url="https://example.test/london.osm.pbf",
+                osm_urls=("https://example.test/london.osm.pbf",),
                 walks_bin=bad_spec,
                 staging_dir=tmp_path / "s_bad",
             )
@@ -1501,7 +1501,7 @@ def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
     osm_p, walks_p, walks_src = rs.resolve_walks_input(
         osm_path=None,
         osm_cache_path=None,
-        osm_url="https://example.test/london.osm.pbf",
+        osm_urls=("https://example.test/london.osm.pbf",),
         walks_bin=str(local_walks),
         staging_dir=tmp_path / "s_local",
     )
@@ -1513,7 +1513,7 @@ def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
         rs.resolve_walks_input(
             osm_path=None,
             osm_cache_path=None,
-            osm_url="https://example.test/london.osm.pbf",
+            osm_urls=("https://example.test/london.osm.pbf",),
             walks_bin=str(tmp_path / "missing_walks.bin"),
             staging_dir=tmp_path / "s_missing",
         )
@@ -1523,7 +1523,7 @@ def test_resolve_walks_input_rejects_r2_and_handles_local_or_osm(
     osm_p2, walks_p2, walks_src2 = rs.resolve_walks_input(
         osm_path=None,
         osm_cache_path=osm_cache,
-        osm_url="https://example.test/london.osm.pbf",
+        osm_urls=("https://example.test/london.osm.pbf",),
         walks_bin=None,
         staging_dir=tmp_path / "s_osm",
     )
@@ -1548,7 +1548,7 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
     osm_p, walks_p, src = rs.resolve_walks_input(
         osm_path=local_osm,
         osm_cache_path=None,
-        osm_url="https://example.test/greater-london-latest.osm.pbf",
+        osm_urls=("https://example.test/greater-london-latest.osm.pbf",),
         walks_bin=None,
         staging_dir=tmp_path / "s_local_osm",
     )
@@ -1560,7 +1560,7 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
         rs.resolve_walks_input(
             osm_path=tmp_path / "missing.osm",
             osm_cache_path=None,
-            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            osm_urls=("https://example.test/greater-london-latest.osm.pbf",),
             walks_bin=None,
             staging_dir=tmp_path / "s_missing_osm",
         )
@@ -1580,7 +1580,7 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
         p1, w1, s1 = rs.resolve_walks_input(
             osm_path=None,
             osm_cache_path=cache_file,
-            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            osm_urls=("https://example.test/greater-london-latest.osm.pbf",),
             walks_bin=None,
             staging_dir=staging_dir,
             client=client,
@@ -1595,7 +1595,7 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
         p2, w2, s2 = rs.resolve_walks_input(
             osm_path=None,
             osm_cache_path=cache_file,
-            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            osm_urls=("https://example.test/greater-london-latest.osm.pbf",),
             walks_bin=None,
             staging_dir=staging_dir,
             client=client,
@@ -1609,7 +1609,7 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
         p3, w3, s3 = rs.resolve_walks_input(
             osm_path=None,
             osm_cache_path=None,
-            osm_url="https://example.test/greater-london-latest.osm.pbf",
+            osm_urls=("https://example.test/greater-london-latest.osm.pbf",),
             walks_bin=None,
             staging_dir=staging_dir,
             client=client,
@@ -1621,26 +1621,74 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
         assert downloads == 2
 
 
-@pytest.mark.parametrize("cached", [True, False])
+@pytest.mark.parametrize("files", [1, 2])
 def test_resolve_walks_input_waits_for_the_street_map_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: int
 ) -> None:
     """Keep trying for longer than a minute, whatever the random variation."""
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(rs, "download_file", lambda *_, **kw: calls.append(kw))
+
+    def download(_url: str, dest_path: Path, **settings: Any) -> Path:
+        calls.append(settings)
+        dest_path.touch()
+        return dest_path
+
+    monkeypatch.setattr(rs, "download_file", download)
+    monkeypatch.setattr(rs, "merge_osm_extracts", lambda *_: None)
     rs.resolve_walks_input(
         osm_path=None,
-        osm_cache_path=tmp_path / "cache.osm.pbf" if cached else None,
-        osm_url="https://example.test/london.osm.pbf",
+        osm_cache_path=None,
+        osm_urls=["https://example.test/map.osm.pbf"] * files,
         walks_bin=None,
         staging_dir=tmp_path,
     )
-    (call,) = calls
-    waits = [
-        min(call["base_backoff_s"] * 2**attempt, call["max_backoff_s"])
-        for attempt in range(call["max_retries"])
+    assert len(calls) == files
+    for call in calls:
+        waits = [
+            min(call["base_backoff_s"] * 2**attempt, call["max_backoff_s"])
+            for attempt in range(call["max_retries"])
+        ]
+        assert sum(waits) / 2 > 60
+
+
+def test_several_street_maps_are_joined_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Download every county, then reuse the joined file until it is removed."""
+    joined: list[list[str]] = []
+
+    def merge(sources: list[Path], out_path: Path) -> None:
+        joined.append([source.read_text() for source in sources])
+        out_path.write_text("joined")
+
+    monkeypatch.setattr(rs, "merge_osm_extracts", merge)
+    cache_file = tmp_path / "belt.osm.pbf"
+    staging_dir = tmp_path / "stage"
+    staging_dir.mkdir()
+    urls = ("https://example.test/london.osm.pbf", "https://example.test/kent.osm.pbf")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=request.url.path)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        results = [
+            rs.resolve_walks_input(
+                osm_path=None,
+                osm_cache_path=cache_file,
+                osm_urls=urls,
+                walks_bin=None,
+                staging_dir=staging_dir,
+                client=client,
+            )
+            for _ in range(2)
+        ]
+    assert joined == [["/london.osm.pbf", "/kent.osm.pbf"]]
+    assert results == [
+        (cache_file, None, "url:london.osm.pbf and 1 more"),
+        (cache_file, None, "cached:belt.osm.pbf"),
     ]
-    assert sum(waits) / 2 > 60
+    # Free the space for the rest of the build.
+    assert list(staging_dir.iterdir()) == []
 
 
 def test_resolve_rents_input_explicit_r2_local_and_no_reuse(
@@ -1810,7 +1858,7 @@ def test_refresh_snapshot_fails_fast_without_r2_creds_before_downloads(
         rs.refresh_snapshot(
             out_dir=tmp_path / "out",
             tfl_archive_url="https://example.test/timetables.zip",
-            osm_url="https://example.test/london.osm.pbf",
+            osm_urls=("https://example.test/london.osm.pbf",),
             dry_run=False,
             client=client,
         )
@@ -2084,7 +2132,7 @@ def test_refresh_snapshot_validates_inputs_fail_fast_before_downloads(
                 rs.refresh_snapshot(
                     out_dir=tmp_path / "out",
                     tfl_archive_url="https://example.test/timetables.zip",
-                    osm_url="https://example.test/london.osm.pbf",
+                    osm_urls=("https://example.test/london.osm.pbf",),
                     dry_run=True,
                     store=store,
                     client=client,
@@ -2118,7 +2166,7 @@ def test_refresh_snapshot_fails_fast_on_missing_explicit_r2_rents_key(
                 rs.refresh_snapshot(
                     out_dir=tmp_path / "out",
                     tfl_archive_url="https://example.test/timetables.zip",
-                    osm_url="https://example.test/london.osm.pbf",
+                    osm_urls=("https://example.test/london.osm.pbf",),
                     rents_bin=spec,
                     dry_run=True,
                     store=store,
@@ -2553,7 +2601,7 @@ def test_refresh_snapshot_fails_fast_on_invalid_performance_sources(
                 rs.refresh_snapshot(
                     out_dir=tmp_path / "out",
                     tfl_archive_url="https://example.test/timetables.zip",
-                    osm_url="https://example.test/london.osm.pbf",
+                    osm_urls=("https://example.test/london.osm.pbf",),
                     dry_run=True,
                     store=store,
                     client=client,
@@ -4638,7 +4686,7 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
         result = rs.refresh_snapshot(
             out_dir=out_dir,
             tfl_archive_path=archive_path,
-            osm_url="https://osm.example.test/london.osm",
+            osm_urls=("https://osm.example.test/london.osm",),
             build_neighbourhood=True,
             neighbourhood_onspd="r2://reference/onspd.csv",
             neighbourhood_ofsted_csv="r2://reference/ofsted.csv",

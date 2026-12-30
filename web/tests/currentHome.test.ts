@@ -244,7 +244,7 @@ describe("getHomeGaps", () => {
     expect(line(homeAt(hexA))).toBe("Your current home is in this area");
     expect(line(hatfield)).toBe("Comparing with home\u2026");
     expect(line(hatfield, "off-map")).toBe(
-      "Can't compare with home: the map has no station near it",
+      "Can't compare with home: the map doesn't cover it",
     );
     expect(line(hatfield, "failed")).toContain("didn't load");
   });
@@ -525,7 +525,7 @@ describe("current home in the app", () => {
     // Move home off the map while the first home is still loading.
     await searchFor("AL2 1AA");
     const message =
-      "Can't compare with home: the map has no station near it";
+      "Can't compare with home: the map doesn't cover it";
     expect(line()).toBe(message);
     expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
     expect(line()).toBe(message);
@@ -536,10 +536,10 @@ describe("current home in the app", () => {
     store({ ...hatfield, lat: 51.72, lng: -0.33, label: "Farm" });
     await start(`?hex=${hexA}`);
     expect(line()).toBe(
-      "Can't compare with home: the map has no station near it",
+      "Can't compare with home: the map doesn't cover it",
     );
     expect(el(".current-home .snap-caption").textContent).toContain(
-      "no station near here",
+      "doesn't cover this place",
     );
   });
 
@@ -703,7 +703,7 @@ describe("current home in the app", () => {
 
   it.each([
     [true, /than home|as home/],
-    [false, /no station near it/],
+    [false, /doesn't cover it/],
   ])("waits for buses (available: %s) to place home", async (ok, expected) => {
     store(homeAt(hexB));
     let ready = false;
@@ -723,7 +723,7 @@ describe("current home in the app", () => {
     reply({ type: "BUSES_READY", available: ok });
     await answerAll();
     expect(line()).toMatch(expected);
-    expect(note()?.includes("no station")).toBe(!ok);
+    expect(note()?.includes("doesn't cover")).toBe(!ok);
   });
 
   it("keeps the focus in the comparison when home's details arrive", async () => {
@@ -747,7 +747,7 @@ describe("current home in the app", () => {
       data.type === "INIT_READY" ? { ...data, hasBuses: true } : data;
     await start(`?hex=${hexA}`);
     const buses = el<HTMLInputElement>(".bus-toggle input");
-    for (const expected of [/no station near it/, /Comparing with home/]) {
+    for (const expected of [/doesn't cover it/, /Comparing with home/]) {
       buses.click();
       expect(line()).toMatch(expected);
     }

@@ -1,5 +1,6 @@
 """Cloudflare R2 object storage wrapper built on boto3."""
 
+import gzip
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -179,6 +180,7 @@ class R2Store:
         *,
         content_type: str | None = None,
         cache_control: str | None = None,
+        content_encoding: str | None = None,
     ) -> None:
         """Upload a local file to the configured R2 bucket.
 
@@ -188,12 +190,16 @@ class R2Store:
             content_type: Optional HTTP Content-Type header sent via ExtraArgs.
             cache_control: Optional HTTP Cache-Control header sent via
                 ExtraArgs.
+            content_encoding: Optional HTTP Content-Encoding header sent via
+                ExtraArgs, for a file that is already compressed.
         """
         extra_args: dict[str, str] = {}
         if content_type is not None:
             extra_args["ContentType"] = content_type
         if cache_control is not None:
             extra_args["CacheControl"] = cache_control
+        if content_encoding is not None:
+            extra_args["ContentEncoding"] = content_encoding
         if extra_args:
             # Cast keeps S3Client compatible with 3-arg test doubles.
             cast(Any, self._client).upload_file(
@@ -208,7 +214,9 @@ class R2Store:
     def download_file(self, key: str, local_path: Path) -> None:
         """Download an object from R2 to a local file path.
 
-        Creates parent directories for local_path if they do not exist.
+        Creates parent directories for local_path if they do not exist, and
+        unpacks snapshot files, which publish_snapshot compresses. boto3 does
+        not do that itself, unlike a browser.
 
         Args:
             key: Source object key within the bucket.
@@ -216,6 +224,12 @@ class R2Store:
         """
         local_path.parent.mkdir(parents=True, exist_ok=True)
         self._client.download_file(self._config.bucket, key, str(local_path))
+        # Leave places.bin alone, because it is a gzip file itself.
+        if key.endswith(".bin") and Path(key).name != "places.bin":
+            # Older snapshots are not compressed, so check for gzip's marker.
+            data = local_path.read_bytes()
+            if data.startswith(b"\x1f\x8b"):
+                local_path.write_bytes(gzip.decompress(data))
 
     def list_keys(self, prefix: str) -> list[str]:
         """List all object keys matching a prefix using paginated queries.

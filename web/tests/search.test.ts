@@ -5,6 +5,7 @@ import {
   LocationSearch,
   buildLocalPlaces,
   fetchNominatimPlaces,
+  isWithinLondonBounds,
   fetchOutcodePlace,
   fetchPostcodePlace,
   matchLocalPlaces,
@@ -25,7 +26,7 @@ function jsonResponse(body: unknown, ok = true, status = 200): Response {
 function nominatimUrl(query: string): string {
   return (
     `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}` +
-    "&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.0,52.0,0.7,51.0&bounded=1&countrycodes=gb"
+    "&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.05,52.1,0.8,50.92&bounded=1&countrycodes=gb"
   );
 }
 
@@ -440,6 +441,16 @@ describe("search helpers", () => {
     expect(places.some((place) => place.id === "station:stn-brixton")).toBe(
       true,
     );
+  });
+
+  it.each([
+    ["Reading", 51.4588, -0.9718, true],
+    ["Southend-on-Sea", 51.5414, 0.7118, true],
+    ["Luton", 51.8787, -0.42, true],
+    ["Oxford", 51.752, -1.2577, false],
+    ["Brighton", 50.829, -0.1411, false],
+  ])("accepts commuter towns on the map (%s)", (_town, lat, lng, onMap) => {
+    expect(isWithinLondonBounds(lat, lng)).toBe(onMap);
   });
 
   it("resolves London neighbourhoods via Nominatim and filters out-of-London results", async () => {
@@ -1002,7 +1013,7 @@ describe("search helpers", () => {
   it("falls back to firstDisplaySegment when name, street, and area are absent and appends & when nominatimUrl has a query string", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       expect(String(input)).toBe(
-        "https://proxy.example/search?key=1&q=Tower%20Bridge&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.0,52.0,0.7,51.0&bounded=1&countrycodes=gb",
+        "https://proxy.example/search?key=1&q=Tower%20Bridge&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.05,52.1,0.8,50.92&bounded=1&countrycodes=gb",
       );
       return jsonResponse([
         {
@@ -1235,7 +1246,7 @@ describe("LocationSearch UI", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await vi.waitFor(() => {
       expect(host.querySelector(".search-status")?.textContent).toBe(
-        "No matching London locations found.",
+        "No matching places found.",
       );
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1933,7 +1944,7 @@ describe("LocationSearch UI", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await vi.waitFor(() => {
       expect(host.querySelector(".search-status")?.textContent).toBe(
-        "No matching London locations found.",
+        "No matching places found.",
       );
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1993,7 +2004,7 @@ describe("LocationSearch UI", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(placeItems(host)).toHaveLength(0);
     expect(host.querySelector(".search-status")?.textContent).toBe(
-      "No matching London locations found.",
+      "No matching places found.",
     );
     expect(host.querySelector(".search-remote-action")).toBeNull();
 
@@ -2003,7 +2014,7 @@ describe("LocationSearch UI", () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-status")?.textContent).toBe(
-      "No matching London locations found.",
+      "No matching places found.",
     );
 
     await vi.advanceTimersByTimeAsync(1000);
@@ -3282,7 +3293,7 @@ describe("LocationSearch UI", () => {
 
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       expect(String(input)).toBe(
-        `${customUrl}?q=Peckham&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.0,52.0,0.7,51.0&bounded=1&countrycodes=gb`,
+        `${customUrl}?q=Peckham&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.05,52.1,0.8,50.92&bounded=1&countrycodes=gb`,
       );
       return jsonResponse([
         {

@@ -1088,6 +1088,29 @@ def test_build_snapshot_rejects_output_overwriting_input(tmp_path: Path) -> None
             )
 
 
+@pytest.mark.parametrize("withdrawn", ["", "202207"])
+def test_warns_when_postcodes_leave_out_withdrawn_ones(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, withdrawn: str
+) -> None:
+    """Say when a prepared postcode file would hide some hospitals."""
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\n"
+        "SW4 7AB,51.4618,-0.1384,E09000032,\n"
+        f"SW4 7AC,51.4618,-0.1384,E09000032,{withdrawn}\n",
+        encoding="utf-8",
+    )
+    build_neighbourhood_table(
+        target_hexes=[_hex(51.4618, -0.1384)],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    )
+    assert ("no withdrawn postcodes" in caplog.text) == (not withdrawn)
+
+
 def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     """Default build leaves speed 0, averages gigabit, and falls back."""
     onspd_csv = tmp_path / "onspd.csv"

@@ -2,9 +2,10 @@
 """Automate building and publishing a routing snapshot bundle to R2.
 
 Gathers the TfL TransXChange timetable archive, recent compacted live TfL
-Parquet files from R2, Greater London OSM data (or a pre-built walks binary),
-and optionally reuses an existing rents binary from R2. Builds, validates, and
-publishes the resulting v1 snapshot via `commute_etl.snapshot`.
+Parquet files from R2, OSM data for London and the counties around it (or a
+pre-built walks binary), and optionally reuses an existing rents binary from R2.
+Builds, validates, and publishes the resulting v1 snapshot via
+`commute_etl.snapshot`.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ from commute_etl.crime import (
 )
 from commute_etl.delays import _TABULAR_SUFFIXES, _resolve_tabular_files
 from commute_etl.env import load_dotenv
-from commute_etl.gtfs_rail import count_london_trains
+from commute_etl.gtfs_rail import count_trains
 from commute_etl.housing_prep import (
     DEFAULT_DOWNLOAD_TIMEOUT_S,
     DEFAULT_USER_AGENT,
@@ -56,6 +57,7 @@ from commute_etl.housing_prep import (
     download_file as _housing_download_file,
 )
 from commute_etl.http import _default_jitter
+from commute_etl.map_area import merge_osm_extracts
 from commute_etl.neighbourhood import (
     DEFAULT_BROADBAND_COVERAGE_URL,
     DEFAULT_BROADBAND_PERFORMANCE_URL,
@@ -114,9 +116,15 @@ DEFAULT_TFL_ARCHIVE_URL = (
     "https://tfl.gov.uk/tfl/syndication/feeds/journey-planner-timetables.zip"
 )
 DEFAULT_TFL_R2_FALLBACK_KEY = "inputs/tfl/journey-planner-timetables.zip"
-DEFAULT_OSM_URL = (
+# Every county within reach of the map's furthest stations.
+DEFAULT_OSM_URLS = tuple(
     "https://download.geofabrik.de/europe/united-kingdom/england/"
-    "greater-london-latest.osm.pbf"
+    f"{county}-latest.osm.pbf"
+    for county in (
+        *("greater-london", "bedfordshire", "berkshire", "buckinghamshire"),
+        *("cambridgeshire", "east-sussex", "essex", "hampshire", "hertfordshire"),
+        *("kent", "oxfordshire", "surrey", "west-sussex"),
+    )
 )
 RAIL_FEED_RELEASES_URL = (
     "https://api.github.com/repos/planarnetwork/gb-transit/releases?per_page=10"
@@ -127,9 +135,9 @@ _MAX_RAIL_FEEDS_TO_TRY = 3
 # Allow about four times the size of the real feed, which is 26 MB.
 _MAX_RAIL_DOWNLOAD_BYTES = 100_000_000
 _RAIL_DOWNLOAD_DEADLINE_S = 300.0
-# About 9,000 trains call in London on an ordinary weekday, and at least 1,000
-# of them belong to each of the four busiest operators.
-_MIN_LONDON_TRAINS = 8000
+# About 10,900 trains call in the map's area on an ordinary weekday, and at
+# least 1,200 of them belong to each of the four busiest operators.
+_MIN_TRAINS = 9700
 # Holidays and engineering work cut more trains than this on most dates.
 _ORDINARY_RAIL_SHARE = 0.95
 DEFAULT_LOOKBACK_DAYS = 28
@@ -160,7 +168,7 @@ _MIN_NEWEST_BOROUGHS = 33
 __all__ = [
     "DEFAULT_DOWNLOAD_TIMEOUT_S",
     "DEFAULT_LOOKBACK_DAYS",
-    "DEFAULT_OSM_URL",
+    "DEFAULT_OSM_URLS",
     "DEFAULT_OUT_DIR",
     "DEFAULT_TFL_ARCHIVE_URL",
     "DEFAULT_TFL_R2_FALLBACK_KEY",
@@ -531,7 +539,7 @@ def _ordinary_rail_dates(rail_feed: Path, today: date) -> set[date]:
     """
     reach = range(-_MAX_DATE_SEARCH_HORIZON_DAYS, _MAX_DATE_SEARCH_HORIZON_DAYS + 1)
     days = [today + timedelta(days=offset) for offset in reach]
-    trains = count_london_trains(rail_feed, days)
+    trains = count_trains(rail_feed, days)
     ordinary: set[date] = set()
     for weekdays in (range(5), (5,)):
         group = {day: n for day, n in trains.items() if day.weekday() in weekdays}
@@ -766,15 +774,15 @@ def _check_rail_feed(path: Path, today: date) -> None:
 
     Raises:
         ValueError: If no Tuesday in the next six weeks has a normal number of
-            trains in London.
+            trains in the map's area.
     """
     first = _next_day_of_week(today, 1)
-    trains = count_london_trains(path, [first + timedelta(weeks=i) for i in range(6)])
-    if max(trains.values()) < _MIN_LONDON_TRAINS:
+    trains = count_trains(path, [first + timedelta(weeks=i) for i in range(6)])
+    if max(trains.values()) < _MIN_TRAINS:
         raise ValueError(
-            f"Rail feed has at most {max(trains.values())} trains in London on "
-            f"any Tuesday in the six weeks after {today}, expected "
-            f"{_MIN_LONDON_TRAINS} or more"
+            f"Rail feed has at most {max(trains.values())} trains in the map's "
+            f"area on any Tuesday in the six weeks after {today}, expected "
+            f"{_MIN_TRAINS} or more"
         )
 
 
@@ -1249,13 +1257,13 @@ def _reject_r2_walks_spec(spec: str) -> None:
         )
 
 
-def _download_osm(url: str, dest_path: Path, *, client: httpx.Client | None) -> None:
+def _download_osm(url: str, dest_path: Path, *, client: httpx.Client | None) -> Path:
     """Download a street map, waiting out up to three minutes of failures.
 
     GitHub sometimes cannot reach the server for a minute, which the usual few
     seconds of retries do not cover.
     """
-    download_file(
+    return download_file(
         url,
         dest_path,
         client=client,
@@ -1269,7 +1277,7 @@ def resolve_walks_input(
     *,
     osm_path: Path | None,
     osm_cache_path: Path | None,
-    osm_url: str,
+    osm_urls: Sequence[str],
     walks_bin: str | None,
     staging_dir: Path,
     client: httpx.Client | None = None,
@@ -1284,7 +1292,8 @@ def resolve_walks_input(
     Args:
         osm_path: Optional explicit local OSM PBF/XML file.
         osm_cache_path: Optional local cache path for downloaded OSM PBF.
-        osm_url: Remote OSM PBF download URL.
+        osm_urls: Remote OSM PBF download URLs. Several are trimmed to the
+            map's area and joined into one file.
         walks_bin: Optional local path to a pre-built `h3_walks.bin` for
             explicit local testing.
         staging_dir: Local staging directory for downloaded files.
@@ -1314,20 +1323,22 @@ def resolve_walks_input(
             raise ValueError(f"OSM file does not exist: {osm_path}")
         return osm_path, None, f"local:{osm_path.name}"
 
-    if osm_cache_path is not None:
-        if osm_cache_path.is_file() and osm_cache_path.stat().st_size > 0:
-            logger.info("Reusing cached OSM file at %s", osm_cache_path)
-            return osm_cache_path, None, f"cached:{osm_cache_path.name}"
-        _download_osm(osm_url, osm_cache_path, client=client)
-        return (
-            osm_cache_path,
-            None,
-            f"url:{_url_basename(osm_url, 'greater-london-latest.osm.pbf')}",
-        )
-
-    target = staging_dir / _url_basename(osm_url, "greater-london-latest.osm.pbf")
-    _download_osm(osm_url, target, client=client)
-    return target, None, f"url:{target.name}"
+    first_name = _url_basename(osm_urls[0], "greater-london-latest.osm.pbf")
+    target = osm_cache_path if osm_cache_path is not None else staging_dir / first_name
+    if osm_cache_path is not None and target.is_file() and target.stat().st_size > 0:
+        logger.info("Reusing cached OSM file at %s", target)
+        return target, None, f"cached:{target.name}"
+    if len(osm_urls) == 1:
+        _download_osm(osm_urls[0], target, client=client)
+        return target, None, f"url:{first_name}"
+    extracts = [
+        _download_osm(url, staging_dir / f"extract-{index}.osm.pbf", client=client)
+        for index, url in enumerate(osm_urls)
+    ]
+    merge_osm_extracts(extracts, target)
+    for extract in extracts:
+        extract.unlink()
+    return target, None, f"url:{first_name} and {len(osm_urls) - 1} more"
 
 
 def resolve_rents_input(
@@ -2198,7 +2209,7 @@ def refresh_snapshot(
     tfl_operated: str | None = None,
     osm_path: Path | None = None,
     osm_cache: Path | None = None,
-    osm_url: str = DEFAULT_OSM_URL,
+    osm_urls: Sequence[str] = DEFAULT_OSM_URLS,
     walks_bin: str | None = None,
     build_cycles: bool = False,
     build_buses: bool = False,
@@ -2260,7 +2271,7 @@ def refresh_snapshot(
             for TfL Service Operated % data.
         osm_path: Optional local OSM PBF/XML file.
         osm_cache: Optional cache path for downloaded Geofabrik OSM PBF.
-        osm_url: URL for downloading Geofabrik OSM PBF.
+        osm_urls: URLs of the Geofabrik OSM PBFs to download and join.
         walks_bin: Optional local path to a pre-built `h3_walks.bin` for
             testing (R2 specifiers are rejected).
         build_cycles: Build optional `h3_cycles.bin` cycling access shed from
@@ -2787,7 +2798,7 @@ def refresh_snapshot(
         resolved_osm, resolved_walks_bin, walks_source = resolve_walks_input(
             osm_path=osm_path,
             osm_cache_path=osm_cache,
-            osm_url=osm_url,
+            osm_urls=osm_urls,
             walks_bin=walks_bin,
             staging_dir=staging_dir,
             client=client,
@@ -3648,9 +3659,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--osm-url",
-        type=str,
-        default=DEFAULT_OSM_URL,
-        help=f"Geofabrik OSM PBF URL (default: {DEFAULT_OSM_URL}).",
+        action="append",
+        help=(
+            "Geofabrik OSM PBF URL, repeated to join several (default: Greater "
+            f"London and the {len(DEFAULT_OSM_URLS) - 1} counties around it)."
+        ),
     )
     parser.add_argument(
         "--walks-bin",
@@ -3919,7 +3932,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tfl_operated=tfl_operated or None,
             osm_path=args.osm,
             osm_cache=args.osm_cache,
-            osm_url=args.osm_url,
+            osm_urls=args.osm_url or DEFAULT_OSM_URLS,
             walks_bin=args.walks_bin,
             build_cycles=args.build_cycles,
             build_buses=args.build_buses,
