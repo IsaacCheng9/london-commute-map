@@ -1,0 +1,406 @@
+#![forbid(unsafe_code)]
+
+//! Compare the engine with a slow search that tries every minute and train.
+
+use router_core::fixtures::TimetableBuilder;
+use router_core::monte_carlo::{Xoshiro256StarStar, plan_and_simulate};
+use router_core::raptor::{
+    CHOICE_MINS, DEFAULT_MAX_ROUNDS, QueryMode, RaptorQuery, SAME_STOP_BUS_TRANSFER_MINS,
+    SAME_STOP_RAIL_TRANSFER_MINS, TRIP_CANCELLED, UNREACHABLE, run_raptor,
+    run_raptor_first_arrival, time_day,
+};
+use router_core::snapshot::{
+    DelayTable, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode, WINDOW_WEEKDAY_AM,
+};
+
+const NETWORKS: u16 = 60;
+const STOPS: u16 = 8;
+/// Time by which to arrive, or from which to leave. Every trip in the made-up
+/// timetables runs within an hour of it, so that no limit of the engine's
+/// changes an answer.
+const TIME: u16 = 500;
+
+/// Build a small network with loops, skipped stops, and walks of 1 to 6 minutes.
+fn build_random_network(rng: &mut Xoshiro256StarStar) -> Timetable {
+    let mut builder = TimetableBuilder::new();
+    for stop in 0..STOPS {
+        builder.add_stop(format!("Stop {stop}"));
+    }
+    for _ in 0..rng.next_bounded_u16(8) {
+        let (from, to) = (rng.next_bounded_u16(STOPS), rng.next_bounded_u16(STOPS));
+        if from != to {
+            builder.add_transfer(from, to, 1 + rng.next_bounded_u16(6) as u8);
+        }
+    }
+    let modes = [
+        TransitMode::Tube,
+        TransitMode::NationalRail,
+        TransitMode::Bus,
+        TransitMode::RiverBus,
+    ];
+    for route in 0..4 + rng.next_bounded_u16(6) {
+        let mut stops = vec![rng.next_bounded_u16(STOPS)];
+        for _ in 0..=rng.next_bounded_u16(4) {
+            let next = rng.next_bounded_u16(STOPS);
+            if next != stops[stops.len() - 1] {
+                stops.push(next);
+            }
+        }
+        if stops.len() < 2 {
+            continue;
+        }
+        let mode = modes[usize::from(rng.next_bounded_u16(4))];
+        let id = builder.add_route(format!("Route {route}"), mode, route, stops.clone());
+        for _ in 0..=rng.next_bounded_u16(5) {
+            let mut at = TIME - 45 + rng.next_bounded_u16(70);
+            let (mut arrivals, mut departures) = (Vec::new(), Vec::new());
+            for i in 0..stops.len() {
+                if i > 0 && i + 1 < stops.len() && rng.next_bounded_u16(6) == 0 {
+                    arrivals.push(NOT_SERVED);
+                    departures.push(NOT_SERVED);
+                    continue;
+                }
+                arrivals.push(at);
+                at += rng.next_bounded_u16(2);
+                departures.push(at);
+                at += rng.next_bounded_u16(8);
+            }
+            builder.add_trip(
+                id,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                arrivals,
+                departures,
+            );
+        }
+    }
+    builder.build().expect("valid random network")
+}
+
+/// List every stop and minute that someone could arrive at after setting off
+/// from `from`, with or without waiting for their first ride.
+fn all_arrivals(
+    tt: &Timetable,
+    delays: &[u16],
+    from: u16,
+    leave: u16,
+    rides: u8,
+    can_wait: bool,
+) -> Vec<(u16, u16)> {
+    let best = vec![UNREACHABLE; tt.num_stops()];
+    // The first minute to board a train, and a bus or boat, at each stop.
+    let mut ready = [best.clone(), best.clone()];
+    let reach = |stop: u16, at: u16, waits: [u16; 2], ready: &mut [Vec<u16>; 2]| {
+        let (peers, walks) = tt.transfers_from(stop.into());
+        let mut arrivals = vec![(stop, at)];
+        for i in 0..2 {
+            let ready = &mut ready[i][usize::from(stop)];
+            *ready = (*ready).min(at + waits[i]);
+        }
+        for (&peer, &walk) in peers.iter().zip(walks) {
+            let at = at + u16::from(walk);
+            arrivals.push((peer, at));
+            for ready in ready.iter_mut() {
+                ready[usize::from(peer)] = ready[usize::from(peer)].min(at);
+            }
+        }
+        arrivals
+    };
+    let mut found = reach(from, leave, [0, 0], &mut ready);
+    let mut before = std::mem::replace(&mut ready, [best.clone(), best]);
+    for ride in 0..rides {
+        for route in 0..tt.num_routes() {
+            let stops = tt.stops_of_route(route);
+            let is_surface = matches!(
+                tt.route_transit_mode(route),
+                TransitMode::Bus | TransitMode::RiverBus
+            );
+            let to_bus = SAME_STOP_BUS_TRANSFER_MINS;
+            let waits = if is_surface {
+                [to_bus, to_bus]
+            } else {
+                [SAME_STOP_RAIL_TRANSFER_MINS, to_bus]
+            };
+            for trip in tt.trips_of_route(route) {
+                if delays[trip] == TRIP_CANCELLED {
+                    continue;
+                }
+                let (arrivals, departures) = tt.trip_stop_times(trip);
+                let mut on_board = false;
+                for (i, &stop) in stops.iter().enumerate() {
+                    if arrivals[i] == NOT_SERVED {
+                        continue;
+                    }
+                    if on_board {
+                        found.extend(reach(stop, arrivals[i] + delays[trip], waits, &mut ready));
+                    }
+                    let ready = before[usize::from(is_surface)][usize::from(stop)];
+                    let departure = departures[i] + delays[trip];
+                    on_board |= ready == departure || ready < departure && (can_wait || ride > 0);
+                }
+            }
+        }
+        before.clone_from(&ready);
+    }
+    found
+}
+
+/// Return the first arrival at `to` after setting off from `from`.
+fn first_arrival(tt: &Timetable, delays: &[u16], trip: [u16; 2], leave: u16, rides: u8) -> u16 {
+    let arrivals = all_arrivals(tt, delays, trip[0], leave, rides, true);
+    let at_end = arrivals.iter().filter(|&&(stop, _)| stop == trip[1]);
+    at_end.map(|&(_, at)| at).min().unwrap_or(UNREACHABLE)
+}
+
+/// Return when the journey between `from` and `to` should leave and arrive,
+/// with and without choosing the shortest one near the chosen time.
+fn plan_slowly(
+    tt: &Timetable,
+    mode: QueryMode,
+    [from, to]: [u16; 2],
+    rides: u8,
+) -> [Option<(u16, u16)>; 2] {
+    let on_time = vec![0; tt.num_trips()];
+    let mut journeys = Vec::new();
+    for leave in TIME - 90..=TIME + 90 {
+        for (stop, at) in all_arrivals(tt, &on_time, from, leave, rides, false) {
+            let is_in_time = match mode {
+                QueryMode::ArriveBy => at <= TIME,
+                QueryMode::DepartAfter => leave >= TIME,
+            };
+            if stop == to && is_in_time {
+                journeys.push((leave, at));
+            }
+        }
+    }
+    let to_work = mode == QueryMode::ArriveBy;
+    let near = journeys.iter().copied().filter(|&(leave, at)| {
+        if to_work {
+            at >= TIME - CHOICE_MINS
+        } else {
+            leave <= TIME + CHOICE_MINS
+        }
+    });
+    // Take the shortest, then the latest to work or the first one home.
+    let shortest = near.min_by_key(|&(leave, at)| (at - leave, if to_work { !at } else { leave }));
+    let first =
+        journeys.iter().copied().min_by_key(
+            |&(leave, at)| {
+                if to_work { (!leave, at) } else { (at, !leave) }
+            },
+        );
+    [shortest.or(first), first]
+}
+
+#[test]
+fn journeys_match_a_slow_exact_search() {
+    let mut rng = Xoshiro256StarStar::seed_from_u64(7);
+    let (mut reached, mut delayed, mut missed) = (0, 0, 0);
+    for _ in 0..NETWORKS {
+        let tt = build_random_network(&mut rng);
+        let work = rng.next_bounded_u16(STOPS);
+        let delays: Vec<u16> = (0..tt.num_trips())
+            .map(|_| match rng.next_bounded_u16(10) {
+                0 => TRIP_CANCELLED,
+                1..=4 => rng.next_bounded_u16(15),
+                _ => 0,
+            })
+            .collect();
+        for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+            for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
+                let query = RaptorQuery {
+                    target_stops: &[work],
+                    mode,
+                    time_mins: TIME,
+                    max_rounds,
+                    window_mask: WINDOW_WEEKDAY_AM,
+                };
+                let planned = run_raptor(&tt, &query).unwrap();
+                let first = run_raptor_first_arrival(&tt, &query).unwrap();
+                let day = time_day(&tt, &query, &delays).unwrap();
+                // Someone delayed may change as often as it takes, unless they
+                // set a limit.
+                let rides = if max_rounds == DEFAULT_MAX_ROUNDS {
+                    9
+                } else {
+                    max_rounds
+                };
+                for home in 0..STOPS {
+                    let (from, to) = match mode {
+                        QueryMode::ArriveBy => (home, work),
+                        QueryMode::DepartAfter => (work, home),
+                    };
+                    let index = usize::from(home);
+                    let [chosen, soonest] = plan_slowly(&tt, mode, [from, to], max_rounds);
+                    let found = (first.departures[index], first.durations[index]);
+                    let expected = soonest.map_or((UNREACHABLE, UNREACHABLE), |(leave, at)| {
+                        (leave, at - leave)
+                    });
+                    assert_eq!(found, expected, "first {mode:?} {from} to {to}");
+                    let Some((leave, arrive)) = chosen else {
+                        assert_eq!(planned.durations[index], UNREACHABLE);
+                        assert_eq!(day[index], UNREACHABLE);
+                        continue;
+                    };
+                    assert_eq!(
+                        (planned.departures[index], planned.durations[index]),
+                        (leave, arrive - leave),
+                        "{mode:?} {from} to {to} with {max_rounds} rides"
+                    );
+                    let late = first_arrival(&tt, &delays, [from, to], leave, rides);
+                    // Never better than planned, even by a late express.
+                    let expected = match late {
+                        UNREACHABLE => UNREACHABLE,
+                        late => late.max(arrive) - leave,
+                    };
+                    assert!(
+                        day[index] >= expected,
+                        "{mode:?} {from} to {to} with {max_rounds} rides on a late day"
+                    );
+                    missed += usize::from(day[index] > expected);
+                    reached += usize::from(from != to);
+                    delayed += usize::from(late != UNREACHABLE && late > arrive);
+                }
+            }
+        }
+    }
+    assert!(reached > 1_000 && delayed > 200, "{reached} {delayed}");
+    // The engine leaves out trains that nobody could catch as planned. Someone
+    // on a late one can end up where a train left out would help.
+    assert!(missed * 500 < reached, "{missed} of {reached} late days");
+}
+
+/// Plan trips between two stops, with trains leaving and arriving at `times`.
+fn plan_line(times: &[[u16; 2]], mode: QueryMode) -> (u16, u16) {
+    let mut builder = TimetableBuilder::new();
+    let (home, office) = (builder.add_stop("Home"), builder.add_stop("Office"));
+    let ends = match mode {
+        QueryMode::ArriveBy => vec![home, office],
+        QueryMode::DepartAfter => vec![office, home],
+    };
+    // Faster trains overtake slower ones, so give each a route of its own.
+    for &[leave, arrive] in times {
+        let line = builder.add_route("Line", TransitMode::NationalRail, 1, ends.clone());
+        let times = vec![leave, arrive];
+        let profile = NO_DELAY_PROFILE;
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+    }
+    let tt = builder.build().unwrap();
+    let query = RaptorQuery {
+        target_stops: &[office],
+        mode,
+        time_mins: 540,
+        max_rounds: DEFAULT_MAX_ROUNDS,
+        window_mask: WINDOW_WEEKDAY_AM,
+    };
+    let planned = run_raptor(&tt, &query).unwrap();
+    let home = usize::from(home);
+    (planned.departures[home], planned.durations[home])
+}
+
+#[test]
+fn people_take_the_shortest_journey_within_half_an_hour() {
+    let to_work = |times: &[[u16; 2]]| plan_line(times, QueryMode::ArriveBy);
+    // The 08:06 from Hatfield takes 38 minutes and the 08:09 takes 51.
+    assert_eq!(to_work(&[[486, 524], [489, 540]]), (486, 38));
+    // Arriving at 08:30 is early enough, and 08:29 is too early.
+    assert_eq!(to_work(&[[500, 510], [489, 540]]), (500, 10));
+    assert_eq!(to_work(&[[499, 509], [489, 540]]), (489, 51));
+    // Of two equal journeys, take the one that arrives last.
+    assert_eq!(to_work(&[[480, 520], [490, 530]]), (490, 40));
+    // When all arrive too early, take the last to leave.
+    assert_eq!(to_work(&[[440, 460], [450, 500]]), (450, 50));
+
+    let to_home = |times: &[[u16; 2]]| plan_line(times, QueryMode::DepartAfter);
+    // Leaving at 09:30 is soon enough, and 09:31 is too late.
+    assert_eq!(to_home(&[[540, 600], [570, 610]]), (570, 40));
+    assert_eq!(to_home(&[[540, 600], [571, 611]]), (540, 60));
+    // Of two equal journeys, take the one that leaves first.
+    assert_eq!(to_home(&[[545, 585], [560, 600]]), (545, 40));
+    // When all leave too late, take the first one home.
+    assert_eq!(to_home(&[[580, 640], [600, 630]]), (600, 30));
+}
+
+#[test]
+fn a_journey_that_arrives_early_does_not_count_the_wait() {
+    // Trains reach the office at 08:43 and 09:13, like a half-hourly line.
+    let mut builder = TimetableBuilder::new();
+    let home = builder.add_stop("Home");
+    let office = builder.add_stop("Office");
+    let line = builder.add_route("Line", TransitMode::NationalRail, 1, vec![home, office]);
+    for departure in [463, 493, 523] {
+        let times = vec![departure, departure + 30];
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
+    }
+    let tt = builder.build().unwrap();
+    let target = [office];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![0],
+        delay_quantiles_s: vec![0, 0, 0, 0, 0, 1200, 1200, 1200, 1200],
+    };
+    let (planned, times) = plan_and_simulate(&tt, &delays, &query, 200, 1).unwrap();
+    let index = usize::from(home);
+    assert_eq!(planned.departure_mins(home, 5), Some(488));
+    assert_eq!(
+        (times.scheduled_mins[index], times.p50_mins[index]),
+        (30, 30)
+    );
+    // The train is 20 minutes late, so it arrives after 09:00 and counts in full.
+    assert_eq!(times.p90_mins[index], 50);
+}
+
+#[test]
+fn a_late_journey_can_use_a_stop_that_nobody_could_start_from() {
+    let mut builder = TimetableBuilder::new();
+    let home = builder.add_stop("Home");
+    let change = builder.add_stop("Change");
+    let detour = builder.add_stop("Detour");
+    let office = builder.add_stop("Office");
+    // The last train from Detour arrives after 08:50, so it has no journey.
+    for (from, to, times) in [
+        (home, change, [480, 500]),
+        (change, office, [502, 520]),
+        (change, detour, [512, 520]),
+        (detour, office, [528, 545]),
+    ] {
+        let line = builder.add_route("Line", TransitMode::Tube, 1, vec![from, to]);
+        let times = times.to_vec();
+        builder.add_trip(
+            line,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            times.clone(),
+            times,
+        );
+    }
+    let tt = builder.build().unwrap();
+    let target = [office];
+    let query = RaptorQuery::arrive_by(&target, 530, WINDOW_WEEKDAY_AM);
+    let planned = run_raptor(&tt, &query).unwrap();
+    assert_eq!(planned.durations[usize::from(home)], 40);
+    assert_eq!(planned.durations[usize::from(detour)], UNREACHABLE);
+    let late = time_day(&tt, &query, &[10, 0, 0, 0]).unwrap();
+    assert_eq!(late[usize::from(home)], 65);
+}
+
+#[test]
+fn the_first_arrival_can_beat_a_walk() {
+    let mut builder = TimetableBuilder::new();
+    let (platform, office) = (builder.add_stop("Platform"), builder.add_stop("Office"));
+    builder.add_transfer(platform, office, 10);
+    let line = builder.add_route("Line", TransitMode::Tube, 1, vec![platform, office]);
+    let times = vec![543, 547];
+    let profile = NO_DELAY_PROFILE;
+    builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+    let tt = builder.build().unwrap();
+    let target = [platform];
+    let query = RaptorQuery::depart_after(&target, 540, WINDOW_WEEKDAY_AM);
+    let first = run_raptor_first_arrival(&tt, &query).unwrap();
+    let office = usize::from(office);
+    assert_eq!(
+        (first.departures[office], first.durations[office]),
+        (543, 4)
+    );
+}

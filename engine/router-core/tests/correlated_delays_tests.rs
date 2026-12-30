@@ -364,35 +364,35 @@ fn frequent_bus_corridor_preserves_p90_tail_and_independent_tube_hedges_better()
         "independent Tube route P90 delta (+{hedged_delta}m) should hedge better than more correlated buses (+{more_buses_delta}m)"
     );
 
-    // 4. Verify the same corridor P90 preservation under Reverse-RAPTOR
-    // (ArriveBy 09:00 = 540) with frequent departures every 2 minutes from
-    // 08:20..08:40 (20m ride time -> scheduled duration 20m).
-    let mut rev_builder = TimetableBuilder::new();
-    let rev_origin = rev_builder.add_stop("Peckham");
-    let rev_dest = rev_builder.add_stop("Bank");
-    let rev_bus = rev_builder.add_route("Bus 63", TransitMode::Bus, 63, vec![rev_origin, rev_dest]);
-    for step in 0..=10u16 {
-        let dep = 500 + step * 2;
-        rev_builder.add_trip(
-            rev_bus,
-            WINDOW_WEEKDAY_AM,
-            0,
-            vec![dep, dep + 20],
-            vec![dep, dep + 20],
-        );
-    }
-    let tt_rev = rev_builder.build().expect("valid arrive-by corridor");
-    let rev_target = [rev_dest];
-    let rev_query = RaptorQuery::arrive_by(&rev_target, 540, WINDOW_WEEKDAY_AM);
-    let mc_rev = run_monte_carlo_sequential(&tt_rev, &delays, &rev_query, num_draws, seed)
-        .expect("arrive-by corridor MC");
-    let rev_origin_idx = usize::from(rev_origin);
-    let rev_sched = mc_rev.scheduled_mins[rev_origin_idx];
-    let rev_p90_delta = mc_rev.p90_mins[rev_origin_idx].saturating_sub(rev_sched);
-    assert_eq!(rev_sched, 20);
+    // 4. To work by 09:00 = 540, people set off for the 08:40, but the buses
+    // before it are late too and still to come. So a bus every 2 minutes hides
+    // most of a shared delay, and one every 10 minutes does not.
+    let p90_delta = |every: u16| {
+        let mut builder = TimetableBuilder::new();
+        let origin = builder.add_stop("Peckham");
+        let dest = builder.add_stop("Bank");
+        let bus = builder.add_route("Bus 63", TransitMode::Bus, 63, vec![origin, dest]);
+        for step in 0..=20 / every {
+            let dep = 500 + step * every;
+            let times = vec![dep, dep + 20];
+            builder.add_trip(bus, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
+        }
+        let tt = builder.build().expect("valid arrive-by corridor");
+        let target = [dest];
+        let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+        let mc = run_monte_carlo_sequential(&tt, &delays, &query, num_draws, seed)
+            .expect("arrive-by corridor MC");
+        assert_eq!(mc.scheduled_mins[usize::from(origin)], 20);
+        mc.p90_mins[usize::from(origin)] - 20
+    };
+    let (frequent, sparse) = (p90_delta(2), p90_delta(10));
     assert!(
-        rev_p90_delta >= 5,
-        "arrive-by frequent bus corridor P90 delta collapsed to +{rev_p90_delta}m (expected >= +5m)"
+        frequent <= 3,
+        "frequent buses should hide delays, got +{frequent}m"
+    );
+    assert!(
+        sparse >= 5,
+        "sparse buses should show delays, got +{sparse}m"
     );
 }
 
