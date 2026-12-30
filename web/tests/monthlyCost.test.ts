@@ -422,7 +422,7 @@ describe("getRouteTravelCost", () => {
   });
 
   it("only lists cheaper pairs between stations it knows", () => {
-    expect(ZONE_1_FARE_PAIRS.size).toBe(166);
+    expect(ZONE_1_FARE_PAIRS.size).toBe(167);
     const names = [...ZONE_1_FARE_PAIRS].flatMap((pair) => pair.split(","));
     expect(names.filter((name) => !getFareZone(name))).toEqual([]);
   });
