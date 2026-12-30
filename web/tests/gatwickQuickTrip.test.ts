@@ -537,24 +537,18 @@ describe("Gatwick estimate text", () => {
     },
   );
 
-  it("shows a dash, or the only known time, in the comparison table", () => {
+  it("shows a dash, the only known time or no route in the comparison table", () => {
     expect(renderTable(explanation(null)).rows("quick-trips")[0]![1]).toBe(
       "24m / 30m / 24m / \u2014",
     );
     expect(renderTable(explanation(74, null)).rows("quick-trips")[0]![1]).toBe(
       "\u2014 / \u2014 / \u2014 / 74m",
     );
-    // Without that row, the added places have to say when they are for.
     const { quickTrips, ...area } = explanation(74);
-    const { root, rows } = renderTable({
+    const { rows } = renderTable({
       ...area,
       quickTrips: { ...quickTrips!, presets: presetTimes({}) },
     });
-    expect(rows("quick-trips")).toEqual([]);
-    expect(
-      [...root.querySelectorAll<HTMLElement>('[data-metric="quick-trip-place"] th')].map(
-        (label) => label.dataset.hint,
-      ),
-    ).toEqual(["weekday by 09:00", "weekday by 09:00"]);
+    expect(rows("quick-trips")[0]![1]).toBe("No route");
   });
 });

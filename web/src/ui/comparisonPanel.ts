@@ -1516,7 +1516,7 @@ export class ComparisonPanel {
         getQuickTripMins(place.times, view.activeMode),
         isAtGatwick(place),
       );
-    // Leave out areas that reach none of the fixed places.
+    // Say it once for areas that reach none of the fixed places.
     const presetTrips = entries.map(({ exp }) => {
       const presets = exp?.quickTrips?.presets ?? [];
       return presets.some(
@@ -1526,19 +1526,19 @@ export class ComparisonPanel {
         : null;
     });
     // Show every row while timing, so that the ones below stay where they are.
-    const awaitsTrips = entries.some(({ exp }) => exp?.quickTripsStatus);
-    const hasTrips = awaitsTrips || entries.some(({ exp }) => exp?.quickTrips);
-    const presetNames = (
-      presetTrips.find((presets) => presets !== null) ??
-      (awaitsTrips ? QUICK_TRIP_PRESETS : undefined)
-    )?.map((place) => place.label + (isAtGatwick(place) ? " est." : ""));
+    const hasTrips = entries.some(
+      ({ exp }) => exp?.quickTrips || exp?.quickTripsStatus,
+    );
+    const presetNames = QUICK_TRIP_PRESETS.map(
+      (place) => place.label + (isAtGatwick(place) ? " est." : ""),
+    );
     const untimedText = ({ exp, cell }: (typeof entries)[number]) =>
       exp?.quickTripsStatus === "failed"
         ? "Not timed"
         : exp || cell !== undefined || view.loading
           ? "\u2026"
           : "Unavailable";
-    if (presetNames) {
+    if (hasTrips) {
       const tr = document.createElement("tr");
       tr.dataset.metric = "quick-trips";
       const labelTh = document.createElement("th");
@@ -1565,7 +1565,7 @@ export class ComparisonPanel {
         } else if (!presets) {
           main.textContent = exp.quickTripsStatus
             ? tripsStatusText[exp.quickTripsStatus]
-            : "\u2014";
+            : "No route";
           main.classList.add("is-muted");
         } else {
           main.textContent = presets
@@ -1591,8 +1591,6 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = formatQuickTripLabel(place.label, view.activeMode);
-      // The row above says it once for them all.
-      if (!presetNames) labelTh.dataset.hint = TRIPS_HINT;
       tr.append(labelTh);
 
       for (const entry of entries) {

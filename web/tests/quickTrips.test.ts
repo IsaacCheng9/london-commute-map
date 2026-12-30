@@ -837,12 +837,12 @@ describe("quick trips in the app", () => {
         lngLat: { lat: 51.5, lng: -0.1 },
       });
     };
-    const failNext = () =>
-      reply({
-        type: "ERROR",
-        requestId: (requests.shift() as { requestId: number }).requestId,
-        message: "Routing failed",
-      });
+    const failNext = () => {
+      const request = requests.shift() as WorkerRequest;
+      const { requestId } =
+        request.type === "COMPUTE_ISOCHRONE" ? request.payload : request;
+      return reply({ type: "ERROR", requestId, message: "Routing failed" });
+    };
 
     beforeEach(() => {
       window.localStorage.removeItem("lcm.openSections.v1");
@@ -961,6 +961,55 @@ describe("quick trips in the app", () => {
         "QUICK_TRIPS",
       ]);
       expect(line()).toMatch(/^Soho/);
+    });
+
+    it("leaves buses out of the question until they have loaded", async () => {
+      await start(`?hex=${hexA}`);
+      press(hexB);
+      await answerAll("QUICK_TRIPS");
+      // Otherwise, switching buses off now would still show times by bus.
+      expect(requests).toMatchObject([{ includeBuses: false }]);
+      await reply({ type: "BUSES_READY", available: true });
+      await answerAll("COMPUTE_ISOCHRONE");
+      requests.push(requests.shift()!);
+      await answerAll("QUICK_TRIPS");
+      expect(requests).toMatchObject([{ includeBuses: true }]);
+    });
+
+    it("stops pinned areas waiting when buses load but the refresh fails", async () => {
+      await start(`?cmp=${hexA}`);
+      el(".comparison-toggle").click();
+      el('[data-access-mode="cycle"]').click();
+      await answerAll("QUICK_TRIPS");
+      const stale = requests.splice(0);
+      await reply({ type: "BUSES_READY", available: true });
+      requests.splice(0, 0, ...stale);
+      await answerAll("COMPUTE_ISOCHRONE");
+      expect(cells("quick-trips")).toEqual([timing]);
+      await failNext();
+      expect(cells("quick-trips")).toEqual(["Could not time trips"]);
+
+      el('[data-access-mode="walk"]').click();
+      await answerAll();
+      expect(cells("saturday-home")).toEqual([minutes]);
+    });
+
+    it("keeps the row, and focus in it, when no fixed place has a route", async () => {
+      const time = engine.quickCheckTrips.bind(engine);
+      vi.spyOn(engine, "quickCheckTrips").mockImplementation((...args) => {
+        const { presets, ...trips } = time(...args);
+        const times = { scheduledMins: null, p50Mins: null, p90Mins: null };
+        return { ...trips, presets: presets.map((p) => ({ ...p, times })) };
+      });
+      await start(`?cmp=${hexA}`);
+      el(".comparison-toggle").click();
+      el('[data-access-mode="cycle"]').click();
+      await answerAll("QUICK_TRIPS");
+      const info = el('tr[data-metric="quick-trips"] .figure-info');
+      info.focus();
+      await answerAll();
+      expect(cells("quick-trips")).toEqual(["No route"]);
+      expect(document.activeElement).toBe(info);
     });
 
     it("keeps waiting, then finishes, when places change meanwhile", async () => {

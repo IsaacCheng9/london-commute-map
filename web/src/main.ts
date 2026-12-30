@@ -1246,7 +1246,10 @@ function bootstrap(): void {
     if (state.loading || isochroneRevision !== revision) {
       return;
     }
-    const { quickTripPlaces, accessMode, maxAccessMins, includeBuses } = state;
+    const { quickTripPlaces, accessMode, maxAccessMins } = state;
+    // Buses can load, or be switched off, before the worker gets to this. Ask
+    // without them until they are ready, when every area is timed again.
+    const includeBuses = state.includeBuses && state.busesReady;
     const held = Object.values(state.comparedExplanations);
     if (state.explanation) held.push(state.explanation);
     const h3Indexes = held
@@ -2206,6 +2209,15 @@ function bootstrap(): void {
         loading: false,
         ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
+        // Their old request is out of date, so stop them waiting for it.
+        comparedExplanations: Object.fromEntries(
+          Object.entries(state.comparedExplanations).map(([id, exp]) => [
+            id,
+            exp.quickTripsStatus
+              ? { ...exp, quickTripsStatus: "failed" as const }
+              : exp,
+          ]),
+        ),
         routingError:
           error instanceof Error ? error.message : "Routing failed.",
       });
