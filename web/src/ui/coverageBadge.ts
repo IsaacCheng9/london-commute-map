@@ -164,7 +164,7 @@ export function describeCoverageGap(
   const verb = missingLabels.length === 1 ? "isn't" : "aren't";
   const presentOrPhrase = joinWithConjunction(presentLabels, "or");
   const article = indefiniteArticleFor(presentOrPhrase);
-  const detail = `${missingPhrase} ${verb} loaded yet, so areas more than a 30-minute walk from ${article} ${presentOrPhrase} station appear blank.`;
+  const detail = `${missingPhrase} ${verb} loaded yet, so areas beyond walking distance of ${article} ${presentOrPhrase} station appear blank.`;
 
   return { label, detail };
 }

@@ -1,6 +1,7 @@
 import { cellToLatLng, gridDisk, latLngToCell } from "h3-js";
 import {
   capWithDirectWalk,
+  directWalkCapMins,
   estimateDirectWalkMins,
   formatDirectWalkDriver,
   getDirectWalkAlternative,
@@ -3059,7 +3060,10 @@ export class LondonDemoEngine {
     const resolvedA = this.resolvePin(request.pinA);
     const resolvedB = request.pinB ? this.resolvePin(request.pinB) : null;
     const accessMode: AccessMode = request.accessMode ?? DEFAULT_ACCESS_MODE;
-    const maxAccessMins = clampMaxAccessMins(request.maxAccessMins);
+    const maxAccessMins = clampMaxAccessMins(
+      request.maxAccessMins,
+      accessMode,
+    );
 
     const tablesA = this.getTablesForTarget(
       resolvedA.snappedStationId,
@@ -3170,7 +3174,10 @@ export class LondonDemoEngine {
   ): HexExplanation {
     const resolvedTimes = resolveCommuteTimes(times);
     const effectiveAccessMode: AccessMode = accessMode ?? DEFAULT_ACCESS_MODE;
-    const resolvedMaxAccessMins = clampMaxAccessMins(maxAccessMins);
+    const resolvedMaxAccessMins = clampMaxAccessMins(
+      maxAccessMins,
+      effectiveAccessMode,
+    );
     const hex = this.hexById.get(h3Index);
     if (!hex) {
       throw new Error(`Unknown H3 cell: ${h3Index}`);
@@ -3792,10 +3799,11 @@ export class LondonDemoEngine {
     const rawSatLate = sat.total;
 
     const directWalk = estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng);
-    const scheduledMins = capWithDirectWalk(rawScheduled, directWalk);
-    const p50Mins = capWithDirectWalk(rawP50, directWalk);
-    const p90Mins = capWithDirectWalk(rawP90, directWalk);
-    const satLateMins = capWithDirectWalk(rawSatLate, directWalk);
+    const walkCap = directWalkCapMins(maxAccessMins);
+    const scheduledMins = capWithDirectWalk(rawScheduled, directWalk, walkCap);
+    const p50Mins = capWithDirectWalk(rawP50, directWalk, walkCap);
+    const p90Mins = capWithDirectWalk(rawP90, directWalk, walkCap);
+    const satLateMins = capWithDirectWalk(rawSatLate, directWalk, walkCap);
 
     const rawActive =
       mode === "scheduled"
@@ -3813,9 +3821,9 @@ export class LondonDemoEngine {
           : mode === "p90"
             ? p90
             : sat;
-    const directWalkAlternative = getDirectWalkAlternative(directWalk);
+    const directWalkAlternative = getDirectWalkAlternative(directWalk, walkCap);
 
-    if (isDirectWalkBetterOrEqual(rawActive, directWalk)) {
+    if (isDirectWalkBetterOrEqual(rawActive, directWalk, walkCap)) {
       return {
         scheduledMins,
         p50Mins,

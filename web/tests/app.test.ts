@@ -3289,6 +3289,31 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("");
   });
 
+  it("walks up to 45 minutes from a link and drops to 30 when switching to cycling", async () => {
+    window.history.replaceState(null, "", "/?walk=60");
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCycles: true,
+    });
+    const slider = el("#max-access-slider") as HTMLInputElement;
+    expect(next("COMPUTE_ISOCHRONE").payload.maxAccessMins).toBe(45);
+    expect(window.location.search).toBe("?walk=45");
+    expect(slider.value).toBe("45");
+
+    el('button[data-access-mode="cycle"]').click();
+    expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+      accessMode: "cycle",
+      maxAccessMins: 30,
+    });
+    expect(window.location.search).toBe("?access=cycle");
+    expect([slider.max, slider.value]).toEqual(["30", "30"]);
+  });
+
   it("coerces accessMode to walk and disables cycle buttons when INIT_READY reports hasCycles: false", async () => {
     window.history.replaceState(null, "", "/?access=cycle&walk=20");
 

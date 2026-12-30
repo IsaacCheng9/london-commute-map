@@ -55,7 +55,8 @@ import {
 } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
-  MAX_ACCESS_MINS,
+  DEFAULT_MAX_ACCESS_MINS,
+  clampMaxAccessMins,
   formatReliabilityLabel,
   hubToPinInput,
   type AccessMode,
@@ -401,7 +402,10 @@ function bootstrap(): void {
       if (effectiveMode === state.accessMode) {
         return;
       }
-      setState({ accessMode: effectiveMode });
+      setState({
+        accessMode: effectiveMode,
+        maxAccessMins: clampMaxAccessMins(state.maxAccessMins, effectiveMode),
+      });
       void recomputeIsochrone();
     },
     onMaxAccessMinsChange: (maxAccessMins: number) => {
@@ -971,7 +975,7 @@ function bootstrap(): void {
         cell.p50Mins === null &&
         cell.p90Mins === null &&
         cell.satLateMins === null &&
-        state.maxAccessMins < MAX_ACCESS_MINS;
+        state.maxAccessMins < DEFAULT_MAX_ACCESS_MINS;
       if (!cell || excludedByAccessLimit) {
         if (!cell && state.engineSource === "demo") {
           locationSearch.setFeedback(

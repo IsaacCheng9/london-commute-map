@@ -1,7 +1,7 @@
-/** Maximum direct door-to-door walk duration (minutes) that can cap or replace transit. */
+/** Default maximum direct door-to-door walk (minutes) that can cap or replace transit. */
 export const DIRECT_WALK_CAP_MINS = 30;
 
-/** Maximum direct door-to-door walk duration (minutes) shown as a walk-only alternative. */
+/** Default maximum duration for a walk-only alternative, in minutes. */
 export const DIRECT_WALK_ALTERNATIVE_MINS = 35;
 
 /** Average pedestrian walking speed in km/h, matching etl/src/commute_etl/timetable.py. */
@@ -11,6 +11,11 @@ export const WALK_SPEED_KMH = 4.8;
 export const WALK_DETOUR_FACTOR = 1.3;
 
 const EARTH_RADIUS_KM = 6371;
+
+/** Let anyone happy to walk over 30 minutes to a station walk that far to work. */
+export function directWalkCapMins(maxAccessMins: number): number {
+  return Math.max(DIRECT_WALK_CAP_MINS, maxAccessMins);
+}
 
 /**
  * Compute straight-line haversine distance in kilometres between two coordinates.
@@ -51,16 +56,14 @@ export function estimateDirectWalkMins(
 }
 
 /**
- * Cap a transit travel time with a direct walk when within DIRECT_WALK_CAP_MINS.
+ * Cap a transit travel time with a direct walk when within capMins.
  */
 export function capWithDirectWalk(
   transitMins: number | null,
   directWalkMins: number | undefined,
+  capMins = DIRECT_WALK_CAP_MINS,
 ): number | null {
-  if (
-    directWalkMins === undefined ||
-    directWalkMins > DIRECT_WALK_CAP_MINS
-  ) {
+  if (directWalkMins === undefined || directWalkMins > capMins) {
     return transitMins;
   }
   return transitMins === null
@@ -73,8 +76,9 @@ export function capWithDirectWalk(
  */
 export function getDirectWalkAlternative(
   directWalkMins: number,
+  capMins = DIRECT_WALK_CAP_MINS,
 ): number | undefined {
-  return directWalkMins <= DIRECT_WALK_ALTERNATIVE_MINS
+  return directWalkMins <= Math.max(DIRECT_WALK_ALTERNATIVE_MINS, capMins)
     ? directWalkMins
     : undefined;
 }
@@ -85,8 +89,9 @@ export function getDirectWalkAlternative(
 export function isDirectWalkBetterOrEqual(
   transitMins: number | null,
   directWalkMins: number,
+  capMins = DIRECT_WALK_CAP_MINS,
 ): boolean {
-  if (directWalkMins > DIRECT_WALK_CAP_MINS) {
+  if (directWalkMins > capMins) {
     return false;
   }
   return transitMins === null || directWalkMins <= transitMins;

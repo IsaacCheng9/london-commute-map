@@ -602,14 +602,19 @@ describe("urlState", () => {
       parseUrlState("?access=walk&walk=30", cycleState),
     ).toEqual(base);
 
-    // Out-of-range walk values clamp to [5, 30].
+    // Walks clamp to [5, 45], and cycling to [5, 30].
     expect(parseUrlState("?walk=0", base).maxAccessMins).toBe(5);
     expect(parseUrlState("?walk=-10", base).maxAccessMins).toBe(5);
-    expect(parseUrlState("?walk=99", base).maxAccessMins).toBe(30);
+    expect(parseUrlState("?cutoff=45", base).maxAccessMins).toBe(30);
+    expect(parseUrlState("?walk=45", base).maxAccessMins).toBe(45);
+    expect(parseUrlState("?walk=99", base).maxAccessMins).toBe(45);
+    expect(parseUrlState("?access=cycle&walk=45", base).maxAccessMins).toBe(30);
+    expect(parseUrlState("?access=both&walk=45", base).maxAccessMins).toBe(30);
 
     // Out-of-range values clamp on serialization too.
     expect(serializeUrlState(withPatch({ maxAccessMins: 2 }))).toBe("?walk=5");
-    expect(serializeUrlState(withPatch({ maxAccessMins: 45 }))).toBe("");
+    expect(serializeUrlState(withPatch({ maxAccessMins: 45 }))).toBe("?walk=45");
+    expect(serializeUrlState(withPatch({ maxAccessMins: 60 }))).toBe("?walk=45");
 
     // Malformed values are ignored.
     for (const invalid of [

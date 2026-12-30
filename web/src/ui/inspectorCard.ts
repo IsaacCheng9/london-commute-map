@@ -1,9 +1,5 @@
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import {
-  DIRECT_WALK_ALTERNATIVE_MINS,
-  DIRECT_WALK_CAP_MINS,
-} from "../worker/directWalk";
-import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_RENT_BEDROOM_BAND,
   RELIABILITY_MODES,
@@ -113,8 +109,7 @@ function legMetricsTooltip(mode: TransitMode): string {
 }
 
 /**
- * Return true when a commuter route is a direct walk with no transit legs and
- * within the direct-walk cap.
+ * Return true when a commuter route is a direct walk with no transit legs.
  */
 export function isDirectWalkOnly(
   legs: readonly RouteLeg[],
@@ -124,7 +119,6 @@ export function isDirectWalkOnly(
   return (
     legs.length === 0 &&
     directWalkMins !== undefined &&
-    directWalkMins <= DIRECT_WALK_CAP_MINS &&
     walkMins === directWalkMins
   );
 }
@@ -1219,11 +1213,8 @@ export class HexInspectorCard {
     legs: readonly RouteLeg[],
     directWalkMins: number | undefined,
   ): HTMLParagraphElement | null {
-    if (
-      legs.length === 0 ||
-      directWalkMins === undefined ||
-      directWalkMins > DIRECT_WALK_ALTERNATIVE_MINS
-    ) {
+    // The engine only sets directWalkMins for walks short enough to suggest.
+    if (legs.length === 0 || directWalkMins === undefined) {
       return null;
     }
     const note = document.createElement("p");

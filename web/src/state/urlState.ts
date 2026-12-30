@@ -11,7 +11,6 @@ import {
 import {
   ACCESS_MODES,
   EVENING_DEPART_OPTIONS,
-  MAX_ACCESS_MINS,
   MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
@@ -21,6 +20,7 @@ import {
   formatClockMins,
   getOfficeHub,
   hubToPinInput,
+  maxAccessMinsFor,
   type AccessMode,
   type OfficeHub,
   type PinInput,
@@ -532,7 +532,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const maxAccessMins = parseClampedInt(
     params.get("walk"),
     MIN_ACCESS_MINS,
-    MAX_ACCESS_MINS,
+    maxAccessMinsFor(accessMode ?? base.accessMode),
   );
   const includeBuses = parseBooleanFlag(params.get("buses"));
   const maxRentGbp = parseClampedInt(
@@ -629,7 +629,7 @@ export function serializeUrlState(state: AppState): string {
   const maxAccess = clamp(
     Math.round(state.maxAccessMins),
     MIN_ACCESS_MINS,
-    MAX_ACCESS_MINS,
+    maxAccessMinsFor(state.accessMode),
   );
   if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
     parts.push(`walk=${maxAccess}`);

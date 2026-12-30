@@ -1,7 +1,7 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import {
-  DIRECT_WALK_CAP_MINS,
   capWithDirectWalk,
+  directWalkCapMins,
   estimateDirectWalkMins,
   formatDirectWalkDriver,
   getDirectWalkAlternative,
@@ -24,6 +24,7 @@ import {
 import {
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
+  DEFAULT_MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
@@ -637,7 +638,8 @@ export class WasmEngine {
     const railEdge = this.nearestRailWalk.get(cell);
     const targets: Target[] = [];
     const pushTarget = (edge: { stop: number; mins: number } | undefined) => {
-      if (!edge) return;
+      // Max Walk covers home access. Keep dropped workplaces within 30 minutes.
+      if (!edge || edge.mins > DEFAULT_MAX_ACCESS_MINS) return;
       const name = this.router.stop_name(edge.stop);
       if (!name) return;
       targets.push({
@@ -905,6 +907,7 @@ export class WasmEngine {
       return { target, result };
     });
     const primary = targets[0]!;
+    const walkCap = directWalkCapMins(maxAccessMins);
     return (id) => {
       const directWalk = this.directWalkMinsFor(id, primary, table);
       let scheduled: number | null = null;
@@ -925,9 +928,9 @@ export class WasmEngine {
         );
       }
       return {
-        scheduledMins: capWithDirectWalk(scheduled, directWalk),
-        p50Mins: capWithDirectWalk(p50, directWalk),
-        p90Mins: capWithDirectWalk(p90, directWalk),
+        scheduledMins: capWithDirectWalk(scheduled, directWalk, walkCap),
+        p50Mins: capWithDirectWalk(p50, directWalk, walkCap),
+        p90Mins: capWithDirectWalk(p90, directWalk, walkCap),
       };
     };
   }
@@ -1016,7 +1019,10 @@ export class WasmEngine {
     const pinB = targetsB ? targetsB[0]! : null;
     const times = resolveCommuteTimes(request);
     const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
-    const maxAccessMins = clampMaxAccessMins(request.maxAccessMins);
+    const maxAccessMins = clampMaxAccessMins(
+      request.maxAccessMins,
+      accessMode,
+    );
     const table = this.getCellTable(accessMode);
     const lookup = this.horizons(
       targetsA,
@@ -1026,19 +1032,29 @@ export class WasmEngine {
       accessMode,
       maxAccessMins,
     );
-    const cells = table.indices.map((h3Index, id) => {
+    const walkCap = directWalkCapMins(maxAccessMins);
+    const cells = table.indices.flatMap((h3Index, id) => {
+      // Leave out cells whose only station is a walk beyond both 30 minutes
+      // and the chosen limit, so longer walk data never alters the default map.
+      if (
+        (this.nearestWalk.get(h3Index)?.mins ?? 0) > walkCap &&
+        (accessMode === "walk" || !this.nearestCycle.has(h3Index))
+      ) {
+        return [];
+      }
       const horizons = lookup(id);
       let station = this.nearestStation(h3Index, accessMode, maxAccessMins);
       if (
         !station.nearestStationId &&
-        this.directWalkMinsFor(id, pinA, table) <= DIRECT_WALK_CAP_MINS &&
+        this.directWalkMinsFor(id, pinA, table) <= walkCap &&
         (pinB === null ||
-          this.directWalkMinsFor(id, pinB, table) <= DIRECT_WALK_CAP_MINS)
+          this.directWalkMinsFor(id, pinB, table) <= walkCap)
       ) {
         // Prefer a rail station (walk or cycle) over a closer bus stop when
         // rescuing direct-walk hexes beyond maxAccessMins.
+        const rail = this.nearestRailWalk.get(h3Index);
         station = this.formatNearestStation(
-          this.nearestRailWalk.get(h3Index) ??
+          (rail && rail.mins <= walkCap ? rail : undefined) ??
             this.nearestCycle.get(h3Index) ??
             this.nearestWalk.get(h3Index),
         );
@@ -1075,7 +1091,11 @@ export class WasmEngine {
     maxAccessMins?: number,
   ): HexExplanation {
     const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
-    const resolvedMaxAccessMins = clampMaxAccessMins(maxAccessMins);
+    const resolvedMaxAccessMins = clampMaxAccessMins(
+      maxAccessMins,
+      effectiveAccessMode,
+    );
+    const walkCap = directWalkCapMins(resolvedMaxAccessMins);
     const table = this.getCellTable(effectiveAccessMode);
     const id = table.hexIds.get(h3Index);
     if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
@@ -1120,11 +1140,12 @@ export class WasmEngine {
         target.lat,
         target.lng,
       );
-      const walkOnly = isDirectWalkBetterOrEqual(transitTotal, directWalk);
-      const effectiveTotal = capWithDirectWalk(transitTotal, directWalk);
+      const walkOnly = isDirectWalkBetterOrEqual(transitTotal, directWalk, walkCap);
+      const effectiveTotal = capWithDirectWalk(transitTotal, directWalk, walkCap);
       const effectiveScheduledTotal = capWithDirectWalk(
         scheduledTotal,
         directWalk,
+        walkCap,
       );
       const resolvedAccessMode: ResolvedAccessMode | undefined = walkOnly
         ? "walk"
@@ -1143,7 +1164,7 @@ export class WasmEngine {
         stationName: walkOnly ? target.label : exp.best_station_name,
         walkMins: walkOnly ? directWalk : exp.walk_mins,
         accessMode: resolvedAccessMode,
-        directWalkAlt: getDirectWalkAlternative(directWalk),
+        directWalkAlt: getDirectWalkAlternative(directWalk, walkCap),
         legs: walkOnly ? [] : this.mapLegs(exp.legs),
         driver: walkOnly
           ? formatDirectWalkDriver(target.label, directWalk, homebound)

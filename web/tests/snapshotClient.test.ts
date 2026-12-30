@@ -941,7 +941,7 @@ describe("snapshotClient binary parsers", () => {
       ),
     ).toThrow(/must equal num_edges/i);
 
-    // LCMW out-of-range edge_hex_ids and edge_walk_mins > 30
+    // LCMW out-of-range edge_hex_ids and edge_walk_mins > 45
     expect(() =>
       parseH3WalksBinary(
         buildRawLcmw({
@@ -958,10 +958,22 @@ describe("snapshotClient binary parsers", () => {
           h3Values: [sortedBigInts[0]!],
           stationEdgeOffsets: [0, 1],
           edgeHexIds: [0],
-          edgeWalkMins: [31],
+          edgeWalkMins: [46],
         }),
       ),
     ).toThrow(/edge_walk_mins/);
+    for (const mins of [30, 45]) {
+      expect(
+        parseH3WalksBinary(
+          buildRawLcmw({
+            h3Values: [sortedBigInts[0]!],
+            stationEdgeOffsets: [0, 1],
+            edgeHexIds: [0],
+            edgeWalkMins: [mins],
+          }),
+        ).edgeWalkMins[0],
+      ).toBe(mins);
+    }
   });
 
   it("loads and validates all four remote R2 snapshot assets together", async () => {

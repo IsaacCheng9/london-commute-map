@@ -26,7 +26,6 @@ import {
   ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
-  MAX_ACCESS_MINS,
   MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
@@ -38,6 +37,7 @@ import {
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
+  maxAccessMinsFor,
   type AccessMode,
   type OfficeHub,
   type PinInput,
@@ -792,7 +792,6 @@ export class ControlPanel {
     this.maxAccessSlider.id = "max-access-slider";
     this.maxAccessSlider.type = "range";
     this.maxAccessSlider.min = String(MIN_ACCESS_MINS);
-    this.maxAccessSlider.max = String(MAX_ACCESS_MINS);
     this.maxAccessSlider.step = "5";
     this.maxAccessSlider.className = "range-input";
     this.maxAccessSlider.addEventListener("input", () => {
@@ -1400,6 +1399,7 @@ export class ControlPanel {
     }
     this.maxAccessLabelEl.textContent = formatMaxAccessLabel(state.accessMode);
     this.maxAccessLabelEl.title = formatMaxAccessTitle(state.accessMode);
+    this.maxAccessSlider.max = String(maxAccessMinsFor(state.accessMode));
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
 

@@ -3212,6 +3212,187 @@ describe("routerWorker message handler", () => {
     ]);
   });
 
+  describe("with walking data that reaches 45 minutes", () => {
+    const pinNear = (h3Index: string, label: string) => {
+      const [lat, lng] = cellToLatLng(h3Index);
+      return { lat, lng, label };
+    };
+    function makeEngine(dataLimit: number, cycleHexes: readonly string[] = []) {
+      // Each row contains the walks from Farringdon or King's Cross, in H3 order.
+      const walksBytes =
+        dataLimit === 30
+          ? buildLcmw([first, walkAlternativeHex], [0, 1, 2], [0, 1], [12, 22])
+          : buildLcmw(
+              [first, walkAlternativeHex, farringdonHex, second],
+              [0, 4, 8],
+              [0, 1, 2, 3, 0, 1, 2, 3],
+              [12, 33, 40, 38, 41, 22, 44, 31],
+            );
+      const walks = parseH3WalksBinary(walksBytes);
+      const cyclesBytes = cycleHexes.length
+        ? buildLcmw([...cycleHexes].sort(), [0, 2, 4], [0, 1, 0, 1], [15, 15, 15, 15])
+        : buildLcmw([], [0, 0, 0], [], []);
+      const cycles = parseH3WalksBinary(cyclesBytes);
+      const union = [...new Set([...walks.hexH3Indices, ...cycles.hexH3Indices])].sort();
+      const hexesFor = (mode: number) =>
+        [walks.hexH3Indices, cycles.hexH3Indices, union][mode]!;
+      const totals = (stop: number, mode: number, max: number) => {
+        const out = new Map<string, { mins: number; stop: number; access: number }>();
+        for (const t of mode === 0 ? [walks] : mode === 1 ? [cycles] : [walks, cycles]) {
+          for (const from of [0, 1]) {
+            for (
+              let i = t.stationEdgeOffsets[from]!;
+              i < t.stationEdgeOffsets[from + 1]!;
+              i++
+            ) {
+              const access = t.edgeWalkMins[i]!;
+              const h = t.hexH3Indices[t.edgeHexIds[i]!]!;
+              const mins = access + (from === stop ? 0 : 9);
+              if (access <= max && mins < (out.get(h)?.mins ?? Infinity)) {
+                out.set(h, { mins, stop: from, access });
+              }
+            }
+          }
+        }
+        return out;
+      };
+      const names = ["Farringdon", "King's Cross St. Pancras"];
+      const router = {
+        num_stops: () => 2,
+        num_hexes: () => walks.hexH3Indices.length,
+        stop_name: (id: number) => names[id],
+        load_cycles: () => undefined,
+        has_cycles: () => cycleHexes.length > 0,
+        hex_h3_indices_for_access: (mode: number) =>
+          hexesFor(mode).map((h) => BigInt(`0x${h}`)),
+        query_isochrone_with_access: (...args: unknown[]) => {
+          const [stop, mode, max] = [args[0], args[6], args[7]] as number[];
+          const best = totals(stop!, mode!, max!);
+          const mins = hexesFor(mode!).map((h) => best.get(h)?.mins ?? 65535);
+          return {
+            num_hexes: mins.length,
+            scheduled_mins: mins,
+            p50_mins: mins,
+            p90_mins: mins,
+          };
+        },
+        explain_hex_with_access: (...args: unknown[]) => {
+          const [hex, stop, mode, max] = [args[0], args[1], args[7], args[8]] as number[];
+          const h = hexesFor(mode!)[hex!]!;
+          const best = totals(stop!, mode!, max!).get(h);
+          const mins = best?.mins ?? 65535;
+          return {
+            hex_index: hex!,
+            h3_index: `0x${h}`,
+            best_station_name: best && names[best.stop],
+            walk_mins: best?.access,
+            scheduled_mins: mins,
+            p50_mins: mins,
+            p90_mins: mins,
+            legs: [],
+          };
+        },
+      };
+      return new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        {
+          ...makeMockBundle(),
+          walksBytes,
+          walks,
+          ...(cycleHexes.length ? { cyclesBytes, cycles } : {}),
+        },
+      );
+    }
+
+    const query = (
+      engine: WasmEngine,
+      pinA: typeof kingsCrossPin | ReturnType<typeof pinNear>,
+      maxAccessMins?: number,
+      accessMode: "walk" | "cycle" | "both" = "walk",
+    ) => {
+      const { computeMs: _, ...response } = engine.computeIsochrone({
+        requestId: 1,
+        mode: "p90",
+        trip: "morning",
+        pinA,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode,
+        maxAccessMins,
+      });
+      const explanations = response.cells.map((cell) =>
+        engine.explainHex(
+          cell.h3Index,
+          "p90",
+          "morning",
+          pinA,
+          null,
+          undefined,
+          accessMode,
+          maxAccessMins,
+        ),
+      );
+      return { response, explanations };
+    };
+
+    it("returns the same map and inspector at up to 30 minutes as 30-minute data", () => {
+      const pins = [
+        kingsCrossPin,
+        pinNear(first, "Office"),
+        pinNear(walkAlternativeHex, "Studio"),
+      ];
+      for (const cycleHexes of [[], [second, farringdonHex]]) {
+        const today = makeEngine(30, cycleHexes);
+        const longer = makeEngine(45, cycleHexes);
+        for (const pin of pins) {
+          for (const mode of cycleHexes.length
+            ? (["walk", "cycle", "both"] as const)
+            : (["walk"] as const)) {
+            for (const mins of [undefined, 30, 10]) {
+              expect(query(longer, pin, mins, mode)).toEqual(query(today, pin, mins, mode));
+            }
+          }
+        }
+      }
+    });
+
+    it("keeps a dropped workplace within 30 minutes of a station at any walking limit", () => {
+      const engine = makeEngine(45);
+      const office = pinNear(second, "Remote office");
+      expect(() => query(engine, office, 30)).toThrow(/No station in the snapshot/);
+      expect(() => query(engine, office, 45)).toThrow(/No station in the snapshot/);
+    });
+
+    it("adds areas and direct walks only up to the chosen limit", () => {
+      const engine = makeEngine(45);
+      const cells = (mins: number) =>
+        new Map(query(engine, kingsCrossPin, mins).response.cells.map((c) => [c.h3Index, c]));
+      expect([...cells(30).keys()].sort()).toEqual([first, walkAlternativeHex].sort());
+      expect(cells(35).has(second)).toBe(true);
+      expect(cells(35).has(farringdonHex)).toBe(false);
+      expect(cells(45).size).toBe(4);
+      expect(cells(45).get(second)?.p90Mins).toBe(31);
+      expect(cells(45).get(second)?.nearestStationMins).toBe(31);
+
+      // A 45-minute limit also covers walking the whole way to work.
+      const [lat, lng] = cellToLatLng(first);
+      const office = { ...kingsCrossPin, lat: lat + 0.023, lng };
+      const direct = estimateDirectWalkMins(lat, lng, office.lat, office.lng);
+      expect(direct).toBeGreaterThan(35);
+      expect(direct).toBeLessThan(45);
+      const at = (mins: number) => {
+        const { response, explanations } = query(engine, office, mins);
+        const i = response.cells.findIndex((c) => c.h3Index === first);
+        return { total: response.cells[i]!.p90Mins, exp: explanations[i]! };
+      };
+      expect(at(30).exp.directWalkMins).toBeUndefined();
+      expect(at(45).exp.directWalkMins).toBe(direct);
+    });
+  });
+
   it("falls back to the unconstrained nearest walk station for direct-walk WASM cells beyond maxAccessMins", () => {
     const base = makeMockBundle();
     // farringdonHex is ~30 min walk from King's Cross (within DIRECT_WALK_CAP_MINS);
