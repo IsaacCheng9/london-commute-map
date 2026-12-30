@@ -6,6 +6,7 @@ import argparse
 import csv
 import hashlib
 import io
+import logging
 import math
 import os
 import posixpath
@@ -75,6 +76,8 @@ from commute_etl.rents import (
     read_hex_filter,
 )
 from commute_etl.walks import MAX_HEXES, haversine_m
+
+logger = logging.getLogger(__name__)
 
 NEIGHBOURHOOD_BIN_MAGIC = b"LCMN"
 NEIGHBOURHOOD_BIN_VERSION_V1 = 1
@@ -2703,6 +2706,12 @@ def build_neighbourhood_table(
         else []
     )
     postcodes = [row for row in all_postcodes if not row.ended]
+    if postcodes and len(postcodes) == len(all_postcodes):
+        logger.warning(
+            "%s has no withdrawn postcodes, so hospitals and GPs that the NHS "
+            "lists under one are missing. Use the full ONSPD file instead.",
+            onspd_path,
+        )
     areas = {area for p in postcodes if (area := _postcode_area(p.postcode_norm))}
     pc_grid = _build_point_grid(
         ((p.lat, p.lon, p) for p in postcodes), POSTCODE_MAX_DIST_M
