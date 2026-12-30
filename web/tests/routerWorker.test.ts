@@ -6056,14 +6056,8 @@ describe("routerWorker message handler", () => {
           expect([place.lat, place.lng]).toEqual([expectedLat, expectedLng]);
 
           const cell = byH3.get(expectedHex!);
-          const isPrimary =
-            cell?.nearestStationId === stationId &&
-            cell.nearestStationMins === 0;
-          const isCoLocated =
-            cell?.coLocatedStations?.some(
-              (entry) => entry.id === stationId && entry.mins === 0,
-            ) ?? false;
-          expect(isPrimary || isCoLocated).toBe(true);
+          expect(cell?.nearestStationId).toBe(stationId);
+          expect(cell?.nearestStationMins).toBe(0);
         }
       }
     }

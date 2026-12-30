@@ -1325,6 +1325,102 @@ describe("LocationSearch UI", () => {
     search.dispose();
   });
 
+  it("preserves the keyboard highlight when a newly loaded local station replaces the active remote row via dedup", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            geometry: { type: "Point", coordinates: [-0.069, 51.473] },
+            properties: { osm_id: 201, name: "Peckham", city: "London" },
+          },
+          {
+            geometry: { type: "Point", coordinates: [-0.0693, 51.4701] },
+            properties: { osm_id: 202, name: "Peckham Rye", city: "London" },
+          },
+        ],
+      }),
+    );
+
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Highlight the second remote result ("Peckham Rye") via ArrowDown.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const initialItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(initialItems).toHaveLength(2);
+    expect(initialItems[1]?.getAttribute("aria-selected")).toBe("true");
+
+    // Local stations arrive: "Peckham Alpha" sorts first and "Peckham Rye"
+    // deduplicates the highlighted remote row.
+    const peckhamAlphaHex = latLngToCell(51.476, -0.064, 9);
+    const peckhamRyeHex = latLngToCell(51.4701, -0.0693, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: peckhamAlphaHex,
+        scheduledMins: 22,
+        p50Mins: 24,
+        p90Mins: 29,
+        satLateMins: 33,
+        medianRentGbp: 2050,
+        medianPriceKGbp: 520,
+        nearestStationId: "stn-peckham-alpha",
+        nearestStationName: "Peckham Alpha",
+        nearestStationMins: 0,
+      },
+      {
+        h3Index: peckhamRyeHex,
+        scheduledMins: 24,
+        p50Mins: 26,
+        p90Mins: 31,
+        satLateMins: 35,
+        medianRentGbp: 2100,
+        medianPriceKGbp: 540,
+        nearestStationId: "stn-peckham-rye",
+        nearestStationName: "Peckham Rye",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+
+    const updatedItems = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(updatedItems).toHaveLength(3);
+    expect(
+      [...updatedItems].map(
+        (item) => item.querySelector(".search-result__label")?.textContent,
+      ),
+    ).toEqual(["Peckham Alpha", "Peckham Rye", "Peckham"]);
+    expect(updatedItems[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(updatedItems[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(updatedItems[2]?.getAttribute("aria-selected")).toBe("false");
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
+
+    // Pressing Enter inspects the local "Peckham Rye" station row.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "station:stn-peckham-rye",
+        label: "Peckham Rye",
+        source: "station",
+      }),
+    );
+
+    search.dispose();
+  });
+
   it("preserves keyboard focus on matching result buttons across updateContext and falls back to input when the result disappears", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -1369,6 +1465,35 @@ describe("LocationSearch UI", () => {
     )!;
     expect(document.activeElement).toBe(updatedBankWorkplaceBtn);
     expect(document.activeElement).not.toBe(document.body);
+
+    // Focus Bank's main inspect button, refresh localPlaces with a new array,
+    // and assert focus moves to the rebuilt main button (not the workplace button).
+    const bankMainBtn = bankRow.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    bankMainBtn.focus();
+    expect(document.activeElement).toBe(bankMainBtn);
+
+    search.updateContext({
+      coupleMode: false,
+      localPlaces: [...updatedPlaces],
+    });
+
+    const refreshedBankRow = [
+      ...host.querySelectorAll<HTMLLIElement>(".search-result"),
+    ].find(
+      (row) => row.querySelector(".search-result__label")?.textContent === "Bank",
+    )!;
+    const refreshedBankMainBtn = refreshedBankRow.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    const refreshedBankWorkplaceBtn =
+      refreshedBankRow.querySelector<HTMLButtonElement>(
+        ".search-result__action",
+      )!;
+    expect(refreshedBankMainBtn).not.toBe(bankMainBtn);
+    expect(document.activeElement).toBe(refreshedBankMainBtn);
+    expect(document.activeElement).not.toBe(refreshedBankWorkplaceBtn);
 
     // Focus the station row, then remove it via updateContext; focus must return to the input.
     const banksideRow = [

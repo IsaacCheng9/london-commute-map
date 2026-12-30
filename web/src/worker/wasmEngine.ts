@@ -422,7 +422,8 @@ export class WasmEngine {
       const rawName = this.stopNames.get(stop);
       const stopName = rawName?.trim();
       if (!stopName || isBusStopName(stopName)) continue;
-      const candidates = new Map<string, { walk: number; cycle: number }>();
+      let minWalk = Infinity;
+      const tiedH3: string[] = [];
       for (
         let i = walks.stationEdgeOffsets[stop]!;
         i < walks.stationEdgeOffsets[stop + 1]!;
@@ -431,18 +432,25 @@ export class WasmEngine {
         const h3 = walks.hexH3Indices[walks.edgeHexIds[i]!];
         if (!h3) continue;
         const walk = walks.edgeWalkMins[i]!;
-        const prev = candidates.get(h3);
-        if (prev) {
-          if (walk < prev.walk) prev.walk = walk;
-        } else {
-          candidates.set(h3, { walk, cycle: Infinity });
+        if (walk < minWalk) {
+          minWalk = walk;
+          tiedH3.length = 0;
+          tiedH3.push(h3);
+        } else if (walk === minWalk) {
+          tiedH3.push(h3);
         }
       }
+      if (tiedH3.length === 0) continue;
+
+      // Edges arrive in ascending H3 order, so < keeps the lowest H3 index.
+      let bestH3 = tiedH3[0]!;
       if (
-        candidates.size > 1 &&
+        tiedH3.length > 1 &&
         cyclesSnapshot &&
         stop < cyclesSnapshot.header.numStations
       ) {
+        const tiedSet = new Set(tiedH3);
+        let bestCycle = Infinity;
         for (
           let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
           i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
@@ -450,45 +458,28 @@ export class WasmEngine {
         ) {
           const h3 =
             cyclesSnapshot.hexH3Indices[cyclesSnapshot.edgeHexIds[i]!];
-          const prev = h3 ? candidates.get(h3) : undefined;
-          if (!prev) continue;
+          if (!h3 || !tiedSet.has(h3)) continue;
           const cycle = cyclesSnapshot.edgeWalkMins[i]!;
-          if (cycle < prev.cycle) prev.cycle = cycle;
+          if (cycle < bestCycle) {
+            bestCycle = cycle;
+            bestH3 = h3;
+          }
         }
       }
-      let bestH3: string | undefined;
-      let bestWalk = Infinity;
-      let bestCycle = Infinity;
-      for (const [h3, times] of candidates) {
-        if (
-          times.walk < bestWalk ||
-          (times.walk === bestWalk &&
-            (times.cycle < bestCycle ||
-              (times.cycle === bestCycle &&
-                (bestH3 === undefined || h3 < bestH3))))
-        ) {
-          bestWalk = times.walk;
-          bestCycle = times.cycle;
-          bestH3 = h3;
-        }
-      }
-      if (bestH3) {
-        const [lat, lng] = cellToLatLng(bestH3);
-        const coords: readonly [number, number] = [lng, lat];
-        this.stopCoords.set(stop, coords);
-        if (rawName) this.stopCoordsByName.set(rawName, coords);
-        const entry = { id: String(stop), name: stopName, mins: bestWalk };
-        const list = this.canonicalRailStationsByHex.get(bestH3);
-        if (list) {
-          list.push(entry);
-        } else {
-          this.canonicalRailStationsByHex.set(bestH3, [entry]);
-        }
+      const [lat, lng] = cellToLatLng(bestH3);
+      const coords: readonly [number, number] = [lng, lat];
+      this.stopCoords.set(stop, coords);
+      if (rawName) this.stopCoordsByName.set(rawName, coords);
+      const entry = { id: String(stop), name: stopName, mins: minWalk };
+      const list = this.canonicalRailStationsByHex.get(bestH3);
+      if (list) {
+        list.push(entry);
+      } else {
+        this.canonicalRailStationsByHex.set(bestH3, [entry]);
       }
     }
     // Map platform stops (e.g. "Bank (Northern)") back to their entrance coords.
     for (let stop = walks.header.numStations; stop < count; stop++) {
-      if (this.stopCoords.has(stop)) continue;
       const name = this.router.stop_name(stop);
       if (!name) continue;
       const coords = this.lookupBaseStopCoords(name);

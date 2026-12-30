@@ -768,14 +768,22 @@ export class LocationSearch {
     query: string,
     remoteSource: readonly SearchPlace[],
   ): void {
-    const activeId =
-      this.activeIndex >= 0 ? this.results[this.activeIndex]?.id : undefined;
+    const activePlace =
+      this.activeIndex >= 0 ? this.results[this.activeIndex] : undefined;
     const local = matchLocalPlaces(query, this.localPlaces);
     const merged = mergePlaces(local, remoteSource.filter(isRemotePlace));
     this.results = merged;
-    const nextIndex = activeId
-      ? merged.findIndex((place) => place.id === activeId)
+    let nextIndex = activePlace
+      ? merged.findIndex((place) => place.id === activePlace.id)
       : -1;
+    if (nextIndex < 0 && activePlace) {
+      const activeNorm = normalizeQuery(activePlace.label);
+      nextIndex = merged.findIndex(
+        (place) =>
+          normalizeQuery(place.label) === activeNorm &&
+          approxNear(place, activePlace),
+      );
+    }
     this.activeIndex =
       nextIndex >= 0 ? nextIndex : merged.length > 0 ? 0 : -1;
   }
