@@ -1562,6 +1562,10 @@ def _find_norm_col(norm_header: Sequence[str], candidates: Sequence[str]) -> int
     return None
 
 
+class _MissingOfstedPostcodesError(Exception):
+    """Internal signal that a postcode-only Ofsted CSV lacks ONSPD data."""
+
+
 def _parse_ofsted_csv_file(
     path: Path,
     encoding: str,
@@ -1658,7 +1662,7 @@ def _parse_ofsted_csv_file(
             and postcode_idx is not None
             and not postcode_coords
         ):
-            raise ValueError(
+            raise _MissingOfstedPostcodesError(
                 "Ofsted CSV uses Postcode without coordinates and requires "
                 "ONSPD postcodes"
             )
@@ -1704,8 +1708,8 @@ def _parse_ofsted_csv_file(
                     if (
                         math.isfinite(e_val)
                         and math.isfinite(n_val)
-                        and 480_000.0 <= e_val <= 580_000.0
-                        and 140_000.0 <= n_val <= 220_000.0
+                        and 465_000.0 <= e_val <= 595_000.0
+                        and 120_000.0 <= n_val <= 240_000.0
                     ):
                         osgb_e.append(e_val)
                         osgb_n.append(n_val)
@@ -1737,15 +1741,18 @@ def _parse_ofsted_csv_file(
             ):
                 points.append((lat_val, lon_val))
 
-    return list(dict.fromkeys(points))
+    deduped = list(dict.fromkeys(points))
+    if not deduped:
+        raise ValueError(
+            "Ofsted CSV contained no Greater London Good/Outstanding schools"
+        )
+    return deduped
 
 
 def load_ofsted_schools(
     source: str | Path,
     *,
-    postcodes: Sequence[_PostcodeRow]
-    | Mapping[str, tuple[float, float] | _PostcodeRow]
-    | None = None,
+    postcodes: Sequence[_PostcodeRow] | None = None,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
 ) -> list[tuple[float, float]]:
@@ -1760,8 +1767,8 @@ def load_ofsted_schools(
 
     Args:
         source: Local Ofsted CSV path or HTTP(S) URL.
-        postcodes: Optional ONSPD postcode rows or postcode -> (lat, lon) map
-            used when locating schools by `Postcode`.
+        postcodes: Optional ONSPD postcode rows used when locating schools by
+            `Postcode`.
         cache_dir: Optional directory for caching remote downloads.
         client: Optional httpx.Client for dependency injection.
 
@@ -1771,23 +1778,16 @@ def load_ofsted_schools(
     Raises:
         FileNotFoundError: If a local `source` path does not exist.
         ValueError: If a local `source` is malformed, missing required
-            columns, or requires ONSPD postcodes that were not supplied.
+            columns, contains no qualifying London schools, or requires ONSPD
+            postcodes that were not supplied.
         NeighbourhoodSourceError: If a remote `source` fails to download or
             cannot be parsed.
     """
-    postcode_coords: dict[str, tuple[float, float]] = {}
-    if isinstance(postcodes, Mapping):
-        for raw_pc, val in postcodes.items():
-            norm_pc = normalize_postcode(raw_pc)
-            if not norm_pc:
-                continue
-            if isinstance(val, _PostcodeRow):
-                postcode_coords[norm_pc] = (val.lat, val.lon)
-            else:
-                postcode_coords[norm_pc] = (float(val[0]), float(val[1]))
-    elif postcodes is not None:
-        for row in postcodes:
-            postcode_coords[row.postcode_norm] = (row.lat, row.lon)
+    postcode_coords: dict[str, tuple[float, float]] = (
+        {row.postcode_norm: (row.lat, row.lon) for row in postcodes}
+        if postcodes is not None
+        else {}
+    )
 
     def _parse(path: Path) -> list[tuple[float, float]]:
         try:
@@ -1795,14 +1795,17 @@ def load_ofsted_schools(
         except UnicodeDecodeError:
             return _parse_ofsted_csv_file(path, "cp1252", postcode_coords)
 
-    return _load_source(
-        source,
-        _parse,
-        fallback_name="ofsted_schools.csv",
-        label="Ofsted schools",
-        cache_dir=cache_dir,
-        client=client,
-    )
+    try:
+        return _load_source(
+            source,
+            _parse,
+            fallback_name="ofsted_schools.csv",
+            label="Ofsted schools",
+            cache_dir=cache_dir,
+            client=client,
+        )
+    except _MissingOfstedPostcodesError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def load_defra_pcm_grid(

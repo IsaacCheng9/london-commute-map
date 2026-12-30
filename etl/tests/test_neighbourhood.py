@@ -2055,7 +2055,7 @@ def test_ofsted_schools_legacy_post2024_postcode_and_coords(
     # WC2N 5DU had only Overall=3 and Overall=4 -> must NOT be included.
     assert (51.5084, -0.1210) not in pts_pc
 
-    # 2. Explicit Latitude/Longitude CSV (works without ONSPD, skips non-London).
+    # 2. Explicit Latitude/Longitude CSV (works without ONSPD, skips outside).
     ofsted_latlon_csv = tmp_path / "ofsted_latlon.csv"
     ofsted_latlon_csv.write_text(
         "URN,School name,Latitude,Longitude,Quality of education\n"
@@ -2538,3 +2538,99 @@ def test_ofsted_cp1252_unjudged_and_remote_cache_paths(tmp_path: Path) -> None:
             client=client,
         )
     assert list(bad_cache_dir.iterdir()) == []
+
+
+def test_ofsted_empty_csv_widened_osgb_and_cache_preserved_without_postcodes(
+    tmp_path: Path,
+) -> None:
+    """Reject empty Ofsted CSVs, include Reading OSGB, preserve cache."""
+    # 1. Local empty (no qualifying London schools) CSV raises ValueError.
+    empty_local = tmp_path / "ofsted_empty.csv"
+    empty_local.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "600001,Outside London,55.9533,-3.1883,1\n"
+        "600002,London RI,51.4618,-0.1384,3\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match="Ofsted CSV contained no Greater London Good/Outstanding schools",
+    ):
+        load_ofsted_schools(empty_local)
+
+    # 2. Remote header-only CSV raises NeighbourhoodSourceError, not cached.
+    empty_cache_dir = tmp_path / "ofsted_empty_cache"
+    header_only = b"URN,School name,Latitude,Longitude,Overall effectiveness\n"
+    empty_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=header_only)
+    )
+    with (
+        httpx.Client(transport=empty_transport) as client,
+        pytest.raises(
+            NeighbourhoodSourceError,
+            match="Ofsted CSV contained no Greater London Good/Outstanding",
+        ),
+    ):
+        load_ofsted_schools(
+            "https://example.test/empty_ofsted.csv",
+            cache_dir=empty_cache_dir,
+            client=client,
+        )
+    assert list(empty_cache_dir.iterdir()) == []
+
+    # 3. Widened OSGB36 pre-filter accepts Reading (E=471102, N=173308).
+    reading_csv = tmp_path / "ofsted_reading.csv"
+    reading_csv.write_text(
+        "URN,Easting,Northing,Overall effectiveness\n"
+        "700001,471102,173308,1\n"
+        "700002,325000,673000,1\n",
+        encoding="utf-8",
+    )
+    reading_pts = load_ofsted_schools(reading_csv)
+    assert len(reading_pts) == 1
+    assert reading_pts[0][0] == pytest.approx(51.4543, abs=1e-3)
+    assert reading_pts[0][1] == pytest.approx(-0.9781, abs=1e-3)
+
+    # 4. Calling cached remote postcode-only Ofsted CSV with postcodes=None
+    #    raises ValueError without deleting or re-downloading the cached file.
+    onspd_csv = tmp_path / "onspd_cache_test.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n",
+        encoding="utf-8",
+    )
+    postcodes = load_onspd_postcodes(onspd_csv)
+    pc_csv_bytes = (
+        b"URN,School name,Postcode,Overall effectiveness\n"
+        b"800001,Clapham Good,SW4 7AB,2\n"
+    )
+    pc_cache_dir = tmp_path / "ofsted_pc_cache"
+    pc_calls = 0
+
+    def _pc_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal pc_calls
+        pc_calls += 1
+        return httpx.Response(200, content=pc_csv_bytes)
+
+    pc_url = "https://example.test/ofsted_pc_cached.csv"
+    with httpx.Client(transport=httpx.MockTransport(_pc_handler)) as client:
+        loaded = load_ofsted_schools(
+            pc_url, postcodes=postcodes, cache_dir=pc_cache_dir, client=client
+        )
+        assert loaded == [(51.4618, -0.1384)]
+        assert pc_calls == 1
+        cached_files = list(pc_cache_dir.iterdir())
+        assert len(cached_files) == 1
+
+        with pytest.raises(ValueError, match="ONSPD postcodes"):
+            load_ofsted_schools(
+                pc_url, postcodes=None, cache_dir=pc_cache_dir, client=client
+            )
+        assert pc_calls == 1
+        assert list(pc_cache_dir.iterdir()) == cached_files
+
+        # Cache remains intact for subsequent calls with postcodes.
+        reloaded = load_ofsted_schools(
+            pc_url, postcodes=postcodes, cache_dir=pc_cache_dir, client=client
+        )
+        assert reloaded == loaded
+        assert pc_calls == 1
