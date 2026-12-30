@@ -127,6 +127,10 @@ const TRANSIT_MODE_COLOR_EXPRESSION: ExpressionSpecification = [
   "#008a8e",
   "bus",
   "#c62828",
+  "tram",
+  "#4a6b08",
+  "river_bus",
+  "#006494",
   "#1a222b",
 ];
 

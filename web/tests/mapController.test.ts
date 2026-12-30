@@ -5,6 +5,7 @@ import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
+import type { TransitMode } from "../src/worker/types";
 
 const mockState = vi.hoisted(() => {
   const attributionCalls: Array<{ compact?: boolean } | undefined> = [];
@@ -918,6 +919,43 @@ describe("CommuteMapController attribution and scale controls", () => {
       liveSeverity: "good",
     });
     expect(enriched.features[1]?.properties.liveStatus).toBeUndefined();
+
+    controller.dispose();
+  });
+
+  it("gives every transit mode its own route line colour", () => {
+    // Fail typechecking when a new TransitMode is missing from this list.
+    const allModes: Record<TransitMode, true> = {
+      national_rail: true,
+      tube: true,
+      elizabeth: true,
+      overground: true,
+      dlr: true,
+      bus: true,
+      tram: true,
+      river_bus: true,
+    };
+    const container = document.createElement("div");
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+
+    const routeLayer = mockState.addedLayers.find(
+      (layer) => layer.id === "route-overlay-lines",
+    );
+    const expression = (routeLayer?.paint as Record<string, unknown>)[
+      "line-color"
+    ] as unknown[];
+    const pairs = expression.slice(2, -1);
+    const colours = new Map<unknown, unknown>();
+    for (let i = 0; i < pairs.length; i += 2) {
+      colours.set(pairs[i], pairs[i + 1]);
+    }
+    expect([...colours.keys()].sort()).toEqual(Object.keys(allModes).sort());
+    expect(new Set(colours.values()).size).toBe(colours.size);
+    expect(colours.values()).not.toContain(expression.at(-1));
 
     controller.dispose();
   });
