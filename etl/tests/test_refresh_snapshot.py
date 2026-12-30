@@ -6913,8 +6913,9 @@ def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
     assert "neighbourhood_ofsted_csv:" in workflow_text
     assert (
         "NEIGHBOURHOOD_OFSTED_CSV: ${{ inputs.neighbourhood_ofsted_csv || "
-        "vars.NEIGHBOURHOOD_OFSTED_CSV || '' }}"
+        "vars.NEIGHBOURHOOD_OFSTED_CSV || 'latest' }}"
     ) in workflow_text
+    assert "vars.NEIGHBOURHOOD_ONSPD_SOURCE || 'latest' }}" in workflow_text
     assert (
         'args+=(--neighbourhood-ofsted-csv "$NEIGHBOURHOOD_OFSTED_CSV")'
         in workflow_text
