@@ -224,7 +224,8 @@ class R2Store:
         """
         local_path.parent.mkdir(parents=True, exist_ok=True)
         self._client.download_file(self._config.bucket, key, str(local_path))
-        if key.endswith(".bin"):
+        # Leave places.bin alone, because it is a gzip file itself.
+        if key.endswith(".bin") and not key.endswith("/places.bin"):
             # Older snapshots are not compressed, so check for gzip's marker.
             data = local_path.read_bytes()
             if data.startswith(b"\x1f\x8b"):
