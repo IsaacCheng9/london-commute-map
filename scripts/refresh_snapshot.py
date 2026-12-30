@@ -97,6 +97,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_TFL_ARCHIVE_URL = (
     "https://tfl.gov.uk/tfl/syndication/feeds/journey-planner-timetables.zip"
 )
+DEFAULT_TFL_R2_FALLBACK_KEY = "inputs/tfl/journey-planner-timetables.zip"
 DEFAULT_OSM_URL = (
     "https://download.geofabrik.de/europe/united-kingdom/england/"
     "greater-london-latest.osm.pbf"
@@ -125,6 +126,7 @@ __all__ = [
     "DEFAULT_OSM_URL",
     "DEFAULT_OUT_DIR",
     "DEFAULT_TFL_ARCHIVE_URL",
+    "DEFAULT_TFL_R2_FALLBACK_KEY",
     "DEFAULT_USER_AGENT",
     "ArchiveService",
     "LiveDelayInputs",
@@ -185,6 +187,7 @@ class RefreshResult:
     tfl_operated_source: str | None = None
     crime_source: str | None = None
     neighbourhood_source: str = "omitted"
+    tfl_archive_r2_uploaded_key: str | None = None
 
 
 def _parse_non_negative_int(value: str) -> int:
@@ -675,45 +678,270 @@ def _url_basename(url: str, fallback: str) -> str:
     return name or fallback
 
 
+def _parse_tfl_r2_fallback_spec(spec: str | None) -> str | None:
+    """Parse a `--tfl-r2-fallback` specifier (`'r2'`, `'r2://<key>'`, `'none'`).
+
+    Args:
+        spec: Raw specifier value, or None.
+
+    Returns:
+        Target R2 object key, or None when fallback is disabled.
+
+    Raises:
+        ValueError: If spec is neither `'none'`, `'r2'`, nor `'r2://<key>'`.
+    """
+    if spec is None:
+        return None
+    cleaned = spec.strip()
+    if not cleaned or cleaned.lower() == "none":
+        return None
+    r2_key = _parse_r2_spec(cleaned, default_key=DEFAULT_TFL_R2_FALLBACK_KEY)
+    if r2_key is None:
+        raise ValueError(
+            f"Invalid --tfl-r2-fallback specifier {spec!r}: "
+            "expected 'r2', 'r2://<key>', or 'none'"
+        )
+    return r2_key
+
+
+def _normalize_tfl_r2_key(raw_key: str) -> str:
+    """Normalise an R2 object key for mirroring the TfL timetable archive.
+
+    Accepts a plain object key, `'r2'` (resolving to
+    `DEFAULT_TFL_R2_FALLBACK_KEY`), or `'r2://<key>'`.
+
+    Args:
+        raw_key: Raw CLI flag or environment variable value.
+
+    Returns:
+        Normalised R2 object key without leading or trailing slashes.
+
+    Raises:
+        ValueError: If the resulting key is empty.
+    """
+    cleaned = raw_key.strip()
+    if cleaned == "r2":
+        return DEFAULT_TFL_R2_FALLBACK_KEY
+    if cleaned.startswith("r2://"):
+        key = cleaned[len("r2://") :].strip("/")
+    else:
+        key = cleaned.strip("/")
+    if not key:
+        raise ValueError(f"Invalid TfL R2 key {raw_key!r}: key cannot be empty")
+    return key
+
+
+def _validate_zip_file(path: Path, source_label: str) -> None:
+    """Validate that path is a non-empty file with a readable ZIP directory.
+
+    Args:
+        path: Local archive path to inspect.
+        source_label: Human-readable source label for error messages.
+
+    Raises:
+        zipfile.BadZipFile: If path is missing, empty, or not a valid ZIP.
+    """
+    if not path.is_file() or path.stat().st_size == 0:
+        raise zipfile.BadZipFile(f"TfL archive from {source_label} is empty or missing")
+    if not zipfile.is_zipfile(path):
+        raise zipfile.BadZipFile(
+            f"TfL archive from {source_label} is not a valid ZIP archive"
+        )
+    try:
+        with zipfile.ZipFile(path, "r") as archive:
+            archive.infolist()
+    except (zipfile.BadZipFile, zlib.error, OSError) as exc:
+        raise zipfile.BadZipFile(
+            f"TfL archive from {source_label} is corrupted: {exc}"
+        ) from exc
+
+
+def _is_valid_zip_file(path: Path) -> bool:
+    """Return True when path is a non-empty readable ZIP archive."""
+    try:
+        _validate_zip_file(path, str(path))
+    except zipfile.BadZipFile, OSError:
+        return False
+    return True
+
+
+def _stage_and_validate_zip(
+    dest_path: Path,
+    *,
+    source_label: str,
+    fetch: Callable[[Path], None],
+) -> Path:
+    """Fetch a ZIP into a sibling temp file, validate it, and move atomically.
+
+    Ensures failed downloads or HTML/WAF responses never poison an existing
+    cache file or leave stray temporary files behind.
+
+    Args:
+        dest_path: Final destination path for the validated ZIP.
+        source_label: Source description included in validation error messages.
+        fetch: Callback writing downloaded bytes to the provided temp path.
+
+    Returns:
+        `dest_path` after validation and atomic replacement.
+    """
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=dest_path.parent,
+        prefix=f".{dest_path.name}.",
+        suffix=".tmp",
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        fetch(tmp_path)
+        _validate_zip_file(tmp_path, source_label)
+        os.replace(tmp_path, dest_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return dest_path
+
+
 def resolve_tfl_archive(
     *,
-    archive_path: Path | None,
+    archive_path: Path | str | None,
     archive_cache_path: Path | None,
     archive_url: str,
     staging_dir: Path,
+    tfl_r2_fallback: str | None = None,
+    store: R2Store | None = None,
     client: httpx.Client | None = None,
 ) -> tuple[Path, str]:
     """Resolve or download the TfL TransXChange timetable archive.
 
+    Supports an explicit local path, an explicit `r2` / `r2://<key>`
+    specifier, an optional local cache file, and automatic R2 mirror fallback
+    when downloading `archive_url` fails or returns an invalid ZIP (such as a
+    WAF HTML error page).
+
     Args:
-        archive_path: Optional explicit local archive path (must exist).
-        archive_cache_path: Optional cache path reused if non-empty, or
-            populated by downloading archive_url.
+        archive_path: Optional explicit local path or `r2`/`r2://<key>`
+            specifier.
+        archive_cache_path: Optional cache path reused if it holds a valid
+            non-empty ZIP, or populated atomically after ZIP validation.
         archive_url: Remote TfL archive URL used when downloading.
-        staging_dir: Staging directory for uncached downloads.
+        staging_dir: Staging directory for uncached or R2-sourced downloads.
+        tfl_r2_fallback: Optional R2 fallback specifier (`'r2'`,
+            `'r2://<key>'`, or `'none'`).
+        store: Optional R2Store instance used for `r2://` inputs and fallback.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
         Tuple of `(local_archive_path, source_label)`.
 
     Raises:
-        ValueError: If archive_path is given but does not exist or is a dir.
+        ValueError: If options are invalid, R2 credentials are missing for an
+            explicit R2 archive, or a local/R2 archive does not exist.
+        RuntimeError: If upstream download fails and the configured R2
+            fallback object is missing.
+        zipfile.BadZipFile: If a downloaded archive is empty or not a valid
+            ZIP (and no valid R2 fallback succeeds).
     """
-    if archive_path is not None:
-        if not archive_path.is_file():
-            raise ValueError(f"TfL archive file does not exist: {archive_path}")
-        return archive_path, f"local:{archive_path.name}"
+    fallback_key = _parse_tfl_r2_fallback_spec(tfl_r2_fallback)
+    if archive_cache_path is not None and archive_cache_path.is_dir():
+        raise ValueError(
+            f"--tfl-archive-cache is a directory, expected a file: {archive_cache_path}"
+        )
 
-    if archive_cache_path is not None:
-        if archive_cache_path.is_file() and archive_cache_path.stat().st_size > 0:
+    archive_spec = (
+        archive_path.strip()
+        if isinstance(archive_path, str)
+        else (str(archive_path) if archive_path is not None else "")
+    ) or None
+
+    if archive_spec is not None:
+        r2_key = _parse_r2_spec(archive_spec, default_key=DEFAULT_TFL_R2_FALLBACK_KEY)
+        if r2_key is not None:
+            if store is None:
+                raise ValueError(
+                    f"--tfl-archive {archive_spec!r} requires R2 credentials"
+                )
+            if not _r2_key_exists(store, r2_key):
+                raise ValueError(f"TfL archive not found in R2: {r2_key}")
+            r2_filename = Path(r2_key).name or "journey-planner-timetables.zip"
+            dest = (
+                archive_cache_path
+                if archive_cache_path is not None
+                else staging_dir / "tfl_r2" / r2_filename
+            )
+            _stage_and_validate_zip(
+                dest,
+                source_label=f"r2://{r2_key}",
+                fetch=lambda tmp_path: store.download_file(r2_key, tmp_path),
+            )
+            return dest, f"r2://{r2_key}"
+
+        local_archive = Path(archive_spec)
+        if not local_archive.is_file():
+            raise ValueError(f"TfL archive file does not exist: {local_archive}")
+        return local_archive, f"local:{local_archive.name}"
+
+    if (
+        archive_cache_path is not None
+        and archive_cache_path.is_file()
+        and archive_cache_path.stat().st_size > 0
+    ):
+        if _is_valid_zip_file(archive_cache_path):
             logger.info("Reusing cached TfL archive at %s", archive_cache_path)
             return archive_cache_path, f"cached:{archive_cache_path.name}"
-        download_file(archive_url, archive_cache_path, client=client)
-        return archive_cache_path, f"url:{_url_basename(archive_url, 'tfl.zip')}"
+        logger.warning(
+            "Cached TfL archive at %s is not a valid ZIP; removing and re-fetching.",
+            archive_cache_path,
+        )
+        archive_cache_path.unlink(missing_ok=True)
 
-    target = staging_dir / _url_basename(archive_url, "journey-planner-timetables.zip")
-    download_file(archive_url, target, client=client)
-    return target, f"url:{target.name}"
+    url_name = _url_basename(
+        archive_url,
+        "tfl.zip"
+        if archive_cache_path is not None
+        else "journey-planner-timetables.zip",
+    )
+    dest_path = (
+        archive_cache_path if archive_cache_path is not None else staging_dir / url_name
+    )
+    try:
+        _stage_and_validate_zip(
+            dest_path,
+            source_label=archive_url,
+            fetch=lambda tmp_path: download_file(archive_url, tmp_path, client=client),
+        )
+    except (
+        httpx.HTTPError,
+        OSError,
+        RuntimeError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as upstream_exc:
+        if fallback_key is None or store is None:
+            raise
+        if not _r2_key_exists(store, fallback_key):
+            raise RuntimeError(
+                f"Downloading TfL archive from {archive_url} failed "
+                f"({upstream_exc}); R2 fallback object not found: "
+                f"r2://{fallback_key}"
+            ) from upstream_exc
+        fallback_name = Path(fallback_key).name or "journey-planner-timetables.zip"
+        fallback_dest = staging_dir / "tfl_r2_fallback" / fallback_name
+        _stage_and_validate_zip(
+            fallback_dest,
+            source_label=f"r2://{fallback_key}",
+            fetch=lambda tmp_path: store.download_file(fallback_key, tmp_path),
+        )
+        logger.warning(
+            "Failed to fetch valid TfL archive from %s (%s); falling back to "
+            "R2 mirror r2://%s.",
+            archive_url,
+            upstream_exc,
+            fallback_key,
+        )
+        return fallback_dest, f"r2://{fallback_key} (fallback after upstream error)"
+
+    return dest_path, f"url:{url_name}"
 
 
 def _reject_r2_walks_spec(spec: str) -> None:
@@ -1432,9 +1660,12 @@ def refresh_snapshot(
     snapshot_id: str | None = None,
     weekday: date | None = None,
     saturday: date | None = None,
-    tfl_archive_path: Path | None = None,
+    tfl_archive_path: Path | str | None = None,
     tfl_archive_cache: Path | None = None,
     tfl_archive_url: str = DEFAULT_TFL_ARCHIVE_URL,
+    tfl_r2_fallback: str | None = "r2",
+    upload_tfl_archive_to_r2: bool = False,
+    tfl_r2_key: str = DEFAULT_TFL_R2_FALLBACK_KEY,
     lookback_days: int = DEFAULT_LOOKBACK_DAYS,
     ejt_path: Path | None = None,
     tfl_service_status: str | None = None,
@@ -1479,9 +1710,17 @@ def refresh_snapshot(
         snapshot_id: Safe version slug; defaults to today's UTC YYYY-MM-DD.
         weekday: Optional ordinary weekday override (YYYY-MM-DD).
         saturday: Optional ordinary Saturday override (YYYY-MM-DD).
-        tfl_archive_path: Optional local TfL TransXChange zip archive.
+        tfl_archive_path: Optional local path or `r2`/`r2://<key>` specifier
+            for the TfL TransXChange zip archive.
         tfl_archive_cache: Optional cache path for the TfL archive download.
         tfl_archive_url: URL for downloading TfL's timetable zip.
+        tfl_r2_fallback: Optional R2 fallback specifier (`'r2'`,
+            `'r2://<key>'`, or `'none'`; defaults to `'r2'` when R2 is
+            configured).
+        upload_tfl_archive_to_r2: Upload a validated non-R2 TfL archive to R2
+            at `tfl_r2_key` when not running in dry-run mode.
+        tfl_r2_key: Target R2 object key for `--upload-tfl-archive-to-r2`
+            (default `DEFAULT_TFL_R2_FALLBACK_KEY`).
         lookback_days: Days of compacted TfL R2 Parquet data to include.
         ejt_path: Optional TfL EJT CSV/Parquet file for delay priors.
         tfl_service_status: Optional local path, `http(s)://` URL, or
@@ -1577,8 +1816,22 @@ def refresh_snapshot(
         raise ValueError(
             "--build-cycles cannot be combined with --walks-bin (requires OSM input)"
         )
-    if tfl_archive_path is not None and not tfl_archive_path.is_file():
-        raise ValueError(f"TfL archive file does not exist: {tfl_archive_path}")
+    _parse_tfl_r2_fallback_spec(tfl_r2_fallback)
+    resolved_tfl_r2_key = _normalize_tfl_r2_key(tfl_r2_key)
+    tfl_archive_spec = (
+        tfl_archive_path.strip()
+        if isinstance(tfl_archive_path, str)
+        else (str(tfl_archive_path) if tfl_archive_path is not None else "")
+    ) or None
+    tfl_archive_r2_key = (
+        _parse_r2_spec(tfl_archive_spec, default_key=DEFAULT_TFL_R2_FALLBACK_KEY)
+        if tfl_archive_spec is not None
+        else None
+    )
+    if tfl_archive_spec is not None and tfl_archive_r2_key is None:
+        local_tfl_archive = Path(tfl_archive_spec)
+        if not local_tfl_archive.is_file():
+            raise ValueError(f"TfL archive file does not exist: {local_tfl_archive}")
     if osm_path is not None and not osm_path.is_file():
         raise ValueError(f"OSM file does not exist: {osm_path}")
     if ejt_path is not None and not ejt_path.is_file():
@@ -1820,7 +2073,9 @@ def refresh_snapshot(
         store=store,
         dry_run=dry_run,
         require_r2=(
-            rents_r2_key is not None
+            tfl_archive_r2_key is not None
+            or upload_tfl_archive_to_r2
+            or rents_r2_key is not None
             or crime_r2_key is not None
             or neighbourhood_r2_key is not None
             or nb_onspd_r2_key is not None
@@ -1828,6 +2083,12 @@ def refresh_snapshot(
             or operated_r2_key is not None
         ),
     )
+    if (
+        tfl_archive_r2_key is not None
+        and active_store is not None
+        and not _r2_key_exists(active_store, tfl_archive_r2_key)
+    ):
+        raise ValueError(f"TfL archive not found in R2: {tfl_archive_r2_key}")
     if (
         rents_r2_key is not None
         and active_store is not None
@@ -1875,10 +2136,12 @@ def refresh_snapshot(
         staging_dir = Path(tmp_name)
 
         resolved_tfl_archive, tfl_archive_source = resolve_tfl_archive(
-            archive_path=tfl_archive_path,
+            archive_path=tfl_archive_spec,
             archive_cache_path=tfl_archive_cache,
             archive_url=tfl_archive_url,
             staging_dir=staging_dir,
+            tfl_r2_fallback=tfl_r2_fallback,
+            store=active_store,
             client=client,
         )
 
@@ -2289,6 +2552,33 @@ def refresh_snapshot(
             store=active_store,
         )
 
+        uploaded_tfl_r2_key: str | None = None
+        if upload_tfl_archive_to_r2:
+            if tfl_archive_source.startswith("r2://"):
+                logger.info(
+                    "Skipping TfL archive R2 mirror upload because archive "
+                    "came from R2 (%s).",
+                    tfl_archive_source,
+                )
+            elif dry_run:
+                logger.info(
+                    "Dry run: skipping TfL archive R2 mirror upload to r2://%s.",
+                    resolved_tfl_r2_key,
+                )
+            else:
+                assert active_store is not None
+                _validate_zip_file(resolved_tfl_archive, tfl_archive_source)
+                logger.info(
+                    "Uploading TfL archive mirror to r2://%s.",
+                    resolved_tfl_r2_key,
+                )
+                active_store.upload_file(
+                    resolved_tfl_archive,
+                    resolved_tfl_r2_key,
+                    content_type="application/zip",
+                )
+                uploaded_tfl_r2_key = resolved_tfl_r2_key
+
     final_crime_source = (
         active_crime_source
         if active_crime_source is not None
@@ -2312,6 +2602,7 @@ def refresh_snapshot(
         tfl_operated_source=operated_source,
         crime_source=final_crime_source,
         neighbourhood_source=final_neighbourhood_source,
+        tfl_archive_r2_uploaded_key=uploaded_tfl_r2_key,
     )
 
 
@@ -2391,6 +2682,15 @@ def format_markdown_summary(result: RefreshResult) -> str:
         (
             f"| Timetable dates | weekday `{result.weekday.isoformat()}`, "
             f"Saturday `{result.saturday.isoformat()}` |"
+        ),
+        f"| TfL archive | `{result.tfl_archive_source}` |",
+        *(
+            (
+                "| TfL archive mirror | uploaded to "
+                f"`r2://{result.tfl_archive_r2_uploaded_key}` |",
+            )
+            if result.tfl_archive_r2_uploaded_key is not None
+            else ()
         ),
         f"| Live TfL data | {live_summary} |",
         f"| Stations | {manifest.stations:,} |",
@@ -2498,9 +2798,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--tfl-archive",
-        type=Path,
+        type=str,
         default=None,
-        help="Local TfL journey-planner-timetables.zip archive path.",
+        help=(
+            "TfL journey-planner-timetables.zip archive: local path, 'r2' "
+            f"({DEFAULT_TFL_R2_FALLBACK_KEY}), or 'r2://<key>'."
+        ),
     )
     parser.add_argument(
         "--tfl-archive-cache",
@@ -2513,6 +2816,35 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=DEFAULT_TFL_ARCHIVE_URL,
         help=f"TfL timetable archive URL (default: {DEFAULT_TFL_ARCHIVE_URL}).",
+    )
+    parser.add_argument(
+        "--tfl-r2-fallback",
+        type=str,
+        default=None,
+        help=(
+            "R2 fallback specifier when --tfl-archive-url fails: 'r2', "
+            "'r2://<key>', or 'none' to disable (defaults to "
+            "R2_TFL_ARCHIVE_KEY env var or 'r2' when R2 is configured)."
+        ),
+    )
+    parser.add_argument(
+        "--upload-tfl-archive-to-r2",
+        action="store_true",
+        help=(
+            "Upload a validated non-R2 TfL archive ZIP to R2 at --tfl-r2-key "
+            "after snapshot validation (skipped when sourced from R2 or on "
+            "--dry-run)."
+        ),
+    )
+    parser.add_argument(
+        "--tfl-r2-key",
+        type=str,
+        default=None,
+        help=(
+            "Destination R2 object key for --upload-tfl-archive-to-r2 "
+            "(defaults to R2_TFL_ARCHIVE_KEY env var or "
+            f"{DEFAULT_TFL_R2_FALLBACK_KEY})."
+        ),
     )
     parser.add_argument(
         "--lookback-days",
@@ -2777,19 +3109,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     snapshot_id = args.snapshot_id.strip() if args.snapshot_id else None
+    tfl_archive = args.tfl_archive.strip() if args.tfl_archive else None
     tfl_service_status = (
         args.tfl_service_status.strip() if args.tfl_service_status else None
     )
     tfl_operated = args.tfl_operated.strip() if args.tfl_operated else None
     try:
+        env_tfl_r2_key = os.environ.get("R2_TFL_ARCHIVE_KEY", "").strip()
+        if args.tfl_r2_fallback is not None:
+            tfl_r2_fallback: str | None = args.tfl_r2_fallback
+        elif env_tfl_r2_key:
+            if env_tfl_r2_key.lower() == "none":
+                tfl_r2_fallback = "none"
+            else:
+                tfl_r2_fallback = f"r2://{_normalize_tfl_r2_key(env_tfl_r2_key)}"
+        else:
+            tfl_r2_fallback = "r2"
+
+        if args.tfl_r2_key is not None:
+            tfl_r2_key = args.tfl_r2_key
+        elif env_tfl_r2_key and env_tfl_r2_key.lower() != "none":
+            tfl_r2_key = env_tfl_r2_key
+        else:
+            tfl_r2_key = DEFAULT_TFL_R2_FALLBACK_KEY
+
         result = refresh_snapshot(
             out_dir=args.out_dir,
             snapshot_id=snapshot_id or None,
             weekday=args.weekday,
             saturday=args.saturday,
-            tfl_archive_path=args.tfl_archive,
+            tfl_archive_path=tfl_archive or None,
             tfl_archive_cache=args.tfl_archive_cache,
             tfl_archive_url=args.tfl_archive_url,
+            tfl_r2_fallback=tfl_r2_fallback,
+            upload_tfl_archive_to_r2=args.upload_tfl_archive_to_r2,
+            tfl_r2_key=tfl_r2_key,
             lookback_days=args.lookback_days,
             ejt_path=args.ejt,
             tfl_service_status=tfl_service_status or None,
