@@ -9308,7 +9308,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     // A railcard works the same way. The trip is at peak times, so only the
     // Disabled Persons Railcard cuts it: 3.60 becomes 2.35 each way.
-    choose("#comparison-panel", "standard", "Railcard");
+    choose("#comparison-panel", "anytime", "Railcard");
     expect(shown()).toEqual(costs("2 days a week", "62.40", "2,162"));
     expect(el(".tax-metric--travel .tax-metric__meta").textContent).toBe(
       "Pay as you go, Zones 1-2 (no railcard saving)",

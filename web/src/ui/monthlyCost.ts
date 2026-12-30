@@ -15,7 +15,6 @@ import {
 import {
   getNationalRailException,
   getNationalRailFares,
-  NATIONAL_RAIL_FARES,
   RAILCARD_RETURNS_GBP,
   type Fares,
   type PricesByZone,
@@ -204,24 +203,20 @@ export function getRailFareGbp(
 }
 
 /**
- * Price a day return with a railcard for a trip that uses only National Rail,
- * or return null when no such ticket could beat pay as you go.
+ * Price a day return with a railcard for a trip on one National Rail train, or
+ * return null when no such ticket could beat pay as you go. Tickets are always
+ * valid on a direct train, but not on every route with a change, such as from
+ * Bickley to London Bridge via Petts Wood.
  */
 function getRailcardReturnGbp(
   journeys: readonly { readonly rides: readonly RailRide[] }[],
   railcard: Railcard,
 ): number | null {
-  if (railcard !== "standard" || journeys.length !== 1) return null;
-  const { rides } = journeys[0]!;
-  const found = getNationalRailFares(rides);
-  if (
-    found === null ||
-    typeof found === "string" ||
-    found.fares !== NATIONAL_RAIL_FARES ||
-    rides.some((ride) => ride.mode !== "national_rail")
-  ) {
-    return null;
-  }
+  const [journey, ...others] = journeys;
+  if (railcard !== "anytime" || !journey || others.length > 0) return null;
+  if (journey.rides.length !== 1) return null;
+  const found = getNationalRailFares(journey.rides);
+  if (found === null || typeof found === "string") return null;
   const { low, high } = getCheapestRange(
     found.stops.map((stop) => getFareZone(stop)!),
     found.fares.peak,
