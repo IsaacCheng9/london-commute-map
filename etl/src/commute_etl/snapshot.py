@@ -1574,6 +1574,7 @@ def build_snapshot(
     ons_rents_path: Path | None = None,
     ppd_path: Path | None = None,
     rents_bin_path: Path | None = None,
+    trim_rents: bool = False,
     crime_bin_path: Path | None = None,
     build_crime: bool = False,
     police_source: str | Path | None = None,
@@ -1678,6 +1679,7 @@ def build_snapshot(
         ppd_path: Optional Land Registry PPD table for `rents.bin`.
         rents_bin_path: Pre-built `rents.bin` to copy and validate (mutually
             exclusive with `postcodes_path`/`ons_rents_path`/`ppd_path`).
+        trim_rents: Keep only the areas on the map from `rents_bin_path`.
         crime_bin_path: Optional pre-built `crime.bin` (LCMC v1) to copy and
             validate (mutually exclusive with `build_crime`).
         build_crime: Build optional `crime.bin` from `data.police.uk` and ONS
@@ -2260,23 +2262,20 @@ def build_snapshot(
             )
             buses_walks_table = read_walks_bin(staged_buses_walks)
 
+        # Give areas that only cycling or buses reach their own figures too.
+        map_hexes = set(walks_table.hex_h3_indices)
+        if cycles_table is not None:
+            map_hexes.update(cycles_table.hex_h3_indices)
+        if buses_walks_table is not None:
+            map_hexes.update(buses_walks_table.hex_h3_indices)
+        map_areas = pl.DataFrame(
+            {"hex_h3": pl.Series(sorted(map_hexes), dtype=pl.UInt64)}
+        )
+
         # 4. Build, copy, or emit 0-hex rents.bin.
         if postcodes_path is not None:
-            if cycles_table is not None or buses_walks_table is not None:
-                # Filter rents to the union of walk, cycle, and bus sheds so
-                # cycling-only and bus-unlocked hexes keep housing metrics.
-                union_hex_set = set(walks_table.hex_h3_indices)
-                if cycles_table is not None:
-                    union_hex_set.update(cycles_table.hex_h3_indices)
-                if buses_walks_table is not None:
-                    union_hex_set.update(buses_walks_table.hex_h3_indices)
-                union_hexes = sorted(union_hex_set)
-                rent_hex_filter = stage_dir / "rent_hex_filter.parquet"
-                pl.DataFrame(
-                    {"hex_h3": pl.Series("hex_h3", union_hexes, dtype=pl.UInt64)}
-                ).write_parquet(rent_hex_filter)
-            else:
-                rent_hex_filter = staged_walks
+            rent_hex_filter = stage_dir / "rent_hex_filter.parquet"
+            map_areas.write_parquet(rent_hex_filter)
             rents_result = build_rents_snapshot(
                 postcodes_path=postcodes_path,
                 out_path=staged_rents,
@@ -2285,6 +2284,12 @@ def build_snapshot(
                 hex_filter_path=rent_hex_filter,
             )
             rent_hexes = rents_result.total_hexes
+        elif rents_bin_path is not None and trim_rents:
+            rents_table = read_rents_bin(rents_bin_path).join(
+                map_areas, on="hex_h3", how="semi", maintain_order="left"
+            )
+            write_rents_bin(rents_table, staged_rents)
+            rent_hexes = rents_table.height
         elif rents_bin_path is not None:
             shutil.copyfile(rents_bin_path, staged_rents)
             rent_hexes = read_rents_bin(staged_rents).height
@@ -2295,14 +2300,9 @@ def build_snapshot(
         # 4b. Build or copy and validate optional crime.bin.
         crime_table: CrimeTable | None = None
         if build_crime:
-            crime_hex_union = set(walks_table.hex_h3_indices)
-            if cycles_table is not None:
-                crime_hex_union.update(cycles_table.hex_h3_indices)
-            if buses_walks_table is not None:
-                crime_hex_union.update(buses_walks_table.hex_h3_indices)
             crime_result = build_crime_snapshot(
                 out_path=staged_crime,
-                target_hexes=crime_hex_union,
+                target_hexes=map_hexes,
                 police_source=(
                     police_source if police_source is not None else DEFAULT_POLICE_URL
                 ),

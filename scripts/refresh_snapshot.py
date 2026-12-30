@@ -3,7 +3,7 @@
 
 Gathers the TfL TransXChange timetable archive, recent compacted live TfL
 Parquet files from R2, OSM data for London and the counties around it (or a
-pre-built walks binary), and optionally reuses an existing rents binary from R2.
+pre-built walks binary), and optionally builds rents or reuses the published ones.
 Builds, validates, and publishes the resulting v1 snapshot via
 `commute_etl.snapshot`.
 """
@@ -74,6 +74,7 @@ from commute_etl.neighbourhood import (
     load_onspd_postcodes,
 )
 from commute_etl.newest import DataFile, published_files, resolve_newest
+from commute_etl.newest_rents import build_newest_rents
 from commute_etl.r2 import R2Store
 from commute_etl.rent_trends import (
     RentTrendsSourceError,
@@ -164,6 +165,7 @@ _LATEST = "latest"
 # changed.
 _MIN_NEWEST_POSTCODES = 330_000
 _MIN_NEWEST_BOROUGHS = 33
+_KEPT = "kept from the last published map"
 
 __all__ = [
     "DEFAULT_DOWNLOAD_TIMEOUT_S",
@@ -1424,6 +1426,7 @@ def resolve_rent_trends(
     staging_dir: Path,
     store: R2Store | None,
     client: httpx.Client | None = None,
+    workbook_path: Path | None = None,
 ) -> dict[str, Any] | None:
     """Fetch borough rent changes, or reuse the last published ones.
 
@@ -1432,12 +1435,13 @@ def resolve_rent_trends(
         staging_dir: Local staging directory for downloaded files.
         store: Optional R2Store instance.
         client: Optional httpx.Client for dependency injection.
+        workbook_path: Where to keep the ONS workbook, if it downloads.
 
     Returns:
         Rent changes for `manifest.json`, or None when neither source has any.
     """
     try:
-        return fetch_rent_trends(client)
+        return fetch_rent_trends(client, workbook_path=workbook_path)
     except RentTrendsSourceError as exc:
         logger.warning("%s; reusing the last published rent trends.", exc)
 
@@ -2237,6 +2241,7 @@ def refresh_snapshot(
     rents_bin: str | None = None,
     reuse_r2_rents: bool = True,
     build_rent_trends: bool = False,
+    build_rents: bool = False,
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
     update_latest: bool = False,
     dry_run: bool = False,
@@ -2323,6 +2328,9 @@ def refresh_snapshot(
         rents_bin: Optional local path or `r2`/`r2://<key>` for `rents.bin`.
         build_rent_trends: Add borough rent changes from ONS, or the last
             published ones when ONS is unavailable (the CLI always does).
+        build_rents: Build `rents.bin` from the newest releases, or keep the
+            published one if that fails. Needs `build_rent_trends`, which
+            downloads the ONS rents, and `neighbourhood_onspd`.
         reuse_r2_rents: Preserve `<prefix>/latest/rents.bin` from R2 when
             `rents_bin` is omitted.
         prefix: R2 key prefix (default `"snapshots"`).
@@ -2430,6 +2438,8 @@ def refresh_snapshot(
         if rents_bin is not None
         else None
     )
+    if build_rents and rents_bin is not None:
+        raise ValueError("--build-rents cannot be combined with --rents-bin")
     if rents_bin is not None and rents_r2_key is None:
         local_rents = Path(rents_bin)
         if not local_rents.is_file():
@@ -2815,12 +2825,14 @@ def refresh_snapshot(
             store=active_store,
         )
 
+        ons_workbook = staging_dir / "ons_rents.xlsx"
         rent_trends = (
             resolve_rent_trends(
                 prefix=clean_prefix,
                 staging_dir=staging_dir,
                 store=active_store,
                 client=client,
+                workbook_path=ons_workbook,
             )
             if build_rent_trends
             else None
@@ -2862,9 +2874,8 @@ def refresh_snapshot(
         resolved_nb_ofsted: str | Path | None = None
         # Name the files behind neighbourhood.bin, so that a later refresh
         # never goes back to older ones.
-        old_files = published_files(
-            _read_published_manifest(clean_prefix, staging_dir, active_store)
-        )
+        old_manifest = _read_published_manifest(clean_prefix, staging_dir, active_store)
+        old_files = published_files(old_manifest)
         found_files: dict[str, DataFile] = {}
         kept_broadband = False
         # An unnamed published file came from an older snapshot or a manual
@@ -2942,6 +2953,40 @@ def refresh_snapshot(
                     "outcode, council tax, broadband, GP, and hospital "
                     "layers in neighbourhood.bin."
                 )
+
+        # Build rents before the large sources below fill the memory.
+        built_rents = False
+        if build_rents:
+            new_rents = staging_dir / "new_rents.bin"
+            try:
+                if resolved_nb_onspd is None or not ons_workbook.exists():
+                    raise ValueError("no ONS postcodes or no ONS rents")
+                try:
+                    old_month = parse_rent_trends(old_manifest["rentTrends"])["month"]
+                except KeyError, TypeError, ValueError:
+                    old_month = ""
+                rents_source = build_newest_rents(
+                    new_rents,
+                    workbook=ons_workbook,
+                    onspd=resolved_nb_onspd,
+                    published=resolved_rents_bin,
+                    published_month=old_month,
+                    today=ref_today,
+                    client=client,
+                )
+                resolved_rents_bin = new_rents
+                built_rents = True
+            # Catch everything, because old rents are better than no new map.
+            except Exception as exc:
+                logger.warning(
+                    "Could not build new rents: %s. %s",
+                    exc,
+                    "Keeping the published ones, and leaving areas without one blank."
+                    if resolved_rents_bin is not None
+                    else "None are published, so the map has no rents.",
+                )
+                if resolved_rents_bin is not None:
+                    rents_source = _KEPT
 
         effective_nb_cache_dir = neighbourhood_cache_dir
         if active_build_neighbourhood and nb_ofsted_spec is not None:
@@ -3122,7 +3167,7 @@ def refresh_snapshot(
                 nb_files = {}
             sources |= {name: str(file) for name, file in nb_files.items()}
             if active_build_neighbourhood and kept_broadband:
-                sources["broadband"] = "kept from the last published map"
+                sources["broadband"] = _KEPT
             try:
                 built_snapshot = build_snapshot(
                     out_dir=out_dir,
@@ -3193,6 +3238,7 @@ def refresh_snapshot(
                         client if active_build_neighbourhood else None
                     ),
                     rents_bin_path=resolved_rents_bin,
+                    trim_rents=built_rents,
                     rent_trends=rent_trends,
                     snapshot_id=resolved_snapshot_id,
                     sources=sources,
@@ -3461,6 +3507,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
         ),
         f"| Delay profiles | {manifest.delay_profiles:,} |",
         f"| Rent hexes | {snapshot.rents_num_hexes:,} |",
+        f"| Rents and sold prices | {manifest.sources.get('rents', 'omitted')} |",
         f"| Rent trends | {manifest.sources.get('rent_trends', 'omitted')} |",
         crime_summary_row,
         neighbourhood_summary_row,
@@ -3838,6 +3885,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--build-rents",
+        action="store_true",
+        help=(
+            "Build rents.bin from the newest ONS rents and HM Land Registry "
+            "sales, or keep the published one if that fails. Needs "
+            "--neighbourhood-onspd."
+        ),
+    )
+    parser.add_argument(
         "--no-reuse-r2-rents",
         action="store_true",
         help=(
@@ -3964,6 +4020,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             rents_bin=args.rents_bin,
             reuse_r2_rents=not args.no_reuse_r2_rents,
             build_rent_trends=True,
+            build_rents=args.build_rents,
             prefix=args.prefix,
             update_latest=args.update_latest,
             dry_run=args.dry_run,

@@ -10,7 +10,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`walks build`](#walking-times) | Builds `h3_walks.bin`, the walking times around each station | No |
 | [`delays build`](#delays-and-cancellations) | Builds `delays.bin` from TfL performance exports, National Rail HSP and live recordings | No |
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
-| [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
+| [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices, which the weekly refresh also does | No |
 | [`crime build`](#street-crime) | Builds `crime.bin`, normalised street crime rates | No |
 | [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v4) and `places.bin` (`LCMP` v1), council tax, amenities, schools, GP/hospitals, broadband, air quality, noise and flood risk | No |
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
@@ -137,11 +137,7 @@ To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build
 - considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one, both across the map and within London (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
 - never copies the feed to R2
 
-Trains bring many more areas within reach, most of them outside London, so the first snapshot that covers them needs a `rents.bin` that does too, passed with `--rents-bin`:
-
-- The refresh never rebuilds rents. It reuses the live copy, so an area missing from that copy shows no rent until you publish a new one.
-- Build it over every area in `h3_walks.bin`, `h3_cycles.bin` and `h3_walks_buses.bin`. `snapshot build` does this when you pass `--postcodes`, `--ons-rents` and `--ppd`; `rents build` needs that list as its `--hex-filter`.
-- After that, weekly refreshes keep the wider coverage. They rebuild crime and neighbourhood data for whatever the new timetable reaches, and the live copies they fall back on already cover it.
+Trains bring many more areas within reach, most of them outside London. The weekly refresh builds rents, crime and neighbourhood data for whatever the new timetable reaches. If one of those fails and it keeps the live copy, areas missing from that copy have no figures until the next refresh that works.
 
 ### Change Times for Trains
 
@@ -208,7 +204,25 @@ uv run commute-etl delays build \
 
 ## Rents and Sale Prices
 
-This combines rents from the Office for National Statistics (ONS) with sale prices from HM Land Registry. Use `rents prep` to download and tidy raw ONS workbooks or CSVs (such as ONS PIPR), ONSPD postcode archives and HM Land Registry Price Paid Data CSVs into ready-to-use Parquet tables:
+This combines rents from the Office for National Statistics (ONS) with sale prices from HM Land Registry.
+
+### In the Weekly Refresh
+
+`scripts/refresh_snapshot.py --build-rents` builds `rents.bin` for the areas it has just mapped, from the newest release of each source:
+
+| Source | How it finds the newest | Download |
+| --- | --- | ---: |
+| ONS private rents | The workbook already downloaded for [rent changes](#borough-and-district-rent-changes) | None extra |
+| ONS postcodes | The file already found for [neighbourhood data](#newest-postcodes-and-school-ratings), so it needs `--neighbourhood-onspd` | None extra |
+| HM Land Registry sold prices | One file for each year at a fixed address, replaced monthly | 280 to 500 MB |
+
+- Sold prices cover 22 months, ending in the month of the latest sale. For example, sales up to 30 October 2026 start on 1 January 2025. In January, when the new year's file is missing or empty, the window ends in the year before.
+- The step takes about 20 seconds plus the download, and uses about 0.7 GB of memory in a process of its own, which ends before the map is built.
+- It keeps the published rents, logs a warning and says so in the run summary if a source is missing, damaged or older than the published one. It does the same if there are under 250,000 sales, if over 5% of areas lose a figure, or if typical figures move by more than about a fifth.
+
+### By Hand
+
+You only need this for other areas, dates or sources. Use `rents prep` to download and tidy raw ONS workbooks or CSVs (such as ONS PIPR), ONSPD postcode archives and HM Land Registry Price Paid Data CSVs into ready-to-use Parquet tables:
 
 ```bash
 uv run commute-etl rents prep \
@@ -221,6 +235,7 @@ uv run commute-etl rents prep \
 ```
 
 - Pass local files via `--ons-raw`, `--onspd-raw` and `--ppd-raw`, or download them with `--ons-url`, `--onspd-url` and `--ppd-url` (cached in `--raw-dir`, re-downloaded with `--force`).
+- HM Land Registry publishes a file for each year. To cover more than one, join them first, such as with `cat pp-2025.csv pp-2026.csv > pp-2025-2026.csv`.
 - `--out-dir` writes `postcodes.parquet`, `ons_rents.parquet` and `ppd.parquet` (or override individual paths with `--onspd-out`, `--ons-out` and `--ppd-out`).
 - `--ons-sheet` and `--rent-column` override workbook detection when needed; `--bbox` sets the ONSPD WGS84 bounding box (default `50.9,-1.1,52.1,0.8`, about 60 km around Charing Cross); `--since-date`, `--postcodes` and `--postcode-prefix` filter PPD rows.
 
@@ -237,6 +252,8 @@ uv run commute-etl rents build \
   --out ../data/rents.bin \
   --parquet-out ../data/rents.parquet
 ```
+
+`--hex-filter` limits the file to those areas. For a map with cycling or buses, pass `--postcodes`, `--ons-rents` and `--ppd` to `snapshot build` instead, which covers every area on it. To publish a file you built yourself, pass it to `refresh_snapshot.py` with `--rents-bin` in place of `--build-rents`; the next weekly refresh replaces it.
 
 Where a small area has no rent, or fewer sales than `--min-ppd-sales`, the figure for a larger area is used instead. Census areas go from LSOA (about 1,500 people) to MSOA (about 8,000) to local authority (LAD).
 
@@ -511,7 +528,7 @@ uv run commute-etl snapshot publish \
 
 Drop `--dry-run` to perform the upload (using the `R2_*` credentials below).
 
-For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive (or reads `--tfl-archive` from a local path, `r2`, or `r2://<key>`), validates the ZIP before committing to `--tfl-archive-cache`, automatically falls back to an R2-mirrored TfL ZIP via `--tfl-r2-fallback` (`r2`, `r2://<key>`, or `none`; defaults to `R2_TFL_ARCHIVE_KEY` or `inputs/tfl/journey-planner-timetables.zip` when R2 credentials are configured) if `tfl.gov.uk` returns HTTP 403 or another download/archive error, and can mirror a freshly validated non-R2 TfL ZIP to R2 with `--upload-tfl-archive-to-r2` (using `--tfl-r2-key`, defaulting to `R2_TFL_ARCHIVE_KEY` or `inputs/tfl/journey-planner-timetables.zip`). It also pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), downloads the Geofabrik extracts of Greater London and the 12 counties around it (about 580 MB), trims them to the map's area and joins them into one file of about 180 MB (`--osm-cache` keeps it for next time), optionally builds `h3_cycles.bin` (`--build-cycles`), `timetable_buses.bin` + `h3_walks_buses.bin` (`--build-buses`), `crime.bin` (`--build-crime`, or preserves `<prefix>/latest/crime.bin` from R2 unless `--crime-bin` or `--no-reuse-r2-crime` is set) and `neighbourhood.bin` with `places.bin` (`--build-neighbourhood`, reusing the resolved OSM extract and optional `--neighbourhood-onspd` / `--neighbourhood-ofsted-csv` — pass `latest` to [find the newest file](#newest-postcodes-and-school-ratings); omitting ONSPD skips the borough, outcode, council tax, broadband, GP and hospital layers, and omitting Ofsted skips school walk times — or preserving `<prefix>/latest/neighbourhood.bin` and its `places.bin` from R2 unless `--neighbourhood-bin` or `--no-reuse-r2-neighbourhood` is set), preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set, always adds `rentTrends` from ONS (reusing the ones in `<prefix>/latest/manifest.json` if ONS is unavailable), and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `R2_TFL_ARCHIVE_KEY` (defaulting to `inputs/tfl/journey-planner-timetables.zip` when R2 secrets exist, or overridden via workflow dispatch `tfl_r2_fallback`), `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` (or matching workflow dispatch inputs; both `NEIGHBOURHOOD_` ones default to `latest`). The R2 timetable mirror is seeded and refreshed via `--upload-tfl-archive-to-r2` (from a machine that can reach `tfl.gov.uk`, or with a local `--tfl-archive`); the mirror upload runs only after a successful non-dry-run publish. Scheduled weekly runs pass `--build-cycles`, `--build-buses`, `--rail-gtfs latest`, `--build-crime` and `--build-neighbourhood` by default; manual runs can toggle `build_cycles`, `build_buses`, `build_rail`, `build_crime` and `build_neighbourhood` (disabling any but `build_rail` removes stale copies under the target prefixes on non-dry-run publish; trains have no file of their own). If a remote `--build-crime` or `--build-neighbourhood` download or data check fails during a refresh, the script logs a warning and falls back to reusing `<prefix>/latest/crime.bin` or `<prefix>/latest/neighbourhood.bin` from R2 (or omits it if none exists); if only Ofcom's broadband download fails, it keeps the published broadband figures and builds the rest fresh. Passing `--no-reuse-r2-crime` or `--no-reuse-r2-neighbourhood` also disables this R2 outage fallback.
+For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive (or reads `--tfl-archive` from a local path, `r2`, or `r2://<key>`), validates the ZIP before committing to `--tfl-archive-cache`, automatically falls back to an R2-mirrored TfL ZIP via `--tfl-r2-fallback` (`r2`, `r2://<key>`, or `none`; defaults to `R2_TFL_ARCHIVE_KEY` or `inputs/tfl/journey-planner-timetables.zip` when R2 credentials are configured) if `tfl.gov.uk` returns HTTP 403 or another download/archive error, and can mirror a freshly validated non-R2 TfL ZIP to R2 with `--upload-tfl-archive-to-r2` (using `--tfl-r2-key`, defaulting to `R2_TFL_ARCHIVE_KEY` or `inputs/tfl/journey-planner-timetables.zip`). It also pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), downloads the Geofabrik extracts of Greater London and the 12 counties around it (about 580 MB), trims them to the map's area and joins them into one file of about 180 MB (`--osm-cache` keeps it for next time), optionally builds `h3_cycles.bin` (`--build-cycles`), `timetable_buses.bin` + `h3_walks_buses.bin` (`--build-buses`), `crime.bin` (`--build-crime`, or preserves `<prefix>/latest/crime.bin` from R2 unless `--crime-bin` or `--no-reuse-r2-crime` is set) and `neighbourhood.bin` with `places.bin` (`--build-neighbourhood`, reusing the resolved OSM extract and optional `--neighbourhood-onspd` / `--neighbourhood-ofsted-csv` — pass `latest` to [find the newest file](#newest-postcodes-and-school-ratings); omitting ONSPD skips the borough, outcode, council tax, broadband, GP and hospital layers, and omitting Ofsted skips school walk times — or preserving `<prefix>/latest/neighbourhood.bin` and its `places.bin` from R2 unless `--neighbourhood-bin` or `--no-reuse-r2-neighbourhood` is set), builds `rents.bin` from the newest sources ([`--build-rents`](#in-the-weekly-refresh), or preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set), always adds `rentTrends` from ONS (reusing the ones in `<prefix>/latest/manifest.json` if ONS is unavailable), and runs `snapshot build` and `snapshot publish`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `R2_TFL_ARCHIVE_KEY` (defaulting to `inputs/tfl/journey-planner-timetables.zip` when R2 secrets exist, or overridden via workflow dispatch `tfl_r2_fallback`), `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` (or matching workflow dispatch inputs; both `NEIGHBOURHOOD_` ones default to `latest`). The R2 timetable mirror is seeded and refreshed via `--upload-tfl-archive-to-r2` (from a machine that can reach `tfl.gov.uk`, or with a local `--tfl-archive`); the mirror upload runs only after a successful non-dry-run publish. Scheduled weekly runs pass `--build-cycles`, `--build-buses`, `--rail-gtfs latest`, `--build-crime`, `--build-neighbourhood` and `--build-rents` by default; manual runs can toggle `build_cycles`, `build_buses`, `build_rail`, `build_crime`, `build_neighbourhood` and `build_rents` (disabling any but `build_rail` and `build_rents` removes stale copies under the target prefixes on non-dry-run publish; trains have no file of their own, and the published rents stay). If a remote `--build-crime` or `--build-neighbourhood` download or data check fails during a refresh, the script logs a warning and falls back to reusing `<prefix>/latest/crime.bin` or `<prefix>/latest/neighbourhood.bin` from R2 (or omits it if none exists); if only Ofcom's broadband download fails, it keeps the published broadband figures and builds the rest fresh. Passing `--no-reuse-r2-crime` or `--no-reuse-r2-neighbourhood` also disables this R2 outage fallback.
 
 ## Live TfL Data
 

@@ -180,8 +180,12 @@ def _serve_workbook(workbook: bytes) -> httpx.MockTransport:
 
 
 def test_fetch_rent_trends_reports_a_damaged_workbook(tmp_path: Path) -> None:
-    """Let the refresh fall back when the workbook cannot be decompressed."""
+    """Let the refresh fall back when the workbook cannot be decompressed.
+
+    Keep the workbook, as its rents may still be readable.
+    """
     path = tmp_path / "pipr.xlsx"
+    kept = tmp_path / "kept.xlsx"
     _write_minimal_xlsx(path, [("Table 1", _rows(BOROUGHS))])
     damaged = _corrupt_deflate_member(path.read_bytes(), "xl/worksheets/sheet1.xml")
 
@@ -189,7 +193,8 @@ def test_fetch_rent_trends_reports_a_damaged_workbook(tmp_path: Path) -> None:
         httpx.Client(transport=_serve_workbook(damaged)) as client,
         pytest.raises(RentTrendsSourceError, match="while decompressing"),
     ):
-        fetch_rent_trends(client)
+        fetch_rent_trends(client, workbook_path=kept)
+    assert kept.read_bytes() == damaged
 
 
 @pytest.mark.parametrize("newest", ["10400", "0.0104"])
@@ -319,7 +324,7 @@ def test_refresh_prefers_fresh_trends_and_cli_always_asks_for_them(
 ) -> None:
     """Need no new argument in the weekly workflow or a manual publish."""
     fresh = {**PUBLISHED, "month": "2026-11"}
-    monkeypatch.setattr(rs, "fetch_rent_trends", lambda _client: fresh)
+    monkeypatch.setattr(rs, "fetch_rent_trends", lambda _client, **_: fresh)
     assert (
         rs.resolve_rent_trends(prefix="snapshots", staging_dir=tmp_path, store=None)
         == fresh
@@ -335,6 +340,9 @@ def test_refresh_prefers_fresh_trends_and_cli_always_asks_for_them(
     monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
     assert rs.main(["--dry-run"]) == 2
     assert captured["build_rent_trends"] is True
+    assert captured.pop("build_rents") is False
+    assert rs.main(["--build-rents", "--dry-run"]) == 2
+    assert captured["build_rents"] is True
 
 
 def test_workbook_without_the_table_is_reported(tmp_path: Path) -> None:
