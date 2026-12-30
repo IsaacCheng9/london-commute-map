@@ -481,6 +481,8 @@ def download_file(
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[float], float] = _default_jitter,
     now: Callable[[], datetime] | None = None,
+    max_bytes: int | None = None,
+    deadline_s: float | None = None,
 ) -> DownloadResult:
     """Stream an HTTP(S) resource to disk atomically with polite retries.
 
@@ -501,6 +503,9 @@ def download_file(
         sleep: Callable used to pause between retry attempts.
         jitter: Callable applying jitter to exponential backoff delays.
         now: Optional UTC clock callable used when parsing HTTP-date headers.
+        max_bytes: Optional largest response body to accept.
+        deadline_s: Optional limit on the whole download, including retries. A
+            stalled read can overrun it by up to the request timeout.
 
     Returns:
         DownloadResult with target path, byte count, and skip indicator.
@@ -510,6 +515,7 @@ def download_file(
         httpx.HTTPStatusError: On non-retryable HTTP errors or exhausted
             retries.
         httpx.TransportError: After exhausting retries on transport failures.
+        RuntimeError: If the download passes `max_bytes` or `deadline_s`.
     """
     cleaned_url = url.strip()
     parsed = urllib.parse.urlparse(cleaned_url)
@@ -550,6 +556,11 @@ def download_file(
         else client
     )
     request_headers = {"User-Agent": DEFAULT_USER_AGENT}
+    started = time.monotonic()
+
+    def check_deadline(delay: float = 0.0) -> None:
+        if deadline_s is not None and (time.monotonic() - started + delay > deadline_s):
+            raise RuntimeError(f"{cleaned_url} took longer than {deadline_s:g} s")
 
     try:
         for attempt in range(max_retries + 1):
@@ -571,6 +582,7 @@ def download_file(
                             retry_after_s,
                             jitter,
                         )
+                        check_deadline(delay)
                         sleep(delay)
                         continue
 
@@ -580,10 +592,18 @@ def download_file(
                         _staged_output(dest) as tmp_path,
                         tmp_path.open("wb") as handle,
                     ):
-                        for chunk in response.iter_bytes(chunk_size=chunk_size):
-                            if chunk:
-                                handle.write(chunk)
-                                bytes_written += len(chunk)
+                        # Full chunks can take hours to fill on a slow server,
+                        # so check the deadline on each read instead.
+                        for chunk in response.iter_bytes(
+                            chunk_size=chunk_size if deadline_s is None else None
+                        ):
+                            check_deadline()
+                            bytes_written += len(chunk)
+                            if max_bytes is not None and bytes_written > max_bytes:
+                                raise RuntimeError(
+                                    f"{cleaned_url} is larger than {max_bytes:,} bytes"
+                                )
+                            handle.write(chunk)
                     return DownloadResult(
                         url=cleaned_url,
                         path=dest,
@@ -600,6 +620,7 @@ def download_file(
                     None,
                     jitter,
                 )
+                check_deadline(delay)
                 sleep(delay)
                 continue
     finally:

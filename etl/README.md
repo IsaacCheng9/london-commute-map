@@ -128,7 +128,7 @@ uv run commute-etl rail timetable --gtfs \
 
 To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. With rail, walks start from the connected street network, because many platforms are mapped as paths that lead nowhere. The refresh script also:
 
-- checks each download against its published checksum and rejects feeds with too few trains
+- checks each download against its published checksum, and rejects feeds that are far too large, take over five minutes to arrive, or have too few trains
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
 - considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
 - never copies the feed to R2

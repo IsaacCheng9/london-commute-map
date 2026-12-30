@@ -24,6 +24,7 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
@@ -113,6 +114,9 @@ RAIL_FEED_RELEASES_URL = (
 RAIL_FEED_NAME = "gtfs-national-rail-only.zip"
 # Some nights have no usable feed, so try a few before giving up.
 _MAX_RAIL_FEEDS_TO_TRY = 3
+# Allow about four times the size of the real feed, which is 26 MB.
+_MAX_RAIL_DOWNLOAD_BYTES = 100_000_000
+_RAIL_DOWNLOAD_DEADLINE_S = 300.0
 # About 9,000 trains call in London on an ordinary weekday.
 _MIN_LONDON_TRAINS = 5000
 # Holidays and engineering work cut more trains than this on most dates.
@@ -286,6 +290,8 @@ def download_file(
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[float], float] = _default_jitter,
     now: Callable[[], datetime] | None = None,
+    max_bytes: int | None = None,
+    deadline_s: float | None = None,
 ) -> Path:
     """Download a URL with streaming I/O, retries, and atomic replacement.
 
@@ -305,13 +311,16 @@ def download_file(
         sleep: Sleep callable between retry attempts.
         jitter: Callable applying jitter to exponential backoff delays.
         now: Optional UTC clock callable used when parsing HTTP-date headers.
+        max_bytes: Optional largest response body to accept.
+        deadline_s: Optional limit on the whole download, including retries.
 
     Returns:
         Destination path after atomic replacement.
 
     Raises:
         ValueError: If URL, destination, or retry parameters are invalid.
-        RuntimeError: If the downloaded response body is empty.
+        RuntimeError: If the downloaded response body is empty, too large, or
+            too slow to arrive.
         httpx.HTTPStatusError: On non-retryable HTTP errors or after
             exhausting retries.
         httpx.TransportError: After exhausting retries on transport errors.
@@ -329,6 +338,8 @@ def download_file(
         sleep=sleep,
         jitter=jitter,
         now=now,
+        max_bytes=max_bytes,
+        deadline_s=deadline_s,
     )
     if result.bytes_written == 0:
         dest_path.unlink(missing_ok=True)
@@ -749,12 +760,16 @@ def resolve_rail_feed(
         _check_rail_feed(local, today)
         return local, f"local:{local.name}"
 
+    download = partial(
+        download_file,
+        client=client,
+        max_bytes=_MAX_RAIL_DOWNLOAD_BYTES,
+        deadline_s=_RAIL_DOWNLOAD_DEADLINE_S,
+    )
     dest = cache_path if cache_path is not None else staging_dir / RAIL_FEED_NAME
     problems: list[str] = []
     try:
-        listing = download_file(
-            RAIL_FEED_RELEASES_URL, staging_dir / "rail_releases.json", client=client
-        )
+        listing = download(RAIL_FEED_RELEASES_URL, staging_dir / "rail_releases.json")
         assets = [
             (release["tag_name"], asset["browser_download_url"], asset.get("digest"))
             for release in json.loads(listing.read_bytes())
@@ -768,9 +783,10 @@ def resolve_rail_feed(
     for tag, url, digest in assets[:_MAX_RAIL_FEEDS_TO_TRY]:
 
         def fetch(path: Path, url: str = url, digest: str | None = digest) -> None:
-            download_file(url, path, client=client)
-            actual = f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
-            if digest and actual != digest:
+            download(url, path)
+            with path.open("rb") as handle:
+                actual = hashlib.file_digest(handle, "sha256").hexdigest()
+            if digest and f"sha256:{actual}" != digest:
                 raise ValueError("download does not match its published checksum")
             _check_rail_feed(path, today)
 

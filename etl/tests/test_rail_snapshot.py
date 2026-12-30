@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import httpx
 import pytest
@@ -17,7 +18,7 @@ from test_refresh_snapshot import (
     rs,
 )
 
-from commute_etl import snapshot
+from commute_etl import gtfs_rail, snapshot
 from commute_etl.delays import parse_delays_binary
 from commute_etl.snapshot import build_snapshot
 
@@ -174,14 +175,30 @@ def _checksum(content: bytes) -> str:
 
 
 @pytest.mark.parametrize(
-    "problem", ["missing", "truncated", "wrong checksum", "too few trains"]
+    "problem",
+    [
+        "missing",
+        "truncated",
+        "wrong checksum",
+        "too few trains",
+        "too large",
+        "too large unpacked",
+    ],
 )
 def test_feed_download_moves_on_to_an_older_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
 ) -> None:
     """Skip an unusable release without damaging the cached copy."""
     monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
+    monkeypatch.setattr(rs, "_MAX_RAIL_DOWNLOAD_BYTES", 100_000)
+    monkeypatch.setattr(gtfs_rail, "_MAX_UNPACKED_BYTES", 200_000)
     good = _rail(tmp_path / "good.zip").read_bytes()
+    padded = {}
+    for name, method in (("large", ZIP_STORED), ("unpacked", ZIP_DEFLATED)):
+        path = _rail(tmp_path / f"{name}.zip")
+        with ZipFile(path, "a", method) as feed:
+            feed.writestr("shapes.txt", bytes(150_000 if name == "large" else 250_000))
+        padded[name] = path.read_bytes()
     few = _feed(
         tmp_path / "few.zip", {"ONE": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")]}
     ).read_bytes()
@@ -190,6 +207,8 @@ def test_feed_download_moves_on_to_an_older_release(
         "truncated": (good[:-200], None),
         "wrong checksum": (good, _checksum(b"something else")),
         "too few trains": (few, _checksum(few)),
+        "too large": (padded["large"], _checksum(padded["large"])),
+        "too large unpacked": (padded["unpacked"], _checksum(padded["unpacked"])),
     }[problem]
     cache = tmp_path / "cache" / _NAME
     transport = httpx.MockTransport(
