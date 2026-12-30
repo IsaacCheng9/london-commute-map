@@ -36,3 +36,19 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
     railways: ["==", "kind", "rail"],
   });
 });
+
+it.each([".mobile-search-slot .search-input", ".time-row__select"])(
+  "keeps the phone text size of %s at 16px so iOS does not zoom on focus",
+  async (selector) => {
+    // Vitest stubs CSS imports, so read the file. The variable keeps
+    // TypeScript from needing Node types.
+    const nodeFsModule = "node:fs";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const css = readFileSync("src/styles.css", "utf8");
+    // Phone overrides are indented inside their media query.
+    const rule = css.split(`\n  ${selector} {`)[1]?.split("}")[0];
+    expect(rule).toContain("font-size: 1rem;");
+  },
+);

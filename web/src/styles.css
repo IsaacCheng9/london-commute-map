@@ -2822,7 +2822,9 @@ select:focus-visible {
     background-repeat: no-repeat;
     background-position: 13px center;
     background-size: 16px 16px;
-    font-size: 0.94rem;
+    /* Keep at 16px or more: iOS zooms the page when a smaller field is focused,
+       and the map swallows the pinch that would zoom back out. */
+    font-size: 1rem;
     line-height: 1.25;
   }
 
@@ -3442,7 +3444,8 @@ select:focus-visible {
   .time-row__select {
     min-height: 34px;
     padding: 5px 24px 5px 9px;
-    font-size: 0.78rem;
+    /* Keep at 16px or more to stop iOS zooming the page on focus. */
+    font-size: 1rem;
   }
 
   .segmented-control--bedrooms .segmented-control__btn {
