@@ -2239,7 +2239,7 @@ describe("HexInspectorCard explanations", () => {
 });
 
 describe("HexInspectorCard crowding", () => {
-  function mount(...[mode, trip, engine]: ["p90" | "sat_late", "morning" | "evening", "wasm" | "demo"]) {
+  function mount(engine: "wasm" | "demo") {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
     const leg: RouteLeg = {
@@ -2254,7 +2254,7 @@ describe("HexInspectorCard crowding", () => {
       cancelRatePct: 0,
       p90DelayMins: 0,
     };
-    card.render(makeExplanation({ legs: [leg] }), mode, trip, PIN_A, null, engine);
+    card.render(makeExplanation({ legs: [leg] }), "p90", "morning", PIN_A, null, engine);
     const note = container
       .querySelector('[data-section="journey"] .figure-info')
       ?.getAttribute("aria-description");
@@ -2262,7 +2262,7 @@ describe("HexInspectorCard crowding", () => {
   }
 
   it("says how busy the trains of a journey are", async () => {
-    const { card, note, line } = mount("p90", "morning", "wasm");
+    const { card, note, line } = mount("wasm");
     await vi.waitFor(() =>
       expect(line?.textContent).toMatch(
         /^How busy: [A-Z][a-z ]+ between Highbury & Islington and King's Cross St\. Pancras, about \d+0 people on a train with 252 seats\.$/,
@@ -2272,11 +2272,8 @@ describe("HexInspectorCard crowding", () => {
     card.dispose();
   });
 
-  it.each([
-    ["p90", "morning", "demo"],
-    ["sat_late", "evening", "wasm"],
-  ] as const)("has no figures for %s %s in %s mode", (mode, trip, engine) => {
-    const { card, note, line } = mount(mode, trip, engine);
+  it("has no figures in the demo", () => {
+    const { card, note, line } = mount("demo");
     expect(line).toBeNull();
     expect(note).toBe(lineNote(["tube"]));
     card.dispose();

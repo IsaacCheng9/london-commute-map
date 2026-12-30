@@ -749,9 +749,7 @@ export class HexInspectorCard {
 
     const { legs, pinBLegs = [], p90Mins, scheduledMins } = explanation;
     const modes = [...legs, ...pinBLegs].flatMap(({ mode }) => mode ?? []);
-    // The figures are for real weekday trips.
-    const hasCrowding =
-      !demo && activeMode !== "sat_late" && modes.length > 0;
+    const hasCrowding = !demo && modes.length > 0;
     const journeyTitle = `Journey ${homebound ? "from" : "to"} ${pinA.label}`;
 
     const body = document.createElement("div");

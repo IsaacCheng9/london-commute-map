@@ -1440,15 +1440,12 @@ describe("ComparisonPanel crowding", () => {
     panel.dispose();
   });
 
-  it.each([{ engineSource: "demo" }, { activeMode: "sat_late" }] as const)(
-    "leaves the row and its note out with %o",
-    (overrides) => {
-      const { root, panel, cells } = mount(overrides);
-      expect(cells).toEqual([]);
-      expect(root.innerHTML).not.toContain("How busy");
-      panel.dispose();
-    },
-  );
+  it("leaves the row and its note out of the demo", () => {
+    const { root, panel, cells } = mount({ engineSource: "demo" });
+    expect(cells).toEqual([]);
+    expect(root.innerHTML).not.toContain("How busy");
+    panel.dispose();
+  });
 });
 
 describe("ComparisonPanel explanations", () => {

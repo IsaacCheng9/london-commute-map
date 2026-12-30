@@ -942,8 +942,7 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    // The figures are for real weekday trips.
-    if (view.engineSource !== "demo" && view.activeMode !== "sat_late") {
+    if (view.engineSource !== "demo") {
       const none = entries.map(() => null);
       const tr = this.buildCostRow(
         view,

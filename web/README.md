@@ -84,7 +84,7 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
 
   - It covers the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrush lines. National Rail, buses, trams, River Bus, the DLR and the Liberty, Lioness and Weaver lines have no reliable figures, so the text says which part is not known, or `Not known` if that is the whole journey.
   - Stretches with fewer than three trains an hour are not known either, such as Stratford to Liverpool Street on the Elizabeth line, where most trains take another route.
-  - Evening trips use the evening route and direction. `Home late on Saturday` leaves it out, as the figures are for weekdays. Two workplaces show the busier commute, marked `A` or `B`.
+  - Evening trips use the evening route and direction. Two workplaces show the busier commute, marked `A` or `B`.
   - It doesn't change the map, filters or `Top areas`, and the demo leaves it out.
   - Seats, standing room and their sources are in [`crowding.ts`](src/ui/crowding.ts). See [how to update the figures each year](../etl/README.md#train-crowding).
 - **Neighbourhood context and property links** – when `neighbourhood.bin` is present, the inspector shows borough, outcode, Council Tax Band D, walk times to parks, supermarkets and gyms (plus Ofsted-rated schools, GP surgeries and hospitals in `LCMN` v2 and later files), gigabit broadband coverage, NO₂ and PM2.5 air quality, road and rail noise and flood risk (in `LCMN` v4 files), and pre-filled Rightmove, Zoopla and OpenRent search links (gated on the outcode); the comparison tray shows Council Tax Band D, amenity, school, GP and hospital walk times, gigabit broadband, NO₂, noise and flood risk and the outcode-gated property links (without borough, outcode or PM2.5).
