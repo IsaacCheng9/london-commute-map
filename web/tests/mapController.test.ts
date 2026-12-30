@@ -20,6 +20,7 @@ const mockState = vi.hoisted(() => {
   const layoutProps: Array<readonly [string, string, unknown]> = [];
   let renderedFeaturesByLayer = new Map<string, Array<Record<string, unknown>>>();
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
+  const resize = vi.fn();
 
   class MockAttributionControl {
     public readonly options: { compact?: boolean } | undefined;
@@ -41,6 +42,7 @@ const mockState = vi.hoisted(() => {
   }
 
   return {
+    resize,
     attributionCalls,
     scaleCalls,
     removedControls,
@@ -163,6 +165,7 @@ vi.mock("maplibre-gl", () => ({
         return 10;
       }
       easeTo() {}
+      resize = mockState.resize;
       remove() {}
     },
     Marker: class {
@@ -1022,5 +1025,22 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(colours.values()).not.toContain(expression.at(-1));
 
     controller.dispose();
+  });
+
+  it("measures the map again when it was created before the styles loaded", () => {
+    const readyState = vi.spyOn(document, "readyState", "get");
+    readyState.mockReturnValue("interactive");
+    const callbacks = { onHexClick: vi.fn(), onPinDropped: vi.fn() };
+    const controller = new CommuteMapController(
+      document.createElement("div"),
+      undefined,
+      callbacks,
+    );
+    expect(mockState.resize).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("load"));
+    expect(mockState.resize).toHaveBeenCalledOnce();
+
+    controller.dispose();
+    readyState.mockRestore();
   });
 });
