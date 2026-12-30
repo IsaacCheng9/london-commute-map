@@ -648,6 +648,7 @@ def select_target_dates(
     weekday_override: date | None = None,
     saturday_override: date | None = None,
     rail_feed: Path | None = None,
+    stored_copy: bool = False,
 ) -> tuple[date, date, frozenset[str]]:
     """Choose weekday and Saturday dates, and any modes that must be left out.
 
@@ -672,6 +673,9 @@ def select_target_dates(
         saturday_override: Optional explicit Saturday date.
         rail_feed: Optional gb-transit GTFS zip. Avoids its holidays and
             engineering work, and rejects overrides that fall on them.
+        stored_copy: Whether the archive is the copy in R2. Nobody chose its
+            age, so rejects it once its timetables have ended instead of
+            going back to dates in the past.
 
     Returns:
         Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
@@ -679,8 +683,8 @@ def select_target_dates(
 
     Raises:
         ValueError: If an override falls on the wrong day of the week or
-            lacks ordinary rail service, or if no valid date exists even
-            without Trams and River Bus.
+            lacks ordinary rail service, if no valid date exists even
+            without Trams and River Bus, or if a stored copy has ended.
     """
     _validate_date_overrides(weekday_override, saturday_override)
     ref_today = today if today is not None else datetime.now(UTC).date()
@@ -707,6 +711,14 @@ def select_target_dates(
         return chosen_weekday, chosen_saturday, frozenset()
 
     services = inspect_tfl_archive_services(archive_path)
+    if stored_copy:
+        ends = [s.end_date for s in services if s.mode not in _OPTIONAL_MODE_LABELS]
+        if ends and max(ends) < ref_today:
+            raise ValueError(
+                f"The stored copy of TfL's timetables ended on {max(ends)}. "
+                "Publish a newer one with --upload-tfl-archive-to-r2 from a "
+                "machine that can reach tfl.gov.uk"
+            )
     first_error: ValueError | None = None
     # Try every mode first, then leave out as few optional modes as possible.
     # Give up River Bus before Trams, which more people commute on.
@@ -2670,6 +2682,7 @@ def refresh_snapshot(
             weekday_override=weekday,
             saturday_override=saturday,
             rail_feed=rail_feed,
+            stored_copy=tfl_archive_source.startswith("r2://"),
         )
 
         if active_store is not None and lookback_days > 0:
