@@ -160,6 +160,69 @@ describe("AREA_TRAVEL", () => {
     await ask(4, 1, { ...request, trip: "evening", maxChanges: 0 });
     expect(areaRoutes).toHaveBeenCalledTimes(3);
   });
+
+  it("routes again once buses load, instead of keeping rail-only routes", async () => {
+    const rail = makeEngine();
+    const bus = makeEngine();
+    const { messages, ask, finishBuses } = await startWorker(rail, bus);
+    const railLookups = rail.router.hex_routes_with_access;
+    const busLookups = bus.router.hex_routes_with_access;
+    for (const requestId of [2, 3]) {
+      expect(await ask(requestId)).toMatchObject({
+        type: "AREA_TRAVEL_RESULT",
+        requestId,
+      });
+    }
+    expect(railLookups).toHaveBeenCalledTimes(1);
+    expect(busLookups).not.toHaveBeenCalled();
+
+    finishBuses();
+    await vi.waitFor(() =>
+      expect(messages.at(-1)).toEqual({ type: "BUSES_READY", available: true }),
+    );
+    expect(await ask(4)).toMatchObject({
+      type: "AREA_TRAVEL_RESULT",
+      requestId: 4,
+    });
+    expect(railLookups).toHaveBeenCalledTimes(1);
+    expect(busLookups).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers with an error when the cached engine is too old to list routes", async () => {
+    const old = makeEngine();
+    Reflect.deleteProperty(old.router, "hex_routes_with_access");
+    const { ask } = await startWorker(old);
+    for (const requestId of [2, 3]) {
+      expect(await ask(requestId)).toEqual({
+        type: "ERROR",
+        requestId,
+        message: "This version of the engine cannot list routes.",
+      });
+    }
+  });
+
+  it("answers with an error when the engine has no area routes", async () => {
+    const messages: WorkerResponse[] = [];
+    const handle = createRouterWorkerHandler({
+      postMessage: (message) => messages.push(message),
+      demoEngine: Object.assign(new LondonDemoEngine(), {
+        areaRoutes: undefined,
+      }),
+    });
+    for (const requestId of [1, 2]) {
+      await handle({
+        type: "AREA_TRAVEL",
+        requestId,
+        request: REQUESTS[0]!,
+        options,
+      });
+      expect(messages.at(-1)).toEqual({
+        type: "ERROR",
+        requestId,
+        message: "Area routes unavailable.",
+      });
+    }
+  });
 });
 
 describe("getAreaTravel", () => {
@@ -196,6 +259,61 @@ describe("getAreaTravel", () => {
     expect(prices[0]).toBeLessThan(prices[1]!);
   });
 });
+
+/** Start a worker on a mock engine, with one for buses that loads later. */
+async function startWorker(
+  rail: ReturnType<typeof makeEngine>,
+  bus?: ReturnType<typeof makeEngine>,
+) {
+  const messages: WorkerResponse[] = [];
+  let finishBuses = () => {};
+  const handle = createRouterWorkerHandler({
+    postMessage: (message) => messages.push(message),
+    loadSnapshots: async () => ({
+      ...rail.bundle,
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "test",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: ["Tube"],
+        coverageNote: "Test",
+        stations: 2,
+        hexes: rail.hexes.length,
+        delayProfiles: 1,
+        hasBuses: Boolean(bus),
+      },
+    }),
+    loadBusSnapshots: () =>
+      new Promise((resolve) => {
+        finishBuses = () => resolve(bus!.bundle);
+      }),
+    importWasm: async () => ({
+      default: async () => undefined,
+      WasmRouter: {
+        from_snapshots: vi
+          .fn()
+          .mockReturnValueOnce(rail.router)
+          .mockReturnValueOnce(bus?.router),
+      },
+    }),
+  });
+  await handle({
+    type: "INIT",
+    requestId: 1,
+    config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+  });
+  expect(messages).toMatchObject([{ type: "INIT_READY", engineSource: "wasm" }]);
+  const ask = async (requestId: number) => {
+    await handle({
+      type: "AREA_TRAVEL",
+      requestId,
+      request: { ...REQUESTS[0]!, includeBuses: true },
+      options,
+    });
+    return messages.at(-1);
+  };
+  return { messages, ask, finishBuses: () => finishBuses() };
+}
 
 /** Build an engine whose routes differ by area, station and direction. */
 function makeEngine() {
@@ -310,5 +428,5 @@ function makeEngine() {
     engine as unknown as { viaStopNames: () => readonly string[] },
     "viaStopNames",
   ).mockReturnValue([]);
-  return { engine, hexes, router };
+  return { engine, hexes, router, bundle };
 }
