@@ -97,7 +97,7 @@ function isVisible(this: Element): boolean {
 }
 
 /** Resize across a threshold, reporting it in the order Chrome does. */
-function resize(to: "phone" | "compact" | "wide"): void {
+function resize(to: "phone" | "compact" | "wide", print = printing): void {
   const crossed = [
     ...((to === "phone") !== phone ? ["(max-width: 768px)"] : []),
     ...((to === "compact") !== compact ? [COMPACT_QUERY] : []),
@@ -106,9 +106,9 @@ function resize(to: "phone" | "compact" | "wide"): void {
   compact = to === "compact";
   const focused = document.activeElement as HTMLElement;
   // Printing neither drops the focus nor resizes the map.
-  if (!printing && !focused.checkVisibility()) focused.blur();
+  if (!print && !focused.checkVisibility()) focused.blur();
   for (const query of crossed) onLayoutChange.get(query)!();
-  if (!printing) listeners.get("resize")!({});
+  if (!print) listeners.get("resize")!({});
 }
 
 /** Lay the panels out as Chrome does at 960x1080, which jsdom cannot. */
@@ -330,7 +330,7 @@ it.each([
   // Paper shows what is open, so nothing may close while it is laid out.
   expect(look()).toEqual(before);
   printing = false;
-  resize(screen);
+  resize(screen, true);
   expect(look()).toEqual(before);
 
   // Nor may the next refresh move a map that the user has moved since.
