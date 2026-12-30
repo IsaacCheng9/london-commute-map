@@ -216,7 +216,7 @@ describe("area limits in the app", () => {
     }
   };
 
-  async function start(search: string, hasFigures = true) {
+  async function start(search: string, served: AreaFigures | null = figures) {
     window.history.replaceState(null, "", `/${search}`);
     drawn.length = 0;
     const port = new EventTarget() as EventTarget & Record<string, unknown>;
@@ -227,7 +227,7 @@ describe("area limits in the app", () => {
         computeIsochrone: (request) => engine.computeIsochrone(request),
         explainHex: (...args) => engine.explainHex(...args),
         quickCheckTrips: (...args) => engine.quickCheckTrips(...args),
-        ...(hasFigures ? { getAreaFigures: () => figures } : {}),
+        ...(served ? { getAreaFigures: () => served } : {}),
       },
     });
     port.postMessage = (request: WorkerRequest) => void handle(request);
@@ -331,8 +331,31 @@ describe("area limits in the app", () => {
     window.localStorage.clear();
   });
 
+  it("says areas are excluded only for a limit the data can answer", async () => {
+    // Older data files have parks and air quality but no school types.
+    await start("?maxPrimary=15", { ...figures, schoolWalkMins: {} });
+    const note = () => el(".area-limits .snap-caption").textContent;
+    expect(summary()).toBe("Primary school limit not available");
+    expect(el(".legend-keys").textContent).not.toContain("Excluded");
+    expect(note()).not.toContain("school");
+    expect(note()).toContain("Outside London many parks are missing");
+
+    choose("maxPark", "10");
+    expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
+  });
+
+  it("keeps the school rating note while one school limit is available", async () => {
+    const { good_secondary } = figures.schoolWalkMins;
+    await start("", { ...figures, schoolWalkMins: { good_secondary } });
+    expect(select("maxPrimary").disabled).toBe(true);
+    expect(select("maxSecondary").disabled).toBe(false);
+    expect(el(".area-limits .snap-caption").textContent).toContain(
+      "Minimum school rating: Good or better.",
+    );
+  });
+
   it("cannot be opened, and says why, without the data", async () => {
-    await start("?maxPark=10", false);
+    await start("?maxPark=10", null);
     const summaryEl = el(".area-limits > summary");
     expect(summary()).toBe("Not available in this map's data");
     expect(summaryEl.getAttribute("aria-disabled")).toBe("true");

@@ -1,5 +1,9 @@
 import { explain, notes } from "./figureInfo";
-import type { AreaLimits } from "../map/areaLimits";
+import {
+  AREA_LIMIT_KEYS,
+  findLimitColumn,
+  type AreaLimits,
+} from "../map/areaLimits";
 import {
   COMMUTE_LEGEND_STOPS,
   CRIME_LEGEND_STOPS,
@@ -1497,7 +1501,12 @@ export class ControlPanel {
       state.overlayMode,
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
       state.hasCrime && state.maxCrimePer1k !== null,
-      Boolean(state.areaFigures) && Object.keys(state.areaLimits).length > 0,
+      AREA_LIMIT_KEYS.some(
+        (key) =>
+          state.areaLimits[key] !== undefined &&
+          state.areaFigures &&
+          findLimitColumn(state.areaFigures, key, state.schoolKey),
+      ),
       state.rentBedrooms,
     );
 

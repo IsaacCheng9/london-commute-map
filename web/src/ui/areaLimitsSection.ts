@@ -99,9 +99,12 @@ export class AreaLimitsSection {
       select.options[0]!.text = select.disabled ? "Not available" : "Any";
       select.value = select.disabled ? "" : String(limits[key] ?? "");
     }
+    const hasSchoolLimit =
+      !this.selects.get("maxPrimary")!.disabled ||
+      !this.selects.get("maxSecondary")!.disabled;
     const rating = figures
       ? limitSchoolRating(figures, schoolKey)
       : schoolKey.split("_")[0]!;
-    this.note.textContent = `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. Areas without a figure are hidden, and so are many outside London, where few schools and parks are counted.`;
+    this.note.textContent = `${hasSchoolLimit ? `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. ` : ""}Areas without a figure are hidden. Outside London many parks are missing from the data, so a park limit hides too much there.`;
   }
 }

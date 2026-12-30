@@ -56,7 +56,7 @@ Hover over, focus or tap an ‘i’ beside a figure to see how to read it. Press
 - **School, park and air limits** – `Schools, parks & air` in the filters, closed by default, hides areas too far from a primary school, secondary school or sizeable park (5, 10, 15, 20 or 30 minutes' walk), or with too much NO₂ (22, 20, 18 or 15 µg/m³). For example, `maxPrimary=15&maxPark=10` in the URL keeps areas within 15 minutes of a primary school and 10 of a park.
   - Areas over a limit fade like those over the rent limit, and drop out of the area count, `Top areas` and its exports. `Reset` clears the limits.
   - School limits use the minimum rating from the school options, or `Good or better` if the data lacks it.
-  - An area without a figure for a limit is hidden, as one without a rent is. Outside Greater London the data counts few schools and parks, so many areas there are hidden wrongly.
+  - An area without a figure for a limit is hidden, as one without a rent is. Outside London many parks are missing from the data, so a park limit hides too much there.
   - A limit the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
   - There is no choice for the WHO guideline of 10 µg/m³, because only about 5% of mapped areas meet it and none are near the centre.
 - **Welcome guide** – a first visit opens a short guide over the map: what it does, how to use it, what `P50` and `P90` mean, and three example setups. Closing it is remembered in `localStorage`, links with any map setting in the URL skip it, and `About` reopens it (under the zoom buttons on desktop, beside the summary pill on phones). The wording lives in `src/ui/welcomeGuide.ts`.
