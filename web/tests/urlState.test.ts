@@ -616,4 +616,50 @@ describe("urlState", () => {
     expect(serializeUrlState(crimeState)).toBe("?overlay=crime");
     expect(parseUrlState("?overlay=crime", base)).toEqual(crimeState);
   });
+
+  it("round-trips cmp pinned comparison hexes, deduplicates, caps at 3, and omits when empty", () => {
+    const base = createInitialAppState();
+    const hex1 = latLngToCell(51.515, -0.118, 9);
+    const hex2 = latLngToCell(51.5427, -0.0013, 9);
+    const hex3 = latLngToCell(51.4613, -0.1145, 9);
+    const hex4 = latLngToCell(51.5308, -0.1238, 9);
+    const res8Hex = latLngToCell(51.515, -0.118, 8);
+
+    expect(serializeUrlState(base)).toBe("");
+
+    const twoPinned = withPatch({ comparedHexIds: [hex1, hex2] });
+    expect(serializeUrlState(twoPinned)).toBe(`?cmp=${hex1},${hex2}`);
+    expect(parseUrlState(`?cmp=${hex1},${hex2}`, base)).toEqual(twoPinned);
+
+    const threeWithSelected = withPatch({
+      selectedHexId: hex1,
+      comparedHexIds: [hex1, hex2, hex3],
+    });
+    expect(serializeUrlState(threeWithSelected)).toBe(
+      `?hex=${hex1}&cmp=${hex1},${hex2},${hex3}`,
+    );
+    expect(
+      parseUrlState(`?hex=${hex1}&cmp=${hex1},${hex2},${hex3}`, base),
+    ).toEqual(threeWithSelected);
+
+    // Deduplicates, filters invalid/wrong-res cells, and caps at 3.
+    const messyParsed = parseUrlState(
+      `?cmp=${hex1},invalid,${res8Hex},${hex2},${hex1},${hex3},${hex4}`,
+      base,
+    );
+    expect(messyParsed.comparedHexIds).toEqual([hex1, hex2, hex3]);
+
+    // Serialization also deduplicates, filters invalid cells, and caps at 3.
+    expect(
+      serializeUrlState(
+        withPatch({
+          comparedHexIds: [hex1, "bad", res8Hex, hex2, hex1, hex3, hex4],
+        }),
+      ),
+    ).toBe(`?cmp=${hex1},${hex2},${hex3}`);
+
+    // All-invalid or empty cmp leaves base state unchanged.
+    expect(parseUrlState("?cmp=bad,000000000000000", base)).toEqual(base);
+    expect(parseUrlState("?cmp=", base)).toEqual(base);
+  });
 });

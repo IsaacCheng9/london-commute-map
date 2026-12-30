@@ -162,7 +162,8 @@ export function hasNonDefaultState(state: AppState): boolean {
     // Omit pinB: it is only active when coupleMode is enabled (default false).
     state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
     !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA) ||
-    state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId
+    state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
+    state.comparedHexIds.length > 0
   );
 }
 

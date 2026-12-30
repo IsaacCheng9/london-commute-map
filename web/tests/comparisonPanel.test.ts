@@ -1,0 +1,813 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ComparisonPanel,
+  findBestMin,
+  getComparisonModePills,
+  type ComparisonPanelViewState,
+} from "../src/ui/comparisonPanel";
+import {
+  DEFAULT_COMMUTE_TIMES,
+  type HexCommuteCell,
+  type HexExplanation,
+} from "../src/worker/types";
+
+const HEX_A = "89194ad1683ffff";
+const HEX_B = "89194e699d7ffff";
+const HEX_C = "89195da4a8fffff";
+
+function makeExplanation(
+  h3Index: string,
+  overrides: Partial<HexExplanation> = {},
+): HexExplanation {
+  return {
+    h3Index,
+    bestStationName: "Hatfield",
+    walkMins: 7,
+    accessMode: "walk",
+    scheduledMins: 32,
+    p50Mins: 35,
+    p90Mins: 44,
+    satLateMins: 58,
+    medianRentGbp: 1850,
+    medianRent1BedGbp: 1450,
+    medianRent2BedGbp: 1950,
+    medianRent3BedGbp: 2500,
+    medianPriceKGbp: 420,
+    priceSalesCount: 14,
+    legs: [
+      {
+        routeName: "Great Northern",
+        mode: "national_rail",
+        fromStop: "Hatfield",
+        toStop: "King's Cross St. Pancras",
+        durationMins: 23,
+        cancelRatePct: 8.2,
+        p90DelayMins: 18,
+      },
+    ],
+    degradationDriver: "Great Northern tail delays drive P90 overhead.",
+    reliabilityNotice: "Methodology notice.",
+    ...overrides,
+  };
+}
+
+function makeViewState(
+  overrides: Partial<ComparisonPanelViewState> = {},
+): ComparisonPanelViewState {
+  return {
+    comparedHexIds: [HEX_A, HEX_B],
+    comparedExplanations: {
+      [HEX_A]: makeExplanation(HEX_A, {
+        bestStationName: "Hatfield",
+        scheduledMins: 32,
+        p50Mins: 35,
+        p90Mins: 44,
+        satLateMins: 58,
+        medianRent1BedGbp: 1450,
+        medianRent2BedGbp: 1950,
+        medianPriceKGbp: 420,
+        priceSalesCount: 14,
+        walkMins: 7,
+        accessMode: "walk",
+      }),
+      [HEX_B]: makeExplanation(HEX_B, {
+        bestStationName: "Stratford",
+        scheduledMins: 18,
+        p50Mins: 21,
+        p90Mins: 26,
+        satLateMins: 31,
+        medianRent1BedGbp: 1900,
+        medianRent2BedGbp: 2450,
+        medianPriceKGbp: 1050,
+        priceSalesCount: 1,
+        walkMins: 5,
+        accessMode: "cycle",
+        legs: [
+          {
+            routeName: "Victoria line to Brixton",
+            mode: "tube",
+            fromStop: "Stratford",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 12,
+            cancelRatePct: 1.4,
+            p90DelayMins: 4,
+          },
+          {
+            routeName: "Elizabeth line",
+            mode: "elizabeth",
+            fromStop: "Stratford",
+            toStop: "Farringdon",
+            durationMins: 9,
+            cancelRatePct: 2.1,
+            p90DelayMins: 6,
+          },
+        ],
+      }),
+    },
+    cells: [],
+    open: true,
+    activeMode: "p90",
+    trip: "morning",
+    times: DEFAULT_COMMUTE_TIMES,
+    rentBedrooms: "1bed",
+    coupleMode: false,
+    pinALabel: "King's Cross",
+    pinBLabel: "Canary Wharf",
+    selectedHexId: HEX_A,
+    inspectorOpen: true,
+    mapPickActive: false,
+    loading: false,
+    engineSource: "wasm",
+    ...overrides,
+  };
+}
+
+describe("ComparisonPanel helpers", () => {
+  it("finds the minimum only when at least 2 finite values differ", () => {
+    expect(findBestMin([20])).toBeNull();
+    expect(findBestMin([20, null])).toBeNull();
+    expect(findBestMin([20, 20])).toBeNull();
+    expect(findBestMin([20, 35])).toBe(20);
+    expect(findBestMin([20, 20, 35])).toBe(20);
+    expect(findBestMin([null, 30, 18])).toBe(18);
+  });
+
+  it("extracts deduplicated TfL Tube line and transit mode pills", () => {
+    const pills = getComparisonModePills([
+      {
+        routeName: "Metropolitan line to Aldgate",
+        mode: "tube",
+        fromStop: "A",
+        toStop: "B",
+        durationMins: 8,
+        cancelRatePct: 2,
+        p90DelayMins: 8,
+      },
+      {
+        routeName: "Metropolitan line to Uxbridge",
+        mode: "tube",
+        fromStop: "B",
+        toStop: "C",
+        durationMins: 5,
+        cancelRatePct: 2,
+        p90DelayMins: 8,
+      },
+      {
+        routeName: "Hammersmith & City line",
+        mode: "tube",
+        fromStop: "C",
+        toStop: "D",
+        durationMins: 4,
+        cancelRatePct: 2,
+        p90DelayMins: 6,
+      },
+      {
+        routeName: "Bus 38",
+        mode: "bus",
+        fromStop: "D",
+        toStop: "E",
+        durationMins: 10,
+        cancelRatePct: 3,
+        p90DelayMins: 5,
+      },
+    ]);
+
+    expect(pills).toEqual([
+      {
+        key: "tube:metropolitan",
+        label: "Metropolitan",
+        className: "mode-tag mode-tag--tube mode-tag--tube-metropolitan",
+      },
+      {
+        key: "tube:hammersmith-city",
+        label: "H&C",
+        className: "mode-tag mode-tag--tube mode-tag--tube-hammersmith-city",
+      },
+      {
+        key: "bus",
+        label: "Bus",
+        className: "mode-tag mode-tag--bus",
+      },
+    ]);
+  });
+});
+
+describe("ComparisonPanel", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("hides completely when no hexes are pinned or during map-pick mode", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    panel.update(makeViewState({ comparedHexIds: [], open: false }));
+    expect(root.hidden).toBe(true);
+
+    panel.update(makeViewState({ mapPickActive: true, open: true }));
+    expect(root.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("#comparison-tray")?.hidden).toBe(
+      true,
+    );
+
+    panel.dispose();
+  });
+
+  it("renders side-by-side commute, housing, access, modes, and best-value highlights", () => {
+    const root = document.createElement("aside");
+    const onSelectHex = vi.fn();
+    const onRemoveHex = vi.fn();
+    const onClearAll = vi.fn();
+    const onToggleOpen = vi.fn();
+    const panel = new ComparisonPanel(root, {
+      onSelectHex,
+      onRemoveHex,
+      onClearAll,
+      onToggleOpen,
+    });
+
+    panel.update(makeViewState());
+
+    expect(root.hidden).toBe(false);
+    expect(root.querySelector(".comparison-toggle__label")?.textContent).toBe(
+      "Compare (2/3)",
+    );
+    const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
+    expect(tray.hidden).toBe(false);
+
+    // P90 row is marked active and Stratford (26 min) is highlighted best.
+    const p90Row = tray.querySelector('tr[data-metric="p90"]')!;
+    expect(p90Row.classList.contains("is-active-horizon")).toBe(true);
+    expect(p90Row.classList.contains("comparison-row--p90")).toBe(true);
+    const p90Cells = [...p90Row.querySelectorAll("td")];
+    expect(p90Cells[0]?.textContent).toBe("44 min");
+    expect(p90Cells[0]?.classList.contains("is-best")).toBe(false);
+    expect(p90Cells[1]?.textContent).toBe("26 min");
+    expect(p90Cells[1]?.classList.contains("is-best")).toBe(true);
+
+    // 1-Bed Rent highlights Hatfield (cheaper: GBP 1,450/mo vs GBP 1,900/mo).
+    const rentRow = tray.querySelector('tr[data-metric="rent"]')!;
+    expect(rentRow.querySelector("th")?.textContent).toBe("1-Bed Rent");
+    const rentCells = [...rentRow.querySelectorAll("td")];
+    expect(rentCells[0]?.textContent).toBe("\u00a31,450/mo");
+    expect(rentCells[0]?.classList.contains("is-best")).toBe(true);
+    expect(rentCells[1]?.textContent).toBe("\u00a31,900/mo");
+    expect(rentCells[1]?.classList.contains("is-best")).toBe(false);
+
+    // Sold price formats millions, shows compact sales count, and highlights the lowest price.
+    const priceCells = [
+      ...tray.querySelectorAll('tr[data-metric="price"] td'),
+    ];
+    expect(priceCells[0]?.textContent).toContain("\u00a3420k");
+    expect(priceCells[0]?.textContent).toContain("14 sales");
+    expect(priceCells[0]?.classList.contains("is-best")).toBe(true);
+    expect(priceCells[1]?.textContent).toContain("\u00a31.05M");
+    expect(priceCells[1]?.textContent).toContain("1 sale");
+    expect(priceCells[1]?.classList.contains("is-best")).toBe(false);
+
+    // Crime row is omitted when no pinned area has crime.
+    expect(tray.querySelector('tr[data-metric="crime"]')).toBeNull();
+
+    // Access & Modes highlights shortest station access and reuses TfL Tube line classes.
+    const accessCells = [
+      ...tray.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[0]?.textContent).toContain("7m walk");
+    expect(accessCells[0]?.classList.contains("is-best")).toBe(false);
+    expect(accessCells[0]?.querySelector(".mode-tag--national_rail")).not.toBeNull();
+    expect(accessCells[1]?.textContent).toContain("5m cycle");
+    expect(accessCells[1]?.classList.contains("is-best")).toBe(true);
+    expect(
+      accessCells[1]?.querySelector(".mode-tag--tube-victoria"),
+    ).not.toBeNull();
+    expect(
+      accessCells[1]?.querySelector(".mode-tag--elizabeth"),
+    ).not.toBeNull();
+
+    // Clicking area header, remove button, clear all, and close fires callbacks.
+    const selectBtns = [
+      ...tray.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+    ];
+    expect(selectBtns[0]?.classList.contains("is-selected")).toBe(true);
+    selectBtns[1]?.click();
+    expect(onSelectHex).toHaveBeenCalledWith(HEX_B);
+
+    const removeBtns = [
+      ...tray.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+    ];
+    removeBtns[0]?.click();
+    expect(onRemoveHex).toHaveBeenCalledWith(HEX_A);
+
+    tray.querySelector<HTMLButtonElement>(".comparison-tray__clear")?.click();
+    expect(onClearAll).toHaveBeenCalledTimes(1);
+
+    tray.querySelector<HTMLButtonElement>(".comparison-tray__close")?.click();
+    expect(onToggleOpen).toHaveBeenCalledWith(false);
+
+    panel.dispose();
+  });
+
+  it("renders Crime row with lowest-rate highlight and Commercial badge, plus couple Pin A / Pin B sub-line", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    const cells: HexCommuteCell[] = [
+      {
+        h3Index: HEX_A,
+        scheduledMins: 32,
+        p50Mins: 35,
+        p90Mins: 44,
+        satLateMins: 58,
+        medianRentGbp: 1850,
+        medianRent1BedGbp: 1450,
+        medianPriceKGbp: 420,
+        pinAMins: 44,
+        pinBMins: 38,
+      },
+      {
+        h3Index: HEX_B,
+        scheduledMins: 18,
+        p50Mins: 21,
+        p90Mins: 26,
+        satLateMins: 31,
+        medianRentGbp: 2300,
+        medianRent1BedGbp: 1900,
+        medianPriceKGbp: 610,
+        pinAMins: 22,
+        pinBMins: 26,
+      },
+      {
+        h3Index: HEX_C,
+        scheduledMins: 24,
+        p50Mins: 27,
+        p90Mins: 34,
+        satLateMins: null,
+        medianRentGbp: 2100,
+        medianRent1BedGbp: 1650,
+        medianPriceKGbp: 530,
+        pinAMins: 34,
+        pinBMins: null,
+      },
+    ];
+
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B, HEX_C],
+        coupleMode: true,
+        cells,
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            bestStationName: "Hatfield",
+            crime: {
+              residentialRatePer1k: 37.2,
+              totalRatePer1k: 41.0,
+              violenceRatePer1k: 14.0,
+              asbOrderRatePer1k: 11.2,
+              burglaryRobberyRatePer1k: 6.0,
+              vehicleRatePer1k: 6.0,
+              percentileRank: 21,
+              highFootfall: false,
+              monthsCovered: 12,
+              latestYearMonth: 2026 * 12 + 9,
+            },
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            bestStationName: "Stratford",
+            p90Mins: 26,
+            crime: {
+              residentialRatePer1k: 126.4,
+              totalRatePer1k: 165.0,
+              violenceRatePer1k: 48.0,
+              asbOrderRatePer1k: 42.4,
+              burglaryRobberyRatePer1k: 20.0,
+              vehicleRatePer1k: 16.0,
+              percentileRank: 93,
+              highFootfall: true,
+              monthsCovered: 12,
+              latestYearMonth: 2026 * 12 + 9,
+            },
+          }),
+          [HEX_C]: makeExplanation(HEX_C, {
+            bestStationName: "Brixton",
+            p90Mins: 34,
+            satLateMins: null,
+            crime: undefined,
+          }),
+        },
+      }),
+    );
+
+    expect(root.querySelector(".comparison-toggle__label")?.textContent).toBe(
+      "Compare (3/3)",
+    );
+
+    const p90Cells = [...root.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells[0]?.textContent).toContain("Pin A 44m / Pin B 38m");
+    expect(p90Cells[1]?.textContent).toContain("Pin A 22m / Pin B 26m");
+    expect(p90Cells[2]?.textContent).toContain("Pin A 34m / Pin B \u2014");
+
+    const crimeRow = root.querySelector('tr[data-metric="crime"]')!;
+    const crimeCells = [...crimeRow.querySelectorAll("td")];
+    expect(crimeCells[0]?.textContent).toContain("37.2 / 1k");
+    expect(crimeCells[0]?.textContent).toContain("21st pct");
+    expect(crimeCells[0]?.classList.contains("is-best")).toBe(true);
+    expect(crimeCells[0]?.querySelector(".comparison-footfall-tag")).toBeNull();
+
+    expect(crimeCells[1]?.textContent).toContain("126.4 / 1k");
+    expect(crimeCells[1]?.textContent).toContain("93rd pct");
+    expect(crimeCells[1]?.classList.contains("is-best")).toBe(false);
+    expect(
+      crimeCells[1]?.querySelector(".comparison-footfall-tag")?.textContent,
+    ).toBe("Commercial");
+
+    expect(crimeCells[2]?.textContent).toBe("No data");
+    panel.dispose();
+  });
+
+  it("respects missing-data, tie, and direct-walk rules for Sold Price and Access & Modes highlights", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    // Equal sold prices and equal station access times -> no winner highlighted.
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            medianPriceKGbp: 500,
+            walkMins: 5,
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            medianPriceKGbp: 500,
+            walkMins: 5,
+          }),
+        },
+      }),
+    );
+    expect(
+      [...root.querySelectorAll('tr[data-metric="price"] td')].some((td) =>
+        td.classList.contains("is-best"),
+      ),
+    ).toBe(false);
+    expect(
+      [...root.querySelectorAll('tr[data-metric="access"] td')].some((td) =>
+        td.classList.contains("is-best"),
+      ),
+    ).toBe(false);
+
+    // Missing price (0) and direct-walk-only vs station walk -> neither row highlights a single valid value.
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            medianPriceKGbp: 0,
+            walkMins: 12,
+            directWalkMins: 12,
+            legs: [],
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            medianPriceKGbp: 620,
+            walkMins: 6,
+          }),
+        },
+      }),
+    );
+    expect(
+      [...root.querySelectorAll('tr[data-metric="price"] td')].some((td) =>
+        td.classList.contains("is-best"),
+      ),
+    ).toBe(false);
+    const accessCells = [
+      ...root.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[0]?.textContent).toBe("12m direct walk");
+    expect(accessCells.some((td) => td.classList.contains("is-best"))).toBe(
+      false,
+    );
+
+    panel.dispose();
+  });
+
+  it("classifies Pin B direct walks accurately in couple mode without mixing Pin A legs or governing walkMins", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    const HEX_CLERKENWELL = "89194ad329bffff";
+    const wasmCells: HexCommuteCell[] = [
+      {
+        h3Index: HEX_CLERKENWELL,
+        scheduledMins: 22,
+        p50Mins: 22,
+        p90Mins: 22,
+        satLateMins: 22,
+        medianRentGbp: 2600,
+        medianRent1BedGbp: 2300,
+        medianPriceKGbp: 780,
+      },
+      {
+        h3Index: HEX_B,
+        scheduledMins: 16,
+        p50Mins: 16,
+        p90Mins: 16,
+        satLateMins: 16,
+        medianRentGbp: 2800,
+        medianRent1BedGbp: 2500,
+        medianPriceKGbp: 820,
+      },
+    ];
+
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_CLERKENWELL, HEX_B],
+        coupleMode: true,
+        pinALabel: "King's Cross",
+        pinBLabel: "Bank",
+        cells: wasmCells,
+        comparedExplanations: {
+          [HEX_CLERKENWELL]: makeExplanation(HEX_CLERKENWELL, {
+            bestStationName: "Bank",
+            walkMins: 22,
+            accessMode: "walk",
+            scheduledMins: 22,
+            p50Mins: 22,
+            p90Mins: 22,
+            satLateMins: 22,
+            pinAStationName: "Farringdon",
+            pinAWalkMins: 4,
+            pinAAccessMode: "walk",
+            legs: [
+              {
+                routeName: "Metropolitan line",
+                mode: "tube",
+                fromStop: "Farringdon",
+                toStop: "King's Cross St. Pancras",
+                durationMins: 3,
+                cancelRatePct: 2.0,
+                p90DelayMins: 6,
+              },
+            ],
+            pinBStationName: "Bank",
+            pinBWalkMins: 22,
+            pinBAccessMode: "walk",
+            pinBDirectWalkMins: 22,
+            pinBLegs: [],
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            bestStationName: "King's Cross",
+            walkMins: 16,
+            accessMode: "walk",
+            directWalkMins: 10,
+            pinAStationName: "King's Cross",
+            pinAWalkMins: 10,
+            pinAAccessMode: "walk",
+            legs: [],
+            pinBStationName: "Bank",
+            pinBWalkMins: 16,
+            pinBAccessMode: "walk",
+            pinBDirectWalkMins: 16,
+            pinBLegs: [],
+          }),
+        },
+      }),
+    );
+
+    const p90Cells = [...root.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells[0]?.textContent).toContain(
+      "Pin A 4m access / Pin B 22m direct walk",
+    );
+    expect(p90Cells[1]?.textContent).toContain(
+      "Pin A 10m direct walk / Pin B 16m direct walk",
+    );
+
+    const accessCells = [
+      ...root.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[0]?.querySelector(".comparison-access-text")?.textContent).toBe(
+      "A: 4m walk \u00b7 B: 22m direct walk",
+    );
+    expect(
+      accessCells[0]?.querySelector(".mode-tag--tube-metropolitan"),
+    ).not.toBeNull();
+    expect(accessCells[0]?.querySelectorAll(".mode-tag")).toHaveLength(1);
+
+    expect(accessCells[1]?.querySelector(".comparison-access-text")?.textContent).toBe(
+      "A: 10m direct walk \u00b7 B: 16m direct walk",
+    );
+    expect(accessCells[1]?.querySelectorAll(".mode-tag")).toHaveLength(0);
+
+    panel.dispose();
+  });
+
+  it("shows Unavailable instead of ellipsis in metric cells after a routing failure when not loading", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    // While loading with no cells or explanations -> muted ellipsis.
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B],
+        comparedExplanations: {},
+        cells: [],
+        loading: true,
+      }),
+    );
+    for (const metric of ["scheduled", "p50", "p90", "sat_late", "rent", "price", "access"]) {
+      const cells = [...root.querySelectorAll(`tr[data-metric="${metric}"] td .comparison-cell__value`)];
+      expect(cells.map((node) => node.textContent)).toEqual(["\u2026", "\u2026"]);
+      expect(cells.every((node) => node.classList.contains("is-muted"))).toBe(true);
+    }
+
+    // After a routing failure (loading: false, cells: [], comparedExplanations: {}) -> muted Unavailable.
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B],
+        comparedExplanations: {},
+        cells: [],
+        loading: false,
+      }),
+    );
+    for (const metric of ["scheduled", "p50", "p90", "sat_late", "rent", "price", "access"]) {
+      const cells = [...root.querySelectorAll(`tr[data-metric="${metric}"] td .comparison-cell__value`)];
+      expect(cells.map((node) => node.textContent)).toEqual([
+        "Unavailable",
+        "Unavailable",
+      ]);
+      expect(cells.every((node) => node.classList.contains("is-muted"))).toBe(true);
+    }
+
+    panel.dispose();
+  });
+
+  it("wraps comparison metric labels on mobile, allows couple sub-lines to wrap, sets table min-width, and docks Top areas beside Compare below 1280px", async () => {
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+
+    expect(stylesCss).toMatch(
+      /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1280px\)\s*\{[\s\S]*?\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,
+    );
+    expect(stylesCss).toMatch(
+      /\.comparison-table\s*\{[^}]*min-width\s*:/,
+    );
+    expect(stylesCss).toMatch(
+      /\.comparison-cell__couple\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/,
+    );
+    expect(stylesCss).toMatch(
+      /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.comparison-table__label\s*\{[^}]*white-space:\s*normal/,
+    );
+  });
+
+  it("restores keyboard focus after column remove and column select re-renders", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    let currentView = makeViewState({
+      comparedHexIds: [HEX_A, HEX_B, HEX_C],
+      comparedExplanations: {
+        ...makeViewState().comparedExplanations,
+        [HEX_C]: makeExplanation(HEX_C, { bestStationName: "Brixton" }),
+      },
+      open: true,
+    });
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: (hexId) => {
+        currentView = { ...currentView, selectedHexId: hexId };
+        panel.update(currentView);
+      },
+      onRemoveHex: (hexId) => {
+        const nextIds = currentView.comparedHexIds.filter((id) => id !== hexId);
+        currentView = { ...currentView, comparedHexIds: nextIds };
+        panel.update(currentView);
+      },
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    try {
+      panel.update(currentView);
+
+      // 1. Selecting column B via keyboard keeps focus on column B's select button when tray stays open.
+      const selectBtns = [
+        ...root.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+      ];
+      selectBtns[1]!.focus();
+      selectBtns[1]!.click();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(
+        (document.activeElement as HTMLButtonElement | null)?.dataset.hexId,
+      ).toBe(HEX_B);
+
+      // 2. Removing the first column focuses the next remaining column's remove button (Stratford).
+      const removeBtns = [
+        ...root.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+      ];
+      removeBtns[0]!.focus();
+      removeBtns[0]!.click();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Remove Stratford from comparison",
+      );
+
+      // 3. Removing the last column focuses the previous remaining column's remove button.
+      const remainingRemoves = [
+        ...root.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+      ];
+      remainingRemoves[1]!.focus();
+      remainingRemoves[1]!.click();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Remove Stratford from comparison",
+      );
+
+      // 4. If removing collapses the tray while pins remain, focus returns to the Compare pill toggle.
+      const togglePanel = new ComparisonPanel(root, {
+        onSelectHex: vi.fn(),
+        onRemoveHex: () => {
+          panel.dispose();
+          togglePanel.update(
+            makeViewState({ comparedHexIds: [HEX_B], open: false }),
+          );
+        },
+        onClearAll: vi.fn(),
+        onToggleOpen: vi.fn(),
+      });
+      togglePanel.update(makeViewState({ comparedHexIds: [HEX_A, HEX_B], open: true }));
+      const firstRemove = root.querySelector<HTMLButtonElement>(
+        ".comparison-col__remove",
+      )!;
+      firstRemove.focus();
+      firstRemove.click();
+      expect(document.activeElement).toBe(
+        root.querySelector(".comparison-toggle"),
+      );
+      togglePanel.dispose();
+    } finally {
+      panel.dispose();
+    }
+  });
+
+  it("closes on Escape when open without propagating to other window handlers", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const onToggleOpen = vi.fn();
+    const otherEscape = vi.fn();
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen,
+    });
+    window.addEventListener("keydown", otherEscape);
+
+    try {
+      panel.update(makeViewState({ open: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(onToggleOpen).toHaveBeenCalledWith(false);
+      expect(otherEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", otherEscape);
+      panel.dispose();
+    }
+  });
+});

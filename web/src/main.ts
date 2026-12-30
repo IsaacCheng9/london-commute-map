@@ -1,4 +1,4 @@
-import { latLngToCell } from "h3-js";
+import { cellToLatLng, latLngToCell } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
@@ -12,8 +12,13 @@ import {
   CommuteMapController,
   type MapInteractionMode,
 } from "./map/mapController";
-import { createInitialAppState, type AppState } from "./state/appState";
+import {
+  MAX_COMPARED_HEXES,
+  createInitialAppState,
+  type AppState,
+} from "./state/appState";
 import { parseUrlState, writeUrlState } from "./state/urlState";
+import { ComparisonPanel } from "./ui/comparisonPanel";
 import { ControlPanel } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
@@ -27,6 +32,7 @@ import {
   MAX_ACCESS_MINS,
   hubToPinInput,
   type AccessMode,
+  type HexExplanation,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -55,7 +61,18 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "pinA",
   "pinB",
   "selectedHexId",
+  "comparedHexIds",
 ];
+
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 768px)").matches;
+  }
+  return window.innerWidth <= 768;
+}
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (
@@ -112,13 +129,27 @@ function bootstrap(): void {
   const panelEl = requireMountNode("control-panel");
   const inspectorEl = requireMountNode("inspector-card");
   const shortlistEl = requireMountNode("shortlist-panel");
+  const comparisonEl = requireMountNode("comparison-panel");
 
-  let state: AppState = parseUrlState(
+  const initialParsed = parseUrlState(
     window.location.search,
     createInitialAppState(),
   );
+  let state: AppState = {
+    ...initialParsed,
+    comparisonOpen:
+      initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
+  };
   let routingReady = false;
   let revision = 0;
+  let isochroneRevision = 0;
+  let isochroneInFlight = false;
+  let hasValidIsochrone = false;
+  let comparisonExplainSeq = 0;
+  let selectedExplainSeq = 0;
+  let activeSelectedExplainSeq: number | null = null;
+  let selectedExplanationRevision: number | null = null;
+  const comparedExplanationRevisions = new Map<string, number>();
   const workerClient = new RouterWorkerClient();
 
   const mapController = new CommuteMapController(
@@ -127,6 +158,9 @@ function bootstrap(): void {
     {
       onHexClick: (h3Index) => {
         shortlistPanel.collapse();
+        if (isMobileViewport() && state.comparisonOpen) {
+          setState({ comparisonOpen: false });
+        }
         void selectHex(h3Index);
       },
       onPinDropped: (slot, lng, lat) => {
@@ -215,6 +249,7 @@ function bootstrap(): void {
       } else {
         if (!includeBuses) {
           clearUnmatchedSelectedHex();
+          pruneUnmatchedComparedHexes();
         }
         refreshControlPanel();
       }
@@ -279,7 +314,12 @@ function bootstrap(): void {
         shortlistPanel.collapse();
         coverageBadge.closePopover();
       }
-      setState({ mobileSheetExpanded: nextExpanded });
+      setState({
+        mobileSheetExpanded: nextExpanded,
+        ...(nextExpanded && state.comparisonOpen
+          ? { comparisonOpen: false }
+          : {}),
+      });
       refreshControlPanel();
     },
     onShareLink: async () => {
@@ -288,6 +328,8 @@ function bootstrap(): void {
     },
     onReset: () => {
       const defaults = createInitialAppState();
+      comparisonExplainSeq += 1;
+      comparedExplanationRevisions.clear();
       setState({
         mode: defaults.mode,
         trip: defaults.trip,
@@ -306,6 +348,9 @@ function bootstrap(): void {
         pinB: defaults.pinB,
         interactionMode: defaults.interactionMode,
         selectedHexId: defaults.selectedHexId,
+        comparedHexIds: defaults.comparedHexIds,
+        comparedExplanations: defaults.comparedExplanations,
+        comparisonOpen: defaults.comparisonOpen,
         explanation: null,
       });
       locationSearch.clear();
@@ -323,13 +368,19 @@ function bootstrap(): void {
     },
   });
 
-  const inspectorCard = new HexInspectorCard(inspectorEl, () => {
-    setState({ selectedHexId: null, explanation: null });
-    mapController.setSelectedHex(null);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-    refreshControlPanel();
-  });
+  const inspectorCard = new HexInspectorCard(
+    inspectorEl,
+    () => {
+      setState({ selectedHexId: null, explanation: null });
+      mapController.setSelectedHex(null);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
+      refreshControlPanel();
+    },
+    (h3Index: string) => {
+      toggleComparedHex(h3Index);
+    },
+  );
 
   const bannerHost = mapEl.parentElement ?? document.body;
   const shortlistPanel = new ShortlistPanel(shortlistEl, {
@@ -340,10 +391,71 @@ function bootstrap(): void {
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
     },
     onExpandChange: (expanded: boolean) => {
-      if (expanded && state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
+      if (expanded && (state.mobileSheetExpanded || state.comparisonOpen)) {
+        setState({
+          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+        });
         refreshControlPanel();
       }
+    },
+  });
+
+  const comparisonPanel = new ComparisonPanel(comparisonEl, {
+    onSelectHex: (h3Index: string) => {
+      const focusInComparison =
+        document.activeElement instanceof Node &&
+        comparisonEl.contains(document.activeElement);
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+      setState({
+        interactionMode: "inspect",
+        mobileSheetExpanded: false,
+        ...(isMobileViewport() ? { comparisonOpen: false } : {}),
+      });
+      mapController.setInteractionMode("inspect");
+      const [lat, lon] = cellToLatLng(h3Index);
+      mapController.flyTo(lon, lat, 12);
+      void selectHex(h3Index, { focusInspectorClose: focusInComparison });
+    },
+    onRemoveHex: (h3Index: string) => {
+      const focusInComparison =
+        document.activeElement instanceof Node &&
+        comparisonEl.contains(document.activeElement);
+      removeComparedHex(h3Index);
+      if (focusInComparison && comparisonEl.hidden) {
+        restoreFocusAfterComparisonHidden();
+      }
+    },
+    onClearAll: () => {
+      const focusInComparison =
+        document.activeElement instanceof Node &&
+        comparisonEl.contains(document.activeElement);
+      comparisonExplainSeq += 1;
+      comparedExplanationRevisions.clear();
+      setState({
+        comparedHexIds: [],
+        comparedExplanations: {},
+        comparisonOpen: false,
+      });
+      refreshOpenInspector();
+      refreshControlPanel();
+      if (focusInComparison && comparisonEl.hidden) {
+        restoreFocusAfterComparisonHidden();
+      }
+    },
+    onToggleOpen: (open: boolean) => {
+      if (open) {
+        shortlistPanel.collapse();
+        coverageBadge.closePopover();
+        setState({
+          comparisonOpen: true,
+          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+        });
+      } else {
+        setState({ comparisonOpen: false });
+      }
+      refreshControlPanel();
     },
   });
 
@@ -366,8 +478,13 @@ function bootstrap(): void {
     onPopoverOpenChange: (open: boolean) => {
       if (open) {
         shortlistPanel.collapse();
-        if (state.mobileSheetExpanded) {
-          setState({ mobileSheetExpanded: false });
+        if (state.mobileSheetExpanded || state.comparisonOpen) {
+          setState({
+            ...(state.mobileSheetExpanded
+              ? { mobileSheetExpanded: false }
+              : {}),
+            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+          });
           refreshControlPanel();
         }
       }
@@ -504,7 +621,207 @@ function bootstrap(): void {
     inspectorCard.hide();
   }
 
+  function pruneUnmatchedComparedHexes(): void {
+    if (
+      state.loading ||
+      !hasValidIsochrone ||
+      isochroneRevision !== revision ||
+      state.routingError !== undefined ||
+      state.comparedHexIds.length === 0
+    ) {
+      return;
+    }
+    const available = new Set(state.cells.map((cell) => cell.h3Index));
+    const retained = state.comparedHexIds.filter((id) => available.has(id));
+    if (retained.length === state.comparedHexIds.length) {
+      return;
+    }
+    const nextExplanations: Record<string, HexExplanation> = {};
+    for (const id of retained) {
+      const existing = state.comparedExplanations[id];
+      if (existing) {
+        nextExplanations[id] = existing;
+      }
+    }
+    for (const id of comparedExplanationRevisions.keys()) {
+      if (!retained.includes(id)) {
+        comparedExplanationRevisions.delete(id);
+      }
+    }
+    setState({
+      comparedHexIds: retained,
+      comparedExplanations: nextExplanations,
+      ...(retained.length === 0 ? { comparisonOpen: false } : {}),
+    });
+    refreshOpenInspector();
+  }
+
+  function removeComparedHex(h3Index: string): void {
+    if (!state.comparedHexIds.includes(h3Index)) {
+      return;
+    }
+    const nextIds = state.comparedHexIds.filter((id) => id !== h3Index);
+    const nextExplanations: Record<string, HexExplanation> = {};
+    for (const id of nextIds) {
+      const existing = state.comparedExplanations[id];
+      if (existing) {
+        nextExplanations[id] = existing;
+      }
+    }
+    comparedExplanationRevisions.delete(h3Index);
+    setState({
+      comparedHexIds: nextIds,
+      comparedExplanations: nextExplanations,
+      ...(nextIds.length === 0 ? { comparisonOpen: false } : {}),
+    });
+    refreshOpenInspector();
+    refreshControlPanel();
+  }
+
+  function toggleComparedHex(h3Index: string): void {
+    if (state.comparedHexIds.includes(h3Index)) {
+      removeComparedHex(h3Index);
+      return;
+    }
+    if (state.comparedHexIds.length >= MAX_COMPARED_HEXES) {
+      return;
+    }
+    const prevCount = state.comparedHexIds.length;
+    const nextIds = [...state.comparedHexIds, h3Index];
+    const nextExplanations: Record<string, HexExplanation> = {
+      ...state.comparedExplanations,
+    };
+    const reuseActive =
+      state.selectedHexId === h3Index &&
+      state.explanation !== null &&
+      selectedExplanationRevision === revision;
+    if (reuseActive && state.explanation) {
+      nextExplanations[h3Index] = state.explanation;
+      comparedExplanationRevisions.set(h3Index, revision);
+    }
+    const shouldAutoOpen =
+      prevCount === 1 && nextIds.length === 2 && !isMobileViewport();
+    if (shouldAutoOpen) {
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+    }
+    setState({
+      comparedHexIds: nextIds,
+      comparedExplanations: nextExplanations,
+      ...(shouldAutoOpen ? { comparisonOpen: true } : {}),
+    });
+    refreshOpenInspector();
+    refreshControlPanel();
+    if (!reuseActive) {
+      void refreshComparedExplanations();
+    }
+  }
+
+  async function refreshComparedExplanations(): Promise<void> {
+    if (
+      state.loading ||
+      isochroneRevision !== revision ||
+      activeSelectedExplainSeq !== null ||
+      state.comparedHexIds.length === 0 ||
+      !state.resolvedPinA
+    ) {
+      return;
+    }
+    const seq = ++comparisonExplainSeq;
+    const currentRevision = revision;
+    const {
+      mode,
+      trip,
+      morningArriveMins,
+      eveningDepartMins,
+      satLateDepartMins,
+      accessMode,
+      maxAccessMins,
+      includeBuses,
+      pinA,
+      pinB,
+      coupleMode,
+    } = state;
+
+    const hexIds = [...state.comparedHexIds];
+    for (const h3Index of hexIds) {
+      if (seq !== comparisonExplainSeq || currentRevision !== revision) {
+        return;
+      }
+      if (!state.comparedHexIds.includes(h3Index)) {
+        continue;
+      }
+      if (comparedExplanationRevisions.get(h3Index) === currentRevision) {
+        continue;
+      }
+      // Defer bus-only pins until background bus loading completes.
+      if (
+        state.busesLoading &&
+        !state.cells.some((cell) => cell.h3Index === h3Index)
+      ) {
+        continue;
+      }
+      if (
+        state.selectedHexId === h3Index &&
+        state.explanation !== null &&
+        selectedExplanationRevision === currentRevision
+      ) {
+        comparedExplanationRevisions.set(h3Index, currentRevision);
+        setState({
+          comparedExplanations: {
+            ...state.comparedExplanations,
+            [h3Index]: state.explanation,
+          },
+        });
+        refreshComparisonPanel();
+        continue;
+      }
+      try {
+        const explanation = await workerClient.explainHex({
+          h3Index,
+          mode,
+          trip,
+          pinA,
+          pinB: coupleMode ? pinB : null,
+          morningArriveMins,
+          eveningDepartMins,
+          satLateDepartMins,
+          accessMode,
+          maxAccessMins,
+          includeBuses,
+        });
+        if (seq !== comparisonExplainSeq || currentRevision !== revision) {
+          return;
+        }
+        if (!state.comparedHexIds.includes(h3Index)) {
+          continue;
+        }
+        comparedExplanationRevisions.set(h3Index, currentRevision);
+        setState({
+          comparedExplanations: {
+            ...state.comparedExplanations,
+            [h3Index]: explanation,
+          },
+        });
+        refreshComparisonPanel();
+      } catch (error) {
+        if (
+          seq !== comparisonExplainSeq ||
+          currentRevision !== revision ||
+          error instanceof SupersededRequestError
+        ) {
+          return;
+        }
+        // Remove invalid or unexplorable hexes cleanly without disrupting valid pins.
+        removeComparedHex(h3Index);
+      }
+    }
+  }
+
   function setState(patch: Partial<AppState>): void {
+    if (patch.explanation === null) {
+      selectedExplanationRevision = null;
+    }
     state = { ...state, ...patch };
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
       writeUrlState(state);
@@ -533,6 +850,44 @@ function bootstrap(): void {
     });
   }
 
+  function refreshComparisonPanel(): void {
+    const mapPickActive = state.interactionMode !== "inspect";
+    const visible = state.comparedHexIds.length > 0 && !mapPickActive;
+    bannerHost.classList.toggle("app-shell--has-comparison", visible);
+    const activeComparedExplanations: Record<string, HexExplanation> = {};
+    for (const id of state.comparedHexIds) {
+      const existing = state.comparedExplanations[id];
+      if (
+        existing &&
+        comparedExplanationRevisions.get(id) === isochroneRevision
+      ) {
+        activeComparedExplanations[id] = existing;
+      }
+    }
+    comparisonPanel.update({
+      comparedHexIds: state.comparedHexIds,
+      comparedExplanations: activeComparedExplanations,
+      cells: state.cells,
+      open: state.comparisonOpen && !mapPickActive,
+      activeMode: state.mode,
+      trip: state.trip,
+      times: {
+        morningArriveMins: state.morningArriveMins,
+        eveningDepartMins: state.eveningDepartMins,
+        satLateDepartMins: state.satLateDepartMins,
+      },
+      rentBedrooms: state.rentBedrooms,
+      coupleMode: state.coupleMode,
+      pinALabel: state.pinA.label,
+      pinBLabel: state.pinB.label,
+      selectedHexId: state.selectedHexId,
+      inspectorOpen: state.explanation !== null,
+      mapPickActive,
+      loading: state.loading,
+      engineSource: state.engineSource,
+    });
+  }
+
   function refreshControlPanel(): void {
     const summary = computeReachabilitySummary(
       state.cells,
@@ -545,6 +900,7 @@ function bootstrap(): void {
     refreshCoverageBadge();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
+    refreshComparisonPanel();
     refreshMapPickBanner();
   }
 
@@ -576,6 +932,11 @@ function bootstrap(): void {
         satLateDepartMins: state.satLateDepartMins,
       },
       state.rentBedrooms,
+      {
+        pinned: state.comparedHexIds.includes(state.explanation.h3Index),
+        count: state.comparedHexIds.length,
+        max: MAX_COMPARED_HEXES,
+      },
     );
   }
 
@@ -588,9 +949,14 @@ function bootstrap(): void {
     }
     const silent = options?.silent === true;
     const current = ++revision;
+    isochroneInFlight = true;
+    comparisonExplainSeq += 1;
+    activeSelectedExplainSeq = null;
     if (silent) {
       refreshControlPanel();
     } else {
+      hasValidIsochrone = false;
+      comparedExplanationRevisions.clear();
       setState({
         loading: true,
         routingError: undefined,
@@ -599,6 +965,7 @@ function bootstrap(): void {
         resolvedPinA: null,
         resolvedPinB: null,
         explanation: null,
+        comparedExplanations: {},
       });
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
@@ -623,6 +990,19 @@ function bootstrap(): void {
       });
 
       if (current !== revision) return;
+      isochroneInFlight = false;
+      isochroneRevision = current;
+      hasValidIsochrone = true;
+      const currentComparedExplanations: Record<string, HexExplanation> = {};
+      for (const [id, exp] of Object.entries(state.comparedExplanations)) {
+        if (comparedExplanationRevisions.get(id) === current) {
+          currentComparedExplanations[id] = exp;
+        } else {
+          comparedExplanationRevisions.delete(id);
+        }
+      }
+      const explanationStale =
+        state.explanation !== null && selectedExplanationRevision !== current;
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
@@ -631,22 +1011,31 @@ function bootstrap(): void {
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
+        comparedExplanations: currentComparedExplanations,
+        ...(explanationStale ? { explanation: null } : {}),
         loading: false,
         routingError: undefined,
       });
+      if (explanationStale) {
+        mapController.setRouteOverlay(null);
+        inspectorCard.hide();
+      }
       locationSearch.updateContext({
         coupleMode: state.coupleMode,
         localPlaces: buildLocalPlaces(result.cells),
       });
 
+      if (!(state.busesLoading && state.includeBuses)) {
+        pruneUnmatchedComparedHexes();
+      }
+
       refreshVisualLayers();
 
+      let explainingSelected = false;
       if (state.selectedHexId) {
         if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
-          void selectHex(
-            state.selectedHexId,
-            silent ? { silent: true } : undefined,
-          );
+          explainingSelected = true;
+          void selectHex(state.selectedHexId);
         } else if (!(state.busesLoading && state.includeBuses)) {
           setState({ selectedHexId: null, explanation: null });
           mapController.setSelectedHex(null);
@@ -655,9 +1044,14 @@ function bootstrap(): void {
           refreshControlPanel();
         }
       }
+      if (!explainingSelected && state.comparedHexIds.length > 0) {
+        void refreshComparedExplanations();
+      }
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
+      isochroneInFlight = false;
+      hasValidIsochrone = false;
       const preserveSelectedHex = state.busesLoading && state.includeBuses;
       setState({
         loading: false,
@@ -670,6 +1064,75 @@ function bootstrap(): void {
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
       refreshControlPanel();
+    } finally {
+      if (current === revision) {
+        isochroneInFlight = false;
+      }
+    }
+  }
+
+  function isFocusEligible(originContainer: HTMLElement): boolean {
+    const activeEl = document.activeElement;
+    return (
+      activeEl === null ||
+      activeEl === document.body ||
+      originContainer.contains(activeEl)
+    );
+  }
+
+  function restoreFocusAfterComparisonHidden(): void {
+    if (!inspectorEl.hidden) {
+      const compareBtn = inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__compare",
+      );
+      if (compareBtn && !compareBtn.disabled) {
+        compareBtn.focus();
+        return;
+      }
+      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__close",
+      );
+      if (closeBtn) {
+        closeBtn.focus();
+        return;
+      }
+    }
+    if (!shortlistEl.hidden) {
+      const shortlistToggle = shortlistEl.querySelector<HTMLButtonElement>(
+        ".shortlist-toggle",
+      );
+      if (shortlistToggle) {
+        shortlistToggle.focus();
+        return;
+      }
+    }
+    const panelButton = panelEl.querySelector<HTMLButtonElement>(
+      "button:not([disabled])",
+    );
+    panelButton?.focus();
+  }
+
+  function focusInspectorCloseIfEligible(
+    options:
+      | {
+          readonly focusInspectorOnNarrow?: boolean;
+          readonly focusInspectorClose?: boolean;
+        }
+      | undefined,
+    shortlistFocusEligible: boolean,
+    comparisonFocusEligible: boolean,
+  ): void {
+    const shouldFocusFromShortlist =
+      options?.focusInspectorOnNarrow &&
+      shortlistFocusEligible &&
+      getComputedStyle(shortlistEl).display === "none";
+    const shouldFocusFromComparison =
+      options?.focusInspectorClose && comparisonFocusEligible;
+    if (shouldFocusFromShortlist || shouldFocusFromComparison) {
+      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__close",
+      );
+      closeBtn?.focus();
     }
   }
 
@@ -677,12 +1140,27 @@ function bootstrap(): void {
     h3Index: string,
     options?: {
       readonly focusInspectorOnNarrow?: boolean;
-      readonly silent?: boolean;
+      readonly focusInspectorClose?: boolean;
     },
   ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
-    const silent = options?.silent === true;
+    // Recompute instead of explaining against stale cells when a silent refresh is pending or failed.
+    if (isochroneRevision !== revision) {
+      setState({
+        selectedHexId: h3Index,
+        explanation: null,
+      });
+      mapController.setSelectedHex(h3Index);
+      mapController.setRouteOverlay(null);
+      inspectorCard.hide();
+      if (isochroneInFlight) {
+        refreshControlPanel();
+      } else {
+        void recomputeIsochrone();
+      }
+      return;
+    }
     const current = revision;
     const {
       mode,
@@ -697,20 +1175,51 @@ function bootstrap(): void {
       pinB,
       coupleMode,
       resolvedPinA,
-      resolvedPinB,
     } = state;
     if (!resolvedPinA) return;
-    mapController.setSelectedHex(h3Index);
-    if (!silent) {
+
+    const cachedCompared =
+      comparedExplanationRevisions.get(h3Index) === current
+        ? state.comparedExplanations[h3Index]
+        : undefined;
+    if (cachedCompared) {
+      selectedExplainSeq += 1;
+      activeSelectedExplainSeq = null;
+      selectedExplanationRevision = current;
+      mapController.setSelectedHex(h3Index);
       setState({
         selectedHexId: h3Index,
-        explanation: null,
+        explanation: cachedCompared,
         routingError: undefined,
       });
-      inspectorCard.hide();
-      mapController.setRouteOverlay(null);
+      mapController.setRouteOverlay(cachedCompared);
+      refreshOpenInspector();
+      const shortlistFocusEligible = isFocusEligible(shortlistEl);
+      const comparisonFocusEligible = isFocusEligible(comparisonEl);
       refreshControlPanel();
+      focusInspectorCloseIfEligible(
+        options,
+        shortlistFocusEligible,
+        comparisonFocusEligible,
+      );
+      if (state.comparedHexIds.length > 0) {
+        void refreshComparedExplanations();
+      }
+      return;
     }
+
+    comparisonExplainSeq += 1;
+    const explainSeq = ++selectedExplainSeq;
+    activeSelectedExplainSeq = explainSeq;
+    mapController.setSelectedHex(h3Index);
+    setState({
+      selectedHexId: h3Index,
+      explanation: null,
+      routingError: undefined,
+    });
+    inspectorCard.hide();
+    mapController.setRouteOverlay(null);
+    refreshControlPanel();
 
     try {
       const explanation = await workerClient.explainHex({
@@ -727,37 +1236,38 @@ function bootstrap(): void {
         includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
-      setState({ explanation });
-      mapController.setRouteOverlay(explanation);
-      inspectorCard.render(
+      if (activeSelectedExplainSeq === explainSeq) {
+        activeSelectedExplainSeq = null;
+      }
+      selectedExplanationRevision = current;
+      const inCompared = state.comparedHexIds.includes(h3Index);
+      if (inCompared) {
+        comparedExplanationRevisions.set(h3Index, current);
+      }
+      setState({
         explanation,
-        mode,
-        trip,
-        resolvedPinA,
-        resolvedPinB,
-        state.engineSource,
-        {
-          morningArriveMins,
-          eveningDepartMins,
-          satLateDepartMins,
-        },
-        state.rentBedrooms,
-      );
-      const activeEl = document.activeElement;
-      const focusEligible =
-        activeEl === null ||
-        activeEl === document.body ||
-        shortlistEl.contains(activeEl);
+        ...(inCompared
+          ? {
+              comparedExplanations: {
+                ...state.comparedExplanations,
+                [h3Index]: explanation,
+              },
+            }
+          : {}),
+      });
+      mapController.setRouteOverlay(explanation);
+      refreshOpenInspector();
+      const shortlistFocusEligible = isFocusEligible(shortlistEl);
+      const comparisonFocusEligible = isFocusEligible(comparisonEl);
       refreshShortlistPanel();
-      if (
-        options?.focusInspectorOnNarrow &&
-        focusEligible &&
-        getComputedStyle(shortlistEl).display === "none"
-      ) {
-        const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
-          ".inspector-card__close",
-        );
-        closeBtn?.focus();
+      refreshComparisonPanel();
+      focusInspectorCloseIfEligible(
+        options,
+        shortlistFocusEligible,
+        comparisonFocusEligible,
+      );
+      if (state.comparedHexIds.length > 0) {
+        void refreshComparedExplanations();
       }
     } catch (error) {
       if (
@@ -766,6 +1276,9 @@ function bootstrap(): void {
         error instanceof SupersededRequestError
       )
         return;
+      if (activeSelectedExplainSeq === explainSeq) {
+        activeSelectedExplainSeq = null;
+      }
       setState({
         selectedHexId: null,
         explanation: null,
@@ -776,6 +1289,19 @@ function bootstrap(): void {
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
       refreshControlPanel();
+      if (state.comparedHexIds.length > 0) {
+        void refreshComparedExplanations();
+      }
+    } finally {
+      if (activeSelectedExplainSeq === explainSeq) {
+        activeSelectedExplainSeq = null;
+        if (
+          state.comparedHexIds.length > 0 &&
+          state.selectedHexId !== h3Index
+        ) {
+          void refreshComparedExplanations();
+        }
+      }
     }
   }
 
@@ -798,6 +1324,7 @@ function bootstrap(): void {
       busesReady: false,
     });
     clearUnmatchedSelectedHex();
+    pruneUnmatchedComparedHexes();
     refreshControlPanel();
   });
 

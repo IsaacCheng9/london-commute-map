@@ -79,6 +79,23 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
   return null;
 }
 
+/**
+ * Return true when a commuter route is a direct walk with no transit legs and
+ * within the direct-walk cap.
+ */
+export function isDirectWalkOnly(
+  legs: readonly RouteLeg[],
+  walkMins: number | undefined,
+  directWalkMins: number | undefined,
+): boolean {
+  return (
+    legs.length === 0 &&
+    directWalkMins !== undefined &&
+    directWalkMins <= DIRECT_WALK_CAP_MINS &&
+    walkMins === directWalkMins
+  );
+}
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -94,7 +111,8 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-function formatOrdinal(n: number): string {
+/** Format a positive integer with its English ordinal suffix (e.g. 1st, 2nd, 11th). */
+export function formatOrdinal(n: number): string {
   const mod100 = n % 100;
   if (mod100 >= 11 && mod100 <= 13) {
     return `${n}th`;
@@ -146,6 +164,12 @@ function getExplanationMinutes(
   }
 }
 
+export interface InspectorCompareState {
+  readonly pinned: boolean;
+  readonly count: number;
+  readonly max: number;
+}
+
 /**
  * Floating Hex Inspector Card displaying station walk time, 4-horizon
  * reliability breakdown, rent/price context, leg-by-leg route timeline,
@@ -154,10 +178,16 @@ function getExplanationMinutes(
 export class HexInspectorCard {
   private readonly root: HTMLElement;
   private readonly onClose: () => void;
+  private readonly onToggleCompare?: (h3Index: string) => void;
 
-  constructor(container: HTMLElement, onClose: () => void) {
+  constructor(
+    container: HTMLElement,
+    onClose: () => void,
+    onToggleCompare?: (h3Index: string) => void,
+  ) {
     this.root = container;
     this.onClose = onClose;
+    this.onToggleCompare = onToggleCompare;
     this.root.className = "inspector-card";
     this.root.hidden = true;
   }
@@ -176,10 +206,16 @@ export class HexInspectorCard {
     engine: EngineSource,
     times: Partial<CommuteTimes> = DEFAULT_COMMUTE_TIMES,
     rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
+    compareState?: InspectorCompareState,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(activeMode, trip);
     const demo = engine === "demo";
+    const activeEl = document.activeElement;
+    const restoreCompareFocus =
+      activeEl instanceof HTMLElement &&
+      this.root.contains(activeEl) &&
+      activeEl.classList.contains("inspector-card__compare");
     this.root.hidden = false;
     this.root.replaceChildren();
 
@@ -188,6 +224,7 @@ export class HexInspectorCard {
     header.className = "inspector-card__header";
 
     const titleBlock = document.createElement("div");
+    titleBlock.className = "inspector-card__heading";
     const title = document.createElement("h2");
     title.className = "inspector-card__title";
     title.textContent = explanation.bestStationName ?? "No route available";
@@ -199,7 +236,7 @@ export class HexInspectorCard {
       ? explanation.pinAStationName
       : explanation.bestStationName;
     const pinAWalkMins = pinB ? explanation.pinAWalkMins : explanation.walkMins;
-    const pinADirectWalkOnly = this.isDirectWalkOnly(
+    const pinADirectWalkOnly = isDirectWalkOnly(
       explanation.legs,
       pinAWalkMins,
       explanation.directWalkMins,
@@ -207,7 +244,7 @@ export class HexInspectorCard {
     const pinBDirectWalkOnly =
       pinB !== null &&
       explanation.pinBLegs !== undefined &&
-      this.isDirectWalkOnly(
+      isDirectWalkOnly(
         explanation.pinBLegs,
         explanation.pinBWalkMins,
         explanation.pinBDirectWalkMins,
@@ -239,6 +276,36 @@ export class HexInspectorCard {
     meta.append(h3Tag);
     titleBlock.append(title, meta);
 
+    const actions = document.createElement("div");
+    actions.className = "inspector-card__actions";
+
+    if (this.onToggleCompare) {
+      const compare = compareState ?? { pinned: false, count: 0, max: 3 };
+      const atLimit = !compare.pinned && compare.count >= compare.max;
+      const compareBtn = document.createElement("button");
+      compareBtn.type = "button";
+      compareBtn.className = compare.pinned
+        ? "inspector-card__compare is-pinned"
+        : "inspector-card__compare";
+      compareBtn.setAttribute("aria-pressed", String(compare.pinned));
+      compareBtn.disabled = atLimit;
+      if (compare.pinned) {
+        compareBtn.textContent = "Pinned \u2713";
+        compareBtn.title = "Remove this area from comparison";
+      } else if (atLimit) {
+        compareBtn.textContent = `Compare (${compare.count}/${compare.max})`;
+        compareBtn.title =
+          "Maximum 3 areas pinned \u2013 remove one to add another";
+      } else {
+        compareBtn.textContent = "+ Compare";
+        compareBtn.title = "Pin this area for side-by-side comparison";
+      }
+      compareBtn.addEventListener("click", () => {
+        this.onToggleCompare?.(explanation.h3Index);
+      });
+      actions.append(compareBtn);
+    }
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "inspector-card__close";
@@ -246,7 +313,8 @@ export class HexInspectorCard {
     closeBtn.textContent = "\u00d7";
     closeBtn.addEventListener("click", () => this.onClose());
 
-    header.append(titleBlock, closeBtn);
+    actions.append(closeBtn);
+    header.append(titleBlock, actions);
 
     // 4-Horizon Badges
     const horizonSection = document.createElement("section");
@@ -371,6 +439,18 @@ export class HexInspectorCard {
     driverBody.textContent = explanation.degradationDriver;
     driverSection.append(driverTitle, driverBody);
 
+    const cushionedNote = this.formatCushionedDriverNote(
+      explanation,
+      activeMode,
+      pinB,
+    );
+    if (cushionedNote !== null) {
+      const driverNote = document.createElement("p");
+      driverNote.className = "inspector-driver__note";
+      driverNote.textContent = cushionedNote;
+      driverSection.append(driverNote);
+    }
+
     // Route Breakdown for Pin A
     const pinAAccessMode: ResolvedAccessMode = pinB
       ? (explanation.pinAAccessMode ?? "walk")
@@ -456,6 +536,16 @@ export class HexInspectorCard {
     sections.push(disclosure);
 
     this.root.append(...sections);
+    if (restoreCompareFocus) {
+      const nextCompareBtn = this.root.querySelector<HTMLButtonElement>(
+        ".inspector-card__compare",
+      );
+      if (nextCompareBtn && !nextCompareBtn.disabled) {
+        nextCompareBtn.focus();
+      } else {
+        closeBtn.focus();
+      }
+    }
   }
 
   private renderCrimeSection(crime: CrimeSummary, demo: boolean): HTMLElement {
@@ -542,7 +632,7 @@ export class HexInspectorCard {
       return list;
     }
 
-    if (this.isDirectWalkOnly(legs, walkMins, directWalkMins)) {
+    if (isDirectWalkOnly(legs, walkMins, directWalkMins)) {
       list.append(
         this.walkItem(
           homebound
@@ -612,7 +702,9 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      metrics.textContent = `Cancel rate ${leg.cancelRatePct.toFixed(1)}% \u00b7 P90 tail +${Number(leg.p90DelayMins.toFixed(1))} min`;
+      metrics.title =
+        "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
+      metrics.textContent = `Line profile: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m line P90`;
 
       item.append(head, stops);
       if (leg.mode) item.append(metrics);
@@ -627,17 +719,50 @@ export class HexInspectorCard {
     return list;
   }
 
-  private isDirectWalkOnly(
-    legs: readonly RouteLeg[],
-    walkMins: number | undefined,
-    directWalkMins: number | undefined,
-  ): boolean {
-    return (
-      legs.length === 0 &&
-      directWalkMins !== undefined &&
-      directWalkMins <= DIRECT_WALK_CAP_MINS &&
-      walkMins === directWalkMins
-    );
+  private formatCushionedDriverNote(
+    explanation: HexExplanation,
+    mode: ReliabilityMode,
+    pinB: ResolvedPin | null,
+  ): string | null {
+    if (
+      mode === "sat_late" ||
+      pinB !== null ||
+      isDirectWalkOnly(
+        explanation.legs,
+        explanation.walkMins,
+        explanation.directWalkMins,
+      )
+    ) {
+      return null;
+    }
+    if (explanation.scheduledMins === null || explanation.p90Mins === null) {
+      return null;
+    }
+    const spread = explanation.p90Mins - explanation.scheduledMins;
+    if (spread < 0) {
+      return null;
+    }
+    const maxLegP90 = this.getMaxDisplayedLegP90DelayMins(explanation);
+    if (maxLegP90 === null || Math.round(maxLegP90) <= spread) {
+      return null;
+    }
+    return `Overall P90 (+${spread}m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.`;
+  }
+
+  private getMaxDisplayedLegP90DelayMins(
+    explanation: HexExplanation,
+  ): number | null {
+    let maxP90 = Number.NEGATIVE_INFINITY;
+    for (const leg of explanation.legs) {
+      if (
+        leg.mode !== undefined &&
+        Number.isFinite(leg.p90DelayMins) &&
+        leg.p90DelayMins > maxP90
+      ) {
+        maxP90 = leg.p90DelayMins;
+      }
+    }
+    return Number.isFinite(maxP90) ? maxP90 : null;
   }
 
   private renderWalkAlternative(

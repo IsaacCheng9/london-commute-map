@@ -19,7 +19,11 @@ import {
   type RentBedroomBand,
   type WeekdayTrip,
 } from "../worker/types";
-import { createInitialAppState, type AppState } from "./appState";
+import {
+  MAX_COMPARED_HEXES,
+  createInitialAppState,
+  type AppState,
+} from "./appState";
 
 const MIN_CUTOFF_MINS = 15;
 const MAX_CUTOFF_MINS = 90;
@@ -319,6 +323,31 @@ function parseHexId(raw: string | null): string | null {
   return isValidRes9Hex(trimmed) ? trimmed : null;
 }
 
+function sanitizeComparedHexIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const candidate of ids) {
+    const trimmed = candidate.trim();
+    if (!isValidRes9Hex(trimmed) || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    valid.push(trimmed);
+    if (valid.length >= MAX_COMPARED_HEXES) {
+      break;
+    }
+  }
+  return valid;
+}
+
+function parseComparedHexIds(raw: string | null): readonly string[] | null {
+  if (raw === null) {
+    return null;
+  }
+  const valid = sanitizeComparedHexIds(raw.split(","));
+  return valid.length > 0 ? valid : null;
+}
+
 function formatCoord(value: number): string {
   return value
     .toFixed(5)
@@ -415,6 +444,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const pinA = parsePin(params.get("a"), params.get("al"));
   const pinB = parsePin(params.get("b"), params.get("bl"));
   const selectedHexId = parseHexId(params.get("hex"));
+  const comparedHexIds = parseComparedHexIds(params.get("cmp"));
 
   return {
     ...base,
@@ -434,6 +464,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     pinA: pinA ?? base.pinA,
     pinB: pinB ?? base.pinB,
     selectedHexId: selectedHexId ?? base.selectedHexId,
+    comparedHexIds: comparedHexIds ?? base.comparedHexIds,
   };
 }
 
@@ -520,6 +551,11 @@ export function serializeUrlState(state: AppState): string {
 
   if (state.selectedHexId !== null && isValidRes9Hex(state.selectedHexId)) {
     parts.push(`hex=${state.selectedHexId}`);
+  }
+
+  const compared = sanitizeComparedHexIds(state.comparedHexIds);
+  if (compared.length > 0) {
+    parts.push(`cmp=${compared.join(",")}`);
   }
 
   return parts.length > 0 ? `?${parts.join("&")}` : "";

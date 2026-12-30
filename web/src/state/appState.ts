@@ -18,6 +18,8 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 
+export const MAX_COMPARED_HEXES = 3;
+
 export interface AppState {
   readonly mode: ReliabilityMode;
   readonly trip: WeekdayTrip;
@@ -41,6 +43,9 @@ export interface AppState {
   readonly pinB: PinInput;
   readonly interactionMode: MapInteractionMode;
   readonly selectedHexId: string | null;
+  readonly comparedHexIds: readonly string[];
+  readonly comparedExplanations: Readonly<Record<string, HexExplanation>>;
+  readonly comparisonOpen: boolean;
   readonly engineSource: EngineSource;
   readonly computeMs: number;
   readonly routingError?: string;
@@ -78,6 +83,9 @@ export function createInitialAppState(): AppState {
     pinB: hubToPinInput(getOfficeHub("canary_wharf")),
     interactionMode: "inspect",
     selectedHexId: null,
+    comparedHexIds: [],
+    comparedExplanations: {},
+    comparisonOpen: false,
     engineSource: "demo",
     computeMs: 0,
     resolvedPinA: null,

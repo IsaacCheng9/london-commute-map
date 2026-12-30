@@ -928,3 +928,384 @@ describe("HexInspectorCard Residential Crime summary", () => {
     expect(container.querySelector(".inspector-crime")).toBeNull();
   });
 });
+
+describe("HexInspectorCard Compare pin button", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("renders + Compare, Pinned checkmark, and disabled Compare (3/3) states with callbacks", () => {
+    const container = document.createElement("aside");
+    const toggled: string[] = [];
+    const card = new HexInspectorCard(
+      container,
+      () => {},
+      (hex) => toggled.push(hex),
+    );
+    const exp = makeExplanation();
+
+    // Unpinned with capacity available.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: false,
+      count: 1,
+      max: 3,
+    });
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(addBtn.textContent).toBe("+ Compare");
+    expect(addBtn.disabled).toBe(false);
+    expect(addBtn.getAttribute("aria-pressed")).toBe("false");
+    addBtn.click();
+    expect(toggled).toEqual([exp.h3Index]);
+
+    // Pinned state shows checkmark and unpins on click.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: true,
+      count: 3,
+      max: 3,
+    });
+    const pinnedBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(pinnedBtn.textContent).toBe("Pinned \u2713");
+    expect(pinnedBtn.disabled).toBe(false);
+    expect(pinnedBtn.classList.contains("is-pinned")).toBe(true);
+    expect(pinnedBtn.getAttribute("aria-pressed")).toBe("true");
+    pinnedBtn.click();
+    expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
+
+    // At 3/3 limit for another unpinned hex: disabled with explanatory tooltip.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: false,
+      count: 3,
+      max: 3,
+    });
+    const fullBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(fullBtn.textContent).toBe("Compare (3/3)");
+    expect(fullBtn.disabled).toBe(true);
+    expect(fullBtn.title).toBe(
+      "Maximum 3 areas pinned \u2013 remove one to add another",
+    );
+    fullBtn.click();
+    expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
+  });
+});
+
+describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("renders per-leg Line profile subtitle with explanatory tooltip", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      scheduledMins: 21,
+      p50Mins: 24,
+      p90Mins: 28,
+      legs: [
+        {
+          routeName: "Metropolitan line",
+          mode: "tube",
+          fromStop: "Baker Street",
+          toStop: "King's Cross St. Pancras",
+          durationMins: 3,
+          cancelRatePct: 4.5,
+          p90DelayMins: 15,
+        },
+      ],
+      degradationDriver: "Metropolitan line delays drive P90 risk.",
+    });
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    const metrics = container.querySelector<HTMLElement>(".leg-item__metrics")!;
+    expect(metrics.textContent).toBe(
+      "Line profile: 4.5% cancel \u00b7 +15m line P90",
+    );
+    expect(metrics.title).toBe(
+      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+    );
+  });
+
+  it("appends cushioned-delay clarifying note only when single-pin weekday driver leg rounded P90 exceeds journey P90 spread", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    // +15m single-line P90 vs +7m journey P90 spread -> clarifying note shown.
+    card.render(
+      makeExplanation({
+        scheduledMins: 21,
+        p50Mins: 24,
+        p90Mins: 28,
+        legs: [
+          {
+            routeName: "Metropolitan line",
+            mode: "tube",
+            fromStop: "Baker Street",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 3,
+            cancelRatePct: 4.5,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Metropolitan line delays drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
+      "Overall P90 (+7m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.",
+    );
+
+    // 5.4m line P90 rounds to 5m (<= +5m spread) -> suppressed.
+    card.render(
+      makeExplanation({
+        scheduledMins: 20,
+        p50Mins: 22,
+        p90Mins: 25,
+        legs: [
+          {
+            routeName: "Victoria line",
+            mode: "tube",
+            fromStop: "Brixton",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 14,
+            cancelRatePct: 1.4,
+            p90DelayMins: 5.4,
+          },
+        ],
+        degradationDriver: "Victoria line delays drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+
+    // Saturday late mode compares Sat legs against weekday spread -> suppressed.
+    card.render(
+      makeExplanation({
+        scheduledMins: 21,
+        p50Mins: 24,
+        p90Mins: 28,
+        satLateMins: 40,
+        legs: [
+          {
+            routeName: "Metropolitan line",
+            mode: "tube",
+            fromStop: "Baker Street",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 3,
+            cancelRatePct: 4.5,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Metropolitan line delays drive P90 risk.",
+      }),
+      "sat_late",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+
+    // Direct walk only or null horizons -> suppressed.
+    card.render(
+      makeExplanation({
+        scheduledMins: 12,
+        p50Mins: 12,
+        p90Mins: 12,
+        walkMins: 12,
+        directWalkMins: 12,
+        legs: [],
+        degradationDriver: "Direct walk to King's Cross.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+
+    card.render(
+      makeExplanation({
+        scheduledMins: null,
+        p90Mins: null,
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+  });
+
+  it("shows the cushioned-delay note when any displayed transit leg exceeds journey spread even if another leg is named as the reliability driver", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    // Journey spread is +7m, Great Northern driver leg has +5m P90, but Victoria line leg displays +12m P90.
+    card.render(
+      makeExplanation({
+        scheduledMins: 20,
+        p50Mins: 23,
+        p90Mins: 27,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "Finsbury Park",
+            durationMins: 14,
+            cancelRatePct: 6.4,
+            p90DelayMins: 5,
+          },
+          {
+            routeName: "Victoria line",
+            mode: "tube",
+            fromStop: "Finsbury Park",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 4,
+            cancelRatePct: 1.5,
+            p90DelayMins: 12,
+          },
+        ],
+        degradationDriver: "Great Northern cancellations drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
+      "Overall P90 (+7m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.",
+    );
+
+    // Non-transit legs (mode undefined, no displayed line profile) do not trigger the note.
+    card.render(
+      makeExplanation({
+        scheduledMins: 20,
+        p50Mins: 23,
+        p90Mins: 27,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 18,
+            cancelRatePct: 6.4,
+            p90DelayMins: 5,
+          },
+          {
+            routeName: "Transfer walk",
+            fromStop: "Platform A",
+            toStop: "Platform B",
+            durationMins: 2,
+            cancelRatePct: 0,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Great Northern cancellations drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+  });
+
+  it("suppresses the cushioned-delay note in dual-workplace mode even when governing line P90 exceeds spread", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({
+        scheduledMins: 24,
+        p50Mins: 27,
+        p90Mins: 30,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 20,
+            cancelRatePct: 8.2,
+            p90DelayMins: 18,
+          },
+        ],
+        pinBLegs: [
+          {
+            routeName: "Jubilee line",
+            mode: "tube",
+            fromStop: "West Ham",
+            toStop: "Canary Wharf",
+            durationMins: 6,
+            cancelRatePct: 1.5,
+            p90DelayMins: 14,
+          },
+        ],
+        degradationDriver:
+          "Couple overlap is governed by Canary Wharf. Jubilee line delays drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      PIN_B,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+  });
+
+  it("restores keyboard focus to the Compare button across inspector re-renders", () => {
+    const container = document.createElement("aside");
+    document.body.append(container);
+    let pinned = false;
+    const exp = makeExplanation();
+    const card = new HexInspectorCard(
+      container,
+      () => {},
+      () => {
+        pinned = !pinned;
+        card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, undefined, {
+          pinned,
+          count: pinned ? 1 : 0,
+          max: 3,
+        });
+      },
+    );
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, undefined, {
+      pinned: false,
+      count: 0,
+      max: 3,
+    });
+    const compareBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    compareBtn.focus();
+    compareBtn.click();
+
+    const updatedBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    expect(updatedBtn.textContent).toBe("Pinned \u2713");
+    expect(document.activeElement).toBe(updatedBtn);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});

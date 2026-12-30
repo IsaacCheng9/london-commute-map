@@ -173,7 +173,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -680,7 +680,7 @@ describe("application routing and map interactions", () => {
     const tails = [...document.querySelectorAll(".leg-item__metrics")].map(
       (metrics) => metrics.textContent?.split(" \u00b7 ")[1],
     );
-    expect(tails).toEqual(["P90 tail +2.8 min", "P90 tail +2 min"]);
+    expect(tails).toEqual(["+2.8m line P90", "+2m line P90"]);
   });
 
   it("shows partner controls and marker only in couple mode", async () => {
@@ -809,7 +809,7 @@ describe("application routing and map interactions", () => {
       `/?mode=scheduled&trip=evening&a=bank&couple=1&b=victoria&cutoff=45&overlay=rent&hex=${h3Index}`,
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -885,7 +885,7 @@ describe("application routing and map interactions", () => {
       "/?a=farringdon&couple=1&b=london_bridge",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -941,7 +941,7 @@ describe("application routing and map interactions", () => {
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?mode=scheduled&hex=${unmappedHex}`);
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1427,7 +1427,7 @@ describe("application routing and map interactions", () => {
       "/?mode=sat_late&am=08:30&pm=1800&sat=00:00",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1610,7 +1610,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?beds=2bed&overlay=rent");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -1974,7 +1974,7 @@ describe("application routing and map interactions", () => {
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?hex=${unmappedHex}`);
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const startupResetBtn = el(
@@ -2022,7 +2022,7 @@ describe("application routing and map interactions", () => {
       "/?mode=scheduled&cutoff=45&overlay=rent&couple=1",
     );
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -2073,7 +2073,7 @@ describe("application routing and map interactions", () => {
     port = new TestWorker();
     window.history.replaceState(null, "", "/?cutoff=45");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -2392,6 +2392,23 @@ describe("application routing and map interactions", () => {
     const toggle = el(".shortlist-toggle");
     const drawer = el("#shortlist-drawer");
 
+    // Pin Hatfield so the comparison tray can be opened alongside mutual-exclusion checks.
+    clickMap();
+    const pinExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pinExplain.requestId,
+      explanation: engine.explainHex(
+        pinExplain.h3Index,
+        pinExplain.mode,
+        pinExplain.trip,
+        pinExplain.pinA,
+        pinExplain.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+
     // 1. Pick on map collapses and hides the shortlist while the banner is shown.
     toggle.click();
     expect(drawer.hidden).toBe(false);
@@ -2405,10 +2422,21 @@ describe("application routing and map interactions", () => {
     expect(shortlistPanel.hidden).toBe(false);
     expect(drawer.hidden).toBe(true);
 
-    // 2. Expanding the mobile control sheet collapses an open shortlist, and vice versa.
+    // 2. Expanding the mobile control sheet collapses an open shortlist and open comparison tray, and vice versa.
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    const mobileToggle = el(".control-panel__mobile-toggle");
+    mobileToggle.click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+
     toggle.click();
     expect(drawer.hidden).toBe(false);
-    const mobileToggle = el(".control-panel__mobile-toggle");
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
     mobileToggle.click();
     expect(drawer.hidden).toBe(true);
     expect(
@@ -2525,17 +2553,48 @@ describe("application routing and map interactions", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(document.activeElement).toBe(toggle);
+
+    // 4. Narrow viewport cached selection: pin Hatfield, close inspector, re-select from Top areas.
+    narrowViewport = true;
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+    toggle.click();
+    const cachedRow = el(".shortlist-row");
+    cachedRow.focus();
+    cachedRow.click();
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
   });
 
   it("keeps coverage popover and shortlist drawer mutually exclusive while keeping both pills visible", async () => {
     el(".hub-chip:first-child").click();
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
+    // Pin Hatfield and close inspector so the comparison tray can be opened alongside both pills.
+    clickMap();
+    const pinExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pinExplain.requestId,
+      explanation: engine.explainHex(
+        pinExplain.h3Index,
+        pinExplain.mode,
+        pinExplain.trip,
+        pinExplain.pinA,
+        pinExplain.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+
     const badge = el(".coverage-badge");
     const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
     const covPopover = el(".coverage-badge__popover");
     const shortlistToggle = el(".shortlist-toggle") as HTMLButtonElement;
     const shortlistDrawer = el("#shortlist-drawer");
+    const comparisonToggle = el(".comparison-toggle") as HTMLButtonElement;
+    const comparisonTray = el("#comparison-tray");
 
     // Both pills are visible together by default.
     expect(badge.hidden).toBe(false);
@@ -2543,9 +2602,12 @@ describe("application routing and map interactions", () => {
     expect(covPopover.hidden).toBe(true);
     expect(shortlistDrawer.hidden).toBe(true);
 
-    // Expanding the shortlist keeps the coverage pill visible.
+    // Expanding the shortlist closes an open comparison tray while keeping the coverage pill visible.
+    comparisonToggle.click();
+    expect(comparisonTray.hidden).toBe(false);
     shortlistToggle.click();
     expect(shortlistDrawer.hidden).toBe(false);
+    expect(comparisonTray.hidden).toBe(true);
     expect(badge.hidden).toBe(false);
     expect(covPopover.hidden).toBe(true);
 
@@ -2583,12 +2645,40 @@ describe("application routing and map interactions", () => {
     el(".hub-chip:first-child").click();
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
+    // Pin Hatfield and close inspector so the comparison tray can be opened.
+    clickMap();
+    const pinExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pinExplain.requestId,
+      explanation: engine.explainHex(
+        pinExplain.h3Index,
+        pinExplain.mode,
+        pinExplain.trip,
+        pinExplain.pinA,
+        pinExplain.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+
     const mobileToggle = el(
       ".control-panel__mobile-toggle",
     ) as HTMLButtonElement;
     const controlPanel = el("#control-panel");
     const covToggle = el(".coverage-badge__toggle") as HTMLButtonElement;
     const covPopover = el(".coverage-badge__popover");
+    const comparisonToggle = el(".comparison-toggle") as HTMLButtonElement;
+    const comparisonTray = el("#comparison-tray");
+
+    // Opening the coverage popover closes an open comparison tray.
+    comparisonToggle.click();
+    expect(comparisonTray.hidden).toBe(false);
+    covToggle.click();
+    expect(covPopover.hidden).toBe(false);
+    expect(comparisonTray.hidden).toBe(true);
+    covToggle.click();
+    expect(covPopover.hidden).toBe(true);
 
     mobileToggle.click();
     expect(controlPanel.classList.contains("control-panel--expanded")).toBe(
@@ -2631,6 +2721,21 @@ describe("application routing and map interactions", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(drawer.hidden).toBe(true);
+
+    // On mobile viewports, clicking a hex on the map also closes an open comparison tray.
+    el(".inspector-card__compare").click();
+    el(".inspector-card__close").click();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    clickMap();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
   });
 
   it("collapses an open shortlist drawer when inspecting a place via search", async () => {
@@ -2730,7 +2835,16 @@ describe("application routing and map interactions", () => {
   it("throws when #shortlist-panel mount node is missing", async () => {
     vi.resetModules();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="comparison-panel"></aside>';
+    await expect(import("../src/main")).rejects.toThrow(
+      "Required application mount nodes are missing.",
+    );
+  });
+
+  it("throws when #comparison-panel mount node is missing", async () => {
+    vi.resetModules();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
     await expect(import("../src/main")).rejects.toThrow(
       "Required application mount nodes are missing.",
     );
@@ -2951,7 +3065,7 @@ describe("station access mode and max access time app wiring", () => {
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3506,7 +3620,7 @@ describe("station access mode and max access time app wiring", () => {
     sourceSetData.clear();
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3587,8 +3701,8 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    // Inspector stays open while the refreshed bus explanation loads.
-    expect(el("#inspector-card").hidden).toBe(false);
+    // Stale rail explanation hides once replacement bus cells install until the bus explanation loads.
+    expect(el("#inspector-card").hidden).toBe(true);
 
     const busExplainReq = next("EXPLAIN_HEX");
     expect(busExplainReq.h3Index).toBe(h3Index);
@@ -3661,7 +3775,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", "/?buses=0");
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3710,7 +3824,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3789,7 +3903,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${h3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -3855,7 +3969,7 @@ describe("station access mode and max access time app wiring", () => {
       window.history.replaceState(null, "", "/");
       port = new TestWorker();
       document.body.innerHTML =
-        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
       vi.stubGlobal(
         "Worker",
         class {
@@ -3957,7 +4071,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4014,7 +4128,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4067,7 +4181,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4163,7 +4277,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4210,7 +4324,7 @@ describe("station access mode and max access time app wiring", () => {
     setPaintProperty.mockClear();
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4304,7 +4418,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(null, "", "/?overlay=crime");
     port = new TestWorker();
     document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside>';
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
     vi.stubGlobal(
       "Worker",
       class {
@@ -4341,5 +4455,1673 @@ describe("station access mode and max access time app wiring", () => {
       "fill-color",
       getHexFillColorExpression("commute"),
     );
+  });
+
+  it("pins up to 3 areas from the inspector, auto-opens on desktop on 2nd pin, syncs ?cmp=, and clears on Reset", async () => {
+    const thirdH3Index = engine.getStationHex("brixton")!;
+    const fourthH3Index = engine.getStationHex("richmond")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    // Load 4 cells so we can pin 3 and verify the 4th shows disabled Compare (3/3).
+    await route("demo", [h3Index, secondH3Index, thirdH3Index, fourthH3Index]);
+
+    const comparisonPanel = el("#comparison-panel");
+    const comparisonTray = el("#comparison-tray");
+    expect(comparisonPanel.hidden).toBe(true);
+
+    // 1. Inspect and pin 1st hex (Hatfield): pill appears, tray stays collapsed.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+
+    const compareBtn1 = el(".inspector-card__compare") as HTMLButtonElement;
+    expect(compareBtn1.textContent).toBe("+ Compare");
+    compareBtn1.click();
+    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(comparisonPanel.hidden).toBe(false);
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(comparisonTray.hidden).toBe(true);
+    expect(window.location.search).toContain(`cmp=${h3Index}`);
+    // Reused active explanation: zero extra worker calls.
+    expect(requests).toHaveLength(0);
+
+    // 2. Inspect and pin 2nd hex (Stratford): tray auto-opens on desktop.
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(comparisonTray.hidden).toBe(false);
+    expect(window.location.search).toContain(`cmp=${h3Index},${secondH3Index}`);
+
+    // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond): button disabled Compare (3/3).
+    clickedH3Index = thirdH3Index;
+    clickMap();
+    const exp3 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp3.requestId,
+      explanation: engine.explainHex(
+        exp3.h3Index,
+        exp3.mode,
+        exp3.trip,
+        exp3.pinA,
+        exp3.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+
+    clickedH3Index = fourthH3Index;
+    clickMap();
+    const exp4 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp4.requestId,
+      explanation: engine.explainHex(
+        exp4.h3Index,
+        exp4.mode,
+        exp4.trip,
+        exp4.pinA,
+        exp4.pinB,
+      ),
+    });
+    const fullBtn = el(".inspector-card__compare") as HTMLButtonElement;
+    expect(fullBtn.textContent).toBe("Compare (3/3)");
+    expect(fullBtn.disabled).toBe(true);
+
+    // Clicking a pinned column header flies to and inspects that hex using cached explanation.
+    const colSelects = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+    ];
+    expect(colSelects.map((btn) => btn.textContent)).toEqual([
+      "Hatfield",
+      "Stratford",
+      "Brixton",
+    ]);
+    colSelects[0]!.click();
+    const [expectedLat, expectedLon] = cellToLatLng(h3Index);
+    expect(easeTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        center: [expectedLon, expectedLat],
+        zoom: 12,
+      }),
+    );
+    expect(el(".inspector-card__title").textContent).toBe("Hatfield");
+    expect(requests).toHaveLength(0);
+
+    // Switching horizon recomputes and sequentially refreshes pinned explanations.
+    const p50Pill = [
+      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
+    ][1]!;
+    p50Pill.click();
+    await route("demo", [h3Index, secondH3Index, thirdH3Index, fourthH3Index]);
+
+    // First EXPLAIN_HEX is for the selected hex (h3Index), then second & third sequentially.
+    const refresh1 = next("EXPLAIN_HEX");
+    expect(refresh1.h3Index).toBe(h3Index);
+    expect(refresh1.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refresh1.requestId,
+      explanation: engine.explainHex(
+        refresh1.h3Index,
+        refresh1.mode,
+        refresh1.trip,
+        refresh1.pinA,
+        refresh1.pinB,
+      ),
+    });
+
+    const refresh2 = next("EXPLAIN_HEX");
+    expect(refresh2.h3Index).toBe(secondH3Index);
+    expect(refresh2.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refresh2.requestId,
+      explanation: engine.explainHex(
+        refresh2.h3Index,
+        refresh2.mode,
+        refresh2.trip,
+        refresh2.pinA,
+        refresh2.pinB,
+      ),
+    });
+
+    const refresh3 = next("EXPLAIN_HEX");
+    expect(refresh3.h3Index).toBe(thirdH3Index);
+    expect(refresh3.mode).toBe("p50");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refresh3.requestId,
+      explanation: engine.explainHex(
+        refresh3.h3Index,
+        refresh3.mode,
+        refresh3.trip,
+        refresh3.pinA,
+        refresh3.pinB,
+      ),
+    });
+    expect(requests).toHaveLength(0);
+
+    // Reset clears pinned hexes, closes tray, and drops ?cmp= from URL.
+    el(".header-action-btn--reset").click();
+    expect(comparisonPanel.hidden).toBe(true);
+    expect(comparisonTray.hidden).toBe(true);
+    expect(window.location.search).toBe("");
+    await route();
+  });
+
+  it("restores ?cmp= from URL, removes unexplorable hexes cleanly, and never auto-opens on mobile", async () => {
+    const thirdH3Index = engine.getStationHex("brixton")!;
+    const unmappedHex = latLngToCell(51.1, -0.9, 9);
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${unmappedHex},${secondH3Index},${thirdH3Index}`,
+    );
+    // Simulate a mobile viewport (<= 768px) to verify no auto-open.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({ type: "INIT_READY", requestId: initReq.requestId, engineSource: "demo" });
+    // Note: URL was capped at 3 hexes: [h3Index, unmappedHex, secondH3Index].
+    // Return only [h3Index, secondH3Index] so unmappedHex is pruned cleanly.
+    await route("demo", [h3Index, secondH3Index]);
+
+    // Mobile viewport keeps comparison tray closed even with 2 pinned areas.
+    expect(el("#comparison-panel").hidden).toBe(false);
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(window.location.search).toBe(`?cmp=${h3Index},${secondH3Index}`);
+
+    // First pinned hex resolves; second throws an error and is removed cleanly.
+    const cmp1 = next("EXPLAIN_HEX");
+    expect(cmp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: cmp1.requestId,
+      explanation: engine.explainHex(
+        cmp1.h3Index,
+        cmp1.mode,
+        cmp1.trip,
+        cmp1.pinA,
+        cmp1.pinB,
+      ),
+    });
+
+    const cmp2 = next("EXPLAIN_HEX");
+    expect(cmp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "ERROR",
+      requestId: cmp2.requestId,
+      message: "Hex not found",
+    });
+
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(window.location.search).toBe(`?cmp=${h3Index}`);
+  });
+
+  it("refreshes pinned comparison explanations when BUSES_READY arrives", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Initial explanations for both pinned hexes.
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    // Desktop auto-opened tray with 2 pinned areas.
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // BUSES_READY triggers silent recompute and refreshes both pinned explanations.
+    await reply({ type: "BUSES_READY", available: true });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(requests).toHaveLength(0);
+    expect(el("#comparison-tray").hidden).toBe(false);
+  });
+
+  it("refreshes a pinned hex with bus-enabled P90 when pinned mid-BUSES_READY silent recomputation", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index]);
+
+    // Select Hatfield on rail-only and resolve rail explanation (P90 = 44 min).
+    clickedH3Index = h3Index;
+    clickMap();
+    const railExplainReq = next("EXPLAIN_HEX");
+    const railExplanation = {
+      ...engine.explainHex(
+        railExplainReq.h3Index,
+        railExplainReq.mode,
+        railExplainReq.trip,
+        railExplainReq.pinA,
+        railExplainReq.pinB,
+      ),
+      p90Mins: 44,
+    };
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExplainReq.requestId,
+      explanation: railExplanation,
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+
+    // BUSES_READY starts silent recomputation (revision advances while old rail explanation stays shown).
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+
+    // Pin Hatfield before the bus isochrone resolves: must NOT cache stale rail P90 or fire premature EXPLAIN_HEX.
+    el(".inspector-card__compare").click();
+    expect(window.location.search).toContain(`cmp=${h3Index}`);
+    expect(requests).toHaveLength(0);
+
+    // Resolve the bus isochrone with a faster bus-enabled P90 (31 min).
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells
+          .filter((cell) => cell.h3Index === h3Index)
+          .map((cell) => ({ ...cell, p90Mins: 31 })),
+      },
+    });
+
+    // Hatfield must be re-explained for the new bus revision instead of reusing stale rail explanation.
+    const busExplainReq = next("EXPLAIN_HEX");
+    expect(busExplainReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExplainReq.requestId,
+      explanation: {
+        ...railExplanation,
+        p90Mins: 31,
+      },
+    });
+
+    // Open comparison tray and verify Hatfield displays the new bus-enabled P90 (31 min).
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el('tr[data-metric="p90"] td').textContent).toBe("31 min");
+  });
+
+  it("defers absent bus-only ?cmp= hexes while buses are loading and explains them after BUSES_READY", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail-only isochrone omits the bus-only pinned hex while busesLoading is true.
+    await route("wasm", [h3Index]);
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+
+    // BUSES_READY delivers the bus-enabled isochrone containing the bus-only pinned hex.
+    await reply({ type: "BUSES_READY", available: true });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    const busExplainReq = next("EXPLAIN_HEX");
+    expect(busExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExplainReq.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExplainReq.h3Index,
+          busExplainReq.mode,
+          busExplainReq.trip,
+          busExplainReq.pinA,
+          busExplainReq.pinB,
+        ),
+        bestStationName: "Dalston Junction (Bus)",
+        legs: [
+          {
+            routeName: "Bus 38",
+            mode: "bus",
+            fromStop: "Dalston Junction (Bus)",
+            toStop: "Angel (Bus)",
+            durationMins: 14,
+            cancelRatePct: 2.0,
+            p90DelayMins: 6,
+          },
+        ],
+      },
+    });
+
+    expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
+    el(".comparison-toggle").click();
+    expect(el(".comparison-col__select").textContent).toBe(
+      "Dalston Junction (Bus)",
+    );
+    expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
+      "Bus",
+    );
+  });
+
+  it("invalidates stale rail explanations during silent bus refresh so tray never mixes revisions", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone: area 1 = 55 min, area 2 = 49 min.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railIsoRes = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railIsoRes,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 55 : 49,
+          })),
+      },
+    });
+
+    // Resolve both rail explanations (55 min and 49 min).
+    const railExp1 = next("EXPLAIN_HEX");
+    expect(railExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp1.h3Index,
+          railExp1.mode,
+          railExp1.trip,
+          railExp1.pinA,
+          railExp1.pinB,
+        ),
+        p90Mins: 55,
+      },
+    });
+    const railExp2 = next("EXPLAIN_HEX");
+    expect(railExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp2.h3Index,
+          railExp2.mode,
+          railExp2.trip,
+          railExp2.pinA,
+          railExp2.pinB,
+        ),
+        p90Mins: 49,
+      },
+    });
+
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Silent bus refresh installs new cells with 43 min and 38 min.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoRes = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoRes,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 43 : 38,
+          })),
+      },
+    });
+
+    // Resolve ONLY the first area's new explanation (43 min) while the second is still pending.
+    const busExp1 = next("EXPLAIN_HEX");
+    expect(busExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExp1.h3Index,
+          busExp1.mode,
+          busExp1.trip,
+          busExp1.pinA,
+          busExp1.pinB,
+        ),
+        p90Mins: 43,
+      },
+    });
+
+    // Second area's EXPLAIN_HEX is still pending; tray must use its new 38 min cell, not stale 49 min rail explanation.
+    const busExp2 = next("EXPLAIN_HEX");
+    expect(busExp2.h3Index).toBe(secondH3Index);
+
+    const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells.map((td) => td.textContent)).toEqual(["43 min", "38 min"]);
+    expect(p90Cells[0]?.classList.contains("is-best")).toBe(false);
+    expect(p90Cells[1]?.classList.contains("is-best")).toBe(true);
+  });
+
+  it("re-enables the open inspector Compare button when BUSES_READY(false) prunes a bus-only pin", async () => {
+    const busOnlyHex = engine.getStationHex("brixton")!;
+    const fourthHex = engine.getStationHex("richmond")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+    );
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Rail isochrone omits busOnlyHex while busesLoading is true.
+    await route("wasm", [h3Index, secondH3Index, fourthHex]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
+    clickedH3Index = fourthHex;
+    clickMap();
+    const expFourth = next("EXPLAIN_HEX");
+    expect(expFourth.h3Index).toBe(fourthHex);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: expFourth.requestId,
+      explanation: engine.explainHex(
+        expFourth.h3Index,
+        expFourth.mode,
+        expFourth.trip,
+        expFourth.pinA,
+        expFourth.pinB,
+      ),
+    });
+
+    const compareBtnBefore = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(compareBtnBefore.disabled).toBe(true);
+    expect(compareBtnBefore.textContent).toBe("Compare (3/3)");
+
+    // BUSES_READY(false) prunes busOnlyHex and must re-enable the open inspector Compare button.
+    await reply({ type: "BUSES_READY", available: false });
+    const compareBtnAfter = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(compareBtnAfter.disabled).toBe(false);
+    expect(compareBtnAfter.textContent).toBe("+ Compare");
+  });
+
+  it("re-enables the open inspector Compare button when unchecking Include buses prunes a bus-only pin", async () => {
+    const busOnlyHex = engine.getStationHex("brixton")!;
+    const fourthHex = engine.getStationHex("richmond")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+    );
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Rail isochrone omits busOnlyHex while busesLoading is true.
+    await route("wasm", [h3Index, secondH3Index, fourthHex]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
+    clickedH3Index = fourthHex;
+    clickMap();
+    const expFourth = next("EXPLAIN_HEX");
+    expect(expFourth.h3Index).toBe(fourthHex);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: expFourth.requestId,
+      explanation: engine.explainHex(
+        expFourth.h3Index,
+        expFourth.mode,
+        expFourth.trip,
+        expFourth.pinA,
+        expFourth.pinB,
+      ),
+    });
+
+    const compareBtnBefore = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(compareBtnBefore.disabled).toBe(true);
+
+    // Uncheck Include buses before BUSES_READY arrives: busOnlyHex is pruned and inspector re-enables.
+    const busInput = el(".bus-toggle__input") as HTMLInputElement;
+    busInput.checked = false;
+    busInput.dispatchEvent(new Event("change"));
+
+    const compareBtnAfter = el(
+      ".inspector-card__compare",
+    ) as HTMLButtonElement;
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(compareBtnAfter.disabled).toBe(false);
+    expect(compareBtnAfter.textContent).toBe("+ Compare");
+  });
+
+  it("resumes an interrupted comparison refresh within the same revision after dismissing a pending selection with Escape", async () => {
+    const thirdH3Index = engine.getStationHex("brixton")!;
+
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index, thirdH3Index]);
+
+    // Resolve only the first pinned area; leave the second pinned area's EXPLAIN_HEX outstanding.
+    const cmp1 = next("EXPLAIN_HEX");
+    expect(cmp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: cmp1.requestId,
+      explanation: engine.explainHex(
+        cmp1.h3Index,
+        cmp1.mode,
+        cmp1.trip,
+        cmp1.pinA,
+        cmp1.pinB,
+      ),
+    });
+    const pendingCmp2 = next("EXPLAIN_HEX");
+    expect(pendingCmp2.h3Index).toBe(secondH3Index);
+
+    // Collapse tray first so Escape dismisses the pending selection rather than the tray.
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+
+    // Click third hex C (interrupting pendingCmp2) and press Escape before C's EXPLAIN_HEX resolves.
+    clickedH3Index = thirdH3Index;
+    clickMap();
+    const pendingExplainC = next("EXPLAIN_HEX");
+    expect(pendingExplainC.h3Index).toBe(thirdH3Index);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+
+    // Resolve C's late EXPLAIN_HEX: comparison refresh must resume immediately in the same revision.
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: pendingExplainC.requestId,
+      explanation: engine.explainHex(
+        pendingExplainC.h3Index,
+        pendingExplainC.mode,
+        pendingExplainC.trip,
+        pendingExplainC.pinA,
+        pendingExplainC.pinB,
+      ),
+    });
+
+    const resumedCmp2 = next("EXPLAIN_HEX");
+    expect(resumedCmp2.h3Index).toBe(secondH3Index);
+    expect(resumedCmp2.mode).toBe("p90");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: resumedCmp2.requestId,
+      explanation: engine.explainHex(
+        resumedCmp2.h3Index,
+        resumedCmp2.mode,
+        resumedCmp2.trip,
+        resumedCmp2.pinA,
+        resumedCmp2.pinB,
+      ),
+    });
+    expect(requests).toHaveLength(0);
+
+    el(".comparison-toggle").click();
+    expect(
+      [...document.querySelectorAll(".comparison-col__select")].map(
+        (btn) => btn.textContent,
+      ),
+    ).toEqual(["Hatfield", "Stratford"]);
+    const accessCells = [
+      ...document.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[1]?.querySelectorAll(".mode-tag").length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it("enables Reset on a comparison-only ?cmp= URL and clears ?cmp= when clicked", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index]);
+    const cmpReq = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: cmpReq.requestId,
+      explanation: engine.explainHex(
+        cmpReq.h3Index,
+        cmpReq.mode,
+        cmpReq.trip,
+        cmpReq.pinA,
+        cmpReq.pinB,
+      ),
+    });
+
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+    expect(window.location.search).toBe(`?cmp=${h3Index}`);
+
+    resetBtn.click();
+    expect(window.location.search).toBe("");
+    expect(el("#comparison-panel").hidden).toBe(true);
+    await route("demo", [h3Index]);
+    expect(resetBtn.disabled).toBe(true);
+  });
+
+  it("wires tray unpin, Clear all, manual toggle, inspector unpin, and WASM couple-mode direct walk", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Pin Hatfield via inspector, then unpin via inspector Pinned button.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(window.location.search).toContain(`cmp=${h3Index}`);
+
+    // Clicking Pinned in the inspector unpins Hatfield.
+    el(".inspector-card__compare").click();
+    expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
+    expect(el("#comparison-panel").hidden).toBe(true);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
+
+    // Re-pin Hatfield and pin Stratford so tray opens with 2 columns.
+    el(".inspector-card__compare").click();
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el(".comparison-toggle").getAttribute("aria-expanded")).toBe("true");
+
+    // Manual collapse and re-expand via the Compare (N/3) pill button.
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(el(".comparison-toggle").getAttribute("aria-expanded")).toBe("false");
+    el(".comparison-toggle").click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el(".comparison-toggle").getAttribute("aria-expanded")).toBe("true");
+
+    // Unpin Stratford via tray column x button: updates ?cmp= and open inspector Pin button.
+    const removeBtns = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+    ];
+    expect(removeBtns).toHaveLength(2);
+    removeBtns[1]!.click();
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(window.location.search).toBe(`?hex=${secondH3Index}&cmp=${h3Index}`);
+    expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
+
+    // Re-pin Stratford, then switch to couple mode with WASM-shaped cells (no pinAMins/pinBMins)
+    // and Pin B direct walk to verify fallback sub-line and Access & Modes rendering.
+    el(".inspector-card__compare").click();
+    el(".couple-toggle input").click();
+    const coupleIsoReq = next("COMPUTE_ISOCHRONE");
+    const coupleIsoRes = engine.computeIsochrone(coupleIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...coupleIsoRes,
+        requestId: coupleIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: coupleIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map(({ pinAMins: _a, pinBMins: _b, ...wasmCell }) => wasmCell),
+      },
+    });
+
+    // Selected hex (secondH3Index) explains first, then compared hex (h3Index).
+    const coupleExpSel = next("EXPLAIN_HEX");
+    expect(coupleExpSel.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: coupleExpSel.requestId,
+      explanation: {
+        ...engine.explainHex(
+          coupleExpSel.h3Index,
+          coupleExpSel.mode,
+          coupleExpSel.trip,
+          coupleExpSel.pinA,
+          coupleExpSel.pinB,
+        ),
+        bestStationName: "Bank",
+        walkMins: 22,
+        accessMode: "walk",
+        pinAStationName: "Farringdon",
+        pinAWalkMins: 4,
+        pinAAccessMode: "walk",
+        legs: [
+          {
+            routeName: "Metropolitan line",
+            mode: "tube",
+            fromStop: "Farringdon",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 3,
+            cancelRatePct: 2.0,
+            p90DelayMins: 6,
+          },
+        ],
+        pinBStationName: "Bank",
+        pinBWalkMins: 22,
+        pinBAccessMode: "walk",
+        pinBDirectWalkMins: 22,
+        pinBLegs: [],
+      },
+    });
+
+    const coupleExpOther = next("EXPLAIN_HEX");
+    expect(coupleExpOther.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: coupleExpOther.requestId,
+      explanation: {
+        ...engine.explainHex(
+          coupleExpOther.h3Index,
+          coupleExpOther.mode,
+          coupleExpOther.trip,
+          coupleExpOther.pinA,
+          coupleExpOther.pinB,
+        ),
+        pinAStationName: "Hatfield",
+        pinAWalkMins: 6,
+        pinAAccessMode: "walk",
+        pinBStationName: "Hatfield",
+        pinBWalkMins: 6,
+        pinBAccessMode: "walk",
+        pinBLegs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "Moorgate",
+            durationMins: 32,
+            cancelRatePct: 5.0,
+            p90DelayMins: 14,
+          },
+        ],
+      },
+    });
+
+    const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells[0]?.textContent).toContain("Pin A 6m / Pin B 6m access");
+    expect(p90Cells[1]?.textContent).toContain(
+      "Pin A 4m access / Pin B 22m direct walk",
+    );
+    const accessCells = [
+      ...document.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(
+      accessCells[1]?.querySelector(".comparison-access-text")?.textContent,
+    ).toBe("A: 4m walk \u00b7 B: 22m direct walk");
+
+    // Clear all clears all pins, collapses tray, clears ?cmp=, and updates open inspector Pin button.
+    el(".comparison-tray__clear").click();
+    expect(el("#comparison-panel").hidden).toBe(true);
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(window.location.search).not.toContain("cmp=");
+    expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
+  });
+
+  it("restores keyboard focus after inspector compare toggle, tray column select, and tray column remove", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    // 1. Inspector Pin/Compare toggle restores focus to .inspector-card__compare.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+    const compareBtn1 = el(".inspector-card__compare") as HTMLButtonElement;
+    compareBtn1.focus();
+    compareBtn1.click();
+    expect(document.activeElement).toBe(el(".inspector-card__compare"));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Pin second hex so comparison tray opens with two columns.
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    const compareBtn2 = el(".inspector-card__compare") as HTMLButtonElement;
+    compareBtn2.focus();
+    compareBtn2.click();
+    expect(document.activeElement).toBe(el(".inspector-card__compare"));
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // 2. Activating a focused tray column select button moves focus to .inspector-card__close.
+    const selectBtns = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
+    ];
+    selectBtns[0]!.focus();
+    selectBtns[0]!.click();
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // 3. Activating a focused tray column remove button focuses the next remaining remove button.
+    const removeBtns = [
+      ...document.querySelectorAll<HTMLButtonElement>(".comparison-col__remove"),
+    ];
+    removeBtns[0]!.focus();
+    removeBtns[0]!.click();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.classList.contains("comparison-col__remove")).toBe(
+      true,
+    );
+
+    // 4. Removing the final remaining column restores focus cleanly to the open inspector (not body).
+    const lastRemove = el(".comparison-col__remove") as HTMLButtonElement;
+    lastRemove.focus();
+    lastRemove.click();
+    expect(el("#comparison-panel").hidden).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(el("#inspector-card").contains(document.activeElement)).toBe(true);
+  });
+
+  it("hides stale open rail inspector when silent bus refresh installs new cells and updates inspector and tray together", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone: Hatfield = 55 min, Stratford = 49 min.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railIsoRes = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railIsoRes,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 55 : 49,
+          })),
+      },
+    });
+
+    const railExp1 = next("EXPLAIN_HEX");
+    expect(railExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp1.h3Index,
+          railExp1.mode,
+          railExp1.trip,
+          railExp1.pinA,
+          railExp1.pinB,
+        ),
+        p90Mins: 55,
+      },
+    });
+    const railExp2 = next("EXPLAIN_HEX");
+    expect(railExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          railExp2.h3Index,
+          railExp2.mode,
+          railExp2.trip,
+          railExp2.pinA,
+          railExp2.pinB,
+        ),
+        p90Mins: 49,
+      },
+    });
+
+    // Open Hatfield in the inspector using its cached 55 min rail explanation.
+    clickedH3Index = h3Index;
+    clickMap();
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("55 min");
+
+    // Silent bus refresh installs new 43 min / 38 min bus cells.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoRes = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoRes,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 43 : 38,
+          })),
+      },
+    });
+
+    // Tray immediately reflects 43/38 while stale 55 min inspector is hidden until re-explained.
+    const trayP90Cells = [
+      ...document.querySelectorAll('tr[data-metric="p90"] td'),
+    ];
+    expect(trayP90Cells.map((td) => td.textContent)).toEqual([
+      "43 min",
+      "38 min",
+    ]);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Resolve Hatfield's refreshed bus explanation (43 min): inspector and tray agree.
+    const busExp1 = next("EXPLAIN_HEX");
+    expect(busExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExp1.h3Index,
+          busExp1.mode,
+          busExp1.trip,
+          busExp1.pinA,
+          busExp1.pinB,
+        ),
+        p90Mins: 43,
+      },
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("43 min");
+    expect(el("#inspector-card").textContent).not.toContain("55 min");
+
+    // Stratford's comparison explanation follows sequentially on the same revision.
+    const busExp2 = next("EXPLAIN_HEX");
+    expect(busExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          busExp2.h3Index,
+          busExp2.mode,
+          busExp2.trip,
+          busExp2.pinA,
+          busExp2.pinB,
+        ),
+        p90Mins: 38,
+      },
+    });
+    expect(requests).toHaveLength(0);
+    expect(
+      [...document.querySelectorAll('tr[data-metric="p90"] td')].map(
+        (td) => td.textContent,
+      ),
+    ).toEqual(["43 min", "38 min"]);
+  });
+
+  it("recomputes instead of mixing revisions when selecting a hex after a failed silent bus refresh", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone: Hatfield = 55 min, Stratford = 49 min.
+    const railIsoReq = next("COMPUTE_ISOCHRONE");
+    const railIsoRes = engine.computeIsochrone(railIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railIsoRes,
+        requestId: railIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: railIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 55 : 49,
+          })),
+      },
+    });
+    for (const [expectedHex, p90Mins] of [
+      [h3Index, 55],
+      [secondH3Index, 49],
+    ] as const) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: {
+          ...engine.explainHex(
+            req.h3Index,
+            req.mode,
+            req.trip,
+            req.pinA,
+            req.pinB,
+          ),
+          p90Mins,
+        },
+      });
+    }
+
+    // Silent bus refresh fails with an error.
+    await reply({ type: "BUSES_READY", available: true });
+    const failedBusIsoReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: failedBusIsoReq.payload.requestId,
+      message: "Bus refresh failed",
+    });
+    expect(el('[role="alert"]').hidden).toBe(false);
+    expect(el('[role="alert"]').textContent).toBe("Bus refresh failed");
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Selecting Hatfield must trigger a fresh COMPUTE_ISOCHRONE, not an orphaned EXPLAIN_HEX against stale 55/49 cells.
+    clickedH3Index = h3Index;
+    clickMap();
+    const retryIsoReq = next("COMPUTE_ISOCHRONE");
+    const retryIsoRes = engine.computeIsochrone(retryIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...retryIsoRes,
+        requestId: retryIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: retryIsoRes.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 31 : 38,
+          })),
+      },
+    });
+
+    const retryExp1 = next("EXPLAIN_HEX");
+    expect(retryExp1.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: retryExp1.requestId,
+      explanation: {
+        ...engine.explainHex(
+          retryExp1.h3Index,
+          retryExp1.mode,
+          retryExp1.trip,
+          retryExp1.pinA,
+          retryExp1.pinB,
+        ),
+        p90Mins: 31,
+      },
+    });
+    const retryExp2 = next("EXPLAIN_HEX");
+    expect(retryExp2.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: retryExp2.requestId,
+      explanation: {
+        ...engine.explainHex(
+          retryExp2.h3Index,
+          retryExp2.mode,
+          retryExp2.trip,
+          retryExp2.pinA,
+          retryExp2.pinB,
+        ),
+        p90Mins: 38,
+      },
+    });
+
+    expect(requests).toHaveLength(0);
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("31 min");
+    const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells.map((td) => td.textContent)).toEqual(["31 min", "38 min"]);
+    expect(p90Cells[0]?.classList.contains("is-best")).toBe(true);
+    expect(p90Cells[1]?.classList.contains("is-best")).toBe(false);
+  });
+
+  it("preserves comparison pins when unchecking Include buses after a failed workplace lookup and recovers on a valid workplace", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+
+    // Initial rail isochrone succeeds while buses are still loading.
+    await route("wasm", [h3Index, secondH3Index]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+
+    // Drop an unsupported workplace pin while buses are loading; lookup fails with empty cells.
+    el(".pin-drop-btn").click();
+    clickMap();
+    const failedDropReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: failedDropReq.payload.requestId,
+      message: "No station in the snapshot for Pinned location.",
+    });
+    expect(el('[role="alert"]').hidden).toBe(false);
+    expect(features()).toHaveLength(0);
+
+    // Unchecking Include buses must NOT prune ?cmp= pins against the failed lookup's empty cells.
+    const busInput = el(".bus-toggle__input") as HTMLInputElement;
+    busInput.checked = false;
+    busInput.dispatchEvent(new Event("change"));
+    expect(window.location.search).toContain(
+      `cmp=${h3Index},${secondH3Index}`,
+    );
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el("#comparison-panel").hidden).toBe(false);
+
+    // Selecting a valid workplace recovers both pins cleanly.
+    el(".hub-chip:nth-child(2)").click();
+    await route("wasm", [h3Index, secondH3Index]);
+    for (const expectedHex of [h3Index, secondH3Index]) {
+      const req = next("EXPLAIN_HEX");
+      expect(req.h3Index).toBe(expectedHex);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    expect(requests).toHaveLength(0);
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(window.location.search).toContain(
+      `cmp=${h3Index},${secondH3Index}`,
+    );
+    expect(
+      [...document.querySelectorAll(".comparison-col__select")].map(
+        (btn) => btn.textContent,
+      ),
+    ).toEqual(["Hatfield", "Stratford"]);
   });
 });

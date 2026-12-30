@@ -1341,4 +1341,21 @@ describe("ControlPanel mobile bottom sheet", () => {
       /\bgrid-template-columns\s*:\s*repeat\(\s*3\s*,/,
     );
   });
+
+  it("enables Reset when comparedHexIds is the only non-default state", () => {
+    const { container, panel, state } = createPanel();
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--reset",
+    )!;
+    expect(hasNonDefaultState(state)).toBe(false);
+    expect(resetBtn.disabled).toBe(true);
+
+    const comparedOnlyState: AppState = {
+      ...state,
+      comparedHexIds: ["89194ad1683ffff"],
+    };
+    expect(hasNonDefaultState(comparedOnlyState)).toBe(true);
+    panel.update(comparedOnlyState, EMPTY_SUMMARY);
+    expect(resetBtn.disabled).toBe(false);
+  });
 });
