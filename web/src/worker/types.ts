@@ -613,6 +613,8 @@ export interface HexExplanation {
   readonly crime?: CrimeSummary;
   readonly neighbourhood?: NeighbourhoodSummary;
   readonly quickTrips?: QuickCheckTrips;
+  /** Say why `quickTrips` is missing, as searching for it can be slow. */
+  readonly quickTripsStatus?: "timing" | "failed";
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];
   readonly pinBOfficeCoords?: readonly [number, number];

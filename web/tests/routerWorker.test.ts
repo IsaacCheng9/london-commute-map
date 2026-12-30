@@ -2748,9 +2748,14 @@ describe("routerWorker message handler", () => {
           degradationDriver: `No station within your 30-minute walk limit has ${driver}.`,
         },
       });
+      await handler({
+        ...{ type: "QUICK_TRIPS", requestId: 4, h3Indexes: [first] },
+        ...{ accessMode: "walk", maxAccessMins: 30, includeBuses: true },
+        places: [kingsCrossPin],
+      });
     }
-    // The first explanation times the quick trips, which have no limit, and
-    // reuses the map's times. Only the new limit then needs new times.
+    // The first area times the quick trips, which have no limit, and reuses
+    // the map's times. Only the new limit then needs new times.
     expect(limits()).toEqual(["none", 0]);
 
     // Limit the commute to each of two workplaces.
@@ -6842,8 +6847,40 @@ describe("routerWorker message handler", () => {
     // computeIsochrone only runs morning for pinA (1 call), never quickTrips.
     expect(queryIso).toHaveBeenCalledTimes(1);
 
-    // First explainHex computes Soho (stop 0, named preset station) and Heathrow (stop 2, 5m snap walk) once.
-    const exp1 = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
+    /** Explain an area, then time its quick trips if they need a search. */
+    const openArea = (hex: string, maxAccessMins = 30, ...places: PinInput[]) => {
+      const exp = wasmEngine.explainHex(
+        hex,
+        "p90",
+        "morning",
+        pinA,
+        null,
+        undefined,
+        "walk",
+        maxAccessMins,
+        places,
+      );
+      expect(exp.quickTripsStatus).toBe(exp.quickTrips ? undefined : "timing");
+      return exp.quickTrips
+        ? exp
+        : {
+            ...exp,
+            quickTrips: wasmEngine.quickCheckTrips(
+              hex,
+              "walk",
+              maxAccessMins,
+              places,
+            ),
+          };
+    };
+    // The first area's details come back without waiting for its quick trips.
+    const details = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
+    expect(details).not.toHaveProperty("quickTrips");
+    expect(details.quickTripsStatus).toBe("timing");
+    expect(queryIso).toHaveBeenCalledTimes(1);
+
+    // Timing them computes Soho (stop 0, named preset station) and Heathrow (stop 2, 5m snap walk) once.
+    const exp1 = openArea(homeHex);
     expect(queryIso).toHaveBeenCalledTimes(3);
     const sohoCall = queryIso.mock.calls[1] as unknown[];
     expect(sohoCall.slice(0, 4)).toEqual([
@@ -6899,27 +6936,17 @@ describe("routerWorker message handler", () => {
     expect(tripTo(exp2, "Heathrow").p90Mins).toBe(52 + 5);
 
     // Changing maxAccessMins replaces the single active quickTrips cache slot.
-    wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 15);
+    openArea(homeHex, 15);
     expect(queryIso).toHaveBeenCalledTimes(6);
-    wasmEngine.explainHex(sohoHex, "p90", "morning", pinA, null, undefined, "walk", 15);
+    openArea(sohoHex, 15);
     expect(queryIso).toHaveBeenCalledTimes(6);
     // Returning to 30m recomputes rather than keeping an unbounded map of past limits.
-    wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 30);
+    openArea(homeHex);
     expect(queryIso).toHaveBeenCalledTimes(9);
 
     // Each added place costs one query, which other areas and renames reuse.
     const explainPlaces = (hex: string, ...places: PinInput[]) =>
-      wasmEngine.explainHex(
-        hex,
-        "p90",
-        "morning",
-        pinA,
-        null,
-        undefined,
-        "walk",
-        30,
-        places,
-      ).quickTrips?.places;
+      openArea(hex, 30, ...places).quickTrips?.places;
     const mum = { lat: 51.4641, lng: -0.1703, label: "Mum" };
     const unmapped = { lat: 51.9, lng: 0.6, label: "Farm" };
     const mumTimes = {

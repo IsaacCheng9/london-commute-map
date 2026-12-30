@@ -15,6 +15,7 @@ import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   getOfficeHub,
   hubToPinInput,
+  type HexExplanation,
   type PinInput,
   type WorkerRequest,
   type WorkerResponse,
@@ -304,6 +305,8 @@ describe("quick trips in the app", () => {
     throw new TypeError("Offline in unit test");
   });
   let port: EventTarget;
+  // Leave quick trips out of the details, as real data does on a first open.
+  let tripsAreSlow = false;
 
   const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
     document.querySelector<T>(selector)!;
@@ -353,7 +356,7 @@ describe("quick trips in the app", () => {
         await Promise.resolve();
       } else {
         const { requestId } = request;
-        const explanation = engine.explainHex(
+        const { quickTrips, ...details } = engine.explainHex(
           request.h3Index,
           request.mode,
           request.trip,
@@ -364,6 +367,9 @@ describe("quick trips in the app", () => {
           request.maxAccessMins,
           request.quickTripPlaces,
         );
+        const explanation: HexExplanation = tripsAreSlow
+          ? { ...details, quickTripsStatus: "timing" }
+          : { ...details, quickTrips };
         await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
       }
     }
@@ -405,6 +411,7 @@ describe("quick trips in the app", () => {
   beforeEach(() => {
     vi.resetModules();
     requests.length = 0;
+    tripsAreSlow = false;
     fetchMock.mockClear();
     port = Object.assign(new EventTarget(), {
       postMessage: (message: WorkerRequest) => requests.push(message),
@@ -700,6 +707,11 @@ describe("quick trips in the app", () => {
   it("keeps the commute details when timing a place fails", async () => {
     await start(`?hex=${hexA}&cmp=${hexA},${hexB}`);
     const commutes = el(".comparison-row--p90").textContent;
+    const fixedTimes = () =>
+      ["quick-trips", "saturday-home"].map(
+        (metric) => el(`tr[data-metric="${metric}"]`).textContent,
+      );
+    const times = fixedTimes();
     addPlace("Victoria");
     const [failed] = requests.splice(0);
     // An error the app does not catch also fails the whole Vitest run.
@@ -709,6 +721,9 @@ describe("quick trips in the app", () => {
       message: "Routing failed",
     });
     expect(el(".comparison-row--p90").textContent).toBe(commutes);
+    expect(fixedTimes()).toEqual(times);
+    expect(el("#inspector-card").textContent).not.toContain("Could not time");
+    expect(tableRows()[0]!.slice(1)).toEqual(["Not timed", "Not timed"]);
     // The next edit tries again.
     addPlace("Bank");
     expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
@@ -808,6 +823,257 @@ describe("quick trips in the app", () => {
     });
     rename(0, "Station");
     expect(row()).toBe(shown?.replace("Victoria", "Station"));
+  });
+
+  describe("while quick trips are being timed", () => {
+    const section = () => el('[data-section="quick-trips"]');
+    const line = () => section().querySelector(".fold__line")!.textContent;
+    const metrics = () =>
+      all(".comparison-table tr").map((row) => row.dataset.metric);
+    const cells = (metric: string) =>
+      [...el(`tr[data-metric="${metric}"]`).querySelectorAll("td")].map(
+        (cell) => cell.textContent,
+      );
+    const minutes = expect.stringMatching(/^\d+m$/);
+    const timing = "Timing trips\u2026";
+
+    /** Press an area on the map, leaving the worker's requests unanswered. */
+    const press = (h3Index: string) => {
+      clickedHex = h3Index;
+      mapListeners.get("click")!({
+        point: { x: 1, y: 1 },
+        lngLat: { lat: 51.5, lng: -0.1 },
+      });
+    };
+    const failNext = () => {
+      const request = requests.shift() as WorkerRequest;
+      const { requestId } =
+        request.type === "COMPUTE_ISOCHRONE" ? request.payload : request;
+      return reply({ type: "ERROR", requestId, message: "Routing failed" });
+    };
+
+    beforeEach(() => {
+      window.localStorage.removeItem("lcm.openSections.v1");
+      tripsAreSlow = true;
+    });
+
+    it("shows the details first, then fills in the trips in place", async () => {
+      await start(serializeUrlState(withPlaces(mum)));
+      press(hexA);
+      expect(await answerAll("QUICK_TRIPS")).toEqual(["EXPLAIN_HEX"]);
+      const card = el("#inspector-card");
+      expect(card.hidden).toBe(false);
+      expect(card.querySelector(".horizon-grid")!.textContent).toMatch(/\d/);
+      expect(line()).toBe(timing);
+      expect(el(".inspector-quick-trips").textContent).toBe(timing);
+
+      const before = section();
+      const summary = before.querySelector<HTMLElement>("summary")!;
+      summary.click();
+      summary.focus();
+      expect(section().closest("details")!.open).toBe(true);
+      expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
+      expect(section()).toBe(before);
+      expect(section().closest("details")!.open).toBe(true);
+      expect(document.activeElement).toBe(summary);
+      expect(line()).toMatch(/^Soho\u00a0\d+m/);
+      expect(el(".inspector-quick-trips__place").textContent).toMatch(
+        /^Mum's, SW11\d+m$/,
+      );
+      expect(card.textContent).not.toContain(timing);
+      expect(document.querySelector("#inspector-card [aria-live]")).toBeNull();
+    });
+
+    it("explains every compared area before timing any trips", async () => {
+      const search = serializeUrlState(withPlaces(mum));
+      await start(`${search}&cmp=${hexA},${hexB}`);
+      el('[data-access-mode="cycle"]').click();
+      expect(await answerAll("QUICK_TRIPS")).toEqual([
+        "COMPUTE_ISOCHRONE",
+        "EXPLAIN_HEX",
+        "EXPLAIN_HEX",
+      ]);
+      expect(requests).toMatchObject([{ h3Indexes: [hexA, hexB] }]);
+      expect(cells("quick-trips")).toEqual([timing, timing]);
+      expect(cells("quick-trip-place")).toEqual(["\u2026", "\u2026"]);
+      expect(cells("saturday-home")).toEqual(["\u2026", "\u2026"]);
+
+      const order = metrics();
+      const labels = all(".comparison-table th").map((th) => th.textContent);
+      const info = el('tr[data-metric="quick-trips"] .figure-info');
+      info.focus();
+      expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
+      const fourTimes = expect.stringMatching(/^\d+m( \/ (\d+m|\u2014)){3}$/);
+      expect(cells("quick-trips")).toEqual([fourTimes, fourTimes]);
+      expect(cells("quick-trip-place")).toEqual([minutes, minutes]);
+      expect(cells("saturday-home")).toEqual([minutes, minutes]);
+      // Nothing moves, and an explanation that was being read stays put.
+      expect(metrics()).toEqual(order);
+      expect(all(".comparison-table th").map((th) => th.textContent)).toEqual(
+        labels,
+      );
+      expect(document.activeElement).toBe(info);
+    });
+
+    it("never shows another area's trips after fast clicks", async () => {
+      await start();
+      press(hexA);
+      await answerAll("QUICK_TRIPS");
+      const waiting = requests.splice(0);
+      press(hexB);
+      expect(el("#inspector-card").hidden).toBe(true);
+      // The worker finishes timing the first area before it sees the second.
+      requests.unshift(...waiting);
+      await answerAll("EXPLAIN_HEX");
+      expect(el("#inspector-card").hidden).toBe(true);
+      await answerAll("QUICK_TRIPS");
+      expect(line()).toBe(timing);
+      await answerAll();
+      const trips = engine.quickCheckTrips(hexB, "walk", 30, []);
+      expect(line()).toContain(`Soho\u00a0${trips.presets[0]!.times.p90Mins}m`);
+    });
+
+    it.each([
+      ["station access", '[data-access-mode="cycle"]'],
+      ["view", ".horizon-pill:not(.is-active)"],
+    ])("drops trips timed before a change of %s", async (_name, change) => {
+      await start();
+      press(hexB);
+      await answerAll("QUICK_TRIPS");
+      const stale = requests.splice(0);
+      el(change).click();
+      // The worker finishes the old trips before it sees the change.
+      requests.unshift(...stale);
+      await answerAll("COMPUTE_ISOCHRONE");
+      expect(el("#inspector-card").hidden).toBe(true);
+      await answerAll("QUICK_TRIPS");
+      expect(line()).toBe(timing);
+      await answerAll();
+      expect(line()).toMatch(/^Soho/);
+    });
+
+    it("times an area once buses have loaded, not with the rail-only times", async () => {
+      await start(`?hex=${hexA}`);
+      press(hexB);
+      await answerAll("QUICK_TRIPS");
+      const railOnly = requests.splice(0);
+      await reply({ type: "BUSES_READY", available: true });
+      const withBuses = requests.splice(0);
+      requests.push(...railOnly);
+      await answerAll();
+      expect(line()).toBe(timing);
+      requests.push(...withBuses);
+      expect(await answerAll()).toEqual([
+        "COMPUTE_ISOCHRONE",
+        "EXPLAIN_HEX",
+        "QUICK_TRIPS",
+      ]);
+      expect(line()).toMatch(/^Soho/);
+    });
+
+    it("leaves buses out of the question until they have loaded", async () => {
+      await start(`?hex=${hexA}`);
+      press(hexB);
+      await answerAll("QUICK_TRIPS");
+      // Otherwise, switching buses off now would still show times by bus.
+      expect(requests).toMatchObject([{ includeBuses: false }]);
+      await reply({ type: "BUSES_READY", available: true });
+      await answerAll("COMPUTE_ISOCHRONE");
+      requests.push(requests.shift()!);
+      await answerAll("QUICK_TRIPS");
+      expect(requests).toMatchObject([{ includeBuses: true }]);
+    });
+
+    it("stops pinned areas waiting when buses load but the refresh fails", async () => {
+      await start(`?cmp=${hexA}`);
+      el(".comparison-toggle").click();
+      el('[data-access-mode="cycle"]').click();
+      await answerAll("QUICK_TRIPS");
+      const stale = requests.splice(0);
+      await reply({ type: "BUSES_READY", available: true });
+      requests.splice(0, 0, ...stale);
+      await answerAll("COMPUTE_ISOCHRONE");
+      expect(cells("quick-trips")).toEqual([timing]);
+      await failNext();
+      expect(cells("quick-trips")).toEqual(["Could not time trips"]);
+
+      el('[data-access-mode="walk"]').click();
+      await answerAll();
+      expect(cells("saturday-home")).toEqual([minutes]);
+    });
+
+    it("keeps the row, and focus in it, when no fixed place has a route", async () => {
+      const time = engine.quickCheckTrips.bind(engine);
+      vi.spyOn(engine, "quickCheckTrips").mockImplementation((...args) => {
+        const { presets, ...trips } = time(...args);
+        const times = { scheduledMins: null, p50Mins: null, p90Mins: null };
+        return { ...trips, presets: presets.map((p) => ({ ...p, times })) };
+      });
+      await start(`?cmp=${hexA}`);
+      el(".comparison-toggle").click();
+      el('[data-access-mode="cycle"]').click();
+      await answerAll("QUICK_TRIPS");
+      const info = el('tr[data-metric="quick-trips"] .figure-info');
+      info.focus();
+      await answerAll();
+      expect(cells("quick-trips")).toEqual(["No route"]);
+      expect(document.activeElement).toBe(info);
+
+      // It is still known after timing only an added place fails.
+      addPlace("Victoria");
+      await failNext();
+      expect(cells("quick-trips")).toEqual(["No route"]);
+      expect(cells("quick-trip-place")).toEqual(["Not timed"]);
+    });
+
+    it("keeps waiting, then finishes, when places change meanwhile", async () => {
+      await start();
+      press(hexA);
+      await answerAll("QUICK_TRIPS");
+      addPlace("Victoria");
+      expect(requests).toHaveLength(2);
+      rename(0, "Office");
+      await vi.waitFor(() => expect(requests).toHaveLength(3));
+      await new Promise((resolve) => setTimeout(resolve));
+      // A newer request replaced the first, which is not a failure.
+      expect(line()).toBe(timing);
+      await answerAll();
+      expect(el(".inspector-quick-trips__place").textContent).toMatch(
+        /^Office\d+m$/,
+      );
+    });
+
+    it("fills in an area pinned while it waited, after the pins are cleared", async () => {
+      await start(`?cmp=${hexB}`);
+      press(hexA);
+      await answerAll("QUICK_TRIPS");
+      el(".inspector-card__compare").click();
+      expect(cells("quick-trips")).toContain(timing);
+      el(".comparison-tray__clear").click();
+      await answerAll();
+      expect(line()).toMatch(/^Soho/);
+    });
+
+    it("says when timing failed, and tries again with the next area", async () => {
+      await start(`${serializeUrlState(withPlaces(mum))}&cmp=${hexA}`);
+      el(".comparison-toggle").click();
+      el('[data-access-mode="cycle"]').click();
+      await answerAll("EXPLAIN_HEX");
+      press(hexA);
+      await answerAll("QUICK_TRIPS");
+      const commute = el(".horizon-grid").textContent;
+      await failNext();
+      expect(line()).toBe("Could not time trips");
+      expect(cells("quick-trips")).toEqual(["Could not time trips"]);
+      expect(cells("quick-trip-place")).toEqual(["Not timed"]);
+      expect(cells("saturday-home")).toEqual(["Not timed"]);
+      expect(el(".horizon-grid").textContent).toBe(commute);
+      expect(requests).toEqual([]);
+
+      expect(await openArea(hexB)).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
+      expect(cells("saturday-home")).toEqual([minutes]);
+      expect(line()).toMatch(/^Soho/);
+    });
   });
 
   it("shows hostile names as text only", async () => {

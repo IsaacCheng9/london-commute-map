@@ -395,6 +395,12 @@ function pickTarget<T extends TargetTiming>(timings: readonly T[]): T {
   );
 }
 
+/** Return the pin to time a place by, with the key its search is held under. */
+function resolveTripPin(place: PinInput): { pin: PinInput; pinKey: string } {
+  const pin = isAtGatwick(place) ? GATWICK_PIN : place;
+  return { pin, pinKey: `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}` };
+}
+
 export class WasmEngine {
   public readonly hasCycles: boolean;
   public readonly hasCrime: boolean;
@@ -1052,6 +1058,21 @@ export class WasmEngine {
     }
   }
 
+  /** Say whether quick trips from any area need no new search. */
+  private hasQuickTrips(
+    accessMode: AccessMode,
+    maxAccessMins: number,
+    places: readonly PinInput[],
+  ): boolean {
+    const cache = this.quickTripCache;
+    return (
+      cache?.key === `${accessMode}/${maxAccessMins}` &&
+      [...QUICK_TRIP_PRESETS, ...places].every((place) =>
+        cache.lookups.has(resolveTripPin(place).pinKey),
+      )
+    );
+  }
+
   /** Time quick trips from an area without routing to the workplaces. */
   public quickCheckTrips(
     h3Index: string,
@@ -1069,9 +1090,8 @@ export class WasmEngine {
     // Keep only the current places, so removed ones free their results.
     const lookups = new Map<string, TripLookup | null>();
     const timesTo = (place: PinInput): QuickTripTimes => {
-      const pin = isAtGatwick(place) ? GATWICK_PIN : place;
+      const { pin, pinKey } = resolveTripPin(place);
       const gateways = findGateways(pin);
-      const pinKey = `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}`;
       let lookup = lookups.get(pinKey) ?? cached?.get(pinKey);
       if (lookup === undefined) {
         try {
@@ -1568,12 +1588,11 @@ export class WasmEngine {
     const primary = useB ? right : left;
     const crime = this.crimeSummary(h3Index);
     const neighbourhood = this.neighbourhoodSummary(h3Index);
-    const quickTrips = this.quickCheckTrips(
-      h3Index,
+    const tripArgs = [
       effectiveAccessMode,
       resolvedMaxAccessMins,
       quickTripPlaces,
-    );
+    ] as const;
     return {
       h3Index,
       ...this.horizons(
@@ -1589,7 +1608,10 @@ export class WasmEngine {
       ...this.priceSample(h3Index),
       ...(crime ? { crime } : {}),
       ...(neighbourhood ? { neighbourhood } : {}),
-      quickTrips,
+      // New searches take most of the wait, so leave them to a later request.
+      ...(this.hasQuickTrips(...tripArgs)
+        ? { quickTrips: this.quickCheckTrips(h3Index, ...tripArgs) }
+        : { quickTripsStatus: "timing" as const }),
       homeCoords: [homeLng, homeLat],
       officeCoords: [primaryA.lng, primaryA.lat],
       ...(primaryB ? { pinBOfficeCoords: [primaryB.lng, primaryB.lat] as const } : {}),
