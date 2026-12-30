@@ -6,6 +6,7 @@ import {
   getTubeLineSlug,
   type TubeLineSlug,
 } from "../src/ui/inspectorCard";
+import { airConditioningNote } from "../src/ui/airConditioning";
 import { crowdingNote } from "../src/ui/crowding";
 import { costNote, lineNote, notes } from "../src/ui/figureInfo";
 import { floodNote, noiseNote } from "../src/ui/noiseFlood";
@@ -2283,7 +2284,7 @@ describe("HexInspectorCard explanations", () => {
       `${notes.amenities}\n\n${notes.air}`,
     ],
     ["Crime", {}, notes.crime],
-    ["Journey to King's Cross", {}, `${lineNote(["national_rail"])}\n\n${crowdingNote}`],
+    ["Journey to King's Cross", {}, `${lineNote(["national_rail"])}\n\n${crowdingNote}\n\n${airConditioningNote}`],
   ])("explains %s with %o", (label, neighbourhood, note) => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -2331,7 +2332,9 @@ describe("HexInspectorCard crowding", () => {
     const note = container
       .querySelector('[data-section="journey"] .figure-info')
       ?.getAttribute("aria-description");
-    return { card, note, line: container.querySelector(".inspector-crowding") };
+    const air = container.querySelector(".inspector-air-conditioning");
+    const line = container.querySelector(".inspector-crowding");
+    return { card, note, line, air };
   }
 
   it("says how busy the trains of a journey are", async () => {
@@ -2341,13 +2344,20 @@ describe("HexInspectorCard crowding", () => {
         /^How busy: [A-Z][a-z ]+ between Highbury & Islington and King's Cross St\. Pancras, about \d+0 people on a train with 252 seats\.$/,
       ),
     );
-    expect(note).toBe(`${lineNote(["tube"])}\n\n${crowdingNote}`);
+    expect(note).toBe(`${lineNote(["tube"])}\n\n${crowdingNote}\n\n${airConditioningNote}`);
+    card.dispose();
+  });
+
+  it("says whether the trains have air conditioning", () => {
+    const { card, air } = mount("wasm");
+    expect(air?.textContent).toBe("Air conditioning: No.");
     card.dispose();
   });
 
   it("has no figures in the demo", () => {
-    const { card, note, line } = mount("demo");
+    const { card, note, line, air } = mount("demo");
     expect(line).toBeNull();
+    expect(air).toBeNull();
     expect(note).toBe(lineNote(["tube"]));
     card.dispose();
   });

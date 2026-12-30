@@ -1,3 +1,7 @@
+import {
+  airConditioningNote,
+  buildAirConditioningLine,
+} from "./airConditioning";
 import { buildCrowdingLine, crowdingNote } from "./crowding";
 import { describeTrips, explain, hints, notes, costNote, airReading, lineNote, tripsStatusText } from "./figureInfo";
 import { buildFold, readOpenFolds, rememberFold, setFoldSummary } from "./fold";
@@ -904,6 +908,7 @@ export class HexInspectorCard {
     const { legs, pinBLegs = [], p90Mins, scheduledMins } = explanation;
     const modes = [...legs, ...pinBLegs].flatMap(({ mode }) => mode ?? []);
     const hasCrowding = !demo && modes.length > 0;
+    const airConditioning = demo ? "" : buildAirConditioningLine(explanation);
     const journeyTitle = `Journey ${homebound ? "from" : "to"} ${pinA.label}`;
 
     const reliabilityLine =
@@ -924,11 +929,16 @@ export class HexInspectorCard {
           listingsSection ?? "",
           this.fold("journey", journeysTitle, {
             line: journeyLine,
-            note: [lineNote(modes), hasCrowding ? crowdingNote : ""]
+            note: [
+              lineNote(modes),
+              hasCrowding ? crowdingNote : "",
+              airConditioning && airConditioningNote,
+            ]
               .filter(Boolean)
               .join("\n\n"),
             content: [
               hasCrowding ? buildCrowdingLine(explanation) : "",
+              airConditioning,
               ...journeys,
             ],
           }),
