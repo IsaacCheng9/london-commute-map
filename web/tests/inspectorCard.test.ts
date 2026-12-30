@@ -1754,6 +1754,22 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       "GP 6m \u00b7 Hospital 18m",
     );
 
+    // Say when the search found no hospital, unlike when there is no data.
+    card.render(
+      makeExplanation({
+        neighbourhood: { gpWalkMins: 6, hospitalWalkMins: null },
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(
+      container.querySelector('[data-neighbourhood-row="schools-health"] dd')
+        ?.textContent,
+    ).toBe("GP 6m \u00b7 Hospital none within 5\u00a0km");
+
     // School-only.
     card.render(
       makeExplanation({
@@ -1815,7 +1831,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     card.setSchoolKey("outstanding_secondary");
     expect(container.contains(value)).toBe(true);
     expect(value.textContent).toBe(
-      "School (Outstanding, secondary) none within 5 km \u00b7 GP 4m",
+      "School (Outstanding, secondary) none within 5\u00a0km \u00b7 GP 4m",
     );
     // A later redraw keeps the choice.
     render();

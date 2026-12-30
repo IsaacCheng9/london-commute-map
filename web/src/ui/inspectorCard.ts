@@ -53,7 +53,7 @@ import {
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
-import { placeFigure, showPlaces } from "./placeFigure";
+import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
@@ -199,10 +199,6 @@ function describeRoute(legs: readonly RouteLeg[], walkMins?: number): string {
 
 function formatMinutes(value: number | null): string {
   return value === null ? "Unreachable" : `${value} min`;
-}
-
-function formatAmenityWalkMins(mins: number): string {
-  return mins === 0 ? "<1m" : `${mins}m`;
 }
 
 function getExplanationMinutes(
@@ -974,7 +970,7 @@ export class HexInspectorCard {
       amenityParts.push(
         placeFigure(
           "park",
-          `Park ${formatAmenityWalkMins(neighbourhood.parkWalkMins)}`,
+          `Park ${formatPlaceMins(neighbourhood.parkWalkMins)}`,
         ),
       );
     }
@@ -986,7 +982,7 @@ export class HexInspectorCard {
       amenityParts.push(
         placeFigure(
           "shop",
-          `Shop ${formatAmenityWalkMins(neighbourhood.supermarketWalkMins)}`,
+          `Shop ${formatPlaceMins(neighbourhood.supermarketWalkMins)}`,
         ),
       );
     }
@@ -998,7 +994,7 @@ export class HexInspectorCard {
       amenityParts.push(
         placeFigure(
           "gym",
-          `Gym ${formatAmenityWalkMins(neighbourhood.gymWalkMins)}`,
+          `Gym ${formatPlaceMins(neighbourhood.gymWalkMins)}`,
         ),
       );
     }
@@ -1024,14 +1020,14 @@ export class HexInspectorCard {
     }
     if (gpWalkMins !== undefined) {
       serviceParts.push(
-        placeFigure("gp", `GP ${formatAmenityWalkMins(gpWalkMins)}`),
+        placeFigure("gp", `GP ${formatPlaceMins(gpWalkMins)}`),
       );
     }
     if (hospitalWalkMins !== undefined) {
       serviceParts.push(
         placeFigure(
           "hospital",
-          `Hospital ${formatAmenityWalkMins(hospitalWalkMins)}`,
+          `Hospital ${formatPlaceMins(hospitalWalkMins)}`,
         ),
       );
     }

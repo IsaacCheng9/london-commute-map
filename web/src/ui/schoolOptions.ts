@@ -3,6 +3,7 @@ import {
   type SchoolKey,
   type SchoolWalks,
 } from "../worker/types";
+import { formatPlaceMins } from "./placeFigure";
 
 // Follow the two halves of a SchoolKey. Offer each choice only when the data
 // can answer its "needs" key.
@@ -77,8 +78,7 @@ export function describeSchool(
   return {
     key,
     label: `School (${RATING_LABELS[rating]}${type === "any" ? "" : `, ${type}`})`,
-    value:
-      mins === null ? "none within 5 km" : mins === 0 ? "<1m" : `${mins}m`,
+    value: formatPlaceMins(mins),
   };
 }
 

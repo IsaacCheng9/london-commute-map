@@ -431,6 +431,7 @@ def _format_neighbourhood_source_attribution(counts: Mapping[str, int]) -> str:
     ):
         parts.append("OSM")
     if counts["gp_hexes"] > 0 or counts["hospital_hexes"] > 0:
+        # The website needs this name before it says no hospital is nearby.
         parts.append("NHS")
     if counts["school_hexes"] > 0:
         parts.append("Ofsted")
@@ -2402,9 +2403,14 @@ def build_snapshot(
                 f"({crime_table.months_covered}m ending {latest_crime_ym})"
             )
         if neighbourhood_table is not None and "neighbourhood" not in manifest_sources:
-            nb_layer_counts = _count_neighbourhood_layers(neighbourhood_table)
+            # A copied file doesn't say what it was built from, and naming the
+            # wrong sources would make the website trust its gaps.
             manifest_sources["neighbourhood"] = (
-                _format_neighbourhood_source_attribution(nb_layer_counts)
+                _format_neighbourhood_source_attribution(
+                    _count_neighbourhood_layers(neighbourhood_table)
+                )
+                if neighbourhood_bin_path is None
+                else f"local:{neighbourhood_bin_path.name}"
             )
         if rent_trends is not None and neighbourhood_table is not None:
             # Keep only councils on the map, as the rest of England would make

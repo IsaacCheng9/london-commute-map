@@ -7164,6 +7164,45 @@ describe("routerWorker message handler", () => {
     expect(expOther.neighbourhood?.gpWalkMins).toBeUndefined();
     expect(expOther.neighbourhood?.hospitalWalkMins).toBeUndefined();
 
+    // Say there is no hospital nearby only when the NHS list was searched.
+    const hospitalWith = (sources?: Record<string, string>, blank = false) =>
+      new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        {
+          ...bundle,
+          manifest: {
+            schemaVersion: 1,
+            snapshotId: "test",
+            builtAtUtc: "2026-12-30T00:00:00Z",
+            modes: ["Tube"],
+            coverageNote: "Test",
+            stations: 2,
+            hexes: 2,
+            delayProfiles: 1,
+            ...(sources ? { sources } : {}),
+          },
+          neighbourhood: {
+            ...bundle.neighbourhood!,
+            ...(blank ? { hospitalWalkMins: new Uint8Array([255, 255]) } : {}),
+          },
+        },
+      ).explainHex(otherHex, "p90", "morning", pinA, null).neighbourhood!;
+    const nhs = { neighbourhood: "ONSPD + OSM + NHS + Ofsted" };
+    expect(hospitalWith(nhs).hospitalWalkMins).toBeNull();
+    // The build leaves out some GPs, so a blank one is never a sure none.
+    expect(hospitalWith(nhs)).not.toHaveProperty("gpWalkMins");
+    for (const unsure of [
+      hospitalWith(),
+      hospitalWith({ neighbourhood: "ONSPD + OSM + Ofsted" }),
+      hospitalWith({ neighbourhood: "r2:snapshots/latest/neighbourhood.bin" }),
+      hospitalWith(nhs, true),
+    ]) {
+      expect(unsure).not.toHaveProperty("hospitalWalkMins");
+    }
+
     // Offer only the choices each kind of file can answer.
     const engineWith = (patch: Partial<NeighbourhoodSnapshot>) =>
       new WasmEngine(

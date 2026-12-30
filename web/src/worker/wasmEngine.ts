@@ -451,6 +451,7 @@ export class WasmEngine {
     SchoolKey,
     Uint8Array,
   ])[];
+  private readonly knowsHospitals: boolean;
   private readonly numDraws: number;
   private readonly timetableBytes: Uint8Array;
   private routeStops?: RouteStops;
@@ -471,6 +472,13 @@ export class WasmEngine {
       this.rentTrends = snapshots.manifest?.rentTrends;
     }
     this.schoolColumns = answerableSchoolColumns(snapshots.neighbourhood);
+    // A blank means none nearby only in data built from the NHS list. Older
+    // data missed hospitals outside its street map of London. Leave out GPs,
+    // as the build drops branch surgeries it cannot confirm.
+    this.knowsHospitals = Boolean(
+      snapshots.manifest?.sources?.neighbourhood?.split(" + ").includes("NHS") &&
+        areas?.hospitalWalkMins?.some((v) => v < NEIGHBOURHOOD_NO_DATA_U8),
+    );
     this.hasCrime = Boolean(
       snapshots.crime && snapshots.crime.header.numHexes > 0,
     );
@@ -998,7 +1006,9 @@ export class WasmEngine {
         : {}),
       ...(hospitalRaw !== undefined && hospitalRaw < NEIGHBOURHOOD_NO_DATA_U8
         ? { hospitalWalkMins: hospitalRaw }
-        : {}),
+        : this.knowsHospitals
+          ? { hospitalWalkMins: null }
+          : {}),
       ...(gigabitRaw <= 100 ? { gigabitPct: gigabitRaw } : {}),
       ...(mbpsRaw > 0 ? { medianDownloadMbps: mbpsRaw } : {}),
       ...(no2Raw > 0 ? { no2Ugm3: no2Raw / 10 } : {}),

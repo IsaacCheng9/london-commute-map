@@ -68,6 +68,18 @@ it("prints every closed section in full", async () => {
   expect(print).toContain("max-height: none !important;");
 });
 
+it("leaves controls that do nothing on paper off the printed page", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  const hidden = /([^{}]*)\{\s*display: none !important;/.exec(print!)![1]!;
+  const listed = hidden.split(",").map((selector) => selector.trim());
+  expect(listed).toEqual(
+    expect.arrayContaining([".inspector-card__actions", ".school-options-btn"]),
+  );
+  expect(print).toMatch(
+    /\.label-menu::after,\s*\.fold__summary::after \{\s*content: none !important;/,
+  );
+});
+
 it("keeps the current home's name and cost off the printed page", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.current-home \{\s*display: none !important;/);

@@ -170,6 +170,8 @@ function isMobileViewport(): boolean {
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
 /** Long enough for the next step of a dragged slider to start first. */
 const HOME_DELAY_MS = 250;
+/** Long enough for most new prices to arrive, as they take about 0.1 s. */
+const OLD_TOTALS_MS = 250;
 
 function isCompactViewport(): boolean {
   return window.matchMedia?.(COMPACT_QUERY).matches ?? false;
@@ -216,6 +218,7 @@ function bootstrap(): void {
   // Areas with a known monthly total, or null until something needs them.
   let areaTotals: ReadonlyMap<string, number> | null = null;
   let totalsDrawn = false;
+  let oldTotalsTimer: number | undefined;
   let travelSeq = 0;
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
@@ -720,9 +723,12 @@ function bootstrap(): void {
   const onTravelChange = (options: Partial<TravelOptions>) => {
     setState(options);
     inspectorCard.setTravelOptions(state);
-    // Do not leave the old totals on the map while the new ones load.
-    if (totalsDrawn) refreshVisualLayers();
-    else refreshControlPanel();
+    refreshControlPanel();
+    // Keep the old totals on the map for a moment, so it does not flash. Let a
+    // second change share the first one's timer, or they could stay for long.
+    if (totalsDrawn) {
+      oldTotalsTimer ??= window.setTimeout(refreshVisualLayers, OLD_TOTALS_MS);
+    }
     void refreshTotals();
   };
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
@@ -2155,6 +2161,8 @@ function bootstrap(): void {
   }
 
   function refreshVisualLayers(): void {
+    window.clearTimeout(oldTotalsTimer);
+    oldTotalsTimer = undefined;
     const geojson = buildHexGeoJson(state.cells, {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,

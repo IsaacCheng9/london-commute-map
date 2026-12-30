@@ -490,6 +490,7 @@ class _PostcodeRow:
     lon: float
     borough_name: str | None
     lad_code: str | None = None
+    ended: bool = False
 
 
 class _Authority(NamedTuple):
@@ -1206,12 +1207,7 @@ def _build_postcode_row(
     bbox: BBox,
 ) -> _PostcodeRow | None:
     """Validate and normalise one raw ONSPD postcode row inside `bbox`."""
-    if (
-        (doterm_raw is not None and str(doterm_raw).strip())
-        or postcode_raw is None
-        or lat_raw is None
-        or lon_raw is None
-    ):
+    if postcode_raw is None or lat_raw is None or lon_raw is None:
         return None
     try:
         lat, lon = float(str(lat_raw).strip()), float(str(lon_raw).strip())
@@ -1240,6 +1236,7 @@ def _build_postcode_row(
         _canonicalize_borough_name(lad_clean)
         or _canonicalize_borough_name(borough_clean),
         lad_clean,
+        ended=doterm_raw is not None and bool(str(doterm_raw).strip()),
     )
 
 
@@ -1311,15 +1308,20 @@ def _read_onspd_csv(
 
 
 def load_onspd_postcodes(
-    path: Path, *, bbox: BBox = DEFAULT_LONDON_BBOX, newest: bool = False
+    path: Path,
+    *,
+    bbox: BBox = DEFAULT_LONDON_BBOX,
+    newest: bool = False,
+    include_ended: bool = False,
 ) -> list[_PostcodeRow]:
-    """Load live postcode centroids from ONSPD CSV/ZIP/Parquet.
+    """Load postcode centroids from ONSPD CSV/ZIP/Parquet.
 
     Args:
         path: Local path to an ONSPD `.parquet`, `.zip`, or `.csv` file.
         bbox: Area to keep.
         newest: Whether nobody has checked this file, so that one without
             closure dates is rejected.
+        include_ended: Whether to keep postcodes that Royal Mail has withdrawn.
 
     Returns:
         Deduplicated list of `_PostcodeRow` records inside `bbox`.
@@ -1376,7 +1378,7 @@ def load_onspd_postcodes(
             if record is not None and record.postcode_norm not in seen:
                 seen.add(record.postcode_norm)
                 out.append(record)
-        return out
+        return [row for row in out if include_ended or not row.ended]
 
     try:
         if is_zip:
@@ -1409,7 +1411,7 @@ def load_onspd_postcodes(
         RuntimeError,
     ) as exc:
         raise ValueError(f"Could not read ONSPD source {path}: {exc}") from exc
-    return out
+    return [row for row in out if include_ended or not row.ended]
 
 
 def _ring_area_m2(ring: Sequence[tuple[float, float]]) -> float:
@@ -2692,9 +2694,12 @@ def build_neighbourhood_table(
         return NeighbourhoodTable.empty(), stats, nearest_places
 
     bounds = _hex_bounds(sorted_hexes)
-    postcodes = (
-        load_onspd_postcodes(onspd_path, bbox=bounds) if onspd_path is not None else []
+    all_postcodes = (
+        load_onspd_postcodes(onspd_path, bbox=bounds, include_ended=True)
+        if onspd_path is not None
+        else []
     )
+    postcodes = [row for row in all_postcodes if not row.ended]
     areas = {area for p in postcodes if (area := _postcode_area(p.postcode_norm))}
     pc_grid = _build_point_grid(
         ((p.lat, p.lon, p) for p in postcodes), POSTCODE_MAX_DIST_M
@@ -2719,7 +2724,8 @@ def build_neighbourhood_table(
     gps, hospitals = (
         _locate_nhs_places(
             load_nhs_lists(cache_dir=cache_dir, client=client),
-            postcodes,
+            # The NHS still lists some open sites under withdrawn postcodes.
+            all_postcodes,
             amenities.gps if amenities else (),
         )
         if onspd_path is not None

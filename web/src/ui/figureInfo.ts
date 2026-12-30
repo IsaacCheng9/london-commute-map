@@ -7,6 +7,9 @@ import type { ReliabilityMode } from "../worker/types";
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
 const school =
   "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of state school unless the label names one, so check it suits your child's age. Special schools and pupil referral units aren't counted.";
+const hospital =
+  "The hospital may not have an A&E. Private hospitals, mental health sites and some outpatient centres aren't counted.";
+const range = " Only places within 5 km in a straight line are shown.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 
@@ -39,11 +42,11 @@ export const notes = {
   best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Total cost ranks by rent, council tax (Band D) and travel together, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
-  school: "Estimated walking time. " + school,
+  school: "Estimated walking time. " + school + range,
   health:
-    "Estimated walking times to the nearest NHS GP surgery and NHS hospital. The hospital may not have an A&E.",
+    "Estimated walking times to the nearest NHS GP surgery and NHS hospital. " + hospital + range,
   services:
-    "Estimated walking times. " + school + " GPs and hospitals are NHS ones only. The hospital may not have an A&E.",
+    "Estimated walking times. " + school + " GPs and hospitals are NHS ones only. " + hospital + range,
   broadband: gigabit,
   speed: " Mbps is the typical local download speed.",
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",

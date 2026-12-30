@@ -1406,7 +1406,7 @@ describe("ComparisonPanel", () => {
     );
     expect(cells()).toEqual([
       "14m / 4m / \u2014",
-      "none within 5 km / 5m / \u2014",
+      "none within 5\u00a0km / 5m / \u2014",
     ]);
 
     // Keep the button when only quick trips change, and its focus otherwise.
@@ -1431,11 +1431,15 @@ describe("ComparisonPanel", () => {
 
     panel.update(
       makeViewState({
+        comparedHexIds: [HEX_A, HEX_B, HEX_C],
         comparedExplanations: {
           [HEX_A]: makeExplanation(HEX_A, {
             neighbourhood: { hospitalWalkMins: 12 },
           }),
           [HEX_B]: makeExplanation(HEX_B, { neighbourhood: {} }),
+          [HEX_C]: makeExplanation(HEX_C, {
+            neighbourhood: { hospitalWalkMins: null },
+          }),
         },
       }),
     );
@@ -1443,7 +1447,11 @@ describe("ComparisonPanel", () => {
     const cells = [
       ...root.querySelectorAll('tr[data-metric="school-health"] td'),
     ].map((cell) => cell.textContent);
-    expect(cells.slice(0, 2)).toEqual(["\u2014 / \u2014 / 12m", "\u2014"]);
+    expect(cells.slice(0, 3)).toEqual([
+      "\u2014 / \u2014 / 12m",
+      "\u2014",
+      "\u2014 / \u2014 / none within 5\u00a0km",
+    ]);
 
     panel.dispose();
   });
