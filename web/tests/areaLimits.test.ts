@@ -377,6 +377,7 @@ describe("area limits in the app", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     removePopovers();
     Reflect.deleteProperty(navigator, "clipboard");
     vi.restoreAllMocks();
@@ -666,30 +667,73 @@ describe("area limits in the app", () => {
     ).toBe(totalsFor(1, "1bed").get(hex));
   });
 
-  it("clears the old totals while a slow worker prices new days", async () => {
+  it("clears the old totals if a slow worker is still pricing new days", async () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}&overlay=total&maxTotal=1750`);
     const properties = () => drawn.at(-1)!.features.map((f) => f.properties);
     expect(properties().some(({ totalGbp }) => totalGbp > 0)).toBe(true);
     expect(properties().some(({ withinBudget }) => !withinBudget)).toBe(true);
 
+    vi.useFakeTimers();
     const late: WorkerResponse[] = [];
     held = late;
+    drawn.length = 0;
     const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
-    days.value = "1";
-    days.dispatchEvent(new Event("change"));
-    await settle();
-    expect(late).toHaveLength(1);
+    const pick = (value: string) => {
+      days.value = value;
+      days.dispatchEvent(new Event("change"));
+    };
+    pick("4");
+    await vi.advanceTimersByTimeAsync(200);
+    // A second change must not give the old totals longer.
+    pick("1");
+    await vi.advanceTimersByTimeAsync(49);
+    expect(drawn).toHaveLength(0);
+    expect(legend()).toContain("Total Cost");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(late).toHaveLength(2);
     expect(properties().every(({ totalGbp }) => totalGbp === -1)).toBe(true);
     expect(properties().every(({ withinBudget }) => withinBudget)).toBe(true);
     expect(legend()).toContain("Door-to-Door");
 
     held = null;
     late.forEach(receive);
-    await settle();
+    await vi.advanceTimersByTimeAsync(0);
     expect(
       drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
     ).toBe(totalsFor(1, "1bed").get(hex));
+
+    // Clear them again after a later change, with a timer of its own.
+    held = [];
+    pick("3");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(properties().every(({ totalGbp }) => totalGbp === -1)).toBe(true);
+  });
+
+  it("goes straight from the old totals to the new ones", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}&overlay=total&maxTotal=1750`);
+    vi.useFakeTimers();
+    for (const value of ["4", "1"]) {
+      const late: WorkerResponse[] = [];
+      held = late;
+      drawn.length = 0;
+      const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
+      days.value = value;
+      days.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(200);
+      held = null;
+      late.forEach(receive);
+      await vi.advanceTimersByTimeAsync(1000);
+      // One drawing, with no flash before it and none left to come.
+      expect(drawn).toHaveLength(1);
+      const totals = totalsFor(Number(value), "1bed");
+      for (const { properties } of drawn[0]!.features) {
+        const total = totals.get(properties.h3Index);
+        expect(properties.totalGbp).toBe(total ?? 0);
+        expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+      }
+    }
   });
 
   it("prices travel again for a new railcard", async () => {
