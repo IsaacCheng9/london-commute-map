@@ -21,7 +21,7 @@ import time
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -300,6 +300,7 @@ def download_file(
     now: Callable[[], datetime] | None = None,
     max_bytes: int | None = None,
     deadline_s: float | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> Path:
     """Download a URL with streaming I/O, retries, and atomic replacement.
 
@@ -321,6 +322,7 @@ def download_file(
         now: Optional UTC clock callable used when parsing HTTP-date headers.
         max_bytes: Optional largest response body to accept.
         deadline_s: Optional limit on the whole download, including retries.
+        headers: Optional extra request headers.
 
     Returns:
         Destination path after atomic replacement.
@@ -348,6 +350,7 @@ def download_file(
         now=now,
         max_bytes=max_bytes,
         deadline_s=deadline_s,
+        headers=headers,
     )
     if result.bytes_written == 0:
         dest_path.unlink(missing_ok=True)
@@ -798,8 +801,14 @@ def resolve_rail_feed(
     )
     dest = cache_path if cache_path is not None else staging_dir / RAIL_FEED_NAME
     problems: list[str] = []
+    # GitHub limits anonymous requests by IP address, which its runners share.
+    token = os.environ.get("GITHUB_TOKEN")
     try:
-        listing = download(RAIL_FEED_RELEASES_URL, staging_dir / "rail_releases.json")
+        listing = download(
+            RAIL_FEED_RELEASES_URL,
+            staging_dir / "rail_releases.json",
+            headers={"Authorization": f"Bearer {token}"} if token else None,
+        )
         assets = [
             (release["tag_name"], asset["browser_download_url"], asset.get("digest"))
             for release in json.loads(listing.read_bytes())

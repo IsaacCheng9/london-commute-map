@@ -12,7 +12,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -483,6 +483,7 @@ def download_file(
     now: Callable[[], datetime] | None = None,
     max_bytes: int | None = None,
     deadline_s: float | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> DownloadResult:
     """Stream an HTTP(S) resource to disk atomically with polite retries.
 
@@ -506,6 +507,7 @@ def download_file(
         max_bytes: Optional largest response body to accept.
         deadline_s: Optional limit on the whole download, including retries. A
             stalled read can overrun it by up to the request timeout.
+        headers: Optional extra request headers.
 
     Returns:
         DownloadResult with target path, byte count, and skip indicator.
@@ -555,7 +557,7 @@ def download_file(
         if client is None
         else client
     )
-    request_headers = {"User-Agent": DEFAULT_USER_AGENT}
+    request_headers = {"User-Agent": DEFAULT_USER_AGENT, **(headers or {})}
     started = time.monotonic()
 
     def check_deadline(delay: float = 0.0) -> None:

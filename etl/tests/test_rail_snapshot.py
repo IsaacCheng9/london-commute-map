@@ -321,6 +321,30 @@ def test_feed_download_falls_back_to_the_last_good_copy(
                 )
 
 
+@pytest.mark.parametrize("token", [None, "example"])
+def test_github_token_only_goes_to_the_release_list(
+    token: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Avoid GitHub's anonymous limit without sending the token elsewhere."""
+    monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    good = _rail(tmp_path / "good.zip").read_bytes()
+    respond = _releases({"newest": (good, _checksum(good))})
+    sent: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("Authorization"))
+        return respond(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        rs.resolve_rail_feed(
+            "latest", cache_path=None, staging_dir=tmp_path, today=TODAY, client=client
+        )
+    assert sent == [f"Bearer {token}" if token else None, None]
+
+
 def test_refresh_adds_rail_only_when_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
