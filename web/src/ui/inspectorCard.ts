@@ -747,8 +747,8 @@ export class HexInspectorCard {
     const travel = getTravelCost(explanation, twoWorkplaces);
     addBox(
       twoWorkplaces
-        ? "Travel to Both Workplaces (Adult, 5-Day Commute)"
-        : "Travel (Adult, 5-Day Commute)",
+        ? "Travel to Both Workplaces (Adult, 5\u2011Day Commute)"
+        : "Travel (Adult, 5\u2011Day Commute)",
       travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
       { note: notes.travel, meta: travel.note },
       "tax-metric--travel",

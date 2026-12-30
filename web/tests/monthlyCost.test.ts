@@ -280,6 +280,7 @@ describe("getRouteTravelCost", () => {
     ["Oval", "Waterloo", 134.33],
     ["Shadwell (DLR)", "Tower Gateway (DLR)", 134.33],
     ["Stepney Green", "Moorgate", 134.33],
+    ["Whitechapel", "Bank / Monument", 134.33],
     ["Brixton", "Victoria", 156],
     ["Camden Town", "Leicester Square", 156],
   ])("charges TfL's fare from %s to %s both ways round", (from, to, gbp) => {
@@ -383,6 +384,9 @@ describe("getRouteTravelCost", () => {
     ["Lancaster Gate (Central)", "Paddington (Bakerloo)", false],
     ["Canary Wharf (Elizabeth line) (Elizabeth)", "Poplar (DLR)", true],
     ["Canary Wharf (Jubilee)", "Poplar (DLR)", false],
+    // The Elizabeth line joins these inside the gates.
+    ["Farringdon (Elizabeth line) (Elizabeth)", "Barbican (Circle, Metropolitan)", true],
+    ["Farringdon (Circle, Metropolitan)", "Barbican (Circle, Metropolitan)", false],
     // Only the National Rail gates are on the list.
     ["Baker Street (Jubilee)", "Marylebone (Bakerloo)", false],
     ["Charing Cross (Northern)", "Embankment (Circle, District)", false],
@@ -394,7 +398,7 @@ describe("getRouteTravelCost", () => {
   });
 
   it("only links stations it knows", () => {
-    expect(ONE_FARE_WALKS.size).toBe(34);
+    expect(ONE_FARE_WALKS.size).toBe(35);
     const names = [...ONE_FARE_WALKS].flatMap((pair) => pair.split(","));
     expect(
       names.filter((name) => !getFareZone(name.replace(/elizabeth$/, ""))),
@@ -721,7 +725,7 @@ describe("monthly cost display", () => {
     expect(renderCard(explanation())).toEqual({
       zone: "Zone 2",
       travel:
-        "Travel (Adult, 5-Day Commute)\u00a3156/moPay as you go, Zones 1-2",
+        "Travel (Adult, 5\u2011Day Commute)\u00a3156/moPay as you go, Zones 1-2",
       total: "Est. Monthly Total\u00a32,256/moRent + council tax + travel",
     });
   });
@@ -746,7 +750,7 @@ describe("monthly cost display", () => {
     expect(card.travel).toContain("\u00a3255.67/mo");
     const row = renderTable(TWO_WORKPLACES, TWO_WORKPLACES, true);
     expect(row("travel").label).toBe(
-      "Travel to both workplaces (adult, 5-day commute)",
+      "Travel to both workplaces (adult, 5\u2011day commute)",
     );
     expect(row("travel").cells[0]).toContain("\u00a3255.67/mo");
     expect(row("est-total").cells[0]).toContain("\u00a32,356/mo");

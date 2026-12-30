@@ -165,7 +165,12 @@ export function getFareZone(stationName: string): string | undefined {
   return ZONE_BY_STATION.get(stationKey(stationName));
 }
 
-const pairKey = (a: string, b: string) => [a, b].map(stationKey).sort().join();
+/** Name a pair in either order. The demo joins Bank and Monument in one name. */
+const pairKey = (a: string, b: string) =>
+  [a, b]
+    .map((name) => stationKey(name).replace(/^bankmonument$/, "bank"))
+    .sort()
+    .join();
 
 /**
  * Short trips that TfL charges as Zone 1 only. Its fares API gave this price
@@ -265,8 +270,9 @@ export function getChargedZones(stops: readonly string[]): string[] {
  * Stations that TfL lets passengers walk between on one fare. Keep only pairs
  * that link two Tube, DLR, Overground or Elizabeth line stations, so leave out
  * Baker Street and Marylebone, which only links the National Rail gates.
- * "Elizabeth" marks a station where only that line's gates count. Moorgate and
- * Liverpool Street also join up inside the gates, along the Elizabeth line.
+ * "Elizabeth" marks a station where only that line's gates count. The Elizabeth
+ * line also joins Moorgate to Liverpool Street and Farringdon to Barbican inside
+ * the gates, so those pairs are not on TfL's list.
  *
  * Source: https://content.tfl.gov.uk/out-of-station-interchanges.xlsx, updated
  * 7 September 2026 with data up to 1 March 2026. Ignore its time limits: they
@@ -287,6 +293,7 @@ export const ONE_FARE_WALKS: ReadonlySet<string> = new Set(
     "Clapham High Street": "Clapham North",
     "Dalston Junction": "Dalston Kingsland",
     "Euston Square": "Euston; Warren Street",
+    "Farringdon Elizabeth": "Barbican",
     "Finchley Road": "Finchley Road & Frognal",
     "Forest Gate": "Wanstead Park",
     "Hackney Central": "Hackney Downs",
