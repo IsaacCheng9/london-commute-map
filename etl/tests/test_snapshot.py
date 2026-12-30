@@ -773,6 +773,16 @@ def test_validate_snapshot_dir_detects_missing_and_mismatched_artefacts(
     with pytest.raises(ValueError, match="Manifest stations"):
         validate_snapshot_dir(snap_dir)
 
+    # Drop a station's area, which would shift every later station's.
+    manifest_path.write_text(
+        json.dumps(
+            {**orig_manifest, "stationAreas": orig_manifest["stationAreas"][1:]}
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Manifest stationAreas"):
+        validate_snapshot_dir(snap_dir)
+
     # Corrupt manifest hexes count.
     manifest_path.write_text(
         json.dumps({**orig_manifest, "hexes": 999}), encoding="utf-8"
@@ -4527,7 +4537,7 @@ def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
     write_walks_bin(
         WalksTable(
             hex_h3_indices=(walk_only_hex,),
-            station_edge_offsets=(0, 1, 1),
+            station_edge_offsets=(0, 1, 1, 1, 1),
             edge_hex_ids=(0,),
             edge_walk_mins=(3,),
         ),
@@ -4537,7 +4547,7 @@ def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
     write_walks_bin(
         WalksTable(
             hex_h3_indices=tuple(sorted((walk_only_hex, cycle_only_hex))),
-            station_edge_offsets=(0, 2, 2),
+            station_edge_offsets=(0, 2, 2, 2, 2),
             edge_hex_ids=(0, 1),
             edge_walk_mins=(2, 6),
         ),
@@ -4554,7 +4564,7 @@ def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
     write_walks_bin(
         WalksTable(
             hex_h3_indices=tuple(sorted((walk_only_hex, bus_only_hex))),
-            station_edge_offsets=(0, 2, 2),
+            station_edge_offsets=(0, 2, 2, 2, 2),
             edge_hex_ids=(0, 1),
             edge_walk_mins=(3, 4),
         ),

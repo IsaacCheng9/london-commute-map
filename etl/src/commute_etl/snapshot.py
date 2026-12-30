@@ -1146,6 +1146,13 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             f"Manifest stations ({manifest.stations}) does not match "
             f"h3_walks.bin num_stations ({walks_table.num_stations})"
         )
+    if manifest.station_areas and (
+        len(manifest.station_areas) != walks_table.num_stations
+    ):
+        raise ValueError(
+            f"Manifest stationAreas ({len(manifest.station_areas)}) does not match "
+            f"h3_walks.bin num_stations ({walks_table.num_stations})"
+        )
     if manifest.hexes != len(walks_table.hex_h3_indices):
         raise ValueError(
             f"Manifest hexes ({manifest.hexes}) does not match "
