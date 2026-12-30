@@ -9023,6 +9023,21 @@ describe("Best match weights, export, and saved searches integration", () => {
 
       vi.advanceTimersByTime(2000);
       expect(mdBtn.textContent).toBe("Copy MD");
+
+      // Name the chosen Saturday time, not the default 23:30.
+      const choose = (selector: string, value: string) => {
+        const select = el(selector) as HTMLSelectElement;
+        select.value = value;
+        select.dispatchEvent(new Event("change"));
+      };
+      choose("#trip-select", "sat_late");
+      await route("demo", [h3Index, secondH3Index]);
+      choose("#commute-time-select", "1440");
+      await route("demo", [h3Index, secondH3Index]);
+      mdBtn.click();
+      expect(writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining("Sat 00:00"),
+      );
     } finally {
       if (originalCreateObjectURL) {
         Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
