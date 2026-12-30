@@ -1397,6 +1397,24 @@ describe("ComparisonPanel explanations", () => {
     panel.dispose();
   });
 
+  it.each(["outside press", "closed tray", "hidden panel"])(
+    "forgets an explanation dismissed by %s while details reload",
+    async (how) => {
+      const { panel, view, button } = mount();
+      const cells = [{ ...makeExplanation(HEX_A), legs: undefined }] as unknown as HexCommuteCell[];
+      button("crime")!.click();
+      panel.update({ ...view, cells, comparedExplanations: {} });
+      if (how === "outside press") document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      else if (how === "closed tray") panel.update({ ...view, open: false });
+      else panel.update({ ...view, mapPickActive: true });
+      panel.update({ ...view });
+      expect(button("crime")).not.toBeNull();
+      expect(document.activeElement).toBe(document.body);
+      await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull());
+      panel.dispose();
+    },
+  );
+
   it("keeps a dismissed explanation closed but focused through a refresh", () => {
     const { panel, view, button } = mount();
     button("crime")!.focus();

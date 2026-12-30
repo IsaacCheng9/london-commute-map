@@ -128,6 +128,20 @@ it.each([["h2", "P90"], ["h3", "P90"], ["th", "P90"], ["span", null], ["dt", nul
   },
 );
 
+it.each(["scroll", "resize"])("follows its button on %s", (type) => {
+  const button = setup();
+  const place = (left: number, top: number) =>
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(left, top, 20, 20));
+  place(100, 200);
+  button.click();
+  const box = tooltip() as HTMLElement;
+  expect([box.style.left, box.style.top]).toEqual(["110px", "225px"]);
+  place(300, 50);
+  // Scroll events from a panel do not bubble, so listen for them on the way down.
+  document.querySelector("aside")!.dispatchEvent(new Event(type, { bubbles: type === "resize" }));
+  expect([box.style.left, box.style.top]).toEqual(["310px", "75px"]);
+});
+
 it("closes when a redraw removes its button", async () => {
   const button = setup();
   button.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));

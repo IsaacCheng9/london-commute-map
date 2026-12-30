@@ -1764,6 +1764,19 @@ describe("ControlPanel explanations", () => {
     panel.dispose();
   });
 
+  it.each([
+    ["while loading", { loading: true }],
+    ["after routing fails", { loading: false, routingError: "Failed", cells: [] }],
+  ])("hides the reach explanation %s", (_, change) => {
+    const { container, panel, state } = mountPanel({ loading: false });
+    const reach = [...container.querySelectorAll<HTMLElement>(".figure-info")]
+      .find((button) => button.getAttribute("aria-label") === "Explain hexes")!;
+    expect(reach.closest("[hidden]")).toBeNull();
+    panel.update({ ...state, ...change }, EMPTY_SUMMARY);
+    expect(reach.closest("[hidden]")).not.toBeNull();
+    panel.dispose();
+  });
+
   it("keeps the legend explanation open and focused through a refresh", async () => {
     const { container, panel, state } = mountPanel({ overlayMode: "commute" });
     const button = container.querySelector<HTMLButtonElement>(".panel-section--legend .figure-info")!;

@@ -370,6 +370,7 @@ export class ComparisonPanel {
 
   private view: ComparisonPanelViewState | null = null;
   private infoFocus: { metric?: string; open?: boolean; top: number } | undefined;
+  private readonly forgetInfoFocus = () => { this.infoFocus = undefined; };
   private pendingFocus:
     | { readonly kind: "remove"; readonly index: number }
     | { readonly kind: "select"; readonly hexId: string }
@@ -503,6 +504,8 @@ export class ComparisonPanel {
       }
     };
     window.addEventListener("keydown", this.onWindowKeyDown);
+    // A press elsewhere dismisses an explanation that is waiting to return.
+    window.addEventListener("pointerdown", this.forgetInfoFocus, true);
   }
 
   public update(view: ComparisonPanelViewState): void {
@@ -519,6 +522,7 @@ export class ComparisonPanel {
     const count = view.comparedHexIds.length;
     const mapPickActive = Boolean(view.mapPickActive);
     const hidden = count === 0 || mapPickActive;
+    if (hidden || !view.open) this.forgetInfoFocus();
 
     this.root.hidden = hidden;
     this.root.classList.toggle("comparison-panel--expanded", !hidden && view.open);
@@ -610,6 +614,7 @@ export class ComparisonPanel {
   public dispose(): void {
     this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
+    window.removeEventListener("pointerdown", this.forgetInfoFocus, true);
   }
 
   /** Build a row of values, highlighting the lowest and muting gaps. */
