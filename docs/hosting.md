@@ -168,6 +168,12 @@ TfL sometimes refuses downloads from GitHub. The refresh then uses the copy in R
 
 The copy only changes when you publish from a machine that can reach TfL, with `--upload-tfl-archive-to-r2` added to your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command. The [weekly check](#6-figures-that-need-checking) fails once the copy is more than four weeks old. TfL replaces its timetables about once a week and lists temporary changes about three weeks ahead, so by then the copy knows of no current ones.
 
+### If Ofcom's broadband figures can't be downloaded
+
+Ofcom also refuses downloads from GitHub. The refresh then keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas new to the map have no broadband figure, and the run summary says that the figures were kept.
+
+Ofcom updates its figures twice a year. To use new ones, change the link in [`neighbourhood.py`](../etl/src/commute_etl/neighbourhood.py) and publish from a machine that can reach Ofcom. Later refreshes keep them.
+
 ## 6. Figures that need checking
 
 Fares, railcard discounts, council tax and some other figures are typed into the code or read from an address that changes each year. A comment beside each group, next to its sources, says when to look again:
