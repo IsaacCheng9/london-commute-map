@@ -329,10 +329,13 @@ function getReturnGbp(
   return RAILCARD_RETURNS_GBP[a]?.[b] ?? RAILCARD_RETURNS_GBP[b]?.[a] ?? null;
 }
 
-/** One fare in GBP, and whether it is charged at off-peak times. */
-interface PaidFare {
+/** One fare that a day's travel is charged. */
+export interface PaidFare {
   readonly gbp: number;
+  /** Whether it is the off-peak fare. */
   readonly offPeak: boolean;
+  /** Whether the trip starts too early for the off-peak daily cap. */
+  readonly morningPeak: boolean;
 }
 
 /**
@@ -360,21 +363,23 @@ export function getOuterTravelCost({
   const plusBus = busFares.length > 0 ? " + bus" : "";
   const getMonthly = (weeklyGbp: number) =>
     Math.round(((weeklyGbp * 52) / 12) * 100) / 100;
-  const sum = (fares: readonly PaidFare[]) =>
+  const sum = (fares: readonly { readonly gbp: number }[]) =>
     fares.reduce((total, { gbp }) => total + gbp, 0);
 
   const getPayAsYouGo = (card: Railcard): TravelCost & { gbp: number } => {
-    const paid = trainFares.map(({ gbp, offPeak }) => ({
+    const paid = trainFares.map(({ gbp, offPeak, morningPeak }) => ({
       gbp: applyRailcard(gbp, offPeak, card),
-      offPeak,
+      morningPeak,
     }));
     const fares = [...paid, ...busFares];
-    const offPeakGbp = Math.min(
-      sum(fares.filter((fare) => fare.offPeak)),
+    // The off-peak cap covers trips at any time from 09:30, even if they are
+    // charged the evening peak fare.
+    const cappedGbp = Math.min(
+      sum(fares.filter((fare) => !fare.morningPeak)),
       applyRailcard(found?.offPeak ?? Infinity, true, card),
     );
     const dailyGbp = Math.min(
-      sum(fares.filter((fare) => !fare.offPeak)) + offPeakGbp,
+      sum(fares.filter((fare) => fare.morningPeak)) + cappedGbp,
       applyRailcard(found?.peak ?? Infinity, false, card),
     );
     const weeklyGbp = dailyGbp * officeDays;

@@ -32,6 +32,7 @@ import {
   getOuterFare,
   getOuterTravelCost,
   type OuterFare,
+  type PaidFare,
 } from "./outerFares";
 import { applyRailcard, DEFAULT_RAILCARD, type Railcard } from "./railcard";
 import type { TravelOptions } from "./travelMenus";
@@ -255,10 +256,18 @@ function getPaidBoardings(boardings: readonly number[]): number[] {
     });
 }
 
+const isMorningPeak = (mins: number) => mins >= 390 && mins < 570;
+
 /** Peak fares apply on weekdays from 06:30 to 09:29 and 16:00 to 18:59. */
-function isPeak(mins: number): boolean {
-  return (mins >= 390 && mins < 570) || (mins >= 960 && mins < 1140);
-}
+const isPeak = (mins: number) =>
+  isMorningPeak(mins) || (mins >= 960 && mins < 1140);
+
+/** Note when a fare is charged, as well as how much it is. */
+const pay = (gbp: number, offPeak: boolean, start: number): PaidFare => ({
+  gbp,
+  offPeak,
+  morningPeak: isMorningPeak(start),
+});
 
 /**
  * Return whether a trip home comes into Zone 1 from outside, so it has no
@@ -413,8 +422,8 @@ export function getRouteTravelCost(
     ...getPaidBoardings(busStarts.map((ride) => ride.evening)),
   ]
     .slice(0, Math.round(BUS_TRAM_DAILY_CAP_GBP / BUS_TRAM_FARE_GBP))
-    .map((start) => ({ gbp: BUS_TRAM_FARE_GBP, offPeak: !isPeak(start) }));
-  const trainFares: { gbp: number; offPeak: boolean }[] = [];
+    .map((start) => pay(BUS_TRAM_FARE_GBP, !isPeak(start), start));
+  const trainFares: PaidFare[] = [];
   let dailyCap = Infinity;
   let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
   if (railZones.length > 0) {
@@ -427,21 +436,25 @@ export function getRouteTravelCost(
       const { morning, evening } = getStarts(journey);
       if (journey.outer) {
         const { peak, offPeak, morningPeak, eveningPeak } = journey.outer;
-        for (const isDear of [
-          isPeak(morning) && morningPeak,
-          isPeak(evening) && eveningPeak,
-        ]) {
-          trainFares.push({ gbp: isDear ? peak : offPeak, offPeak: !isDear });
+        for (const [start, hasPeak] of [
+          [morning, morningPeak],
+          [evening, eveningPeak],
+        ] as const) {
+          const isDear = hasPeak && isPeak(start);
+          trainFares.push(pay(isDear ? peak : offPeak, !isDear, start));
         }
         continue;
       }
-      for (const offPeak of [
-        !isPeak(morning),
-        !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
-      ]) {
+      for (const [start, offPeak] of [
+        [morning, !isPeak(morning)],
+        [
+          evening,
+          !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
+        ],
+      ] as const) {
         const gbp = getRailFareGbp(journey.rides, offPeak);
         if (typeof gbp === "string") return { gbp: null, note: gbp };
-        trainFares.push({ gbp, offPeak });
+        trainFares.push(pay(gbp, offPeak, start));
       }
     }
     if (railZones.includes(OUTSIDE_ZONES)) {

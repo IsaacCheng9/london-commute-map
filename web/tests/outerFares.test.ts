@@ -164,6 +164,19 @@ describe("fares beyond the zones", () => {
     });
   });
 
+  it("uses the off-peak daily cap unless a trip starts in the morning peak", () => {
+    // Trips home at 17:30 cost the peak fare, but still count towards it.
+    const times = { ...DEFAULT_COMMUTE_TIMES, morningArriveMins: 11 * 60 };
+    for (const [route, gbp] of [
+      ["Elizabeth: Reading; Paddington", 37.2],
+      ["Southern: Gatwick Airport; Victoria", 24.1],
+      ["Southern: Epsom; Victoria + Tube: Victoria; Oxford Circus", 18],
+    ] as const) {
+      expect(daily(route, { times })).toBeCloseTo(gbp, 2);
+      expect(daily(route)).toBeGreaterThan(gbp);
+    }
+  });
+
   it("adds buses", () => {
     const { gbp, note } = price(`Bus: Hill; Hatfield Station + ${HATFIELD}`, {
       officeDays: 1,
