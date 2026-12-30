@@ -136,6 +136,15 @@ _INTERCHANGE_MINS: dict[str, int] = {
     "waterloo": 5,
 }
 
+# Cap official change times between trains, because the 15 minutes at the main
+# termini includes slack that commuters do not need.
+_MAX_RAIL_CHANGE_MINS = 10
+# Estimate entrance-to-platform times for trains as a third of the change time,
+# as no source gives them. The resulting 4 minutes matches TfL's planner at
+# King's Cross, Euston and Liverpool Street.
+_RAIL_ACCESS_SHARE = 3
+_MIN_RAIL_ACCESS_MINS = 2
+
 _STATION_ACCESS_SUFFIX_RE = re.compile(
     r"\s+(?:(?:underground|dlr)\s+station|\(elizabeth line\))$", re.IGNORECASE
 )
@@ -383,7 +392,9 @@ def _interchange_mins(station_name: str) -> int:
 
 
 def _build_transfers(
-    stations: pl.DataFrame, platforms: Sequence[Sequence[tuple[int, int]]]
+    stations: pl.DataFrame,
+    platforms: Sequence[Sequence[tuple[int, int]]],
+    rail_changes: Mapping[int, int],
 ) -> list[tuple[int, int, int]]:
     """Link entrances and platforms within and between nearby stations.
 
@@ -394,6 +405,8 @@ def _build_transfers(
     - Entrance <-> platform across nearby stations adds street walk to the
       platform's access time; platform <-> platform adds street walk to
       CHANGE_MINS.
+    - A change to or from a train takes at least both platforms' access times,
+      and one between two trains at least the station's official minimum.
 
     All edge weights are clamped to 255 minutes (u8 in LCMT v1).
 
@@ -401,6 +414,8 @@ def _build_transfers(
         stations: Stations with station_name, lat, and lon, indexed by entrance
             stop ID.
         platforms: Sequence per entrance of (platform_stop_id, access_mins).
+        rail_changes: Minimum change time for each platform stop used by
+            trains with an official one.
 
     Returns:
         Directed (from stop, to stop, walk minutes) edges.
@@ -426,13 +441,16 @@ def _build_transfers(
                 (platform, b, min(walk + access, _MAX_TRANSFER_MINS))
                 for platform, access in platforms[a]
             )
-            clamped_interchange = min(interchange, _MAX_TRANSFER_MINS)
-            edges.extend(
-                (from_stop, to_stop, clamped_interchange)
-                for from_stop, _ in platforms[a]
-                for to_stop, _ in platforms[b]
-                if from_stop != to_stop
-            )
+            for from_stop, from_access in platforms[a]:
+                for to_stop, to_access in platforms[b]:
+                    if from_stop == to_stop:
+                        continue
+                    mins = interchange
+                    if from_stop in rail_changes or to_stop in rail_changes:
+                        mins = max(mins, walk + from_access + to_access)
+                    if a == b and from_stop in rail_changes:
+                        mins = max(mins, rail_changes.get(to_stop, 0))
+                    edges.append((from_stop, to_stop, min(mins, _MAX_TRANSFER_MINS)))
     return edges
 
 
@@ -533,7 +551,8 @@ def _build_rail_network(
 
     Args:
         stop_times: Stop times from `commute-etl tfl timetable` or
-            `commute-etl rail timetable`.
+            `commute-etl rail timetable`. An optional change_mins column gives
+            the official minimum change time of train calls.
         delay_profiles: Optional mapping from `(line, window_mask)` or `line`
             to `delays.bin` profile IDs (`0 <= id < 65535`).
         extra_entrance_slots: Number of stop IDs reserved immediately after
@@ -575,16 +594,36 @@ def _build_rail_network(
         lines_by_platform[entrances[station], group].append(line)
 
     platforms: list[list[tuple[int, int]]] = [[] for _ in entrance_names]
-    platform_ids: dict[tuple[str, str], int] = {}
+    # Give National Rail operators separate arrival and departure stops. The
+    # engine allows 1 minute to change at a single stop, but a walk between two
+    # can take the official time. Trains call at both, so staying on board
+    # costs nothing.
+    platform_ids: dict[tuple[str, str], tuple[int, ...]] = {}
+    rail_changes: dict[int, int] = {}
+    official: dict[tuple[str, str], int] = {}
+    split_lines: set[str] = set()
+    if "change_mins" in selected.columns:
+        calls = selected.select("station_id", "line", "mode", "change_mins")
+        for station, line, mode, mins in calls.drop_nulls().unique().iter_rows():
+            official[station, line] = min(mins, _MAX_RAIL_CHANGE_MINS)
+            if mode == "National Rail":
+                split_lines.add(line)
     platform_names: list[str] = []
     station_codes = stations["station_id"].to_list()
     platform_base = len(entrance_names) + extra_entrance_slots
     for (entrance, group), lines in lines_by_platform.items():
-        stop = platform_base + len(platform_names)
+        first = platform_base + len(platform_names)
+        stops = (first, first + 1) if group in split_lines else (first,)
         access_mins = _platform_access_mins(entrance_names[entrance], group)
-        platforms[entrance].append((stop, access_mins))
-        platform_ids.update(((station_codes[entrance], line), stop) for line in lines)
-        platform_names.append(f"{entrance_names[entrance]} ({', '.join(lines)})")
+        change_mins = official.get((station_codes[entrance], group))
+        if change_mins is not None:
+            estimate = math.ceil(change_mins / _RAIL_ACCESS_SHARE)
+            access_mins = max(access_mins, estimate, _MIN_RAIL_ACCESS_MINS)
+            rail_changes.update(dict.fromkeys(stops, change_mins))
+        platforms[entrance].extend((stop, access_mins) for stop in stops)
+        platform_ids.update(((station_codes[entrance], line), stops) for line in lines)
+        name = f"{entrance_names[entrance]} ({', '.join(lines)})"
+        platform_names.extend([name] * len(stops))
 
     routes: dict[tuple[str, tuple[int, ...]], Route] = {}
     trips = selected.sort("line", "service_day", "trip_id", "stop_sequence").group_by(
@@ -592,7 +631,14 @@ def _build_rail_network(
     )
     for (line, _, _), trip in trips:
         line = str(line)
-        stops = tuple(platform_ids[code, line] for code in trip["station_id"])
+        stops = tuple(
+            stop for code in trip["station_id"] for stop in platform_ids[code, line]
+        )
+        arrivals = _clamp_times(trip["arrival_mins"])
+        departures = _clamp_times(trip["departure_mins"])
+        if line in split_lines:
+            arrivals = [t for time in arrivals for t in (time, NOT_SERVED)]
+            departures = [t for time in departures for t in (NOT_SERVED, time)]
         route = routes.get((line, stops))
         if route is None:
             mode_code = MODES[trip["mode"][0]]
@@ -609,8 +655,8 @@ def _build_rail_network(
         route.trips.append(
             Trip(
                 window_mask=window_mask,
-                arrivals=_clamp_times(trip["arrival_mins"]),
-                departures=_clamp_times(trip["departure_mins"]),
+                arrivals=arrivals,
+                departures=departures,
                 delay_profile_id=_lookup_delay_profile_id(
                     line, window_mask, normalized_profiles
                 ),
@@ -623,7 +669,7 @@ def _build_rail_network(
         platform_names=platform_names,
         platforms=platforms,
         routes=list(routes.values()),
-        transfers=_build_transfers(stations, platforms),
+        transfers=_build_transfers(stations, platforms, rail_changes),
         num_lines=len(line_ids),
     )
 

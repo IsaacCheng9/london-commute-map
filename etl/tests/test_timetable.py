@@ -878,6 +878,77 @@ def test_build_supports_bus_mode_and_extra_entrance_slots() -> None:
         )
 
 
+def _with_change_mins(stop_times: pl.DataFrame, mins: int | None) -> pl.DataFrame:
+    """Add one official change time to every call."""
+    return stop_times.with_columns(change_mins=pl.lit(mins, dtype=pl.Int32))
+
+
+def _rail_walks(
+    *trips: pl.DataFrame,
+) -> tuple[list[Route], dict[tuple[str, str], set[int]]]:
+    """Build a network and list the walks between each pair of stop names."""
+    net = timetable._build_rail_network(pl.concat(trips))
+    names = [*net.entrance_names, *net.platform_names]
+    walks: dict[tuple[str, str], set[int]] = {}
+    for a, b, mins in net.transfers:
+        walks.setdefault((names[a], names[b]), set()).add(mins)
+    return net.routes, walks
+
+
+@pytest.mark.parametrize(
+    ("official", "access", "same_operator", "other_train", "to_tube"),
+    [
+        (2, 2, 4, 4, 4),
+        (4, 2, 4, 4, 4),
+        (7, 3, 7, 7, 5),
+        (10, 4, 10, 10, 6),
+        # Cap the slack included at the main termini.
+        (15, 4, 10, 10, 6),
+    ],
+)
+def test_trains_use_official_change_times(
+    official: int, access: int, same_operator: int, other_train: int, to_tube: int
+) -> None:
+    """Base station times for trains on each station's official change time."""
+    calls = [("S1", 480), ("S3", 490)]
+    _, walks = _rail_walks(
+        _with_change_mins(
+            _trip("N", "Southern", calls, mode="National Rail"), official
+        ),
+        _with_change_mins(_trip("O", "Mildmay", calls, mode="Overground"), official),
+        _with_change_mins(_trip("V", "Victoria", calls), None),
+        _with_change_mins(_trip("C", "Central", calls), None),
+    )
+    assert walks["A", "A (Southern)"] == walks["A (Southern)", "A"] == {access}
+    assert walks["A", "A (Mildmay)"] == {access}
+    assert walks["A (Southern)", "A (Southern)"] == {same_operator}
+    assert walks["A (Southern)", "A (Mildmay)"] == {other_train}
+    assert walks["A (Southern)", "A (Victoria)"] == {to_tube}
+    # Leave the Tube's own times alone.
+    assert walks["A", "A (Victoria)"] == {2}
+    assert walks["A (Victoria)", "A (Central)"] == {timetable.CHANGE_MINS}
+    assert ("A (Mildmay)", "A (Mildmay)") not in walks
+
+
+def test_national_rail_trains_arrive_and_depart_at_separate_stops() -> None:
+    """Make changes within an operator a walk, but keep through trains as fast."""
+    train = _trip(
+        "N", "Southern", [("S1", 480), ("S3", 490), ("S4", 500)], mode="National Rail"
+    )
+    routes, _ = _rail_walks(_with_change_mins(train, 5))
+    assert len(set(routes[0].stops)) == 6
+    gap = NOT_SERVED
+    assert routes[0].trips[0].arrivals == [480, gap, 490, gap, 500, gap]
+    assert routes[0].trips[0].departures == [gap, 480, gap, 490, gap, 500]
+
+
+def test_snapshots_without_trains_ignore_change_times() -> None:
+    """Write the same bytes when no call has an official change time."""
+    trip = _trip("V", "Victoria", [("S1", 480), ("S3", 490)])
+    plain, _ = build_timetable(trip)
+    assert build_timetable(_with_change_mins(trip, None))[0] == plain
+
+
 def _unpack_route_modes(payload: bytes) -> tuple[int, ...]:
     """Extract `route_mode` bytes from canonical LCMT v1 binary bytes."""
     (
