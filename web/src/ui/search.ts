@@ -158,14 +158,15 @@ export function buildLocalPlaces(
     seenNames.add(normalizeQuery(hub.timetableStation));
   }
 
-  // Pick the closest mapped cell per station so each station resolves to a real
-  // H3 hex, ranking strictly by station-entrance access time with a
-  // deterministic H3 tie-breaker (never by workplace commute duration).
+  // Pick the canonical entrance hex (coLocatedStations) when present, falling
+  // back to the closest mapped cell ranked strictly by station-entrance access
+  // time with a deterministic H3 tie-breaker (never by workplace commute).
   const bestByStation = new Map<
     string,
     {
       cell: HexCommuteCell;
       stationName: string;
+      isCanonical: boolean;
       accessMins: number;
     }
   >();
@@ -174,6 +175,7 @@ export function buildLocalPlaces(
     rawId: string | undefined,
     rawName: string | undefined,
     accessMins: number,
+    isCanonical: boolean,
   ): void => {
     const stationId = rawId?.trim();
     const stationName = rawName?.trim();
@@ -182,12 +184,15 @@ export function buildLocalPlaces(
     const prev = bestByStation.get(stationId);
     if (
       !prev ||
-      accessMins < prev.accessMins ||
-      (accessMins === prev.accessMins && cell.h3Index < prev.cell.h3Index)
+      (isCanonical && !prev.isCanonical) ||
+      (isCanonical === prev.isCanonical &&
+        (accessMins < prev.accessMins ||
+          (accessMins === prev.accessMins && cell.h3Index < prev.cell.h3Index)))
     ) {
       bestByStation.set(stationId, {
         cell,
         stationName,
+        isCanonical,
         accessMins,
       });
     }
@@ -202,6 +207,7 @@ export function buildLocalPlaces(
         nearestId,
         nearestName,
         cell.nearestStationMins ?? Number.POSITIVE_INFINITY,
+        false,
       );
     } else {
       const routedId = cell.bestStationId?.trim();
@@ -212,13 +218,14 @@ export function buildLocalPlaces(
           routedId,
           routedName,
           cell.walkMins ?? Number.POSITIVE_INFINITY,
+          false,
         );
       }
     }
 
     if (cell.coLocatedStations) {
       for (const station of cell.coLocatedStations) {
-        considerStation(cell, station.id, station.name, station.mins);
+        considerStation(cell, station.id, station.name, station.mins, true);
       }
     }
   }
@@ -455,6 +462,10 @@ async function fetchPhotonPlaces(
   return places;
 }
 
+function isRemotePlace(place: SearchPlace): boolean {
+  return place.source !== "hub" && place.source !== "station";
+}
+
 function mergePlaces(
   localMatches: readonly SearchPlace[],
   remoteMatches: readonly SearchPlace[],
@@ -675,9 +686,7 @@ export class LocationSearch {
             ? this.results[this.activeIndex]?.id
             : undefined;
         const local = matchLocalPlaces(trimmed, this.localPlaces);
-        const existingRemote = this.results.filter(
-          (place) => place.source !== "hub" && place.source !== "station",
-        );
+        const existingRemote = this.results.filter(isRemotePlace);
         const refreshed = mergePlaces(local, existingRemote);
         this.results = refreshed;
         if (activeId) {
@@ -795,8 +804,19 @@ export class LocationSearch {
     if (!this.isOpen) {
       return;
     }
-    this.results = resolved;
-    this.activeIndex = resolved.length > 0 ? 0 : -1;
+    const activeId =
+      this.activeIndex >= 0 ? this.results[this.activeIndex]?.id : undefined;
+    const local = matchLocalPlaces(query, this.localPlaces);
+    const remoteOnly = resolved.filter(isRemotePlace);
+    const merged = mergePlaces(local, remoteOnly);
+    this.results = merged;
+    if (activeId) {
+      const nextIndex = merged.findIndex((place) => place.id === activeId);
+      this.activeIndex =
+        nextIndex >= 0 ? nextIndex : merged.length > 0 ? 0 : -1;
+    } else {
+      this.activeIndex = merged.length > 0 ? 0 : -1;
+    }
     this.openDropdown();
   }
 

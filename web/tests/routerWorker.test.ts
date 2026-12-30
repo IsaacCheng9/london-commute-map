@@ -5681,12 +5681,14 @@ describe("routerWorker message handler", () => {
     expect(fromB[0]).toEqual(fromA[0]);
   });
 
-  it("preserves co-located rail stations that share a 0-min entrance hex via coLocatedStations", () => {
+  it("preserves co-located rail stations that share a 0-min entrance hex across walk, cycle, and both", () => {
     const base = makeMockBundle();
-    // Station 0 ("Euston") has walk times [0, 2] on [first, second].
-    // Station 1 ("Euston Square") has walk times [0, 3] on [first, second].
-    // Station 0 wins nearestRailWalk on both hexes, so Station 1 must be
-    // preserved via coLocatedStations on hex 0.
+    // Station 0 ("Euston") has walk times [0, 2] and cycle times [0, 1] on [first, second].
+    // Station 1 ("Euston Square") has walk times [0, 3] and cycle times [0, 2] on [first, second].
+    // Station 0 wins nearestRailWalk and nearestCycle on both hexes, so Station 1 must be
+    // preserved via coLocatedStations on hex 0 across all access modes.
+    const cyclesBytes = buildLcmw([first, second], [0, 2, 4], [0, 1, 0, 1], [0, 1, 0, 2]);
+    const cycles = parseH3WalksBinary(cyclesBytes);
     const bundle: RemoteSnapshotBundle = {
       ...base,
       timetable: { ...base.timetable, numStops: 3 },
@@ -5703,6 +5705,8 @@ describe("routerWorker message handler", () => {
         edgeHexIds: new Uint16Array([0, 1, 0, 1]),
         edgeWalkMins: new Uint8Array([0, 2, 0, 3]),
       },
+      cyclesBytes,
+      cycles,
     };
 
     const stopNames = ["Euston", "Euston Square", "King's Cross St. Pancras"];
@@ -5711,7 +5715,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
       load_cycles: vi.fn(),
-      has_cycles: () => false,
+      has_cycles: () => true,
       hex_h3_indices_for_access: vi.fn(() =>
         BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
       ),
@@ -5732,38 +5736,137 @@ describe("routerWorker message handler", () => {
       bundle,
     );
 
-    const response = wasmEngine.computeIsochrone({
-      requestId: 1,
-      mode: "p90",
-      trip: "morning",
-      pinA: kingsCrossPin,
-      pinB: null,
-      maxCutoffMins: 60,
-    });
-
-    expect(response.cells[0]).toMatchObject({
-      h3Index: first,
-      nearestStationId: "0",
-      nearestStationName: "Euston",
-      nearestStationMins: 0,
-      coLocatedStations: [{ id: "1", name: "Euston Square", mins: 0 }],
-    });
-    expect(response.cells[1]?.coLocatedStations).toBeUndefined();
-
     const [firstLat, firstLng] = cellToLatLng(first);
-    const localPlaces = buildLocalPlaces(response.cells);
-    const euston = matchLocalPlaces("Euston", localPlaces);
-    const eustonSquare = matchLocalPlaces("Euston Square", localPlaces);
+    for (const accessMode of ["walk", "cycle", "both"] as const) {
+      const response = wasmEngine.computeIsochrone({
+        requestId: 1,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode,
+      });
 
-    expect(euston.some((place) => place.id === "station:0")).toBe(true);
-    expect(eustonSquare[0]).toEqual({
-      id: "station:1",
-      label: "Euston Square",
-      subtitle: "Station",
-      lat: firstLat,
-      lng: firstLng,
-      source: "station",
-    });
+      expect(response.cells[0]).toMatchObject({
+        h3Index: first,
+        nearestStationId: "0",
+        nearestStationName: "Euston",
+        nearestStationMins: 0,
+        coLocatedStations: [
+          { id: "0", name: "Euston", mins: 0 },
+          { id: "1", name: "Euston Square", mins: 0 },
+        ],
+      });
+      expect(response.cells[1]?.coLocatedStations).toBeUndefined();
+
+      const localPlaces = buildLocalPlaces(response.cells);
+      const euston = matchLocalPlaces("Euston", localPlaces);
+      const eustonSquare = matchLocalPlaces("Euston Square", localPlaces);
+
+      expect(euston.find((place) => place.id === "station:0")).toEqual({
+        id: "station:0",
+        label: "Euston",
+        subtitle: "Station",
+        lat: firstLat,
+        lng: firstLng,
+        source: "station",
+      });
+      expect(eustonSquare[0]).toEqual({
+        id: "station:1",
+        label: "Euston Square",
+        subtitle: "Station",
+        lat: firstLat,
+        lng: firstLng,
+        source: "station",
+      });
+    }
+  });
+
+  it("resolves a rail station with tied 0-min walk hexes to its canonical 0-min cycle hex across walk, cycle, and both", () => {
+    const base = makeMockBundle();
+    // Station 0 ("Brixton") has walk [0, 0] and cycle [2, 0] across [first, second].
+    // Even though first < second lexicographically, minimising (walkMins, cycleMins, h3Index)
+    // chooses hex 1 (second) as the single canonical entrance hex across walk, cycle, and both.
+    const cyclesBytes = buildLcmw([first, second], [0, 2], [0, 1], [2, 0]);
+    const cycles = parseH3WalksBinary(cyclesBytes);
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 2 },
+      walks: {
+        ...base.walks,
+        header: {
+          ...base.walks.header,
+          numHexes: 2,
+          numStations: 1,
+          numEdges: 2,
+        },
+        hexH3Indices: [first, second],
+        stationEdgeOffsets: new Uint32Array([0, 2]),
+        edgeHexIds: new Uint16Array([0, 1]),
+        edgeWalkMins: new Uint8Array([0, 0]),
+      },
+      cyclesBytes,
+      cycles,
+    };
+
+    const stopNames = ["Brixton", "King's Cross St. Pancras"];
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => true,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [20, 24],
+        p50_mins: [22, 26],
+        p90_mins: [26, 30],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const [secondLat, secondLng] = cellToLatLng(second);
+    for (const accessMode of ["walk", "cycle", "both"] as const) {
+      const response = wasmEngine.computeIsochrone({
+        requestId: 1,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+        accessMode,
+      });
+
+      expect(response.cells[0]?.coLocatedStations).toBeUndefined();
+      expect(response.cells[1]?.coLocatedStations).toEqual([
+        { id: "0", name: "Brixton", mins: 0 },
+      ]);
+
+      const matches = matchLocalPlaces(
+        "Brixton",
+        buildLocalPlaces(response.cells),
+      );
+      expect(matches[0]).toEqual({
+        id: "station:0",
+        label: "Brixton",
+        subtitle: "Station",
+        lat: secondLat,
+        lng: secondLng,
+        source: "station",
+      });
+    }
   });
 
   it("emits nearestStation metadata on all LondonDemoEngine cells across walk, cycle, both, and dual-workplace modes", () => {
@@ -5892,5 +5995,77 @@ describe("routerWorker message handler", () => {
     expect(matchLocalPlaces("London Bridge", couplePlaces)[0]).toEqual(
       expectedLondonBridge,
     );
+  });
+
+  it("resolves Woolwich and every demo station to its exact canonical entrance hex across workplaces and access modes", () => {
+    const demoEngine = new LondonDemoEngine();
+    const woolwichHex = demoEngine.getStationHex("woolwich");
+    expect(woolwichHex).toBe("89194e6d62bffff");
+    const [woolwichLat, woolwichLng] = cellToLatLng(woolwichHex!);
+    const [wrongNeighborLat, wrongNeighborLng] =
+      cellToLatLng("89194e6d293ffff");
+
+    const workplaces = [
+      kingsCrossPin,
+      hubToPinInput(getOfficeHub("canary_wharf")),
+      { label: "Woolwich Office", lat: 51.4916, lng: 0.0718 },
+    ];
+
+    for (const pinA of workplaces) {
+      for (const accessMode of ["walk", "cycle", "both"] as const) {
+        const response = demoEngine.computeIsochrone({
+          requestId: 1,
+          mode: "p90",
+          trip: "morning",
+          pinA,
+          pinB: null,
+          maxCutoffMins: 60,
+          accessMode,
+        });
+        const localPlaces = buildLocalPlaces(response.cells);
+
+        const woolwich = matchLocalPlaces("Woolwich", localPlaces)[0];
+        expect(woolwich).toEqual({
+          id: "station:woolwich",
+          label: "Woolwich",
+          subtitle: "Station",
+          lat: woolwichLat,
+          lng: woolwichLng,
+          source: "station",
+        });
+        expect([woolwich?.lat, woolwich?.lng]).not.toEqual([
+          wrongNeighborLat,
+          wrongNeighborLng,
+        ]);
+
+        // Every demo station indexed by buildLocalPlaces must resolve to its
+        // exact getStationHex(id) coordinates, and every canonical station hex
+        // must carry nearestStationMins === 0.
+        const stationPlaces = localPlaces.filter(
+          (place) => place.source === "station",
+        );
+        expect(stationPlaces.length).toBeGreaterThan(50);
+        const byH3 = new Map(
+          response.cells.map((cell) => [cell.h3Index, cell]),
+        );
+        for (const place of stationPlaces) {
+          const stationId = place.id.slice("station:".length);
+          const expectedHex = demoEngine.getStationHex(stationId);
+          expect(expectedHex).not.toBeNull();
+          const [expectedLat, expectedLng] = cellToLatLng(expectedHex!);
+          expect([place.lat, place.lng]).toEqual([expectedLat, expectedLng]);
+
+          const cell = byH3.get(expectedHex!);
+          const isPrimary =
+            cell?.nearestStationId === stationId &&
+            cell.nearestStationMins === 0;
+          const isCoLocated =
+            cell?.coLocatedStations?.some(
+              (entry) => entry.id === stationId && entry.mins === 0,
+            ) ?? false;
+          expect(isPrimary || isCoLocated).toBe(true);
+        }
+      }
+    }
   });
 });
