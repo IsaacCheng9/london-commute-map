@@ -4,6 +4,7 @@ import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   ControlPanel,
+  hasNonDefaultFilters,
   hasNonDefaultState,
   type ControlPanelHandlers,
 } from "../src/ui/controlPanel";
@@ -698,40 +699,112 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
   });
 
-  it("keeps search feedback selectable in a collapsed mobile sheet while targeting input and results to hide", async () => {
+  it("keeps mobile floating top search, compact Filters header, and desktop search re-attachment cleanly styled", async () => {
     const stylesCss = await readStylesCss();
     const mobileMediaCss = extractMobileMediaBlocks(stylesCss);
 
-    const hiddenSearchSelector =
-      ".control-panel:not(.control-panel--expanded) .control-panel__search:not(:has(.search-feedback:not([hidden])))";
-    const hiddenInnerSelector =
-      ".control-panel:not(.control-panel--expanded) .control-panel__search .search-box > :not(.search-feedback)";
+    // Floating top search bar and quick-chip row are hidden on desktop and visible on mobile.
+    expect(stylesCss).toMatch(
+      /\.mobile-top-chrome[\s\S]*?display:\s*none/,
+    );
+    expect(stylesCss).toMatch(
+      /\.header-actions\s+\.header-action-btn--close[\s\S]*?display:\s*none/,
+    );
+    expect(mobileMediaCss).toContain(".mobile-top-chrome {");
+    expect(mobileMediaCss).toContain(".mobile-search-slot .search-input {");
+    expect(mobileMediaCss).toContain(".mobile-quick-chips {");
+    expect(mobileMediaCss).toContain(".mobile-chip {");
+    expect(mobileMediaCss).toContain(
+      ".control-panel--expanded .control-panel__mobile-title {",
+    );
+    expect(mobileMediaCss).toContain(
+      ".app-shell--mobile-sheet-active .control-panel:not(.control-panel--expanded) {",
+    );
 
-    expect(mobileMediaCss).toContain(hiddenSearchSelector);
-    expect(mobileMediaCss).toContain(hiddenInnerSelector);
-
-    const { container, panel } = createPanel({ mobileSheetExpanded: false });
+    const { container, handlers, panel, state } = createPanel({
+      mobileSheetExpanded: true,
+    });
     const search = new LocationSearch(panel.searchContainer, {
       onInspectPlace: vi.fn(),
       onSetWorkplace: vi.fn(),
     });
     try {
-      // Without feedback, the collapsed hide selector matches the search container.
-      expect(document.querySelector(hiddenSearchSelector)).toBe(
-        panel.searchContainer,
+      // Mobile header shows accessible h2 Filters heading and close button while keeping desktop h1.
+      const mobileTitle = container.querySelector(
+        ".control-panel__mobile-title",
+      )!;
+      expect(mobileTitle.tagName).toBe("H2");
+      expect(mobileTitle.textContent).toBe("Filters");
+      expect(mobileTitle.hasAttribute("aria-hidden")).toBe(false);
+      expect(mobileMediaCss).toMatch(
+        /\.map-canvas\s+\.maplibregl-ctrl-bottom-right\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*calc\(56px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/,
       );
+      expect(mobileMediaCss).toMatch(
+        /\.mobile-top-chrome\s*\{[^}]*left:\s*env\(safe-area-inset-left,\s*0px\)[^}]*right:\s*env\(safe-area-inset-right,\s*0px\)/,
+      );
+      expect(mobileMediaCss).toMatch(
+        /\.control-panel\.control-panel--expanded\s*\{[^}]*padding-left:\s*env\(safe-area-inset-left,\s*0px\)[^}]*padding-right:\s*env\(safe-area-inset-right,\s*0px\)/,
+      );
+      expect(mobileMediaCss).toMatch(
+        /\.inspector-card\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/,
+      );
+      expect(mobileMediaCss).toMatch(
+        /\.control-panel--expanded\s+\.control-panel__header\s*\{[^}]*touch-action:\s*none/,
+      );
+      expect(stylesCss).toMatch(
+        /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\.shortlist-drawer\s*\{[^}]*padding:\s*8px 10px/,
+      );
+      const shortHeightMatch = stylesCss.match(
+        /@media\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n\}\n/,
+      );
+      expect(shortHeightMatch?.[1]).not.toMatch(/padding:\s*8px 10px/);
+      expect(mobileMediaCss).toMatch(
+        /\.mobile-search-slot\s+\.search-feedback\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 6px\);[^}]*z-index:\s*24;/,
+      );
+      expect(stylesCss).toMatch(
+        /@media\s*\(max-width:\s*768px\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\.control-panel\.control-panel--expanded\s*\{[^}]*max-height:\s*calc\(100vh - 108px\);[^}]*max-height:\s*calc\(100dvh - 108px - env\(safe-area-inset-top,\s*0px\)\);/,
+      );
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        ".control-panel__mobile-toggle",
+      )!;
+      expect(toggleBtn.getAttribute("aria-label")).toBe("Collapse filters");
+      panel.update({ ...state, mobileSheetExpanded: false }, EMPTY_SUMMARY);
+      expect(toggleBtn.hasAttribute("aria-label")).toBe(false);
+      panel.update({ ...state, mobileSheetExpanded: true }, EMPTY_SUMMARY);
+      expect(toggleBtn.getAttribute("aria-label")).toBe("Collapse filters");
 
-      // With active feedback, the search container stays visible and only non-feedback children are hidden.
+      const closeBtn = container.querySelector<HTMLButtonElement>(
+        ".header-action-btn--close",
+      )!;
+      expect(closeBtn.getAttribute("aria-label")).toBe("Close filters");
+      closeBtn.click();
+      expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+
+      // Collapsed mobile summary pill shows Updating... while loading and reachable hex count once loaded.
+      const countEl = container.querySelector<HTMLElement>(
+        ".mobile-toggle-count",
+      )!;
+      expect(countEl.hidden).toBe(false);
+      expect(countEl.textContent).toBe("Updating... \u00b7");
+      panel.update({ ...state, loading: false }, EMPTY_SUMMARY);
+      expect(countEl.textContent).toBe("420 hexes \u00b7");
+
+      // Re-parenting searchContainer out (mobile top slot) and back into desktop slot works cleanly.
+      const externalSlot = document.createElement("div");
+      document.body.appendChild(externalSlot);
+      externalSlot.appendChild(panel.searchContainer);
+      expect(panel.searchContainer.parentElement).toBe(externalSlot);
       search.setFeedback("No mapped station within a 15 min walk of Heathrow.");
-      expect(document.querySelector(hiddenSearchSelector)).toBeNull();
-
-      const hiddenChildren = Array.from(
-        document.querySelectorAll(hiddenInnerSelector),
-      ).map((el) => el.className);
-      expect(hiddenChildren).toEqual(["search-input-wrap", "search-results"]);
       expect(
-        container.querySelector(".search-feedback:not([hidden])")?.textContent,
+        externalSlot.querySelector(".search-feedback:not([hidden])")
+          ?.textContent,
       ).toBe("No mapped station within a 15 min walk of Heathrow.");
+
+      panel.attachSearchContainer();
+      expect(panel.searchContainer.parentElement).toBe(container);
+      expect(panel.searchContainer.nextElementSibling).toBe(
+        container.querySelector(".control-panel__body"),
+      );
     } finally {
       search.dispose();
     }
@@ -1355,7 +1428,60 @@ describe("ControlPanel mobile bottom sheet", () => {
       comparedHexIds: ["89194ad1683ffff"],
     };
     expect(hasNonDefaultState(comparedOnlyState)).toBe(true);
+    expect(hasNonDefaultFilters(comparedOnlyState)).toBe(false);
+    expect(
+      hasNonDefaultFilters({ ...state, selectedHexId: "89194ad1683ffff" }),
+    ).toBe(false);
+    expect(hasNonDefaultFilters({ ...state, maxCutoffMins: 45 })).toBe(true);
     panel.update(comparedOnlyState, EMPTY_SUMMARY);
     expect(resetBtn.disabled).toBe(false);
+  });
+
+  it("collapses an expanded mobile Filters sheet by dragging .control-panel__header while ignoring header buttons", () => {
+    const { container, handlers, bodyEl } = createPanel({
+      mobileSheetExpanded: true,
+    });
+    const headerEl = container.querySelector<HTMLElement>(
+      ".control-panel__header",
+    )!;
+    const mobileTitle = container.querySelector<HTMLElement>(
+      ".control-panel__mobile-title",
+    )!;
+    const shareBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+
+    // Interactive header buttons do not initiate drag.
+    shareBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 160 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 240 }));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 240 }));
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+    // Dragging the expanded header collapses even when the sheet body is scrolled.
+    bodyEl.scrollTop = 48;
+    mobileTitle.dispatchEvent(pointerEvent("pointerdown", { clientY: 160 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 220 }));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(60px)");
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 220 }));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+    expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+
+    // Header drag does nothing when collapsed.
+    const collapsed = createPanel({ mobileSheetExpanded: false });
+    const collapsedHeader = collapsed.container.querySelector<HTMLElement>(
+      ".control-panel__header",
+    )!;
+    collapsedHeader.dispatchEvent(
+      pointerEvent("pointerdown", { clientY: 700 }),
+    );
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 620 }));
+    expect(collapsed.container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 620 }));
+    expect(collapsed.handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+    expect(headerEl).not.toBeNull();
   });
 });

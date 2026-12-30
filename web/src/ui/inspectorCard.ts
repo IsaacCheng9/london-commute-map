@@ -26,6 +26,10 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 import { formatHousing, formatSoldPriceSample } from "./housing";
+import {
+  attachSheetSwipeDismiss,
+  type SheetSwipeDismissHandle,
+} from "./sheetSwipe";
 
 const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
@@ -179,6 +183,7 @@ export class HexInspectorCard {
   private readonly root: HTMLElement;
   private readonly onClose: () => void;
   private readonly onToggleCompare?: (h3Index: string) => void;
+  private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   constructor(
     container: HTMLElement,
@@ -190,11 +195,23 @@ export class HexInspectorCard {
     this.onToggleCompare = onToggleCompare;
     this.root.className = "inspector-card";
     this.root.hidden = true;
+    this.sheetSwipe = attachSheetSwipeDismiss({
+      sheetEl: this.root,
+      headerSelector: ".inspector-card__handle, .inspector-card__header",
+      bodySelector: ".inspector-card__body",
+      isActive: () => !this.root.hidden && this.isMobileSheetActive(),
+      onDismiss: () => this.onClose(),
+    });
   }
 
   public hide(): void {
+    this.sheetSwipe.clearDrag();
     this.root.hidden = true;
     this.root.replaceChildren();
+  }
+
+  public dispose(): void {
+    this.sheetSwipe.destroy();
   }
 
   public render(
@@ -216,8 +233,17 @@ export class HexInspectorCard {
       activeEl instanceof HTMLElement &&
       this.root.contains(activeEl) &&
       activeEl.classList.contains("inspector-card__compare");
+    this.sheetSwipe.clearDrag();
     this.root.hidden = false;
     this.root.replaceChildren();
+
+    // Mobile sheet drag handle (hidden on desktop via CSS).
+    const handleBar = document.createElement("div");
+    handleBar.className = "inspector-card__handle";
+    handleBar.setAttribute("aria-hidden", "true");
+    const handlePill = document.createElement("span");
+    handlePill.className = "mobile-handle";
+    handleBar.append(handlePill);
 
     // Header
     const header = document.createElement("header");
@@ -484,8 +510,7 @@ export class HexInspectorCard {
     );
     if (pinAAlternative) legsSection.append(pinAAlternative);
 
-    const sections: HTMLElement[] = [
-      header,
+    const bodySections: HTMLElement[] = [
       horizonSection,
       housingSection,
       ...(crimeSection ? [crimeSection] : []),
@@ -523,7 +548,7 @@ export class HexInspectorCard {
         explanation.pinBDirectWalkMins,
       );
       if (pinBAlternative) legsBSection.append(pinBAlternative);
-      sections.push(legsBSection);
+      bodySections.push(legsBSection);
     }
 
     // Methodology Disclosure Badge
@@ -533,9 +558,13 @@ export class HexInspectorCard {
     notice.className = "inspector-disclosure__text";
     notice.textContent = explanation.reliabilityNotice;
     disclosure.append(notice);
-    sections.push(disclosure);
+    bodySections.push(disclosure);
 
-    this.root.append(...sections);
+    const body = document.createElement("div");
+    body.className = "inspector-card__body";
+    body.append(...bodySections);
+
+    this.root.append(handleBar, header, body);
     if (restoreCompareFocus) {
       const nextCompareBtn = this.root.querySelector<HTMLButtonElement>(
         ".inspector-card__compare",
@@ -798,5 +827,14 @@ export class HexInspectorCard {
     walkHead.append(walkLabel, walkDur);
     walkItem.appendChild(walkHead);
     return walkItem;
+  }
+
+  private isMobileSheetActive(): boolean {
+    const handle = this.root.querySelector<HTMLElement>(
+      ".inspector-card__handle",
+    );
+    return (
+      handle !== null && window.getComputedStyle(handle).display !== "none"
+    );
   }
 }

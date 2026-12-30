@@ -19,7 +19,7 @@ import {
 } from "./state/appState";
 import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ComparisonPanel } from "./ui/comparisonPanel";
-import { ControlPanel } from "./ui/controlPanel";
+import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { ShortlistPanel, type ShortlistArea } from "./ui/shortlistPanel";
@@ -30,6 +30,7 @@ import {
 } from "./ui/search";
 import {
   MAX_ACCESS_MINS,
+  formatReliabilityLabel,
   hubToPinInput,
   type AccessMode,
   type HexExplanation,
@@ -63,6 +64,18 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "selectedHexId",
   "comparedHexIds",
 ];
+
+const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
+  "p90",
+  "p50",
+  "scheduled",
+  "sat_late",
+];
+
+function nextHorizonMode(current: ReliabilityMode): ReliabilityMode {
+  const index = MOBILE_HORIZON_CYCLE.indexOf(current);
+  return MOBILE_HORIZON_CYCLE[(index + 1) % MOBILE_HORIZON_CYCLE.length]!;
+}
 
 function isMobileViewport(): boolean {
   if (typeof window === "undefined") {
@@ -152,14 +165,95 @@ function bootstrap(): void {
   const comparedExplanationRevisions = new Map<string, number>();
   const workerClient = new RouterWorkerClient();
 
+  function dismissInspectorForMobileSheet(): void {
+    if (!isMobileViewport() || state.selectedHexId === null) {
+      return;
+    }
+    setState({ selectedHexId: null, explanation: null });
+    mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
+    inspectorCard.hide();
+  }
+
+  function closeInspector(): void {
+    const focusInInspector =
+      document.activeElement instanceof Node &&
+      inspectorEl.contains(document.activeElement);
+    setState({ selectedHexId: null, explanation: null });
+    mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
+    inspectorCard.hide();
+    refreshControlPanel();
+    if (focusInInspector && isMobileViewport() && !mobileTopChrome.hidden) {
+      if (!mobileShortlistChip.hidden) {
+        mobileShortlistChip.focus();
+      } else {
+        mobileFiltersChip.focus();
+      }
+    }
+  }
+
+  function toggleMobileFiltersSheet(): void {
+    const nextExpanded = !state.mobileSheetExpanded;
+    const activeEl = document.activeElement;
+    const focusInFiltersContent =
+      !nextExpanded &&
+      activeEl instanceof Element &&
+      panelEl.contains(activeEl) &&
+      activeEl.closest(".control-panel__mobile-toggle") === null;
+    if (nextExpanded) {
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+    }
+    setState({
+      mobileSheetExpanded: nextExpanded,
+      ...(nextExpanded && state.comparisonOpen
+        ? { comparisonOpen: false }
+        : {}),
+    });
+    refreshControlPanel();
+    if (
+      focusInFiltersContent &&
+      isMobileViewport() &&
+      !mobileTopChrome.hidden
+    ) {
+      mobileFiltersChip.focus();
+    }
+  }
+
+  function setComparisonOpen(open: boolean): void {
+    if (open) {
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+      setState({
+        comparisonOpen: true,
+        ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+      });
+    } else {
+      setState({ comparisonOpen: false });
+    }
+    refreshControlPanel();
+  }
+
   const mapController = new CommuteMapController(
     mapEl,
     import.meta.env.VITE_PMTILES_URL,
     {
       onHexClick: (h3Index) => {
         shortlistPanel.collapse();
-        if (isMobileViewport() && state.comparisonOpen) {
-          setState({ comparisonOpen: false });
+        coverageBadge.closePopover();
+        if (
+          isMobileViewport() &&
+          (state.comparisonOpen || state.mobileSheetExpanded)
+        ) {
+          setState({
+            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+            ...(state.mobileSheetExpanded
+              ? { mobileSheetExpanded: false }
+              : {}),
+          });
         }
         void selectHex(h3Index);
       },
@@ -309,18 +403,7 @@ function bootstrap(): void {
       refreshControlPanel();
     },
     onToggleMobileSheet: () => {
-      const nextExpanded = !state.mobileSheetExpanded;
-      if (nextExpanded) {
-        shortlistPanel.collapse();
-        coverageBadge.closePopover();
-      }
-      setState({
-        mobileSheetExpanded: nextExpanded,
-        ...(nextExpanded && state.comparisonOpen
-          ? { comparisonOpen: false }
-          : {}),
-      });
-      refreshControlPanel();
+      toggleMobileFiltersSheet();
     },
     onShareLink: async () => {
       writeUrlState(state);
@@ -371,11 +454,7 @@ function bootstrap(): void {
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
-      setState({ selectedHexId: null, explanation: null });
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      refreshControlPanel();
+      closeInspector();
     },
     (h3Index: string) => {
       toggleComparedHex(h3Index);
@@ -391,13 +470,29 @@ function bootstrap(): void {
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
     },
     onExpandChange: (expanded: boolean) => {
-      if (expanded && (state.mobileSheetExpanded || state.comparisonOpen)) {
-        setState({
-          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-        });
+      if (expanded) {
+        coverageBadge.closePopover();
+        dismissInspectorForMobileSheet();
+        if (state.mobileSheetExpanded || state.comparisonOpen) {
+          setState({
+            ...(state.mobileSheetExpanded
+              ? { mobileSheetExpanded: false }
+              : {}),
+            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+          });
+        }
+      }
+      refreshMobileChrome();
+      if (expanded) {
         refreshControlPanel();
       }
+    },
+    onRestoreFocus: () => {
+      if (!isMobileViewport()) {
+        return false;
+      }
+      mobileShortlistChip.focus();
+      return true;
     },
   });
 
@@ -445,17 +540,18 @@ function bootstrap(): void {
       }
     },
     onToggleOpen: (open: boolean) => {
-      if (open) {
-        shortlistPanel.collapse();
-        coverageBadge.closePopover();
-        setState({
-          comparisonOpen: true,
-          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-        });
-      } else {
-        setState({ comparisonOpen: false });
+      setComparisonOpen(open);
+    },
+    onRestoreFocus: () => {
+      if (!isMobileViewport()) {
+        return false;
       }
-      refreshControlPanel();
+      if (!mobileCompareChip.hidden) {
+        mobileCompareChip.focus();
+      } else {
+        mobileFiltersChip.focus();
+      }
+      return true;
     },
   });
 
@@ -491,11 +587,148 @@ function bootstrap(): void {
     },
   });
 
+  const mobileTopChrome = document.createElement("div");
+  mobileTopChrome.className = "mobile-top-chrome";
+
+  const mobileSearchSlot = document.createElement("div");
+  mobileSearchSlot.className = "mobile-search-slot";
+
+  const mobileChipRow = document.createElement("div");
+  mobileChipRow.className = "mobile-quick-chips";
+  mobileChipRow.setAttribute("role", "toolbar");
+  mobileChipRow.setAttribute("aria-label", "Map quick controls");
+
+  const mobileFiltersChip = document.createElement("button");
+  mobileFiltersChip.type = "button";
+  mobileFiltersChip.className = "mobile-chip mobile-chip--filters";
+  mobileFiltersChip.dataset.mobileChip = "filters";
+  mobileFiltersChip.setAttribute("aria-expanded", "false");
+  mobileFiltersChip.setAttribute("aria-controls", "control-panel");
+  const mobileFiltersIcon = document.createElement("span");
+  mobileFiltersIcon.className = "mobile-chip__icon";
+  mobileFiltersIcon.setAttribute("aria-hidden", "true");
+  mobileFiltersIcon.innerHTML =
+    '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></svg>';
+  const mobileFiltersLabel = document.createElement("span");
+  mobileFiltersLabel.textContent = "Filters";
+  const mobileFiltersDot = document.createElement("span");
+  mobileFiltersDot.className = "mobile-chip__dot";
+  mobileFiltersDot.setAttribute("aria-hidden", "true");
+  mobileFiltersDot.hidden = true;
+  mobileFiltersChip.append(
+    mobileFiltersIcon,
+    mobileFiltersLabel,
+    mobileFiltersDot,
+  );
+  mobileFiltersChip.addEventListener("click", () => {
+    toggleMobileFiltersSheet();
+  });
+
+  const mobileCompareChip = document.createElement("button");
+  mobileCompareChip.type = "button";
+  mobileCompareChip.className = "mobile-chip mobile-chip--compare";
+  mobileCompareChip.dataset.mobileChip = "compare";
+  mobileCompareChip.setAttribute("aria-expanded", "false");
+  mobileCompareChip.setAttribute("aria-controls", "comparison-tray");
+  mobileCompareChip.textContent = `Compare (0/${MAX_COMPARED_HEXES})`;
+  mobileCompareChip.hidden = true;
+  mobileCompareChip.addEventListener("click", () => {
+    if (state.comparedHexIds.length === 0) {
+      return;
+    }
+    setComparisonOpen(!state.comparisonOpen);
+  });
+
+  const mobileHorizonChip = document.createElement("button");
+  mobileHorizonChip.type = "button";
+  mobileHorizonChip.className = "mobile-chip mobile-chip--horizon";
+  mobileHorizonChip.dataset.mobileChip = "horizon";
+  const mobileHorizonLabel = document.createElement("span");
+  mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode, state);
+  const mobileHorizonIcon = document.createElement("span");
+  mobileHorizonIcon.className = "mobile-chip__cycle";
+  mobileHorizonIcon.setAttribute("aria-hidden", "true");
+  mobileHorizonIcon.innerHTML =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.5M3.5 9.5a4.75 4.75 0 0 0 8.2 2"/><path d="M12.8 3.6v3h-3M3.2 12.4v-3h3"/></svg>';
+  mobileHorizonChip.append(mobileHorizonLabel, mobileHorizonIcon);
+  mobileHorizonChip.addEventListener("click", () => {
+    const nextMode = nextHorizonMode(state.mode);
+    setState({ mode: nextMode });
+    void recomputeIsochrone();
+  });
+
+  const mobileOverlayChips = new Map<MapOverlayMode, HTMLButtonElement>();
+  const overlayChipSpecs: ReadonlyArray<readonly [MapOverlayMode, string]> = [
+    ["commute", "Commute"],
+    ["rent", "Rent"],
+    ["crime", "Crime"],
+  ];
+  for (const [overlayMode, label] of overlayChipSpecs) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "mobile-chip";
+    chip.dataset.mobileChip = `overlay-${overlayMode}`;
+    chip.textContent = label;
+    chip.addEventListener("click", () => {
+      if (overlayMode === "crime" && !state.hasCrime) {
+        return;
+      }
+      if (state.overlayMode === overlayMode) {
+        return;
+      }
+      setState({ overlayMode });
+      mapController.setOverlayMode(overlayMode);
+      refreshControlPanel();
+    });
+    mobileOverlayChips.set(overlayMode, chip);
+  }
+
+  const mobileShortlistChip = document.createElement("button");
+  mobileShortlistChip.type = "button";
+  mobileShortlistChip.className = "mobile-chip mobile-chip--shortlist";
+  mobileShortlistChip.dataset.mobileChip = "shortlist";
+  mobileShortlistChip.setAttribute("aria-expanded", "false");
+  mobileShortlistChip.setAttribute("aria-controls", "shortlist-drawer");
+  mobileShortlistChip.textContent = "Top areas";
+  mobileShortlistChip.addEventListener("click", () => {
+    if (shortlistPanel.isExpanded()) {
+      shortlistPanel.collapse();
+    } else {
+      shortlistPanel.expand();
+    }
+    refreshMobileChrome();
+  });
+
+  mobileChipRow.append(
+    mobileFiltersChip,
+    mobileCompareChip,
+    mobileHorizonChip,
+    mobileOverlayChips.get("commute")!,
+    mobileOverlayChips.get("rent")!,
+    mobileOverlayChips.get("crime")!,
+    mobileShortlistChip,
+  );
+  mobileTopChrome.append(mobileSearchSlot, mobileChipRow);
+  bannerHost.appendChild(mobileTopChrome);
+
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
-      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
+      setState({
+        interactionMode: "inspect",
+        mobileSheetExpanded: false,
+        ...(isMobileViewport() && state.comparisonOpen
+          ? { comparisonOpen: false }
+          : {}),
+      });
       mapController.setInteractionMode("inspect");
       mapController.flyTo(place.lng, place.lat, 12);
+      if (
+        isMobileViewport() &&
+        document.activeElement instanceof HTMLElement &&
+        controlPanel.searchContainer.contains(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
       if (state.loading) {
         locationSearch.setFeedback(
           "Still updating commute times. Try again in a moment.",
@@ -567,6 +800,121 @@ function bootstrap(): void {
     },
   });
 
+  function syncSearchPlacement(): void {
+    if (isMobileViewport()) {
+      if (controlPanel.searchContainer.parentElement !== mobileSearchSlot) {
+        mobileSearchSlot.appendChild(controlPanel.searchContainer);
+      }
+    } else {
+      controlPanel.attachSearchContainer();
+    }
+  }
+
+  function refreshMobileChrome(): void {
+    syncSearchPlacement();
+    const mapPickActive = state.interactionMode !== "inspect";
+    mobileTopChrome.hidden = mapPickActive;
+
+    const shortlistOpen = shortlistPanel.isExpanded();
+    const inspectorOpen = state.explanation !== null;
+    const comparisonOpen = state.comparisonOpen && !mapPickActive;
+    const filtersActive = hasNonDefaultFilters(state);
+
+    bannerHost.classList.toggle(
+      "app-shell--mobile-sheet-active",
+      mapPickActive || inspectorOpen || shortlistOpen || comparisonOpen,
+    );
+
+    mobileFiltersChip.classList.toggle("is-active", state.mobileSheetExpanded);
+    mobileFiltersChip.setAttribute(
+      "aria-expanded",
+      String(state.mobileSheetExpanded),
+    );
+    mobileFiltersDot.hidden = !filtersActive;
+    mobileFiltersChip.setAttribute(
+      "aria-label",
+      filtersActive ? "Filters (active)" : "Filters",
+    );
+
+    const compareCount = state.comparedHexIds.length;
+    mobileCompareChip.hidden = compareCount === 0;
+    mobileCompareChip.textContent = `Compare (${compareCount}/${MAX_COMPARED_HEXES})`;
+    mobileCompareChip.classList.toggle("is-active", comparisonOpen);
+    mobileCompareChip.setAttribute("aria-expanded", String(comparisonOpen));
+
+    const horizonText = formatReliabilityLabel(state.mode, state);
+    mobileHorizonLabel.textContent = horizonText;
+    mobileHorizonChip.setAttribute(
+      "aria-label",
+      `Reliability horizon: ${horizonText}. Tap to switch`,
+    );
+    mobileHorizonChip.title = "Switch reliability horizon";
+
+    for (const [overlayMode, chip] of mobileOverlayChips.entries()) {
+      const active = state.overlayMode === overlayMode;
+      const disabled = overlayMode === "crime" && !state.hasCrime;
+      chip.classList.toggle("is-active", active);
+      chip.setAttribute("aria-pressed", String(active));
+      chip.disabled = disabled;
+      chip.title = disabled ? "Crime data unavailable in this snapshot" : "";
+    }
+
+    const shortlistCount = shortlistPanel.getItemCount();
+    mobileShortlistChip.textContent =
+      shortlistCount > 0 ? `Top areas (${shortlistCount})` : "Top areas";
+    mobileShortlistChip.classList.toggle("is-active", shortlistOpen);
+    mobileShortlistChip.setAttribute("aria-expanded", String(shortlistOpen));
+  }
+
+  function reconcileMobileSheetsOnResize(): void {
+    if (!isMobileViewport()) {
+      syncSearchPlacement();
+      return;
+    }
+    const comparisonActive =
+      state.comparisonOpen && state.comparedHexIds.length > 0;
+    const shortlistActive = shortlistPanel.isExpanded();
+    const inspectorActive =
+      state.selectedHexId !== null || state.explanation !== null;
+
+    if (comparisonActive) {
+      if (shortlistActive) {
+        shortlistPanel.collapse(false);
+      }
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+      if (state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+      }
+    } else if (shortlistActive) {
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+      if (state.mobileSheetExpanded || state.comparisonOpen) {
+        setState({
+          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+        });
+      }
+    } else if (inspectorActive) {
+      coverageBadge.closePopover();
+      if (state.mobileSheetExpanded || state.comparisonOpen) {
+        setState({
+          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+        });
+      }
+    }
+    refreshControlPanel();
+  }
+
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    const mobileQuery = window.matchMedia("(max-width: 768px)");
+    mobileQuery.addEventListener?.("change", () => {
+      reconcileMobileSheetsOnResize();
+    });
+  }
+  syncSearchPlacement();
+
   function cancelMapPick(): void {
     if (state.interactionMode === "inspect") return;
     setState({ interactionMode: "inspect" });
@@ -598,11 +946,7 @@ function bootstrap(): void {
         return;
       }
       if (state.selectedHexId !== null) {
-        setState({ selectedHexId: null, explanation: null });
-        mapController.setSelectedHex(null);
-        mapController.setRouteOverlay(null);
-        inspectorCard.hide();
-        refreshControlPanel();
+        closeInspector();
       }
     }
   });
@@ -902,6 +1246,7 @@ function bootstrap(): void {
     refreshShortlistPanel();
     refreshComparisonPanel();
     refreshMapPickBanner();
+    refreshMobileChrome();
   }
 
   function refreshVisualLayers(): void {
@@ -1071,12 +1416,16 @@ function bootstrap(): void {
     }
   }
 
-  function isFocusEligible(originContainer: HTMLElement): boolean {
+  function isFocusEligible(
+    originContainer: HTMLElement,
+    fallbackTrigger?: HTMLElement,
+  ): boolean {
     const activeEl = document.activeElement;
     return (
       activeEl === null ||
       activeEl === document.body ||
-      originContainer.contains(activeEl)
+      originContainer.contains(activeEl) ||
+      (fallbackTrigger !== undefined && activeEl === fallbackTrigger)
     );
   }
 
@@ -1096,6 +1445,14 @@ function bootstrap(): void {
         closeBtn.focus();
         return;
       }
+    }
+    if (isMobileViewport()) {
+      if (!mobileCompareChip.hidden) {
+        mobileCompareChip.focus();
+      } else {
+        mobileFiltersChip.focus();
+      }
+      return;
     }
     if (!shortlistEl.hidden) {
       const shortlistToggle = shortlistEl.querySelector<HTMLButtonElement>(
@@ -1125,7 +1482,7 @@ function bootstrap(): void {
     const shouldFocusFromShortlist =
       options?.focusInspectorOnNarrow &&
       shortlistFocusEligible &&
-      getComputedStyle(shortlistEl).display === "none";
+      (isMobileViewport() || getComputedStyle(shortlistEl).display === "none");
     const shouldFocusFromComparison =
       options?.focusInspectorClose && comparisonFocusEligible;
     if (shouldFocusFromShortlist || shouldFocusFromComparison) {
@@ -1194,8 +1551,14 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(cachedCompared);
       refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(shortlistEl);
-      const comparisonFocusEligible = isFocusEligible(comparisonEl);
+      const shortlistFocusEligible = isFocusEligible(
+        shortlistEl,
+        mobileShortlistChip,
+      );
+      const comparisonFocusEligible = isFocusEligible(
+        comparisonEl,
+        mobileCompareChip,
+      );
       refreshControlPanel();
       focusInspectorCloseIfEligible(
         options,
@@ -1257,10 +1620,17 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(explanation);
       refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(shortlistEl);
-      const comparisonFocusEligible = isFocusEligible(comparisonEl);
+      const shortlistFocusEligible = isFocusEligible(
+        shortlistEl,
+        mobileShortlistChip,
+      );
+      const comparisonFocusEligible = isFocusEligible(
+        comparisonEl,
+        mobileCompareChip,
+      );
       refreshShortlistPanel();
       refreshComparisonPanel();
+      refreshMobileChrome();
       focusInspectorCloseIfEligible(
         options,
         shortlistFocusEligible,

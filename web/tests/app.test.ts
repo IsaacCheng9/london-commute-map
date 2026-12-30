@@ -33,6 +33,7 @@ const secondH3Index = engine.getStationHex("stratford")!;
 let clickedH3Index = h3Index;
 const requests: WorkerRequest[] = [];
 const listeners = new Map<string, (event: unknown) => void>();
+const onceListeners = new Map<string, Array<(event: unknown) => void>>();
 const sourceSetData = new Map<
   string,
   ReturnType<typeof vi.fn<(data: unknown) => void>>
@@ -61,10 +62,20 @@ vi.mock("maplibre-gl", () => ({
         listeners.set(name, args.at(-1)!);
       }
       once(name: string, listener: (event: unknown) => void) {
-        listeners.set(name, listener);
+        const list = onceListeners.get(name) ?? [];
+        list.push(listener);
+        onceListeners.set(name, list);
+        listeners.set(name, (event: unknown) => {
+          const pending = onceListeners.get(name) ?? [];
+          onceListeners.delete(name);
+          for (const fn of pending) {
+            fn(event);
+          }
+        });
       }
       addLayer = addLayer;
       addControl() {}
+      removeControl() {}
       addSource() {}
       getSource(id: string) {
         return { setData: getSourceSetData(id) };
@@ -164,6 +175,7 @@ describe("application routing and map interactions", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
+    onceListeners.clear();
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
@@ -3056,6 +3068,7 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
+    onceListeners.clear();
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
@@ -6123,5 +6136,455 @@ describe("station access mode and max access time app wiring", () => {
         (btn) => btn.textContent,
       ),
     ).toEqual(["Hatfield", "Stratford"]);
+  });
+
+  it("mounts floating top search and quick chips on mobile (<= 768px) with mutual exclusion and Crime disabled when !hasCrime", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    let isMobile = true;
+    const changeListeners: Array<() => void> = [];
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)" ? isMobile : false,
+      media: query,
+      addEventListener: (_event: string, cb: () => void) => {
+        if (query === "(max-width: 768px)") changeListeners.push(cb);
+      },
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCrime: false,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // 1. Search bar is mounted inside the floating mobile top chrome on <= 768px.
+    const mobileTopChrome = el(".mobile-top-chrome");
+    const mobileSearchSlot = el(".mobile-search-slot");
+    expect(mobileTopChrome.hidden).toBe(false);
+    expect(mobileSearchSlot.contains(el(".control-panel__search"))).toBe(true);
+    expect(el("#control-panel").contains(el(".control-panel__search"))).toBe(
+      false,
+    );
+
+    // 2. Quick chips reflect state: Crime is disabled when !hasCrime, Compare hidden when 0 pins.
+    const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
+    const horizonChip = el('[data-mobile-chip="horizon"]') as HTMLButtonElement;
+    const commuteChip = el(
+      '[data-mobile-chip="overlay-commute"]',
+    ) as HTMLButtonElement;
+    const rentChip = el(
+      '[data-mobile-chip="overlay-rent"]',
+    ) as HTMLButtonElement;
+    const crimeChip = el(
+      '[data-mobile-chip="overlay-crime"]',
+    ) as HTMLButtonElement;
+    const shortlistChip = el(
+      '[data-mobile-chip="shortlist"]',
+    ) as HTMLButtonElement;
+    const compareChip = el('[data-mobile-chip="compare"]') as HTMLButtonElement;
+
+    expect(horizonChip.textContent).toContain("P90");
+    expect(commuteChip.classList.contains("is-active")).toBe(true);
+    expect(crimeChip.disabled).toBe(true);
+    expect(crimeChip.title).toBe("Crime data unavailable in this snapshot");
+    expect(compareChip.hidden).toBe(true);
+    expect(shortlistChip.textContent).toBe("Top areas (2)");
+
+    // Clicking disabled Crime chip is a no-op; clicking Rent switches overlay.
+    crimeChip.click();
+    expect(commuteChip.classList.contains("is-active")).toBe(true);
+    rentChip.click();
+    expect(rentChip.classList.contains("is-active")).toBe(true);
+    expect(commuteChip.classList.contains("is-active")).toBe(false);
+    expect(
+      filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
+    ).toBe(false);
+
+    // 3. Horizon chip cycles P90 -> P50 and recomputes isochrone.
+    horizonChip.click();
+    const { payload: p50Payload } = next("COMPUTE_ISOCHRONE");
+    expect(p50Payload.mode).toBe("p50");
+    const p50Result = engine.computeIsochrone(p50Payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...p50Result,
+        engineSource: "wasm",
+        cells: p50Result.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+    expect(horizonChip.textContent).toContain("P50");
+
+    // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
+    const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
+      ".search-input",
+    )!;
+    searchInput.value = "Hatfield";
+    searchInput.dispatchEvent(new Event("input"));
+    mobileSearchSlot
+      .querySelector<HTMLButtonElement>(".search-result__main")!
+      .click();
+    const expReq = next("EXPLAIN_HEX");
+    expect(expReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: expReq.requestId,
+      explanation: engine.explainHex(
+        expReq.h3Index,
+        expReq.mode,
+        expReq.trip,
+        expReq.pinA,
+        expReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(true);
+
+    // Pin Hatfield so Compare (1/3) chip appears cleanly in the top row.
+    el(".inspector-card__compare").click();
+    expect(compareChip.hidden).toBe(false);
+    expect(compareChip.textContent).toBe("Compare (1/3)");
+
+    // 5. Mutual exclusion: tapping Filters closes Inspector; tapping Top areas closes Filters; tapping Compare closes Top areas.
+    filtersChip.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    shortlistChip.click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(true);
+
+    compareChip.click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(true);
+
+    // Closing Comparison restores the default map view and bottom summary pill.
+    compareChip.click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(false);
+
+    // 6. Resizing to desktop (> 768px) moves searchContainer cleanly back into #control-panel.
+    isMobile = false;
+    changeListeners.forEach((cb) => cb());
+    expect(el("#control-panel").contains(el(".control-panel__search"))).toBe(
+      true,
+    );
+    expect(mobileSearchSlot.contains(el(".control-panel__search"))).toBe(false);
+  });
+
+  it("reconciles simultaneously open desktop overlays to a single mobile sheet when resizing to <= 768px", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    let isMobile = false;
+    const changeListeners: Array<() => void> = [];
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)" ? isMobile : false,
+      media: query,
+      addEventListener: (_event: string, cb: () => void) => {
+        if (query === "(max-width: 768px)") changeListeners.push(cb);
+      },
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    // Open Inspector and pin two hexes on desktop so Inspector + Comparison are both open.
+    clickedH3Index = h3Index;
+    clickMap();
+    const exp1 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp1.requestId,
+      explanation: engine.explainHex(
+        exp1.h3Index,
+        exp1.mode,
+        exp1.trip,
+        exp1.pinA,
+        exp1.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+
+    clickedH3Index = secondH3Index;
+    clickMap();
+    const exp2 = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: exp2.requestId,
+      explanation: engine.explainHex(
+        exp2.h3Index,
+        exp2.mode,
+        exp2.trip,
+        exp2.pinA,
+        exp2.pinB,
+      ),
+    });
+    el(".inspector-card__compare").click();
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Resize from desktop to mobile: only Comparison remains open; Inspector, Shortlist, and Filters are closed.
+    isMobile = true;
+    changeListeners.forEach((cb) => cb());
+
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(el(".mobile-search-slot").contains(el(".control-panel__search"))).toBe(
+      true,
+    );
+
+    // Resize back to desktop, reopen Inspector alongside Comparison, enter map-pick mode,
+    // resize to mobile, and cancel map-pick: still only ONE sheet remains open.
+    isMobile = false;
+    changeListeners.forEach((cb) => cb());
+
+    clickedH3Index = h3Index;
+    clickMap();
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+
+    isMobile = true;
+    changeListeners.forEach((cb) => cb());
+
+    el(".map-pick-banner__cancel").click();
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    const openSheets = [
+      !el("#comparison-tray").hidden,
+      !el("#inspector-card").hidden,
+      !el("#shortlist-drawer").hidden,
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ].filter(Boolean);
+    expect(openSheets).toHaveLength(1);
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el("#inspector-card").hidden).toBe(true);
+  });
+
+  it("restores keyboard focus to mobile quick chips and inspector close across mobile sheet actions", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
+    const compareChip = el('[data-mobile-chip="compare"]') as HTMLButtonElement;
+    const shortlistChip = el(
+      '[data-mobile-chip="shortlist"]',
+    ) as HTMLButtonElement;
+
+    // 1. Closing Shortlist on mobile returns focus to the Top areas quick chip.
+    shortlistChip.click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+    const shortlistClose = el(".shortlist-drawer__close") as HTMLButtonElement;
+    shortlistClose.focus();
+    shortlistClose.click();
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(document.activeElement).toBe(shortlistChip);
+
+    // 2. Picking a Shortlist row on mobile moves focus to .inspector-card__close once rendered.
+    shortlistChip.click();
+    const row = el(".shortlist-row") as HTMLButtonElement;
+    row.focus();
+    row.click();
+    const shortlistExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: shortlistExplain.requestId,
+      explanation: engine.explainHex(
+        shortlistExplain.h3Index,
+        shortlistExplain.mode,
+        shortlistExplain.trip,
+        shortlistExplain.pinA,
+        shortlistExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // Inspecting a hex and pinning it for comparison does NOT activate the Filters dot.
+    expect(
+      filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
+    ).toBe(true);
+    expect(filtersChip.getAttribute("aria-label")).toBe("Filters");
+
+    // Pin the inspected area so Compare chip appears, then open Comparison sheet.
+    el(".inspector-card__compare").click();
+    expect(compareChip.hidden).toBe(false);
+    expect(
+      filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
+    ).toBe(true);
+    expect(filtersChip.getAttribute("aria-label")).toBe("Filters");
+    compareChip.click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // 3. Closing Comparison on mobile returns focus to the Compare quick chip.
+    const comparisonClose = el(".comparison-tray__close") as HTMLButtonElement;
+    comparisonClose.focus();
+    comparisonClose.click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(document.activeElement).toBe(compareChip);
+
+    // 4. Clear All in Comparison on mobile hides Compare chip and returns focus to Filters quick chip.
+    compareChip.click();
+    const clearAllBtn = el(".comparison-tray__clear") as HTMLButtonElement;
+    clearAllBtn.focus();
+    clearAllBtn.click();
+    expect(el("#comparison-panel").hidden).toBe(true);
+    expect(compareChip.hidden).toBe(true);
+    expect(document.activeElement).toBe(filtersChip);
+
+    // 5. Closing Filters via header close button returns focus to Filters quick chip.
+    filtersChip.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    const filtersClose = el(
+      "#control-panel .header-action-btn--close",
+    ) as HTMLButtonElement;
+    filtersClose.focus();
+    filtersClose.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(document.activeElement).toBe(filtersChip);
+
+    // 6. Closing Inspector via header close button returns focus to Top areas quick chip.
+    shortlistChip.click();
+    const firstRow = el(".shortlist-row") as HTMLButtonElement;
+    firstRow.focus();
+    firstRow.click();
+    const inspectorCloseExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: inspectorCloseExplain.requestId,
+      explanation: engine.explainHex(
+        inspectorCloseExplain.h3Index,
+        inspectorCloseExplain.mode,
+        inspectorCloseExplain.trip,
+        inspectorCloseExplain.pinA,
+        inspectorCloseExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    const inspectorClose = el(".inspector-card__close") as HTMLButtonElement;
+    inspectorClose.focus();
+    inspectorClose.click();
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(document.activeElement).toBe(shortlistChip);
+
+    // 7. Closing Inspector via Escape while focused inside returns focus to Top areas quick chip.
+    shortlistChip.click();
+    const secondRow = el(".shortlist-row") as HTMLButtonElement;
+    secondRow.focus();
+    secondRow.click();
+    const inspectorEscapeExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: inspectorEscapeExplain.requestId,
+      explanation: engine.explainHex(
+        inspectorEscapeExplain.h3Index,
+        inspectorEscapeExplain.mode,
+        inspectorEscapeExplain.trip,
+        inspectorEscapeExplain.pinA,
+        inspectorEscapeExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    const inspectorEscapeFocus = el(
+      ".inspector-card__close",
+    ) as HTMLButtonElement;
+    inspectorEscapeFocus.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(document.activeElement).toBe(shortlistChip);
   });
 });

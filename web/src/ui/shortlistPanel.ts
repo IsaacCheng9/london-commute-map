@@ -10,6 +10,10 @@ import {
   type ResolvedAccessMode,
 } from "../worker/types";
 import { formatHousing } from "./housing";
+import {
+  attachSheetSwipeDismiss,
+  type SheetSwipeDismissHandle,
+} from "./sheetSwipe";
 
 export type ShortlistSortBy = "rent" | "commute";
 
@@ -38,6 +42,8 @@ export interface BuildTopAreasShortlistOptions {
 export interface ShortlistPanelHandlers {
   readonly onSelectArea: (area: ShortlistArea) => void;
   readonly onExpandChange?: (expanded: boolean) => void;
+  /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
+  readonly onRestoreFocus?: () => boolean;
 }
 
 export interface ShortlistPanelViewState {
@@ -236,8 +242,11 @@ export class ShortlistPanel {
   private readonly emptyEl: HTMLParagraphElement;
 
   private expanded = false;
+  private itemCount = 0;
   private sortBy: ShortlistSortBy = "rent";
   private view: ShortlistPanelViewState | null = null;
+  private readonly handleBar: HTMLDivElement;
+  private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
@@ -277,6 +286,13 @@ export class ShortlistPanel {
     this.drawerEl.className = "shortlist-drawer";
     this.drawerEl.setAttribute("aria-label", "Top areas");
     this.drawerEl.hidden = true;
+
+    this.handleBar = document.createElement("div");
+    this.handleBar.className = "sheet-handle shortlist-drawer__handle";
+    this.handleBar.setAttribute("aria-hidden", "true");
+    const handlePill = document.createElement("span");
+    handlePill.className = "mobile-handle";
+    this.handleBar.append(handlePill);
 
     const header = document.createElement("header");
     header.className = "shortlist-drawer__header";
@@ -336,8 +352,28 @@ export class ShortlistPanel {
     this.emptyEl.className = "shortlist-empty";
     this.emptyEl.hidden = true;
 
-    this.drawerEl.append(header, sortGroup, this.listEl, this.emptyEl);
+    this.drawerEl.append(
+      this.handleBar,
+      header,
+      sortGroup,
+      this.listEl,
+      this.emptyEl,
+    );
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
+
+    this.sheetSwipe = attachSheetSwipeDismiss({
+      sheetEl: this.drawerEl,
+      headerSelector: ".shortlist-drawer__handle, .shortlist-drawer__header",
+      isActive: () =>
+        this.expanded &&
+        !this.root.hidden &&
+        !this.drawerEl.hidden &&
+        window.getComputedStyle(this.handleBar).display !== "none",
+      onDismiss: () => {
+        const active = document.activeElement;
+        this.collapse(active instanceof Node && this.root.contains(active));
+      },
+    });
 
     // Close an expanded drawer on Escape without clobbering unrelated window
     // Escape handlers (inspector or map-pick mode). Ignore Escape if the
@@ -376,6 +412,14 @@ export class ShortlistPanel {
     this.recomputeAndRender();
   }
 
+  public isExpanded(): boolean {
+    return this.expanded;
+  }
+
+  public getItemCount(): number {
+    return this.itemCount;
+  }
+
   public expand(): void {
     if (this.expanded) {
       return;
@@ -386,6 +430,7 @@ export class ShortlistPanel {
   }
 
   public collapse(restoreFocus = false): void {
+    this.sheetSwipe.clearDrag();
     if (!this.expanded) {
       return;
     }
@@ -393,7 +438,9 @@ export class ShortlistPanel {
     this.syncExpandedState();
     this.handlers.onExpandChange?.(false);
     if (restoreFocus && !this.root.hidden) {
-      this.toggleBtn.focus();
+      if (!this.handlers.onRestoreFocus?.()) {
+        this.toggleBtn.focus();
+      }
     }
   }
 
@@ -407,6 +454,7 @@ export class ShortlistPanel {
   }
 
   public dispose(): void {
+    this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
   }
 
@@ -446,6 +494,7 @@ export class ShortlistPanel {
       rentBedrooms: this.view.rentBedrooms,
       sortBy: this.sortBy,
     });
+    this.itemCount = items.length;
 
     this.toggleLabelEl.textContent =
       this.view.loading && items.length === 0

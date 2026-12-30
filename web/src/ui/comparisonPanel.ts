@@ -25,12 +25,18 @@ import {
   isDirectWalkOnly,
   type TubeLineSlug,
 } from "./inspectorCard";
+import {
+  attachSheetSwipeDismiss,
+  type SheetSwipeDismissHandle,
+} from "./sheetSwipe";
 
 export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
   readonly onRemoveHex: (h3Index: string) => void;
   readonly onClearAll: () => void;
   readonly onToggleOpen: (open: boolean) => void;
+  /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
+  readonly onRestoreFocus?: () => boolean;
 }
 
 export interface ComparisonPanelViewState {
@@ -333,6 +339,8 @@ export class ComparisonPanel {
   private readonly clearBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly tableWrapEl: HTMLDivElement;
+  private readonly handleBar: HTMLDivElement;
+  private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private view: ComparisonPanelViewState | null = null;
   private pendingFocus:
@@ -374,6 +382,13 @@ export class ComparisonPanel {
     this.trayEl.setAttribute("aria-label", "Area comparison");
     this.trayEl.hidden = true;
 
+    this.handleBar = document.createElement("div");
+    this.handleBar.className = "sheet-handle comparison-tray__handle";
+    this.handleBar.setAttribute("aria-hidden", "true");
+    const handlePill = document.createElement("span");
+    handlePill.className = "mobile-handle";
+    this.handleBar.append(handlePill);
+
     const header = document.createElement("header");
     header.className = "comparison-tray__header";
 
@@ -408,7 +423,7 @@ export class ComparisonPanel {
     this.closeBtn.addEventListener("click", () => {
       this.handlers.onToggleOpen(false);
       if (!this.root.hidden) {
-        this.toggleBtn.focus();
+        this.focusToggle();
       }
     });
 
@@ -418,8 +433,27 @@ export class ComparisonPanel {
     this.tableWrapEl = document.createElement("div");
     this.tableWrapEl.className = "comparison-table-wrap";
 
-    this.trayEl.append(header, this.tableWrapEl);
+    this.trayEl.append(this.handleBar, header, this.tableWrapEl);
     this.root.replaceChildren(this.toggleBtn, this.trayEl);
+
+    this.sheetSwipe = attachSheetSwipeDismiss({
+      sheetEl: this.trayEl,
+      headerSelector: ".comparison-tray__handle, .comparison-tray__header",
+      isActive: () =>
+        Boolean(this.view?.open) &&
+        !this.root.hidden &&
+        !this.trayEl.hidden &&
+        window.getComputedStyle(this.handleBar).display !== "none",
+      onDismiss: () => {
+        const active = document.activeElement;
+        const focusInside =
+          active instanceof Node && this.root.contains(active);
+        this.handlers.onToggleOpen(false);
+        if (focusInside && !this.root.hidden) {
+          this.focusToggle();
+        }
+      },
+    });
 
     this.onWindowKeyDown = (event: KeyboardEvent) => {
       if (
@@ -437,7 +471,7 @@ export class ComparisonPanel {
           this.root.contains(document.activeElement);
         this.handlers.onToggleOpen(false);
         if (focusInside && !this.root.hidden) {
-          this.toggleBtn.focus();
+          this.focusToggle();
         }
       }
     };
@@ -467,6 +501,7 @@ export class ComparisonPanel {
     );
 
     if (hidden) {
+      this.sheetSwipe.clearDrag();
       this.trayEl.hidden = true;
       this.toggleBtn.setAttribute("aria-expanded", "false");
       this.toggleChevronEl.textContent = "\u25b4";
@@ -480,8 +515,9 @@ export class ComparisonPanel {
     this.trayEl.hidden = !view.open;
 
     if (!view.open) {
+      this.sheetSwipe.clearDrag();
       if (canRestoreFocus) {
-        this.toggleBtn.focus();
+        this.focusToggle();
       }
       return;
     }
@@ -520,7 +556,7 @@ export class ComparisonPanel {
       if (nextBtn) {
         nextBtn.focus();
       } else {
-        this.toggleBtn.focus();
+        this.focusToggle();
       }
       return;
     }
@@ -533,11 +569,19 @@ export class ComparisonPanel {
     if (matchingBtn) {
       matchingBtn.focus();
     } else {
-      this.toggleBtn.focus();
+      this.focusToggle();
     }
   }
 
+  private focusToggle(): void {
+    if (this.handlers.onRestoreFocus?.()) {
+      return;
+    }
+    this.toggleBtn.focus();
+  }
+
   public dispose(): void {
+    this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
   }
 

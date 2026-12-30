@@ -44,6 +44,8 @@ const ROUTE_STOPS_LAYER_ID = "route-overlay-stops";
 
 const LONDON_CENTER: [number, number] = [-0.118, 51.515];
 const LONDON_ZOOM = 10.1;
+const COMPACT_CONTROLS_MEDIA_QUERY =
+  "(max-width: 768px), (hover: none) and (pointer: coarse)";
 
 export type RoutePinSlot = "A" | "B";
 export type RouteLineKind = "transit" | "walk" | "transfer";
@@ -487,6 +489,12 @@ export class CommuteMapController {
   private pinBMarker: maplibregl.Marker | null = null;
   private pinALabelEl: HTMLSpanElement | null = null;
   private pinBLabelEl: HTMLSpanElement | null = null;
+  private attributionControl: maplibregl.AttributionControl | null = null;
+  private scaleControl: maplibregl.ScaleControl | null = null;
+  private compactQuery: MediaQueryList | null = null;
+  private compactControls = false;
+  private attributionObserver: MutationObserver | null = null;
+  private attributionAutoCollapsed = false;
 
   constructor(
     container: HTMLElement,
@@ -513,17 +521,22 @@ export class CommuteMapController {
     this.tooltipEl.hidden = true;
     this.container.appendChild(this.tooltipEl);
 
-    this.map.addControl(
-      new maplibregl.AttributionControl({ compact: false }),
-      "bottom-right",
-    );
+    this.compactQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia(COMPACT_CONTROLS_MEDIA_QUERY)
+        : null;
+    const isCompactViewport = this.compactQuery
+      ? this.compactQuery.matches
+      : typeof window !== "undefined" && window.innerWidth <= 768;
+
     this.map.addControl(
       new maplibregl.NavigationControl({ showCompass: false }),
       "top-right",
     );
-    this.map.addControl(
-      new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }),
-      "bottom-right",
+    this.mountBottomRightControls(isCompactViewport);
+    this.compactQuery?.addEventListener?.(
+      "change",
+      this.handleCompactQueryChange,
     );
 
     // Wait for the style only. "load" also waits for every basemap tile, so one
@@ -695,10 +708,94 @@ export class CommuteMapController {
   }
 
   public dispose(): void {
+    this.compactQuery?.removeEventListener?.(
+      "change",
+      this.handleCompactQueryChange,
+    );
+    this.disconnectAttributionObserver();
     this.pinAMarker?.remove();
     this.pinBMarker?.remove();
     this.tooltipEl.remove();
     this.map.remove();
+  }
+
+  private readonly handleCompactQueryChange = (
+    event: MediaQueryListEvent,
+  ): void => {
+    const nextCompact =
+      typeof event?.matches === "boolean"
+        ? event.matches
+        : Boolean(this.compactQuery?.matches);
+    if (nextCompact === this.compactControls) {
+      return;
+    }
+    this.mountBottomRightControls(nextCompact);
+  };
+
+  private mountBottomRightControls(compact: boolean): void {
+    this.compactControls = compact;
+    this.disconnectAttributionObserver();
+    if (this.attributionControl) {
+      this.map.removeControl(this.attributionControl);
+    }
+    if (this.scaleControl) {
+      this.map.removeControl(this.scaleControl);
+    }
+
+    this.attributionControl = new maplibregl.AttributionControl({ compact });
+    this.map.addControl(this.attributionControl, "bottom-right");
+    if (compact) {
+      this.scheduleCompactAttributionCollapse();
+    }
+
+    this.scaleControl = new maplibregl.ScaleControl({
+      maxWidth: compact ? 72 : 110,
+      unit: "metric",
+    });
+    this.map.addControl(this.scaleControl, "bottom-right");
+  }
+
+  private disconnectAttributionObserver(): void {
+    if (this.attributionObserver) {
+      this.attributionObserver.disconnect();
+      this.attributionObserver = null;
+    }
+  }
+
+  private collapseCompactAttributionOnce(): boolean {
+    if (this.attributionAutoCollapsed) {
+      return true;
+    }
+    const attrib = this.container.querySelector<HTMLElement>(
+      ".maplibregl-ctrl-attrib.maplibregl-compact",
+    );
+    if (!attrib) {
+      return false;
+    }
+    attrib.classList.remove("maplibregl-compact-show");
+    attrib.removeAttribute("open");
+    this.attributionAutoCollapsed = true;
+    this.disconnectAttributionObserver();
+    return true;
+  }
+
+  private scheduleCompactAttributionCollapse(): void {
+    this.attributionAutoCollapsed = false;
+    this.disconnectAttributionObserver();
+    if (this.collapseCompactAttributionOnce()) {
+      return;
+    }
+    if (typeof MutationObserver !== "undefined") {
+      this.attributionObserver = new MutationObserver(() => {
+        this.collapseCompactAttributionOnce();
+      });
+      this.attributionObserver.observe(this.container, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "open"],
+      });
+    }
   }
 
   private setupHexLayers(): void {

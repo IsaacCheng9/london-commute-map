@@ -1097,4 +1097,176 @@ describe("ShortlistPanel", () => {
 
     panel.dispose();
   });
+
+  it("supports handle/header swipe-to-dismiss, snap-back, horizontal abort, button exclusion, desktop no-op, and mid-drag hide cleanup", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const makePointer = (
+      type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+      clientY: number,
+      clientX = 180,
+      pointerId = 1,
+    ): PointerEvent =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        pointerId,
+        pointerType: "touch",
+        button: 0,
+      });
+
+    const onExpandChange = vi.fn();
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onExpandChange,
+    });
+    panel.update(makeViewState({ cells: sampleCells() }));
+    panel.expand();
+
+    const drawer = host.querySelector<HTMLElement>("#shortlist-drawer")!;
+    const handle = host.querySelector<HTMLElement>(".shortlist-drawer__handle")!;
+    const header = host.querySelector<HTMLElement>(".shortlist-drawer__header")!;
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+
+    // 1. Short slow drag snaps back without collapsing.
+    handle.dispatchEvent(makePointer("pointerdown", 300));
+    now += 300;
+    window.dispatchEvent(makePointer("pointermove", 324));
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(24px)");
+    now += 300;
+    window.dispatchEvent(makePointer("pointerup", 324));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    expect(panel.isExpanded()).toBe(true);
+
+    // 2. Horizontal drag aborts cleanly without dismissing.
+    now += 100;
+    handle.dispatchEvent(makePointer("pointerdown", 300, 180));
+    window.dispatchEvent(makePointer("pointermove", 302, 210));
+    window.dispatchEvent(makePointer("pointermove", 390, 210));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    window.dispatchEvent(makePointer("pointerup", 390, 210));
+    expect(panel.isExpanded()).toBe(true);
+
+    // 3. Interactive button inside header does not initiate drag.
+    closeBtn.dispatchEvent(makePointer("pointerdown", 300));
+    window.dispatchEvent(makePointer("pointermove", 390));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointer("pointerup", 390));
+    expect(panel.isExpanded()).toBe(true);
+
+    // 4. Desktop no-op when handle is hidden.
+    handle.style.display = "none";
+    header.dispatchEvent(makePointer("pointerdown", 300));
+    window.dispatchEvent(makePointer("pointermove", 390));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointer("pointerup", 390));
+    expect(panel.isExpanded()).toBe(true);
+
+    // 5. Header downward swipe past threshold collapses drawer.
+    handle.style.display = "flex";
+    now += 100;
+    header.dispatchEvent(makePointer("pointerdown", 300));
+    now += 50;
+    window.dispatchEvent(makePointer("pointermove", 370));
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(70px)");
+    window.dispatchEvent(makePointer("pointerup", 370));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    expect(panel.isExpanded()).toBe(false);
+
+    // 6. Mid-drag hide (mapPickActive) cleans up drag state and window listeners.
+    panel.expand();
+    handle.dispatchEvent(makePointer("pointerdown", 300));
+    window.dispatchEvent(makePointer("pointermove", 330));
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(30px)");
+    panel.update(makeViewState({ cells: sampleCells(), mapPickActive: true }));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+    window.dispatchEvent(makePointer("pointermove", 390));
+    expect(drawer.classList.contains("is-dragging")).toBe(false);
+    expect(drawer.style.transform).toBe("");
+
+    vi.restoreAllMocks();
+    panel.dispose();
+  });
+
+  it("restores focus via onRestoreFocus only when swipe-dismissing with focus inside the drawer", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const makePointer = (
+      type: "pointerdown" | "pointermove" | "pointerup",
+      clientY: number,
+    ): PointerEvent =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 180,
+        clientY,
+        pointerId: 1,
+        pointerType: "touch",
+        button: 0,
+      });
+
+    const mobileChip = document.createElement("button");
+    const outsideBtn = document.createElement("button");
+    document.body.append(mobileChip, outsideBtn);
+
+    const onRestoreFocus = vi.fn(() => {
+      mobileChip.focus();
+      return true;
+    });
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onRestoreFocus,
+    });
+    panel.update(makeViewState({ cells: sampleCells() }));
+
+    const handle = host.querySelector<HTMLElement>(".shortlist-drawer__handle")!;
+    const header = host.querySelector<HTMLElement>(".shortlist-drawer__header")!;
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+    handle.style.display = "flex";
+
+    try {
+      // Focus inside drawer -> swipe dismiss restores focus to visible mobile chip.
+      panel.expand();
+      closeBtn.focus();
+      expect(document.activeElement).toBe(closeBtn);
+      header.dispatchEvent(makePointer("pointerdown", 300));
+      now += 40;
+      window.dispatchEvent(makePointer("pointermove", 370));
+      window.dispatchEvent(makePointer("pointerup", 370));
+      expect(panel.isExpanded()).toBe(false);
+      expect(onRestoreFocus).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(mobileChip);
+
+      // Focus outside drawer -> swipe dismiss does not steal focus.
+      onRestoreFocus.mockClear();
+      panel.expand();
+      outsideBtn.focus();
+      now += 100;
+      header.dispatchEvent(makePointer("pointerdown", 300));
+      now += 40;
+      window.dispatchEvent(makePointer("pointermove", 370));
+      window.dispatchEvent(makePointer("pointerup", 370));
+      expect(panel.isExpanded()).toBe(false);
+      expect(onRestoreFocus).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(outsideBtn);
+    } finally {
+      mobileChip.remove();
+      outsideBtn.remove();
+      vi.restoreAllMocks();
+      panel.dispose();
+    }
+  });
 });
