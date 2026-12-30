@@ -849,7 +849,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = formatReliabilityLabel(mode);
-      // The other two explain themselves and would wrap on phones.
+      // Scheduled explains itself, and its hint would wrap on phones.
       if (mode === "p50" || mode === "p90") labelTh.dataset.hint = hints[mode];
       tr.append(labelTh);
 
