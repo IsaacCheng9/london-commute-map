@@ -2283,9 +2283,15 @@ fn transit_mode_bus_decode_display_and_invalid_upper_bound() {
     assert_eq!(TransitMode::Bus as u8, 5);
     assert_eq!(TransitMode::Bus.as_str(), "Bus");
     assert_eq!(TransitMode::Bus.to_string(), "Bus");
+    assert_eq!(TransitMode::from_u8(6), Ok(TransitMode::Tram));
+    assert_eq!(TransitMode::Tram as u8, 6);
+    assert_eq!(TransitMode::Tram.as_str(), "Tram");
+    assert_eq!(TransitMode::from_u8(7), Ok(TransitMode::RiverBus));
+    assert_eq!(TransitMode::RiverBus as u8, 7);
+    assert_eq!(TransitMode::RiverBus.as_str(), "River Bus");
     assert_eq!(
-        TransitMode::from_u8(6),
-        Err(SnapshotError::InvalidRouteMode { mode: 6 })
+        TransitMode::from_u8(8),
+        Err(SnapshotError::InvalidRouteMode { mode: 8 })
     );
     assert_eq!(
         TransitMode::from_u8(u8::MAX),
@@ -3270,5 +3276,242 @@ fn same_stop_transfer_buffer_handles_timestamp_underflow_and_overflow() {
         assert_eq!(res_none.durations[usize::from(dst_rail)], UNREACHABLE);
         assert_eq!(res_none.durations[usize::from(dst_bus)], UNREACHABLE);
         assert_reconstructed_invariants(&res_none, &target, &tt, &delays);
+    }
+}
+
+#[test]
+fn tram_and_river_bus_modes_round_trip_and_reject_mode_8() {
+    for (raw, mode, label) in [
+        (0u8, TransitMode::Tube, "Tube"),
+        (1u8, TransitMode::Elizabeth, "Elizabeth"),
+        (2u8, TransitMode::Overground, "Overground"),
+        (3u8, TransitMode::Dlr, "DLR"),
+        (4u8, TransitMode::NationalRail, "National Rail"),
+        (5u8, TransitMode::Bus, "Bus"),
+        (6u8, TransitMode::Tram, "Tram"),
+        (7u8, TransitMode::RiverBus, "River Bus"),
+    ] {
+        assert_eq!(TransitMode::from_u8(raw), Ok(mode));
+        assert_eq!(mode as u8, raw);
+        assert_eq!(mode.as_str(), label);
+        assert_eq!(mode.to_string(), label);
+    }
+    for invalid in [8u8, 9u8, 255u8] {
+        assert_eq!(
+            TransitMode::from_u8(invalid),
+            Err(SnapshotError::InvalidRouteMode { mode: invalid })
+        );
+    }
+
+    let mut b = TimetableBuilder::new();
+    let wim = b.add_stop("Wimbledon Tram");
+    let ecr = b.add_stop("East Croydon");
+    let wmp = b.add_stop("Westminster Pier");
+    let cwy = b.add_stop("Canary Wharf Pier");
+
+    let tram_route = b.add_route(
+        "Tram to East Croydon",
+        TransitMode::Tram,
+        10,
+        vec![wim, ecr],
+    );
+    b.add_trip(
+        tram_route,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![480, 505],
+        vec![480, 505],
+    );
+    let river_route = b.add_route(
+        "RB1 to Canary Wharf Pier",
+        TransitMode::RiverBus,
+        11,
+        vec![wmp, cwy],
+    );
+    b.add_trip(
+        river_route,
+        WINDOW_WEEKDAY_AM,
+        NO_DELAY_PROFILE,
+        vec![490, 515],
+        vec![490, 515],
+    );
+
+    let tt = b.build().expect("valid tram and river bus timetable");
+    let bytes = tt.to_bytes().expect("serialise LCMT v1");
+    let decoded = Timetable::from_bytes(&bytes).expect("decode LCMT v1");
+    assert_eq!(decoded, tt);
+    assert_eq!(decoded.route_transit_mode(0), TransitMode::Tram);
+    assert_eq!(decoded.route_transit_mode(1), TransitMode::RiverBus);
+
+    // Mutate route 0 mode to 8 and confirm binary validation rejects it.
+    let mut corrupt = tt;
+    corrupt.route_mode[0] = 8;
+    assert_eq!(
+        corrupt.validate(),
+        Err(SnapshotError::InvalidRouteMode { mode: 8 })
+    );
+}
+
+#[test]
+fn raptor_routes_over_tram_and_river_bus_with_mode_transfer_buffers() {
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+
+    // 1. Tram uses the 1-min rail buffer (SAME_STOP_RAIL_TRANSFER_MINS):
+    //    Tube -> Tram with a 0-min gap fails, 1-min gap succeeds in both
+    //    DepartAfter and ArriveBy.
+    {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin");
+        let mid = b.add_stop("Wimbledon");
+        let dest_tight = b.add_stop("Mitcham");
+        let dest_ok = b.add_stop("East Croydon");
+
+        let tube = b.add_route("District line", TransitMode::Tube, 1, vec![origin, mid]);
+        b.add_trip(
+            tube,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![480, 490],
+            vec![480, 490],
+        );
+
+        let tram_0m = b.add_route("Tram 0m", TransitMode::Tram, 2, vec![mid, dest_tight]);
+        b.add_trip(
+            tram_0m,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![490, 505],
+            vec![490, 505],
+        );
+
+        let tram_1m = b.add_route("Tram 1m", TransitMode::Tram, 3, vec![mid, dest_ok]);
+        b.add_trip(
+            tram_1m,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![491, 506],
+            vec![491, 506],
+        );
+
+        let tt = b.build().unwrap();
+
+        let fwd = run_raptor(
+            &tt,
+            &RaptorQuery::depart_after(&[origin], 480, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(fwd.durations[usize::from(dest_tight)], UNREACHABLE);
+        assert_eq!(fwd.durations[usize::from(dest_ok)], 26);
+        let fwd_legs = fwd.reconstruct_legs(dest_ok, &tt, &delays);
+        assert_eq!(fwd_legs.len(), 2);
+        assert_eq!(fwd_legs[0].mode, Some(TransitMode::Tube));
+        assert_eq!(fwd_legs[1].mode, Some(TransitMode::Tram));
+        assert_reconstructed_invariants(&fwd, &[origin], &tt, &delays);
+
+        let rev_tight = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&[dest_tight], 510, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(rev_tight.durations[usize::from(origin)], UNREACHABLE);
+
+        let rev_ok = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&[dest_ok], 510, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(rev_ok.best_times[usize::from(origin)], 480);
+        let rev_legs = rev_ok.reconstruct_legs(origin, &tt, &delays);
+        assert_eq!(rev_legs.len(), 2);
+        assert_eq!(rev_legs[0].mode, Some(TransitMode::Tube));
+        assert_eq!(rev_legs[1].mode, Some(TransitMode::Tram));
+        assert_reconstructed_invariants(&rev_ok, &[dest_ok], &tt, &delays);
+    }
+
+    // 2. RiverBus uses the 3-min surface-boarding buffer
+    //    (SAME_STOP_BUS_TRANSFER_MINS): Tram -> RiverBus and RiverBus -> Tube
+    //    with a 2-min gap fail, while a 3-min gap succeeds in both
+    //    DepartAfter and ArriveBy.
+    for (first_mode, second_mode) in [
+        (TransitMode::Tram, TransitMode::RiverBus),
+        (TransitMode::RiverBus, TransitMode::Tube),
+        (TransitMode::RiverBus, TransitMode::RiverBus),
+    ] {
+        let mut b = TimetableBuilder::new();
+        let origin = b.add_stop("Origin Pier");
+        let mid = b.add_stop("Interchange Pier");
+        let dest_2m = b.add_stop("Tight Pier");
+        let dest_3m = b.add_stop("Reachable Pier");
+
+        let leg1 = b.add_route("Leg 1", first_mode, 1, vec![origin, mid]);
+        b.add_trip(
+            leg1,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![500, 510],
+            vec![500, 510],
+        );
+
+        let leg2_tight = b.add_route("Leg 2 Tight", second_mode, 2, vec![mid, dest_2m]);
+        b.add_trip(
+            leg2_tight,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![512, 525],
+            vec![512, 525],
+        );
+
+        let leg2_ok = b.add_route("Leg 2 OK", second_mode, 3, vec![mid, dest_3m]);
+        b.add_trip(
+            leg2_ok,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![513, 526],
+            vec![513, 526],
+        );
+
+        let tt = b.build().unwrap();
+
+        let fwd = run_raptor(
+            &tt,
+            &RaptorQuery::depart_after(&[origin], 500, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(fwd.durations[usize::from(dest_2m)], UNREACHABLE);
+        assert_eq!(fwd.durations[usize::from(dest_3m)], 26);
+        let fwd_legs = fwd.reconstruct_legs(dest_3m, &tt, &delays);
+        assert_eq!(fwd_legs.len(), 2);
+        assert_eq!(fwd_legs[0].mode, Some(first_mode));
+        assert_eq!(fwd_legs[1].mode, Some(second_mode));
+        assert_reconstructed_invariants(&fwd, &[origin], &tt, &delays);
+
+        let rev_2m = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&[dest_2m], 530, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(rev_2m.durations[usize::from(origin)], UNREACHABLE);
+
+        let rev_3m = run_raptor(
+            &tt,
+            &RaptorQuery::arrive_by(&[dest_3m], 530, WINDOW_WEEKDAY_AM),
+            None,
+        )
+        .unwrap();
+        assert_eq!(rev_3m.best_times[usize::from(origin)], 500);
+        let rev_legs = rev_3m.reconstruct_legs(origin, &tt, &delays);
+        assert_eq!(rev_legs.len(), 2);
+        assert_eq!(rev_legs[0].mode, Some(first_mode));
+        assert_eq!(rev_legs[1].mode, Some(second_mode));
+        assert_reconstructed_invariants(&rev_3m, &[dest_3m], &tt, &delays);
     }
 }

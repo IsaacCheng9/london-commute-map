@@ -2407,3 +2407,73 @@ def test_calibrated_bus_delay_profiles_and_append() -> None:
         WINDOW_SATURDAY_LATE,
         WINDOW_WEEKDAY_PM,
     ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("tram", "Tram"),
+        ("Tram", "Tram"),
+        ("TRM", "Tram"),
+        ("Tramlink", "Tram"),
+        ("london trams", "Tram"),
+        ("London Trams", "Tram"),
+        ("london_trams", "Tram"),
+        ("river_bus", "River Bus"),
+        ("river-bus", "River Bus"),
+        ("river bus", "River Bus"),
+        ("River Bus", "River Bus"),
+        ("Thames Clippers", "River Bus"),
+        ("Uber Boat", "River Bus"),
+        ("RB1", "River Bus"),
+        ("rb2", "River Bus"),
+        ("RB3", "River Bus"),
+        ("RB4", "River Bus"),
+        ("RB5", "River Bus"),
+        ("RB6", "River Bus"),
+        ("RB1X", "River Bus"),
+    ],
+)
+def test_normalize_tram_and_river_bus_line_names(raw: str, expected: str) -> None:
+    """Normalise Tram and River Bus aliases to canonical profile names."""
+    assert normalize_line_name(raw) == expected
+
+
+def test_tram_and_river_bus_ejt_operated_and_fallback_priors(
+    tmp_path: Path,
+) -> None:
+    """Match TfL EJT/operated rows and supply conservative fallback priors."""
+    ejt_csv = tmp_path / "ejt.csv"
+    ejt_csv.write_text(
+        "line,ejt_mins,operated_pct\nLondon Trams,1.9,98.2\nRB1,2.8,97.5\n",
+        encoding="utf-8",
+    )
+    ejt_profiles = load_ejt_profiles(ejt_csv)
+    assert set(ejt_profiles) == {"Tram", "River Bus"}
+    assert ejt_profiles["Tram"].p_cancel_bps == 180
+    assert ejt_profiles["River Bus"].p_cancel_bps == 250
+
+    wide_op_csv = tmp_path / "operated.csv"
+    wide_op_csv.write_text(
+        "period,Victoria,London Trams,River Bus\nP01 2026/27,96.5,98.0,97.0\n",
+        encoding="utf-8",
+    )
+    operated = load_tfl_operated_pct(wide_op_csv)
+    assert operated == {"River Bus": 97.0, "Tram": 98.0, "Victoria": 96.5}
+
+    # Verify fallback priors round-trip via LCMD v1 and append idempotently.
+    priors = delays.tram_and_river_bus_delay_profiles()
+    assert [p.line for p in priors] == ["Tram", "River Bus"]
+    assert all(p.window_mask == WINDOW_ALL for p in priors)
+    parsed = parse_delays_binary(serialize_delays(priors))
+    assert parsed.num_profiles == 2
+    assert parsed.p_cancel_bps == (150, 200)
+    assert parsed.delay_quantiles_s[0][6] > parsed.delay_quantiles_s[0][2] > 0
+    assert parsed.delay_quantiles_s[1][6] > parsed.delay_quantiles_s[1][2] > 0
+
+    existing_tram = ejt_profiles["Tram"]
+    appended = delays.append_tram_and_river_bus_delay_profiles((existing_tram,))
+    assert len(appended) == 2
+    assert appended[0] == existing_tram
+    assert appended[1].line == "River Bus"
+    assert appended[1].source == "tfl_river_bus_prior"

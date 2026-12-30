@@ -60,6 +60,8 @@ pub enum TransitMode {
     Dlr = 3,
     NationalRail = 4,
     Bus = 5,
+    Tram = 6,
+    RiverBus = 7,
 }
 
 impl TransitMode {
@@ -72,6 +74,8 @@ impl TransitMode {
             3 => Ok(Self::Dlr),
             4 => Ok(Self::NationalRail),
             5 => Ok(Self::Bus),
+            6 => Ok(Self::Tram),
+            7 => Ok(Self::RiverBus),
             other => Err(SnapshotError::InvalidRouteMode { mode: other }),
         }
     }
@@ -85,6 +89,8 @@ impl TransitMode {
             Self::Dlr => "DLR",
             Self::NationalRail => "National Rail",
             Self::Bus => "Bus",
+            Self::Tram => "Tram",
+            Self::RiverBus => "River Bus",
         }
     }
 }

@@ -403,7 +403,7 @@ fn timetable_bytes_report_exact_corruption() {
             (50, &[1, 0], out_of_bounds("stop_routes", 1, 1, 1)),
             (52, &[1], bad_csr("route_stop_offsets", NONZERO_START)),
             (60, &[1], bad_csr("route_trip_offsets", NONZERO_START)),
-            (68, &[6], SnapshotError::InvalidRouteMode { mode: 6 }),
+            (68, &[8], SnapshotError::InvalidRouteMode { mode: 8 }),
             (73, &[2, 0], out_of_bounds("route_stops", 1, 2, 2)),
             (75, &[1], bad_csr("trip_stop_time_offsets", NONZERO_START)),
             (
@@ -487,11 +487,18 @@ fn timetable_bytes_report_exact_corruption() {
         })
     );
 
-    // Route mode byte 5 decodes as TransitMode::Bus.
-    let mut bus_bytes = valid;
-    bus_bytes[68] = 5;
-    let bus_tt = Timetable::from_bytes(&bus_bytes).expect("mode byte 5 must decode as Bus");
-    assert_eq!(bus_tt.route_transit_mode(0), TransitMode::Bus);
+    // Route mode bytes 5..=7 decode as Bus, Tram, and RiverBus.
+    for (byte, expected_mode) in [
+        (5u8, TransitMode::Bus),
+        (6u8, TransitMode::Tram),
+        (7u8, TransitMode::RiverBus),
+    ] {
+        let mut mode_bytes = valid.clone();
+        mode_bytes[68] = byte;
+        let decoded = Timetable::from_bytes(&mode_bytes)
+            .expect("mode bytes 5..=7 must decode to Bus, Tram, and RiverBus");
+        assert_eq!(decoded.route_transit_mode(0), expected_mode);
+    }
 }
 
 fn build_trip(arrivals: Vec<u16>, departures: Vec<u16>) -> Result<Timetable, SnapshotError> {

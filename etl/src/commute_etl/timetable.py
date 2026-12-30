@@ -38,6 +38,11 @@ MODES: dict[str, int] = {
     "National Rail": 4,
     "bus": 5,
     "Bus": 5,
+    "tram": 6,
+    "Tram": 6,
+    "river_bus": 7,
+    "river-bus": 7,
+    "River Bus": 7,
 }
 NO_DELAY_PROFILE = 0xFFFF
 NOT_SERVED = 0xFFFF
@@ -335,10 +340,11 @@ def _lookup_station_override(
 def _platform_access_mins(station_name: str, line_or_group: str) -> int:
     """Estimate entrance-to-platform walk time in whole minutes.
 
-    Sub-surface, DLR, Overground, and National Rail platforms default to 1 min.
-    Platforms on deep-level Tube lines and the Elizabeth line (including their
-    surface stations) default to 2 min, with 3-5 min overrides at deep-level
-    stations with long escalators, deep lifts, or large multi-level hubs.
+    Sub-surface, DLR, Overground, National Rail, Tram, and River Bus
+    platforms/piers default to 1 min (`_SURFACE_ACCESS_MINS`). Platforms on
+    deep-level Tube lines and the Elizabeth line (including their surface
+    stations) default to 2 min, with 3-5 min overrides at deep-level stations
+    with long escalators, deep lifts, or large multi-level hubs.
 
     Args:
         station_name: Station name for the entrance.
@@ -584,7 +590,9 @@ def _build_rail_network(
         route = routes.get((line, stops))
         if route is None:
             mode_code = MODES[trip["mode"][0]]
-            name = line if line == "DLR" or mode_code in {2, 4} else f"{line} line"
+            name = (
+                line if line == "DLR" or mode_code in {2, 4, 6, 7} else f"{line} line"
+            )
             route = routes[line, stops] = Route(
                 name=f"{name} to {trip['station_name'][-1]}",
                 mode=mode_code,

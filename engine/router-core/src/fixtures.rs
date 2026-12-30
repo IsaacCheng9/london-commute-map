@@ -1089,22 +1089,28 @@ pub fn build_benchmark_fixture(
 
         let leg_mins: u16 = match mode {
             TransitMode::Tube | TransitMode::Dlr => 2,
-            TransitMode::Overground | TransitMode::Elizabeth | TransitMode::Bus => 3,
-            TransitMode::NationalRail => 4,
+            TransitMode::Overground
+            | TransitMode::Elizabeth
+            | TransitMode::Bus
+            | TransitMode::Tram => 3,
+            TransitMode::NationalRail | TransitMode::RiverBus => 4,
         };
         let offsets: Vec<u16> = (0..stops.len()).map(|i| (i as u16) * leg_mins).collect();
         let headway: u16 = match mode {
             TransitMode::Tube | TransitMode::Dlr => 5,
             TransitMode::Elizabeth => 6,
-            TransitMode::Bus => 8,
+            TransitMode::Bus | TransitMode::Tram => 8,
             TransitMode::Overground => 10,
-            TransitMode::NationalRail => 12,
+            TransitMode::NationalRail | TransitMode::RiverBus => 12,
         };
         let profile_id = match mode {
             TransitMode::Tube => (c % 2) as u16,
             TransitMode::Dlr => 0,
             TransitMode::Elizabeth => 2,
-            TransitMode::Overground | TransitMode::Bus => 3,
+            TransitMode::Overground
+            | TransitMode::Bus
+            | TransitMode::Tram
+            | TransitMode::RiverBus => 3,
             TransitMode::NationalRail => (4 + (c % 2)) as u16,
         };
         let line_id = (c + 1) as u16;
