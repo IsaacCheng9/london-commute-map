@@ -19,7 +19,7 @@ import {
 } from "./state/appState";
 import { parseUrlState, writeUrlState } from "./state/urlState";
 import { ComparisonPanel } from "./ui/comparisonPanel";
-import { ControlPanel, hasNonDefaultState } from "./ui/controlPanel";
+import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { ShortlistPanel, type ShortlistArea } from "./ui/shortlistPanel";
@@ -173,6 +173,37 @@ function bootstrap(): void {
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
     inspectorCard.hide();
+  }
+
+  function toggleMobileFiltersSheet(): void {
+    const nextExpanded = !state.mobileSheetExpanded;
+    if (nextExpanded) {
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+    }
+    setState({
+      mobileSheetExpanded: nextExpanded,
+      ...(nextExpanded && state.comparisonOpen
+        ? { comparisonOpen: false }
+        : {}),
+    });
+    refreshControlPanel();
+  }
+
+  function setComparisonOpen(open: boolean): void {
+    if (open) {
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+      dismissInspectorForMobileSheet();
+      setState({
+        comparisonOpen: true,
+        ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+      });
+    } else {
+      setState({ comparisonOpen: false });
+    }
+    refreshControlPanel();
   }
 
   const mapController = new CommuteMapController(
@@ -341,19 +372,7 @@ function bootstrap(): void {
       refreshControlPanel();
     },
     onToggleMobileSheet: () => {
-      const nextExpanded = !state.mobileSheetExpanded;
-      if (nextExpanded) {
-        shortlistPanel.collapse();
-        coverageBadge.closePopover();
-        dismissInspectorForMobileSheet();
-      }
-      setState({
-        mobileSheetExpanded: nextExpanded,
-        ...(nextExpanded && state.comparisonOpen
-          ? { comparisonOpen: false }
-          : {}),
-      });
-      refreshControlPanel();
+      toggleMobileFiltersSheet();
     },
     onShareLink: async () => {
       writeUrlState(state);
@@ -494,18 +513,7 @@ function bootstrap(): void {
       }
     },
     onToggleOpen: (open: boolean) => {
-      if (open) {
-        shortlistPanel.collapse();
-        coverageBadge.closePopover();
-        dismissInspectorForMobileSheet();
-        setState({
-          comparisonOpen: true,
-          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-        });
-      } else {
-        setState({ comparisonOpen: false });
-      }
-      refreshControlPanel();
+      setComparisonOpen(open);
     },
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
@@ -587,19 +595,7 @@ function bootstrap(): void {
     mobileFiltersDot,
   );
   mobileFiltersChip.addEventListener("click", () => {
-    const nextExpanded = !state.mobileSheetExpanded;
-    if (nextExpanded) {
-      shortlistPanel.collapse();
-      coverageBadge.closePopover();
-      dismissInspectorForMobileSheet();
-    }
-    setState({
-      mobileSheetExpanded: nextExpanded,
-      ...(nextExpanded && state.comparisonOpen
-        ? { comparisonOpen: false }
-        : {}),
-    });
-    refreshControlPanel();
+    toggleMobileFiltersSheet();
   });
 
   const mobileCompareChip = document.createElement("button");
@@ -614,19 +610,7 @@ function bootstrap(): void {
     if (state.comparedHexIds.length === 0) {
       return;
     }
-    const nextOpen = !state.comparisonOpen;
-    if (nextOpen) {
-      shortlistPanel.collapse();
-      coverageBadge.closePopover();
-      dismissInspectorForMobileSheet();
-      setState({
-        comparisonOpen: true,
-        ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-      });
-    } else {
-      setState({ comparisonOpen: false });
-    }
-    refreshControlPanel();
+    setComparisonOpen(!state.comparisonOpen);
   });
 
   const mobileHorizonChip = document.createElement("button");
@@ -808,7 +792,7 @@ function bootstrap(): void {
     const shortlistOpen = shortlistPanel.isExpanded();
     const inspectorOpen = state.explanation !== null;
     const comparisonOpen = state.comparisonOpen && !mapPickActive;
-    const nonDefault = hasNonDefaultState(state);
+    const filtersActive = hasNonDefaultFilters(state);
 
     bannerHost.classList.toggle(
       "app-shell--mobile-sheet-active",
@@ -820,10 +804,10 @@ function bootstrap(): void {
       "aria-expanded",
       String(state.mobileSheetExpanded),
     );
-    mobileFiltersDot.hidden = !nonDefault;
+    mobileFiltersDot.hidden = !filtersActive;
     mobileFiltersChip.setAttribute(
       "aria-label",
-      nonDefault ? "Filters (active)" : "Filters",
+      filtersActive ? "Filters (active)" : "Filters",
     );
 
     const compareCount = state.comparedHexIds.length;

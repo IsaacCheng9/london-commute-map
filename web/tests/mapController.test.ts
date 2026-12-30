@@ -6,6 +6,7 @@ const mockState = vi.hoisted(() => {
   const attributionCalls: Array<{ compact?: boolean } | undefined> = [];
   const scaleCalls: Array<{ maxWidth?: number; unit?: string } | undefined> =
     [];
+  const removedControls: unknown[] = [];
   const onceListeners = new Map<string, Array<(event: unknown) => void>>();
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
 
@@ -31,6 +32,7 @@ const mockState = vi.hoisted(() => {
   return {
     attributionCalls,
     scaleCalls,
+    removedControls,
     onceListeners,
     getMountAttributionMode: () => mountAttributionMode,
     setMountAttributionMode: (mode: "immediate" | "deferred") => {
@@ -84,6 +86,7 @@ vi.mock("maplibre-gl", () => ({
       }
 
       removeControl(control: unknown) {
+        mockState.removedControls.push(control);
         if (
           control instanceof mockState.MockAttributionControl &&
           control.element
@@ -138,6 +141,7 @@ describe("CommuteMapController attribution and scale controls", () => {
   beforeEach(() => {
     mockState.attributionCalls.length = 0;
     mockState.scaleCalls.length = 0;
+    mockState.removedControls.length = 0;
     mockState.onceListeners.clear();
     mockState.setMountAttributionMode("immediate");
     container = document.createElement("div");
@@ -242,5 +246,85 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(attrib.hasAttribute("open")).toBe(true);
 
     controller.dispose();
+  });
+
+  it("matches coarse-pointer viewports and dynamically swaps compact attribution on media query changes", () => {
+    let matchesCompact = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const queriedMedia: string[] = [];
+    const removeEventListener = vi.fn(
+      (_event: string, cb: (event: MediaQueryListEvent) => void) => {
+        changeListeners.delete(cb);
+      },
+    );
+
+    vi.stubGlobal("matchMedia", (query: string) => {
+      queriedMedia.push(query);
+      return {
+        get matches() {
+          return matchesCompact;
+        },
+        media: query,
+        addEventListener: (
+          _event: string,
+          cb: (event: MediaQueryListEvent) => void,
+        ) => {
+          changeListeners.add(cb);
+        },
+        removeEventListener,
+      };
+    });
+
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    expect(queriedMedia).toContain("(max-width: 768px), (pointer: coarse)");
+    expect(mockState.attributionCalls).toEqual([{ compact: false }]);
+    expect(mockState.scaleCalls).toEqual([{ maxWidth: 110, unit: "metric" }]);
+
+    // Rotating to portrait / matching compact query swaps to compact attribution and collapses immediately.
+    matchesCompact = true;
+    for (const cb of changeListeners) {
+      cb({ matches: true } as MediaQueryListEvent);
+    }
+    expect(mockState.removedControls).toHaveLength(2);
+    expect(mockState.attributionCalls).toEqual([
+      { compact: false },
+      { compact: true },
+    ]);
+    expect(mockState.scaleCalls).toEqual([
+      { maxWidth: 110, unit: "metric" },
+      { maxWidth: 72, unit: "metric" },
+    ]);
+    const compactAttrib = container.querySelector<HTMLElement>(
+      ".maplibregl-ctrl-attrib",
+    )!;
+    expect(compactAttrib.classList.contains("maplibregl-compact")).toBe(true);
+    expect(compactAttrib.classList.contains("maplibregl-compact-show")).toBe(
+      false,
+    );
+    expect(compactAttrib.hasAttribute("open")).toBe(false);
+
+    // Switching back to desktop swaps back to non-compact attribution.
+    matchesCompact = false;
+    for (const cb of changeListeners) {
+      cb({ matches: false } as MediaQueryListEvent);
+    }
+    expect(mockState.attributionCalls).toEqual([
+      { compact: false },
+      { compact: true },
+      { compact: false },
+    ]);
+    const desktopAttrib = container.querySelector<HTMLElement>(
+      ".maplibregl-ctrl-attrib",
+    )!;
+    expect(desktopAttrib.classList.contains("maplibregl-compact")).toBe(false);
+    expect(desktopAttrib.hasAttribute("open")).toBe(true);
+
+    controller.dispose();
+    expect(removeEventListener).toHaveBeenCalledTimes(1);
+    expect(changeListeners.size).toBe(0);
   });
 });

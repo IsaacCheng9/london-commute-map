@@ -6462,9 +6462,19 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(false);
     expect(document.activeElement).toBe(el(".inspector-card__close"));
 
+    // Inspecting a hex and pinning it for comparison does NOT activate the Filters dot.
+    expect(
+      filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
+    ).toBe(true);
+    expect(filtersChip.getAttribute("aria-label")).toBe("Filters");
+
     // Pin the inspected area so Compare chip appears, then open Comparison sheet.
     el(".inspector-card__compare").click();
     expect(compareChip.hidden).toBe(false);
+    expect(
+      filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
+    ).toBe(true);
+    expect(filtersChip.getAttribute("aria-label")).toBe("Filters");
     compareChip.click();
     expect(el("#comparison-tray").hidden).toBe(false);
 

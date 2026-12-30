@@ -4,6 +4,7 @@ import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   ControlPanel,
+  hasNonDefaultFilters,
   hasNonDefaultState,
   type ControlPanelHandlers,
 } from "../src/ui/controlPanel";
@@ -736,8 +737,27 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect(mobileTitle.textContent).toBe("Filters");
       expect(mobileTitle.hasAttribute("aria-hidden")).toBe(false);
       expect(mobileMediaCss).toMatch(
-        /\.map-canvas\s+\.maplibregl-ctrl-bottom-right\s*\{[^}]*inset:\s*auto\s+10px\s+calc\(56px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)\s+auto/,
+        /\.map-canvas\s+\.maplibregl-ctrl-bottom-right\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*calc\(56px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/,
       );
+      expect(mobileMediaCss).toMatch(
+        /\.mobile-top-chrome\s*\{[^}]*left:\s*env\(safe-area-inset-left,\s*0px\)[^}]*right:\s*env\(safe-area-inset-right,\s*0px\)/,
+      );
+      expect(mobileMediaCss).toMatch(
+        /\.control-panel\.control-panel--expanded\s*\{[^}]*padding-left:\s*env\(safe-area-inset-left,\s*0px\)[^}]*padding-right:\s*env\(safe-area-inset-right,\s*0px\)/,
+      );
+      expect(mobileMediaCss).toMatch(
+        /\.inspector-card\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/,
+      );
+      expect(mobileMediaCss).toMatch(
+        /\.control-panel--expanded\s+\.control-panel__header\s*\{[^}]*touch-action:\s*none/,
+      );
+      expect(stylesCss).toMatch(
+        /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\.shortlist-drawer\s*\{[^}]*padding:\s*8px 10px/,
+      );
+      const shortHeightMatch = stylesCss.match(
+        /@media\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n\}\n/,
+      );
+      expect(shortHeightMatch?.[1]).not.toMatch(/padding:\s*8px 10px/);
       const closeBtn = container.querySelector<HTMLButtonElement>(
         ".header-action-btn--close",
       )!;
@@ -1393,7 +1413,60 @@ describe("ControlPanel mobile bottom sheet", () => {
       comparedHexIds: ["89194ad1683ffff"],
     };
     expect(hasNonDefaultState(comparedOnlyState)).toBe(true);
+    expect(hasNonDefaultFilters(comparedOnlyState)).toBe(false);
+    expect(
+      hasNonDefaultFilters({ ...state, selectedHexId: "89194ad1683ffff" }),
+    ).toBe(false);
+    expect(hasNonDefaultFilters({ ...state, maxCutoffMins: 45 })).toBe(true);
     panel.update(comparedOnlyState, EMPTY_SUMMARY);
     expect(resetBtn.disabled).toBe(false);
+  });
+
+  it("collapses an expanded mobile Filters sheet by dragging .control-panel__header while ignoring header buttons", () => {
+    const { container, handlers, bodyEl } = createPanel({
+      mobileSheetExpanded: true,
+    });
+    const headerEl = container.querySelector<HTMLElement>(
+      ".control-panel__header",
+    )!;
+    const mobileTitle = container.querySelector<HTMLElement>(
+      ".control-panel__mobile-title",
+    )!;
+    const shareBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+
+    // Interactive header buttons do not initiate drag.
+    shareBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 160 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 240 }));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 240 }));
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+    // Dragging the expanded header collapses even when the sheet body is scrolled.
+    bodyEl.scrollTop = 48;
+    mobileTitle.dispatchEvent(pointerEvent("pointerdown", { clientY: 160 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 220 }));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(60px)");
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 220 }));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+    expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+
+    // Header drag does nothing when collapsed.
+    const collapsed = createPanel({ mobileSheetExpanded: false });
+    const collapsedHeader = collapsed.container.querySelector<HTMLElement>(
+      ".control-panel__header",
+    )!;
+    collapsedHeader.dispatchEvent(
+      pointerEvent("pointerdown", { clientY: 700 }),
+    );
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 620 }));
+    expect(collapsed.container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 620 }));
+    expect(collapsed.handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+
+    expect(headerEl).not.toBeNull();
   });
 });

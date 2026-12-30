@@ -49,11 +49,12 @@ const COLLAPSED_DRAG_MIN_Y = -56;
 const COLLAPSED_DRAG_MAX_Y = 24;
 const EXPANDED_DRAG_MAX_Y = 96;
 const SUPPRESS_CLICK_TIMEOUT_MS = 400;
+const NON_DRAG_HEADER_SELECTOR = "button, a, input, select, textarea";
 const NON_DRAG_BODY_SELECTOR =
   "input, select, textarea, button, a, label, [contenteditable='true']";
 
 interface SheetDragState {
-  readonly source: "toggle" | "body";
+  readonly source: "toggle" | "header" | "body";
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
@@ -143,8 +144,11 @@ function isSamePinInput(a: PinInput, b: PinInput): boolean {
   return a.hubId !== undefined && a.hubId === b.hubId;
 }
 
-/** Return true when any URL-synced setting differs from initial defaults. */
-export function hasNonDefaultState(state: AppState): boolean {
+/**
+ * Return true when any filter, horizon, overlay, or workplace setting differs
+ * from initial defaults (excluding hex selection and comparison pins).
+ */
+export function hasNonDefaultFilters(state: AppState): boolean {
   return (
     state.mode !== DEFAULT_APP_STATE.mode ||
     state.trip !== DEFAULT_APP_STATE.trip ||
@@ -161,7 +165,14 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
     // Omit pinB: it is only active when coupleMode is enabled (default false).
     state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
-    !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA) ||
+    !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA)
+  );
+}
+
+/** Return true when any URL-synced setting differs from initial defaults. */
+export function hasNonDefaultState(state: AppState): boolean {
+  return (
+    hasNonDefaultFilters(state) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
     state.comparedHexIds.length > 0
   );
@@ -213,6 +224,7 @@ export class ControlPanel {
   public readonly searchContainer: HTMLDivElement;
 
   private readonly sheetToggleBtn: HTMLButtonElement;
+  private readonly headerEl: HTMLElement;
   private readonly mobileCountEl: HTMLSpanElement;
   private readonly mobileSummaryEl: HTMLSpanElement;
   private readonly mobileCloseBtn: HTMLButtonElement;
@@ -334,8 +346,9 @@ export class ControlPanel {
     this.sheetToggleBtn.append(mobileHandle, mobileToggleRow);
     this.sheetToggleBtn.addEventListener("click", this.handleToggleClick);
 
-    const header = document.createElement("header");
-    header.className = "control-panel__header";
+    this.headerEl = document.createElement("header");
+    this.headerEl.className = "control-panel__header";
+    const header = this.headerEl;
 
     const titleRow = document.createElement("div");
     titleRow.className = "header-title-row";
@@ -851,6 +864,10 @@ export class ControlPanel {
         "pointerdown",
         this.handleTogglePointerDown,
       );
+      this.headerEl.addEventListener(
+        "pointerdown",
+        this.handleHeaderPointerDown,
+      );
       this.sheetBody.addEventListener(
         "pointerdown",
         this.handleBodyPointerDown,
@@ -867,6 +884,9 @@ export class ControlPanel {
         this.handleToggleTouchStart,
         { passive: true },
       );
+      this.headerEl.addEventListener("touchstart", this.handleHeaderTouchStart, {
+        passive: true,
+      });
       this.sheetBody.addEventListener("touchstart", this.handleBodyTouchStart, {
         passive: true,
       });
@@ -897,11 +917,11 @@ export class ControlPanel {
       String(state.mobileSheetExpanded),
     );
     this.mobileSummaryEl.textContent = formatMobileSummary(state);
-    const failedCount = Boolean(state.routingError && !state.cells.length);
+    const routingFailed = Boolean(state.routingError && !state.cells.length);
     if (state.loading) {
       this.mobileCountEl.textContent = "Updating... \u00b7";
       this.mobileCountEl.hidden = false;
-    } else if (!failedCount && summary.reachableHexes > 0) {
+    } else if (!routingFailed && summary.reachableHexes > 0) {
       this.mobileCountEl.textContent = `${summary.reachableHexes.toLocaleString("en-GB")} hexes \u00b7`;
       this.mobileCountEl.hidden = false;
     } else {
@@ -917,15 +937,17 @@ export class ControlPanel {
     this.demoBadge.textContent = isDemo ? "Demo mode" : "";
     this.errorEl.hidden = !state.routingError;
     this.errorEl.textContent = state.routingError ?? "";
-    const failed = Boolean(state.routingError && !state.cells.length);
     const statusText = state.loading
       ? "Updating..."
-      : failed
+      : routingFailed
         ? "Routing failed"
         : "";
     this.statusBadge.hidden = !statusText;
     this.statusBadge.textContent = statusText;
-    this.statusBadge.classList.toggle("pill--error", !state.loading && failed);
+    this.statusBadge.classList.toggle(
+      "pill--error",
+      !state.loading && routingFailed,
+    );
     this.statusRow.hidden = !isDemo && !statusText;
 
     const canReset = hasNonDefaultState(state);
@@ -1022,13 +1044,13 @@ export class ControlPanel {
     }
     this.tripNoteEl.hidden = !this.tripNoteEl.textContent;
 
-    this.deltaBadgeEl.hidden = failed || state.loading;
+    this.deltaBadgeEl.hidden = routingFailed || state.loading;
     this.reachableCountEl.textContent =
-      failed || state.loading
+      routingFailed || state.loading
         ? "\u2014"
         : summary.reachableHexes.toLocaleString("en-GB");
     this.reachableAreaEl.textContent =
-      failed || state.loading
+      routingFailed || state.loading
         ? "\u2014"
         : `${summary.reachableAreaKm2.toFixed(1)} km\u00b2`;
 
@@ -1171,6 +1193,10 @@ export class ControlPanel {
         "pointerdown",
         this.handleTogglePointerDown,
       );
+      this.headerEl.removeEventListener(
+        "pointerdown",
+        this.handleHeaderPointerDown,
+      );
       this.sheetBody.removeEventListener(
         "pointerdown",
         this.handleBodyPointerDown,
@@ -1184,6 +1210,10 @@ export class ControlPanel {
         "touchstart",
         this.handleToggleTouchStart,
       );
+      this.headerEl.removeEventListener(
+        "touchstart",
+        this.handleHeaderTouchStart,
+      );
       this.sheetBody.removeEventListener(
         "touchstart",
         this.handleBodyTouchStart,
@@ -1195,14 +1225,25 @@ export class ControlPanel {
     return window.getComputedStyle(this.sheetToggleBtn).display !== "none";
   }
 
-  private isNonDragBodyTarget(target: EventTarget | null): boolean {
+  private isNonDragTarget(
+    target: EventTarget | null,
+    selector: string,
+  ): boolean {
     const element =
       target instanceof Element
         ? target
         : target instanceof Node
           ? target.parentElement
           : null;
-    return element !== null && element.closest(NON_DRAG_BODY_SELECTOR) !== null;
+    return element !== null && element.closest(selector) !== null;
+  }
+
+  private isNonDragBodyTarget(target: EventTarget | null): boolean {
+    return this.isNonDragTarget(target, NON_DRAG_BODY_SELECTOR);
+  }
+
+  private isNonDragHeaderTarget(target: EventTarget | null): boolean {
+    return this.isNonDragTarget(target, NON_DRAG_HEADER_SELECTOR);
   }
 
   private readonly handleToggleClick = (): void => {
@@ -1237,6 +1278,16 @@ export class ControlPanel {
     this.startDrag("toggle", event.pointerId, event.clientX, event.clientY);
   };
 
+  private readonly handleHeaderPointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    if (this.isNonDragHeaderTarget(event.target)) {
+      return;
+    }
+    this.startDrag("header", event.pointerId, event.clientX, event.clientY);
+  };
+
   private readonly handleBodyPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === "mouse" && event.button !== 0) {
       return;
@@ -1258,6 +1309,20 @@ export class ControlPanel {
     this.startDrag("toggle", touch.identifier, touch.clientX, touch.clientY);
   };
 
+  private readonly handleHeaderTouchStart = (event: TouchEvent): void => {
+    if (
+      event.touches.length !== 1 ||
+      this.isNonDragHeaderTarget(event.target)
+    ) {
+      return;
+    }
+    const touch = event.touches.item(0);
+    if (!touch) {
+      return;
+    }
+    this.startDrag("header", touch.identifier, touch.clientX, touch.clientY);
+  };
+
   private readonly handleBodyTouchStart = (event: TouchEvent): void => {
     if (event.touches.length !== 1 || this.isNonDragBodyTarget(event.target)) {
       return;
@@ -1270,13 +1335,16 @@ export class ControlPanel {
   };
 
   private startDrag(
-    source: "toggle" | "body",
+    source: "toggle" | "header" | "body",
     pointerId: number,
     clientX: number,
     clientY: number,
   ): void {
     this.clearSuppressNextToggleClick();
     if (!this.isMobileSheetActive() || this.activeDrag !== null) {
+      return;
+    }
+    if (source === "header" && !this.mobileSheetExpanded) {
       return;
     }
     if (

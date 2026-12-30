@@ -2390,8 +2390,12 @@ select:focus-visible {
 @media (max-width: 768px) {
   /* Keep compact attribution and scale cleanly above the bottom-left summary pill. */
   .map-canvas .maplibregl-ctrl-bottom-right {
-    inset: auto 10px calc(56px + env(safe-area-inset-bottom, 0px)) auto;
-    max-width: calc(100vw - 20px);
+    inset: auto calc(10px + env(safe-area-inset-right, 0px))
+      calc(56px + env(safe-area-inset-bottom, 0px)) auto;
+    max-width: calc(
+      100vw - 20px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -2416,8 +2420,8 @@ select:focus-visible {
   .mobile-top-chrome {
     position: absolute;
     top: calc(10px + env(safe-area-inset-top, 0px));
-    left: 0;
-    right: 0;
+    left: env(safe-area-inset-left, 0px);
+    right: env(safe-area-inset-right, 0px);
     z-index: 16;
     display: flex;
     flex-direction: column;
@@ -2617,11 +2621,14 @@ select:focus-visible {
   /* Collapsed Bottom-Left Summary Pill & Full-Width Filters Bottom Sheet */
   .control-panel {
     top: auto;
-    left: 10px;
+    left: calc(10px + env(safe-area-inset-left, 0px));
     right: auto;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     width: auto;
-    max-width: calc(100vw - 98px);
+    max-width: calc(
+      100vw - 98px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
     max-height: 76vh;
     max-height: 76dvh;
     border-radius: 999px;
@@ -2632,7 +2639,7 @@ select:focus-visible {
   .control-panel:not(.control-panel--expanded):has(
       .routing-error:not([hidden])
     ) {
-    right: 10px;
+    right: calc(10px + env(safe-area-inset-right, 0px));
     max-width: none;
     border-radius: 16px;
   }
@@ -2647,6 +2654,8 @@ select:focus-visible {
     right: 0;
     bottom: 0;
     max-width: none;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
     border-radius: 18px 18px 0 0;
     border-bottom: none;
     z-index: 14;
@@ -2793,6 +2802,7 @@ select:focus-visible {
   .control-panel--expanded .control-panel__header {
     padding: 4px 14px 10px;
     gap: 5px;
+    touch-action: none;
   }
 
   .control-panel--expanded .control-panel__title,
@@ -2866,7 +2876,7 @@ select:focus-visible {
     width: auto;
     max-height: 60vh;
     max-height: 60dvh;
-    padding: 0;
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
     gap: 0;
     z-index: 14;
     border-radius: 18px 18px 0 0;
@@ -2950,7 +2960,9 @@ select:focus-visible {
     max-height: 62dvh;
     border-radius: 18px 18px 0 0;
     border-bottom: none;
-    padding: 0 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 0 calc(14px + env(safe-area-inset-right, 0px))
+      calc(16px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px));
     gap: 8px;
     box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -3009,7 +3021,9 @@ select:focus-visible {
     max-height: 62dvh;
     border-radius: 18px 18px 0 0;
     border-bottom: none;
-    padding: 0 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 0 calc(14px + env(safe-area-inset-right, 0px))
+      calc(16px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px));
     box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -3270,14 +3284,20 @@ select:focus-visible {
 @media (max-width: 768px) {
   .coverage-badge {
     top: calc(106px + env(safe-area-inset-top, 0px));
-    left: 10px;
+    left: calc(10px + env(safe-area-inset-left, 0px));
     transform: none;
     align-items: flex-start;
-    max-width: calc(100vw - 20px);
+    max-width: calc(
+      100vw - 20px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
   }
 
   .coverage-badge__pill {
-    max-width: calc(100vw - 20px);
+    max-width: calc(
+      100vw - 20px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
   }
 
   .coverage-badge__toggle {
@@ -3306,7 +3326,6 @@ select:focus-visible {
   }
 
   .shortlist-drawer {
-    padding: 8px 10px;
     gap: 6px;
   }
 
@@ -3327,7 +3346,10 @@ select:focus-visible {
 @media (max-width: 768px) and (max-height: 500px) {
   .coverage-badge {
     top: calc(102px + env(safe-area-inset-top, 0px));
-    max-width: calc(100vw - 20px);
+    max-width: calc(
+      100vw - 20px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
   }
 
   .coverage-badge__pill {
@@ -3349,6 +3371,7 @@ select:focus-visible {
   }
 
   .shortlist-drawer {
+    padding: 8px 10px;
     max-height: min(360px, calc(100vh - 142px));
     max-height: min(
       360px,
