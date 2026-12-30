@@ -1101,16 +1101,30 @@ def _handle_rail_timetable(args: argparse.Namespace) -> int:
                     f"{args.merge_with}"
                 )
 
-        bbox = None if args.no_bbox else DEFAULT_BBOX
-        stop_times = build_rail_stop_times(
-            args.archive,
-            weekday=args.weekday,
-            saturday=args.saturday,
-            msn=args.msn,
-            bbox=bbox,
+        if args.gtfs and (args.msn is not None or args.no_bbox):
+            raise ValueError("--msn and --no-bbox cannot be used with --gtfs")
+        existing = (
+            pl.read_parquet(args.merge_with) if args.merge_with is not None else None
         )
-        if args.merge_with is not None:
-            existing = pl.read_parquet(args.merge_with)
+        if args.gtfs:
+            # Import here, because gtfs_rail needs this module's names.
+            from commute_etl.gtfs_rail import build_gtfs_stop_times
+
+            stop_times = build_gtfs_stop_times(
+                args.archive,
+                weekday=args.weekday,
+                saturday=args.saturday,
+                tfl_stop_times=existing,
+            )
+        else:
+            stop_times = build_rail_stop_times(
+                args.archive,
+                weekday=args.weekday,
+                saturday=args.saturday,
+                msn=args.msn,
+                bbox=None if args.no_bbox else DEFAULT_BBOX,
+            )
+        if existing is not None:
             stop_times = merge_stop_times(existing, stop_times)
 
         _write_parquet_atomic(stop_times, args.out)
@@ -1151,6 +1165,14 @@ def register_rail_commands(subparsers: Any) -> None:
         type=Path,
         required=True,
         help="Path to an ATOC CIF .zip archive or loose .MCA schedule file.",
+    )
+    timetable_parser.add_argument(
+        "--gtfs",
+        action="store_true",
+        help=(
+            "Read --archive as gb-transit's gtfs-national-rail-only.zip, and "
+            "share stations with --merge-with."
+        ),
     )
     timetable_parser.add_argument(
         "--msn",

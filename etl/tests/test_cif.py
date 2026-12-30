@@ -675,6 +675,7 @@ def test_handle_rail_timetable_validates_merge_path_before_parsing(
 
     missing_args = argparse.Namespace(
         archive=archive,
+        gtfs=False,
         msn=None,
         weekday=WEEKDAY,
         saturday=SATURDAY,
@@ -689,6 +690,7 @@ def test_handle_rail_timetable_validates_merge_path_before_parsing(
     dir_path.mkdir()
     dir_args = argparse.Namespace(
         archive=archive,
+        gtfs=False,
         msn=None,
         weekday=WEEKDAY,
         saturday=SATURDAY,

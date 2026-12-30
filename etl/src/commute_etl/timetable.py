@@ -137,7 +137,7 @@ _INTERCHANGE_MINS: dict[str, int] = {
 }
 
 _STATION_ACCESS_SUFFIX_RE = re.compile(
-    r"\s+(?:underground|dlr)\s+station$", re.IGNORECASE
+    r"\s+(?:(?:underground|dlr)\s+station|\(elizabeth line\))$", re.IGNORECASE
 )
 _MAX_TRANSFER_MINS = 255
 _MAX_WALK_M = 500.0
@@ -286,8 +286,14 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
         Stop times with a window_mask column.
     """
     trip = ["service_day", "trip_id"]
-    first = pl.col("departure_mins").min().over(trip)
-    last = pl.col("arrival_mins").max().over(trip)
+    # Skip calls where nobody can board or leave, or their marker would look
+    # like a time after the end of the day.
+    first, last = (
+        pl.when(pl.col(name) != NOT_SERVED).then(pl.col(name))
+        for name in ("departure_mins", "arrival_mins")
+    )
+    first = first.min().over(trip)
+    last = last.max().over(trip)
     mask = pl.sum_horizontal(
         pl.when(pl.col("service_day") == day, first <= end, last >= start)
         .then(window)
@@ -300,8 +306,8 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
 def _normalize_station_name(station_name: str) -> str:
     """Normalise a station name for case-insensitive access-time lookups.
 
-    Collapses internal whitespace, strips trailing 'Underground Station' or
-    'DLR Station' suffixes if present, and folds case.
+    Collapses internal whitespace, strips trailing 'Underground Station', 'DLR
+    Station' or '(Elizabeth line)' suffixes if present, and folds case.
 
     Args:
         station_name: Station name from stop times.

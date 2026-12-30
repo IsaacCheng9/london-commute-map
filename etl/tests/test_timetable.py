@@ -336,6 +336,12 @@ def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
     assert timetable._interchange_mins("Finchley Central") == timetable.CHANGE_MINS
 
 
+def test_platform_access_recognises_the_elizabeth_line_canary_wharf() -> None:
+    """Use Canary Wharf's deep-station time for its Elizabeth line station."""
+    name = "Canary Wharf (Elizabeth line)"
+    assert timetable._platform_access_mins(name, "Elizabeth") == 4
+
+
 def test_platform_access_handles_london_terminus_prefix() -> None:
     """Match ATOC CIF 'London <Terminus>' names while keeping London Bridge."""
     assert timetable._platform_access_mins("London Paddington", "Elizabeth") == 4
@@ -494,6 +500,21 @@ def test_build_assigns_time_windows(
 
     _, routes, _, _ = _capture(monkeypatch, trip)
     assert [t.window_mask for r in routes for t in r.trips] == [mask]
+
+
+def test_build_ignores_unusable_calls_when_choosing_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the not-served marker from looking like a very late time."""
+    trip = _trip("T1", "Victoria", [("S1", 300), ("S3", 310), ("S4", 330)])
+    trip = trip.with_columns(
+        # Set down only at the end, which is before the morning window.
+        arrival_mins=pl.Series([NOT_SERVED, 310, 330], dtype=pl.UInt16),
+        departure_mins=pl.Series([300, 310, NOT_SERVED], dtype=pl.UInt16),
+    )
+    kept = _trip("T2", "Victoria", [("S1", 480), ("S3", 490)])
+    _, routes, _, _ = _capture(monkeypatch, trip, kept)
+    assert [trip.departures for route in routes for trip in route.trips] == [[480, 490]]
 
 
 def test_build_drops_times_past_the_engine_limit(

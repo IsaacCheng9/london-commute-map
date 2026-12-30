@@ -104,6 +104,28 @@ uv run commute-etl rail timetable \
 - `--merge-with` concatenates the parsed National Rail stop times onto an existing `stop_times.parquet` (such as TfL Tube and DLR), ready for `timetable build`.
 - By default, stops are filtered to the London commuter-belt bounding box (`50.7` to `52.3` latitude, `-1.4` to `1.0` longitude). Pass `--no-bbox` to keep all Great Britain stations.
 
+### From the gb-transit Feed
+
+[gb-transit](https://github.com/planarnetwork/gb-transit) converts the same timetable to GTFS on most nights, without registration. Its `gtfs-national-rail-only.zip` covers the Elizabeth line, London Overground and National Rail. Add `--gtfs` to read it:
+
+```bash
+uv run commute-etl rail timetable --gtfs \
+  --archive ../data/rail/gtfs-national-rail-only.zip \
+  --weekday 2027-01-19 \
+  --saturday 2027-02-13 \
+  --merge-with ../data/tfl/stop_times.parquet \
+  --out ../data/stop_times_all.parquet
+```
+
+> [!IMPORTANT]
+> It is unclear whether the feed's 'Rail Settlement Plan data licence' lets a public website serve files made from it. Check with Rail Delivery Group before you publish anything built from this feed.
+
+- Only stations in Greater London are kept, plus Gatwick Airport. Trains that go further are cut at the last station inside that area.
+- With `--merge-with`, a station within 500 m of a TfL station of the same name becomes part of it. Canary Wharf stays separate, because the Elizabeth line station is a six-minute walk from the Tube.
+- Stops that only pick up or only set down keep that rule. Passengers can stay aboard trains that split or join.
+- Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
+- Replacement buses are left out. The feed does not mark bank holidays, so choose dates that avoid them and engineering work.
+
 ## Walking Times
 
 Download the streets of Greater London (about 130 MB) and any surrounding counties you need (such as Hertfordshire), then work out how far you can walk from each station:
