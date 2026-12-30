@@ -1543,6 +1543,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       quickTrips: {
         sohoP90Mins: 24,
         heathrowP90Mins: 52,
+        gatwickP90Mins: 74,
       },
     });
 
@@ -1588,7 +1589,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
-      "Soho 24m \u00b7 Heathrow 52m",
+      "Soho 24m \u00b7 Heathrow 52m \u00b7 Gatwick est. 74m",
     );
 
     const links = Array.from(
@@ -1631,6 +1632,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         quickTrips: {
           sohoP90Mins: 19,
           heathrowP90Mins: null,
+          gatwickP90Mins: null,
         },
       }),
       "p90",
@@ -1668,6 +1670,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         quickTrips: {
           sohoP90Mins: null,
           heathrowP90Mins: null,
+          gatwickP90Mins: null,
         },
       }),
       "p90",

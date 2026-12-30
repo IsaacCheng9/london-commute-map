@@ -1,5 +1,6 @@
 import { explain, notes, airReading, lineNote } from "./figureInfo";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
+import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
 import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_RENT_BEDROOM_BAND,
@@ -919,6 +920,12 @@ export class HexInspectorCard {
     ) {
       parts.push(`Heathrow ${quickTrips.heathrowP90Mins}m`);
     }
+    const { gatwickP90Mins } = quickTrips;
+    const hasGatwick =
+      gatwickP90Mins !== null && Number.isFinite(gatwickP90Mins);
+    if (hasGatwick) {
+      parts.push(`Gatwick est. ${gatwickP90Mins}m`);
+    }
     const places = quickTrips.places ?? [];
     if (parts.length === 0 && places.length === 0) {
       return null;
@@ -933,6 +940,7 @@ export class HexInspectorCard {
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(" \u00b7 ");
+    if (hasGatwick) value.title = GATWICK_ESTIMATE_NOTE;
     section.append(label, value);
     for (const place of places) {
       const row = document.createElement("div");
@@ -940,7 +948,10 @@ export class HexInspectorCard {
       const name = document.createElement("span");
       name.textContent = place.label;
       const mins = document.createElement("strong");
-      mins.textContent = formatQuickTripMins(place.p90Mins);
+      mins.textContent = formatQuickTripMins(
+        place.p90Mins,
+        isAtGatwick(place),
+      );
       row.append(name, mins);
       section.append(row);
     }

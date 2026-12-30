@@ -741,6 +741,7 @@ describe("quick trips in the app", () => {
         [hexA]: {
           sohoP90Mins: 999,
           heathrowP90Mins: 999,
+          gatwickP90Mins: 999,
           places: [{ lat: 51.4965, lng: -0.1448, label: "Late", p90Mins: 999 }],
         },
       },
