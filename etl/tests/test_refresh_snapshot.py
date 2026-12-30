@@ -837,7 +837,10 @@ def test_select_target_dates_fails_when_tube_always_overlaps(
             ),
         ],
     )
-    with pytest.raises(ValueError, match="No valid weekday"):
+    # Expect the first error, which covers every mode's dates.
+    with pytest.raises(
+        ValueError, match=r"No valid weekday .*2026-12-01\.\.2027-12-20"
+    ):
         rs.select_target_dates(archive, today=date(2026, 12, 27))
 
 
