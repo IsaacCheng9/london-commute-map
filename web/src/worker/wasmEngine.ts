@@ -416,35 +416,33 @@ export class WasmEngine {
       }
     }
     // Choose one canonical entrance hex per rail station independent of active
-    // access mode by minimising (walkMins, cycleMins, h3Index), so multi-hex
-    // 0-minute walk ties resolve to the station's own 0-minute cycle hex.
-    const numAccessStops = Math.max(
-      walks.header.numStations,
-      cyclesSnapshot ? cyclesSnapshot.header.numStations : 0,
-    );
-    for (let stop = 0; stop < numAccessStops; stop++) {
+    // access mode by minimising (walkMins, cycleMins, h3Index), using cycle
+    // times solely to break ties between walk hexes.
+    for (let stop = 0; stop < walks.header.numStations; stop++) {
       const rawName = this.stopNames.get(stop);
       const stopName = rawName?.trim();
       if (!stopName || isBusStopName(stopName)) continue;
       const candidates = new Map<string, { walk: number; cycle: number }>();
-      if (stop < walks.header.numStations) {
-        for (
-          let i = walks.stationEdgeOffsets[stop]!;
-          i < walks.stationEdgeOffsets[stop + 1]!;
-          i++
-        ) {
-          const h3 = walks.hexH3Indices[walks.edgeHexIds[i]!];
-          if (!h3) continue;
-          const walk = walks.edgeWalkMins[i]!;
-          const prev = candidates.get(h3);
-          if (prev) {
-            if (walk < prev.walk) prev.walk = walk;
-          } else {
-            candidates.set(h3, { walk, cycle: Infinity });
-          }
+      for (
+        let i = walks.stationEdgeOffsets[stop]!;
+        i < walks.stationEdgeOffsets[stop + 1]!;
+        i++
+      ) {
+        const h3 = walks.hexH3Indices[walks.edgeHexIds[i]!];
+        if (!h3) continue;
+        const walk = walks.edgeWalkMins[i]!;
+        const prev = candidates.get(h3);
+        if (prev) {
+          if (walk < prev.walk) prev.walk = walk;
+        } else {
+          candidates.set(h3, { walk, cycle: Infinity });
         }
       }
-      if (cyclesSnapshot && stop < cyclesSnapshot.header.numStations) {
+      if (
+        candidates.size > 1 &&
+        cyclesSnapshot &&
+        stop < cyclesSnapshot.header.numStations
+      ) {
         for (
           let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
           i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
@@ -452,14 +450,10 @@ export class WasmEngine {
         ) {
           const h3 =
             cyclesSnapshot.hexH3Indices[cyclesSnapshot.edgeHexIds[i]!];
-          if (!h3) continue;
+          const prev = h3 ? candidates.get(h3) : undefined;
+          if (!prev) continue;
           const cycle = cyclesSnapshot.edgeWalkMins[i]!;
-          const prev = candidates.get(h3);
-          if (prev) {
-            if (cycle < prev.cycle) prev.cycle = cycle;
-          } else {
-            candidates.set(h3, { walk: Infinity, cycle });
-          }
+          if (cycle < prev.cycle) prev.cycle = cycle;
         }
       }
       let bestH3: string | undefined;
@@ -483,8 +477,7 @@ export class WasmEngine {
         const coords: readonly [number, number] = [lng, lat];
         this.stopCoords.set(stop, coords);
         if (rawName) this.stopCoordsByName.set(rawName, coords);
-        const bestMins = Number.isFinite(bestWalk) ? bestWalk : bestCycle;
-        const entry = { id: String(stop), name: stopName, mins: bestMins };
+        const entry = { id: String(stop), name: stopName, mins: bestWalk };
         const list = this.canonicalRailStationsByHex.get(bestH3);
         if (list) {
           list.push(entry);

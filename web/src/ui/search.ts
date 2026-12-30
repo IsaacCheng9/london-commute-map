@@ -675,34 +675,17 @@ export class LocationSearch {
     if (context.localPlaces) {
       this.localPlaces = context.localPlaces;
     }
-    if (!this.isOpen) {
-      return;
-    }
     if (placesChanged) {
       const trimmed = this.inputEl.value.trim();
       if (trimmed) {
-        const activeId =
-          this.activeIndex >= 0
-            ? this.results[this.activeIndex]?.id
-            : undefined;
-        const local = matchLocalPlaces(trimmed, this.localPlaces);
-        const existingRemote = this.results.filter(isRemotePlace);
-        const refreshed = mergePlaces(local, existingRemote);
-        this.results = refreshed;
-        if (activeId) {
-          const nextIndex = refreshed.findIndex(
-            (place) => place.id === activeId,
-          );
-          this.activeIndex =
-            nextIndex >= 0 ? nextIndex : refreshed.length > 0 ? 0 : -1;
-        } else {
-          this.activeIndex = refreshed.length > 0 ? 0 : -1;
-        }
+        this.refreshMergedResults(trimmed, this.results);
       }
-      this.renderResults();
+      if (this.isOpen) {
+        this.renderResults();
+      }
       return;
     }
-    if (coupleChanged) {
+    if (coupleChanged && this.isOpen) {
       this.renderResults();
     }
   }
@@ -781,6 +764,22 @@ export class LocationSearch {
     }, this.debounceMs);
   }
 
+  private refreshMergedResults(
+    query: string,
+    remoteSource: readonly SearchPlace[],
+  ): void {
+    const activeId =
+      this.activeIndex >= 0 ? this.results[this.activeIndex]?.id : undefined;
+    const local = matchLocalPlaces(query, this.localPlaces);
+    const merged = mergePlaces(local, remoteSource.filter(isRemotePlace));
+    this.results = merged;
+    const nextIndex = activeId
+      ? merged.findIndex((place) => place.id === activeId)
+      : -1;
+    this.activeIndex =
+      nextIndex >= 0 ? nextIndex : merged.length > 0 ? 0 : -1;
+  }
+
   private async runRemoteSearch(query: string, reqId: number): Promise<void> {
     if (this.abortController) {
       this.abortController.abort();
@@ -788,9 +787,11 @@ export class LocationSearch {
     const controller = new AbortController();
     this.abortController = controller;
 
+    // Pass [] for localPlaces so stale pre-await local stations cannot
+    // prematurely deduplicate remote matches before the post-await merge.
     const resolved = await searchPlaces(
       query,
-      this.localPlaces,
+      [],
       this.fetchImpl,
       controller.signal,
     );
@@ -804,19 +805,7 @@ export class LocationSearch {
     if (!this.isOpen) {
       return;
     }
-    const activeId =
-      this.activeIndex >= 0 ? this.results[this.activeIndex]?.id : undefined;
-    const local = matchLocalPlaces(query, this.localPlaces);
-    const remoteOnly = resolved.filter(isRemotePlace);
-    const merged = mergePlaces(local, remoteOnly);
-    this.results = merged;
-    if (activeId) {
-      const nextIndex = merged.findIndex((place) => place.id === activeId);
-      this.activeIndex =
-        nextIndex >= 0 ? nextIndex : merged.length > 0 ? 0 : -1;
-    } else {
-      this.activeIndex = merged.length > 0 ? 0 : -1;
-    }
+    this.refreshMergedResults(query, resolved);
     this.openDropdown();
   }
 

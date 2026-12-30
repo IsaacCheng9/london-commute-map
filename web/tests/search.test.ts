@@ -1386,6 +1386,94 @@ describe("LocationSearch UI", () => {
     search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
     expect(document.activeElement).toBe(input);
 
+    // When the focused station is the only result and disappears (empty list),
+    // focus must also return to the input.
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const angelPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+
+    const angelRows = host.querySelectorAll<HTMLLIElement>(".search-result");
+    expect(angelRows).toHaveLength(1);
+    const angelInspectBtn = angelRows[0]!.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    angelInspectBtn.focus();
+    expect(document.activeElement).toBe(angelInspectBtn);
+
+    search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
+    expect(host.querySelectorAll(".search-result")).toHaveLength(0);
+    expect(document.activeElement).toBe(input);
+
+    search.dispose();
+  });
+
+  it("refreshes closed dropdown results on updateContext so refocusing shows newly loaded stations", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const host = document.createElement("div");
+    const outside = document.createElement("div");
+    document.body.append(host, outside);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+    expect(resultsList.hidden).toBe(false);
+    expect(host.querySelectorAll(".search-result")).toHaveLength(0);
+
+    // Dismiss the dropdown via an outside click while stations are still loading.
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(resultsList.hidden).toBe(true);
+
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const loadedPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    expect(resultsList.hidden).toBe(true);
+
+    // Refocusing the input immediately opens the dropdown with the loaded station.
+    input.focus();
+    expect(resultsList.hidden).toBe(false);
+    expect(host.querySelectorAll(".search-result")).toHaveLength(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "Angel",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
     search.dispose();
   });
 });

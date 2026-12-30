@@ -1871,10 +1871,7 @@ interface ModeRouteTable {
  */
 export class LondonDemoEngine {
   private readonly stationMap: ReadonlyMap<string, StationDef>;
-  private readonly canonicalStationsByHex: ReadonlyMap<
-    string,
-    readonly StationDef[]
-  >;
+  private readonly canonicalStationsByHex: ReadonlyMap<string, StationDef>;
   private readonly adjacency: ReadonlyMap<string, readonly AdjacencyItem[]>;
   private readonly hexCells: readonly HexGeometryMeta[];
   private readonly hexById: ReadonlyMap<string, HexGeometryMeta>;
@@ -1882,16 +1879,13 @@ export class LondonDemoEngine {
 
   constructor() {
     const stationMap = new Map<string, StationDef>();
-    const canonicalStationsByHex = new Map<string, StationDef[]>();
+    const canonicalStationsByHex = new Map<string, StationDef>();
     for (const station of STATIONS) {
       stationMap.set(station.id, station);
-      const entranceHex = latLngToCell(station.lat, station.lng, 9);
-      const list = canonicalStationsByHex.get(entranceHex);
-      if (list) {
-        list.push(station);
-      } else {
-        canonicalStationsByHex.set(entranceHex, [station]);
-      }
+      canonicalStationsByHex.set(
+        latLngToCell(station.lat, station.lng, 9),
+        station,
+      );
     }
     this.stationMap = stationMap;
     this.canonicalStationsByHex = canonicalStationsByHex;
@@ -2743,29 +2737,16 @@ export class LondonDemoEngine {
     hex: HexGeometryMeta,
   ): Pick<
     HexCommuteCell,
-    | "nearestStationId"
-    | "nearestStationName"
-    | "nearestStationMins"
-    | "coLocatedStations"
+    "nearestStationId" | "nearestStationName" | "nearestStationMins"
   > {
     // Emit 0 min on a station's own entrance hex so neighbouring hexes (whose
     // rounded walk time is always >= 1 min) can never tie with or beat it.
     const canonical = this.canonicalStationsByHex.get(hex.h3Index);
-    if (canonical && canonical.length > 0) {
-      const primary = canonical[0]!;
+    if (canonical) {
       return {
-        nearestStationId: primary.id,
-        nearestStationName: primary.name,
+        nearestStationId: canonical.id,
+        nearestStationName: canonical.name,
         nearestStationMins: 0,
-        ...(canonical.length > 1
-          ? {
-              coLocatedStations: canonical.slice(1).map((station) => ({
-                id: station.id,
-                name: station.name,
-                mins: 0,
-              })),
-            }
-          : {}),
       };
     }
 
@@ -2779,7 +2760,7 @@ export class LondonDemoEngine {
     return {
       nearestStationId: nearestStation.id,
       nearestStationName: nearestStation.name,
-      nearestStationMins: Math.max(1, nearestWalk.walkMins),
+      nearestStationMins: nearestWalk.walkMins,
     };
   }
 
