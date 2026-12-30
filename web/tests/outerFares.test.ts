@@ -195,6 +195,26 @@ describe("fares beyond the zones", () => {
     }
   });
 
+  it("uses the peak daily cap", () => {
+    // Two fares of 22.10 would be 44.20.
+    expect(
+      daily("Southern: Gatwick Airport; Victoria + Tube: Victoria; Oxford Circus"),
+    ).toBeCloseTo(40.8, 2);
+  });
+
+  it("only uses caps that cover the whole trip", () => {
+    // Radlett's caps stop at Zone 6, but Dartford is in Zone 8. They would make
+    // five days at 29.20 cost 475.80 a month.
+    expect(price("Thameslink: Radlett; Dartford")).toMatchObject({
+      gbp: 632.67,
+      upTo: true,
+    });
+    // Neither station's caps cover the other. Gatwick's would make it 40.80.
+    expect(
+      daily("Great Western Railway: Gatwick Airport; Reading"),
+    ).toBeCloseTo(46.1 + 22.1, 2);
+  });
+
   it("uses cheaper tickets for trips that stay out of Zone 1", () => {
     expect(
       price("Greater Anglia: Hertford East; Hackney Downs"),
@@ -231,6 +251,24 @@ describe("fares beyond the zones", () => {
     expect(price(`${zone2}; Camden Town`).gbp).toBeNull();
   });
 
+  it("uses a separate fare for the Elizabeth line to Canary Wharf", () => {
+    const gatwick = "Thameslink: Gatwick Airport; Farringdon";
+    expect(
+      daily(`${gatwick} + Elizabeth: Farringdon; Canary Wharf`),
+    ).toBeCloseTo(38.4, 2);
+    // The Tube there costs 22.10 each way, up to the daily cap.
+    expect(
+      daily(
+        "Thameslink: Gatwick Airport; London Bridge + Tube: London Bridge; Canary Wharf",
+      ),
+    ).toBeCloseTo(40.8, 2);
+    expect(
+      price(
+        "Thameslink: Gatwick Airport; London Bridge + Tube: London Bridge; Bond Street + Elizabeth: Bond Street; Canary Wharf",
+      ).gbp,
+    ).toBeNull();
+  });
+
   it("gives no price for routes that may cost something else", () => {
     // Changing at Finsbury Park costs the same as further in for a trip to
     // Zone 1, but there is no price for other trips that never enter it.
@@ -255,6 +293,15 @@ describe("fares beyond the zones", () => {
         "Thameslink: St Albans City; Blackfriars + Southeastern: Blackfriars; Herne Hill",
       ).gbp,
     ).toBeNull();
+    // TfL prices trips that go back to National Rail by their exact route.
+    expect(
+      price(
+        `${ST_ALBANS} + Tube: King's Cross St. Pancras; London Bridge + Southeastern: London Bridge; Charing Cross`,
+      ),
+    ).toEqual({
+      gbp: null,
+      note: "Fare not known for this route to Charing Cross",
+    });
     expect(price("South Western Railway: Guildford; Waterloo")).toEqual({
       gbp: null,
       note: "Fare not known, as Guildford has no contactless",
