@@ -671,6 +671,11 @@ export class ComparisonPanel {
   }
 
   private renderTable(view: ComparisonPanelViewState): void {
+    // Keep the current rows, buttons included, when only quick trips change.
+    const access = view.quickTripsOnly
+      ? this.tableWrapEl.querySelector('[data-metric="access"]')
+      : null;
+    let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
     for (const cell of view.cells) {
       cellMap.set(cell.h3Index, cell);
@@ -1184,7 +1189,12 @@ export class ComparisonPanel {
         describeSchool(schoolWalks, view.schoolKey)?.label ?? "School";
       const school = document.createElement("span");
       school.textContent = schoolLabel;
-      const button = schoolWalks && this.handlers.schoolTrigger?.(schoolWalks);
+      const button =
+        schoolWalks && !access
+          ? this.handlers.schoolTrigger?.(schoolWalks)
+          : undefined;
+      // Moving the button to the new table drops its focus.
+      if (button && button === document.activeElement) focusedButton = button;
       labelTh.append(school, button ?? "", " / GP / Hospital");
       // Name the row without its buttons' names.
       explain(labelTh, notes.services);
@@ -1483,8 +1493,7 @@ export class ComparisonPanel {
     }
 
     table.append(tbody);
-    const access = this.tableWrapEl.querySelector('[data-metric="access"]');
-    if (view.quickTripsOnly && access) {
+    if (access) {
       // Keep the buttons in place, so a click that commits a rename lands.
       const rows = '[data-metric="quick-trip-place"]';
       this.tableWrapEl.querySelectorAll(rows).forEach((row) => row.remove());
@@ -1496,6 +1505,7 @@ export class ComparisonPanel {
     const metric = active?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
     if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
     this.tableWrapEl.replaceChildren(table);
+    focusedButton?.focus({ preventScroll: true });
     const info = table.querySelector<HTMLButtonElement>(`[data-metric="${this.infoFocus?.metric}"] .figure-info`);
     if (info && this.infoFocus) this.tableWrapEl.scrollTop = this.infoFocus.top;
     info?.click();

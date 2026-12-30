@@ -2781,6 +2781,12 @@ span:has(+ .school-options-btn) {
   cursor: pointer;
 }
 
+/* Keep the whole explanation button clickable when it wraps below this one. */
+.comparison-table__label .figure-info {
+  position: relative;
+  z-index: 1;
+}
+
 .school-options-btn:hover {
   background: var(--accent-primary-soft);
 }

@@ -1293,6 +1293,15 @@ describe("ComparisonPanel", () => {
       "14m / 4m / \u2014",
       "none within 5 km / 5m / \u2014",
     ]);
+
+    // Keep the button when only quick trips change, and its focus otherwise.
+    document.body.append(root);
+    panel.update({ ...view, quickTripsOnly: true });
+    expect(row().contains(button)).toBe(true);
+    button.focus();
+    panel.update(view);
+    expect(document.activeElement).toBe(button);
+    root.remove();
     panel.dispose();
   });
 
