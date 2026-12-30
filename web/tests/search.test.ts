@@ -3153,4 +3153,477 @@ describe("LocationSearch UI", () => {
 
     search.dispose();
   });
+
+  it("shows unavailable feedback when Nominatim fails and highlights local matches so the next Enter inspects cleanly", async () => {
+    const onInspectPlace = vi.fn();
+    const rejectFetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { nominatimMinIntervalMs: 0, fetchImpl: rejectFetch as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const feedback = host.querySelector<HTMLElement>(".search-feedback")!;
+
+    // Type Bank -> first Enter attempts Nominatim once, shows feedback, and highlights Bank.
+    input.value = "Bank";
+    input.dispatchEvent(new Event("input"));
+    expect(feedback.hidden).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+
+    expect(rejectFetch).toHaveBeenCalledTimes(1);
+    expect(feedback.hidden).toBe(false);
+    expect(feedback.textContent).toBe("OpenStreetMap search is unavailable.");
+    expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
+    expect(placeItems(host)[0]?.getAttribute("aria-selected")).toBe("true");
+    // Action row stays clickable for manual retry, without an Enter badge.
+    expect(host.querySelector(".search-remote-action")).not.toBeNull();
+    expect(
+      host.querySelector(".search-result--remote .search-result__actions"),
+    ).toBeNull();
+
+    // Second Enter inspects Bank without sending another failing fetch.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(rejectFetch).toHaveBeenCalledTimes(1);
+    expect(onInspectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "Bank", hubId: "bank_monument" }),
+    );
+    expect(feedback.hidden).toBe(true);
+
+    search.dispose();
+
+    // With 0 local matches and HTTP 429, feedback explains the failure and clears on input or success.
+    let failRateLimit = true;
+    const rateLimitFetch = vi.fn(async () => {
+      if (failRateLimit) {
+        failRateLimit = false;
+        return jsonResponse({}, false, 429);
+      }
+      return jsonResponse([
+        {
+          place_id: 429,
+          lat: "51.469",
+          lon: "-0.068",
+          name: "Rye Lane",
+          address: { suburb: "Peckham", city: "London" },
+        },
+      ]);
+    });
+
+    const host2 = document.createElement("div");
+    document.body.appendChild(host2);
+    const search2 = new LocationSearch(
+      host2,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { nominatimMinIntervalMs: 0, fetchImpl: rateLimitFetch as typeof fetch },
+    );
+
+    const input2 = host2.querySelector<HTMLInputElement>(".search-input")!;
+    const feedback2 = host2.querySelector<HTMLElement>(".search-feedback")!;
+
+    input2.value = "Rye Lane";
+    input2.dispatchEvent(new Event("input"));
+    input2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+
+    expect(rateLimitFetch).toHaveBeenCalledTimes(1);
+    expect(feedback2.hidden).toBe(false);
+    expect(feedback2.textContent).toBe("OpenStreetMap search is unavailable.");
+    expect(host2.querySelector(".search-remote-action")).not.toBeNull();
+
+    // Successful retry clears feedback.
+    input2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(rateLimitFetch).toHaveBeenCalledTimes(2);
+    expect(feedback2.hidden).toBe(true);
+    expect(host2.querySelector(".search-result__label")?.textContent).toBe(
+      "Rye Lane",
+    );
+
+    search2.dispose();
+  });
+
+  it("does not fall through to Nominatim when explicit Enter hits outcode 503 or network error before debounce or in-flight", async () => {
+    vi.useFakeTimers();
+
+    // (a) Enter before debounce when postcodes.io returns 503 -> no Nominatim, retry hits postcodes.io.
+    {
+      let attempt = 0;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        expect(String(input)).toBe("https://api.postcodes.io/outcodes/E14");
+        attempt += 1;
+        if (attempt === 1) {
+          return jsonResponse(
+            { status: 503, error: "Unavailable" },
+            false,
+            503,
+          );
+        }
+        return jsonResponse({
+          status: 200,
+          result: {
+            outcode: "E14",
+            longitude: -0.0172,
+            latitude: 51.5074,
+            admin_district: ["Tower Hamlets"],
+          },
+        });
+      });
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const search = new LocationSearch(
+        host,
+        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+      );
+
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      input.value = "E14";
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flushMicrotasks();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(placeItems(host)).toHaveLength(0);
+
+      // Subsequent retry via Enter still calls postcodes.io and resolves E14.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+        "E14",
+      );
+
+      search.dispose();
+    }
+
+    // (b) Enter before debounce when postcodes.io rejects -> no Nominatim, retry hits postcodes.io.
+    {
+      let attempt = 0;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        expect(String(input)).toBe("https://api.postcodes.io/outcodes/E14");
+        attempt += 1;
+        if (attempt === 1) {
+          throw new TypeError("Failed to fetch");
+        }
+        return jsonResponse({
+          status: 200,
+          result: {
+            outcode: "E14",
+            longitude: -0.0172,
+            latitude: 51.5074,
+            admin_district: ["Tower Hamlets"],
+          },
+        });
+      });
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const search = new LocationSearch(
+        host,
+        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
+      );
+
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      input.value = "E14";
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flushMicrotasks();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(placeItems(host)).toHaveLength(0);
+
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+        "E14",
+      );
+
+      search.dispose();
+    }
+
+    // (c) Enter while outcode fetch is in-flight and returns 503 or rejects -> no Nominatim, retry hits postcodes.io.
+    for (const mode of ["503", "reject"] as const) {
+      let attempt = 0;
+      let resolveFirst!: (res: Response) => void;
+      let rejectFirst!: (err: unknown) => void;
+      const fetchMock = vi.fn((input: string | URL | Request) => {
+        expect(String(input)).toBe("https://api.postcodes.io/outcodes/E14");
+        attempt += 1;
+        if (attempt === 1) {
+          return new Promise<Response>((resolve, reject) => {
+            resolveFirst = resolve;
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve(
+          jsonResponse({
+            status: 200,
+            result: {
+              outcode: "E14",
+              longitude: -0.0172,
+              latitude: 51.5074,
+              admin_district: ["Tower Hamlets"],
+            },
+          }),
+        );
+      });
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const search = new LocationSearch(
+        host,
+        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
+      );
+
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      input.value = "E14";
+      input.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Queue explicit Enter while postcodes.io lookup is still in flight.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      if (mode === "503") {
+        resolveFirst(
+          jsonResponse({ status: 503, error: "Unavailable" }, false, 503),
+        );
+      } else {
+        rejectFirst(new TypeError("Failed to fetch"));
+      }
+      await flushMicrotasks();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(placeItems(host)).toHaveLength(0);
+
+      // Retrying still hits postcodes.io and resolves E14.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+        "E14",
+      );
+
+      search.dispose();
+    }
+  });
+
+  it("cancels queued rateLimitTimer requests on new input or Escape without fetching", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const q = new URL(String(input)).searchParams.get("q") ?? "Place";
+      return jsonResponse([
+        {
+          place_id: q,
+          lat: "51.51",
+          lon: "-0.12",
+          name: q,
+          address: { city: "London" },
+        },
+      ]);
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const resultsList = host.querySelector<HTMLElement>(".search-results")!;
+
+    // First submit fires immediately and starts the 1000 ms spacing window.
+    input.value = "Peckham";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Queue Shoreditch on rateLimitTimer, then type Camden -> Shoreditch is never fetched.
+    input.value = "Shoreditch";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    input.value = "Camden";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(1200);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Submit Camden to start a fresh spacing window, then queue Shoreditch and press Escape.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    input.value = "Shoreditch";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(resultsList.hidden).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1200);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(resultsList.hidden).toBe(true);
+
+    search.dispose();
+  });
+
+  it("serves cached O2 place results immediately with zero fetches when both empty outcode and place caches are populated", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://api.postcodes.io/outcodes/O2") {
+        return jsonResponse({ status: 404, error: "Not found" }, false, 404);
+      }
+      expect(url).toBe(nominatimUrl("O2"));
+      return jsonResponse([
+        {
+          place_id: 909,
+          lat: "51.503",
+          lon: "0.0032",
+          name: "The O2",
+          address: { suburb: "Greenwich", city: "London" },
+        },
+      ]);
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "O2";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(50);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "The O2",
+    );
+
+    // Clear and retype O2 -> renders immediately from cache with zero new fetches.
+    search.clear();
+    input.value = "O2";
+    input.dispatchEvent(new Event("input"));
+    expect(placeItems(host)).toHaveLength(1);
+    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      "The O2",
+    );
+    expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
+    expect(host.querySelector(".search-remote-action")).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    search.dispose();
+  });
+
+  it("preserves focus on .search-remote-action across updateContext and restores focus to input when entering searching state", () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
+    );
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Angel";
+    input.dispatchEvent(new Event("input"));
+    expect(placeItems(host)).toHaveLength(0);
+
+    // Focus .search-remote-action with 0 local results and refresh with still 0 local matches.
+    const initialActionBtn = host.querySelector<HTMLButtonElement>(
+      ".search-remote-action",
+    )!;
+    initialActionBtn.focus();
+    expect(document.activeElement).toBe(initialActionBtn);
+
+    search.updateContext({
+      coupleMode: false,
+      localPlaces: buildLocalPlaces([]),
+    });
+    const rebuiltEmptyActionBtn = host.querySelector<HTMLButtonElement>(
+      ".search-remote-action",
+    )!;
+    expect(rebuiltEmptyActionBtn).not.toBe(initialActionBtn);
+    expect(document.activeElement).toBe(rebuiltEmptyActionBtn);
+
+    // Add local station Angel via updateContext -> focus stays on the rebuilt .search-remote-action.
+    const angelHex = latLngToCell(51.5322, -0.1058, 9);
+    const angelPlaces = buildLocalPlaces([
+      {
+        h3Index: angelHex,
+        scheduledMins: 18,
+        p50Mins: 20,
+        p90Mins: 24,
+        satLateMins: 26,
+        medianRentGbp: 2500,
+        medianPriceKGbp: 700,
+        nearestStationId: "stn-angel",
+        nearestStationName: "Angel",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
+    expect(placeItems(host)).toHaveLength(1);
+    const rebuiltWithLocalActionBtn = host.querySelector<HTMLButtonElement>(
+      ".search-remote-action",
+    )!;
+    expect(rebuiltWithLocalActionBtn).not.toBe(rebuiltEmptyActionBtn);
+    expect(document.activeElement).toBe(rebuiltWithLocalActionBtn);
+
+    // Clicking .search-remote-action enters searching state -> focus returns to input.
+    rebuiltWithLocalActionBtn.click();
+    expect(host.querySelector(".search-remote-action")).toBeNull();
+    expect(host.querySelector(".search-status")?.textContent).toContain(
+      "Searching",
+    );
+    expect(document.activeElement).toBe(input);
+
+    // Clicking .search-remote-action from 0 local results also returns focus to input.
+    search.updateContext({
+      coupleMode: false,
+      localPlaces: buildLocalPlaces([]),
+    });
+    input.value = "Shoreditch";
+    input.dispatchEvent(new Event("input"));
+    const emptyClickActionBtn = host.querySelector<HTMLButtonElement>(
+      ".search-remote-action",
+    )!;
+    emptyClickActionBtn.focus();
+    expect(document.activeElement).toBe(emptyClickActionBtn);
+    emptyClickActionBtn.click();
+    expect(host.querySelector(".search-remote-action")).toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    search.dispose();
+  });
 });

@@ -980,6 +980,7 @@ export class LocationSearch {
   private willEnterTriggerNominatim(trimmed: string): boolean {
     if (
       this.userNavigated ||
+      this.activeIndex >= 0 ||
       trimmed.length < 2 ||
       this.debounceTimer !== null ||
       this.abortController !== null ||
@@ -1249,6 +1250,7 @@ export class LocationSearch {
   }
 
   private startNominatimSearch(query: string, reqId: number): void {
+    this.setFeedback(null);
     void this.executeNominatimSearch(query, reqId);
   }
 
@@ -1326,12 +1328,20 @@ export class LocationSearch {
       }
     }
 
+    if (kind === "place" && remote === null) {
+      this.setFeedback("OpenStreetMap search is unavailable.");
+    } else if (remote !== null) {
+      this.setFeedback(null);
+    }
+
     const remoteResolved =
       remote !== null &&
       (kind !== "outcode" ||
         remote.length > 0 ||
         this.hasNominatimCache(query));
-    this.refreshMergedResults(query, combinedRemote, remoteResolved);
+    const allowDefaultSelection =
+      remoteResolved || (kind === "place" && remote === null);
+    this.refreshMergedResults(query, combinedRemote, allowDefaultSelection);
     this.openDropdown();
   }
 
@@ -1363,6 +1373,7 @@ export class LocationSearch {
 
   private submitRemoteSearch(trimmed: string): void {
     this.cancelPending();
+    this.setFeedback(null);
     const reqId = ++this.requestSeq;
     const kind = classifyRemoteQuery(trimmed);
     this.searching = true;
@@ -1411,7 +1422,7 @@ export class LocationSearch {
       if (!trimmed) return;
       event.preventDefault();
 
-      if (!this.userNavigated) {
+      if (!this.userNavigated && this.activeIndex < 0) {
         if (this.abortController || this.rateLimitTimer !== null) {
           if (this.inFlightQueryKind === "outcode") {
             this.pendingOutcodeNominatimFallback = true;
@@ -1438,6 +1449,7 @@ export class LocationSearch {
     this.searching = false;
     this.inputEl.value = place.label;
     this.clearBtn.hidden = false;
+    this.setFeedback(null);
     this.closeDropdown();
     this.handlers.onInspectPlace(place);
   }
