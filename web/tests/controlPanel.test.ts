@@ -273,6 +273,17 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(container.querySelector<HTMLDetailsElement>(".fold")!.open).toBe(true);
   });
 
+  it("marks a crime limit in the folded summary only when it applies", () => {
+    const { panel, state, container } = createPanel();
+    const marker = container.querySelector(".mobile-toggle-limits")!;
+    panel.update({ ...state, hasCrime: true, maxCrimePer1k: null }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("");
+    panel.update({ ...state, hasCrime: true, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("Limits on");
+    panel.update({ ...state, hasCrime: false, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
+    expect(marker.textContent).toBe("");
+  });
+
   it("updates collapsed summary text across hubs, reliability modes, cutoffs, and couple mode", () => {
     const { panel, state, summaryEl, container } = createPanel();
 

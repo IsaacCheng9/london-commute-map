@@ -198,6 +198,7 @@ describe("area limits in the app", () => {
   const select = (key: string) => el<HTMLSelectElement>(`#area-limit-${key}`);
   const placeholder = (key: string) => select(key).options[0]!.text;
   const count = () => el(".reach-stat__value").textContent;
+  const marker = () => el(".mobile-toggle-row .mobile-toggle-limits").textContent;
   const choose = (key: string, value: string) => {
     select(key).value = value;
     select(key).dispatchEvent(new Event("change"));
@@ -274,7 +275,9 @@ describe("area limits in the app", () => {
     drawn.length = 0;
     choose("maxPrimary", "10");
     choose("maxPrimary", "");
+    expect(marker()).toBe("");
     choose("maxNo2", "18");
+    expect(marker()).toBe("Limits on");
     expect(window.location.search).toBe("?maxNo2=18");
     expect(count()).not.toBe(before);
     expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
@@ -286,6 +289,7 @@ describe("area limits in the app", () => {
     el(".header-action-btn--reset").click();
     await settle();
     expect(window.location.search).toBe("");
+    expect(marker()).toBe("");
     expect(select("maxNo2").value).toBe("");
     expect(count()).toBe(before);
   });
@@ -388,11 +392,13 @@ describe("area limits in the app", () => {
     expect(placeholder("maxPrimary")).toBe("Limit not available");
     expect(placeholder("maxSecondary")).toBe("Not available");
     expect(el(".legend-keys").textContent).not.toContain("Excluded");
+    expect(marker()).toBe("");
     expect(note()).not.toContain("school");
     expect(note()).toContain("Outside London many parks are missing");
 
     choose("maxPark", "10");
     expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
+    expect(marker()).toBe("Limits on");
   });
 
   it("keeps the school rating note while one school limit is available", async () => {

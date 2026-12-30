@@ -2979,6 +2979,7 @@ select:focus-visible {
   }
 
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-line,
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-limits,
   .mobile-toggle-count:not(.is-loading) {
     display: none;
   }
@@ -2994,6 +2995,13 @@ select:focus-visible {
 
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-chevron {
     transform: none;
+  }
+
+  /* Use the space beside the site's name, as the summary fills its own line. */
+  .mobile-toggle-limits {
+    position: absolute;
+    top: 13px;
+    right: 14px;
   }
 
   /* Stay clear of the area details on the narrowest windows. */
@@ -3509,6 +3517,15 @@ select:focus-visible {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .mobile-toggle-limits:not(:empty) {
+    background: var(--accent-warn-soft);
+    color: var(--accent-warn);
+  }
+
+  .mobile-toggle-limits:empty {
+    display: none;
   }
 
   .mobile-toggle-chevron {

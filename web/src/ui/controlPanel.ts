@@ -271,6 +271,7 @@ export class ControlPanel {
   private readonly toggleLabelEl: HTMLSpanElement;
   private readonly mobileCountEl: HTMLSpanElement;
   private readonly mobileSummaryEl: HTMLSpanElement;
+  private readonly limitsMarkerEl: HTMLSpanElement;
   private readonly homeSummaryEl: HTMLSpanElement;
   private readonly mobileCloseBtn: HTMLButtonElement;
   private readonly sheetBody: HTMLDivElement;
@@ -415,6 +416,10 @@ export class ControlPanel {
     mobileChevron.setAttribute("aria-hidden", "true");
     mobileChevron.innerHTML =
       '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10L8 5.5L12.5 10"/></svg>';
+
+    this.limitsMarkerEl = document.createElement("span");
+    this.limitsMarkerEl.className = "pill mobile-toggle-limits";
+    mobileToggleCopy.append(this.limitsMarkerEl);
 
     mobileToggleRow.append(mobileToggleCopy, mobileChevron);
     this.sheetToggleBtn.append(mobileHandle, mobileToggleRow);
@@ -1271,6 +1276,16 @@ export class ControlPanel {
         ? ` \u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}`
         : ""
     }`;
+    const crimeLimited = state.hasCrime && state.maxCrimePer1k !== null;
+    const areaLimited = AREA_LIMIT_KEYS.some(
+      (key) =>
+        state.areaLimits[key] !== undefined &&
+        state.areaFigures &&
+        findLimitColumn(state.areaFigures, key, state.schoolKey),
+    );
+    // Explain missing areas while the limits that hide them are out of sight.
+    this.limitsMarkerEl.textContent =
+      crimeLimited || areaLimited ? "Limits on" : "";
     const routingFailed = Boolean(state.routingError && !state.cells.length);
     this.mobileCountEl.classList.toggle("is-loading", state.loading);
     if (state.loading) {
@@ -1548,13 +1563,8 @@ export class ControlPanel {
     this.renderLegend(
       state.overlayMode,
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
-      state.hasCrime && state.maxCrimePer1k !== null,
-      AREA_LIMIT_KEYS.some(
-        (key) =>
-          state.areaLimits[key] !== undefined &&
-          state.areaFigures &&
-          findLimitColumn(state.areaFigures, key, state.schoolKey),
-      ),
+      crimeLimited,
+      areaLimited,
       state.rentBedrooms,
     );
 
