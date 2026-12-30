@@ -146,7 +146,7 @@ _RAIL_ACCESS_SHARE = 3
 _MIN_RAIL_ACCESS_MINS = 2
 
 _STATION_ACCESS_SUFFIX_RE = re.compile(
-    r"\s+(?:(?:underground|dlr)\s+station|\(elizabeth line\))$", re.IGNORECASE
+    r"\s+(?:underground|dlr)\s+station$", re.IGNORECASE
 )
 _MAX_TRANSFER_MINS = 255
 _MAX_WALK_M = 500.0
@@ -315,8 +315,8 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
 def _normalize_station_name(station_name: str) -> str:
     """Normalise a station name for case-insensitive access-time lookups.
 
-    Collapses internal whitespace, strips trailing 'Underground Station', 'DLR
-    Station' or '(Elizabeth line)' suffixes if present, and folds case.
+    Collapses internal whitespace, strips trailing 'Underground Station' or
+    'DLR Station' suffixes if present, and folds case.
 
     Args:
         station_name: Station name from stop times.

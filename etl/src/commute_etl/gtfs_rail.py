@@ -566,6 +566,10 @@ def read_change_mins(
         .iter_rows()
     )
     result: dict[str, int] = {}
+    # The time at a separate station covers the walk to its Tube station, which
+    # the timetable builder adds itself.
+    for stop in _SEPARATE_STATIONS & seconds.keys():
+        del seconds[stop]
     for stop, station in _match_stations(stops, tfl_stop_times).items():
         mins = math.ceil(seconds.get(stop, _DEFAULT_CHANGE_SECONDS) / 60)
         result[station.station_id] = max(mins, result.get(station.station_id, 0))

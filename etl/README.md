@@ -149,6 +149,7 @@ The feed's `transfers.txt` gives the rail industry's minimum change time for eac
 
 - Walking between the street and a train takes a third of the change time, from 2 minutes at most stations to 4 at the main termini, or the usual platform time above if that is longer. That is close to the times in TfL's planner.
 - Changing between two trains takes the official time, from 4 minutes up to 10. The 15 minutes at the main termini includes slack that commuters do not need.
+- Canary Wharf's Elizabeth line station uses the usual 5 minutes. Its official 11 include the walk to the Tube station, which the map adds itself.
 - Changing between a train and the Tube takes at least the walk out of one plus the walk into the other. So does changing between nearby stations where either end is a train, with the street walk added.
 
 The routing engine allows only 1 minute between trains at one stop, so each National Rail operator has two stops at a station: trains arrive at one and leave from the other. Changing means walking between them, and staying on board costs nothing. The Elizabeth line and each Overground line keep one stop, so changing between two trains on the same line still takes 1 minute.

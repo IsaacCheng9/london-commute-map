@@ -336,10 +336,10 @@ def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
     assert timetable._interchange_mins("Finchley Central") == timetable.CHANGE_MINS
 
 
-def test_platform_access_recognises_the_elizabeth_line_canary_wharf() -> None:
-    """Use Canary Wharf's deep-station time for its Elizabeth line station."""
+def test_platform_access_separates_the_elizabeth_line_canary_wharf() -> None:
+    """Keep the Jubilee line station's longer time to that station."""
     name = "Canary Wharf (Elizabeth line)"
-    assert timetable._platform_access_mins(name, "Elizabeth") == 4
+    assert timetable._platform_access_mins(name, "Elizabeth") == 2
 
 
 def test_platform_access_handles_london_terminus_prefix() -> None:
