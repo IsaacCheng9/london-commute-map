@@ -8708,3 +8708,430 @@ describe("live TfL disruption status integration", () => {
     );
   });
 });
+
+describe("Best match weights, export, and saved searches integration", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    clickedH3Index = h3Index;
+    addLayer.mockClear();
+    sourceSetData.clear();
+    setFilter.mockClear();
+    setPaintProperty.mockClear();
+    setLayoutProperty.mockClear();
+    easeTo.mockClear();
+    port = new TestWorker();
+    vi.spyOn(window, "addEventListener");
+    window.localStorage.clear();
+    document.body.innerHTML =
+      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Offline in unit test");
+      }),
+    );
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const target: EventTarget = window;
+    for (const [type, listener] of vi.mocked(target.addEventListener).mock
+      .calls) {
+      if (type === "keydown") target.removeEventListener(type, listener);
+    }
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("syncs Best match weight presets and custom Tune sliders to URL and restores Balanced on Reset", async () => {
+    // Load with ?sort=best&w=60,30,10 in URL.
+    window.history.replaceState(null, "", "/?sort=best&w=60,30,10");
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: true,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    const toggleBtn = el(".shortlist-toggle") as HTMLButtonElement;
+    toggleBtn.click();
+
+    const weightsSection = el(".shortlist-weights");
+    expect(weightsSection.hidden).toBe(false);
+
+    const tuneBtn = el(".shortlist-weights__tune") as HTMLButtonElement;
+    expect(tuneBtn.classList.contains("is-custom")).toBe(true);
+    tuneBtn.click();
+    const commuteSlider = el(
+      '[data-weight-slider="commute"]',
+    ) as HTMLInputElement;
+    const rentSlider = el('[data-weight-slider="rent"]') as HTMLInputElement;
+    const crimeSlider = el('[data-weight-slider="crime"]') as HTMLInputElement;
+    expect(commuteSlider.value).toBe("60");
+    expect(rentSlider.value).toBe("30");
+    expect(crimeSlider.value).toBe("10");
+
+    // Clicking a named preset updates the URL to ?sort=best&w=budget.
+    const budgetBtn = el(
+      '[data-weight-preset="budget"]',
+    ) as HTMLButtonElement;
+    budgetBtn.click();
+    expect(window.location.search).toBe("?sort=best&w=budget");
+    expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Tuning a slider updates URL to a custom triple.
+    commuteSlider.value = "50";
+    commuteSlider.dispatchEvent(new Event("input"));
+    expect(window.location.search).toBe("?sort=best&w=50,60,15");
+
+    // Reset restores Balanced and clears URL query string.
+    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+    resetBtn.click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("");
+    expect(resetBtn.disabled).toBe(true);
+    expect(el(".shortlist-weights").hidden).toBe(true);
+  });
+
+  it("coerces w=safety to Balanced and hides Low crime when hasCrime is false", async () => {
+    window.history.replaceState(null, "", "/?sort=best&w=safety");
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: false,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    expect(window.location.search).toBe("?sort=best");
+    el(".shortlist-toggle").click();
+    const safetyBtn = el(
+      '[data-weight-preset="safety"]',
+    ) as HTMLButtonElement;
+    const balancedBtn = el(
+      '[data-weight-preset="balanced"]',
+    ) as HTMLButtonElement;
+    expect(safetyBtn.hidden).toBe(true);
+    expect(safetyBtn.disabled).toBe(true);
+    expect(balancedBtn.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("exports Top areas to CSV and copies Markdown table with brief button feedback", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const createObjectURL = vi.fn(() => "blob:shortlist-csv");
+    const revokeObjectURL = vi.fn();
+    const originalCreateObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      "createObjectURL",
+    );
+    const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(
+      URL,
+      "revokeObjectURL",
+    );
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      await import("../src/main");
+      const initReq = next("INIT");
+      await reply({
+        type: "INIT_READY",
+        requestId: initReq.requestId,
+        engineSource: "demo",
+        hasCrime: true,
+      });
+      await route("demo", [h3Index, secondH3Index]);
+
+      el(".shortlist-toggle").click();
+      const csvBtn = el('[data-shortlist-export="csv"]') as HTMLButtonElement;
+      const mdBtn = el('[data-shortlist-export="markdown"]') as HTMLButtonElement;
+      expect(csvBtn.disabled).toBe(false);
+      expect(mdBtn.disabled).toBe(false);
+
+      csvBtn.click();
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:shortlist-csv");
+
+      mdBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const copiedMd = (writeText.mock.calls[0] as unknown as [string])[0];
+      expect(copiedMd).toContain("### Top areas (King's Cross");
+      expect(copiedMd).toContain(
+        "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
+      );
+      expect(mdBtn.textContent).toBe("Copied");
+
+      vi.advanceTimersByTime(2000);
+      expect(mdBtn.textContent).toBe("Copy MD");
+    } finally {
+      if (originalCreateObjectURL) {
+        Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, "createObjectURL");
+      }
+      if (originalRevokeObjectURL) {
+        Object.defineProperty(URL, "revokeObjectURL", originalRevokeObjectURL);
+      } else {
+        Reflect.deleteProperty(URL, "revokeObjectURL");
+      }
+    }
+  });
+
+  it("saves, applies, and deletes named searches in localStorage and restores focus on Escape", async () => {
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      hasCrime: true,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    // Configure non-default search: Bank, 45m cutoff, Best match + Budget preset.
+    const bankChip = [...document.querySelectorAll<HTMLButtonElement>(".hub-chip")].find(
+      (btn) => btn.textContent === "Bank",
+    )!;
+    bankChip.click();
+    await route("demo", [h3Index, secondH3Index]);
+
+    const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
+    cutoffSlider.value = "45";
+    cutoffSlider.dispatchEvent(new Event("input"));
+
+    el(".shortlist-toggle").click();
+    el('[data-shortlist-sort="best"]').click();
+    el('[data-weight-preset="budget"]').click();
+    expect(window.location.search).toBe(
+      "?cutoff=45&sort=best&w=budget&a=bank_monument",
+    );
+
+    // Open Saved popover, save current search with custom name.
+    const savedBtn = el(".header-action-btn--saved") as HTMLButtonElement;
+    const popover = el("#saved-searches-popover");
+    savedBtn.click();
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.hidden).toBe(false);
+
+    const input = el(".saved-searches-form__input") as HTMLInputElement;
+    input.value = "Bank Budget 45m";
+    el(".saved-searches-form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    expect(
+      [...document.querySelectorAll(".saved-searches-item__apply")].map(
+        (n) => n.textContent,
+      ),
+    ).toEqual(["Bank Budget 45m"]);
+    expect(window.localStorage.getItem("lcm.savedSearches.v1")).toContain(
+      "Bank Budget 45m",
+    );
+
+    // Escape closes popover and restores focus to Saved button.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+    );
+    expect(popover.hidden).toBe(true);
+    expect(savedBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(savedBtn);
+
+    // Reset back to defaults.
+    el(".header-action-btn--reset").click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("");
+
+    // Re-open Saved popover and click saved item to restore URL state and recompute.
+    savedBtn.click();
+    el(".saved-searches-item__apply").click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(popover.hidden).toBe(true);
+    expect(window.location.search).toBe(
+      "?cutoff=45&sort=best&w=budget&a=bank_monument",
+    );
+
+    // Re-open Saved popover and delete the saved search.
+    savedBtn.click();
+    el(".saved-searches-item__delete").click();
+    expect(document.querySelectorAll(".saved-searches-item")).toHaveLength(0);
+    expect(popover.hidden).toBe(false);
+    expect(JSON.parse(window.localStorage.getItem("lcm.savedSearches.v1")!)).toEqual(
+      [],
+    );
+  });
+
+  it("keeps session-only searches through later saves and deletes when storage is full", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("QuotaExceededError");
+      });
+    const names = () =>
+      [...document.querySelectorAll(".saved-searches-item__apply")].map(
+        (n) => n.textContent,
+      );
+    const save = (name: string) => {
+      (el(".saved-searches-form__input") as HTMLInputElement).value = name;
+      el(".saved-searches-form").dispatchEvent(
+        new Event("submit", { cancelable: true }),
+      );
+    };
+
+    el(".header-action-btn--saved").click();
+    save("First");
+    const note = el(".saved-searches-note");
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain("only last for this session");
+    save("Second");
+    expect(names()).toEqual(["Second", "First"]);
+
+    el('[aria-label="Delete Second"]').click();
+    expect(names()).toEqual(["First"]);
+    expect(note.hidden).toBe(false);
+
+    // A delete clears the warning once storage accepts changes again.
+    save("Third");
+    setItem.mockRestore();
+    el('[aria-label="Delete Third"]').click();
+    expect(note.hidden).toBe(true);
+    expect(window.localStorage.getItem("lcm.savedSearches.v1")).toContain(
+      "First",
+    );
+  });
+
+  it("shows searches saved in another tab when Saved is reopened", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    el(".header-action-btn--saved").click();
+    expect(document.querySelector(".saved-searches-item__apply")).toBeNull();
+    el(".header-action-btn--saved").click();
+
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([{ id: "s1", name: "Other tab", query: "", savedAt: 1 }]),
+    );
+    el(".header-action-btn--saved").click();
+    expect(el(".saved-searches-item__apply").textContent).toBe("Other tab");
+  });
+
+  const storeSearch = (query: string) =>
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([{ id: "s1", name: "Stored", query, savedAt: 1 }]),
+    );
+  const applyStoredSearch = () => {
+    el(".header-action-btn--saved").click();
+    const applyBtn = el(".saved-searches-item__apply");
+    applyBtn.focus();
+    applyBtn.click();
+  };
+
+  it("collapses Top areas when an applied search opens the comparison", async () => {
+    storeSearch(`?cmp=${h3Index},${secondH3Index}`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", [h3Index, secondH3Index]);
+    el(".shortlist-toggle").click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+
+    applyStoredSearch();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(el("#comparison-panel").hidden).toBe(false);
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(document.activeElement).toBe(el(".header-action-btn--saved"));
+  });
+
+  it("falls back when an applied search needs crime or cycling data that is missing", async () => {
+    storeSearch("?access=cycle&overlay=crime&maxCrime=50&sort=best&w=safety");
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId,
+      engineSource: "demo",
+      hasCrime: false,
+      hasCycles: false,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    applyStoredSearch();
+    expect(window.location.search).toBe("?sort=best");
+    expect(requests[0]).toMatchObject({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { accessMode: "walk" },
+    });
+    await route("demo", [h3Index, secondH3Index]);
+    expect(
+      el('[data-weight-preset="balanced"]').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(2);
+  });
+
+  it("moves focus to the Filters chip when a search is applied on mobile", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    storeSearch("?cutoff=45");
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    const filtersChip = el('[data-mobile-chip="filters"]');
+    filtersChip.click();
+    expect(filtersChip.getAttribute("aria-expanded")).toBe("true");
+
+    applyStoredSearch();
+    await route();
+    expect(window.location.search).toBe("?cutoff=45");
+    expect(filtersChip.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(filtersChip);
+  });
+});

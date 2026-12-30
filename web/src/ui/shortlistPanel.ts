@@ -5,6 +5,7 @@ import {
 } from "../map/hexLayer";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
+  formatReliabilityLabel,
   formatRentBedroomShortLabel,
   getModeMinutes,
   getRentForBand,
@@ -13,6 +14,14 @@ import {
   type RentBedroomBand,
   type ResolvedAccessMode,
 } from "../worker/types";
+import {
+  buildExportFilename,
+  copyTextToClipboard,
+  downloadTextFile,
+  formatShortlistCsv,
+  formatShortlistMarkdown,
+  type ShortlistExportContext,
+} from "./exportData";
 import { formatHousing } from "./housing";
 import {
   attachSheetSwipeDismiss,
@@ -20,6 +29,53 @@ import {
 } from "./sheetSwipe";
 
 export type ShortlistSortBy = "best" | "rent" | "commute";
+
+export type ShortlistWeightPresetId =
+  | "balanced"
+  | "budget"
+  | "commute"
+  | "safety";
+
+export interface ShortlistWeights {
+  readonly commute: number;
+  readonly rent: number;
+  readonly crime: number;
+}
+
+export interface ShortlistWeightPreset {
+  readonly id: ShortlistWeightPresetId;
+  readonly label: string;
+  readonly weights: ShortlistWeights;
+}
+
+export const DEFAULT_SHORTLIST_WEIGHTS: ShortlistWeights = {
+  commute: 45,
+  rent: 35,
+  crime: 20,
+};
+
+export const SHORTLIST_WEIGHT_PRESETS: readonly ShortlistWeightPreset[] = [
+  {
+    id: "balanced",
+    label: "Balanced",
+    weights: DEFAULT_SHORTLIST_WEIGHTS,
+  },
+  {
+    id: "budget",
+    label: "Budget",
+    weights: { commute: 25, rent: 60, crime: 15 },
+  },
+  {
+    id: "commute",
+    label: "Commute",
+    weights: { commute: 65, rent: 25, crime: 10 },
+  },
+  {
+    id: "safety",
+    label: "Low crime",
+    weights: { commute: 35, rent: 25, crime: 40 },
+  },
+];
 
 export interface ShortlistArea {
   readonly hexId: string;
@@ -43,12 +99,14 @@ export interface BuildTopAreasShortlistOptions {
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
   readonly sortBy?: ShortlistSortBy;
+  readonly weights?: ShortlistWeights;
   readonly limit?: number;
 }
 
 export interface ShortlistPanelHandlers {
   readonly onSelectArea: (area: ShortlistArea) => void;
   readonly onSortChange?: (sortBy: ShortlistSortBy) => void;
+  readonly onWeightsChange?: (weights: ShortlistWeights) => void;
   readonly onMaxCrimeChange?: (maxCrimePer1k: number | null) => void;
   readonly onExpandChange?: (expanded: boolean) => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
@@ -64,7 +122,10 @@ export interface ShortlistPanelViewState {
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
   readonly sortBy?: ShortlistSortBy;
+  readonly weights?: ShortlistWeights;
   readonly coupleMode: boolean;
+  readonly workplaceLabel?: string;
+  readonly secondWorkplaceLabel?: string;
   readonly loading: boolean;
   readonly selectedHexId: string | null;
   readonly inspectorOpen: boolean;
@@ -79,11 +140,89 @@ interface CandidateArea extends Omit<ShortlistArea, "lat" | "lon"> {
 const DEFAULT_LIMIT = 8;
 const MISSING_RENT_PENALTY = 0.75;
 const MISSING_CRIME_NEUTRAL = 0.5;
-const WEIGHT_COMMUTE_WITH_CRIME = 0.45;
-const WEIGHT_RENT_WITH_CRIME = 0.35;
-const WEIGHT_CRIME = 0.2;
 const WEIGHT_COMMUTE_NO_CRIME = 0.55;
 const WEIGHT_RENT_NO_CRIME = 0.45;
+
+function clampWeight(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/** Clamp Best match slider weights to integer 0..100 values. */
+export function sanitizeShortlistWeights(
+  weights: ShortlistWeights | undefined,
+): ShortlistWeights {
+  if (!weights) {
+    return DEFAULT_SHORTLIST_WEIGHTS;
+  }
+  return {
+    commute: clampWeight(weights.commute),
+    rent: clampWeight(weights.rent),
+    crime: clampWeight(weights.crime),
+  };
+}
+
+/** Return true when two Best match weight triples have identical values. */
+export function areShortlistWeightsEqual(
+  a: ShortlistWeights,
+  b: ShortlistWeights,
+): boolean {
+  return a.commute === b.commute && a.rent === b.rent && a.crime === b.crime;
+}
+
+/** Return true when weights match the default Balanced preset. */
+export function isDefaultShortlistWeights(
+  weights: ShortlistWeights | undefined,
+): boolean {
+  return areShortlistWeightsEqual(
+    sanitizeShortlistWeights(weights),
+    DEFAULT_SHORTLIST_WEIGHTS,
+  );
+}
+
+/** Return the matching preset ID for weights, or null for custom sliders. */
+export function getShortlistWeightPresetId(
+  weights: ShortlistWeights | undefined,
+): ShortlistWeightPresetId | null {
+  const sanitized = sanitizeShortlistWeights(weights);
+  for (const preset of SHORTLIST_WEIGHT_PRESETS) {
+    if (areShortlistWeightsEqual(sanitized, preset.weights)) {
+      return preset.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve normalized Best match weights summing to 1. Preserves the exact
+ * 55/45 split for Balanced when crime data is absent and falls back cleanly
+ * to Balanced if all active sliders are set to 0.
+ */
+export function resolveEffectiveShortlistWeights(
+  weights: ShortlistWeights | undefined,
+  hasCrimeValues: boolean,
+): ShortlistWeights {
+  const sum = (w: ShortlistWeights): number =>
+    w.commute + w.rent + (hasCrimeValues ? w.crime : 0);
+  const sanitized = sanitizeShortlistWeights(weights);
+  const active = sum(sanitized) > 0 ? sanitized : DEFAULT_SHORTLIST_WEIGHTS;
+  // Keep the original split because 45:35 alone would normalize to 56/44.
+  if (!hasCrimeValues && isDefaultShortlistWeights(active)) {
+    return {
+      commute: WEIGHT_COMMUTE_NO_CRIME,
+      rent: WEIGHT_RENT_NO_CRIME,
+      crime: 0,
+    };
+  }
+  const total = sum(active);
+  return {
+    commute: active.commute / total,
+    rent: active.rent / total,
+    crime: hasCrimeValues ? active.crime / total : 0,
+  };
+}
 
 function effectiveRent(rentGbp: number): number {
   return rentGbp > 0 ? rentGbp : Number.POSITIVE_INFINITY;
@@ -181,6 +320,7 @@ function compareAcrossStations(
 function assignBestMatchScores(
   candidates: CandidateArea[],
   maxCutoffMins: number,
+  weights: ShortlistWeights | undefined,
 ): void {
   let minRent = Number.POSITIVE_INFINITY;
   let maxRent = Number.NEGATIVE_INFINITY;
@@ -203,6 +343,10 @@ function assignBestMatchScores(
   }
 
   const hasCrimeValues = minCrime <= maxCrime;
+  const effectiveWeights = resolveEffectiveShortlistWeights(
+    weights,
+    hasCrimeValues,
+  );
   const cutoffDenom = Math.max(1, maxCutoffMins);
   const rentSpan = maxRent - minRent;
   const crimeSpan = maxCrime - minCrime;
@@ -227,13 +371,13 @@ function assignBestMatchScores(
             : (candidate.crimeRatePer1k - minCrime) / crimeSpan
           : MISSING_CRIME_NEUTRAL;
       candidate.bestScore =
-        WEIGHT_COMMUTE_WITH_CRIME * commuteNorm +
-        WEIGHT_RENT_WITH_CRIME * rentNorm +
-        WEIGHT_CRIME * crimeNorm;
+        effectiveWeights.commute * commuteNorm +
+        effectiveWeights.rent * rentNorm +
+        effectiveWeights.crime * crimeNorm;
     } else {
       candidate.bestScore =
-        WEIGHT_COMMUTE_NO_CRIME * commuteNorm +
-        WEIGHT_RENT_NO_CRIME * rentNorm;
+        effectiveWeights.commute * commuteNorm +
+        effectiveWeights.rent * rentNorm;
     }
   }
 }
@@ -330,7 +474,7 @@ export function buildTopAreasShortlist(
   }
 
   if (sortBy === "best") {
-    assignBestMatchScores(eligible, options.maxCutoffMins);
+    assignBestMatchScores(eligible, options.maxCutoffMins, options.weights);
   }
 
   const bestByStation = new Map<string, CandidateArea>();
@@ -380,6 +524,20 @@ export class ShortlistPanel {
   private readonly sortBestBtn: HTMLButtonElement;
   private readonly sortCheapestBtn: HTMLButtonElement;
   private readonly sortFastestBtn: HTMLButtonElement;
+  private readonly weightsSection: HTMLDivElement;
+  private readonly weightPresetButtons = new Map<
+    ShortlistWeightPresetId,
+    HTMLButtonElement
+  >();
+  private readonly tuneWeightsBtn: HTMLButtonElement;
+  private readonly weightsSlidersEl: HTMLDivElement;
+  private readonly commuteWeightSlider: HTMLInputElement;
+  private readonly commuteWeightValueEl: HTMLSpanElement;
+  private readonly rentWeightSlider: HTMLInputElement;
+  private readonly rentWeightValueEl: HTMLSpanElement;
+  private readonly crimeWeightRow: HTMLDivElement;
+  private readonly crimeWeightSlider: HTMLInputElement;
+  private readonly crimeWeightValueEl: HTMLSpanElement;
   private readonly crimeFilterRow: HTMLDivElement;
   private readonly crimeFilterButtons = new Map<
     number | null,
@@ -387,12 +545,21 @@ export class ShortlistPanel {
   >();
   private readonly listEl: HTMLOListElement;
   private readonly emptyEl: HTMLParagraphElement;
+  private readonly footerEl: HTMLDivElement;
+  private readonly exportCsvBtn: HTMLButtonElement;
+  private readonly copyMdBtn: HTMLButtonElement;
+  private readonly exportStatusEl: HTMLSpanElement;
 
   private expanded = false;
   private itemCount = 0;
+  private lastItems: ShortlistArea[] = [];
   private sortBy: ShortlistSortBy = "rent";
+  private weights: ShortlistWeights = DEFAULT_SHORTLIST_WEIGHTS;
+  private tuneExpanded = false;
   private maxCrimePer1k: number | null = null;
   private view: ShortlistPanelViewState | null = null;
+  private copyMdFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private copyMdFeedbackSeq = 0;
   private readonly handleBar: HTMLDivElement;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
@@ -507,6 +674,119 @@ export class ShortlistPanel {
       this.sortFastestBtn,
     );
 
+    // Best match weight presets and collapsible fine-tune sliders (shown only for Best match).
+    this.weightsSection = document.createElement("div");
+    this.weightsSection.className = "shortlist-weights";
+    this.weightsSection.hidden = true;
+
+    const weightsBar = document.createElement("div");
+    weightsBar.className = "shortlist-weights__bar";
+
+    const presetsGroup = document.createElement("div");
+    presetsGroup.className = "shortlist-weights__presets";
+    presetsGroup.setAttribute("role", "group");
+    presetsGroup.setAttribute("aria-label", "Best match weight presets");
+
+    for (const preset of SHORTLIST_WEIGHT_PRESETS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        preset.id === "balanced"
+          ? "shortlist-weights__preset is-active"
+          : "shortlist-weights__preset";
+      btn.dataset.weightPreset = preset.id;
+      btn.textContent = preset.label;
+      btn.setAttribute("aria-pressed", String(preset.id === "balanced"));
+      btn.addEventListener("click", () => {
+        this.setWeights(preset.weights);
+      });
+      this.weightPresetButtons.set(preset.id, btn);
+      presetsGroup.appendChild(btn);
+    }
+
+    this.tuneWeightsBtn = document.createElement("button");
+    this.tuneWeightsBtn.type = "button";
+    this.tuneWeightsBtn.className = "shortlist-weights__tune";
+    this.tuneWeightsBtn.textContent = "Tune";
+    this.tuneWeightsBtn.setAttribute("aria-expanded", "false");
+    this.tuneWeightsBtn.setAttribute("aria-controls", "shortlist-weights-sliders");
+    this.tuneWeightsBtn.addEventListener("click", () => {
+      this.tuneExpanded = !this.tuneExpanded;
+      this.syncWeightsControls();
+    });
+
+    weightsBar.append(presetsGroup, this.tuneWeightsBtn);
+
+    this.weightsSlidersEl = document.createElement("div");
+    this.weightsSlidersEl.id = "shortlist-weights-sliders";
+    this.weightsSlidersEl.className = "shortlist-weights__sliders";
+    this.weightsSlidersEl.hidden = true;
+
+    const makeWeightSliderRow = (
+      key: "commute" | "rent" | "crime",
+      labelText: string,
+      inputId: string,
+    ): {
+      row: HTMLDivElement;
+      slider: HTMLInputElement;
+      valueEl: HTMLSpanElement;
+    } => {
+      const row = document.createElement("div");
+      row.className = "shortlist-weight-row";
+
+      const label = document.createElement("label");
+      label.className = "shortlist-weight-row__label";
+      label.htmlFor = inputId;
+      label.textContent = labelText;
+
+      const slider = document.createElement("input");
+      slider.id = inputId;
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "100";
+      slider.step = "5";
+      slider.className = "shortlist-weight-row__slider";
+      slider.dataset.weightSlider = key;
+      slider.setAttribute("aria-label", `${labelText} weight`);
+      slider.addEventListener("input", () => {
+        const nextValue = Number(slider.value);
+        this.setWeights({
+          ...this.weights,
+          [key]: nextValue,
+        });
+      });
+
+      const valueEl = document.createElement("span");
+      valueEl.className = "shortlist-weight-row__value";
+
+      row.append(label, slider, valueEl);
+      return { row, slider, valueEl };
+    };
+
+    const commuteRow = makeWeightSliderRow(
+      "commute",
+      "Commute",
+      "shortlist-weight-commute",
+    );
+    this.commuteWeightSlider = commuteRow.slider;
+    this.commuteWeightValueEl = commuteRow.valueEl;
+
+    const rentRow = makeWeightSliderRow("rent", "Rent", "shortlist-weight-rent");
+    this.rentWeightSlider = rentRow.slider;
+    this.rentWeightValueEl = rentRow.valueEl;
+
+    const crimeRow = makeWeightSliderRow(
+      "crime",
+      "Crime",
+      "shortlist-weight-crime",
+    );
+    this.crimeWeightRow = crimeRow.row;
+    this.crimeWeightSlider = crimeRow.slider;
+    this.crimeWeightValueEl = crimeRow.valueEl;
+
+    this.weightsSlidersEl.append(commuteRow.row, rentRow.row, crimeRow.row);
+    this.weightsSection.append(weightsBar, this.weightsSlidersEl);
+
     // Compact 1-line Max crime segmented filter row inside the drawer.
     this.crimeFilterRow = document.createElement("div");
     this.crimeFilterRow.className = "shortlist-crime-filter";
@@ -553,13 +833,49 @@ export class ShortlistPanel {
     this.emptyEl.className = "shortlist-empty";
     this.emptyEl.hidden = true;
 
+    this.footerEl = document.createElement("div");
+    this.footerEl.className = "shortlist-drawer__footer";
+
+    this.exportCsvBtn = document.createElement("button");
+    this.exportCsvBtn.type = "button";
+    this.exportCsvBtn.className = "shortlist-export-btn";
+    this.exportCsvBtn.dataset.shortlistExport = "csv";
+    this.exportCsvBtn.textContent = "Export CSV";
+    this.exportCsvBtn.disabled = true;
+    this.exportCsvBtn.addEventListener("click", () => {
+      this.handleExportCsv();
+    });
+
+    this.copyMdBtn = document.createElement("button");
+    this.copyMdBtn.type = "button";
+    this.copyMdBtn.className = "shortlist-export-btn";
+    this.copyMdBtn.dataset.shortlistExport = "markdown";
+    this.copyMdBtn.textContent = "Copy MD";
+    this.copyMdBtn.disabled = true;
+    this.copyMdBtn.addEventListener("click", () => {
+      void this.handleCopyMarkdown();
+    });
+
+    this.exportStatusEl = document.createElement("span");
+    this.exportStatusEl.className = "sr-only";
+    this.exportStatusEl.setAttribute("role", "status");
+    this.exportStatusEl.setAttribute("aria-live", "polite");
+
+    this.footerEl.append(
+      this.exportCsvBtn,
+      this.copyMdBtn,
+      this.exportStatusEl,
+    );
+
     this.drawerEl.append(
       this.handleBar,
       header,
       sortGroup,
+      this.weightsSection,
       this.crimeFilterRow,
       this.listEl,
       this.emptyEl,
+      this.footerEl,
     );
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
 
@@ -606,12 +922,16 @@ export class ShortlistPanel {
       this.sortBy = view.sortBy;
       this.syncSortButtons();
     }
+    if (view.weights !== undefined) {
+      this.weights = sanitizeShortlistWeights(view.weights);
+    }
     if (view.maxCrimePer1k !== undefined) {
       this.maxCrimePer1k = view.maxCrimePer1k;
       this.syncCrimeFilterButtons();
     }
     const hasCrime = view.hasCrime ?? true;
     this.crimeFilterRow.hidden = !hasCrime;
+    this.syncWeightsControls();
 
     const mapPickActive = Boolean(view.mapPickActive);
     if (mapPickActive && this.expanded) {
@@ -659,8 +979,11 @@ export class ShortlistPanel {
 
   public reset(): void {
     this.sortBy = "rent";
+    this.weights = DEFAULT_SHORTLIST_WEIGHTS;
+    this.tuneExpanded = false;
     this.maxCrimePer1k = null;
     this.syncSortButtons();
+    this.syncWeightsControls();
     this.syncCrimeFilterButtons();
     this.collapse(false);
     if (this.view) {
@@ -669,8 +992,94 @@ export class ShortlistPanel {
   }
 
   public dispose(): void {
+    this.copyMdFeedbackSeq += 1;
+    this.clearCopyMdFeedbackTimer();
     this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
+  }
+
+  private clearCopyMdFeedbackTimer(): void {
+    if (this.copyMdFeedbackTimer !== null) {
+      clearTimeout(this.copyMdFeedbackTimer);
+      this.copyMdFeedbackTimer = null;
+    }
+  }
+
+  private setCopyMdFeedback(mode: "idle" | "copied" | "error"): void {
+    this.copyMdBtn.classList.toggle("is-copied", mode === "copied");
+    this.copyMdBtn.classList.toggle("is-error", mode === "error");
+    if (mode === "copied") {
+      this.copyMdBtn.textContent = "Copied";
+      this.exportStatusEl.textContent = "Shortlist copied as Markdown.";
+    } else if (mode === "error") {
+      this.copyMdBtn.textContent = "Copy failed";
+      this.exportStatusEl.textContent = "Could not copy shortlist to clipboard.";
+    } else {
+      this.copyMdBtn.textContent = "Copy MD";
+      this.exportStatusEl.textContent = "";
+    }
+  }
+
+  private buildExportContext(): ShortlistExportContext {
+    const view = this.view;
+    if (!view) {
+      return {};
+    }
+    const hasCrime = view.hasCrime ?? true;
+    const sortLabel =
+      this.sortBy === "best"
+        ? "Best match"
+        : this.sortBy === "commute"
+          ? "Fastest"
+          : "Cheapest";
+    return {
+      workplaceLabel: view.workplaceLabel,
+      secondWorkplaceLabel: view.coupleMode
+        ? view.secondWorkplaceLabel
+        : undefined,
+      modeLabel: formatReliabilityLabel(view.mode),
+      rentBedroomsLabel: formatRentBedroomShortLabel(view.rentBedrooms),
+      sortLabel,
+      maxCutoffMins: view.maxCutoffMins,
+      maxRentGbp: view.maxRentGbp,
+      maxCrimePer1k: hasCrime ? this.maxCrimePer1k : null,
+      hasCrime,
+    };
+  }
+
+  private handleExportCsv(): void {
+    if (this.lastItems.length === 0) {
+      return;
+    }
+    const context = this.buildExportContext();
+    const csv = formatShortlistCsv(this.lastItems, context);
+    const filename = buildExportFilename(
+      "london-commute-top-areas",
+      context.workplaceLabel,
+    );
+    downloadTextFile(csv, filename, "text/csv;charset=utf-8");
+  }
+
+  private async handleCopyMarkdown(): Promise<void> {
+    if (this.lastItems.length === 0) {
+      return;
+    }
+    this.clearCopyMdFeedbackTimer();
+    const seq = ++this.copyMdFeedbackSeq;
+    const context = this.buildExportContext();
+    const markdown = formatShortlistMarkdown(this.lastItems, context);
+    const copied = await copyTextToClipboard(markdown);
+    if (seq !== this.copyMdFeedbackSeq || !this.root.isConnected) {
+      return;
+    }
+    this.setCopyMdFeedback(copied ? "copied" : "error");
+    this.copyMdFeedbackTimer = setTimeout(() => {
+      this.copyMdFeedbackTimer = null;
+      if (seq !== this.copyMdFeedbackSeq || !this.root.isConnected) {
+        return;
+      }
+      this.setCopyMdFeedback("idle");
+    }, 2000);
   }
 
   private setSortBy(next: ShortlistSortBy): void {
@@ -683,7 +1092,54 @@ export class ShortlistPanel {
     }
     this.sortBy = next;
     this.syncSortButtons();
+    this.syncWeightsControls();
     this.recomputeAndRender();
+  }
+
+  private setWeights(next: ShortlistWeights): void {
+    const sanitized = sanitizeShortlistWeights(next);
+    if (areShortlistWeightsEqual(this.weights, sanitized)) {
+      return;
+    }
+    if (this.handlers.onWeightsChange) {
+      this.handlers.onWeightsChange(sanitized);
+      return;
+    }
+    this.weights = sanitized;
+    this.syncWeightsControls();
+    this.recomputeAndRender();
+  }
+
+  private syncWeightsControls(): void {
+    const hasCrime = this.view?.hasCrime ?? true;
+    const isBest = this.sortBy === "best";
+    this.weightsSection.hidden = !isBest;
+
+    const activePresetId = getShortlistWeightPresetId(this.weights);
+    for (const [presetId, btn] of this.weightPresetButtons.entries()) {
+      const hidden = presetId === "safety" && !hasCrime;
+      btn.hidden = hidden;
+      btn.disabled = hidden;
+      const active = !hidden && activePresetId === presetId;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+
+    const isCustom = activePresetId === null;
+    this.tuneWeightsBtn.classList.toggle("is-active", this.tuneExpanded);
+    this.tuneWeightsBtn.classList.toggle("is-custom", isCustom);
+    this.tuneWeightsBtn.setAttribute("aria-expanded", String(this.tuneExpanded));
+    this.weightsSlidersEl.hidden = !isBest || !this.tuneExpanded;
+
+    this.crimeWeightRow.hidden = !hasCrime;
+    this.commuteWeightSlider.value = String(this.weights.commute);
+    this.rentWeightSlider.value = String(this.weights.rent);
+    this.crimeWeightSlider.value = String(this.weights.crime);
+
+    const effective = resolveEffectiveShortlistWeights(this.weights, hasCrime);
+    this.commuteWeightValueEl.textContent = `${Math.round(effective.commute * 100)}%`;
+    this.rentWeightValueEl.textContent = `${Math.round(effective.rent * 100)}%`;
+    this.crimeWeightValueEl.textContent = `${Math.round(effective.crime * 100)}%`;
   }
 
   private setMaxCrimePer1k(next: number | null): void {
@@ -742,8 +1198,13 @@ export class ShortlistPanel {
       maxCrimePer1k: activeMaxCrime,
       hasCrime,
       sortBy: this.sortBy,
+      weights: this.weights,
     });
     this.itemCount = items.length;
+    this.lastItems = items;
+    const hasItems = items.length > 0;
+    this.exportCsvBtn.disabled = !hasItems;
+    this.copyMdBtn.disabled = !hasItems;
 
     this.toggleLabelEl.textContent =
       this.view.loading && items.length === 0

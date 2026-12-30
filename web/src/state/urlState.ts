@@ -1,6 +1,13 @@
 import { getResolution, isValidCell } from "h3-js";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
-import type { ShortlistSortBy } from "../ui/shortlistPanel";
+import {
+  SHORTLIST_WEIGHT_PRESETS,
+  getShortlistWeightPresetId,
+  isDefaultShortlistWeights,
+  sanitizeShortlistWeights,
+  type ShortlistSortBy,
+  type ShortlistWeights,
+} from "../ui/shortlistPanel";
 import {
   ACCESS_MODES,
   EVENING_DEPART_OPTIONS,
@@ -173,6 +180,46 @@ function parseShortlistSort(raw: string | null): ShortlistSortBy | null {
   return SHORTLIST_SORTS.includes(trimmed as ShortlistSortBy)
     ? (trimmed as ShortlistSortBy)
     : null;
+}
+
+const STRICT_NON_NEG_INT_RE = /^\d+$/;
+
+function parseShortlistWeights(raw: string | null): ShortlistWeights | null {
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) {
+    return null;
+  }
+
+  for (const preset of SHORTLIST_WEIGHT_PRESETS) {
+    if (preset.id === trimmed) {
+      return preset.weights;
+    }
+  }
+
+  const parts = trimmed.split(",");
+  if (parts.length !== 3) {
+    return null;
+  }
+  const parsed: number[] = [];
+  for (const part of parts) {
+    const piece = part.trim();
+    if (!STRICT_NON_NEG_INT_RE.test(piece)) {
+      return null;
+    }
+    const value = Number.parseInt(piece, 10);
+    if (!Number.isSafeInteger(value)) {
+      return null;
+    }
+    parsed.push(clamp(value, 0, 100));
+  }
+  const [commute, rent, crime] = parsed as [number, number, number];
+  if (commute + rent + crime <= 0) {
+    return null;
+  }
+  return { commute, rent, crime };
 }
 
 function parseRentBedroomBand(raw: string | null): RentBedroomBand | null {
@@ -479,6 +526,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const rentBedrooms = parseRentBedroomBand(params.get("beds"));
   const maxCrimePer1k = parseMaxCrimePer1k(params.get("maxCrime"));
   const shortlistSort = parseShortlistSort(params.get("sort"));
+  const shortlistWeights = parseShortlistWeights(params.get("w"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
   const showTransitLines = parseBooleanFlag(params.get("lines"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
@@ -502,6 +550,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     maxCrimePer1k: maxCrimePer1k ?? base.maxCrimePer1k,
     shortlistSort: shortlistSort ?? base.shortlistSort,
+    shortlistWeights: shortlistWeights ?? base.shortlistWeights,
     overlayMode: overlayMode ?? base.overlayMode,
     showTransitLines: showTransitLines ?? base.showTransitLines,
     coupleMode: coupleMode ?? base.coupleMode,
@@ -600,6 +649,19 @@ export function serializeUrlState(state: AppState): string {
     SHORTLIST_SORTS.includes(state.shortlistSort)
   ) {
     parts.push(`sort=${state.shortlistSort}`);
+  }
+
+  const weights = sanitizeShortlistWeights(state.shortlistWeights);
+  if (
+    !isDefaultShortlistWeights(weights) &&
+    weights.commute + weights.rent + weights.crime > 0
+  ) {
+    const presetId = getShortlistWeightPresetId(weights);
+    parts.push(
+      presetId !== null
+        ? `w=${presetId}`
+        : `w=${weights.commute},${weights.rent},${weights.crime}`,
+    );
   }
 
   if (state.overlayMode !== DEFAULT_STATE.overlayMode) {

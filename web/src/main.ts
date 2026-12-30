@@ -17,17 +17,35 @@ import {
   createInitialAppState,
   type AppState,
 } from "./state/appState";
-import { parseUrlState, writeUrlState } from "./state/urlState";
+import {
+  parseUrlState,
+  serializeUrlState,
+  writeUrlState,
+} from "./state/urlState";
 import { ComparisonPanel } from "./ui/comparisonPanel";
 import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
+import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import {
+  createUnsyncedSearches,
+  deleteSavedSearch,
+  formatDefaultSavedSearchName,
+  readSavedSearches,
+  saveSavedSearch,
+  type SavedSearch,
+} from "./ui/savedSearches";
 import { TflStatusPoller, type TflStatusSnapshot } from "./ui/tflStatus";
 import { TflStatusControl } from "./ui/tflStatusControl";
 import {
+  DEFAULT_SHORTLIST_WEIGHTS,
   ShortlistPanel,
+  areShortlistWeightsEqual,
+  getShortlistWeightPresetId,
+  sanitizeShortlistWeights,
   type ShortlistArea,
   type ShortlistSortBy,
+  type ShortlistWeights,
 } from "./ui/shortlistPanel";
 import {
   LocationSearch,
@@ -65,6 +83,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "rentBedrooms",
   "maxCrimePer1k",
   "shortlistSort",
+  "shortlistWeights",
   "overlayMode",
   "showTransitLines",
   "coupleMode",
@@ -94,48 +113,6 @@ function isMobileViewport(): boolean {
     return window.matchMedia("(max-width: 768px)").matches;
   }
   return window.innerWidth <= 768;
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (
-    typeof navigator !== "undefined" &&
-    navigator.clipboard &&
-    typeof navigator.clipboard.writeText === "function"
-  ) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy execCommand copy when Clipboard API is denied.
-    }
-  }
-  if (
-    typeof document === "undefined" ||
-    typeof document.execCommand !== "function"
-  ) {
-    return false;
-  }
-  const previousFocus =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.top = "-9999px";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    textarea.remove();
-    previousFocus?.focus();
-  }
 }
 
 function requireMountNode(id: string): HTMLElement {
@@ -182,6 +159,7 @@ function bootstrap(): void {
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   let liveTflStatus: TflStatusSnapshot | null = null;
+  const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
 
   function dismissInspectorForMobileSheet(): void {
@@ -246,6 +224,7 @@ function bootstrap(): void {
 
   function setComparisonOpen(open: boolean): void {
     if (open) {
+      controlPanel.closeSavedPopover(false);
       shortlistPanel.collapse();
       coverageBadge.closePopover();
       tflStatusControl.closePopover();
@@ -260,11 +239,84 @@ function bootstrap(): void {
     refreshControlPanel();
   }
 
+  function applySavedSearch(search: SavedSearch): void {
+    const parsed = parseUrlState(search.query, createInitialAppState());
+    const coercedAccessMode: AccessMode =
+      !state.hasCycles && parsed.accessMode !== "walk"
+        ? "walk"
+        : parsed.accessMode;
+    const coercedOverlayMode: MapOverlayMode =
+      !state.hasCrime && parsed.overlayMode === "crime"
+        ? "commute"
+        : parsed.overlayMode;
+    const coercedMaxCrimePer1k: number | null = !state.hasCrime
+      ? null
+      : parsed.maxCrimePer1k;
+    const coercedShortlistWeights: ShortlistWeights =
+      !state.hasCrime &&
+      getShortlistWeightPresetId(parsed.shortlistWeights) === "safety"
+        ? DEFAULT_SHORTLIST_WEIGHTS
+        : parsed.shortlistWeights;
+    const comparisonOpen =
+      parsed.comparedHexIds.length >= 2 && !isMobileViewport();
+
+    // Close the sheet through its toggle so mobile focus lands on the chip.
+    if (state.mobileSheetExpanded) {
+      toggleMobileFiltersSheet();
+    }
+    // Collapse Top areas because both panels share the same desktop space.
+    if (comparisonOpen) {
+      shortlistPanel.collapse();
+    }
+    comparisonExplainSeq += 1;
+    comparedExplanationRevisions.clear();
+    setState({
+      mode: parsed.mode,
+      trip: parsed.trip,
+      morningArriveMins: parsed.morningArriveMins,
+      eveningDepartMins: parsed.eveningDepartMins,
+      satLateDepartMins: parsed.satLateDepartMins,
+      maxCutoffMins: parsed.maxCutoffMins,
+      accessMode: coercedAccessMode,
+      maxAccessMins: parsed.maxAccessMins,
+      includeBuses: parsed.includeBuses,
+      maxRentGbp: parsed.maxRentGbp,
+      rentBedrooms: parsed.rentBedrooms,
+      maxCrimePer1k: coercedMaxCrimePer1k,
+      shortlistSort: parsed.shortlistSort,
+      shortlistWeights: coercedShortlistWeights,
+      overlayMode: coercedOverlayMode,
+      showTransitLines: parsed.showTransitLines,
+      coupleMode: parsed.coupleMode,
+      pinA: parsed.pinA,
+      pinB: parsed.pinB,
+      interactionMode: "inspect",
+      selectedHexId: parsed.selectedHexId,
+      comparedHexIds: parsed.comparedHexIds,
+      comparedExplanations: {},
+      comparisonOpen,
+      explanation: null,
+    });
+    locationSearch.clear();
+    mapController.setInteractionMode("inspect");
+    mapController.setOverlayMode(coercedOverlayMode);
+    mapController.setTransitLinesVisible(parsed.showTransitLines);
+    mapController.setSelectedHex(parsed.selectedHexId);
+    mapController.setRouteOverlay(null);
+    inspectorCard.hide();
+    if (!routingReady) {
+      refreshVisualLayers();
+      return;
+    }
+    void recomputeIsochrone();
+  }
+
   const mapController = new CommuteMapController(
     mapEl,
     import.meta.env.VITE_PMTILES_URL,
     {
       onHexClick: (h3Index) => {
+        controlPanel.closeSavedPopover(false);
         shortlistPanel.collapse();
         coverageBadge.closePopover();
         tflStatusControl.closePopover();
@@ -460,6 +512,7 @@ function bootstrap(): void {
         rentBedrooms: defaults.rentBedrooms,
         maxCrimePer1k: defaults.maxCrimePer1k,
         shortlistSort: defaults.shortlistSort,
+        shortlistWeights: defaults.shortlistWeights,
         overlayMode: defaults.overlayMode,
         showTransitLines: defaults.showTransitLines,
         coupleMode: defaults.coupleMode,
@@ -486,7 +539,36 @@ function bootstrap(): void {
       }
       void recomputeIsochrone();
     },
+    onSaveSearch: (name: string) => {
+      const result = saveSavedSearch(
+        {
+          name,
+          fallbackName: formatDefaultSavedSearchName(state),
+          query: serializeUrlState(state),
+        },
+        unsyncedSearches,
+      );
+      controlPanel.setSavedSearches(result.searches);
+      return result.persisted;
+    },
+    onApplySavedSearch: (search: SavedSearch) => {
+      applySavedSearch(search);
+    },
+    onDeleteSavedSearch: (id: string) => {
+      const result = deleteSavedSearch(id, unsyncedSearches);
+      controlPanel.setSavedSearches(result.searches);
+      return result.persisted;
+    },
+    onSavedPopoverOpenChange: (open: boolean) => {
+      if (open) {
+        // Pick up searches saved or deleted in another tab.
+        controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
+        coverageBadge.closePopover();
+        tflStatusControl.closePopover();
+      }
+    },
   });
+  controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
@@ -513,6 +595,14 @@ function bootstrap(): void {
       setState({ shortlistSort });
       refreshControlPanel();
     },
+    onWeightsChange: (nextWeights: ShortlistWeights) => {
+      const sanitized = sanitizeShortlistWeights(nextWeights);
+      if (areShortlistWeightsEqual(sanitized, state.shortlistWeights)) {
+        return;
+      }
+      setState({ shortlistWeights: sanitized });
+      refreshControlPanel();
+    },
     onMaxCrimeChange: (maxCrimePer1k: number | null) => {
       const effectiveCap = state.hasCrime ? maxCrimePer1k : null;
       if (effectiveCap === state.maxCrimePer1k) {
@@ -523,6 +613,7 @@ function bootstrap(): void {
     },
     onExpandChange: (expanded: boolean) => {
       if (expanded) {
+        controlPanel.closeSavedPopover(false);
         coverageBadge.closePopover();
         tflStatusControl.closePopover();
         dismissInspectorForMobileSheet();
@@ -631,6 +722,7 @@ function bootstrap(): void {
   const coverageBadge = new CoverageBadge(topPillsHost, {
     onPopoverOpenChange: (open: boolean) => {
       if (open) {
+        controlPanel.closeSavedPopover(false);
         tflStatusControl.closePopover();
         shortlistPanel.collapse();
         if (state.mobileSheetExpanded || state.comparisonOpen) {
@@ -666,6 +758,7 @@ function bootstrap(): void {
     },
     onPopoverOpenChange: (open: boolean) => {
       if (open) {
+        controlPanel.closeSavedPopover(false);
         coverageBadge.closePopover();
         shortlistPanel.collapse();
         const dismissedInspector =
@@ -694,6 +787,8 @@ function bootstrap(): void {
       return;
     }
     window.removeEventListener("pagehide", handlePageHide);
+    controlPanel.dispose();
+    shortlistPanel.dispose();
     tflStatusPoller.dispose();
   };
   window.addEventListener("pagehide", handlePageHide);
@@ -1333,7 +1428,10 @@ function bootstrap(): void {
       maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
       hasCrime: state.hasCrime,
       sortBy: state.shortlistSort,
+      weights: state.shortlistWeights,
       coupleMode: state.coupleMode,
+      workplaceLabel: state.pinA.label,
+      secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
       loading: state.loading,
       selectedHexId: state.selectedHexId,
       inspectorOpen: state.explanation !== null,
@@ -1887,6 +1985,11 @@ function bootstrap(): void {
       const coercedMaxCrimePer1k: number | null = !hasCrime
         ? null
         : state.maxCrimePer1k;
+      const coercedShortlistWeights: ShortlistWeights =
+        !hasCrime &&
+        getShortlistWeightPresetId(state.shortlistWeights) === "safety"
+          ? DEFAULT_SHORTLIST_WEIGHTS
+          : state.shortlistWeights;
       const overlayChanged = coercedOverlayMode !== state.overlayMode;
       setState({
         engineSource: ack.engineSource,
@@ -1899,6 +2002,7 @@ function bootstrap(): void {
         accessMode: coercedAccessMode,
         overlayMode: coercedOverlayMode,
         maxCrimePer1k: coercedMaxCrimePer1k,
+        shortlistWeights: coercedShortlistWeights,
       });
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (ack.engineSource === "wasm") {
