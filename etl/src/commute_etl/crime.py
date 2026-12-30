@@ -783,8 +783,6 @@ def _select_nearby_police_names(
         force = match.group(3).lower()
         if force in _EXPECTED_LONDON_FORCES or not first <= month <= last:
             continue
-        if month in by_force[force]:
-            raise ValueError(f"Duplicate police CSVs: {by_force[force][month]}, {name}")
         by_force[force][month] = name
     if forces is None:
         return [
@@ -2536,7 +2534,7 @@ def _join_nearby_crimes(
     *,
     skip_unreadable: bool,
 ) -> pl.DataFrame | None:
-    """Combine police files, keeping rows in known areas and the right month.
+    """Combine police files, keeping rows in known areas.
 
     Return None if there is nothing to combine.
     """
@@ -2552,8 +2550,7 @@ def _join_nearby_crimes(
             logger.warning("Skipping unreadable police file %s: %s", name, exc)
             continue
         frames.append(
-            frame.filter(pl.col("month") == f"{match.group(1)}-{match.group(2)}")
-            .join(areas.select("lsoa", "lad"), on="lsoa")
+            frame.join(areas.select("lsoa", "lad"), on="lsoa")
             .select("lsoa", "lad", "month", "crime_type", "lat", "lon")
             .with_columns(pl.lit(match.group(3).lower()).alias("force"))
         )
