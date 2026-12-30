@@ -219,7 +219,7 @@ def test_feed_download_moves_on_to_an_older_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
 ) -> None:
     """Skip an unusable release without damaging the cached copy."""
-    monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
+    monkeypatch.setattr(rs, "_MIN_TRAINS", 6)
     monkeypatch.setattr(rs, "_MAX_RAIL_DOWNLOAD_BYTES", 100_000)
     monkeypatch.setattr(gtfs_rail, "_MAX_UNPACKED_BYTES", 200_000)
     good = _rail(tmp_path / "good.zip").read_bytes()
@@ -275,17 +275,17 @@ def test_feed_without_a_large_operator_is_rejected(
 
     def resolve(trains: int) -> tuple[Path, str]:
         monkeypatch.setattr(
-            rs, "count_london_trains", lambda _path, days: dict.fromkeys(days, trains)
+            rs, "count_trains", lambda _path, days: dict.fromkeys(days, trains)
         )
         return rs.resolve_rail_feed(
             str(feed), cache_path=None, staging_dir=tmp_path, today=TODAY
         )
 
     # The quietest Tuesday outside the Christmas holidays.
-    assert resolve(8_903) == (feed, "local:rail.zip")
-    # Without South Western Railway, then without Southeastern and Southern too.
-    for trains in (7_964, 5_108):
-        with pytest.raises(ValueError, match="expected 8000 or more"):
+    assert resolve(10_872) == (feed, "local:rail.zip")
+    # Without Southern, then without Southeastern and South Western Railway too.
+    for trains in (9_647, 6_543):
+        with pytest.raises(ValueError, match="expected 9700 or more"):
             resolve(trains)
 
 
@@ -293,7 +293,7 @@ def test_feed_download_falls_back_to_the_last_good_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Use the cache when GitHub fails, and stop if that is unusable too."""
-    monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
+    monkeypatch.setattr(rs, "_MIN_TRAINS", 6)
     cache = _rail(tmp_path / _NAME)
     before = cache.read_bytes()
     corrupt = _corrupt(cache, tmp_path / "corrupt.zip").read_bytes()
@@ -327,7 +327,7 @@ def test_github_token_only_goes_to_the_release_list(
     token: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Avoid GitHub's anonymous limit without sending the token elsewhere."""
-    monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
+    monkeypatch.setattr(rs, "_MIN_TRAINS", 6)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     if token:
         monkeypatch.setenv("GITHUB_TOKEN", token)
@@ -381,7 +381,7 @@ def test_refresh_adds_rail_only_when_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Add rail routes, delays and provenance, and touch nothing otherwise."""
-    monkeypatch.setattr(rs, "_MIN_LONDON_TRAINS", 6)
+    monkeypatch.setattr(rs, "_MIN_TRAINS", 6)
     feed = _rail(tmp_path / "rail.zip")
     options: dict[str, Any] = {
         "tfl_archive_path": _tfl(tmp_path / "tfl.zip"),
@@ -407,7 +407,7 @@ def test_refresh_adds_rail_only_when_asked(
 
     for module, name in (
         (snapshot, "build_gtfs_stop_times"),
-        (rs, "count_london_trains"),
+        (rs, "count_trains"),
         (rs, "resolve_rail_feed"),
     ):
         monkeypatch.setattr(module, name, fail)
