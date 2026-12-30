@@ -1021,10 +1021,10 @@ def _resolve_neighbourhood_onspd(
     """Resolve a validated ONSPD source from disk, HTTP(S) URL, or R2.
 
     Caller validates that `spec` is non-empty, local files exist, and R2 keys
-    exist with credentials. For HTTP(S) URLs, downloads are staged and
-    validated via `load_onspd_postcodes` before atomic promotion into
-    `cache_dir`; corrupted cache files are unlinked and retried once, and
-    remote errors are wrapped into `NeighbourhoodSourceError`.
+    exist with credentials. R2 and HTTP(S) downloads are validated via
+    `load_onspd_postcodes` (wrapping errors into `NeighbourhoodSourceError`);
+    HTTP(S) downloads are staged before atomic promotion into `cache_dir`, and
+    corrupted cache files are unlinked and retried once.
     """
     if r2_key is not None:
         assert store is not None
@@ -1033,6 +1033,7 @@ def _resolve_neighbourhood_onspd(
         filename = Path(r2_key).name or "onspd.parquet"
         target = dest_dir / filename
         store.download_file(r2_key, target)
+        _validate_remote_onspd_file(target, spec)
         return target
 
     if _is_http_url(spec):
@@ -2809,10 +2810,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             build_neighbourhood=args.build_neighbourhood,
             neighbourhood_bin=args.neighbourhood_bin,
             reuse_r2_neighbourhood=not args.no_reuse_r2_neighbourhood,
-            neighbourhood_onspd=(
-                args.neighbourhood_onspd.strip() if args.neighbourhood_onspd else None
-            )
-            or None,
+            neighbourhood_onspd=args.neighbourhood_onspd,
             neighbourhood_council_tax_source=args.neighbourhood_council_tax_source,
             neighbourhood_no2_source=args.neighbourhood_no2_source,
             neighbourhood_pm25_source=args.neighbourhood_pm25_source,

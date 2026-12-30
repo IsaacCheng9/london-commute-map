@@ -4516,3 +4516,33 @@ def test_build_snapshot_multi_osm_warns_without_neighbourhood_osm(
     assert "2 --osm extracts provided without --neighbourhood-osm" in err
     assert "first.osm" in err
     assert result.neighbourhood_gym_hexes == 0
+
+
+def test_build_snapshot_warns_when_neighbourhood_onspd_omitted(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Warn to stderr naming skipped ONSPD layers when ONSPD is omitted."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    result = build_snapshot(
+        out_dir=tmp_path / "snap_nb_no_onspd",
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=None,
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        snapshot_id="nb-no-onspd",
+    )
+    err = capsys.readouterr().err
+    assert "warning:" in err
+    for layer in ("borough", "outcode", "council tax", "broadband"):
+        assert layer in err
+    assert result.manifest.has_neighbourhood is True
+    assert result.neighbourhood_borough_hexes == 0
+    assert result.neighbourhood_council_tax_hexes == 0
+    assert result.neighbourhood_broadband_hexes == 0
+    assert result.neighbourhood_air_quality_hexes > 0

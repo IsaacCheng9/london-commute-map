@@ -2146,6 +2146,12 @@ def build_snapshot(
                     else DEFAULT_BROADBAND_PERFORMANCE_URL
                 )
             else:
+                print(
+                    "warning: --neighbourhood-onspd (and --postcodes) "
+                    "omitted; skipping borough, outcode, council tax, and "
+                    "broadband layers in neighbourhood.bin",
+                    file=sys.stderr,
+                )
                 resolved_ct_source = None
                 resolved_bb_cov_source = None
                 resolved_bb_perf_source = None
