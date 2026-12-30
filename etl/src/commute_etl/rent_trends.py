@@ -33,8 +33,8 @@ _COLUMNS = ("Time period", "Area code", "Area name", "Index")
 _MONTH_RE = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 # ONS covers 32 boroughs, so far fewer means the layout or codes changed.
 _MIN_BOROUGHS = 25
-# Allow far more than recent changes (about 9% in a year and 50% in five), so
-# anything beyond these points to a mistake in the source.
+# Reject changes that point to a mistake in the source. London's highest so far
+# are about 33% in a year (Brent, July 2024) and 49% in five.
 _CHANGE_LIMITS = {"oneYearPct": (-50, 50), "fiveYearPct": (-50, 200)}
 # The workbook is about 19 MB and normally arrives within seconds.
 _MAX_DOWNLOAD_BYTES = 100_000_000
