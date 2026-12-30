@@ -21,7 +21,7 @@ it("describes the figure on focus and consumes only the first Escape", () => {
   window.addEventListener("keydown", panelClose);
   try {
     expect(button.getAttribute("aria-label")).toBe("Explain P90");
-    expect(button.getAttribute("aria-description")).toContain("one");
+    expect(button.getAttribute("aria-description")).toBe(notes.p90);
     button.focus();
     expect(button.getAttribute("aria-describedby")).toBe(tooltip()?.id);
     expect(tooltip()?.textContent).toBe(button.getAttribute("aria-description"));

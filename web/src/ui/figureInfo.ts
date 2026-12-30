@@ -1,39 +1,62 @@
-// Follow the first available judgement in neighbourhood.py, including legacy reports.
+// Good+ follows the first available judgement in neighbourhood.py. On newer
+// report cards that means Strong standard or Exceptional for teaching.
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
-const school = "Good+ uses the first available Ofsted result for London state schools: curriculum and teaching (Strong standard or Exceptional), overall or education quality (Good or Outstanding), then ungraded (standards maintained, improved significantly or still Good or Outstanding).";
-const health = "GP includes doctors and some clinics, and hospitals may lack A&E";
-const broadband = "Gigabit estimates the share of premises that can get gigabit broadband, averaged across postcodes. Mbps shows the middle local download speed in megabits per second.";
-const air = "Lower is better for estimated annual nitrogen dioxide (NO\u2082) and fine particles (PM2.5). World Health Organization (WHO) guidelines are 10 and 5, UK limits are 40 and 20 respectively, and England targets 10 for fine particles by 2040.";
-const times = "Scheduled assumes on-time services and Sat shows the Saturday trip home leaving at the time shown. Half of weekday journeys take P50 or less and about one in ten takes longer than P90.";
+const school =
+  "Good+ means Ofsted rates the school Good or better, or gave it a similar result under its newer system. It can be any type of London state school, so check it suits your child's age.";
+const gigabit =
+  "Gigabit is the estimated share of homes and businesses that can get gigabit broadband. Mbps is the typical local download speed.";
 
 export const notes = {
-  times,
-  scheduled: "The weekday journey if services run on time.",
-  p50: "A typical weekday. Half of modelled journeys take this long or less.",
-  p90: "A bad weekday. About one modelled journey in ten takes longer.",
-  sat_late: "The scheduled trip home leaving work late on Saturday night at the time shown.",
-  reach: "Hexes are map tiles that meet your time, rent and crime filters, with their estimated combined area. The percentage shows the change in tile count from the weekday timetable under the same filters (zero if none qualify on schedule).",
-  commute: "Each hexagon shows the estimated door-to-door time, using the longer commute for two workplaces.",
-  fragility: "Fragility shows extra minutes on a bad day (P90) compared with the weekday timetable.",
-  rent: "Estimated monthly rent for the selected bedroom group, based on local figures from the Office for National Statistics. These can cover a wider area.",
-  price: "The middle sold price across property types, using wider areas if local sales are sparse. The count and latest sale date describe the sample used.",
-  tax: "The local annual charge for a Band D home divided by 12. Your property may be in another band.",
-  total: "Estimated monthly cost including rent and one twelfth of Band D council tax, before household bills.",
-  crime: "Yearly police-recorded offences per 1,000 residents include violence, burglary and vehicle crime but exclude shoplifting and drugs. Higher percentiles mean more crime relative to other London tiles, though visitors can inflate rates in busy areas.",
-  best: "Best match favours shorter commutes, cheaper rents and lower crime where available. Higher weights give a factor more influence, with one result per station.",
-  amenities: "Estimated walks to the nearest park of at least two hectares, supermarket and gym, allowing for detours.",
-  school: "Estimated walk to the nearest qualifying school. " + school,
-  health: "Estimated walks to the nearest sites. " + health + ".",
-  services: "Estimated walks to the nearest sites (" + health + "). " + school,
-  broadband,
-  air,
-  connection: "Gigabit estimates the share of premises with gigabit coverage and Mbps shows the middle download speed in megabits per second. NO\u2082 is estimated annual nitrogen dioxide in micrograms per cubic metre (lower is better, World Health Organization guideline 10, UK limit 40).",
+  times:
+    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. Sat is the trip home late on Saturday night.",
+  scheduled: "The weekday journey if everything runs on time.",
+  p50: "A typical weekday. Half of journeys take this long or less.",
+  p90: "A bad weekday. About 1 journey in 10 takes longer.",
+  sat_late:
+    "The timetabled trip home, leaving work late on Saturday night at the time shown.",
+  reach:
+    "How many map hexagons meet your time, rent and crime filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
+  commute:
+    "Estimated door-to-door time. With two workplaces, it is the longer of the two commutes.",
+  fragility:
+    "Fragility is how many minutes a bad day (P90) adds to the timetable.",
+  rent: "Estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
+  price:
+    "The middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
+  tax: "The yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
+  total:
+    "Rent plus council tax for a Band D home. It does not include household bills.",
+  crime:
+    "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse.",
+  best: "Ranks areas by shorter commute, cheaper rent and lower crime, where figures are available, with one area for each station. Raise a weight to make it count for more.",
+  amenities:
+    "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
+  school: "Estimated walking time. " + school,
+  health:
+    "Estimated walking times to the nearest GP or similar clinic, and the nearest hospital, which may not have an A&E.",
+  services:
+    "Estimated walking times. " + school + " The hospital may not have an A&E.",
+  broadband: gigabit,
+  air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
+  connection:
+    gigabit +
+    " NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
 };
 
 export function lineNote(mode: string): string {
-  const scope = mode === "bus" ? "bus network" : mode === "national_rail" ?
-    "rail service" : mode === "river_bus" ? "River Bus service" : "whole line";
-  return "Estimated cancellation chance and bad-day delay for one trip, based on the " + scope + ". About one trip in ten has a longer delay, but other routes can reduce your journey delay.";
+  const scope =
+    mode === "bus"
+      ? "bus network"
+      : mode === "national_rail"
+        ? "rail service"
+        : mode === "river_bus"
+          ? "River Bus service"
+          : "whole line";
+  return (
+    "The estimated chance of a cancellation, and the delay on a bad day (about 1 trip in 10 is worse). Based on the " +
+    scope +
+    ", so your stretch may differ. Another route can reduce the delay to your journey."
+  );
 }
 
 // Compare annual means in micrograms per cubic metre against these references.
