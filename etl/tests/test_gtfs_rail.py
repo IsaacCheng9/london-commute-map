@@ -39,6 +39,7 @@ def _feed(
     trips: dict[str, Sequence[Call]],
     *,
     services: dict[str, str] | None = None,
+    dates: dict[str, str] | None = None,
     changes: Sequence[tuple[str, str, str]] = (),
     links: Sequence[tuple[str, str, str]] = (),
     operators: dict[str, str] | None = None,
@@ -52,6 +53,7 @@ def _feed(
             rule), where the rule is "up" or "down" for a call that only picks
             up or only sets down, or "pass" for neither.
         services: Days each trip runs, from Monday, as seven 0s or 1s.
+        dates: First and last YYYYMMDD dates each trip runs, comma-separated.
         changes: Tuples of (trip, YYYYMMDD date, exception type).
         links: Tuples of (station, from trip, to trip) that split or join.
         operators: Route of each trip (default "SN").
@@ -61,6 +63,7 @@ def _feed(
         Path of the zip file.
     """
     services = services or {}
+    dates = dates or {}
     operators = operators or {}
     tables = {
         "agency": [
@@ -102,7 +105,8 @@ def _feed(
         ]
     for trip, calls in trips.items():
         days = ",".join(services.get(trip, _EVERY_DAY))
-        tables["calendar"].append(f"{trip},{days},20270101,20270330")
+        first_and_last = dates.get(trip, "20270101,20270330")
+        tables["calendar"].append(f"{trip},{days},{first_and_last}")
         tables["trips"].append(f"{operators.get(trip, 'SN')},{trip},{trip}")
         for sequence, (code, time, *rule) in enumerate(calls):
             no_pickup = int(rule in (["down"], ["pass"]))
@@ -188,13 +192,25 @@ def test_calendar_and_its_changes_decide_which_trains_run(tmp_path: Path) -> Non
     calls: list[Call] = [("VICTRIC", "08:00"), ("ECROYDN", "08:20")]
     feed = _feed(
         tmp_path / "feed.zip",
-        {name: calls for name in ("MONFRI", "SAT", "REMOVED", "ADDED", "OTHER")},
+        {
+            name: calls
+            for name in (
+                *("MONFRI", "SAT", "REMOVED", "ADDED", "OTHER"),
+                *("STARTS_LATER", "ENDED"),
+            )
+        },
         services={
             "MONFRI": "1111100",
             "SAT": "0000010",
             "REMOVED": "1111100",
             "ADDED": "0000000",
             "OTHER": "1000000",
+            "STARTS_LATER": "1111100",
+            "ENDED": "1111100",
+        },
+        dates={
+            "STARTS_LATER": "20270120,20270330",
+            "ENDED": "20270101,20270118",
         },
         changes=[("REMOVED", "20270119", "2"), ("ADDED", "20270119", "1")],
     )
@@ -337,6 +353,61 @@ def test_a_train_that_splits_twice_passes_on_every_call(tmp_path: Path) -> None:
     ]
 
 
+def test_a_train_that_joins_twice_passes_on_every_call(tmp_path: Path) -> None:
+    """Carry calls back through a chain, whatever order the feed lists it in."""
+    feed = _feed(
+        tmp_path / "feed.zip",
+        {
+            **_FILLER,
+            "A1": [("GTWK", "08:00"), ("PURLEY", "08:18")],
+            "B2": [("REDHILL", "08:05"), ("PURLEY", "08:20"), ("ECROYDN", "08:28")],
+            "C3": [("REIGATE", "08:05"), ("ECROYDN", "08:30"), ("VICTRIC", "08:50")],
+        },
+        services={"A1": "0100000", "B2": "0100000", "C3": "0100000"},
+        links=[("PURLEY", "A1", "B2"), ("ECROYDN", "B2", "C3")],
+    )
+    assert _build(feed)["weekday", "nr:A1"] == [
+        ("Gatwick Airport", 480, 480),
+        ("Purley", 498, NOT_SERVED),
+        ("East Croydon", 508, NOT_SERVED),
+        ("London Victoria", 530, NOT_SERVED),
+    ]
+
+
+def test_trains_that_call_twice_split_and_join_at_the_right_time(
+    tmp_path: Path,
+) -> None:
+    """Use the call before a split, or after a join, at a repeated station."""
+    feed = _feed(
+        tmp_path / "feed.zip",
+        {
+            **_FILLER,
+            "MAIN": [
+                ("VICTRIC", "08:00"),
+                ("ECROYDN", "08:20"),
+                ("PURLEY", "08:30"),
+                ("ECROYDN", "08:40"),
+                ("KNGX", "09:00"),
+            ],
+            "LEAVES": [("ECROYDN", "08:25"), ("GTWK", "08:45")],
+            "ARRIVES": [("GTWK", "08:10"), ("ECROYDN", "08:35")],
+        },
+        services={"MAIN": "0100000", "LEAVES": "0100000", "ARRIVES": "0100000"},
+        links=[("ECROYDN", "MAIN", "LEAVES"), ("ECROYDN", "ARRIVES", "MAIN")],
+    )
+    trains = _build(feed)
+    assert trains["weekday", "nr:LEAVES"] == [
+        ("London Victoria", NOT_SERVED, 480),
+        ("East Croydon", NOT_SERVED, 505),
+        ("Gatwick Airport", 525, 525),
+    ]
+    assert trains["weekday", "nr:ARRIVES"] == [
+        ("Gatwick Airport", 490, 490),
+        ("East Croydon", 515, NOT_SERVED),
+        ("London Kings Cross", 540, NOT_SERVED),
+    ]
+
+
 def test_links_are_ignored_when_the_other_train_does_not_run(tmp_path: Path) -> None:
     """Leave a portion alone on days without the train it splits from."""
     feed = _feed(
@@ -372,6 +443,9 @@ def test_stations_match_tfl_by_name_and_distance(tmp_path: Path) -> None:
     )
     tfl = _tfl_stations(
         ("T-VIC", "Victoria", 51.4965, -0.1447),
+        # Others of the same name are within range but further away.
+        ("T-FAR", "Victoria", 51.4985, -0.1447),
+        ("T-ZFAR", "Victoria", 51.4980, -0.1447),
         ("T-KX", "King's Cross St. Pancras", 51.5303, -0.1238),
         ("T-CW", "Canary Wharf", 51.5035, -0.0187),
         # The Tube station is about 550 m from the Overground one.

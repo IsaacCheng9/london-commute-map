@@ -233,7 +233,7 @@ def _in_london(lat: float, lon: float) -> bool:
 def _match_key(name: str) -> str:
     """Reduce a station name to a form that both sources share."""
     without_brackets = re.sub(r"\s*\(.*?\)", "", name).casefold()
-    words = re.sub(r"[^a-z0-9 ]", "", without_brackets.replace("&", "and"))
+    words = re.sub(r"[^a-z0-9 ]", "", without_brackets)
     return words.removeprefix("london ").strip()
 
 
