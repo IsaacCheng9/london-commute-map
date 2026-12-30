@@ -81,7 +81,9 @@ def test_flood_tiles_read_north_up_and_reject_unknown_colours(
         def tobytes(self) -> bytes:
             return bytes(pixels)
 
+    monkeypatch.setattr(noise_flood, "_X_MIN_KM", 495)
     monkeypatch.setattr(noise_flood, "_X_MAX_KM", 505)
+    monkeypatch.setattr(noise_flood, "_Y_MIN_KM", 146)
     monkeypatch.setattr(noise_flood, "_Y_MAX_KM", 156)
     monkeypatch.setattr(noise_flood, "_fetch_image", lambda *_args: FakeImage())
     with httpx.Client() as client:
@@ -327,3 +329,11 @@ def test_stored_summary_matches_known_places(tmp_path: Path) -> None:
     # Undefended Thames bank at Teddington and Twickenham.
     for place in ((51.4310, -0.3210), (51.4455, -0.3240)):
         assert at(*place)[1] >= 30
+
+
+def test_cells_reach_commuter_towns_but_not_the_corners() -> None:
+    """Cover towns 60 km out without fetching corners of the rectangle."""
+    cells = set(noise_flood._cells())
+    for lat, lon in ((51.4551, -0.9787), (51.5378, 0.7143), (51.2362, -0.5704)):
+        assert h3_int.latlng_to_cell(lat, lon, 9) in cells
+    assert h3_int.latlng_to_cell(52.07, -1.02, 9) not in cells
