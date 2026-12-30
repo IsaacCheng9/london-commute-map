@@ -290,8 +290,8 @@ def _select_nested_archives(
 def _iter_mode_documents(
     archive: Path,
     *,
-    include_trams: bool = True,
-    include_river_bus: bool = True,
+    include_trams: bool = False,
+    include_river_bus: bool = False,
 ) -> Iterator[tuple[str, ET.Element]]:
     """Parse matching Tube, DLR, Tram, and River Bus documents in an archive.
 
@@ -376,8 +376,8 @@ def _iter_mode_documents(
 def _iter_documents(
     archive: Path,
     *,
-    include_trams: bool = True,
-    include_river_bus: bool = True,
+    include_trams: bool = False,
+    include_river_bus: bool = False,
 ) -> Iterator[ET.Element]:
     """Yield TransXChange XML roots for supported TfL services in an archive.
 
@@ -493,8 +493,8 @@ def build_tfl_stop_times(
     *,
     weekday: date,
     saturday: date,
-    include_trams: bool = True,
-    include_river_bus: bool = True,
+    include_trams: bool = False,
+    include_river_bus: bool = False,
 ) -> pl.DataFrame:
     """Read Tube, DLR, Tram, and River Bus stop times for two service days.
 

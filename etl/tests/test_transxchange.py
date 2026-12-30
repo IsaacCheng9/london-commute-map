@@ -439,7 +439,13 @@ def test_build_parses_trams_and_river_bus_alongside_tube(tmp_path: Path) -> None
         },
     )
 
-    df = build_tfl_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    df = build_tfl_stop_times(
+        archive,
+        weekday=WEEKDAY,
+        saturday=SATURDAY,
+        include_trams=True,
+        include_river_bus=True,
+    )
     assert df.schema == pl.Schema(STOP_TIMES_SCHEMA)
     assert set(df["mode"].unique().to_list()) == {"tube", "tram", "river_bus"}
 
@@ -559,7 +565,13 @@ def test_build_supports_water_mode_weekday_rb6_and_wgs84_coords(
         },
         flat=True,
     )
-    df = build_tfl_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    df = build_tfl_stop_times(
+        archive,
+        weekday=WEEKDAY,
+        saturday=SATURDAY,
+        include_trams=True,
+        include_river_bus=True,
+    )
 
     assert set(df["mode"].unique().to_list()) == {"tram", "river_bus"}
     rb6 = df.filter(pl.col("line") == "RB6")
@@ -595,3 +607,52 @@ def test_build_handles_luld_only_archive_with_trams_and_river_enabled(
     )
     assert df["mode"].unique().to_list() == ["tube"]
     assert df.height == 6
+
+
+def test_build_defaults_to_tube_and_dlr_only(tmp_path: Path) -> None:
+    """Keep default build_tfl_stop_times restricted to Tube and DLR modes."""
+    dlr_xml = _document(
+        code="25-DLR",
+        line="DLR",
+        journeys=_journey("DLR1", "08:00:00"),
+        stops=(
+            ("9400ZZDLBNK1", "Bank DLR Station", 532700, 181000),
+            ("9400ZZDLSHA1", "Shadwell Station DLR", 535000, 180900),
+            ("9400ZZDLKGV1", "King George V.", 536000, 181000),
+        ),
+    )
+    tram_xml = _document(
+        code="63-TRM",
+        line="Tram",
+        mode="tram",
+        journeys=_journey("TRAM1", "08:05:00"),
+        stops=(
+            ("9400ZZCRWMB1", "Wimbledon Tram Stop", 524910, 170690),
+            ("9400ZZCRMIT1", "Mitcham Tram Stop", 527900, 168900),
+            ("9400ZZCRECR1", "East Croydon Tram Stop", 532600, 165600),
+        ),
+    )
+    river_xml = _document(
+        code="21-RB1",
+        line="RB1",
+        mode="ferry",
+        journeys=_journey("RIV1", "08:10:00"),
+        stops=(
+            ("9300WMP1", "Westminster Pier", 530300, 179750),
+            ("9300EMB1", "Embankment Pier", 530500, 180350),
+            ("9300CWY1", "Canary Wharf Pier", 537200, 180300),
+        ),
+    )
+    archive = _named_archive(
+        tmp_path,
+        {
+            "tfl_1-VIC-_-y05-1.xml": _document(),
+            "tfl_25-DLR-_-y05-1.xml": dlr_xml,
+            "tfl_63-TRM-_-y05-1.xml": tram_xml,
+            "tfl_21-RB1-_-y05-1.xml": river_xml,
+        },
+    )
+
+    df = build_tfl_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    assert set(df["mode"].unique().to_list()) == {"tube", "dlr"}
+    assert set(df["line"].unique().to_list()) == {"Victoria", "DLR"}
