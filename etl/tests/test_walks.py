@@ -400,52 +400,61 @@ class TestDijkstraAndH3Projection:
         st1_edges = dict(result.table.station_edges(1))
         assert st1_edges == {st1_h3: 0}
 
-    def test_h3_projection_deduplicates_multiple_nodes_to_minimum_minutes(
-        self,
-    ) -> None:
-        """Deduplicate multiple nodes in one H3 Res-9 cell to minimum time."""
-        base_lat, base_lon = 51.5074, -0.1278
-        # Two nodes 500 m north separated by only 5 m: guaranteed same H3 hex.
-        target_lat = _offset_lat_m(base_lat, 500.0)
-        n_fast_lat, n_fast_lon = target_lat, base_lon
-        n_slow_lat, n_slow_lon = _offset_lat_m(target_lat, 5.0), base_lon
-
-        fast_h3 = h3.str_to_int(h3.latlng_to_cell(n_fast_lat, n_fast_lon, 9))
-        slow_h3 = h3.str_to_int(h3.latlng_to_cell(n_slow_lat, n_slow_lon, 9))
-        base_h3 = h3.str_to_int(h3.latlng_to_cell(base_lat, base_lon, 9))
-        assert fast_h3 == slow_h3
-        assert fast_h3 != base_h3
-
-        # Also place another node 5 m from the station inside base_h3 with
-        # a 3-minute detour; station's own cell must stay at 0 minutes.
-        n_same_as_station = (_offset_lat_m(base_lat, 5.0), base_lon)
-        assert h3.str_to_int(h3.latlng_to_cell(*n_same_as_station, 9)) == base_h3
+    def test_each_cell_uses_the_walk_from_its_middle(self) -> None:
+        """Time the walk from the middle of a cell, not its closest corner."""
+        home = h3.latlng_to_cell(51.5119, -0.1278, 9)
+        lat, lon = h3.cell_to_latlng(home)
+        station_lat = _offset_lat_m(lat, -450.0)
+        near_corner = (_offset_lat_m(lat, -120.0), lon)
+        middle = (_offset_lat_m(lat, 5.0), lon)
+        assert h3.latlng_to_cell(*near_corner, 9) == home
+        own = h3.latlng_to_cell(station_lat, lon, 9)
+        assert own != home
 
         graph = walks.WalkGraph(
-            coords={
-                1: (base_lat, base_lon),
-                2: (n_fast_lat, n_fast_lon),
-                3: (n_slow_lat, n_slow_lon),
-                4: n_same_as_station,
-            },
+            coords={1: (station_lat, lon), 2: near_corner, 3: middle},
             adj={
-                1: [(2, 180.0), (3, 720.0), (4, 180.0)],
-                2: [(1, 180.0)],
-                3: [(1, 720.0)],
-                4: [(1, 180.0)],
+                1: [(2, 240.0)],
+                2: [(1, 240.0), (3, 120.0)],
+                3: [(2, 120.0)],
             },
-            ways_parsed=3,
+            ways_parsed=1,
         )
-        stations = [walks.Station(station_id=0, lat=base_lat, lon=base_lon)]
+        stations = [walks.Station(station_id=0, lat=station_lat, lon=lon)]
 
         result = walks.compute_walks_table(graph, stations)
 
-        assert result.table.num_hexes == 2
-        assert result.table.num_edges == 2
-        edges = dict(result.table.station_edges(0))
-        assert edges[base_h3] == 0
-        # Minimum of 180 s (3 min) and 720 s (12 min) is 3 min.
-        assert edges[fast_h3] == 3
+        assert dict(result.table.station_edges(0)) == {
+            h3.str_to_int(own): 0,
+            h3.str_to_int(home): 6,
+        }
+
+    def test_station_cell_has_its_own_walk_but_stays_the_closest(self) -> None:
+        """Count the walk inside a station's cell, below that of any other."""
+        own = h3.latlng_to_cell(51.5119, -0.1278, 9)
+        lat, lon = h3.cell_to_latlng(own)
+        station = (_offset_lat_m(lat, -120.0), lon)
+        other = (_offset_lat_m(lat, -400.0), lon)
+        own_id = h3.str_to_int(own)
+        assert h3.latlng_to_cell(*station, 9) == own
+        assert h3.latlng_to_cell(*other, 9) != own
+
+        def own_mins(other_secs: float) -> int:
+            graph = walks.WalkGraph(
+                coords={1: station, 2: (lat, lon), 3: other},
+                adj={
+                    1: [(2, 240.0), (3, other_secs)],
+                    2: [(1, 240.0)],
+                    3: [(1, other_secs)],
+                },
+                ways_parsed=1,
+            )
+            stations = [walks.Station(0, *station)]
+            table = walks.compute_walks_table(graph, stations).table
+            return dict(table.station_edges(0))[own_id]
+
+        assert own_mins(300.0) == 4
+        assert own_mins(180.0) == 2
 
     def test_empty_stations_produces_valid_empty_table(self) -> None:
         """Handle an empty station list cleanly without error."""
@@ -1818,12 +1827,12 @@ class TestCycleMode:
         assert res.unsnapped_stations == 0
 
         # 500 m at 15 km/h = 2 min ride + 2 min default lock overhead = 4 min.
-        assert dict(res.table.station_edges(0)) == {h3_2: 0, h3_1: 4}
-        assert dict(res.table.station_edges(1)) == {h3_1: 0}
-        assert dict(res.table.station_edges(2)) == {h3_3: 0, h3_4: 4}
-        assert dict(res.table.station_edges(3)) == {h3_4: 0}
-        assert dict(res.table.station_edges(4)) == {h3_5: 0, h3_6: 4}
-        assert dict(res.table.station_edges(5)) == {h3_6: 0, h3_5: 4}
+        assert dict(res.table.station_edges(0)) == {h3_2: 2, h3_1: 4}
+        assert dict(res.table.station_edges(1)) == {h3_1: 2}
+        assert dict(res.table.station_edges(2)) == {h3_3: 2, h3_4: 4}
+        assert dict(res.table.station_edges(3)) == {h3_4: 2}
+        assert dict(res.table.station_edges(4)) == {h3_5: 2, h3_6: 4}
+        assert dict(res.table.station_edges(5)) == {h3_6: 2, h3_5: 4}
 
     @pytest.mark.parametrize(
         ("tags", "expected"),
@@ -2010,10 +2019,10 @@ class TestCycleMode:
         h3_1 = h3.str_to_int(h3.latlng_to_cell(*n1, 9))
         h3_2 = h3.str_to_int(h3.latlng_to_cell(*n2, 9))
         assert dict(res.table.station_edges(0)) == (
-            {h3_2: 0, h3_1: 4} if allow_forward else {h3_2: 0}
+            {h3_2: 2, h3_1: 4} if allow_forward else {h3_2: 2}
         )
         assert dict(res.table.station_edges(1)) == (
-            {h3_1: 0, h3_2: 4} if allow_backward else {h3_1: 0}
+            {h3_1: 2, h3_2: 4} if allow_backward else {h3_1: 2}
         )
 
     def test_cycle_snaps_to_largest_scc_skipping_isolated_island(
@@ -2328,7 +2337,8 @@ class TestCycleMode:
         h3_foot_bike = h3.str_to_int(h3.latlng_to_cell(*n_foot_bike, 9))
 
         edges = dict(decoded.station_edges(0))
-        assert edges[h3_origin] == 0
+        # The two minutes to lock up apply beside the station too.
+        assert edges[h3_origin] == 2
         assert edges[h3_500m] == 4
         assert edges[h3_1000m] == 6
         assert h3_foot_bike in edges

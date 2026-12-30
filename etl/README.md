@@ -171,6 +171,7 @@ uv run commute-etl walks build \
 ```
 
 - Repeat `--osm` to merge Greater London with Home Counties Geofabrik extracts (such as Hertfordshire, Surrey, Kent, Essex or Berkshire) without duplicating edges across borders.
+- Each hexagon gets the walk from the street nearest its middle, to stand for a typical home there. A station's own hexagon is always kept closest to it, because the map uses that to place the station.
 - Walks start from the nearest connected street, because many platforms are mapped as paths that lead nowhere. If no connected street is in range, they start from the nearest path of any kind.
 - Stations outside the supplied extracts, such as Amersham or Epping when using Greater London alone, only cover the hexagon they are in; the summary counts them as 'unsnapped'.
 - `--max-walk-mins` (default and maximum 45 for walking or 30 with `--mode cycle`), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.

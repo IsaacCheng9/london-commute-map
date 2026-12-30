@@ -1029,9 +1029,10 @@ def compute_walks_table(
     isolated paths or one-way dead ends. In 'walk' mode, a station with no
     such node nearby uses the nearest node of any kind. Then runs
     bounded Dijkstra up to max_walk_mins including snap time and any fixed
-    access overhead (e.g. bike locking/unlocking), projects reached nodes onto
-    H3 Resolution-9 cells keeping the minimum access time per (station, hex),
-    and always includes each station's own H3 cell at 0 minutes.
+    access overhead (e.g. bike locking/unlocking), and gives each H3
+    Resolution-9 cell the access time of the reached node closest to its
+    middle. A station's own H3 cell is always included, and no other cell is
+    closer.
 
     Args:
         graph: Pedestrian or bicycle WalkGraph.
@@ -1093,8 +1094,9 @@ def compute_walks_table(
         _SpatialGridIndex(graph.coords, max_snap_m) if access_mode == "walk" else None
     )
 
-    # Cache node_id -> H3 int across stations with overlapping sheds.
-    node_h3_cache: dict[int, int] = {}
+    # Cache each node's cell, and its distance from the middle of that cell,
+    # across stations with overlapping sheds.
+    node_cells: dict[int, tuple[int, float]] = {}
     per_station_hex_mins: list[dict[int, int]] = []
     all_hexes: set[int] = set()
     snapped_stations = 0
@@ -1104,7 +1106,9 @@ def compute_walks_table(
         station_h3 = h3.str_to_int(
             h3.latlng_to_cell(station.lat, station.lon, H3_RESOLUTION)
         )
-        hex_min_secs: dict[int, float] = {station_h3: 0.0}
+        # Time the walk from the middle of each cell. The closest corner would
+        # make homes look two or three minutes nearer than they usually are.
+        hex_walks: dict[int, tuple[float, float]] = {station_h3: (math.inf, 0.0)}
 
         snapped = grid.find_nearest(station.lat, station.lon, max_snap_m)
         if snapped is None and other_grid is not None:
@@ -1122,21 +1126,28 @@ def compute_walks_table(
                 max_walk_secs,
             )
             for node_id, secs in reached.items():
-                cell_int = node_h3_cache.get(node_id)
-                if cell_int is None:
+                node_cell = node_cells.get(node_id)
+                if node_cell is None:
                     n_lat, n_lon = graph.coords[node_id]
-                    cell_int = h3.str_to_int(
-                        h3.latlng_to_cell(n_lat, n_lon, H3_RESOLUTION)
-                    )
-                    node_h3_cache[node_id] = cell_int
-                prev_secs = hex_min_secs.get(cell_int)
-                if prev_secs is None or secs < prev_secs:
-                    hex_min_secs[cell_int] = secs
+                    cell = h3.latlng_to_cell(n_lat, n_lon, H3_RESOLUTION)
+                    offset_m = haversine_m(n_lat, n_lon, *h3.cell_to_latlng(cell))
+                    node_cell = node_cells[node_id] = h3.str_to_int(cell), offset_m
+                cell_int, offset_m = node_cell
+                # Compare times too, so equally central nodes give one answer.
+                if (offset_m, secs) < hex_walks.get(cell_int, (math.inf, math.inf)):
+                    hex_walks[cell_int] = offset_m, secs
 
         rounded: dict[int, int] = {
             cell_int: min(max_walk_mins, _round_access_mins(secs))
-            for cell_int, secs in hex_min_secs.items()
+            for cell_int, (_, secs) in hex_walks.items()
         }
+        # Keep the station's own cell the closest, because the website places
+        # each station in its closest cell.
+        next_closest = min(
+            (m for c, m in rounded.items() if c != station_h3),
+            default=max_walk_mins + 1,
+        )
+        rounded[station_h3] = min(rounded[station_h3], max(0, next_closest - 1))
         per_station_hex_mins.append(rounded)
         all_hexes.update(rounded)
 
