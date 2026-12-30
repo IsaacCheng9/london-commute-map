@@ -248,6 +248,41 @@ it("leaves the comparison open beside area details in a wide window", async () =
   expect(map.fitBounds).not.toHaveBeenCalled();
 });
 
+it("moves the map only when a panel would cover the area or workplace", async () => {
+  await open("");
+  vi.spyOn(el("#inspector-card"), "getBoundingClientRect").mockReturnValue({
+    left: window.innerWidth - 430,
+  } as DOMRect);
+  vi.spyOn(el("#control-panel"), "getBoundingClientRect").mockReturnValue({
+    bottom: 107,
+    right: 388,
+  } as DOMRect);
+
+  // Both places sit where the details open.
+  await clickArea(hatfield);
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  const [bounds, options] = map.fitBounds.mock.calls[0]!;
+  expect(options).toMatchObject({
+    maxZoom: 10,
+    padding: { top: 163, right: 494, bottom: 24, left: 64 },
+  });
+  expect(bounds[0][1]).toBeLessThan(bounds[1][1]);
+
+  // Both places are clear of the next area's details.
+  map.project.mockImplementation(() => ({ x: 200, y: 500 }));
+  await clickArea(stratford);
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // A workplace that was already off the map does not zoom it out.
+  map.project.mockImplementation(([, lat]) =>
+    lat === 51.5308 ? { x: -900, y: 500 } : { x: 480, y: 500 },
+  );
+  await clickArea(hatfield);
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+  const [[low, high]] = map.fitBounds.mock.calls[1]!;
+  expect(low).toEqual(high);
+});
+
 it("keeps the stylesheet and script on the same width range", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
   const start = css.indexOf(`@media ${COMPACT_QUERY} {`);

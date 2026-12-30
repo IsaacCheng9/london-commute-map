@@ -815,6 +815,64 @@ export class CommuteMapController {
     });
   }
 
+  /**
+   * Pan, and zoom out if needed, so an opening panel hides nothing in view.
+   *
+   * Args:
+   *   required: Places as [lat, lng] to show even if they were off the map.
+   *   others: Places to keep in view, ignored if already off the map.
+   *   covered: Pixels covered by panels on each side of the map.
+   */
+  public keepInView(
+    required: readonly (readonly [number, number])[],
+    others: readonly (readonly [number, number])[],
+    covered: { top: number; right: number; bottom: number; left: number },
+  ): void {
+    const { clientWidth, clientHeight } = this.map.getContainer();
+    const inside = (
+      [lat, lng]: readonly [number, number],
+      { top, right, bottom, left }: typeof covered,
+    ) => {
+      const { x, y } = this.map.project([lng, lat]);
+      return (
+        x >= left &&
+        x <= clientWidth - right &&
+        y >= top &&
+        y <= clientHeight - bottom
+      );
+    };
+    const places = [
+      ...required,
+      ...others.filter((place) =>
+        inside(place, { top: 0, right: 0, bottom: 0, left: 0 }),
+      ),
+    ];
+    // Leave room for the workplace label, which is centred above its pin.
+    const padding = {
+      top: covered.top + 56,
+      right: covered.right + 64,
+      bottom: covered.bottom + 24,
+      left: covered.left + 64,
+    };
+    // Replace a move already under way, which centres places behind panels.
+    if (
+      places.length === 0 ||
+      (!this.map.isMoving() &&
+        places.every((place) => inside(place, padding)))
+    ) {
+      return;
+    }
+    const lats = places.map(([lat]) => lat);
+    const lngs = places.map(([, lng]) => lng);
+    this.map.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding, maxZoom: this.map.getZoom(), linear: true, duration: 420 },
+    );
+  }
+
   public dispose(): void {
     this.compactQuery?.removeEventListener?.(
       "change",

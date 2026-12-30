@@ -201,6 +201,7 @@ function bootstrap(): void {
     readonly options: SelectHexOptions;
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
+  let frontPanel: string | null = null;
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
@@ -1297,6 +1298,7 @@ function bootstrap(): void {
       shortlistCount > 0 ? `Top areas (${shortlistCount})` : "Top areas";
     mobileShortlistChip.classList.toggle("is-active", shortlistOpen);
     mobileShortlistChip.setAttribute("aria-expanded", String(shortlistOpen));
+    keepPlacesInView();
   }
 
   function reconcileMobileSheetsOnResize(): void {
@@ -1740,6 +1742,41 @@ function bootstrap(): void {
         return;
       }
     }
+  }
+
+  /** Keep the selected area and workplaces clear of a panel that opens. */
+  function keepPlacesInView(): void {
+    const { selectedHexId, pinA, pinB, coupleMode } = state;
+    const comparing =
+      state.comparisonOpen && state.interactionMode === "inspect";
+    // Wait for the panel's figures, which set its final size.
+    if (state.loading || (selectedHexId !== null && !state.explanation)) return;
+    const front = comparing
+      ? "comparison"
+      : state.mobileSheetExpanded
+        ? "filters"
+        : selectedHexId;
+    if (front === frontPanel) return;
+    frontPanel = front;
+    if (!isCompactViewport() || (selectedHexId === null && !comparing)) return;
+    const folded = front !== "filters";
+    const filters = panelEl.getBoundingClientRect();
+    const tray = comparisonEl.querySelector(".comparison-tray")!;
+    mapController.keepInView(
+      selectedHexId === null ? [] : [cellToLatLng(selectedHexId)],
+      (coupleMode ? [pinA, pinB] : [pinA]).map(({ lat, lng }) => [lat, lng]),
+      {
+        top: folded ? filters.bottom : 0,
+        left: folded ? 0 : filters.right,
+        right:
+          front === selectedHexId
+            ? innerWidth - inspectorEl.getBoundingClientRect().left
+            : 0,
+        bottom: comparing
+          ? innerHeight - tray.getBoundingClientRect().top
+          : 0,
+      },
+    );
   }
 
   function refreshControlPanel(): void {
