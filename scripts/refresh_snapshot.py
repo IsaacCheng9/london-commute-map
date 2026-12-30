@@ -152,12 +152,10 @@ _LONDON_CRIME_MIN_LON = -0.60
 _LONDON_CRIME_MAX_LON = 0.40
 # Find the newest file instead of using a fixed address.
 _LATEST = "latest"
-# The November 2026 files have 369,000 postcodes, and 4,800 schools of which
-# the rarest kind, Outstanding, has 860. Far fewer means the layout changed.
+# The November 2026 file has 369,000 postcodes. Far fewer means the layout
+# changed.
 _MIN_NEWEST_POSTCODES = 300_000
 _MIN_NEWEST_BOROUGHS = 33
-_MIN_NEWEST_SCHOOLS = 3000
-_MIN_NEWEST_SCHOOLS_PER_KIND = 300
 
 __all__ = [
     "DEFAULT_DOWNLOAD_TIMEOUT_S",
@@ -1573,7 +1571,7 @@ def _validate_remote_onspd_file(
             a file nobody has checked (`newest`) looks incomplete.
     """
     try:
-        rows = load_onspd_postcodes(path)
+        rows = load_onspd_postcodes(path, newest=newest)
     except (
         ValueError,
         OSError,
@@ -1749,8 +1747,12 @@ def _resolve_neighbourhood_ofsted(
 
     postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else None
     try:
-        schools = load_ofsted_schools(
-            source, postcodes=postcodes, cache_dir=cache_dir, client=client
+        load_ofsted_schools(
+            source,
+            postcodes=postcodes,
+            cache_dir=cache_dir,
+            client=client,
+            newest=newest,
         )
     except ValueError as exc:
         # Surface operator mistakes in local files instead of publishing
@@ -1758,18 +1760,6 @@ def _resolve_neighbourhood_ofsted(
         if is_local:
             raise
         raise NeighbourhoodSourceError(f"Invalid Ofsted source {spec}: {exc}") from exc
-    # A missing column leaves its kind of school empty instead of failing.
-    kinds = {
-        kind: sum(getattr(school, kind) for school in schools)
-        for kind in ("good", "outstanding", "expected", "primary", "secondary")
-    }
-    if newest and (
-        len(schools) < _MIN_NEWEST_SCHOOLS
-        or min(kinds.values()) < _MIN_NEWEST_SCHOOLS_PER_KIND
-    ):
-        raise NeighbourhoodSourceError(
-            f"Ofsted source {spec} has only {len(schools)} schools: {kinds}"
-        )
     return source
 
 
@@ -2789,6 +2779,16 @@ def refresh_snapshot(
             _read_published_manifest(clean_prefix, staging_dir, active_store)
         )
         found_files: dict[str, DataFile] = {}
+        # An unnamed published file came from an older snapshot or a manual
+        # link, so it may be newer than the one in the code. Keep it if there
+        # is one, unless a newest file can be used.
+        can_keep_published = (
+            reuse_r2_neighbourhood
+            and active_store is not None
+            and _r2_key_exists(
+                active_store, f"{clean_prefix}/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+            )
+        )
 
         def _fallback_neighbourhood(exc: Exception) -> None:
             nonlocal active_build_neighbourhood
@@ -2842,6 +2842,7 @@ def refresh_snapshot(
                             published=old_files.get("onspd"),
                             today=ref_today,
                             client=client,
+                            allow_known=not can_keep_published,
                         )
                     else:
                         resolved_nb_onspd = resolve_onspd(spec=nb_onspd_spec)
@@ -2875,6 +2876,7 @@ def refresh_snapshot(
                         published=old_files.get("ofsted"),
                         today=ref_today,
                         client=client,
+                        allow_known=not can_keep_published,
                     )
                     nb_ofsted_spec = found_files["ofsted"].url
                 else:

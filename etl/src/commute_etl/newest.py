@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -119,6 +119,19 @@ _SOURCES: dict[str, tuple[str, Callable[[Any], Iterator[DataFile]], DataFile]] =
 }
 
 
+def _is_trusted(name: str, url: str) -> bool:
+    """Check that a link starts at the same site as the last good file.
+
+    Lists and manifests could name any address. Leave redirects alone, because
+    ArcGIS sends each download on to a storage site.
+    """
+    try:
+        link, known = urlsplit(url), urlsplit(_SOURCES[name][2].url)
+    except ValueError:
+        return False
+    return (link.scheme, link.netloc) == (known.scheme, known.netloc)
+
+
 def find_newest(name: str, today: date, client: httpx.Client | None = None) -> DataFile:
     """Return the newest file in the list for `ofsted` or `onspd`.
 
@@ -145,7 +158,7 @@ def find_newest(name: str, today: date, client: httpx.Client | None = None) -> D
             files = [
                 file
                 for file in read_files(json.loads(path.read_bytes()))
-                if file.as_at <= today and file.url.startswith("https://")
+                if file.as_at <= today and _is_trusted(name, file.url)
             ]
             return max(files, key=lambda file: file.as_at)
         except (
@@ -169,6 +182,7 @@ def resolve_newest[T](
     published: DataFile | None,
     today: date,
     client: httpx.Client | None = None,
+    allow_known: bool = True,
 ) -> tuple[DataFile, T]:
     """Download the newest file, or the last good one if that is unusable.
 
@@ -178,13 +192,16 @@ def resolve_newest[T](
         published: File behind the published snapshot, if known.
         today: Reference UTC date.
         client: Optional httpx.Client for dependency injection.
+        allow_known: Whether the file in the code may stand in for an unknown
+            published one, which could be newer.
 
     Returns:
         The file used, never older than the last good one, and what `resolve`
         returned for it.
 
     Raises:
-        NeighbourhoodSourceError: If the last good file is unusable too.
+        NeighbourhoodSourceError: If the last good file is unusable too, or
+            unknown.
     """
     known = _SOURCES[name][2]
     # Prefer the published one on a tie, as it may be a corrected copy.
@@ -196,6 +213,8 @@ def resolve_newest[T](
         if newest.url != good.url:
             return newest, resolve(spec=newest.url)
     except NeighbourhoodSourceError as exc:
+        if published is None and not allow_known:
+            raise
         logger.warning("Using the last good file, %s. %s", good, exc)
     return good, resolve(spec=good.url)
 
@@ -206,4 +225,8 @@ def published_files(manifest: object) -> dict[str, DataFile]:
     if not isinstance(sources, Mapping):
         return {}
     files = {name: DataFile.parse(sources.get(name)) for name in _SOURCES}
-    return {name: file for name, file in files.items() if file is not None}
+    return {
+        name: file
+        for name, file in files.items()
+        if file is not None and _is_trusted(name, file.url)
+    }

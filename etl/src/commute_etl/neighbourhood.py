@@ -340,6 +340,10 @@ _MAX_PRIMARY_START_AGE = 7
 _SIXTH_FORM_START_AGE = 16
 _USUAL_SECONDARY_START_AGE = 11
 _OFSTED_PLACEMENT_PHASES = frozenset({"special", "alternative provision"})
+# The November 2026 file has 4,800 schools, of which the rarest kind,
+# Outstanding, has 860. Far fewer means the layout changed.
+_MIN_NEWEST_SCHOOLS = 4000
+_MIN_NEWEST_SCHOOLS_PER_KIND = 300
 
 
 class _UnsetColumn(tuple[int, ...]):
@@ -1202,7 +1206,7 @@ def _build_postcode_row(
 
 
 def _resolve_onspd_cols(
-    columns: Sequence[str], label: str
+    columns: Sequence[str], label: str, *, newest: bool = False
 ) -> tuple[str, str, str, str | None, str | None, str | None]:
     """Resolve required and optional ONSPD columns from a header sequence."""
     postcode_col = _resolve_column(columns, ("pcds", "postcode", "pcd", "pcd8", "pcd7"))
@@ -1210,18 +1214,26 @@ def _resolve_onspd_cols(
     lon_col = _resolve_column(columns, ("lon", "long", "longitude", "lng"))
     if postcode_col is None or lat_col is None or lon_col is None:
         raise ValueError(f"ONSPD input {label} missing postcode/lat/lon")
+    doterm_col = _resolve_column(columns, ("doterm",))
+    if newest and doterm_col is None:
+        raise ValueError(f"ONSPD input {label} does not say which postcodes closed")
     return (
         postcode_col,
         lat_col,
         lon_col,
         _resolve_lad_column(columns),
         _resolve_column(columns, ("borough_name", "borough", "laua_name")),
-        _resolve_column(columns, ("doterm",)),
+        doterm_col,
     )
 
 
 def _read_onspd_csv(
-    stream: io.TextIOBase, label: str, seen: set[str], out: list[_PostcodeRow]
+    stream: io.TextIOBase,
+    label: str,
+    seen: set[str],
+    out: list[_PostcodeRow],
+    *,
+    newest: bool = False,
 ) -> None:
     """Append deduplicated London postcode rows from a CSV text stream."""
     reader = csv.reader(stream)
@@ -1235,7 +1247,7 @@ def _read_onspd_csv(
         lad_col,
         borough_col,
         doterm_col,
-    ) = _resolve_onspd_cols(header, label)
+    ) = _resolve_onspd_cols(header, label, newest=newest)
     col_indices = {col_name: idx for idx, col_name in enumerate(header)}
     postcode_idx = col_indices[postcode_col]
     lat_idx = col_indices[lat_col]
@@ -1259,11 +1271,13 @@ def _read_onspd_csv(
             out.append(record)
 
 
-def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
+def load_onspd_postcodes(path: Path, *, newest: bool = False) -> list[_PostcodeRow]:
     """Load live Greater London postcode centroids from ONSPD CSV/ZIP/Parquet.
 
     Args:
         path: Local path to an ONSPD `.parquet`, `.zip`, or `.csv` file.
+        newest: Whether nobody has checked this file, so that one without
+            closure dates is rejected.
 
     Returns:
         Deduplicated list of `_PostcodeRow` records inside Greater London bbox.
@@ -1292,7 +1306,7 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
             lad_col,
             borough_col,
             doterm_col,
-        ) = _resolve_onspd_cols(frame.columns, str(path))
+        ) = _resolve_onspd_cols(frame.columns, str(path), newest=newest)
         selected_cols = list(
             dict.fromkeys(
                 col
@@ -1333,10 +1347,12 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
                             raw_stream, encoding="utf-8-sig", newline=""
                         ) as text_stream,
                     ):
-                        _read_onspd_csv(text_stream, f"{path}:{member}", seen, out)
+                        _read_onspd_csv(
+                            text_stream, f"{path}:{member}", seen, out, newest=newest
+                        )
         else:
             with path.open("r", encoding="utf-8-sig", newline="") as text_stream:
-                _read_onspd_csv(text_stream, str(path), seen, out)
+                _read_onspd_csv(text_stream, str(path), seen, out, newest=newest)
     except (
         zipfile.BadZipFile,
         csv.Error,
@@ -1715,6 +1731,8 @@ def _parse_ofsted_csv_file(
     path: Path,
     encoding: str,
     postcode_coords: Mapping[str, tuple[float, float]],
+    *,
+    newest: bool = False,
 ) -> list[OfstedSchool]:
     """Parse London schools rated Expected standard or better."""
     bbox = DEFAULT_LONDON_BBOX
@@ -1818,6 +1836,17 @@ def _parse_ofsted_csv_file(
             min_age_idx,
             name_idx,
         ) = header_cols
+        # Each missing column would quietly leave out some schools. Allow for
+        # losing the overall grade, which Ofsted stopped giving in 2024.
+        # The phase is already empty if the ages are missing.
+        if newest and None in (
+            quality_idx,
+            curriculum_idx,
+            ungraded_idx,
+            postcode_idx,
+            phase_idx,
+        ):
+            raise ValueError("missing a rating, school type or postcode column")
 
         if (
             lat_idx is None
@@ -1946,6 +1975,15 @@ def _parse_ofsted_csv_file(
         raise ValueError(
             "Ofsted CSV contained no Greater London Good/Outstanding schools"
         )
+    kinds = {
+        kind: sum(getattr(school, kind) for school in deduped)
+        for kind in ("good", "outstanding", "expected", "primary", "secondary")
+    }
+    if newest and (
+        len(deduped) < _MIN_NEWEST_SCHOOLS
+        or min(kinds.values()) < _MIN_NEWEST_SCHOOLS_PER_KIND
+    ):
+        raise ValueError(f"has only {len(deduped)} schools: {kinds}")
     return deduped
 
 
@@ -1955,6 +1993,7 @@ def load_ofsted_schools(
     postcodes: Sequence[_PostcodeRow] | None = None,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
+    newest: bool = False,
 ) -> list[OfstedSchool]:
     """Load Greater London state schools rated Expected standard or better.
 
@@ -1977,6 +2016,8 @@ def load_ofsted_schools(
             `Postcode`.
         cache_dir: Optional directory for caching remote downloads.
         client: Optional httpx.Client for dependency injection.
+        newest: Whether nobody has checked this file, so that an incomplete
+            one is rejected and never cached.
 
     Returns:
         Deduplicated schools within Greater London bounds.
@@ -1997,9 +2038,13 @@ def load_ofsted_schools(
 
     def _parse(path: Path) -> list[OfstedSchool]:
         try:
-            return _parse_ofsted_csv_file(path, "utf-8-sig", postcode_coords)
+            return _parse_ofsted_csv_file(
+                path, "utf-8-sig", postcode_coords, newest=newest
+            )
         except UnicodeDecodeError:
-            return _parse_ofsted_csv_file(path, "cp1252", postcode_coords)
+            return _parse_ofsted_csv_file(
+                path, "cp1252", postcode_coords, newest=newest
+            )
 
     try:
         return _load_source(

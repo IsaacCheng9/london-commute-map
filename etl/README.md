@@ -402,9 +402,10 @@ Types follow the `Ofsted phase` column:
 ONS publishes postcodes every three months and Ofsted publishes ratings every month, each time at a new address. With `--neighbourhood-onspd latest` and `--neighbourhood-ofsted-csv latest`, the weekly refresh reads the [ONS](https://geoportal.statistics.gov.uk/) and [GOV.UK](https://www.gov.uk/government/statistical-data-sets/monthly-management-information-ofsteds-school-inspections-outcomes) file lists and uses the newest file. Each file's address and date are stored under `sources` in `manifest.json`, such as `https://… (as at 2026-11-30)`. ONS only gives a month, so its date is the first of that month.
 
 - An address given by option, workflow input or repository variable is always used instead
-- A new file is rejected if it is older than the published one, has far fewer postcodes or schools than usual, or lacks a rating, school type or borough the map needs
+- Links from a file list or `manifest.json` must start at `assets.publishing.service.gov.uk` (Ofsted) or `www.arcgis.com` (ONS), or they are ignored
+- A new file is rejected if it is older than the published one, has far fewer postcodes or schools than usual, or lacks a column the map needs, such as a rating, school type or the date a postcode closed
 - If the list can't be read or the new file is rejected, the refresh logs a warning and uses the last good file: the one named in the published `manifest.json`, or in [`newest.py`](src/commute_etl/newest.py) if that is newer
-- If that file can't be used either, the published `neighbourhood.bin` stays
+- If that file can't be used either, or the published `manifest.json` doesn't name one (as after using your own address), the published `neighbourhood.bin` stays
 
 Other links and figures only change by hand. See [figures that need checking](../docs/hosting.md#6-figures-that-need-checking).
 

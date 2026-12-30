@@ -39,6 +39,11 @@ RENTS_BIN_FLAGS = 0
 RENTS_BIN_HEADER_STRUCT = struct.Struct("<4sHHI")
 RENTS_BIN_HEADER_SIZE = RENTS_BIN_HEADER_STRUCT.size
 
+# The weekly refresh reuses the published rents.bin, so rebuild it by hand from
+# new ONS rents and HM Land Registry prices. "Rents and Sale Prices" in
+# etl/README.md gives the commands.
+# Check again by 2027-06-30: rents and sale prices in rents.bin
+
 RENT_BAND_COLUMNS: tuple[str, ...] = (
     "median_rent_gbp",
     "median_rent_1bed_gbp",
@@ -59,8 +64,6 @@ H3_RESOLUTION = 9
 U16_MAX = 65535
 U32_MAX = 0xFFFFFFFF
 U64_MAX = 0xFFFFFFFFFFFFFFFF
-# The weekly refresh reuses the published rents.bin, so rebuild it by hand.
-# Check again by 2027-06-30: rents and sale prices in rents.bin
 DEFAULT_MIN_PPD_SALES = 3
 _UNIX_EPOCH = date(1970, 1, 1)
 _MIN_VALID_TRANSFER_DATE = date(1000, 1, 1)
