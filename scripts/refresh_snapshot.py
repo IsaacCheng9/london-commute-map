@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import re
@@ -44,6 +45,7 @@ from commute_etl.crime import (
 )
 from commute_etl.delays import _TABULAR_SUFFIXES, _resolve_tabular_files
 from commute_etl.env import load_dotenv
+from commute_etl.gtfs_rail import count_london_trains
 from commute_etl.housing_prep import (
     DEFAULT_DOWNLOAD_TIMEOUT_S,
     DEFAULT_USER_AGENT,
@@ -105,6 +107,16 @@ DEFAULT_OSM_URL = (
     "https://download.geofabrik.de/europe/united-kingdom/england/"
     "greater-london-latest.osm.pbf"
 )
+RAIL_FEED_RELEASES_URL = (
+    "https://api.github.com/repos/planarnetwork/gb-transit/releases?per_page=10"
+)
+RAIL_FEED_NAME = "gtfs-national-rail-only.zip"
+# Some nights have no usable feed, so try a few before giving up.
+_MAX_RAIL_FEEDS_TO_TRY = 3
+# About 9,000 trains call in London on an ordinary weekday.
+_MIN_LONDON_TRAINS = 5000
+# Holidays and engineering work cut more trains than this on most dates.
+_ORDINARY_RAIL_SHARE = 0.95
 DEFAULT_LOOKBACK_DAYS = 28
 DEFAULT_OUT_DIR = Path("build/snapshot")
 _DOWNLOAD_CHUNK_BYTES = 256 * 1024
@@ -145,6 +157,7 @@ __all__ = [
     "resolve_crime_input",
     "resolve_delay_source",
     "resolve_neighbourhood_input",
+    "resolve_rail_feed",
     "resolve_rents_input",
     "resolve_tfl_archive",
     "resolve_walks_input",
@@ -480,6 +493,7 @@ def _pick_valid_date(
     preferred_weekdays: Sequence[int],
     today: date,
     label: str,
+    rail_feed: Path | None = None,
 ) -> date:
     """Select the conflict-free date with maximum active line coverage.
 
@@ -487,13 +501,15 @@ def _pick_valid_date(
     365 days past `max(today, window_start)`) and returns the first
     conflict-free candidate in preferred-weekday, upcoming-then-recent order
     that runs the most Tube and DLR lines, then the most Tram and River Bus
-    lines.
+    lines. With a rail feed, skips dates with far fewer trains than the
+    busiest of those, which are holidays or have major engineering work.
 
     Args:
         services: Parsed ArchiveService list from the TfL archive.
         preferred_weekdays: Weekday indices (0=Mon..6=Sun) in priority order.
         today: Reference UTC date.
         label: Human-readable label ('weekday' or 'Saturday') for errors.
+        rail_feed: Optional gb-transit GTFS zip that must also cover the date.
 
     Returns:
         Selected date inside the archive's validity window.
@@ -509,7 +525,7 @@ def _pick_valid_date(
     window_end = min(raw_window_end, max_window_end)
     total_lines = _split_line_count({(svc.mode, svc.line) for svc in services})
 
-    best_date: date | None = None
+    best_dates: list[date] = []
     best_count = (0, 0)
 
     for weekday_idx in preferred_weekdays:
@@ -522,14 +538,27 @@ def _pick_valid_date(
         for candidate in candidates:
             active_count = _active_line_count(services, candidate)
             # Never settle for a date with no Tube or DLR service.
-            if active_count and active_count[0] and active_count > best_count:
+            if not active_count or not active_count[0] or active_count < best_count:
+                continue
+            if active_count > best_count:
                 best_count = active_count
-                best_date = candidate
-                if best_count == total_lines:
-                    return best_date
+                best_dates = []
+            best_dates.append(candidate)
+            if rail_feed is None and best_count == total_lines:
+                return candidate
 
-    if best_date is not None:
-        return best_date
+    if best_dates and rail_feed is None:
+        return best_dates[0]
+    if best_dates and rail_feed is not None:
+        trains = count_london_trains(rail_feed, best_dates)
+        busiest = max(trains.values())
+        if busiest == 0:
+            raise ValueError(
+                f"Rail feed has no trains on any {label} the TfL archive covers"
+            )
+        return next(
+            day for day in best_dates if trains[day] >= _ORDINARY_RAIL_SHARE * busiest
+        )
 
     raise ValueError(
         f"No valid {label} found in TfL archive window "
@@ -558,6 +587,7 @@ def select_target_dates(
     today: date | None = None,
     weekday_override: date | None = None,
     saturday_override: date | None = None,
+    rail_feed: Path | None = None,
 ) -> tuple[date, date, frozenset[str]]:
     """Choose weekday and Saturday dates, and any modes that must be left out.
 
@@ -580,6 +610,8 @@ def select_target_dates(
         today: Reference UTC date (defaults to current UTC date).
         weekday_override: Optional explicit Monday-Friday date.
         saturday_override: Optional explicit Saturday date.
+        rail_feed: Optional gb-transit GTFS zip. Avoids its holidays and
+            engineering work.
 
     Returns:
         Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
@@ -618,12 +650,14 @@ def select_target_dates(
                 preferred_weekdays=_WEEKDAY_FALLBACK_ORDER,
                 today=ref_today,
                 label="weekday",
+                rail_feed=rail_feed,
             )
             chosen_saturday = saturday_override or _pick_valid_date(
                 usable,
                 preferred_weekdays=(5,),
                 today=ref_today,
                 label="Saturday",
+                rail_feed=rail_feed,
             )
         except ValueError as exc:
             first_error = first_error or exc
@@ -639,6 +673,109 @@ def select_target_dates(
 
     assert first_error is not None
     raise first_error
+
+
+def _check_rail_feed(path: Path, today: date) -> None:
+    """Reject a rail feed that is damaged, out of date, or mostly empty.
+
+    Args:
+        path: gb-transit GTFS zip.
+        today: Reference UTC date.
+
+    Raises:
+        ValueError: If no Tuesday in the next six weeks has a normal number of
+            trains in London.
+    """
+    first = _next_day_of_week(today, 1)
+    trains = count_london_trains(path, [first + timedelta(weeks=i) for i in range(6)])
+    if max(trains.values()) < _MIN_LONDON_TRAINS:
+        raise ValueError(
+            f"Rail feed has at most {max(trains.values())} trains in London on "
+            f"any Tuesday in the six weeks after {today}, expected "
+            f"{_MIN_LONDON_TRAINS} or more"
+        )
+
+
+def resolve_rail_feed(
+    spec: str,
+    *,
+    cache_path: Path | None,
+    staging_dir: Path,
+    today: date,
+    client: httpx.Client | None = None,
+) -> tuple[Path, str]:
+    """Find a usable National Rail feed from gb-transit.
+
+    Try the newest releases first, because the feed is not built every night.
+    Fall back to the last good copy in the cache if none of them can be used.
+    Never copy the feed to R2, whose files may be public, because its licence
+    may not allow that.
+
+    Args:
+        spec: `latest`, or a local zip path.
+        cache_path: Optional file that keeps the last good download.
+        staging_dir: Directory for downloads when there is no cache.
+        today: Reference UTC date.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Tuple of `(local_path, source_label)`.
+
+    Raises:
+        ValueError: If a local file is missing or unusable.
+        RuntimeError: If no release or cached copy is usable.
+    """
+    if spec != "latest":
+        local = Path(spec)
+        if not local.is_file():
+            raise ValueError(f"Rail feed does not exist: {local}")
+        _check_rail_feed(local, today)
+        return local, f"local:{local.name}"
+
+    dest = cache_path if cache_path is not None else staging_dir / RAIL_FEED_NAME
+    problems: list[str] = []
+    try:
+        listing = download_file(
+            RAIL_FEED_RELEASES_URL, staging_dir / "rail_releases.json", client=client
+        )
+        assets = [
+            (release["tag_name"], asset["browser_download_url"], asset.get("digest"))
+            for release in json.loads(listing.read_bytes())
+            for asset in release["assets"]
+            if asset["name"] == RAIL_FEED_NAME
+        ]
+    except (httpx.HTTPError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        assets = []
+        problems.append(f"release list: {exc}")
+
+    for tag, url, digest in assets[:_MAX_RAIL_FEEDS_TO_TRY]:
+
+        def fetch(path: Path, url: str = url, digest: str | None = digest) -> None:
+            download_file(url, path, client=client)
+            actual = f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
+            if digest and actual != digest:
+                raise ValueError("download does not match its published checksum")
+            _check_rail_feed(path, today)
+
+        try:
+            _stage_and_validate_zip(dest, source_label=tag, fetch=fetch)
+        except (httpx.HTTPError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
+            problems.append(f"{tag}: {exc}")
+            logger.warning("Skipping rail feed %s: %s", tag, exc)
+            continue
+        return dest, f"gb-transit {tag}"
+
+    if cache_path is not None and cache_path.is_file():
+        try:
+            _check_rail_feed(cache_path, today)
+        except ValueError as exc:
+            problems.append(f"cached copy: {exc}")
+        else:
+            logger.warning("Using the last good rail feed at %s.", cache_path)
+            return cache_path, f"cached:{cache_path.name}"
+    raise RuntimeError(
+        f"No usable rail feed ({'; '.join(problems) or 'no releases found'})"
+    )
 
 
 def pull_tfl_daily_parquets(
@@ -1743,6 +1880,7 @@ def _build_manifest_sources(
     tfl_archive_source: str,
     chosen_weekday: date,
     chosen_saturday: date,
+    rail_source: str | None = None,
     live_delays: LiveDelayInputs,
     live_below_threshold: bool,
     ejt_path: Path | None,
@@ -1762,6 +1900,8 @@ def _build_manifest_sources(
             f"saturday={chosen_saturday.isoformat()})"
         ),
     }
+    if rail_source is not None:
+        sources["rail_timetable"] = rail_source
     if live_delays.dates:
         suffix = " [below min samples]" if live_below_threshold else ""
         sources["tfl_live_days"] = (
@@ -1802,6 +1942,8 @@ def refresh_snapshot(
     tfl_r2_fallback: str | None = "r2",
     upload_tfl_archive_to_r2: bool = False,
     tfl_r2_key: str = DEFAULT_TFL_R2_FALLBACK_KEY,
+    rail_gtfs: str | None = None,
+    rail_gtfs_cache: Path | None = None,
     lookback_days: int = DEFAULT_LOOKBACK_DAYS,
     ejt_path: Path | None = None,
     tfl_service_status: str | None = None,
@@ -1858,6 +2000,9 @@ def refresh_snapshot(
             at `tfl_r2_key` when not running in dry-run mode.
         tfl_r2_key: Target R2 object key for `--upload-tfl-archive-to-r2`
             (default `DEFAULT_TFL_R2_FALLBACK_KEY`).
+        rail_gtfs: Optional `latest` or local path of gb-transit's National
+            Rail GTFS zip. Leaves rail out when omitted.
+        rail_gtfs_cache: Optional file that keeps the last good rail download.
         lookback_days: Days of compacted TfL R2 Parquet data to include.
         ejt_path: Optional TfL EJT CSV/Parquet file for delay priors.
         tfl_service_status: Optional local path, `http(s)://` URL, or
@@ -2313,11 +2458,23 @@ def refresh_snapshot(
             client=client,
         )
 
+        rail_feed: Path | None = None
+        rail_source: str | None = None
+        if rail_gtfs is not None:
+            rail_feed, rail_source = resolve_rail_feed(
+                rail_gtfs,
+                cache_path=rail_gtfs_cache,
+                staging_dir=staging_dir,
+                today=ref_today,
+                client=client,
+            )
+
         chosen_weekday, chosen_saturday, skipped_modes = select_target_dates(
             resolved_tfl_archive,
             today=ref_today,
             weekday_override=weekday,
             saturday_override=saturday,
+            rail_feed=rail_feed,
         )
 
         if active_store is not None and lookback_days > 0:
@@ -2589,6 +2746,7 @@ def refresh_snapshot(
                 tfl_archive_source=tfl_archive_source,
                 chosen_weekday=chosen_weekday,
                 chosen_saturday=chosen_saturday,
+                rail_source=rail_source,
                 live_delays=live_delays,
                 live_below_threshold=live_below_threshold,
                 ejt_path=active_ejt,
@@ -2604,6 +2762,7 @@ def refresh_snapshot(
                 built_snapshot = build_snapshot(
                     out_dir=out_dir,
                     tfl_archive_path=resolved_tfl_archive,
+                    rail_gtfs_path=rail_feed,
                     weekday=chosen_weekday,
                     saturday=chosen_saturday,
                     include_trams="tram" not in skipped_modes,
@@ -3060,6 +3219,22 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--rail-gtfs",
+        type=str,
+        default=None,
+        help=(
+            "Add the Elizabeth line, Overground and National Rail from "
+            "gb-transit: 'latest' or a local zip path (default: leave out). "
+            "Confirm the timetable licence before publishing the result."
+        ),
+    )
+    parser.add_argument(
+        "--rail-gtfs-cache",
+        type=Path,
+        default=None,
+        help="Optional file that keeps the last good rail download as a fallback.",
+    )
+    parser.add_argument(
         "--lookback-days",
         type=_parse_non_negative_int,
         default=DEFAULT_LOOKBACK_DAYS,
@@ -3366,6 +3541,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             tfl_r2_fallback=tfl_r2_fallback,
             upload_tfl_archive_to_r2=args.upload_tfl_archive_to_r2,
             tfl_r2_key=tfl_r2_key,
+            rail_gtfs=args.rail_gtfs,
+            rail_gtfs_cache=args.rail_gtfs_cache,
             lookback_days=args.lookback_days,
             ejt_path=args.ejt,
             tfl_service_status=tfl_service_status or None,

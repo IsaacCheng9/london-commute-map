@@ -126,6 +126,19 @@ uv run commute-etl rail timetable --gtfs \
 - Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
 - Replacement buses are left out. The feed does not mark bank holidays, so choose dates that avoid them and engineering work.
 
+To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. The refresh script also:
+
+- checks each download against its published checksum and rejects feeds with too few trains
+- tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
+- picks a weekday and a Saturday with at least 95% of the busiest date's trains (late trains only on Saturdays), after its usual checks on TfL lines
+- never copies the feed to R2
+
+Before the first snapshot with rail goes live:
+
+1. Settle the timetable licence with Rail Delivery Group.
+2. Deploy the website, so that it describes rail reliability as operator-level estimates. The routing engine and file formats have not changed, so an older website still loads the data, but its reliability note is wrong.
+3. Rebuild rents, crime and neighbourhood data with the snapshot. Copies reused from R2 do not cover areas that only rail makes reachable.
+
 ## Walking Times
 
 Download the streets of Greater London (about 130 MB) and any surrounding counties you need (such as Hertfordshire), then work out how far you can walk from each station:
