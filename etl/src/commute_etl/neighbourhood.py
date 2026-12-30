@@ -345,9 +345,9 @@ _OFSTED_PLACEMENT_PHASES = frozenset({"special", "alternative provision"})
 _OFSTED_PHASES = _OFSTED_PLACEMENT_PHASES | {"nursery", "primary", "secondary"}
 # A cut-off file can keep enough London schools, so count all 21,920 rows too.
 _MIN_NEWEST_OFSTED_ROWS = 20_000
-# The November 2026 file has 4,587 schools, of which the rarest kind,
-# Outstanding, has 765. Far fewer means the layout changed.
-_MIN_NEWEST_SCHOOLS = 4000
+# The November 2026 file has 5,043 schools, of which the rarest kind,
+# Outstanding, has 797. Far fewer means the layout changed.
+_MIN_NEWEST_SCHOOLS = 4_400
 _MIN_NEWEST_SCHOOLS_PER_KIND = 300
 
 
@@ -2772,8 +2772,7 @@ def build_neighbourhood_table(
         load_ofcom_broadband_coverage(
             broadband_coverage_source, areas=areas, cache_dir=cache_dir, client=client
         )
-        if broadband_coverage_source is not None
-        and _should_load(broadband_coverage_source)
+        if broadband_coverage_source is not None and onspd_path is not None
         else {}
     )
     speed_by_postcode = (
@@ -2783,8 +2782,7 @@ def build_neighbourhood_table(
             cache_dir=cache_dir,
             client=client,
         )
-        if broadband_performance_source is not None
-        and _should_load(broadband_performance_source)
+        if broadband_performance_source is not None and onspd_path is not None
         else {}
     )
 

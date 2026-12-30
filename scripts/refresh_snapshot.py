@@ -152,9 +152,9 @@ _LONDON_CRIME_MIN_LON = -0.60
 _LONDON_CRIME_MAX_LON = 0.40
 # Find the newest file instead of using a fixed address.
 _LATEST = "latest"
-# The November 2026 file has 369,000 postcodes. Far fewer means the layout
+# The November 2026 file has 406,000 postcodes. Far fewer means the layout
 # changed.
-_MIN_NEWEST_POSTCODES = 300_000
+_MIN_NEWEST_POSTCODES = 330_000
 _MIN_NEWEST_BOROUGHS = 33
 
 __all__ = [

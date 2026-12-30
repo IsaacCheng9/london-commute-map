@@ -1152,6 +1152,17 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert by_hex_default[far_hex]["median_download_mbps"] == 0
     assert stats_default["broadband_hexes"] == 2
 
+    # Skip local broadband files too when there are no postcodes to join them.
+    _table, stats_no_postcodes, _places = build_neighbourhood_table(
+        target_hexes=[direct_hex],
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=cov_csv,
+        broadband_performance_source=perf_csv,
+    )
+    assert stats_no_postcodes["broadband_hexes"] == 0
+
     # Explicit postcode performance CSV populates median_download_mbps.
     tbl_perf, stats_perf, _places = build_neighbourhood_table(
         target_hexes=[direct_hex, nearby_hex, mid_hex, far_hex],
