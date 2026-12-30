@@ -345,6 +345,37 @@ def test_github_token_only_goes_to_the_release_list(
     assert sent == ["Bearer example" if token else None, None]
 
 
+@pytest.mark.parametrize(
+    "token", ["first\nsecond", "first\rsecond", "first\u00e9second"]
+)
+def test_malformed_github_token_is_never_sent_or_shown(
+    token: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ignore a token that the HTTP library would quote in its error."""
+    monkeypatch.setenv("GITHUB_TOKEN", token)
+    sent: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("Authorization"))
+        return httpx.Response(404)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(RuntimeError, match="No usable rail feed") as error,
+    ):
+        rs.resolve_rail_feed(
+            "latest", cache_path=None, staging_dir=tmp_path, today=TODAY, client=client
+        )
+    assert sent
+    assert set(sent) == {None}
+    assert "GITHUB_TOKEN" in caplog.text
+    for part in ("first", "second"):
+        assert part not in caplog.text + str(error.value)
+
+
 def test_refresh_adds_rail_only_when_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

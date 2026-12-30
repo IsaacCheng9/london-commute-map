@@ -803,6 +803,10 @@ def resolve_rail_feed(
     problems: list[str] = []
     # GitHub limits anonymous requests by IP address, which its runners share.
     token = os.environ.get("GITHUB_TOKEN", "").strip()
+    # The HTTP library quotes an invalid header in its error, token included.
+    if token and not re.fullmatch(r"[!-~]+", token):
+        logger.warning("Ignoring GITHUB_TOKEN because it is malformed.")
+        token = ""
     try:
         listing = download(
             RAIL_FEED_RELEASES_URL,
