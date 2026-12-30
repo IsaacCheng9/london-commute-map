@@ -536,15 +536,18 @@ def _ordinary_rail_dates(rail_feed: Path, today: date) -> set[date]:
 
     Compare weekdays with weekdays and Saturdays with Saturdays, which leaves
     out holidays, major engineering work and dates the feed does not cover.
+    Check London on its own too, because trains elsewhere can hide work there.
     """
     reach = range(-_MAX_DATE_SEARCH_HORIZON_DAYS, _MAX_DATE_SEARCH_HORIZON_DAYS + 1)
     days = [today + timedelta(days=offset) for offset in reach]
-    trains = count_trains(rail_feed, days)
-    ordinary: set[date] = set()
-    for weekdays in (range(5), (5,)):
-        group = {day: n for day, n in trains.items() if day.weekday() in weekdays}
-        enough = max(1, _ORDINARY_RAIL_SHARE * max(group.values()))
-        ordinary.update(day for day, n in group.items() if n >= enough)
+    # Sundays are never used, so leave them out.
+    ordinary = {day for day in days if day.weekday() < 6}
+    for london_only in (False, True):
+        trains = count_trains(rail_feed, days, london_only=london_only)
+        for weekdays in (range(5), (5,)):
+            group = {day: n for day, n in trains.items() if day.weekday() in weekdays}
+            enough = max(1, _ORDINARY_RAIL_SHARE * max(group.values()))
+            ordinary.difference_update(day for day, n in group.items() if n < enough)
     return ordinary
 
 

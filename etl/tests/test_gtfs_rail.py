@@ -575,18 +575,14 @@ def test_count_reveals_holidays_and_late_saturday_closures(tmp_path: Path) -> No
             "DAY1": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")],
             "DAY2": [("VICTRIC", "09:00"), ("ECROYDN", "09:20")],
             "LATE": [("VICTRIC", "22:20"), ("ECROYDN", "22:40")],
+            "TOWNS": [("GRVSEND", "22:30"), ("RCHT", "22:50")],
             "OUTSIDE": [("BRGHTN", "23:00"), ("HOVE", "23:10")],
         },
         changes=[("DAY1", "20270126", "2"), ("LATE", "20270220", "2")],
     )
-    assert count_trains(
-        feed, [WEEKDAY, date(2027, 1, 26), SATURDAY, date(2027, 2, 20)]
-    ) == {
-        WEEKDAY: 3,
-        date(2027, 1, 26): 2,
-        SATURDAY: 1,
-        date(2027, 2, 20): 0,
-    }
+    days = [WEEKDAY, date(2027, 1, 26), SATURDAY, date(2027, 2, 20)]
+    assert list(count_trains(feed, days).values()) == [4, 3, 2, 1]
+    assert list(count_trains(feed, days, london_only=True).values()) == [3, 2, 1, 0]
 
 
 @pytest.mark.parametrize(
