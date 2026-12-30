@@ -130,7 +130,7 @@ To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build
 
 - checks each download against its published checksum and rejects feeds with too few trains
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
-- picks a weekday and a Saturday with at least 95% of the busiest date's trains (late trains only on Saturdays), after its usual checks on TfL lines
+- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
 - never copies the feed to R2
 
 Before the first snapshot with rail goes live:

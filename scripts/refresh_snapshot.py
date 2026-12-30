@@ -487,13 +487,30 @@ def _candidate_dates_in_window(
     return upcoming + past
 
 
+def _ordinary_rail_dates(rail_feed: Path, today: date) -> set[date]:
+    """Find the weekdays and Saturdays with close to the most trains in the feed.
+
+    Compare weekdays with weekdays and Saturdays with Saturdays, which leaves
+    out holidays, major engineering work and dates the feed does not cover.
+    """
+    reach = range(-_MAX_DATE_SEARCH_HORIZON_DAYS, _MAX_DATE_SEARCH_HORIZON_DAYS + 1)
+    days = [today + timedelta(days=offset) for offset in reach]
+    trains = count_london_trains(rail_feed, days)
+    ordinary: set[date] = set()
+    for weekdays in (range(5), (5,)):
+        group = {day: n for day, n in trains.items() if day.weekday() in weekdays}
+        enough = max(1, _ORDINARY_RAIL_SHARE * max(group.values()))
+        ordinary.update(day for day, n in group.items() if n >= enough)
+    return ordinary
+
+
 def _pick_valid_date(
     services: Sequence[ArchiveService],
     *,
     preferred_weekdays: Sequence[int],
     today: date,
     label: str,
-    rail_feed: Path | None = None,
+    rail_dates: Collection[date] | None = None,
 ) -> date:
     """Select the conflict-free date with maximum active line coverage.
 
@@ -501,15 +518,15 @@ def _pick_valid_date(
     365 days past `max(today, window_start)`) and returns the first
     conflict-free candidate in preferred-weekday, upcoming-then-recent order
     that runs the most Tube and DLR lines, then the most Tram and River Bus
-    lines. With a rail feed, skips dates with far fewer trains than the
-    busiest of those, which are holidays or have major engineering work.
+    lines.
 
     Args:
         services: Parsed ArchiveService list from the TfL archive.
         preferred_weekdays: Weekday indices (0=Mon..6=Sun) in priority order.
         today: Reference UTC date.
         label: Human-readable label ('weekday' or 'Saturday') for errors.
-        rail_feed: Optional gb-transit GTFS zip that must also cover the date.
+        rail_dates: Optional dates with ordinary rail service. Considers no
+            others when given.
 
     Returns:
         Selected date inside the archive's validity window.
@@ -525,7 +542,7 @@ def _pick_valid_date(
     window_end = min(raw_window_end, max_window_end)
     total_lines = _split_line_count({(svc.mode, svc.line) for svc in services})
 
-    best_dates: list[date] = []
+    best_date: date | None = None
     best_count = (0, 0)
 
     for weekday_idx in preferred_weekdays:
@@ -536,33 +553,23 @@ def _pick_valid_date(
             today=today,
         )
         for candidate in candidates:
+            if rail_dates is not None and candidate not in rail_dates:
+                continue
             active_count = _active_line_count(services, candidate)
             # Never settle for a date with no Tube or DLR service.
-            if not active_count or not active_count[0] or active_count < best_count:
-                continue
-            if active_count > best_count:
+            if active_count and active_count[0] and active_count > best_count:
                 best_count = active_count
-                best_dates = []
-            best_dates.append(candidate)
-            if rail_feed is None and best_count == total_lines:
-                return candidate
+                best_date = candidate
+                if best_count == total_lines:
+                    return best_date
 
-    if best_dates and rail_feed is None:
-        return best_dates[0]
-    if best_dates and rail_feed is not None:
-        trains = count_london_trains(rail_feed, best_dates)
-        busiest = max(trains.values())
-        if busiest == 0:
-            raise ValueError(
-                f"Rail feed has no trains on any {label} the TfL archive covers"
-            )
-        return next(
-            day for day in best_dates if trains[day] >= _ORDINARY_RAIL_SHARE * busiest
-        )
+    if best_date is not None:
+        return best_date
 
     raise ValueError(
         f"No valid {label} found in TfL archive window "
         f"{window_start.isoformat()}..{window_end.isoformat()}"
+        f"{' with ordinary rail service' if rail_dates is not None else ''}"
     )
 
 
@@ -611,18 +618,28 @@ def select_target_dates(
         weekday_override: Optional explicit Monday-Friday date.
         saturday_override: Optional explicit Saturday date.
         rail_feed: Optional gb-transit GTFS zip. Avoids its holidays and
-            engineering work.
+            engineering work, and rejects overrides that fall on them.
 
     Returns:
         Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
         holds `"tram"` and/or `"river_bus"` when they must be left out.
 
     Raises:
-        ValueError: If an override falls on the wrong day of the week, or if
-            no valid date exists even without Trams and River Bus.
+        ValueError: If an override falls on the wrong day of the week or
+            lacks ordinary rail service, or if no valid date exists even
+            without Trams and River Bus.
     """
     _validate_date_overrides(weekday_override, saturday_override)
     ref_today = today if today is not None else datetime.now(UTC).date()
+    rail_dates: set[date] | None = None
+    if rail_feed is not None:
+        rail_dates = _ordinary_rail_dates(rail_feed, ref_today)
+        for day in (weekday_override, saturday_override):
+            if day is not None and day not in rail_dates:
+                raise ValueError(
+                    f"Rail feed does not cover {day} or has far fewer trains than "
+                    "usual then, so choose another date"
+                )
     if archive_path is None:
         chosen_weekday = (
             weekday_override
@@ -650,14 +667,14 @@ def select_target_dates(
                 preferred_weekdays=_WEEKDAY_FALLBACK_ORDER,
                 today=ref_today,
                 label="weekday",
-                rail_feed=rail_feed,
+                rail_dates=rail_dates,
             )
             chosen_saturday = saturday_override or _pick_valid_date(
                 usable,
                 preferred_weekdays=(5,),
                 today=ref_today,
                 label="Saturday",
-                rail_feed=rail_feed,
+                rail_dates=rail_dates,
             )
         except ValueError as exc:
             first_error = first_error or exc

@@ -66,13 +66,76 @@ def test_dates_avoid_rail_holidays_and_engineering_work(tmp_path: Path) -> None:
     assert with_rail[:2] == (date(2027, 1, 12), date(2027, 1, 16))
 
 
+def test_dates_put_ordinary_rail_service_before_extra_tfl_lines(
+    tmp_path: Path,
+) -> None:
+    """Never trade a full rail service for one more Tube or River Bus line."""
+    holidays = ("20261226", "20261228", "20261229")
+    trips = [f"{mode}-{part}" for mode in ("SN", "XR", "LO") for part in ("AM", "LATE")]
+    feed = _rail(
+        tmp_path / "rail.zip",
+        period=("20261217", "20270330"),
+        dates=dict.fromkeys(trips, "20261217,20270515"),
+        changes=[change for trip in trips[:4] for change in _removed(trip, *holidays)],
+    )
+    victoria = ("tfl_1-VIC-_-y05-1.xml", _txc_document(end="2027-06-30"))
+    # Run a second Tube line only on dates with hardly any trains.
+    tube = _txc_document(
+        code="1-CEN", line="Central", start="2026-12-26", end="2026-12-29"
+    )
+    archive = _write_tfl_archive(
+        tmp_path / "tube.zip", [victoria, ("tfl_1-CEN-_-y05-1.xml", tube)]
+    )
+    without = rs.select_target_dates(archive, today=TODAY)
+    assert without[:2] == (date(2026, 12, 29), date(2026, 12, 26))
+    expected = (TUESDAY, SATURDAY, frozenset())
+    assert rs.select_target_dates(archive, today=TODAY, rail_feed=feed) == expected
+
+    # Start a second River Bus route after the rail feed ends.
+    boats = [
+        (
+            f"tfl_21-{route}-_-y05-1.xml",
+            _txc_document(
+                code=f"21-{route}", line=route, start=start, end="2027-06-30"
+            ).replace("</OperatingProfile>", "</OperatingProfile><Mode>ferry</Mode>"),
+        )
+        for route, start in (("RB1", "2026-12-01"), ("RB2", "2027-04-01"))
+    ]
+    archive = _write_tfl_archive(tmp_path / "boats.zip", [victoria, *boats])
+    assert rs.select_target_dates(archive, today=TODAY, rail_feed=feed) == expected
+
+
+def test_chosen_dates_need_ordinary_rail_service(tmp_path: Path) -> None:
+    """Refuse a requested date that is a rail holiday or outside the feed."""
+    archive = _tfl(tmp_path / "tfl.zip")
+    feed = _rail(
+        tmp_path / "rail.zip",
+        changes=[*_removed("SN-AM", "20270105"), *_removed("SN-LATE", "20270102")],
+    )
+    for name, day in (
+        ("weekday_override", date(2027, 1, 5)),
+        ("weekday_override", date(2026, 12, 29)),
+        ("saturday_override", date(2027, 1, 2)),
+    ):
+        overrides: dict[str, Any] = {name: day}
+        assert day in rs.select_target_dates(archive, today=TODAY, **overrides)
+        with pytest.raises(ValueError, match=f"does not cover {day} or has far fewer"):
+            rs.select_target_dates(archive, today=TODAY, rail_feed=feed, **overrides)
+    good = {
+        "weekday_override": date(2027, 1, 12),
+        "saturday_override": date(2027, 1, 9),
+    }
+    chosen = rs.select_target_dates(archive, today=TODAY, rail_feed=feed, **good)
+    assert chosen[:2] == tuple(good.values())
+
+
 def test_dates_fail_clearly_when_the_two_timetables_do_not_overlap(
     tmp_path: Path,
 ) -> None:
     """Name the problem when no TfL date falls inside the rail feed."""
     archive = _tfl(tmp_path / "tfl.zip", end="2026-12-31")
     feed = _rail(tmp_path / "rail.zip")
-    with pytest.raises(ValueError, match="no trains on any weekday the TfL"):
+    with pytest.raises(ValueError, match="weekday found.*with ordinary rail"):
         rs.select_target_dates(archive, today=TODAY, rail_feed=feed)
 
 
