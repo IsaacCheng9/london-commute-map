@@ -121,6 +121,7 @@ interface StationCrimeProfile {
 const DEMO_STATION_CRIME: Readonly<Record<string, StationCrimeProfile>> = {
   // Central & high-footfall hubs (~120-180 / 1k)
   oxford_circus: { baseRatePer1k: 175, highFootfall: true },
+  tottenham_court_road: { baseRatePer1k: 172, highFootfall: true },
   bank: { baseRatePer1k: 168, highFootfall: true },
   bond_street: { baseRatePer1k: 162, highFootfall: true },
   green_park: { baseRatePer1k: 156, highFootfall: true },
@@ -362,6 +363,18 @@ const DEMO_STATION_NEIGHBOURHOOD: Readonly<
     gigabitPct: 91,
     no2Ugm3: 31.0,
     pm25Ugm3: 11.8,
+  },
+  tottenham_court_road: {
+    boroughName: "Westminster",
+    outcode: "W1D",
+    councilTaxBandDGbp: 1018,
+    parkWalkMins: 4,
+    supermarketWalkMins: 2,
+    gymWalkMins: 2,
+    hospitalWalkMins: 11,
+    gigabitPct: 91,
+    no2Ugm3: 30.6,
+    pm25Ugm3: 11.7,
   },
   green_park: {
     boroughName: "Westminster",
@@ -1373,6 +1386,15 @@ const STATIONS: readonly StationDef[] = [
     catchmentRings: 2,
   },
   {
+    id: "tottenham_court_road",
+    name: "Tottenham Court Road",
+    lng: -0.131,
+    lat: 51.5165,
+    baseRentGbp: 3180,
+    basePriceKGbp: 1040,
+    catchmentRings: 2,
+  },
+  {
     id: "green_park",
     name: "Green Park",
     lng: -0.1428,
@@ -2001,9 +2023,15 @@ const EDGES: readonly EdgeDef[] = [
   },
   {
     from: "camden_town",
+    to: "tottenham_court_road",
+    lineId: "northern",
+    scheduledMins: 7,
+  },
+  {
+    from: "tottenham_court_road",
     to: "waterloo",
     lineId: "northern",
-    scheduledMins: 12,
+    scheduledMins: 5,
   },
 
   // Jubilee line (Night Tube)
@@ -2083,9 +2111,15 @@ const EDGES: readonly EdgeDef[] = [
   },
   {
     from: "bond_street",
+    to: "tottenham_court_road",
+    lineId: "elizabeth",
+    scheduledMins: 2,
+  },
+  {
+    from: "tottenham_court_road",
     to: "farringdon",
     lineId: "elizabeth",
-    scheduledMins: 5,
+    scheduledMins: 3,
   },
   {
     from: "farringdon",
@@ -2163,9 +2197,15 @@ const EDGES: readonly EdgeDef[] = [
   },
   {
     from: "oxford_circus",
+    to: "tottenham_court_road",
+    lineId: "central",
+    scheduledMins: 2,
+  },
+  {
+    from: "tottenham_court_road",
     to: "bank",
     lineId: "central",
-    scheduledMins: 9,
+    scheduledMins: 7,
   },
   {
     from: "bank",
@@ -3311,7 +3351,7 @@ export class LondonDemoEngine {
     accessMode: AccessMode,
     maxAccessMins: number,
   ): QuickCheckTrips {
-    const sohoPin = this.resolvePin(hubToPinInput(getOfficeHub("soho_mayfair")));
+    const sohoPin = this.resolvePin(hubToPinInput(getOfficeHub("soho")));
     const sohoTables = this.getTablesForTarget(
       sohoPin.snappedStationId,
       "morning",

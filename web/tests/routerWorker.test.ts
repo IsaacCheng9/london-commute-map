@@ -6320,7 +6320,8 @@ describe("routerWorker message handler", () => {
   });
 
   it("attaches decoded LCMN neighbourhood metadata and lazily caches quickTrips in WasmEngine", () => {
-    const sohoHex = latLngToCell(51.5136, -0.1365, 9);
+    const soho = getOfficeHub("soho");
+    const sohoHex = latLngToCell(soho.lat, soho.lng, 9);
     const homeHex = latLngToCell(51.4641, -0.1703, 9);
     const heathrowHex = latLngToCell(51.4713, -0.4524, 9);
     const ordered = [sohoHex, homeHex, heathrowHex].sort((a, b) =>
@@ -6451,7 +6452,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 3,
       stop_name: (id: number) =>
         [
-          "Oxford Circus",
+          "Tottenham Court Road",
           "King's Cross St. Pancras",
           "Heathrow Terminals 2 & 3",
         ][id],
@@ -6486,14 +6487,14 @@ describe("routerWorker message handler", () => {
     // computeIsochrone only runs morning + Saturday for pinA (2 calls), never quickTrips.
     expect(queryIso).toHaveBeenCalledTimes(2);
 
-    // First explainHex computes Soho (stop 0, 3m snap walk) and Heathrow (stop 2, 5m snap walk) once.
+    // First explainHex computes Soho (stop 0, named preset station) and Heathrow (stop 2, 5m snap walk) once.
     const exp1 = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
     expect(queryIso).toHaveBeenCalledTimes(4);
     const sohoCall = queryIso.mock.calls[2] as unknown[];
     expect(sohoCall.slice(0, 4)).toEqual([
       0,
       0,
-      DEFAULT_COMMUTE_TIMES.morningArriveMins - 3,
+      DEFAULT_COMMUTE_TIMES.morningArriveMins,
       1,
     ]);
     const heathrowCall = queryIso.mock.calls[3] as unknown[];
@@ -6516,7 +6517,7 @@ describe("routerWorker message handler", () => {
     });
     expect("medianDownloadMbps" in exp1.neighbourhood!).toBe(false);
     expect(exp1.quickTrips).toEqual({
-      sohoP90Mins: 26 + 3,
+      sohoP90Mins: 26,
       heathrowP90Mins: 52 + 5,
     });
 
@@ -6565,7 +6566,16 @@ describe("routerWorker message handler", () => {
     expect(exp1.neighbourhood?.no2Ugm3).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.pm25Ugm3).toBeGreaterThan(0);
     expect(exp1.quickTrips).toEqual(exp2.quickTrips);
-    expect(exp1.quickTrips?.sohoP90Mins).toBeGreaterThan(0);
+    const p90To = (hubId: string) =>
+      demo.explainHex(
+        claphamHex,
+        "p90",
+        "morning",
+        hubToPinInput(getOfficeHub(hubId)),
+        null,
+      ).p90Mins;
+    expect(exp1.quickTrips?.sohoP90Mins).toBe(p90To("soho"));
+    expect(p90To("soho")).not.toBe(p90To("mayfair"));
     expect(exp1.quickTrips?.heathrowP90Mins).toBeGreaterThan(0);
   });
 

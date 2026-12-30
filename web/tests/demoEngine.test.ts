@@ -29,7 +29,7 @@ describe("LondonDemoEngine", () => {
 
   it("reverses the weekday route in the evening without changing the times", () => {
     const hatfield = engine.getStationHex("hatfield")!;
-    const pin = hubToPinInput(getOfficeHub("soho_mayfair"));
+    const pin = hubToPinInput(getOfficeHub("mayfair"));
     const explain = (trip: WeekdayTrip) =>
       engine.explainHex(hatfield, "p90", trip, pin, null);
     const morning = explain("morning");
@@ -43,8 +43,8 @@ describe("LondonDemoEngine", () => {
         .map(([from, to]) => [to, from]),
     );
     expect(evening.p90Mins).toBe(morning.p90Mins);
-    expect(evening.degradationDriver).toContain("journey from Soho / Mayfair");
-    expect(morning.degradationDriver).toContain("journey to Soho / Mayfair");
+    expect(evening.degradationDriver).toContain("journey from Mayfair");
+    expect(morning.degradationDriver).toContain("journey to Mayfair");
   });
 
   it("lists the preset offices in order and opens on King's Cross and Canary Wharf", () => {
@@ -54,7 +54,8 @@ describe("LondonDemoEngine", () => {
     ).toEqual([
       ["bank_monument", "Bank", "Bank"],
       ["liverpool_street", "Liverpool Street", "Liverpool Street"],
-      ["soho_mayfair", "Soho / Mayfair", "Oxford Circus"],
+      ["soho", "Soho", "Tottenham Court Road"],
+      ["mayfair", "Mayfair", "Oxford Circus"],
       ["canary_wharf", "Canary Wharf", "Canary Wharf"],
       ["kings_cross", "King's Cross", "King's Cross St. Pancras"],
       ["victoria", "Victoria", "Victoria"],
@@ -64,12 +65,55 @@ describe("LondonDemoEngine", () => {
     expect(state.pinB.label).toBe("Canary Wharf");
   });
 
-  it("routes Soho / Mayfair to Oxford Circus", () => {
-    const soho = hubToPinInput(getOfficeHub("soho_mayfair"));
-    expect(engine.resolvePin(soho)).toMatchObject({
-      label: "Soho / Mayfair",
-      snappedStationName: "Oxford Circus",
+  it.each([
+    ["soho", "Soho", "Tottenham Court Road"],
+    ["mayfair", "Mayfair", "Oxford Circus"],
+  ])("routes %s to its own station, which is also the nearest", (id, label, station) => {
+    const { hubId, ...droppedPin } = hubToPinInput(getOfficeHub(id));
+    expect(engine.resolvePin({ ...droppedPin, hubId })).toMatchObject({
+      label,
+      snappedStationName: station,
     });
+    // A pin dropped on the same spot must not disagree with the preset.
+    expect(engine.resolvePin(droppedPin).snappedStationName).toBe(station);
+  });
+
+  it.each([
+    ["ealing_broadway", "Elizabeth line"],
+    ["stratford", "Elizabeth line"],
+    ["shepherds_bush", "Central line"],
+    ["camden_town", "Northern line"],
+    ["waterloo", "Northern line"],
+  ])("reaches Soho from %s on one train", (stationId, line) => {
+    const { legs } = engine.explainHex(
+      engine.getStationHex(stationId)!,
+      "scheduled",
+      "morning",
+      hubToPinInput(getOfficeHub("soho")),
+      null,
+    );
+    expect(legs.map((leg) => [leg.routeName, leg.toStop])).toEqual([
+      [expect.stringContaining(line), "Tottenham Court Road"],
+    ]);
+  });
+
+  // Expect the times from before Tottenham Court Road split each link, which
+  // include a 3 minute wait.
+  it.each([
+    ["camden_town", "Waterloo", -0.1143, 51.5036, 15],
+    ["bond_street", "Farringdon", -0.1053, 51.5203, 8],
+    ["oxford_circus", "Bank / Monument", -0.0886, 51.5133, 12],
+  ])("keeps the through time from %s to %s", (stationId, station, lng, lat, mins) => {
+    const { legs } = engine.explainHex(
+      engine.getStationHex(stationId)!,
+      "scheduled",
+      "morning",
+      { lng, lat, label: station },
+      null,
+    );
+    expect(legs.map((leg) => [leg.toStop, leg.durationMins])).toEqual([
+      [station, mins],
+    ]);
   });
 
   it("maintains Scheduled <= P50 <= P90 monotonicity across all office hubs", () => {

@@ -28,6 +28,8 @@ import {
   RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
   effectiveWeekdayTrip,
+  getOfficeHub,
+  hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
   type AccessMode,
@@ -65,11 +67,7 @@ interface Times {
 export const DEFAULT_WASM_NUM_DRAWS = 50;
 export const BUS_WASM_NUM_DRAWS = 25;
 
-const QUICK_CHECK_SOHO_PIN: PinInput = {
-  lat: 51.5136,
-  lng: -0.1365,
-  label: "Soho / West End",
-};
+const QUICK_CHECK_SOHO_PIN = hubToPinInput(getOfficeHub("soho"));
 
 const QUICK_CHECK_HEATHROW_PIN: PinInput = {
   lat: 51.4713,

@@ -234,8 +234,9 @@ export interface OfficeHub {
 }
 
 /**
- * Core London employment hubs offered as quick-pick workplace presets, using
- * the same IDs as the ETL hub definitions.
+ * Core London employment hubs offered as quick-pick workplace presets. Shared
+ * links and saved searches store these IDs, so give any retired ID an entry in
+ * LEGACY_OFFICE_HUBS.
  */
 export const OFFICE_HUBS: readonly OfficeHub[] = [
   {
@@ -257,11 +258,24 @@ export const OFFICE_HUBS: readonly OfficeHub[] = [
     timetableStation: "Liverpool Street",
   },
   {
-    id: "soho_mayfair",
-    name: "Soho / Mayfair",
-    shortName: "Soho / Mayfair",
-    lng: -0.1415,
-    lat: 51.5152,
+    // Use Dean Street, where Tottenham Court Road is the closest station.
+    // Further south, Leicester Square and Piccadilly Circus are closer.
+    id: "soho",
+    name: "Soho",
+    shortName: "Soho",
+    lng: -0.133,
+    lat: 51.5146,
+    primaryStationId: "tottenham_court_road",
+    timetableStation: "Tottenham Court Road",
+  },
+  {
+    // Use Hanover Square, where Oxford Circus is the closest station. Further
+    // west and south, Bond Street and Green Park are closer.
+    id: "mayfair",
+    name: "Mayfair",
+    shortName: "Mayfair",
+    lng: -0.1437,
+    lat: 51.514,
     primaryStationId: "oxford_circus",
     timetableStation: "Oxford Circus",
   },

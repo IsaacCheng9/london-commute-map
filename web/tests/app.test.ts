@@ -900,7 +900,7 @@ describe("application routing and map interactions", () => {
     expect(el("#inspector-card").hidden).toBe(false);
   });
 
-  it("hydrates legacy hub URL slugs into custom pins without activating any of the 6 preset buttons", async () => {
+  it("hydrates legacy hub URL slugs into custom pins without activating any of the 7 preset buttons", async () => {
     vi.resetModules();
     requests.length = 0;
     port = new TestWorker();
@@ -932,8 +932,8 @@ describe("application routing and map interactions", () => {
 
     const hubGrids = document.querySelectorAll("#control-panel .hub-grid");
     expect(hubGrids).toHaveLength(2);
-    expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(6);
-    expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(6);
+    expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(7);
+    expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(7);
     expect(
       document.querySelectorAll("#control-panel .hub-chip.is-active"),
     ).toHaveLength(0);
@@ -1215,8 +1215,8 @@ describe("application routing and map interactions", () => {
 
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinB).toMatchObject({
-      label: "Soho / Mayfair",
-      hubId: "soho_mayfair",
+      label: "Soho",
+      hubId: "soho",
     });
     expect(easeTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ zoom: 12 }),
@@ -1244,7 +1244,7 @@ describe("application routing and map interactions", () => {
       },
     });
     expect(el(".pin-b-section .snap-caption").textContent).toContain(
-      "Workplace B: Soho / Mayfair",
+      "Workplace B: Soho (via Tottenham Court Road",
     );
 
     vi.useRealTimers();
@@ -9098,6 +9098,21 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(el("#comparison-panel").hidden).toBe(false);
     expect(el("#shortlist-drawer").hidden).toBe(true);
     expect(document.activeElement).toBe(el(".header-action-btn--saved"));
+  });
+
+  it("opens a search saved with the old Soho / Mayfair preset as Mayfair", async () => {
+    storeSearch("?a=soho_mayfair");
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+
+    applyStoredSearch();
+    expect(next("COMPUTE_ISOCHRONE").payload.pinA.hubId).toBe("mayfair");
+    expect(window.location.search).toBe("?a=mayfair");
+    expect(
+      document.querySelector(".hub-grid .hub-chip.is-active")?.textContent,
+    ).toBe("Mayfair");
   });
 
   it("falls back when an applied search needs crime or cycling data that is missing", async () => {
