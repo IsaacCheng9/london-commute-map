@@ -1107,7 +1107,7 @@ export class ComparisonPanel {
     }
 
     // 3b. Neighbourhood rows: Park / Shop / Gym, School / GP /
-    // Hospital, Gigabit / Air (NO2), Soho / Heathrow.
+    // Hospital, Gigabit / Air (NO2), Soho / Heathrow / Gatwick.
     const hasAnyAmenities = entries.some(({ exp }) => {
       const nb = exp?.neighbourhood;
       return (

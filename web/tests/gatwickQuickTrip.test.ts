@@ -136,17 +136,17 @@ describe("Gatwick estimate with real data", () => {
     const { trips, gatwickCalls } = makeWasmEngine({
       ...base,
       Victoria: [20, 60],
-      "London Bridge": [15, 10],
+      "London Bridge": [17, 10],
       "East Croydon": [90, 70],
     });
     // London Bridge is nearer in both areas, but Victoria's trains take less
     // time, so a small lead is not enough.
-    expect(trips(0).gatwickP90Mins).toBe(20 + 45);
-    expect(trips(1).gatwickP90Mins).toBe(10 + 54);
+    expect(trips(0).gatwickP90Mins).toBe(20 + 51);
+    expect(trips(1).gatwickP90Mins).toBe(10 + 55);
     expect(gatwickCalls()).toEqual([
-      ["Victoria", NINE_AM - 45],
-      ["London Bridge", NINE_AM - 54],
-      ["East Croydon", NINE_AM - 28],
+      ["Victoria", NINE_AM - 51],
+      ["London Bridge", NINE_AM - 55],
+      ["East Croydon", NINE_AM - 27],
     ]);
   });
 
@@ -156,12 +156,12 @@ describe("Gatwick estimate with real data", () => {
       Victoria: [20, 60],
       "London Bridge": [30, 10],
     });
-    expect(trips(0).gatwickP90Mins).toBe(65);
+    expect(trips(0).gatwickP90Mins).toBe(71);
     const calls = query.mock.calls.length;
     expect(trips(1, northTerminal, gatwickRoad)).toMatchObject({
-      gatwickP90Mins: 64,
+      gatwickP90Mins: 65,
       places: [
-        { ...northTerminal, p90Mins: 64 },
+        { ...northTerminal, p90Mins: 65 },
         { ...gatwickRoad, p90Mins: null },
       ],
     });
@@ -173,20 +173,20 @@ describe("Gatwick estimate with real data", () => {
       ...base,
       "London Bridge": [30, 10],
     });
-    expect(trips(0).gatwickP90Mins).toBe(30 + 54);
+    expect(trips(0).gatwickP90Mins).toBe(30 + 55);
     expect(gatwickCalls()).toHaveLength(1);
   });
 
   it("uses the East Croydon bus stop only until trams are loaded", () => {
     const bus = "East Croydon Rail Station (Bus)";
     const busOnly = makeWasmEngine({ ...base, [bus]: [12, 40] });
-    expect(busOnly.trips(0).gatwickP90Mins).toBe(12 + 28);
+    expect(busOnly.trips(0).gatwickP90Mins).toBe(12 + 27);
     const both = makeWasmEngine({
       ...base,
       [bus]: [12, 40],
       "East Croydon": [15, 40],
     });
-    expect(both.trips(0).gatwickP90Mins).toBe(15 + 28);
+    expect(both.trips(0).gatwickP90Mins).toBe(15 + 27);
     expect(both.gatwickCalls()).toHaveLength(1);
   });
 
@@ -198,7 +198,7 @@ describe("Gatwick estimate with real data", () => {
     });
     const cutOff = makeWasmEngine({ ...base, Victoria: [NO_ROUTE, 60] });
     expect(cutOff.trips(0).gatwickP90Mins).toBeNull();
-    expect(cutOff.trips(1).gatwickP90Mins).toBe(60 + 45);
+    expect(cutOff.trips(1).gatwickP90Mins).toBe(60 + 51);
   });
 });
 
@@ -218,14 +218,22 @@ describe("Gatwick estimate in the demo", () => {
     ).quickTrips!;
 
   it.each([
-    ["victoria", 45],
-    ["london_bridge", 54],
-    ["east_croydon", 28],
+    ["victoria", 51],
+    ["london_bridge", 55],
+    ["east_croydon", 27],
   ])("goes by the nearest direct train from %s", (stationId, allowance) => {
     const { gatwickP90Mins, places } = explain(stationId);
     expect(gatwickP90Mins).toBeGreaterThanOrEqual(allowance);
     expect(gatwickP90Mins).toBeLessThan(allowance + 10);
     expect(places).toEqual([{ ...northTerminal, p90Mins: gatwickP90Mins }]);
+  });
+
+  it("keeps the Heathrow time from each of its stations", () => {
+    expect(
+      ["paddington", "ealing_broadway", "hammersmith"].map(
+        (stationId) => explain(stationId).heathrowP90Mins,
+      ),
+    ).toEqual([24, 20, 35]);
   });
 });
 

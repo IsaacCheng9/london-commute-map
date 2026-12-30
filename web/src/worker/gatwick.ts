@@ -12,9 +12,10 @@ export const GATWICK_PIN: PinInput = {
  * List stations with direct Gatwick trains and the minutes to allow from each.
  *
  * Only National Rail serves Gatwick and its timetables are not loaded, so add
- * 5 minutes to change (an assumption), the longest usual gap between trains
- * and the longest usual journey after it: Victoria 5 + 8 + 32, London Bridge
- * 5 + 20 + 29 and East Croydon 5 + 8 + 15. Train delays are not included.
+ * the rail feed's minimum change (15, 10 and 5 minutes) less the walk out of
+ * the station that the route already counts (4, 4 and 1), the longest usual gap
+ * between trains and the longest usual journey: Victoria 11 + 8 + 32, London
+ * Bridge 6 + 20 + 29, East Croydon 4 + 8 + 15. Train delays are not included.
  *
  * Sources, checked on 30 December 2026: the National Rail timetable feed
  * (RJTTF066) for direct weekday trains reaching Gatwick between 08:00 and
@@ -31,21 +32,21 @@ export const GATWICK_GATEWAYS: readonly {
   readonly stopNames: readonly string[];
   readonly allowanceMins: number;
 }[] = [
-  { demoStationId: "victoria", stopNames: ["Victoria"], allowanceMins: 45 },
+  { demoStationId: "victoria", stopNames: ["Victoria"], allowanceMins: 51 },
   {
     demoStationId: "london_bridge",
     stopNames: ["London Bridge"],
-    allowanceMins: 54,
+    allowanceMins: 55,
   },
   {
     demoStationId: "east_croydon",
     stopNames: ["East Croydon", "East Croydon Rail Station (Bus)"],
-    allowanceMins: 28,
+    allowanceMins: 27,
   },
 ];
 
 export const GATWICK_ESTIMATE_NOTE =
-  "Gatwick is an estimate: the bad-day (P90) journey to Victoria, London Bridge or East Croydon, plus typical times to change, wait and take a direct train. It doesn't include National Rail delays.";
+  "Gatwick is an estimate: the bad-day (P90) journey to Victoria, London Bridge or East Croydon, plus time to change, the longest usual wait and a direct train to Gatwick Airport station. It doesn't include National Rail delays.";
 
 const NORTH_TERMINAL = { lat: 51.1618, lng: -0.1773 };
 
