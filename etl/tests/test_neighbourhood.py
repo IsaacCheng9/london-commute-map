@@ -2617,8 +2617,6 @@ def test_ofsted_outstanding_rules(
         ("Secondary", "16", False, False),
         ("16 plus", "16", False, False),
         ("Nursery", "3", False, False),
-        ("Special", "4", False, False),
-        ("Alternative provision", "11", False, False),
     ],
 )
 def test_ofsted_school_types(
@@ -2634,6 +2632,21 @@ def test_ofsted_school_types(
     )
     (school,) = load_ofsted_schools(path)
     assert (school.primary, school.secondary) == (primary, secondary)
+
+
+def test_schools_children_are_placed_in_do_not_count(tmp_path: Path) -> None:
+    """Skip special schools and alternative provision, however close."""
+    path = tmp_path / "placements.csv"
+    path.write_text(
+        "School name,Ofsted phase,Latitude,Longitude,Statutory lowest age,"
+        "Latest OEIF overall effectiveness\n"
+        "Hospital School,Special,51.4618,-0.1384,4,1\n"
+        "Referral Unit,Alternative provision,51.4618,-0.1384,11,1\n"
+        "Open Primary,Primary,51.4668,-0.1384,4,1\n",
+        encoding="utf-8",
+    )
+    (school,) = load_ofsted_schools(path)
+    assert school.name == "Open Primary"
 
 
 def test_school_columns_add_expected_standard_without_changing_good(

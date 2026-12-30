@@ -330,6 +330,7 @@ _OFSTED_OUTSTANDING_VALUES: frozenset[str] = frozenset(
 _MAX_PRIMARY_START_AGE = 7
 _SIXTH_FORM_START_AGE = 16
 _USUAL_SECONDARY_START_AGE = 11
+_OFSTED_PLACEMENT_PHASES = frozenset({"special", "alternative provision"})
 
 
 class _UnsetColumn(tuple[int, ...]):
@@ -1842,6 +1843,9 @@ def _parse_ofsted_csv_file(
             if not (good or expected):
                 continue
             phase = _norm_ofsted_val(_cell(row, phase_idx))
+            # Most children cannot choose these, such as a hospital's school.
+            if phase in _OFSTED_PLACEMENT_PHASES:
+                continue
             raw_age = _norm_ofsted_val(_cell(row, min_age_idx))
             min_age = (
                 int(raw_age) if raw_age.isdecimal() else _USUAL_SECONDARY_START_AGE
@@ -1952,10 +1956,11 @@ def load_ofsted_schools(
     explicit Latitude/Longitude, OSGB36 Easting/Northing, or Postcode joined
     against ONSPD London postcodes. Type comes from `Ofsted phase`: middle
     schools follow the phase Ofsted gives them, all-through schools count as
-    both primary and secondary, and nursery, special, 16-plus, and alternative
-    provision count as neither. Files without both the phase and `Statutory
-    lowest age` columns set neither. Files without `Curriculum and teaching`
-    mark no school as `expected`.
+    both primary and secondary, and nursery and 16-plus count as neither.
+    Special schools and alternative provision are left out. Files without both
+    the phase and `Statutory lowest age` columns set neither type, and leave
+    out no school. Files without `Curriculum and teaching` mark no school as
+    `expected`.
 
     Args:
         source: Local Ofsted CSV path or HTTP(S) URL.

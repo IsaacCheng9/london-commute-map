@@ -393,8 +393,9 @@ Types follow the `Ofsted phase` column:
 
 - Infant, junior and first schools are primary, and middle schools follow the phase Ofsted gives them
 - All-through schools count as both primary and secondary. Ofsted files them under Secondary, so `Statutory lowest age` (7 or under) identifies them
-- Nursery, special and alternative provision schools, and sixth forms that start at 16, only count towards any type
-- Files without both the phase and `Statutory lowest age` columns still build, with the primary and secondary columns left blank
+- Nursery schools, and sixth forms that start at 16, only count towards any type
+- Special schools and alternative provision, such as pupil referral units and hospital schools, don't count at all, because children are usually placed there by a council or another school
+- Files without both the phase and `Statutory lowest age` columns still build, with the primary and secondary columns left blank and every school counted
 
 ### GPs and Hospitals
 
