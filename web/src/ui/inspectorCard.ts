@@ -416,6 +416,18 @@ export class HexInspectorCard {
     driverBody.textContent = explanation.degradationDriver;
     driverSection.append(driverTitle, driverBody);
 
+    const cushionedNote = this.formatCushionedDriverNote(
+      explanation,
+      pinA,
+      pinB,
+    );
+    if (cushionedNote !== null) {
+      const driverNote = document.createElement("p");
+      driverNote.className = "inspector-driver__note";
+      driverNote.textContent = cushionedNote;
+      driverSection.append(driverNote);
+    }
+
     // Route Breakdown for Pin A
     const pinAAccessMode: ResolvedAccessMode = pinB
       ? (explanation.pinAAccessMode ?? "walk")
@@ -657,7 +669,9 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      metrics.textContent = `Cancel rate ${leg.cancelRatePct.toFixed(1)}% \u00b7 P90 tail +${Number(leg.p90DelayMins.toFixed(1))} min`;
+      metrics.title =
+        "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
+      metrics.textContent = `Line profile: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m line P90`;
 
       item.append(head, stops);
       if (leg.mode) item.append(metrics);
@@ -670,6 +684,69 @@ export class HexInspectorCard {
       list.append(officeWalk);
     }
     return list;
+  }
+
+  private formatCushionedDriverNote(
+    explanation: HexExplanation,
+    pinA: ResolvedPin,
+    pinB: ResolvedPin | null,
+  ): string | null {
+    if (explanation.scheduledMins === null || explanation.p90Mins === null) {
+      return null;
+    }
+    const spread = explanation.p90Mins - explanation.scheduledMins;
+    if (spread < 0) {
+      return null;
+    }
+    const driverP90 = this.getDriverLegP90DelayMins(explanation, pinA, pinB);
+    if (driverP90 === null || driverP90 <= spread) {
+      return null;
+    }
+    return `Overall P90 is +${spread}m because alternative lines or routes cushion worst-case delays on this line.`;
+  }
+
+  private getDriverLegP90DelayMins(
+    explanation: HexExplanation,
+    pinA: ResolvedPin,
+    pinB: ResolvedPin | null,
+  ): number | null {
+    let candidateLegs: readonly RouteLeg[];
+    if (pinB && explanation.pinBLegs) {
+      const driver = explanation.degradationDriver;
+      if (driver.startsWith(`Couple overlap is governed by ${pinB.label}.`)) {
+        candidateLegs = explanation.pinBLegs;
+      } else if (
+        driver.startsWith(`Couple overlap is governed by ${pinA.label}.`)
+      ) {
+        candidateLegs = explanation.legs;
+      } else {
+        candidateLegs = [...explanation.legs, ...explanation.pinBLegs];
+      }
+    } else {
+      candidateLegs = explanation.legs;
+    }
+
+    const transitLegs = candidateLegs.filter(
+      (leg) => leg.mode !== undefined && Number.isFinite(leg.p90DelayMins),
+    );
+    if (transitLegs.length === 0) {
+      return null;
+    }
+
+    const driverLower = explanation.degradationDriver.toLowerCase();
+    const matchedLegs = transitLegs.filter((leg) => {
+      const name = leg.routeName.trim().toLowerCase();
+      return name.length > 0 && driverLower.includes(name);
+    });
+    const pool = matchedLegs.length > 0 ? matchedLegs : transitLegs;
+
+    let maxP90 = Number.NEGATIVE_INFINITY;
+    for (const leg of pool) {
+      if (leg.p90DelayMins > maxP90) {
+        maxP90 = leg.p90DelayMins;
+      }
+    }
+    return Number.isFinite(maxP90) ? maxP90 : null;
   }
 
   private isDirectWalkOnly(

@@ -680,7 +680,7 @@ describe("application routing and map interactions", () => {
     const tails = [...document.querySelectorAll(".leg-item__metrics")].map(
       (metrics) => metrics.textContent?.split(" \u00b7 ")[1],
     );
-    expect(tails).toEqual(["P90 tail +2.8 min", "P90 tail +2 min"]);
+    expect(tails).toEqual(["+2.8m line P90", "+2m line P90"]);
   });
 
   it("shows partner controls and marker only in couple mode", async () => {

@@ -993,3 +993,177 @@ describe("HexInspectorCard Compare pin button", () => {
     expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
   });
 });
+
+describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("renders per-leg Line profile subtitle with explanatory tooltip", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      scheduledMins: 21,
+      p50Mins: 24,
+      p90Mins: 28,
+      legs: [
+        {
+          routeName: "Metropolitan line",
+          mode: "tube",
+          fromStop: "Baker Street",
+          toStop: "King's Cross St. Pancras",
+          durationMins: 3,
+          cancelRatePct: 4.5,
+          p90DelayMins: 15,
+        },
+      ],
+      degradationDriver: "Metropolitan line delays drive P90 risk.",
+    });
+
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    const metrics = container.querySelector<HTMLElement>(".leg-item__metrics")!;
+    expect(metrics.textContent).toBe(
+      "Line profile: 4.5% cancel \u00b7 +15m line P90",
+    );
+    expect(metrics.title).toBe(
+      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+    );
+  });
+
+  it("appends cushioned-delay clarifying note when driver leg P90 exceeds journey P90 spread", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    // +15m single-line P90 vs +7m journey P90 spread -> clarifying note shown.
+    card.render(
+      makeExplanation({
+        scheduledMins: 21,
+        p50Mins: 24,
+        p90Mins: 28,
+        legs: [
+          {
+            routeName: "Metropolitan line",
+            mode: "tube",
+            fromStop: "Baker Street",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 3,
+            cancelRatePct: 4.5,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Metropolitan line delays drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
+      "Overall P90 is +7m because alternative lines or routes cushion worst-case delays on this line.",
+    );
+
+    // When driver leg P90 <= journey P90 spread -> no clarifying note.
+    card.render(
+      makeExplanation({
+        scheduledMins: 20,
+        p50Mins: 25,
+        p90Mins: 35,
+        legs: [
+          {
+            routeName: "Victoria line",
+            mode: "tube",
+            fromStop: "Brixton",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 14,
+            cancelRatePct: 1.4,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Victoria line delays drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+
+    // Direct walk only or null horizons -> no clarifying note.
+    card.render(
+      makeExplanation({
+        scheduledMins: 12,
+        p50Mins: 12,
+        p90Mins: 12,
+        walkMins: 12,
+        directWalkMins: 12,
+        legs: [],
+        degradationDriver: "Direct walk to King's Cross.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+
+    card.render(
+      makeExplanation({
+        scheduledMins: null,
+        p90Mins: null,
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+  });
+
+  it("uses the governing pin's legs in couple mode when deciding whether to show the cushioned note", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    // Pin B governs with +4m line P90 (<= +6m spread), even though Pin A has +18m -> no note.
+    card.render(
+      makeExplanation({
+        scheduledMins: 24,
+        p50Mins: 27,
+        p90Mins: 30,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 20,
+            cancelRatePct: 8.2,
+            p90DelayMins: 18,
+          },
+        ],
+        pinBLegs: [
+          {
+            routeName: "Jubilee line",
+            mode: "tube",
+            fromStop: "West Ham",
+            toStop: "Canary Wharf",
+            durationMins: 6,
+            cancelRatePct: 1.5,
+            p90DelayMins: 4,
+          },
+        ],
+        degradationDriver:
+          "Couple overlap is governed by Canary Wharf. Jubilee line delays drive P90 risk.",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      PIN_B,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+  });
+});
