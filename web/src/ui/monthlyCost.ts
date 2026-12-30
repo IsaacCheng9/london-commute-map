@@ -10,6 +10,7 @@ import {
   isOneFareChange,
   OUTSIDE_ZONES,
 } from "./fareZones";
+import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 
 /*
  * Update every price in this file when TfL changes fares, usually each March.
@@ -86,14 +87,16 @@ export const PEAK_FARE_GBP: PricesByZone = {
  *
  * Leave out the weekly caps that cover every zone of a trip. A monthly ticket
  * costs 3.84 weekly caps and a month has 4.33 weeks, so the ticket is already
- * cheaper by the time one of those applies.
+ * cheaper by the time one of those applies, however many days are travelled.
+ *
+ * Leave out the 26.10 weekly bus and tram cap too. Four days at the daily cap
+ * never reach it. Five days do, so if it also applies in weeks with rail trips,
+ * a few routes that need three bus fares a day and Zone 8 or 9 show 7.15 a
+ * month too much.
  */
 export const DAILY_CAP_GBP = [
   8.9, 8.9, 10.5, 12.8, 15.3, 16.3, 17.8, 21, 23.3,
 ] as const;
-
-/** Five days a week, in months of 52/12 weeks. */
-const COMMUTE_DAYS_PER_MONTH = (5 * 52) / 12;
 
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
@@ -165,12 +168,14 @@ function countBusFares(boardings: readonly number[]): number {
 }
 
 /**
- * Price one person's five-day commute on a single route, using pay as you go
- * or a monthly ticket, whichever is cheaper. Assume peak fares both ways.
+ * Price one person's commute on a single route for 1 to 5 days a week, using
+ * pay as you go or a monthly ticket, whichever is cheaper. Assume peak fares
+ * both ways and months of 52/12 weeks.
  */
 export function getRouteTravelCost(
   legs: readonly RouteLeg[],
   walkMins: number | undefined,
+  officeDays = DEFAULT_OFFICE_DAYS,
 ): TravelCost {
   if (walkMins === undefined) return { gbp: null, note: "No route available" };
   const rides = legs.filter((leg) => leg.mode !== undefined);
@@ -244,7 +249,7 @@ export function getRouteTravelCost(
     paidFor.unshift(formatZones(range));
     ticket = { gbp: card.gbp, note: `${formatZones(card)} Travelcard` };
   }
-  const gbp = Math.round(dailyGbp * COMMUTE_DAYS_PER_MONTH * 100) / 100;
+  const gbp = Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
   return gbp < ticket.gbp
     ? { gbp, note: `Pay as you go, ${paidFor.join(" + ")}` }
     : ticket;
@@ -257,10 +262,13 @@ export function getRouteTravelCost(
 export function getTravelCost(
   exp: HexExplanation,
   twoWorkplaces: boolean,
+  officeDays = DEFAULT_OFFICE_DAYS,
 ): TravelCost {
-  if (!twoWorkplaces) return getRouteTravelCost(exp.legs, exp.walkMins);
-  const a = getRouteTravelCost(exp.legs, exp.pinAWalkMins);
-  const b = getRouteTravelCost(exp.pinBLegs ?? [], exp.pinBWalkMins);
+  const price = (legs: readonly RouteLeg[], walkMins: number | undefined) =>
+    getRouteTravelCost(legs, walkMins, officeDays);
+  if (!twoWorkplaces) return price(exp.legs, exp.walkMins);
+  const a = price(exp.legs, exp.pinAWalkMins);
+  const b = price(exp.pinBLegs ?? [], exp.pinBWalkMins);
   const note = `A: ${a.note} \u00b7 B: ${b.note}`;
   return a.gbp === null || b.gbp === null
     ? { gbp: null, note }

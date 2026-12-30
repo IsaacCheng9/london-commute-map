@@ -122,6 +122,12 @@ describe("exportData", () => {
     );
     expect(mdWithCrime).toContain("| 3 | +UnsafePrefix | 22 | 2,100 | 113 |");
 
+    // Name the office days only when they differ from the usual five.
+    const heading = (officeDays: number) =>
+      formatShortlistMarkdown([], { workplaceLabel: "Bank", officeDays });
+    expect(heading(1)).toContain("### Top areas (Bank \\| 1 day a week)");
+    expect(heading(5)).toContain("### Top areas (Bank)");
+
     const mdWithoutCrime = formatShortlistMarkdown(areas.slice(0, 1), {
       hasCrime: false,
     });

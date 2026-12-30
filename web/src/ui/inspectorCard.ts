@@ -39,6 +39,11 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
+import {
+  DEFAULT_OFFICE_DAYS,
+  formatOfficeDays,
+  type OfficeDaysControl,
+} from "./officeDays";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
@@ -222,12 +227,15 @@ export class HexInspectorCard {
   private readonly sheetSwipe: SheetSwipeDismissHandle;
   private schoolKey: SchoolKey = DEFAULT_SCHOOL_KEY;
   private schoolWalks: SchoolWalks | undefined;
+  private officeDays = DEFAULT_OFFICE_DAYS;
+  private redrawCosts?: () => void;
 
   constructor(
     container: HTMLElement,
     onClose: () => void,
     onToggleCompare?: (h3Index: string) => void,
     schoolTrigger?: SchoolTrigger,
+    private readonly officeDaysControl?: OfficeDaysControl,
   ) {
     this.schoolTrigger = schoolTrigger;
     this.root = container;
@@ -295,6 +303,17 @@ export class HexInspectorCard {
     const school = describeSchool(this.schoolWalks, key);
     if (figure && school) {
       figure.textContent = `${school.label} ${school.value}`;
+    }
+  }
+
+  /** Update the costs in place, keeping the scroll position and focus. */
+  public setOfficeDays(days: number): void {
+    if (days === this.officeDays) return;
+    this.officeDays = days;
+    const focused = document.activeElement;
+    this.redrawCosts?.();
+    if (focused instanceof HTMLElement && this.root.contains(focused)) {
+      focused.focus({ preventScroll: true });
     }
   }
 
@@ -557,11 +576,14 @@ export class HexInspectorCard {
 
     housingSection.append(rentBox, priceBox);
 
-    const costSection = this.renderMonthlyCostSection(
-      explanation,
-      activeRent,
-      pinB !== null,
-    );
+    const drawCosts = () =>
+      this.renderMonthlyCostSection(explanation, activeRent, pinB !== null);
+    let costSection = drawCosts();
+    this.redrawCosts = () => {
+      const next = drawCosts();
+      costSection.replaceWith(next);
+      costSection = next;
+    };
 
     const neighbourhoodSection = explanation.neighbourhood
       ? this.renderNeighbourhoodSection(explanation.neighbourhood, demo)
@@ -737,6 +759,9 @@ export class HexInspectorCard {
       };
       const labelEl = add(box, "span", "label", label);
       if (details.note) explain(labelEl, details.note);
+      if (modifier === "tax-metric--travel") {
+        this.officeDaysControl?.(labelEl, this.officeDays);
+      }
       const row = add(box, "div", "row");
       add(row, "strong", "value", value);
       if (details.sub) add(row, "span", "sub", details.sub);
@@ -753,11 +778,9 @@ export class HexInspectorCard {
       });
     }
 
-    const travel = getTravelCost(explanation, twoWorkplaces);
+    const travel = getTravelCost(explanation, twoWorkplaces, this.officeDays);
     addBox(
-      twoWorkplaces
-        ? "Travel to Both Workplaces (Adult, 5\u2011Day Commute)"
-        : "Travel (Adult, 5\u2011Day Commute)",
+      `Travel${twoWorkplaces ? " to Both Workplaces" : ""} (Adult), ${formatOfficeDays(this.officeDays)}`,
       travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
       { note: notes.travel, meta: travel.note },
       "tax-metric--travel",

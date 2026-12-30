@@ -128,6 +128,7 @@ export interface ShortlistPanelViewState {
   readonly areaLimitsLabel?: string;
   readonly sortBy?: ShortlistSortBy;
   readonly weights?: ShortlistWeights;
+  readonly officeDays?: number;
   readonly coupleMode: boolean;
   readonly workplaceLabel?: string;
   readonly secondWorkplaceLabel?: string;
@@ -1051,6 +1052,7 @@ export class ShortlistPanel {
       modeLabel: formatReliabilityLabel(view.mode),
       rentBedroomsLabel: formatRentBedroomShortLabel(view.rentBedrooms),
       sortLabel,
+      officeDays: view.officeDays,
       maxCutoffMins: view.maxCutoffMins,
       maxRentGbp: view.maxRentGbp,
       maxCrimePer1k: hasCrime ? this.maxCrimePer1k : null,

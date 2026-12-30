@@ -1,3 +1,4 @@
+import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import type { ShortlistArea } from "./shortlistPanel";
 
 export interface ShortlistExportContext {
@@ -6,6 +7,7 @@ export interface ShortlistExportContext {
   readonly modeLabel?: string;
   readonly rentBedroomsLabel?: string;
   readonly sortLabel?: string;
+  readonly officeDays?: number;
   readonly maxCutoffMins?: number;
   readonly maxRentGbp?: number | null;
   readonly maxCrimePer1k?: number | null;
@@ -174,6 +176,10 @@ export function formatShortlistMarkdown(
   }
   if (context?.areaLimitsLabel) {
     metaParts.push(context.areaLimitsLabel);
+  }
+  const officeDays = context?.officeDays ?? DEFAULT_OFFICE_DAYS;
+  if (officeDays !== DEFAULT_OFFICE_DAYS) {
+    metaParts.push(formatOfficeDays(officeDays));
   }
   if (context?.sortLabel) {
     metaParts.push(context.sortLabel);

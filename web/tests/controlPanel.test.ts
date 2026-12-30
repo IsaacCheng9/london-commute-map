@@ -1602,6 +1602,10 @@ describe("ControlPanel mobile bottom sheet", () => {
       true,
     );
 
+    // Office days change the travel cost without filtering the map.
+    expect(hasNonDefaultFilters({ ...state, officeDays: 3 })).toBe(false);
+    expect(hasNonDefaultState({ ...state, officeDays: 3 })).toBe(true);
+
     // Custom shortlistWeights enables Reset without lighting up the Filters badge.
     expect(
       hasNonDefaultFilters({
