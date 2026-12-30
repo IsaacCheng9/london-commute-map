@@ -361,6 +361,7 @@ export class HexInspectorCard {
       const zoneTag = document.createElement("span");
       zoneTag.className = "inspector-card__zone";
       zoneTag.textContent = homeZone;
+      explain(zoneTag, notes.zone);
       meta.append(zoneTag);
     }
     meta.append(h3Tag);
