@@ -1,4 +1,4 @@
-import { getFareZone, OUTSIDE_ZONES, stationKey } from "./fareZones";
+import { getFareZone, stationKey } from "./fareZones";
 import { usesTflNetwork, type RailRide } from "./nationalRailFares";
 import type { TravelCost } from "./monthlyCost";
 import data from "./outerFares.json";
@@ -195,6 +195,9 @@ const NO_CONTACTLESS: ReadonlySet<string> = new Set(
   splitNames(data.noContactless),
 );
 
+/** Mark stations that are outside the numbered fare zones. */
+export const OUTSIDE_ZONES = "outside";
+
 /** Return a station's zone, counting those with outer fares as outside. */
 export function getHomeZone(stop: string): string | undefined {
   const zone = getFareZone(stop);
@@ -209,9 +212,7 @@ export function getHomeZone(stop: string): string | undefined {
 function getGateKey(ride: RailRide, stop: string): string {
   const key = stationKey(stop);
   if (key !== "kingscrossstpancras" || ride.mode !== "national_rail") return key;
-  return /^(Thameslink|East Midlands)/.test(ride.routeName)
-    ? "stpancras"
-    : "kingscross";
+  return ride.routeName.startsWith("Thameslink") ? "stpancras" : "kingscross";
 }
 
 function getFareFrom(rides: readonly RailRide[]): StationFare | undefined {

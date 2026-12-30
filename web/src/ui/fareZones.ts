@@ -8,10 +8,9 @@
  * Twickenham. The other National Rail stations come from the "Zone" property at
  * https://api.tfl.gov.uk/StopPoint/Mode/national-rail, read on 30 December 2026.
  * Bank / Monument, Custom House, Brent Cross West and Bethnal Green Rail are
- * aliases used by the demo and the timetable. The outside list adds demo
- * stations that TfL gives no zone. TfL's transport data licence, based on the
- * Open Government Licence v2.0, allows reuse with the attribution shown in the
- * main README:
+ * aliases used by the demo and the timetable. TfL's transport data licence,
+ * based on the Open Government Licence v2.0, allows reuse with the attribution
+ * shown in the main README:
  * https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service
  *
  * Trams have no numbered zones. Include Wimbledon Tram as an alias for
@@ -157,14 +156,7 @@ const STATIONS_BY_ZONE: Readonly<Record<string, string>> = {
     Bushey; Chalfont & Latimer; Cheshunt; Dartford; Swanley; Watford High Street`,
   "9": `
     Amersham; Brentwood; Chesham`,
-  outside: `
-    Burnham; Gatwick Airport; Guildford; Hatfield; Iver; Langley; Maidenhead;
-    Potters Bar; Reading; Sevenoaks; Shenfield; Slough; St Albans City; Taplow;
-    Twyford; Watford Junction; Welwyn Garden City`,
 };
-
-/** Mark stations known to be outside the numbered fare zones. */
-export const OUTSIDE_ZONES = "outside";
 
 // Pricing every area looks up the same few thousand names again and again.
 const stationKeys = new Map<string, string>();
@@ -197,8 +189,8 @@ const ZONE_BY_STATION: ReadonlyMap<string, string> = new Map(
 );
 
 /**
- * Return a station's fare zone, such as "2" or "2/3" on a boundary,
- * OUTSIDE_ZONES beyond Zone 9, or undefined when the zone is not known.
+ * Return a station's fare zone, such as "2" or "2/3" on a boundary, or
+ * undefined when it has none or it is not known.
  */
 export function getFareZone(stationName: string): string | undefined {
   // Bus stops can share a station's name but do not belong to a zone.

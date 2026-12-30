@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { getFareZone, OUTSIDE_ZONES } from "../src/ui/fareZones";
+import { getFareZone } from "../src/ui/fareZones";
 import {
   getRouteTravelCost,
   type RouteCostOptions,
 } from "../src/ui/monthlyCost";
-import { getHomeZone } from "../src/ui/outerFares";
+import { getHomeZone, OUTSIDE_ZONES } from "../src/ui/outerFares";
 import data from "../src/ui/outerFares.json";
 import {
   DEFAULT_COMMUTE_TIMES,

@@ -3,7 +3,6 @@ import {
   getFareZone,
   isOneFareChange,
   NATIONAL_RAIL_WALKS,
-  OUTSIDE_ZONES,
 } from "../src/ui/fareZones";
 import {
   getCheapestRange,
@@ -268,7 +267,6 @@ describe("National Rail stations", () => {
     ["Bethnal Green Rail (Weaver)", "2"],
     ["Bowes Park (Great Northern)", "3/4"],
     ["Purley Oaks (Southern)", "6"],
-    ["Gatwick Airport (Thameslink)", OUTSIDE_ZONES],
     // Keep names that start with London but are not a terminus.
     ["London Bridge (Southern)", "1"],
     ["London Fields (Weaver)", "2"],

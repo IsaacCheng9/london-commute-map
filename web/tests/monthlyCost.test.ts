@@ -9,7 +9,6 @@ import {
   getFareZone,
   isOneFareChange,
   ONE_FARE_WALKS,
-  OUTSIDE_ZONES,
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
 import { notes } from "../src/ui/figureInfo";
@@ -29,6 +28,7 @@ import {
   TFL_FARES,
   TRAVELCARD_GBP,
 } from "../src/ui/monthlyCost";
+import { getHomeZone, OUTSIDE_ZONES } from "../src/ui/outerFares";
 import { applyRailcard, type Railcard } from "../src/ui/railcard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
@@ -113,7 +113,7 @@ describe("getFareZone", () => {
     ["Kensington (Olympia) (District)", "2"],
     ["Stratford", "2/3"],
     ["Amersham (Metropolitan)", "9"],
-    ["Reading", OUTSIDE_ZONES],
+    ["Reading", undefined],
     ["Wimbledon Tram", "3"],
     ["Wimbledon Tram (Tram)", "3"],
     ["Stratford (Bus)", undefined],
@@ -138,9 +138,9 @@ describe("getFareZone", () => {
     );
     // Guard against the lookup passing because only a few names were found.
     expect(names.size).toBeGreaterThanOrEqual(61);
-    expect([...names].filter((n) => getFareZone(n) === undefined)).toEqual([]);
+    expect([...names].filter((n) => getHomeZone(n) === undefined)).toEqual([]);
     expect(
-      [...names].filter((n) => getFareZone(n) === OUTSIDE_ZONES).sort(),
+      [...names].filter((n) => getHomeZone(n) === OUTSIDE_ZONES).sort(),
     ).toEqual([
       "Guildford",
       "Hatfield",

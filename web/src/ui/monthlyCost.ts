@@ -16,7 +16,6 @@ import {
   getChargedZones,
   getFareZone,
   isOneFareChange,
-  OUTSIDE_ZONES,
 } from "./fareZones";
 import {
   getNationalRailException,
@@ -31,6 +30,7 @@ import {
   getHomeZone,
   getOuterFare,
   getOuterTravelCost,
+  OUTSIDE_ZONES,
   type OuterFare,
   type PaidFare,
 } from "./outerFares";
@@ -384,9 +384,7 @@ export function getRouteTravelCost(
         const problem =
           zone === undefined
             ? `Zone not known for ${name}`
-            : zone === OUTSIDE_ZONES
-              ? `${name} is outside Zones 1-9`
-              : getFareException(leg.mode, name, zone);
+            : getFareException(leg.mode, name, zone);
         if (problem) journey.problem ??= problem;
       }
     }
