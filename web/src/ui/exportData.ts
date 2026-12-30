@@ -50,6 +50,7 @@ export function escapeMarkdownCell(
   }
   return String(value)
     .replace(/\r\n|\r|\n/g, " ")
+    .replace(/\\/g, "\\\\")
     .replace(/\|/g, "\\|");
 }
 
@@ -201,10 +202,9 @@ export function formatShortlistMarkdown(
   return lines.join("\n");
 }
 
-/** Build a clean ASCII export filename derived from prefix and optional workplace label. */
+/** Build a clean ASCII CSV filename derived from prefix and optional workplace label. */
 export function buildExportFilename(
   prefix: string,
-  extension: "csv" | "md",
   workplaceLabel?: string,
 ): string {
   const slug = (workplaceLabel ?? "")
@@ -212,7 +212,7 @@ export function buildExportFilename(
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
-  return slug ? `${prefix}-${slug}.${extension}` : `${prefix}.${extension}`;
+  return slug ? `${prefix}-${slug}.csv` : `${prefix}.csv`;
 }
 
 /**

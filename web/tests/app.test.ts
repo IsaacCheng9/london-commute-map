@@ -9003,9 +9003,11 @@ describe("Best match weights, export, and saved searches integration", () => {
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
     await route();
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("QuotaExceededError");
-    });
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("QuotaExceededError");
+      });
     const names = () =>
       [...document.querySelectorAll(".saved-searches-item__apply")].map(
         (n) => n.textContent,
@@ -9019,14 +9021,41 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     el(".header-action-btn--saved").click();
     save("First");
-    expect(el(".saved-searches-note").textContent).toContain(
-      "saved for this session",
-    );
+    const note = el(".saved-searches-note");
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain("only last for this session");
     save("Second");
     expect(names()).toEqual(["Second", "First"]);
 
     el('[aria-label="Delete Second"]').click();
     expect(names()).toEqual(["First"]);
+    expect(note.hidden).toBe(false);
+
+    // A delete clears the warning once storage accepts changes again.
+    save("Third");
+    setItem.mockRestore();
+    el('[aria-label="Delete Third"]').click();
+    expect(note.hidden).toBe(true);
+    expect(window.localStorage.getItem("lcm.savedSearches.v1")).toContain(
+      "First",
+    );
+  });
+
+  it("shows searches saved in another tab when Saved is reopened", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    el(".header-action-btn--saved").click();
+    expect(document.querySelector(".saved-searches-item__apply")).toBeNull();
+    el(".header-action-btn--saved").click();
+
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([{ id: "s1", name: "Other tab", query: "", savedAt: 1 }]),
+    );
+    el(".header-action-btn--saved").click();
+    expect(el(".saved-searches-item__apply").textContent).toBe("Other tab");
   });
 
   const storeSearch = (query: string) =>

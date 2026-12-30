@@ -135,22 +135,29 @@ function persistSearches(
 }
 
 /**
- * Replay unsynced changes over the stored list and try to persist the result.
+ * Read the stored list with this tab's unsynced changes replayed over it.
  * Re-reading storage keeps edits from other tabs, and replaying only what
  * storage refused stops a search deleted in another tab from coming back.
  */
-function syncSearches(
+export function readSavedSearches(
   unsynced: UnsyncedSearches,
-  storage: Storage | null,
-): DeleteSearchResult {
+  storage: Storage | null = getDefaultStorage(),
+): SavedSearch[] {
   const hiddenIds = new Set(unsynced.deletedIds);
   for (const item of unsynced.saved) {
     hiddenIds.add(item.id);
   }
-  const searches = [
+  return [
     ...unsynced.saved,
     ...loadSavedSearches(storage).filter((item) => !hiddenIds.has(item.id)),
   ].slice(0, MAX_SAVED_SEARCHES);
+}
+
+function syncSearches(
+  unsynced: UnsyncedSearches,
+  storage: Storage | null,
+): DeleteSearchResult {
+  const searches = readSavedSearches(unsynced, storage);
   const persisted = persistSearches(searches, storage);
   if (persisted) {
     unsynced.saved = [];

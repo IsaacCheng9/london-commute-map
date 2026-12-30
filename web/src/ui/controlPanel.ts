@@ -230,7 +230,7 @@ export interface ControlPanelHandlers {
   readonly onReset: () => void;
   readonly onSaveSearch?: (name: string) => boolean | void;
   readonly onApplySavedSearch?: (search: SavedSearch) => void;
-  readonly onDeleteSavedSearch?: (id: string) => void;
+  readonly onDeleteSavedSearch?: (id: string) => boolean | void;
   readonly onSavedPopoverOpenChange?: (open: boolean) => void;
 }
 
@@ -497,14 +497,7 @@ export class ControlPanel {
       const rawName = this.savedInputEl.value;
       const result = this.handlers.onSaveSearch?.(rawName);
       this.savedInputEl.value = "";
-      if (result === false) {
-        this.savedNoteEl.textContent =
-          "Could not persist to browser storage; saved for this session.";
-        this.savedNoteEl.hidden = false;
-      } else {
-        this.savedNoteEl.textContent = "";
-        this.savedNoteEl.hidden = true;
-      }
+      this.savedNoteEl.hidden = result !== false;
     });
 
     this.savedListEl = document.createElement("ul");
@@ -518,6 +511,8 @@ export class ControlPanel {
 
     this.savedNoteEl = document.createElement("p");
     this.savedNoteEl.className = "saved-searches-note";
+    this.savedNoteEl.textContent =
+      "Browser storage is unavailable, so changes only last for this session.";
     this.savedNoteEl.hidden = true;
 
     this.savedPopoverEl.append(
@@ -1162,7 +1157,8 @@ export class ControlPanel {
       deleteBtn.addEventListener("click", (event) => {
         event.stopPropagation();
         const focusWasHere = document.activeElement === deleteBtn;
-        this.handlers.onDeleteSavedSearch?.(search.id);
+        const result = this.handlers.onDeleteSavedSearch?.(search.id);
+        this.savedNoteEl.hidden = result !== false;
         if (focusWasHere && this.savedPopoverOpen) {
           const nextFocus =
             this.savedListEl.querySelector<HTMLButtonElement>(

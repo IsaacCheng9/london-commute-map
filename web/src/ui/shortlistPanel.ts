@@ -1055,7 +1055,6 @@ export class ShortlistPanel {
     const csv = formatShortlistCsv(this.lastItems, context);
     const filename = buildExportFilename(
       "london-commute-top-areas",
-      "csv",
       context.workplaceLabel,
     );
     downloadTextFile(csv, filename, "text/csv;charset=utf-8");

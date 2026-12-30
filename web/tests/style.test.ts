@@ -41,15 +41,18 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
 it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {
   const css = await readStylesCss();
   const touch = "@media (max-width: 768px), (hover: none) and (pointer: coarse) {";
-  const [desktop, touchOnwards] = css.split(touch);
-  expect(desktop).toBeDefined();
+  expect(css).toContain(touch);
+  const touchOnwards = css.slice(css.indexOf(touch));
   expect(touchOnwards).toMatch(
     /\.search-input,\s*\.time-row__select \{\s*font-size: 1rem;/,
+  );
+  expect(touchOnwards).toContain(
+    `${touch}\n  .saved-searches-form__input {\n    font-size: 1rem;`,
   );
   // Any later rule for these fields would win over the touch rule, so none
   // may set its own size.
   const rules = [
-    ...touchOnwards!.matchAll(
+    ...touchOnwards.matchAll(
       /([^{}]*\.(?:search-input|time-row__select)(?![\w-])[^{}]*)\{([^}]*)\}/g,
     ),
   ];

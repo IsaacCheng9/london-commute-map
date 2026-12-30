@@ -57,6 +57,7 @@ describe("exportData", () => {
     expect(escapeCsvCell(1750)).toBe("1750");
 
     expect(escapeMarkdownCell("A | B\nLine 2")).toBe("A \\| B Line 2");
+    expect(escapeMarkdownCell("a\\|b")).toBe("a\\\\\\|b");
   });
 
   it("formats shortlist CSV and Markdown with and without crime data and handles approximate stations", () => {
@@ -135,9 +136,9 @@ describe("exportData", () => {
 
   it("builds sanitized export filenames and triggers Blob download with object URL revocation", () => {
     expect(
-      buildExportFilename("london-commute-top-areas", "csv", "King's Cross"),
+      buildExportFilename("london-commute-top-areas", "King's Cross"),
     ).toBe("london-commute-top-areas-king-s-cross.csv");
-    expect(buildExportFilename("london-commute-top-areas", "csv", "   ")).toBe(
+    expect(buildExportFilename("london-commute-top-areas", "   ")).toBe(
       "london-commute-top-areas.csv",
     );
 

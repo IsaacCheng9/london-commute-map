@@ -4395,8 +4395,8 @@ select:focus-visible {
   line-height: 1.25;
 }
 
-/* Keep the text at 16px because iOS zooms the page when a smaller field is focused. */
-@media (max-width: 768px) {
+/* Keep at 16px or more because iOS zooms the page when a smaller field is focused. */
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
   .saved-searches-form__input {
     font-size: 1rem;
   }

@@ -31,7 +31,7 @@ import {
   createUnsyncedSearches,
   deleteSavedSearch,
   formatDefaultSavedSearchName,
-  loadSavedSearches,
+  readSavedSearches,
   saveSavedSearch,
   type SavedSearch,
 } from "./ui/savedSearches";
@@ -159,7 +159,6 @@ function bootstrap(): void {
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   let liveTflStatus: TflStatusSnapshot | null = null;
-  let savedSearches: SavedSearch[] = loadSavedSearches();
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
 
@@ -549,8 +548,7 @@ function bootstrap(): void {
         },
         unsyncedSearches,
       );
-      savedSearches = result.searches;
-      controlPanel.setSavedSearches(savedSearches);
+      controlPanel.setSavedSearches(result.searches);
       return result.persisted;
     },
     onApplySavedSearch: (search: SavedSearch) => {
@@ -558,17 +556,19 @@ function bootstrap(): void {
     },
     onDeleteSavedSearch: (id: string) => {
       const result = deleteSavedSearch(id, unsyncedSearches);
-      savedSearches = result.searches;
-      controlPanel.setSavedSearches(savedSearches);
+      controlPanel.setSavedSearches(result.searches);
+      return result.persisted;
     },
     onSavedPopoverOpenChange: (open: boolean) => {
       if (open) {
+        // Pick up searches saved or deleted in another tab.
+        controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
         coverageBadge.closePopover();
         tflStatusControl.closePopover();
       }
     },
   });
-  controlPanel.setSavedSearches(savedSearches);
+  controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
