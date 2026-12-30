@@ -2237,7 +2237,9 @@ describe("routerWorker message handler", () => {
         includeBuses: false,
         places: [kingsCrossPin],
       });
-      return router.query_isochrone_with_access.mock.calls.map((call) => call[6]);
+      // The real router keeps searches, so asking twice costs nothing.
+      const { calls } = router.query_isochrone_with_access.mock;
+      return [...new Set(calls.map((call) => call[6]))];
     };
     expect(await accessCodes("walk")).toEqual([0]);
     expect(await accessCodes("walk")).toEqual([]);
@@ -2662,6 +2664,72 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("answers other requests between the searches for quick trips", async () => {
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    const mins = [20, 20];
+    const query = vi.fn((..._args: unknown[]) => ({
+      ...{ scheduled_mins: mins, p50_mins: mins, p90_mins: mins },
+      num_hexes: 2,
+    }));
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: () =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      query_isochrone_with_access: query,
+      explain_hex_with_access: vi.fn(),
+    };
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(messages[0]).toMatchObject({ engineSource: "wasm" });
+    const time = (requestId: number) =>
+      handler({
+        ...{ type: "QUICK_TRIPS", requestId, h3Indexes: [first] },
+        ...{ accessMode: "walk", maxAccessMins: 30, includeBuses: false },
+        places: [
+          { ...kingsCrossPin, label: "One" },
+          { ...canaryWharfPin, label: "Two" },
+        ],
+      });
+    const map = {
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        ...({ requestId: 3, mode: "p90", trip: "morning" } as const),
+        ...{ pinA: kingsCrossPin, pinB: null, maxCutoffMins: 60 },
+      },
+    } as const;
+
+    const replaced = time(2);
+    expect(query).toHaveBeenCalledTimes(1);
+    await handler(map);
+    expect(messages.map(({ type }) => type)).toEqual([
+      "INIT_READY",
+      "ISOCHRONE_RESULT",
+    ]);
+    // Stop timing for a request that a newer one replaces.
+    const latest = time(4);
+    await Promise.all([replaced, latest]);
+    expect(messages.slice(2)).toMatchObject([
+      { type: "QUICK_TRIPS_RESULT", requestId: 4 },
+    ]);
+  });
+
   it("passes a limit on changes to every commute query, but not to quick trips", async () => {
     const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
     const times = (mins: number) => ({
@@ -2755,8 +2823,9 @@ describe("routerWorker message handler", () => {
       });
     }
     // The first area times the quick trips, which have no limit, and reuses
-    // the map's times. Only the new limit then needs new times.
-    expect(limits()).toEqual(["none", 0]);
+    // the map's times. Only the new limit then needs new times. The router
+    // keeps the first search, so asking for it twice costs nothing.
+    expect(limits()).toEqual(["none", "none", 0]);
 
     // Limit the commute to each of two workplaces.
     const both = {

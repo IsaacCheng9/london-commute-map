@@ -1110,6 +1110,56 @@ export class WasmEngine {
     );
   }
 
+  /** List the stations to time a quick trip through. */
+  private quickTripTargets(pin: PinInput): readonly Target[] {
+    const gateways = findGateways(pin);
+    return gateways
+      ? this.gatewayTargets(pin, gateways)
+      : this.resolveTargets(pin);
+  }
+
+  /**
+   * Run the slow searches behind quick trips, pausing after each. The router
+   * keeps them, so `quickCheckTrips` is quick afterwards.
+   */
+  public *searchQuickTrips(
+    accessMode: AccessMode,
+    maxAccessMins: number,
+    places: readonly PinInput[],
+  ): Generator<void, void> {
+    accessMode = this.resolveEffectiveAccessMode(accessMode);
+    if (this.hasQuickTrips(accessMode, maxAccessMins, places)) return;
+    for (const place of [...QUICK_TRIP_PRESETS, ...places]) {
+      let targets: readonly Target[];
+      try {
+        targets = this.quickTripTargets(resolveTripPin(place).pin);
+      } catch {
+        // `quickCheckTrips` times a place without a station by walking.
+        continue;
+      }
+      for (const target of targets) {
+        this.queryQuickTrip([target], accessMode, maxAccessMins);
+        yield;
+      }
+    }
+  }
+
+  private queryQuickTrip(
+    targets: readonly Target[],
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): TripLookup {
+    return this.queryPin(
+      targets,
+      "morning",
+      DEFAULT_COMMUTE_TIMES.morningArriveMins,
+      accessMode,
+      maxAccessMins,
+      // Quick trips are occasional, so allow any number of changes.
+      null,
+    ).lookup;
+  }
+
   /** Time quick trips from an area without routing to the workplaces. */
   public quickCheckTrips(
     h3Index: string,
@@ -1128,21 +1178,14 @@ export class WasmEngine {
     const lookups = new Map<string, TripLookup | null>();
     const timesTo = (place: PinInput): QuickTripTimes => {
       const { pin, pinKey } = resolveTripPin(place);
-      const gateways = findGateways(pin);
       let lookup = lookups.get(pinKey) ?? cached?.get(pinKey);
       if (lookup === undefined) {
         try {
-          lookup = this.queryPin(
-            gateways
-              ? this.gatewayTargets(pin, gateways)
-              : this.resolveTargets(pin),
-            "morning",
-            DEFAULT_COMMUTE_TIMES.morningArriveMins,
+          lookup = this.queryQuickTrip(
+            this.quickTripTargets(pin),
             accessMode,
             maxAccessMins,
-            // Quick trips are occasional, so allow any number of changes.
-            null,
-          ).lookup;
+          );
         } catch {
           lookup = null;
         }

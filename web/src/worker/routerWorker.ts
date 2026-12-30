@@ -82,6 +82,7 @@ export function createRouterWorkerHandler(
   let areaRoutes:
     | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
     | undefined;
+  let latestQuickTrips = 0;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let getPlaces: () => Promise<PlaceLookup | undefined> = async () => undefined;
@@ -338,6 +339,19 @@ export function createRouterWorkerHandler(
         case "QUICK_TRIPS": {
           const { requestId, accessMode, maxAccessMins, places } = message;
           const engine = selectEngine(message.includeBuses);
+          latestQuickTrips = requestId;
+          if (engine instanceof WasmEngine) {
+            for (const _ of engine.searchQuickTrips(
+              accessMode,
+              maxAccessMins,
+              places,
+            )) {
+              // Answer any click or new setting between searches.
+              await new Promise((resolve) => setTimeout(resolve));
+              // The page has already given up on a request it replaced.
+              if (requestId !== latestQuickTrips) return;
+            }
+          }
           const quickTrips = Object.fromEntries(
             message.h3Indexes.map((id) => [
               id,
