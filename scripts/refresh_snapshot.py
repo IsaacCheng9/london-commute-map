@@ -802,7 +802,7 @@ def resolve_rail_feed(
     dest = cache_path if cache_path is not None else staging_dir / RAIL_FEED_NAME
     problems: list[str] = []
     # GitHub limits anonymous requests by IP address, which its runners share.
-    token = os.environ.get("GITHUB_TOKEN")
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
     try:
         listing = download(
             RAIL_FEED_RELEASES_URL,

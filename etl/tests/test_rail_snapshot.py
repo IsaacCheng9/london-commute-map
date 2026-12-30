@@ -321,7 +321,7 @@ def test_feed_download_falls_back_to_the_last_good_copy(
                 )
 
 
-@pytest.mark.parametrize("token", [None, "example"])
+@pytest.mark.parametrize("token", [None, "example", "example\n"])
 def test_github_token_only_goes_to_the_release_list(
     token: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -342,7 +342,7 @@ def test_github_token_only_goes_to_the_release_list(
         rs.resolve_rail_feed(
             "latest", cache_path=None, staging_dir=tmp_path, today=TODAY, client=client
         )
-    assert sent == [f"Bearer {token}" if token else None, None]
+    assert sent == ["Bearer example" if token else None, None]
 
 
 def test_refresh_adds_rail_only_when_asked(
