@@ -1,60 +1,77 @@
 name: Benchmarks
 
+# Compare main with a fixed commit, so that small slowdowns fail once they add
+# up. GitHub emails about failed runs.
 on:
-  push:
-    branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - engine/**
-      - .github/workflows/benchmarks.yml
-  pull_request:
-    branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - engine/**
-      - .github/workflows/benchmarks.yml
+  schedule:
+    # Every day at 04:30 UTC, between the snapshot refresh and the TfL polling.
+    - cron: "30 4 * * *"
+  # Run this on a branch to compare it with the commit of main it started from.
   workflow_dispatch:
 
 permissions:
   contents: read
+  # Look up how the last daily run went.
+  actions: read
 
 env:
   GIT_DEFAULT_HASH: sha256
-  # Name the PR's own commit rather than its temporary merge commit.
-  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   benchmarks:
-    name: Routing engine benchmarks
+    name: Compare speed
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Choose what to compare with
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          before=$(cat web/bench/starting-commit.txt)
+          if [ "$GITHUB_REF_NAME" != main ]; then
+            before=$(git merge-base origin/main HEAD)
+          elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            # Measure again after a failure even if nothing changed, so that
+            # main does not look fine while it is still slower.
+            passed=$(gh run list --workflow benchmarks.yml --event schedule \
+              --status completed --limit 1 --json headSha,conclusion \
+              --jq '.[] | select(.conclusion == "success") | .headSha' || true)
+            if [ -n "$passed" ] && git diff --quiet "$passed" HEAD -- \
+              Cargo.toml Cargo.lock rust-toolchain.toml engine web \
+              ':!*.md' ':!engine/*/tests' ':!web/tests'; then
+              echo "Nothing that affects speed has changed since the last" \
+                "daily run, which passed." >> "$GITHUB_STEP_SUMMARY"
+              exit
+            fi
+          fi
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        if: steps.choose.outputs.before
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Install the pinned toolchain from rust-toolchain.toml
+        if: steps.choose.outputs.before
         run: rustup toolchain install --no-self-update
 
-      - name: Build benchmark binary
-        run: cargo build --release --locked -p router-cli
+      - name: Install dependencies
+        if: steps.choose.outputs.before
+        run: npm ci --prefix web
 
-      - name: Run benchmarks
+      - name: Compare the two versions
+        if: steps.choose.outputs.before
         # Use bash explicitly for pipefail, so tee cannot hide a failed run.
         shell: bash
+        env:
+          BEFORE: ${{ steps.choose.outputs.before }}
         run: |
-          {
-            ./target/release/router-cli bench
-            echo
-            echo "Commit $COMMIT, $(rustc --version), $(nproc) cores"
-          } | tee benchmark_results.md
-          cat benchmark_results.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload benchmark results
-        uses: actions/upload-artifact@v7
-        with:
-          name: benchmark-results-${{ env.COMMIT }}
-          path: benchmark_results.md
-          retention-days: 90
+          node web/bench/compare.mjs "$BEFORE" HEAD |
+            tee -a "$GITHUB_STEP_SUMMARY"

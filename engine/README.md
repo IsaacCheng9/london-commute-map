@@ -27,7 +27,7 @@ cargo run -p router-cli -- validate
 cargo run -p router-cli -- explain --journey "Hatfield"
 ```
 
-The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` on pull requests and `main` commits that change the engine. Results appear in the job summary and are kept for 90 days. GitHub's machines vary in speed, so compare two versions on one computer before trusting a small difference.
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` every day on `main`, unless nothing that affects speed has changed, and fails when a whole map (`isochrone`) is clearly slower than at a fixed earlier commit. The [web guide](../web/README.md#speed-checks) explains the limits, and how to compare two commits yourself.
 
 ## Data File Formats
 

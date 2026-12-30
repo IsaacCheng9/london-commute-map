@@ -164,6 +164,14 @@ node bench/compare.mjs main HEAD
 
 It takes 1 to 4 minutes. It builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
 
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit after accepting a slowdown, or to keep a speed-up. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
+
+Pull requests are not checked by themselves. To check a risky one, run the workflow on its branch, which compares it with the commit of `main` it started from:
+
+```bash
+gh workflow run benchmarks.yml --ref my-branch
+```
+
 A figure fails only if it is over its limit twice in a row. The limits are in [`bench/verdict.mjs`](bench/verdict.mjs):
 
 | What was measured | Fails when it grows by more than |
