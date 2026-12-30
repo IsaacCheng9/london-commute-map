@@ -6816,6 +6816,12 @@ describe("routerWorker message handler", () => {
     expect(queryIso).toHaveBeenCalledTimes(13);
     explainPlaces(heathrowHex, { ...mum, label: "Mother" }, unmapped);
     expect(queryIso).toHaveBeenCalledTimes(13);
+    // Timing an added place alone never repeats the workplace routing.
+    const workplaceCalls = explainHex.mock.calls.length;
+    const quickTrips = wasmEngine.quickCheckTrips(sohoHex, "walk", 30, [mum]);
+    expect(quickTrips.places).toEqual([{ ...mum, p90Mins: 20 + 4 }]);
+    expect(explainHex).toHaveBeenCalledTimes(workplaceCalls);
+    expect(queryIso).toHaveBeenCalledTimes(13);
     // Dropping a place frees its result, so adding it back queries again.
     expect(explainPlaces(sohoHex)).toBeUndefined();
     explainPlaces(sohoHex, mum);

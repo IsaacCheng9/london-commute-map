@@ -258,6 +258,15 @@ export class HexInspectorCard {
     }
   }
 
+  /** Redraw only the quick trips, so a click that commits a rename lands. */
+  public updateQuickTrips(quickTrips: QuickCheckTrips): boolean {
+    const current = this.root.querySelector(".inspector-quick-trips");
+    const next = this.renderQuickTripsSection(quickTrips);
+    if (!current || !next) return false;
+    current.replaceWith(next);
+    return true;
+  }
+
   public render(
     explanation: HexExplanation,
     activeMode: ReliabilityMode,

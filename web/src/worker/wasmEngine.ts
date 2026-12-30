@@ -802,12 +802,16 @@ export class WasmEngine {
     return Object.keys(summary).length > 0 ? summary : undefined;
   }
 
-  private quickCheckTrips(
-    hexId: number,
+  /** Time quick trips from an area without routing to the workplaces. */
+  public quickCheckTrips(
+    h3Index: string,
     accessMode: AccessMode,
     maxAccessMins: number,
     places: readonly PinInput[],
   ): QuickCheckTrips {
+    accessMode = this.resolveEffectiveAccessMode(accessMode);
+    const hexId = this.getCellTable(accessMode).hexIds.get(h3Index);
+    if (hexId === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const key = `${accessMode}/${maxAccessMins}`;
     const cached =
       this.quickTripCache?.key === key ? this.quickTripCache.lookups : undefined;
@@ -1234,7 +1238,7 @@ export class WasmEngine {
     const crime = this.crimeSummary(h3Index);
     const neighbourhood = this.neighbourhoodSummary(h3Index);
     const quickTrips = this.quickCheckTrips(
-      id,
+      h3Index,
       effectiveAccessMode,
       resolvedMaxAccessMins,
       quickTripPlaces,

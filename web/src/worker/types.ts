@@ -534,6 +534,15 @@ export type WorkerRequest =
       readonly maxAccessMins?: number;
       readonly includeBuses?: boolean;
       readonly quickTripPlaces?: readonly PinInput[];
+    }
+  | {
+      readonly type: "QUICK_TRIPS";
+      readonly requestId: number;
+      readonly h3Indexes: readonly string[];
+      readonly places: readonly PinInput[];
+      readonly accessMode: AccessMode;
+      readonly maxAccessMins: number;
+      readonly includeBuses: boolean;
     };
 
 export type WorkerResponse =
@@ -559,6 +568,11 @@ export type WorkerResponse =
       readonly type: "EXPLAIN_RESULT";
       readonly requestId: number;
       readonly explanation: HexExplanation;
+    }
+  | {
+      readonly type: "QUICK_TRIPS_RESULT";
+      readonly requestId: number;
+      readonly quickTrips: Readonly<Record<string, QuickCheckTrips>>;
     }
   | {
       readonly type: "ERROR";

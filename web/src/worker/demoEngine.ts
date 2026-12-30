@@ -3206,7 +3206,7 @@ export class LondonDemoEngine {
     ];
     const priceSample = this.demoPriceSample(hex.h3Index);
     const quickTrips = this.quickCheckTrips(
-      hex,
+      h3Index,
       effectiveAccessMode,
       resolvedMaxAccessMins,
       quickTripPlaces,
@@ -3355,12 +3355,15 @@ export class LondonDemoEngine {
     };
   }
 
-  private quickCheckTrips(
-    hex: HexGeometryMeta,
+  /** Time quick trips from an area without routing to the workplaces. */
+  public quickCheckTrips(
+    h3Index: string,
     accessMode: AccessMode,
     maxAccessMins: number,
     places: readonly PinInput[],
   ): QuickCheckTrips {
+    const hex = this.hexById.get(h3Index);
+    if (!hex) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const p90To = (pin: ResolvedPin): number | null =>
       this.evaluateHexForPin(
         hex,

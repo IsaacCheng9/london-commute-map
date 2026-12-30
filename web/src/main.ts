@@ -66,6 +66,7 @@ import {
   type HexExplanation,
   type OfficeHub,
   type PinInput,
+  type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
   type WeekdayTrip,
@@ -149,8 +150,6 @@ function bootstrap(): void {
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
     readonly focusInspectorClose?: boolean;
-    /** Refresh the open area without hiding its details first. */
-    readonly keepVisible?: boolean;
   }
 
   let routingReady = false;
@@ -167,8 +166,6 @@ function bootstrap(): void {
     readonly options: SelectHexOptions;
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
-  // Track compared areas whose details predate the latest quick trips.
-  let staleQuickTripHexes = new Set<string>();
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
@@ -1081,19 +1078,86 @@ function bootstrap(): void {
     },
   });
 
-  /** Update quick trips and re-explain only the open and compared areas. */
+  /** Show new names and removals at once, then time any added places. */
   function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
     setState({ quickTripPlaces });
+    refreshShownQuickTrips();
     refreshControlPanel();
+    void refreshQuickTrips();
+  }
+
+  function findPlaceTime(
+    { quickTrips }: HexExplanation,
+    { lat, lng }: PinInput,
+  ): QuickTripPlaceTime | undefined {
+    return quickTrips?.places?.find((p) => p.lat === lat && p.lng === lng);
+  }
+
+  /**
+   * Match held times to the current places by location. Explanations may
+   * predate an edit, so take names and membership from the app state only.
+   */
+  function withCurrentPlaces(explanation: HexExplanation): HexExplanation {
+    if (!explanation.quickTrips) return explanation;
+    const places = state.quickTripPlaces.flatMap((place) => {
+      const time = findPlaceTime(explanation, place);
+      return time ? [{ ...place, p90Mins: time.p90Mins }] : [];
+    });
+    return {
+      ...explanation,
+      quickTrips: { ...explanation.quickTrips, places },
+    };
+  }
+
+  function refreshShownQuickTrips(): void {
+    const shown =
+      state.explanation && withCurrentPlaces(state.explanation).quickTrips;
+    if (shown && !inspectorCard.updateQuickTrips(shown)) {
+      refreshOpenInspector();
+    }
+  }
+
+  /** Time places that held areas lack, keeping their workplace results. */
+  async function refreshQuickTrips(): Promise<void> {
     // A pending recompute explains these areas again when it finishes.
     if (state.loading || isochroneRevision !== revision) {
       return;
     }
-    staleQuickTripHexes = new Set(state.comparedHexIds);
-    if (state.selectedHexId !== null) {
-      void selectHex(state.selectedHexId, { keepVisible: true });
-    } else {
-      void refreshComparedExplanations();
+    const { quickTripPlaces, accessMode, maxAccessMins, includeBuses } = state;
+    const held = Object.values(state.comparedExplanations);
+    if (state.explanation) held.push(state.explanation);
+    const h3Indexes = held
+      .filter((exp) => quickTripPlaces.some((p) => !findPlaceTime(exp, p)))
+      .map(({ h3Index }) => h3Index);
+    if (h3Indexes.length === 0) {
+      return;
+    }
+    const current = revision;
+    try {
+      const results = await workerClient.quickTrips({
+        h3Indexes: [...new Set(h3Indexes)],
+        places: quickTripPlaces,
+        accessMode,
+        maxAccessMins,
+        includeBuses,
+      });
+      if (current !== revision) return;
+      const update = (exp: HexExplanation): HexExplanation => ({
+        ...exp,
+        quickTrips: results[exp.h3Index] ?? exp.quickTrips,
+      });
+      setState({
+        explanation: state.explanation && update(state.explanation),
+        comparedExplanations: Object.fromEntries(
+          Object.entries(state.comparedExplanations).map(
+            ([id, exp]) => [id, update(exp)],
+          ),
+        ),
+      });
+      refreshShownQuickTrips();
+      refreshComparisonPanel();
+    } catch {
+      // Keep the commute details, which do not depend on quick trips.
     }
   }
 
@@ -1393,7 +1457,6 @@ function bootstrap(): void {
       pinA,
       pinB,
       coupleMode,
-      quickTripPlaces,
     } = state;
 
     const hexIds = [...state.comparedHexIds];
@@ -1404,10 +1467,7 @@ function bootstrap(): void {
       if (!state.comparedHexIds.includes(h3Index)) {
         continue;
       }
-      if (
-        comparedExplanationRevisions.get(h3Index) === currentRevision &&
-        !staleQuickTripHexes.has(h3Index)
-      ) {
+      if (comparedExplanationRevisions.get(h3Index) === currentRevision) {
         continue;
       }
       // Defer bus-only pins until background bus loading completes.
@@ -1445,7 +1505,7 @@ function bootstrap(): void {
           accessMode,
           maxAccessMins,
           includeBuses,
-          quickTripPlaces,
+          quickTripPlaces: state.quickTripPlaces,
         });
         if (seq !== comparisonExplainSeq || currentRevision !== revision) {
           return;
@@ -1454,7 +1514,6 @@ function bootstrap(): void {
           continue;
         }
         comparedExplanationRevisions.set(h3Index, currentRevision);
-        staleQuickTripHexes.delete(h3Index);
         setState({
           comparedExplanations: {
             ...state.comparedExplanations,
@@ -1462,6 +1521,8 @@ function bootstrap(): void {
           },
         });
         refreshComparisonPanel();
+        // Catch places added while this reply was on its way.
+        void refreshQuickTrips();
       } catch (error) {
         if (
           seq !== comparisonExplainSeq ||
@@ -1530,7 +1591,7 @@ function bootstrap(): void {
         existing &&
         comparedExplanationRevisions.get(id) === isochroneRevision
       ) {
-        activeComparedExplanations[id] = existing;
+        activeComparedExplanations[id] = withCurrentPlaces(existing);
       }
     }
     comparisonPanel.update({
@@ -1600,7 +1661,7 @@ function bootstrap(): void {
       return;
     }
     inspectorCard.render(
-      state.explanation,
+      withCurrentPlaces(state.explanation),
       state.mode,
       state.trip,
       state.resolvedPinA,
@@ -1879,8 +1940,7 @@ function bootstrap(): void {
     }
 
     const cachedCompared =
-      comparedExplanationRevisions.get(h3Index) === current &&
-      !staleQuickTripHexes.has(h3Index)
+      comparedExplanationRevisions.get(h3Index) === current
         ? state.comparedExplanations[h3Index]
         : undefined;
     if (cachedCompared) {
@@ -1920,16 +1980,14 @@ function bootstrap(): void {
     const explainSeq = ++selectedExplainSeq;
     activeSelectedExplainSeq = explainSeq;
     mapController.setSelectedHex(h3Index);
-    if (!options?.keepVisible) {
-      setState({
-        selectedHexId: h3Index,
-        explanation: null,
-        routingError: undefined,
-      });
-      inspectorCard.hide();
-      mapController.setRouteOverlay(null);
-      refreshControlPanel();
-    }
+    setState({
+      selectedHexId: h3Index,
+      explanation: null,
+      routingError: undefined,
+    });
+    inspectorCard.hide();
+    mapController.setRouteOverlay(null);
+    refreshControlPanel();
 
     try {
       const explanation = await workerClient.explainHex({
@@ -1955,7 +2013,6 @@ function bootstrap(): void {
       const inCompared = state.comparedHexIds.includes(h3Index);
       if (inCompared) {
         comparedExplanationRevisions.set(h3Index, current);
-        staleQuickTripHexes.delete(h3Index);
       }
       setState({
         explanation,
@@ -1986,6 +2043,8 @@ function bootstrap(): void {
         shortlistFocusEligible,
         comparisonFocusEligible,
       );
+      // Catch places added while this reply was on its way.
+      void refreshQuickTrips();
       if (state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }

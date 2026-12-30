@@ -311,6 +311,13 @@ describe("quick trips in the app", () => {
           [hexA, hexB].includes(h3Index),
         );
         await reply({ type: "ISOCHRONE_RESULT", payload: { ...result, cells } });
+      } else if (request.type === "QUICK_TRIPS") {
+        const handle = createRouterWorkerHandler({
+          postMessage: (message) => void reply(message),
+          demoEngine: engine,
+        });
+        await handle(request);
+        await Promise.resolve();
       } else {
         const { requestId } = request;
         const explanation = engine.explainHex(
@@ -415,11 +422,11 @@ describe("quick trips in the app", () => {
     // The open details stay on screen while the new time is worked out.
     expect(card.hidden).toBe(false);
     expect(names()).toEqual(["Victoria", "Bank"]);
-    expect(await answerAll()).toEqual(["EXPLAIN_HEX"]);
+    expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
     expect(all(".inspector-quick-trips__place")).toHaveLength(2);
 
     rename(1, "  Partner's   flat ");
-    expect(await answerAll()).toEqual(["EXPLAIN_HEX"]);
+    expect(await answerAll()).toEqual([]);
     expect(all(".inspector-quick-trips__place")[1]!.textContent).toMatch(
       /^Partner's flat\d+m$/,
     );
@@ -429,7 +436,7 @@ describe("quick trips in the app", () => {
     expect(await answerAll()).toEqual([]);
 
     rows()[0]!.querySelector("button")!.click();
-    expect(await answerAll()).toEqual(["EXPLAIN_HEX"]);
+    expect(await answerAll()).toEqual([]);
     expect(names()).toEqual(["Partner's flat"]);
     expect(all(".inspector-quick-trips__place")).toHaveLength(1);
     expect(sourceUpdates).not.toContain("commute-hexes");
@@ -489,7 +496,7 @@ describe("quick trips in the app", () => {
     addPlace("Victoria");
     // Keep the main commute times on screen while the areas refresh.
     expect(el(".comparison-row--p90").textContent).toMatch(/\d/);
-    expect(await answerAll()).toEqual(["EXPLAIN_HEX", "EXPLAIN_HEX"]);
+    expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
     expect(tableRows()[1]).toEqual([
       "Victoria (P90)",
       expect.stringMatching(/^\d+m$/),
@@ -498,6 +505,99 @@ describe("quick trips in the app", () => {
     // Reopening a compared area reuses the refreshed details.
     expect(await openArea(hexB)).toEqual([]);
     expect(all(".inspector-quick-trips__place")).toHaveLength(2);
+  });
+
+  it("never reruns workplace routing for a quick trip edit", async () => {
+    const explain = vi.spyOn(engine, "explainHex");
+    const isochrone = vi.spyOn(engine, "computeIsochrone");
+    await start(`?hex=${hexA}&cmp=${hexA},${hexB}`);
+    expect(explain).toHaveBeenCalledTimes(2);
+    expect(isochrone).toHaveBeenCalledTimes(1);
+
+    addPlace("Victoria");
+    await answerAll();
+    addPlace("Bank");
+    await answerAll();
+    expect(tableRows().map(([label]) => label)).toEqual([
+      "Victoria (P90)",
+      "Bank (P90)",
+    ]);
+    expect(explain).toHaveBeenCalledTimes(2);
+    expect(isochrone).toHaveBeenCalledTimes(1);
+    // Renaming and removing need no worker at all.
+    const compare = el(".inspector-card__compare");
+    rename(1, "Office");
+    // Keep the button in place, as pressing it can be what commits the name.
+    expect(el(".inspector-card__compare")).toBe(compare);
+    rows()[0]!.querySelector("button")!.click();
+    const time = expect.stringMatching(/^\d+m$/);
+    expect(await answerAll()).toEqual([]);
+    expect(tableRows()).toEqual([["Office (P90)", time, time]]);
+  });
+
+  it.each(["rename", "remove"])(
+    "drops the old place after a %s when the area is pinned mid-edit",
+    async (edit) => {
+      await start(serializeUrlState(withPlaces({ ...mum, label: "Old" })));
+      await openArea(hexA);
+      if (edit === "rename") rename(0, "New");
+      else rows()[0]!.querySelector("button")!.click();
+      el(".inspector-card__compare").click();
+      // Opening another area here used to discard the pending refresh.
+      await openArea(hexB);
+      await openArea(hexA);
+      const shown = all(".inspector-quick-trips__place, .comparison-table");
+      expect(shown.map((node) => node.textContent).join()).not.toContain("Old");
+      expect(names()).toEqual(edit === "rename" ? ["New"] : []);
+    },
+  );
+
+  it("fills in every held area when edits overlap and replies arrive late", async () => {
+    await start(`?cmp=${hexB}`);
+    clickedHex = hexA;
+    mapListeners.get("click")!({
+      point: { x: 1, y: 1 },
+      lngLat: { lat: 51.5, lng: -0.1 },
+    });
+    // Leave the area opening while two places are added.
+    const opening = requests.splice(0);
+    addPlace("Victoria");
+    const [older] = requests.splice(0);
+    addPlace("Bank");
+    await answerAll();
+    requests.push(older!, ...opening);
+    await answerAll();
+    el(".inspector-card__compare").click();
+    expect(await answerAll()).toEqual([]);
+    expect(all(".inspector-quick-trips__place")).toHaveLength(2);
+    const time = expect.stringMatching(/^\d+m$/);
+    expect(tableRows()).toEqual([
+      ["Victoria (P90)", time, time],
+      ["Bank (P90)", time, time],
+    ]);
+  });
+
+  it("ignores a quick trip reply from before a commute change", async () => {
+    await start(`?hex=${hexA}`);
+    addPlace("Victoria");
+    const [stale] = requests.splice(0);
+    el('[data-access-mode="cycle"]').click();
+    await answerAll();
+    const row = () => el(".inspector-quick-trips__place").textContent;
+    const shown = row();
+    await reply({
+      type: "QUICK_TRIPS_RESULT",
+      requestId: (stale as { requestId: number }).requestId,
+      quickTrips: {
+        [hexA]: {
+          sohoP90Mins: 999,
+          heathrowP90Mins: 999,
+          places: [{ lat: 51.4965, lng: -0.1448, label: "Late", p90Mins: 999 }],
+        },
+      },
+    });
+    rename(0, "Station");
+    expect(row()).toBe(shown?.replace("Victoria", "Station"));
   });
 
   it("shows hostile names as text only", async () => {
