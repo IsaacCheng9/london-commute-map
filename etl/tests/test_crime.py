@@ -4416,7 +4416,9 @@ _AREAS = {
 
 
 def _regional_sources(
-    tmp_path: Path, crimes: dict[tuple[str, str], int], months: int = 12
+    tmp_path: Path,
+    crimes: dict[tuple[str, str], int],
+    st_albans: tuple[float, float] = _ST_ALBANS,
 ) -> dict[str, Any]:
     """Write a national archive and matching populations.
 
@@ -4424,7 +4426,7 @@ def _regional_sources(
         tmp_path: Folder for both files.
         crimes: Burglaries by force and month, or by force and `*` for every
             month not listed. Leave out a force's month by setting 0.
-        months: Number of newest months to include.
+        st_albans: Place where Hertfordshire's crimes are recorded.
 
     Returns:
         Source arguments for `build_crime_table`.
@@ -4433,7 +4435,7 @@ def _regional_sources(
         "metropolitan": [("E01000950", _CAMDEN)],
         "city-of-london": [("E01000001", _CITY)],
         # Record one crime in Sevenoaks too, as real neighbours do.
-        "hertfordshire": [("E01023722", _ST_ALBANS), ("E01024417", _SEVENOAKS)],
+        "hertfordshire": [("E01023722", st_albans), ("E01024417", _SEVENOAKS)],
         "kent": [("E01024417", _SEVENOAKS)],
         "cumbria": [("E01019999", (54.5, -3.0))],
     }
@@ -4443,7 +4445,7 @@ def _regional_sources(
     }
     police = tmp_path / "national.zip"
     with zipfile.ZipFile(police, "w") as archive:
-        for month in _MONTHS[-months:]:
+        for month in _MONTHS:
             for force, ((lsoa, point), *strays) in points.items():
                 count = crimes.get((force, month), crimes.get((force, "*"), 0))
                 if not count:
@@ -4497,6 +4499,43 @@ def test_outside_london_uses_local_force_and_ranks_against_london(
     # 5 a month for 1,000 people is 60 per 1,000 a year. Camden has 40 and the
     # City 80, so half of London's two areas are lower.
     assert _town_figures(with_town, _ST_ALBANS) == (600, 50)
+
+
+def test_area_without_crime_uses_nearest_lsoa_across_the_boundary(
+    tmp_path: Path,
+) -> None:
+    """Use the nearer side's figure, but still rank against London alone."""
+    # Put the two LSOAs 1.2 km apart, with an empty hex 0.4 km from each.
+    town = (_CAMDEN[0] + 0.0108, _CAMDEN[1])
+    near_london = _hex(_CAMDEN[0] + 0.0036, _CAMDEN[1])
+    near_town = _hex(_CAMDEN[0] + 0.0072, _CAMDEN[1])
+    sources = _regional_sources(
+        tmp_path, _LONDON_CRIMES | {("hertfordshire", "*"): 5}, st_albans=town
+    )
+    table, stats = build_crime_table(
+        target_hexes=[
+            _hex(*_CAMDEN),
+            _hex(*_CITY),
+            _hex(*town),
+            near_london,
+            near_town,
+        ],
+        **sources,
+    )
+    figures = {
+        cell: (rate, rank)
+        for cell, rate, rank in zip(
+            table.hex_h3_indices,
+            table.residential_rate_x10,
+            table.percentile_rank,
+            strict=True,
+        )
+    }
+    assert stats["fallback_hexes"] == 2
+    # London's nearest figures for the four hexes in reach are 40, 40, 40 and
+    # 80, so three quarters are at or below both 40 and 60.
+    assert figures[near_london] == (400, 75)
+    assert figures[near_town] == figures[_hex(*town)] == (600, 75)
 
 
 def test_neighbours_records_never_stand_in_for_a_silent_force(

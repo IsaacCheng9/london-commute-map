@@ -2792,11 +2792,16 @@ def build_crime_table(
     sources = [crime_data] if nearby is None else [crime_data, nearby]
     lsoa_population: dict[str, int] = {}
     lsoa_counts: dict[str, tuple[int, int, int, int, int]] = {}
+    spatial_grid: dict[tuple[int, int], list[tuple[str, float, float]]] = defaultdict(
+        list
+    )
     # Deduplicate (lsoa, lat, lon) snap points before H3 projection.
     source_hex_lsoas: list[dict[int, set[str]]] = []
     for source in sources:
         lsoa_population |= source.lsoa_population
         lsoa_counts |= source.lsoa_counts
+        for bucket, centroids in source.spatial_grid.items():
+            spatial_grid[bucket] += centroids
         hex_lsoas: dict[int, set[str]] = defaultdict(set)
         for lsoa_code, lat_f, lon_f in source.unique_points:
             cell = h3_int.latlng_to_cell(lat_f, lon_f, H3_RESOLUTION)
@@ -2828,30 +2833,31 @@ def build_crime_table(
         )
 
     for cell in sorted_hexes:
-        # Prefer London LSOAs, so figures there don't depend on other forces.
-        direct = next(
+        # Prefer London LSOAs, so recorded crimes there don't depend on other
+        # forces.
+        matched = next(
             (lsoas[cell] for lsoas in source_hex_lsoas if cell in lsoas), None
         )
-        fallback: list[set[str]] = []
-        if cell not in source_hex_lsoas[0]:
-            hex_lat, hex_lon = h3_int.cell_to_latlng(cell)
-            for source in sources:
-                nearest = _nearest_lsoa_within_radius(
-                    hex_lat, hex_lon, source.spatial_grid
-                )
-                if nearest is not None:
-                    fallback.append({nearest})
-        matched = direct or next(iter(fallback), None)
-        direct_hexes += int(direct is not None)
-        fallback_hexes += int(direct is None and matched is not None)
+        direct_hexes += int(matched is not None)
 
         # Compare with every hex that a London LSOA can describe, including the
-        # few at the edge that use another force, so London's ranks don't depend
-        # on those forces either.
-        for lsoas in (source_hex_lsoas[0].get(cell), *fallback):
-            if lsoas and not lsoas.isdisjoint(crime_data.lsoa_counts):
-                london_rates_x10.append(residential_rate_x10(lsoas))
-                break
+        # few at the edge that use another force, so the comparison doesn't
+        # depend on those forces.
+        london = source_hex_lsoas[0].get(cell)
+        if london is None:
+            hex_lat, hex_lon = h3_int.cell_to_latlng(cell)
+            nearest = _nearest_lsoa_within_radius(
+                hex_lat, hex_lon, crime_data.spatial_grid
+            )
+            london = {nearest} if nearest is not None else None
+            if matched is None:
+                # Use the nearest LSOA on either side of the boundary.
+                nearest = _nearest_lsoa_within_radius(hex_lat, hex_lon, spatial_grid)
+                if nearest is not None:
+                    matched = {nearest}
+                    fallback_hexes += 1
+        if london is not None:
+            london_rates_x10.append(residential_rate_x10(london))
 
         if not matched:
             res_rates_x10.append(0)

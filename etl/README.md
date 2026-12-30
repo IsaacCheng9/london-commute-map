@@ -314,7 +314,7 @@ Forces outside London follow the areas in the map rather than a fixed list:
 - **One force per district:** neighbouring forces record a few crimes in each other's districts, so only a district's own force counts. If that force publishes nothing, the district has no figure instead of a very low one
 - **Missing months:** a month with less than half a force's usual number of crimes is left out, and the rest are scaled up to a full year. A force with less than three quarters of the months is left out, with a warning in the log
 - **Comparison:** the percentile always compares with London, inside and outside it, so adding a town never changes a London area's figure
-- **Edge of London:** an area with crimes recorded in a London LSOA uses London's figures only
+- **Edge of London:** an area with crimes recorded in a London LSOA uses London's figures only. An area with no recorded crime uses the nearest LSOA, on either side of the boundary
 
 ## Neighbourhood Data
 
