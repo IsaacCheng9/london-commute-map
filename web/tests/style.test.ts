@@ -92,3 +92,10 @@ it("limits heights to the part of the page that Safari's toolbars leave", async 
   expect(css.match(fallback)?.length).toBeGreaterThan(0);
   expect(css.replace(fallback, "")).not.toMatch(/\dvh/);
 });
+
+it("prints the phone layout without its floating search bar", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  const [, phone] = print!.split("@media (max-width: 768px)");
+  expect(phone).toMatch(/\.mobile-top-chrome,[^{}]*\{\s*display: none !important;/);
+  expect(phone).toMatch(/\.comparison-tray \{\s*position: static;/);
+});

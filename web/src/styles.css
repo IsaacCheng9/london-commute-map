@@ -5567,6 +5567,29 @@ select:focus-visible {
     padding-right: 0 !important;
   }
 
+  /* Safari stretches grid boxes down the printed page. */
+  .horizon-grid {
+    display: flex;
+  }
+
+  .horizon-stat {
+    flex: 1;
+  }
+
+  /* Safari on iPhone prints the phone layout, where these float over the
+     details and the comparison hangs above the page. */
+  @media (max-width: 768px) {
+    .mobile-top-chrome,
+    .map-top-pills,
+    .about-btn {
+      display: none !important;
+    }
+
+    .comparison-panel .comparison-tray {
+      position: static;
+    }
+  }
+
   .place-figure {
     min-height: 0;
   }
