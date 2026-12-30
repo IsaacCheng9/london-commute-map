@@ -810,7 +810,8 @@ export class WasmEngine {
     places: readonly PinInput[],
   ): QuickCheckTrips {
     accessMode = this.resolveEffectiveAccessMode(accessMode);
-    const hexId = this.getCellTable(accessMode).hexIds.get(h3Index);
+    const table = this.getCellTable(accessMode);
+    const hexId = table.hexIds.get(h3Index);
     if (hexId === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const key = `${accessMode}/${maxAccessMins}`;
     const cached =
@@ -834,7 +835,13 @@ export class WasmEngine {
         }
       }
       lookups.set(pinKey, lookup);
-      return lookup ? lookup(hexId).p90Mins : null;
+      if (lookup) return lookup(hexId).p90Mins;
+      // A place with no station nearby can still be a short walk away.
+      return capWithDirectWalk(
+        null,
+        this.directWalkMinsFor(hexId, pin, table),
+        directWalkCapMins(maxAccessMins),
+      );
     };
     const sohoP90Mins = p90To(QUICK_CHECK_SOHO_PIN);
     const heathrowP90Mins = p90To(QUICK_CHECK_HEATHROW_PIN);

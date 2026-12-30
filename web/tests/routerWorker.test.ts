@@ -2294,6 +2294,24 @@ describe("routerWorker message handler", () => {
         pinBAccessMode: "walk",
       },
     });
+
+    // Switching between walking and cycling times quick trips again.
+    const accessCodes = async (accessMode: "walk" | "cycle") => {
+      router.query_isochrone_with_access.mockClear();
+      await handler({
+        type: "QUICK_TRIPS",
+        requestId: 5,
+        h3Indexes: [second],
+        accessMode,
+        maxAccessMins: 30,
+        includeBuses: false,
+        places: [kingsCrossPin],
+      });
+      return router.query_isochrone_with_access.mock.calls.map((call) => call[6]);
+    };
+    expect(await accessCodes("walk")).toEqual([0]);
+    expect(await accessCodes("walk")).toEqual([]);
+    expect(await accessCodes("cycle")).toEqual([1]);
   });
 
   it("falls back to walk mode when cycles are unavailable and marks direct-walk cells as walk", async () => {
@@ -6826,6 +6844,15 @@ describe("routerWorker message handler", () => {
     expect(explainPlaces(sohoHex)).toBeUndefined();
     explainPlaces(sohoHex, mum);
     expect(queryIso).toHaveBeenCalledTimes(14);
+    // A nearby place with no station of its own is still a walk away.
+    const walkTo = (metresNorth: number, maxAccessMins: number) => {
+      const place = { lat: soho.lat + metresNorth / 111_195, lng: soho.lng, label: "Gym" };
+      const trips = wasmEngine.quickCheckTrips(sohoHex, "walk", maxAccessMins, [place]);
+      return trips.places?.[0]?.p90Mins;
+    };
+    expect(walkTo(1250, 15)).toBe(19);
+    expect(walkTo(2500, 30)).toBeNull();
+    expect(walkTo(2500, 45)).toBe(40);
   });
 
   it("provides deterministic neighbourhood metadata and quickTrips in LondonDemoEngine", () => {

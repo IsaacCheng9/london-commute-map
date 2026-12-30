@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
@@ -160,6 +161,20 @@ describe("quick trips in the demo engine", () => {
     expect(base).not.toHaveProperty("places");
     expect(rest).toEqual(baseRest);
     expect(quickTrips?.sohoP90Mins).toBe(base?.sohoP90Mins);
+  });
+
+  it("walks to a place with no station nearby", () => {
+    const hex = engine.getStationHex("slough")!;
+    const [lat, lng] = cellToLatLng(hex);
+    const walkTo = (metresNorth: number, maxAccessMins: number) => {
+      const place = { lat: lat + metresNorth / 111_195, lng, label: "Gym" };
+      expect(() => engine.explainHex(hex, "p90", "morning", place, null)).toThrow();
+      const trips = engine.quickCheckTrips(hex, "walk", maxAccessMins, [place]);
+      return trips.places?.[0]?.p90Mins;
+    };
+    expect(walkTo(1750, 15)).toBe(29);
+    expect(walkTo(2500, 30)).toBeNull();
+    expect(walkTo(2500, 45)).toBe(41);
   });
 
   it("receives the places through the worker", async () => {

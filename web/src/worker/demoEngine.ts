@@ -3380,8 +3380,10 @@ export class LondonDemoEngine {
       try {
         return { ...place, p90Mins: p90To(this.resolvePin(place)) };
       } catch {
-        // Places too far from a demo station have no route.
-        return { ...place, p90Mins: null };
+        // A place with no station nearby can still be a short walk away.
+        const walk = estimateDirectWalkMins(hex.lat, hex.lng, place.lat, place.lng);
+        const cap = directWalkCapMins(maxAccessMins);
+        return { ...place, p90Mins: capWithDirectWalk(null, walk, cap) };
       }
     });
 
