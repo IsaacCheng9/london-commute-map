@@ -9,7 +9,7 @@ const school =
   "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of state school unless the label names one, so check it suits your child's age. Special schools and pupil referral units aren't counted.";
 const hospital =
   "The hospital may not have an A&E. Private hospitals, mental health sites and some outpatient centres aren't counted.";
-const range = " Any more than 5 km away in a straight line aren't shown.";
+const range = " Only places within 5 km in a straight line are shown.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 
