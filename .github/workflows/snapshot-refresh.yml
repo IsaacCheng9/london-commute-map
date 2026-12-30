@@ -31,6 +31,16 @@ on:
         required: false
         type: boolean
         default: true
+      build_neighbourhood:
+        description: "Build neighbourhood.bin from MHCLG Council Tax, OSM, Defra PCM, and Ofcom broadband (if off, non-dry-run publish removes any existing copy under the target prefixes)"
+        required: false
+        type: boolean
+        default: true
+      neighbourhood_onspd:
+        description: "Optional ONSPD postcode archive/CSV/Parquet for neighbourhood.bin (URL or r2://<key>; omitting skips borough, outcode, council tax, and broadband layers)"
+        required: false
+        type: string
+        default: ""
       snapshot_id:
         description: "Optional snapshot ID (defaults to today UTC YYYY-MM-DD)"
         required: false
@@ -106,6 +116,12 @@ jobs:
           path: .cache/crime
           key: crime-london-${{ steps.osm_cache.outputs.month }}
 
+      - name: Cache London neighbourhood source archives
+        uses: actions/cache@v4
+        with:
+          path: .cache/neighbourhood
+          key: neighbourhood-london-${{ steps.osm_cache.outputs.month }}
+
       - name: Build and publish routing snapshot
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -114,6 +130,8 @@ jobs:
           INPUT_BUILD_CYCLES: ${{ inputs.build_cycles }}
           INPUT_BUILD_BUSES: ${{ inputs.build_buses }}
           INPUT_BUILD_CRIME: ${{ inputs.build_crime }}
+          INPUT_BUILD_NEIGHBOURHOOD: ${{ inputs.build_neighbourhood }}
+          NEIGHBOURHOOD_ONSPD_SOURCE: ${{ inputs.neighbourhood_onspd || vars.NEIGHBOURHOOD_ONSPD_SOURCE || '' }}
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days || '28' }}
           SNAPSHOT_PREFIX: ${{ inputs.prefix || 'snapshots' }}
@@ -151,12 +169,14 @@ jobs:
             build_cycles="$INPUT_BUILD_CYCLES"
             build_buses="$INPUT_BUILD_BUSES"
             build_crime="$INPUT_BUILD_CRIME"
+            build_neighbourhood="$INPUT_BUILD_NEIGHBOURHOOD"
           else
             dry_run="false"
             update_latest="true"
             build_cycles="true"
             build_buses="true"
             build_crime="true"
+            build_neighbourhood="true"
           fi
 
           if [ "$dry_run" = "true" ]; then
@@ -179,6 +199,15 @@ jobs:
             args+=(--build-crime --crime-cache-dir ../.cache/crime)
           else
             args+=(--no-reuse-r2-crime)
+          fi
+
+          if [ "$build_neighbourhood" = "true" ]; then
+            args+=(--build-neighbourhood --neighbourhood-cache-dir ../.cache/neighbourhood)
+            if [ -n "$NEIGHBOURHOOD_ONSPD_SOURCE" ]; then
+              args+=(--neighbourhood-onspd "$NEIGHBOURHOOD_ONSPD_SOURCE")
+            fi
+          else
+            args+=(--no-reuse-r2-neighbourhood)
           fi
 
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

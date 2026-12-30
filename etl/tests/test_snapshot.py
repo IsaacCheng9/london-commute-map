@@ -25,6 +25,13 @@ from commute_etl.crime import (
     serialize_crime_binary,
 )
 from commute_etl.delays import parse_delays_binary
+from commute_etl.neighbourhood import (
+    NO_DATA_U8,
+    NeighbourhoodSourceError,
+    NeighbourhoodTable,
+    read_neighbourhood_bin,
+    serialize_neighbourhood_binary,
+)
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
 from commute_etl.snapshot import (
@@ -40,6 +47,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_CRIME_FILE,
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
+    SNAPSHOT_NEIGHBOURHOOD_FILE,
     _derive_modes,
     _normalize_prefix,
     build_snapshot,
@@ -2671,6 +2679,8 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
         f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
         f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
         f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+        f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+        f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
     ]
     assert client.delete_log == [expected_optional_deletes]
     assert (bucket, versioned_cycles) in client.objects
@@ -2759,6 +2769,7 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
             f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
+            f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
         ]
     ]
     assert (bucket, versioned_cycles) not in client.objects
@@ -3345,11 +3356,13 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         update_latest=True,
         store=store,
     )
-    # With both cycles and buses present, only absent optional crime.bin is deleted.
+    # With cycles and buses present, absent crime/neighbourhood bins delete.
     assert client.delete_log == [
         [
             f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
             f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+            f"snapshots/2027-01-19/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
         ]
     ]
     client.delete_log.clear()
@@ -3383,6 +3396,8 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
             *stale_bus_keys,
             f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
             f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+            f"snapshots/2027-01-19/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
         ]
     ]
     for key in stale_bus_keys:
@@ -3890,3 +3905,644 @@ def test_build_snapshot_validates_local_crime_sources_upfront(
             population_source=pop_csv,
             crime_cache_dir=cache_file,
         )
+
+
+def _write_sample_neighbourhood_inputs(
+    tmp_path: Path,
+) -> dict[str, Path]:
+    """Write local ONSPD, Council Tax, Defra, and Ofcom CSV fixtures."""
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text(
+        "pcds,lat,lon,lad25cd\n"
+        "N1C 4AG,51.5308,-0.1238,E09000007\n"
+        "EC1R 5DF,51.5200,-0.1050,E09000019\n"
+        "E8 3RH,51.5450,-0.0550,E09000012\n",
+        encoding="utf-8",
+    )
+    ct_csv = tmp_path / "council_tax.csv"
+    ct_csv.write_text(
+        "ONS Code,Authority,Band D\n"
+        "E09000007,Camden,1975.50\n"
+        "E09000019,Islington,1990.00\n"
+        "E09000012,Hackney,1920.00\n",
+        encoding="utf-8",
+    )
+    no2_csv = tmp_path / "no2.csv"
+    no2_csv.write_text(
+        "no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        "gridcode,x,y,no22024\n"
+        "1,530500,183500,24.5\n"
+        "2,531500,181500,26.1\n"
+        "3,535000,184500,22.0\n",
+        encoding="utf-8",
+    )
+    pm25_csv = tmp_path / "pm25.csv"
+    pm25_csv.write_text(
+        "pm252024g,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        "gridcode,x,y,pm252024g\n"
+        "1,530500,183500,9.4\n"
+        "2,531500,181500,10.1\n"
+        "3,535000,184500,8.8\n",
+        encoding="utf-8",
+    )
+    bb_cov_csv = tmp_path / "ofcom_cov.csv"
+    bb_cov_csv.write_text(
+        "postcode,Gigabit availability (% premises)\n"
+        "N1C 4AG,95.0\n"
+        "EC1R 5DF,88.0\n"
+        "E8 3RH,91.0\n",
+        encoding="utf-8",
+    )
+    return {
+        "onspd": onspd_csv,
+        "council_tax": ct_csv,
+        "no2": no2_csv,
+        "pm25": pm25_csv,
+        "bb_cov": bb_cov_csv,
+    }
+
+
+def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
+    tmp_path: Path,
+) -> None:
+    """Bundle neighbourhood.bin from build or pre-built, validate, publish."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    built_dir = tmp_path / "snap_nb"
+    result = build_snapshot(
+        out_dir=built_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="2026-12-28",
+        built_at_utc=datetime(2026, 12, 28, 8, 0, tzinfo=UTC),
+    )
+
+    assert sorted(p.name for p in built_dir.iterdir()) == sorted(
+        (*SNAPSHOT_FILES, SNAPSHOT_NEIGHBOURHOOD_FILE)
+    )
+    assert result.manifest.has_neighbourhood is True
+    assert result.neighbourhood_num_hexes == result.walks_num_hexes
+    assert result.neighbourhood_served_hexes > 0
+    assert result.neighbourhood_borough_hexes > 0
+    assert result.neighbourhood_council_tax_hexes > 0
+    assert result.neighbourhood_broadband_hexes > 0
+    assert result.neighbourhood_air_quality_hexes > 0
+    assert "ONSPD" in result.manifest.sources["neighbourhood"]
+    assert "MHCLG Council Tax" in result.manifest.sources["neighbourhood"]
+    assert "Defra PCM" in result.manifest.sources["neighbourhood"]
+
+    raw_manifest = json.loads((built_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert raw_manifest["hasNeighbourhood"] is True
+    assert "neighbourhood" in raw_manifest["sources"]
+
+    # Same-file overwrite guard rejects copying out_dir/neighbourhood.bin.
+    with pytest.raises(ValueError, match="would overwrite input"):
+        build_snapshot(
+            out_dir=built_dir,
+            stop_times_path=stop_times,
+            osm_path=osm,
+            neighbourhood_bin_path=built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE,
+            snapshot_id="2026-12-28",
+        )
+
+    # Pre-built neighbourhood.bin round-trips and keeps custom source label.
+    prebuilt_dir = tmp_path / "snap_prebuilt_nb"
+    copied = build_snapshot(
+        out_dir=prebuilt_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        neighbourhood_bin_path=built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE,
+        sources={"neighbourhood": "custom:neighbourhood.bin"},
+        snapshot_id="2026-12-28",
+    )
+    assert copied.manifest.has_neighbourhood is True
+    assert copied.manifest.sources["neighbourhood"] == "custom:neighbourhood.bin"
+    assert (prebuilt_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == (
+        (built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
+    )
+
+    # Publish uploads neighbourhood.bin before manifest.json and deletes stale
+    # neighbourhood.bin when a subsequent publish omits it.
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+    publish_snapshot(
+        snapshot_dir=built_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    expected_order = (
+        *SNAPSHOT_BINARY_FILES,
+        SNAPSHOT_NEIGHBOURHOOD_FILE,
+        "manifest.json",
+    )
+    assert [key for key, _ in client.upload_log] == [
+        *(f"snapshots/2026-12-28/{f}" for f in expected_order),
+        *(f"snapshots/latest/{f}" for f in expected_order),
+    ]
+    assert all(
+        SNAPSHOT_NEIGHBOURHOOD_FILE not in key
+        for batch in client.delete_log
+        for key in batch
+    )
+
+    # Rebuild without neighbourhood removes local file and stale R2 keys.
+    rebuilt = build_snapshot(
+        out_dir=built_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="2026-12-28",
+    )
+    assert rebuilt.manifest.has_neighbourhood is False
+    assert not (built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).exists()
+
+    client.delete_log.clear()
+    publish_snapshot(
+        snapshot_dir=built_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    assert (
+        bucket,
+        f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+    ) not in client.objects
+    assert (
+        bucket,
+        f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+    ) not in client.objects
+
+
+def test_validate_snapshot_dir_neighbourhood_invariants_and_guards(
+    tmp_path: Path,
+) -> None:
+    """Reject bad hasNeighbourhood, neighbourhood.bin, and CLI flag combos."""
+    base_manifest = {
+        "schemaVersion": 1,
+        "snapshotId": "2026-12-28",
+        "builtAtUtc": "2026-12-28T08:00:00Z",
+        "modes": ["Tube"],
+        "coverageNote": "Tube",
+        "stations": 1,
+        "hexes": 1,
+        "delayProfiles": 0,
+    }
+    assert parse_snapshot_manifest(base_manifest).has_neighbourhood is False
+    assert (
+        parse_snapshot_manifest(
+            {**base_manifest, "hasNeighbourhood": True}
+        ).has_neighbourhood
+        is True
+    )
+    with pytest.raises(ValueError, match="'hasNeighbourhood' must be a boolean"):
+        parse_snapshot_manifest({**base_manifest, "hasNeighbourhood": "yes"})
+
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    snap_dir = tmp_path / "snap_nb_val"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="nb-val",
+    )
+    orig_nb = (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
+    orig_manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    # Missing neighbourhood.bin when hasNeighbourhood is True.
+    (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).unlink()
+    with pytest.raises(ValueError, match="hasNeighbourhood is true"):
+        validate_snapshot_dir(snap_dir)
+
+    # Unexpected neighbourhood.bin when hasNeighbourhood is False.
+    (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).write_bytes(orig_nb)
+    no_nb_manifest = {k: v for k, v in orig_manifest.items() if k != "hasNeighbourhood"}
+    (snap_dir / "manifest.json").write_text(
+        json.dumps(no_nb_manifest), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Unexpected snapshot file neighbourhood.bin"):
+        validate_snapshot_dir(snap_dir)
+
+    # 0-hex neighbourhood.bin rejected when hasNeighbourhood is True.
+    (snap_dir / "manifest.json").write_text(json.dumps(orig_manifest), encoding="utf-8")
+    (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).write_bytes(
+        serialize_neighbourhood_binary(NeighbourhoodTable.empty())
+    )
+    with pytest.raises(ValueError, match="contains 0 hexes"):
+        validate_snapshot_dir(snap_dir)
+
+    # All-no-data neighbourhood.bin (served_hexes == 0) fails validation.
+    walk_hex = read_walks_bin(snap_dir / "h3_walks.bin").hex_h3_indices[0]
+    (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).write_bytes(
+        serialize_neighbourhood_binary(
+            NeighbourhoodTable(
+                hex_h3_indices=(walk_hex,),
+                borough_name_idx=(0,),
+                outcode_idx=(0,),
+                council_tax_band_d_gbp=(0,),
+                park_walk_mins=(NO_DATA_U8,),
+                supermarket_walk_mins=(NO_DATA_U8,),
+                gym_walk_mins=(NO_DATA_U8,),
+                gigabit_pct=(NO_DATA_U8,),
+                median_download_mbps=(0,),
+                no2_ugm3_x10=(0,),
+                pm25_ugm3_x10=(0,),
+                string_table=("",),
+            )
+        )
+    )
+    with pytest.raises(ValueError, match="contains 0 served hexes"):
+        validate_snapshot_dir(snap_dir)
+
+    # Non-overlapping H3 cell rejected.
+    far_hex = h3.str_to_int(h3.latlng_to_cell(55.9533, -3.1883, 9))
+    (snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).write_bytes(
+        serialize_neighbourhood_binary(
+            NeighbourhoodTable(
+                hex_h3_indices=(far_hex,),
+                borough_name_idx=(1,),
+                outcode_idx=(0,),
+                council_tax_band_d_gbp=(1975,),
+                park_walk_mins=(NO_DATA_U8,),
+                supermarket_walk_mins=(NO_DATA_U8,),
+                gym_walk_mins=(NO_DATA_U8,),
+                gigabit_pct=(NO_DATA_U8,),
+                median_download_mbps=(0,),
+                no2_ugm3_x10=(245,),
+                pm25_ugm3_x10=(94,),
+                string_table=("", "Camden"),
+            )
+        )
+    )
+    with pytest.raises(ValueError, match="no overlapping H3 cells"):
+        validate_snapshot_dir(snap_dir)
+
+    # Conflicting and misplaced build_snapshot option guards.
+    dummy_nb = tmp_path / "dummy_nb.bin"
+    dummy_nb.write_bytes(orig_nb)
+    with pytest.raises(ValueError, match="--build-neighbourhood cannot be combined"):
+        build_snapshot(
+            out_dir=tmp_path / "conflict_nb",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_neighbourhood=True,
+            neighbourhood_bin_path=dummy_nb,
+        )
+    with pytest.raises(ValueError, match="require --build-neighbourhood"):
+        build_snapshot(
+            out_dir=tmp_path / "no_build_nb",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            neighbourhood_no2_source=nb_inputs["no2"],
+        )
+    with pytest.raises(ValueError, match="--neighbourhood-onspd.*is required"):
+        build_snapshot(
+            out_dir=tmp_path / "no_onspd_nb",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_neighbourhood=True,
+            neighbourhood_council_tax_source=nb_inputs["council_tax"],
+            neighbourhood_no2_source=nb_inputs["no2"],
+            neighbourhood_pm25_source=nb_inputs["pm25"],
+        )
+    assert read_neighbourhood_bin(dummy_nb).num_hexes > 0
+
+
+def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
+    tmp_path: Path,
+) -> None:
+    """Verify --build-neighbourhood covers walk, cycle, and bus hex union."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    walk_only_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    cycle_only_hex = h3.str_to_int(h3.latlng_to_cell(51.5200, -0.1050, 9))
+    bus_only_hex = h3.str_to_int(h3.latlng_to_cell(51.5450, -0.0550, 9))
+
+    walks_bin = tmp_path / "walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=(walk_only_hex,),
+            station_edge_offsets=(0, 1, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(3,),
+        ),
+        walks_bin,
+    )
+    cycles_bin = tmp_path / "cycles.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=tuple(sorted((walk_only_hex, cycle_only_hex))),
+            station_edge_offsets=(0, 2, 2),
+            edge_hex_ids=(0, 1),
+            edge_walk_mins=(2, 6),
+        ),
+        cycles_bin,
+    )
+    base_dir = tmp_path / "base_snap"
+    build_snapshot(
+        out_dir=base_dir,
+        stop_times_path=stop_times,
+        walks_bin_path=walks_bin,
+        snapshot_id="base",
+    )
+    buses_walks_bin = tmp_path / "buses_walks.bin"
+    write_walks_bin(
+        WalksTable(
+            hex_h3_indices=tuple(sorted((walk_only_hex, bus_only_hex))),
+            station_edge_offsets=(0, 2, 2),
+            edge_hex_ids=(0, 1),
+            edge_walk_mins=(3, 4),
+        ),
+        buses_walks_bin,
+    )
+
+    out_dir = tmp_path / "snap_all_modes_nb"
+    result = build_snapshot(
+        out_dir=out_dir,
+        stop_times_path=stop_times,
+        walks_bin_path=walks_bin,
+        cycles_bin_path=cycles_bin,
+        buses_timetable_bin_path=base_dir / "timetable.bin",
+        buses_walks_bin_path=buses_walks_bin,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="2026-12-28",
+    )
+
+    nb_table = read_neighbourhood_bin(out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE)
+    expected_union = {walk_only_hex, cycle_only_hex, bus_only_hex}
+    assert set(nb_table.hex_h3_indices) == expected_union
+    assert result.neighbourhood_num_hexes == len(expected_union)
+    assert result.neighbourhood_borough_hexes == 3
+    assert result.neighbourhood_council_tax_hexes == 3
+    assert result.neighbourhood_broadband_hexes == 3
+    assert result.neighbourhood_air_quality_hexes == 3
+
+
+def test_cli_snapshot_build_catches_neighbourhood_source_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Ensure snapshot build CLI maps NeighbourhoodSourceError to exit 1."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+
+    def raise_source_error(**_kwargs: Any) -> Any:
+        raise NeighbourhoodSourceError("upstream Defra 503")
+
+    monkeypatch.setattr(snapshot, "build_neighbourhood_snapshot", raise_source_error)
+    code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(stop_times),
+            "--osm",
+            str(osm),
+            "--build-neighbourhood",
+            "--out-dir",
+            str(tmp_path / "out_nb_err"),
+        ]
+    )
+    assert code == 1
+    assert "upstream Defra 503" in capsys.readouterr().err
+
+
+def test_build_snapshot_validates_local_neighbourhood_sources_upfront(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject missing local neighbourhood sources before expensive stages."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    def fail_if_called(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("expensive stage should not execute")
+
+    monkeypatch.setattr(snapshot, "build_timetable", fail_if_called)
+    monkeypatch.setattr(snapshot, "build_walks", fail_if_called)
+
+    with pytest.raises(ValueError, match="--neighbourhood-no2-source does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "out_missing_no2",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_neighbourhood=True,
+            neighbourhood_no2_source=tmp_path / "missing_no2.csv",
+            neighbourhood_pm25_source=nb_inputs["pm25"],
+        )
+
+    cache_file = tmp_path / "nb_cache_file"
+    cache_file.write_text("not-a-dir", encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="--neighbourhood-cache-dir must be a directory, got file"
+    ):
+        build_snapshot(
+            out_dir=tmp_path / "out_nb_file_cache",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_neighbourhood=True,
+            neighbourhood_no2_source=nb_inputs["no2"],
+            neighbourhood_pm25_source=nb_inputs["pm25"],
+            neighbourhood_cache_dir=cache_file,
+        )
+
+
+def test_build_snapshot_reuses_postcodes_and_osm_and_overrides_nb_osm(
+    tmp_path: Path,
+) -> None:
+    """Reuse --postcodes and --osm for neighbourhood and override OSM."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    # OSM extract with footways plus nearby supermarket and gym nodes.
+    osm_with_amenities = tmp_path / "amenities.osm"
+    osm_with_amenities.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <node id="3" lat="51.5282" lon="-0.1337"/>\n'
+        '  <node id="4" lat="51.5295" lon="-0.1337"/>\n'
+        '  <node id="101" lat="51.5309" lon="-0.1237">'
+        '<tag k="shop" v="supermarket"/></node>\n'
+        '  <node id="102" lat="51.5310" lon="-0.1236">'
+        '<tag k="leisure" v="fitness_centre"/></node>\n'
+        '  <way id="10"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        '  <way id="11"><nd ref="3"/><nd ref="4"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    # Postcodes CSV carrying both LSOA (for rents) and LAD (for borough).
+    postcodes_csv = tmp_path / "postcodes_with_lad.csv"
+    postcodes_csv.write_text(
+        "postcode,lat,lon,lsoa21cd,lad25cd\n"
+        "N1C 4AG,51.5308,-0.1238,E01000950,E09000007\n",
+        encoding="utf-8",
+    )
+    ons_rents_csv = tmp_path / "ons_rents.csv"
+    ons_rents_csv.write_text(
+        "lsoa21cd,median_rent_gbp\nE01000950,2400\n",
+        encoding="utf-8",
+    )
+
+    reused = build_snapshot(
+        out_dir=tmp_path / "snap_reuse",
+        stop_times_path=stop_times,
+        osm_path=osm_with_amenities,
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_rents_csv,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=None,
+        neighbourhood_osm_path=None,
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="nb-reuse",
+    )
+    assert reused.neighbourhood_borough_hexes > 0
+    assert reused.neighbourhood_council_tax_hexes > 0
+    assert reused.neighbourhood_supermarket_hexes > 0
+    assert reused.neighbourhood_gym_hexes > 0
+    assert "ONSPD" in reused.manifest.sources["neighbourhood"]
+    assert "OSM" in reused.manifest.sources["neighbourhood"]
+
+    # Explicit neighbourhood_osm_path overrides osm_path for amenities:
+    # osm_path has a supermarket only, while neighbourhood_osm_path has a gym.
+    osm_super_only = tmp_path / "super_only.osm"
+    osm_super_only.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <node id="101" lat="51.5309" lon="-0.1237">'
+        '<tag k="shop" v="supermarket"/></node>\n'
+        '  <way id="10"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    nb_osm_gym_only = tmp_path / "gym_only.osm"
+    nb_osm_gym_only.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="201" lat="51.5310" lon="-0.1236">'
+        '<tag k="leisure" v="fitness_centre"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    overridden = build_snapshot(
+        out_dir=tmp_path / "snap_nb_osm_override",
+        stop_times_path=stop_times,
+        osm_path=osm_super_only,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_osm_path=nb_osm_gym_only,
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="nb-override",
+    )
+    assert overridden.neighbourhood_gym_hexes > 0
+    assert overridden.neighbourhood_supermarket_hexes == 0
+    assert "OSM" in overridden.manifest.sources["neighbourhood"]
+
+
+def test_build_snapshot_multi_osm_warns_without_neighbourhood_osm(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Warn to stderr when multiple --osm extracts omit --neighbourhood-osm."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+    osm_first = _write_sample_osm(tmp_path / "first.osm")
+    osm_second = tmp_path / "second.osm"
+    osm_second.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="901" lat="51.5310" lon="-0.1236">'
+        '<tag k="leisure" v="fitness_centre"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    result = build_snapshot(
+        out_dir=tmp_path / "snap_multi_osm_nb",
+        stop_times_path=stop_times,
+        osm_path=(osm_first, osm_second),
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="multi-osm-nb",
+    )
+    err = capsys.readouterr().err
+    assert "2 --osm extracts provided without --neighbourhood-osm" in err
+    assert "first.osm" in err
+    assert result.neighbourhood_gym_hexes == 0
+
+
+def test_build_snapshot_warns_when_neighbourhood_onspd_omitted(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Warn to stderr naming skipped ONSPD layers when ONSPD is omitted."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    result = build_snapshot(
+        out_dir=tmp_path / "snap_nb_no_onspd",
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=None,
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        snapshot_id="nb-no-onspd",
+    )
+    err = capsys.readouterr().err
+    assert "warning:" in err
+    for layer in ("borough", "outcode", "council tax", "broadband"):
+        assert layer in err
+    assert result.manifest.has_neighbourhood is True
+    assert result.neighbourhood_borough_hexes == 0
+    assert result.neighbourhood_council_tax_hexes == 0
+    assert result.neighbourhood_broadband_hexes == 0
+    assert result.neighbourhood_air_quality_hexes > 0

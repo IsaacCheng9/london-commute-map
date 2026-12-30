@@ -51,6 +51,19 @@ from commute_etl.delays import (
     serialize_delays,
 )
 from commute_etl.hsp_delays import _resolve_hsp_parquet_files
+from commute_etl.neighbourhood import (
+    DEFAULT_BROADBAND_COVERAGE_URL,
+    DEFAULT_BROADBAND_PERFORMANCE_URL,
+    DEFAULT_COUNCIL_TAX_URL,
+    DEFAULT_NO2_URL,
+    DEFAULT_PM25_URL,
+    NO_DATA_U8,
+    NeighbourhoodSourceError,
+    NeighbourhoodTable,
+    build_neighbourhood_snapshot,
+    parse_neighbourhood_binary,
+    read_neighbourhood_bin,
+)
 from commute_etl.r2 import R2Store
 from commute_etl.rents import (
     RENTS_SCHEMA,
@@ -98,6 +111,7 @@ SNAPSHOT_BUSES_FILES: tuple[str, ...] = (
     SNAPSHOT_BUSES_WALKS_FILE,
 )
 SNAPSHOT_CRIME_FILE = "crime.bin"
+SNAPSHOT_NEIGHBOURHOOD_FILE = "neighbourhood.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
 
@@ -166,6 +180,8 @@ class SnapshotManifest:
             `h3_walks_buses.bin` are bundled (omitted from JSON when False).
         has_crime: Whether optional `crime.bin` is bundled (omitted from JSON
             when False).
+        has_neighbourhood: Whether optional `neighbourhood.bin` is bundled
+            (omitted from JSON when False).
     """
 
     schema_version: int
@@ -180,6 +196,7 @@ class SnapshotManifest:
     has_cycles: bool = False
     has_buses: bool = False
     has_crime: bool = False
+    has_neighbourhood: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the manifest to its camelCase Schema v1 JSON dict."""
@@ -201,6 +218,8 @@ class SnapshotManifest:
             payload["hasBuses"] = True
         if self.has_crime:
             payload["hasCrime"] = True
+        if self.has_neighbourhood:
+            payload["hasNeighbourhood"] = True
         return payload
 
 
@@ -237,6 +256,15 @@ class ValidatedSnapshot:
     crime_served_hexes: int = 0
     crime_months_covered: int = 0
     crime_latest_year_month: int = 0
+    neighbourhood_num_hexes: int = 0
+    neighbourhood_served_hexes: int = 0
+    neighbourhood_borough_hexes: int = 0
+    neighbourhood_council_tax_hexes: int = 0
+    neighbourhood_park_hexes: int = 0
+    neighbourhood_supermarket_hexes: int = 0
+    neighbourhood_gym_hexes: int = 0
+    neighbourhood_broadband_hexes: int = 0
+    neighbourhood_air_quality_hexes: int = 0
 
     @property
     def total_bytes(self) -> int:
@@ -271,6 +299,7 @@ def _ordered_snapshot_files(
     *,
     include_buses: bool = False,
     include_crime: bool = False,
+    include_neighbourhood: bool = False,
 ) -> tuple[str, ...]:
     """Return snapshot filenames ordered with binaries before manifest.json."""
     files = list(SNAPSHOT_BINARY_FILES)
@@ -280,8 +309,81 @@ def _ordered_snapshot_files(
         files.extend(SNAPSHOT_BUSES_FILES)
     if include_crime:
         files.append(SNAPSHOT_CRIME_FILE)
+    if include_neighbourhood:
+        files.append(SNAPSHOT_NEIGHBOURHOOD_FILE)
     files.append(SNAPSHOT_MANIFEST_FILE)
     return tuple(files)
+
+
+def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
+    """Count served hexes and per-layer coverage in a NeighbourhoodTable."""
+    served = 0
+    borough = 0
+    council_tax = 0
+    park = 0
+    supermarket = 0
+    gym = 0
+    broadband = 0
+    air_quality = 0
+    for idx in range(table.num_hexes):
+        has_borough = table.borough_name_idx[idx] > 0
+        has_outcode = table.outcode_idx[idx] > 0
+        has_ct = table.council_tax_band_d_gbp[idx] > 0
+        has_park = table.park_walk_mins[idx] != NO_DATA_U8
+        has_super = table.supermarket_walk_mins[idx] != NO_DATA_U8
+        has_gym = table.gym_walk_mins[idx] != NO_DATA_U8
+        has_bb = (
+            table.gigabit_pct[idx] != NO_DATA_U8 or table.median_download_mbps[idx] > 0
+        )
+        has_aq = table.no2_ugm3_x10[idx] > 0 or table.pm25_ugm3_x10[idx] > 0
+        borough += int(has_borough)
+        council_tax += int(has_ct)
+        park += int(has_park)
+        supermarket += int(has_super)
+        gym += int(has_gym)
+        broadband += int(has_bb)
+        air_quality += int(has_aq)
+        if (
+            has_borough
+            or has_outcode
+            or has_ct
+            or has_park
+            or has_super
+            or has_gym
+            or has_bb
+            or has_aq
+        ):
+            served += 1
+    return {
+        "served_hexes": served,
+        "borough_hexes": borough,
+        "council_tax_hexes": council_tax,
+        "park_hexes": park,
+        "supermarket_hexes": supermarket,
+        "gym_hexes": gym,
+        "broadband_hexes": broadband,
+        "air_quality_hexes": air_quality,
+    }
+
+
+def _format_neighbourhood_source_attribution(counts: Mapping[str, int]) -> str:
+    """Build a concise provenance label for populated neighbourhood layers."""
+    parts: list[str] = []
+    if counts["borough_hexes"] > 0:
+        parts.append("ONSPD")
+    if counts["council_tax_hexes"] > 0:
+        parts.append("MHCLG Council Tax")
+    if (
+        counts["park_hexes"] > 0
+        or counts["supermarket_hexes"] > 0
+        or counts["gym_hexes"] > 0
+    ):
+        parts.append("OSM")
+    if counts["broadband_hexes"] > 0:
+        parts.append("Ofcom Connected Nations")
+    if counts["air_quality_hexes"] > 0:
+        parts.append("Defra PCM")
+    return " + ".join(parts) if parts else "LCMN v1 neighbourhood"
 
 
 def validate_snapshot_id(snapshot_id: str) -> str:
@@ -820,6 +922,15 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             raise ValueError("Invalid snapshot manifest: 'hasCrime' must be a boolean")
         has_crime = raw_has_crime
 
+    has_neighbourhood = False
+    if "hasNeighbourhood" in raw:
+        raw_has_neighbourhood = raw["hasNeighbourhood"]
+        if not isinstance(raw_has_neighbourhood, bool):
+            raise ValueError(
+                "Invalid snapshot manifest: 'hasNeighbourhood' must be a boolean"
+            )
+        has_neighbourhood = raw_has_neighbourhood
+
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
         snapshot_id=snapshot_id,
@@ -833,6 +944,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         has_cycles=has_cycles,
         has_buses=has_buses,
         has_crime=has_crime,
+        has_neighbourhood=has_neighbourhood,
     )
 
 
@@ -843,8 +955,9 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin`
     (LCMR v1/v2/v3), `manifest.json` (Schema v1), optional `h3_cycles.bin`
     (LCMW v1), optional `timetable_buses.bin` (LCMT v1) +
-    `h3_walks_buses.bin` (LCMW v1), and optional `crime.bin` (LCMC v1), and
-    verifies cross-file consistency:
+    `h3_walks_buses.bin` (LCMW v1), optional `crime.bin` (LCMC v1), and
+    optional `neighbourhood.bin` (LCMN v1), and verifies cross-file
+    consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
       - `manifest.hexes == len(walks.hex_h3_indices)`
@@ -862,6 +975,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         present, `crime.num_hexes > 0`, `crime.served_hexes > 0`, and
         at least one H3 cell overlaps `h3_walks.bin` when
         `walks.num_hexes > 0`
+      - `neighbourhood.bin` presence matches `manifest.has_neighbourhood`
+        (`hasNeighbourhood`); when present, `neighbourhood.num_hexes > 0`,
+        at least one hex has populated data, and at least one H3 cell overlaps
+        `h3_walks.bin` when `walks.num_hexes > 0`
 
     Args:
         snapshot_dir: Directory containing the snapshot files.
@@ -1085,6 +1202,61 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         crime_months_covered = crime_table.months_covered
         crime_latest_year_month = crime_table.latest_year_month
 
+    nb_path = snapshot_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
+    nb_present = nb_path.exists() or nb_path.is_symlink()
+    if manifest.has_neighbourhood and not nb_present:
+        raise ValueError(
+            "Missing required snapshot file when manifest hasNeighbourhood "
+            f"is true: {nb_path}"
+        )
+    if not manifest.has_neighbourhood and nb_present:
+        raise ValueError(
+            f"Unexpected snapshot file {SNAPSHOT_NEIGHBOURHOOD_FILE} present "
+            f"while manifest hasNeighbourhood is false: {nb_path}"
+        )
+
+    nb_num_hexes = 0
+    nb_counts = {
+        "served_hexes": 0,
+        "borough_hexes": 0,
+        "council_tax_hexes": 0,
+        "park_hexes": 0,
+        "supermarket_hexes": 0,
+        "gym_hexes": 0,
+        "broadband_hexes": 0,
+        "air_quality_hexes": 0,
+    }
+    if nb_present:
+        if not nb_path.is_file():
+            raise ValueError(f"Snapshot artefact is not a regular file: {nb_path}")
+        nb_payload = nb_path.read_bytes()
+        nb_table = parse_neighbourhood_binary(nb_payload)
+        if nb_table.num_hexes == 0:
+            raise ValueError(
+                f"{SNAPSHOT_NEIGHBOURHOOD_FILE} contains 0 hexes while "
+                "manifest hasNeighbourhood is true"
+            )
+        nb_counts = _count_neighbourhood_layers(nb_table)
+        if nb_counts["served_hexes"] == 0:
+            raise ValueError(
+                f"{SNAPSHOT_NEIGHBOURHOOD_FILE} contains 0 served hexes while "
+                "manifest hasNeighbourhood is true"
+            )
+        if walks_table.num_hexes > 0 and not (
+            set(nb_table.hex_h3_indices) & set(walks_table.hex_h3_indices)
+        ):
+            raise ValueError(
+                f"{SNAPSHOT_NEIGHBOURHOOD_FILE} has no overlapping H3 cells "
+                "with h3_walks.bin"
+            )
+        files[SNAPSHOT_NEIGHBOURHOOD_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_NEIGHBOURHOOD_FILE,
+            path=nb_path,
+            size_bytes=len(nb_payload),
+            sha256=hashlib.sha256(nb_payload).hexdigest(),
+        )
+        nb_num_hexes = nb_table.num_hexes
+
     return ValidatedSnapshot(
         snapshot_dir=snapshot_dir,
         manifest=manifest,
@@ -1105,6 +1277,15 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         crime_served_hexes=crime_served_hexes,
         crime_months_covered=crime_months_covered,
         crime_latest_year_month=crime_latest_year_month,
+        neighbourhood_num_hexes=nb_num_hexes,
+        neighbourhood_served_hexes=nb_counts["served_hexes"],
+        neighbourhood_borough_hexes=nb_counts["borough_hexes"],
+        neighbourhood_council_tax_hexes=nb_counts["council_tax_hexes"],
+        neighbourhood_park_hexes=nb_counts["park_hexes"],
+        neighbourhood_supermarket_hexes=nb_counts["supermarket_hexes"],
+        neighbourhood_gym_hexes=nb_counts["gym_hexes"],
+        neighbourhood_broadband_hexes=nb_counts["broadband_hexes"],
+        neighbourhood_air_quality_hexes=nb_counts["air_quality_hexes"],
     )
 
 
@@ -1247,6 +1428,17 @@ def build_snapshot(
     crime_cache_dir: Path | None = None,
     crime_months: int = DEFAULT_CRIME_MONTHS,
     crime_inputs: CrimeSourceData | None = None,
+    neighbourhood_bin_path: Path | None = None,
+    build_neighbourhood: bool = False,
+    neighbourhood_onspd_path: Path | None = None,
+    neighbourhood_osm_path: Path | None = None,
+    neighbourhood_council_tax_source: str | Path | None = None,
+    neighbourhood_no2_source: str | Path | None = None,
+    neighbourhood_pm25_source: str | Path | None = None,
+    neighbourhood_broadband_coverage_source: str | Path | None = None,
+    neighbourhood_broadband_performance_source: str | Path | None = None,
+    neighbourhood_cache_dir: Path | None = None,
+    neighbourhood_client: httpx.Client | None = None,
     snapshot_id: str | None = None,
     modes: Sequence[str] | None = None,
     coverage_note: str | None = None,
@@ -1258,9 +1450,10 @@ def build_snapshot(
     Stages all intermediate files and final artefacts (`timetable.bin`,
     `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional
     `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin`, optional
-    `crime.bin`, and `manifest.json`) in a temporary directory inside
-    `out_dir`, validates the complete bundle, and atomically replaces the
-    output files so partial builds never corrupt `out_dir`.
+    `crime.bin`, optional `neighbourhood.bin`, and `manifest.json`) in a
+    temporary directory inside `out_dir`, validates the complete bundle, and
+    atomically replaces the output files so partial builds never corrupt
+    `out_dir`.
 
     Manifest count semantics:
       - `stations`: distinct physical stations parsed from `h3_walks.bin`
@@ -1273,6 +1466,8 @@ def build_snapshot(
       - `hasBuses`: present and true only when `timetable_buses.bin` and
         `h3_walks_buses.bin` are included.
       - `hasCrime`: present and true only when `crime.bin` is included.
+      - `hasNeighbourhood`: present and true only when `neighbourhood.bin` is
+        included.
 
     Args:
         out_dir: Destination directory for the snapshot artefacts.
@@ -1338,6 +1533,31 @@ def build_snapshot(
         crime_inputs: Optional pre-validated `CrimeSourceData` from
             `load_crime_inputs` to avoid reloading sources during
             `build_crime`.
+        neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`
+            (LCMN v1) to copy and validate (mutually exclusive with
+            `build_neighbourhood`).
+        build_neighbourhood: Build optional `neighbourhood.bin` from public
+            London datasets over the union of walk, cycle, and bus H3 hexes.
+        neighbourhood_onspd_path: Optional ONSPD CSV/ZIP/Parquet path used
+            when `build_neighbourhood` is True (falls back to
+            `postcodes_path` when omitted).
+        neighbourhood_osm_path: Optional OSM PBF/XML path used for amenities
+            when `build_neighbourhood` is True (falls back to first `osm_path`
+            when omitted).
+        neighbourhood_council_tax_source: Optional MHCLG Council Tax ODS/CSV
+            path or URL when `build_neighbourhood` is True.
+        neighbourhood_no2_source: Optional Defra PCM NO2 CSV path or URL when
+            `build_neighbourhood` is True.
+        neighbourhood_pm25_source: Optional Defra PCM PM2.5 CSV path or URL
+            when `build_neighbourhood` is True.
+        neighbourhood_broadband_coverage_source: Optional Ofcom coverage
+            ZIP/CSV path or URL when `build_neighbourhood` is True.
+        neighbourhood_broadband_performance_source: Optional Ofcom performance
+            ZIP/CSV path or URL when `build_neighbourhood` is True.
+        neighbourhood_cache_dir: Optional local cache directory for remote
+            neighbourhood downloads when `build_neighbourhood` is True.
+        neighbourhood_client: Optional httpx.Client injected into
+            `build_neighbourhood_snapshot` when `build_neighbourhood` is True.
         snapshot_id: Optional safe version slug; defaults to UTC `YYYY-MM-DD`.
         modes: Optional transit mode labels; derived from built routes if None.
         coverage_note: Optional human-readable manifest coverage summary.
@@ -1351,6 +1571,7 @@ def build_snapshot(
         TypeError: If `osm_path` is a string/bytes or contains non-Path items.
         FileNotFoundError: If an OSM file path does not exist.
         CrimeSourceError: If a remote crime or population source fails.
+        NeighbourhoodSourceError: If a remote neighbourhood source fails.
         ValueError: If options are invalid, conflicting, or any artefact fails
             validation.
     """
@@ -1454,6 +1675,64 @@ def build_snapshot(
             "--crime-months, and crime_inputs require --build-crime"
         )
 
+    # Validate optional neighbourhood inputs.
+    if build_neighbourhood and neighbourhood_bin_path is not None:
+        raise ValueError(
+            "--build-neighbourhood cannot be combined with --neighbourhood-bin"
+        )
+    if not build_neighbourhood and any(
+        val is not None
+        for val in (
+            neighbourhood_onspd_path,
+            neighbourhood_osm_path,
+            neighbourhood_council_tax_source,
+            neighbourhood_no2_source,
+            neighbourhood_pm25_source,
+            neighbourhood_broadband_coverage_source,
+            neighbourhood_broadband_performance_source,
+            neighbourhood_cache_dir,
+            neighbourhood_client,
+        )
+    ):
+        raise ValueError(
+            "--neighbourhood-onspd, --neighbourhood-osm, "
+            "--neighbourhood-council-tax-source, --neighbourhood-no2-source, "
+            "--neighbourhood-pm25-source, "
+            "--neighbourhood-broadband-coverage-source, "
+            "--neighbourhood-broadband-performance-source, "
+            "--neighbourhood-cache-dir, and neighbourhood_client require "
+            "--build-neighbourhood"
+        )
+    effective_nb_onspd = (
+        neighbourhood_onspd_path
+        if neighbourhood_onspd_path is not None
+        else postcodes_path
+    )
+    if build_neighbourhood and effective_nb_onspd is None:
+        explicit_onspd_sources = [
+            flag
+            for flag, val in (
+                (
+                    "--neighbourhood-council-tax-source",
+                    neighbourhood_council_tax_source,
+                ),
+                (
+                    "--neighbourhood-broadband-coverage-source",
+                    neighbourhood_broadband_coverage_source,
+                ),
+                (
+                    "--neighbourhood-broadband-performance-source",
+                    neighbourhood_broadband_performance_source,
+                ),
+            )
+            if val is not None
+        ]
+        if explicit_onspd_sources:
+            raise ValueError(
+                "--neighbourhood-onspd (or --postcodes) is required when "
+                f"specifying {', '.join(explicit_onspd_sources)}"
+            )
+
     timestamp = (
         datetime.now(UTC) if built_at_utc is None else built_at_utc.astimezone(UTC)
     )
@@ -1476,6 +1755,7 @@ def build_snapshot(
             SNAPSHOT_CYCLES_FILE,
             *SNAPSHOT_BUSES_FILES,
             SNAPSHOT_CRIME_FILE,
+            SNAPSHOT_NEIGHBOURHOOD_FILE,
         )
     ]
     for target in target_outputs:
@@ -1499,6 +1779,9 @@ def build_snapshot(
         ("--ppd", ppd_path),
         ("--rents-bin", rents_bin_path),
         ("--crime-bin", crime_bin_path),
+        ("--neighbourhood-bin", neighbourhood_bin_path),
+        ("--neighbourhood-onspd", neighbourhood_onspd_path),
+        ("--neighbourhood-osm", neighbourhood_osm_path),
     ):
         if path is not None:
             _require_input_file(path, label)
@@ -1551,6 +1834,37 @@ def build_snapshot(
                 f"--crime-cache-dir must be a directory, got file: {crime_cache_dir}"
             )
 
+    if build_neighbourhood:
+        for label, src in (
+            (
+                "--neighbourhood-council-tax-source",
+                neighbourhood_council_tax_source,
+            ),
+            ("--neighbourhood-no2-source", neighbourhood_no2_source),
+            ("--neighbourhood-pm25-source", neighbourhood_pm25_source),
+            (
+                "--neighbourhood-broadband-coverage-source",
+                neighbourhood_broadband_coverage_source,
+            ),
+            (
+                "--neighbourhood-broadband-performance-source",
+                neighbourhood_broadband_performance_source,
+            ),
+        ):
+            if src is not None and not _is_http_url(src):
+                src_path = Path(src)
+                _require_input_file(src_path, label)
+                single_file_inputs.append((label, src_path))
+        if (
+            neighbourhood_cache_dir is not None
+            and neighbourhood_cache_dir.exists()
+            and not neighbourhood_cache_dir.is_dir()
+        ):
+            raise ValueError(
+                "--neighbourhood-cache-dir must be a directory, got file: "
+                f"{neighbourhood_cache_dir}"
+            )
+
     for target in target_outputs:
         for _, input_path in single_file_inputs:
             if _is_same_file(target, input_path):
@@ -1572,6 +1886,7 @@ def build_snapshot(
         staged_buses_walks = stage_dir / SNAPSHOT_BUSES_WALKS_FILE
         staged_rents = stage_dir / "rents.bin"
         staged_crime = stage_dir / SNAPSHOT_CRIME_FILE
+        staged_neighbourhood = stage_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
         # 1. Build or emit delays.bin (appending calibrated bus profiles when
@@ -1794,10 +2109,88 @@ def build_snapshot(
             shutil.copyfile(crime_bin_path, staged_crime)
             crime_table = read_crime_bin(staged_crime)
 
+        # 4c. Build or copy and validate optional neighbourhood.bin.
+        neighbourhood_table: NeighbourhoodTable | None = None
+        if build_neighbourhood:
+            if (
+                neighbourhood_osm_path is None
+                and osm_paths is not None
+                and len(osm_paths) > 1
+            ):
+                print(
+                    f"warning: {len(osm_paths)} --osm extracts provided "
+                    "without --neighbourhood-osm; using only the first "
+                    f"extract ({osm_paths[0].name}) for neighbourhood "
+                    "amenities",
+                    file=sys.stderr,
+                )
+            effective_nb_osm = (
+                neighbourhood_osm_path
+                if neighbourhood_osm_path is not None
+                else (osm_paths[0] if osm_paths is not None else None)
+            )
+            if effective_nb_onspd is not None:
+                resolved_ct_source: str | Path | None = (
+                    neighbourhood_council_tax_source
+                    if neighbourhood_council_tax_source is not None
+                    else DEFAULT_COUNCIL_TAX_URL
+                )
+                resolved_bb_cov_source: str | Path | None = (
+                    neighbourhood_broadband_coverage_source
+                    if neighbourhood_broadband_coverage_source is not None
+                    else DEFAULT_BROADBAND_COVERAGE_URL
+                )
+                resolved_bb_perf_source: str | Path | None = (
+                    neighbourhood_broadband_performance_source
+                    if neighbourhood_broadband_performance_source is not None
+                    else DEFAULT_BROADBAND_PERFORMANCE_URL
+                )
+            else:
+                print(
+                    "warning: --neighbourhood-onspd (and --postcodes) "
+                    "omitted; skipping borough, outcode, council tax, and "
+                    "broadband layers in neighbourhood.bin",
+                    file=sys.stderr,
+                )
+                resolved_ct_source = None
+                resolved_bb_cov_source = None
+                resolved_bb_perf_source = None
+
+            nb_result = build_neighbourhood_snapshot(
+                out_path=staged_neighbourhood,
+                walks_path=staged_walks,
+                buses_walks_path=(
+                    staged_buses_walks if buses_walks_table is not None else None
+                ),
+                cycles_walks_path=(staged_cycles if cycles_table is not None else None),
+                council_tax_source=resolved_ct_source,
+                onspd_path=effective_nb_onspd,
+                osm_path=effective_nb_osm,
+                no2_source=(
+                    neighbourhood_no2_source
+                    if neighbourhood_no2_source is not None
+                    else DEFAULT_NO2_URL
+                ),
+                pm25_source=(
+                    neighbourhood_pm25_source
+                    if neighbourhood_pm25_source is not None
+                    else DEFAULT_PM25_URL
+                ),
+                broadband_coverage_source=resolved_bb_cov_source,
+                broadband_performance_source=resolved_bb_perf_source,
+                cache_dir=neighbourhood_cache_dir,
+                client=neighbourhood_client,
+            )
+            neighbourhood_table = nb_result.table
+        elif neighbourhood_bin_path is not None:
+            shutil.copyfile(neighbourhood_bin_path, staged_neighbourhood)
+            neighbourhood_table = read_neighbourhood_bin(staged_neighbourhood)
+
         # 5. Build manifest.json from counts parsed from written binaries.
         include_cycles = cycles_table is not None
         include_buses = buses_timetable_header is not None
         include_crime = crime_table is not None
+        include_neighbourhood = neighbourhood_table is not None
         manifest_sources = dict(cleaned_sources)
         if crime_table is not None and "crime" not in manifest_sources:
             latest_crime_ym = (
@@ -1808,6 +2201,11 @@ def build_snapshot(
             manifest_sources["crime"] = (
                 f"data.police.uk + ONS Census 2021 TS001 "
                 f"({crime_table.months_covered}m ending {latest_crime_ym})"
+            )
+        if neighbourhood_table is not None and "neighbourhood" not in manifest_sources:
+            nb_layer_counts = _count_neighbourhood_layers(neighbourhood_table)
+            manifest_sources["neighbourhood"] = (
+                _format_neighbourhood_source_attribution(nb_layer_counts)
             )
         all_route_modes = set(timetable_header.route_modes)
         if buses_timetable_header is not None:
@@ -1835,6 +2233,7 @@ def build_snapshot(
             has_cycles=include_cycles,
             has_buses=include_buses,
             has_crime=include_crime,
+            has_neighbourhood=include_neighbourhood,
         )
         staged_manifest.write_text(
             json.dumps(manifest.to_dict(), indent=2) + "\n",
@@ -1850,6 +2249,7 @@ def build_snapshot(
             include_cycles,
             include_buses=include_buses,
             include_crime=include_crime,
+            include_neighbourhood=include_neighbourhood,
         ):
             os.replace(stage_dir / filename, out_dir / filename)
         if not include_cycles:
@@ -1859,6 +2259,8 @@ def build_snapshot(
                 (out_dir / bus_filename).unlink(missing_ok=True)
         if not include_crime:
             (out_dir / SNAPSHOT_CRIME_FILE).unlink(missing_ok=True)
+        if not include_neighbourhood:
+            (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).unlink(missing_ok=True)
 
     final_files = {
         filename: SnapshotFileInfo(
@@ -1889,6 +2291,21 @@ def build_snapshot(
         crime_served_hexes=staged_validated.crime_served_hexes,
         crime_months_covered=staged_validated.crime_months_covered,
         crime_latest_year_month=staged_validated.crime_latest_year_month,
+        neighbourhood_num_hexes=staged_validated.neighbourhood_num_hexes,
+        neighbourhood_served_hexes=staged_validated.neighbourhood_served_hexes,
+        neighbourhood_borough_hexes=staged_validated.neighbourhood_borough_hexes,
+        neighbourhood_council_tax_hexes=(
+            staged_validated.neighbourhood_council_tax_hexes
+        ),
+        neighbourhood_park_hexes=staged_validated.neighbourhood_park_hexes,
+        neighbourhood_supermarket_hexes=(
+            staged_validated.neighbourhood_supermarket_hexes
+        ),
+        neighbourhood_gym_hexes=staged_validated.neighbourhood_gym_hexes,
+        neighbourhood_broadband_hexes=staged_validated.neighbourhood_broadband_hexes,
+        neighbourhood_air_quality_hexes=(
+            staged_validated.neighbourhood_air_quality_hexes
+        ),
     )
 
 
@@ -1937,6 +2354,7 @@ def _build_upload_plan(
         SNAPSHOT_CYCLES_FILE in validated.files,
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in validated.files,
         include_crime=SNAPSHOT_CRIME_FILE in validated.files,
+        include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in validated.files,
     )
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
@@ -1969,10 +2387,10 @@ def publish_snapshot(
     Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
-    When publishing a snapshot without cycles, buses, or crime, deletes any
-    stale `h3_cycles.bin`, `timetable_buses.bin`, `h3_walks_buses.bin`, and
-    `crime.bin` objects under the target prefix(es) after all uploads and size
-    checks complete.
+    When publishing a snapshot without cycles, buses, crime, or neighbourhood,
+    deletes any stale `h3_cycles.bin`, `timetable_buses.bin`,
+    `h3_walks_buses.bin`, `crime.bin`, and `neighbourhood.bin` objects under
+    the target prefix(es) after all uploads and size checks complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -2043,6 +2461,10 @@ def publish_snapshot(
         stale_keys.extend(
             f"{base_key}/{SNAPSHOT_CRIME_FILE}" for base_key, _ in targets
         )
+    if not validated.manifest.has_neighbourhood:
+        stale_keys.extend(
+            f"{base_key}/{SNAPSHOT_NEIGHBOURHOOD_FILE}" for base_key, _ in targets
+        )
     if stale_keys:
         active_store.delete_keys(stale_keys)
 
@@ -2104,6 +2526,20 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             population_source=args.population_source,
             crime_cache_dir=args.crime_cache_dir,
             crime_months=args.crime_months,
+            neighbourhood_bin_path=args.neighbourhood_bin,
+            build_neighbourhood=args.build_neighbourhood,
+            neighbourhood_onspd_path=args.neighbourhood_onspd,
+            neighbourhood_osm_path=args.neighbourhood_osm,
+            neighbourhood_council_tax_source=args.neighbourhood_council_tax_source,
+            neighbourhood_no2_source=args.neighbourhood_no2_source,
+            neighbourhood_pm25_source=args.neighbourhood_pm25_source,
+            neighbourhood_broadband_coverage_source=(
+                args.neighbourhood_broadband_coverage_source
+            ),
+            neighbourhood_broadband_performance_source=(
+                args.neighbourhood_broadband_performance_source
+            ),
+            neighbourhood_cache_dir=args.neighbourhood_cache_dir,
             snapshot_id=args.snapshot_id,
             modes=args.modes,
             coverage_note=args.coverage_note,
@@ -2114,6 +2550,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         return 2
     except (
         CrimeSourceError,
+        NeighbourhoodSourceError,
         httpx.HTTPError,
         zipfile.BadZipFile,
         zlib.error,
@@ -2136,17 +2573,24 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         if result.manifest.has_crime
         else ""
     )
+    neighbourhood_summary = (
+        f", {result.neighbourhood_served_hexes}/"
+        f"{result.neighbourhood_num_hexes} neighbourhood hexes"
+        if result.manifest.has_neighbourhood
+        else ""
+    )
     print(
         f"Built snapshot {result.manifest.snapshot_id} -> {result.snapshot_dir}: "
         f"{result.manifest.stations} stations, {result.manifest.hexes} hexes, "
         f"{result.manifest.delay_profiles} delay profiles, "
         f"{result.rents_num_hexes} rent hexes{cycles_summary}{buses_summary}"
-        f"{crime_summary} ({result.total_bytes} bytes total)"
+        f"{crime_summary}{neighbourhood_summary} ({result.total_bytes} bytes total)"
     )
     for filename in _ordered_snapshot_files(
         SNAPSHOT_CYCLES_FILE in result.files,
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in result.files,
         include_crime=SNAPSHOT_CRIME_FILE in result.files,
+        include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in result.files,
     ):
         info = result.files[filename]
         print(f"  {filename}: {info.size_bytes} bytes sha256={info.sha256}")
@@ -2203,7 +2647,8 @@ def register_snapshot_commands(subparsers: Any) -> None:
             "Build self-contained v1 snapshot directories (timetable.bin, "
             "delays.bin, h3_walks.bin, optional h3_cycles.bin, optional "
             "timetable_buses.bin and h3_walks_buses.bin, rents.bin, optional "
-            "crime.bin, manifest.json) and publish them to Cloudflare R2."
+            "crime.bin, optional neighbourhood.bin, manifest.json) and "
+            "publish them to Cloudflare R2."
         ),
     )
     snapshot_parser.set_defaults(
@@ -2217,8 +2662,9 @@ def register_snapshot_commands(subparsers: Any) -> None:
         description=(
             "Build timetable.bin, delays.bin, h3_walks.bin, optional "
             "h3_cycles.bin, optional timetable_buses.bin and "
-            "h3_walks_buses.bin, rents.bin, optional crime.bin, and "
-            "manifest.json in one validated snapshot directory."
+            "h3_walks_buses.bin, rents.bin, optional crime.bin, optional "
+            "neighbourhood.bin, and manifest.json in one validated snapshot "
+            "directory."
         ),
     )
     build_parser.add_argument(
@@ -2461,6 +2907,74 @@ def register_snapshot_commands(subparsers: Any) -> None:
             "Calendar months to aggregate for --build-crime "
             f"(default: {DEFAULT_CRIME_MONTHS})."
         ),
+    )
+    build_parser.add_argument(
+        "--neighbourhood-bin",
+        type=Path,
+        default=None,
+        help="Optional pre-built neighbourhood.bin (LCMN v1) to copy and validate.",
+    )
+    build_parser.add_argument(
+        "--build-neighbourhood",
+        action="store_true",
+        help=(
+            "Build optional neighbourhood.bin (LCMN v1) from public London "
+            "datasets (mutually exclusive with --neighbourhood-bin)."
+        ),
+    )
+    build_parser.add_argument(
+        "--neighbourhood-onspd",
+        type=Path,
+        default=None,
+        help=(
+            "Optional ONSPD CSV/ZIP/Parquet path for --build-neighbourhood "
+            "(defaults to --postcodes when omitted)."
+        ),
+    )
+    build_parser.add_argument(
+        "--neighbourhood-osm",
+        type=Path,
+        default=None,
+        help=(
+            "Optional OSM PBF/XML path for --build-neighbourhood amenities "
+            "(defaults to the first --osm extract when omitted)."
+        ),
+    )
+    build_parser.add_argument(
+        "--neighbourhood-council-tax-source",
+        type=str,
+        default=None,
+        help="Optional MHCLG Council Tax ODS/CSV or URL for --build-neighbourhood.",
+    )
+    build_parser.add_argument(
+        "--neighbourhood-no2-source",
+        type=str,
+        default=None,
+        help="Optional Defra PCM NO2 CSV or URL for --build-neighbourhood.",
+    )
+    build_parser.add_argument(
+        "--neighbourhood-pm25-source",
+        type=str,
+        default=None,
+        help="Optional Defra PCM PM2.5 CSV or URL for --build-neighbourhood.",
+    )
+    build_parser.add_argument(
+        "--neighbourhood-broadband-coverage-source",
+        type=str,
+        default=None,
+        help="Optional Ofcom coverage ZIP/CSV or URL for --build-neighbourhood.",
+    )
+    build_parser.add_argument(
+        "--neighbourhood-broadband-performance-source",
+        type=str,
+        default=None,
+        help="Optional Ofcom performance ZIP/CSV or URL for --build-neighbourhood.",
+    )
+    build_parser.add_argument(
+        "--neighbourhood-cache-dir",
+        type=Path,
+        default=None,
+        help="Optional cache dir for remote downloads during --build-neighbourhood.",
     )
 
     build_parser.add_argument(

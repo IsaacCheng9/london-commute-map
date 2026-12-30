@@ -1086,6 +1086,16 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "population_source": None,
         "crime_cache_dir": None,
         "crime_months": 12,
+        "neighbourhood_bin_path": None,
+        "build_neighbourhood": False,
+        "neighbourhood_onspd_path": None,
+        "neighbourhood_osm_path": None,
+        "neighbourhood_council_tax_source": None,
+        "neighbourhood_no2_source": None,
+        "neighbourhood_pm25_source": None,
+        "neighbourhood_broadband_coverage_source": None,
+        "neighbourhood_broadband_performance_source": None,
+        "neighbourhood_cache_dir": None,
         "snapshot_id": "2026-12-28",
         "modes": ["Tube", "DLR"],
         "coverage_note": "Custom note",
@@ -1211,6 +1221,16 @@ def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
         "population_source": None,
         "crime_cache_dir": None,
         "crime_months": 12,
+        "neighbourhood_bin_path": None,
+        "build_neighbourhood": False,
+        "neighbourhood_onspd_path": None,
+        "neighbourhood_osm_path": None,
+        "neighbourhood_council_tax_source": None,
+        "neighbourhood_no2_source": None,
+        "neighbourhood_pm25_source": None,
+        "neighbourhood_broadband_coverage_source": None,
+        "neighbourhood_broadband_performance_source": None,
+        "neighbourhood_cache_dir": None,
         "snapshot_id": "2027-01-19",
         "modes": None,
         "coverage_note": None,
@@ -1700,6 +1720,171 @@ def test_main_snapshot_build_dispatches_crime_flags(
     )
     assert code_conflict == 2
     assert "--build-crime cannot be combined" in capsys.readouterr().err
+
+
+def test_main_snapshot_build_dispatches_neighbourhood_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch neighbourhood flags and print summary and SHA-256 digest."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded_calls: list[dict[str, Any]] = []
+    out_dir = tmp_path / "snap_nb"
+
+    def fake_build_snapshot(**kwargs: Any) -> snapshot.ValidatedSnapshot:
+        recorded_calls.append(kwargs)
+        file_names = (
+            *snapshot.SNAPSHOT_BINARY_FILES,
+            snapshot.SNAPSHOT_NEIGHBOURHOOD_FILE,
+            "manifest.json",
+        )
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=out_dir / name,
+                size_bytes=(64 if name == snapshot.SNAPSHOT_NEIGHBOURHOOD_FILE else 32),
+                sha256="e" * 64,
+            )
+            for name in file_names
+        }
+        return snapshot.ValidatedSnapshot(
+            snapshot_dir=out_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2026-12-28",
+                built_at_utc="2026-12-28T23:00:00Z",
+                modes=("Tube", "DLR"),
+                coverage_note="Tube & DLR",
+                stations=4,
+                hexes=10,
+                delay_profiles=0,
+                has_neighbourhood=True,
+            ),
+            timetable=snapshot.TimetableHeader(8, 2, 2, 4, 4, 4, 4, (0, 3)),
+            walks_num_stations=4,
+            walks_num_hexes=10,
+            walks_num_edges=12,
+            delays_num_profiles=0,
+            rents_num_hexes=0,
+            files=files,
+            neighbourhood_num_hexes=10,
+            neighbourhood_served_hexes=9,
+            neighbourhood_borough_hexes=9,
+            neighbourhood_council_tax_hexes=9,
+            neighbourhood_air_quality_hexes=9,
+        )
+
+    monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+
+    st = tmp_path / "st.parquet"
+    osm = tmp_path / "london.osm"
+    walks_bin = tmp_path / "h3_walks.bin"
+    nb_bin = tmp_path / "neighbourhood.bin"
+    nb_onspd = tmp_path / "onspd.parquet"
+    nb_osm = tmp_path / "nb.osm.pbf"
+    nb_cache = tmp_path / "nb_cache"
+
+    code_build = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--build-neighbourhood",
+            "--neighbourhood-onspd",
+            str(nb_onspd),
+            "--neighbourhood-osm",
+            str(nb_osm),
+            "--neighbourhood-council-tax-source",
+            "https://custom.gov.test/ct.ods",
+            "--neighbourhood-no2-source",
+            "https://custom.defra.test/no2.csv",
+            "--neighbourhood-pm25-source",
+            "https://custom.defra.test/pm25.csv",
+            "--neighbourhood-broadband-coverage-source",
+            "https://custom.ofcom.test/cov.zip",
+            "--neighbourhood-broadband-performance-source",
+            "https://custom.ofcom.test/perf.zip",
+            "--neighbourhood-cache-dir",
+            str(nb_cache),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_build == 0
+    assert recorded_calls[0]["build_neighbourhood"] is True
+    assert recorded_calls[0]["neighbourhood_bin_path"] is None
+    assert recorded_calls[0]["neighbourhood_onspd_path"] == nb_onspd
+    assert recorded_calls[0]["neighbourhood_osm_path"] == nb_osm
+    assert (
+        recorded_calls[0]["neighbourhood_council_tax_source"]
+        == "https://custom.gov.test/ct.ods"
+    )
+    assert (
+        recorded_calls[0]["neighbourhood_no2_source"]
+        == "https://custom.defra.test/no2.csv"
+    )
+    assert (
+        recorded_calls[0]["neighbourhood_pm25_source"]
+        == "https://custom.defra.test/pm25.csv"
+    )
+    assert (
+        recorded_calls[0]["neighbourhood_broadband_coverage_source"]
+        == "https://custom.ofcom.test/cov.zip"
+    )
+    assert (
+        recorded_calls[0]["neighbourhood_broadband_performance_source"]
+        == "https://custom.ofcom.test/perf.zip"
+    )
+    assert recorded_calls[0]["neighbourhood_cache_dir"] == nb_cache
+    out_build = capsys.readouterr().out
+    assert "9/10 neighbourhood hexes" in out_build
+    assert f"neighbourhood.bin: 64 bytes sha256={'e' * 64}" in out_build
+
+    code_prebuilt = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--walks-bin",
+            str(walks_bin),
+            "--neighbourhood-bin",
+            str(nb_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_prebuilt == 0
+    assert recorded_calls[1]["build_neighbourhood"] is False
+    assert recorded_calls[1]["neighbourhood_bin_path"] == nb_bin
+    assert recorded_calls[1]["neighbourhood_onspd_path"] is None
+    assert recorded_calls[1]["neighbourhood_cache_dir"] is None
+    capsys.readouterr()
+
+    # Conflicting --build-neighbourhood + --neighbourhood-bin returns 2.
+    monkeypatch.undo()
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    code_conflict = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--build-neighbourhood",
+            "--neighbourhood-bin",
+            str(nb_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_conflict == 2
+    assert "--build-neighbourhood cannot be combined" in capsys.readouterr().err
 
 
 def test_main_snapshot_publish_dispatches_and_reports_errors(

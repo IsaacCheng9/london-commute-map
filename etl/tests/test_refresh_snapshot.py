@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import io
 import json
@@ -33,6 +34,12 @@ from commute_etl.crime import (
     serialize_crime_binary,
 )
 from commute_etl.housing_prep import DownloadResult
+from commute_etl.neighbourhood import (
+    LONDON_LAD_CODE_TO_NAME,
+    NeighbourhoodTable,
+    read_neighbourhood_bin,
+    serialize_neighbourhood_binary,
+)
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, write_rents_bin
 from commute_etl.snapshot import (
@@ -43,6 +50,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_CRIME_FILE,
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
+    SNAPSHOT_NEIGHBOURHOOD_FILE,
     PlannedUpload,
     SnapshotFileInfo,
     SnapshotManifest,
@@ -3977,4 +3985,1300 @@ def test_refresh_snapshot_validates_local_crime_sources_before_downloads(
             dry_run=True,
             client=client,
             **kwargs,
+        )
+
+
+def _make_sample_neighbourhood_bytes() -> bytes:
+    """Build a valid 1-hex LCMN v1 binary covering King's Cross."""
+    kx_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    return serialize_neighbourhood_binary(
+        NeighbourhoodTable(
+            hex_h3_indices=(kx_hex,),
+            borough_name_idx=(1,),
+            outcode_idx=(2,),
+            council_tax_band_d_gbp=(1975,),
+            park_walk_mins=(5,),
+            supermarket_walk_mins=(3,),
+            gym_walk_mins=(4,),
+            gigabit_pct=(95,),
+            median_download_mbps=(0,),
+            no2_ugm3_x10=(245,),
+            pm25_ugm3_x10=(94,),
+            string_table=("", "Camden", "N1C"),
+        )
+    )
+
+
+def _write_sample_nb_csvs(tmp_path: Path) -> dict[str, Path]:
+    """Write minimal local ONSPD, Council Tax, Defra, and Ofcom CSV files."""
+    onspd = tmp_path / "onspd.csv"
+    onspd.write_text(
+        "pcds,lat,lon,lad25cd\nN1C 4AG,51.5308,-0.1238,E09000007\n",
+        encoding="utf-8",
+    )
+    ct = tmp_path / "ct.csv"
+    ct.write_text(
+        "ONS Code,Authority,Band D\nE09000007,Camden,1975.50\n", encoding="utf-8"
+    )
+    no2 = tmp_path / "no2.csv"
+    no2.write_text(
+        "no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        "gridcode,x,y,no22024\n1,530500,183500,24.5\n",
+        encoding="utf-8",
+    )
+    pm25 = tmp_path / "pm25.csv"
+    pm25.write_text(
+        "pm252024g,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        "gridcode,x,y,pm252024g\n1,530500,183500,9.4\n",
+        encoding="utf-8",
+    )
+    bb_cov = tmp_path / "bb_cov.csv"
+    bb_cov.write_text(
+        "postcode,Gigabit availability (% premises)\nN1C 4AG,95.0\n",
+        encoding="utf-8",
+    )
+    return {
+        "onspd": onspd,
+        "ct": ct,
+        "no2": no2,
+        "pm25": pm25,
+        "bb_cov": bb_cov,
+    }
+
+
+def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
+    tmp_path: Path,
+) -> None:
+    """Resolve neighbourhood.bin from disk, R2, auto-reuse, or fresh build."""
+    nb_bytes = _make_sample_neighbourhood_bytes()
+    nb_path = tmp_path / "local_nb.bin"
+    nb_path.write_bytes(nb_bytes)
+    store, _ = _make_store(
+        {
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": nb_bytes,
+            "custom/nb.bin": nb_bytes,
+        }
+    )
+
+    assert rs.resolve_neighbourhood_input(
+        build_neighbourhood=True,
+        neighbourhood_bin=None,
+        reuse_r2_neighbourhood=True,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s1",
+        store=store,
+    ) == (None, None)
+
+    p_local, src_local = rs.resolve_neighbourhood_input(
+        build_neighbourhood=False,
+        neighbourhood_bin=str(nb_path),
+        reuse_r2_neighbourhood=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s2",
+        store=None,
+    )
+    assert p_local == nb_path
+    assert src_local == "local:local_nb.bin"
+
+    p_r2, src_r2 = rs.resolve_neighbourhood_input(
+        build_neighbourhood=False,
+        neighbourhood_bin=None,
+        reuse_r2_neighbourhood=True,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s3",
+        store=store,
+    )
+    assert p_r2 is not None and p_r2.read_bytes() == nb_bytes
+    assert src_r2 == f"r2:snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+
+    p_custom, src_custom = rs.resolve_neighbourhood_input(
+        build_neighbourhood=False,
+        neighbourhood_bin="r2://custom/nb.bin",
+        reuse_r2_neighbourhood=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s4",
+        store=store,
+    )
+    assert p_custom is not None and p_custom.read_bytes() == nb_bytes
+    assert src_custom == "r2:custom/nb.bin"
+
+    assert rs.resolve_neighbourhood_input(
+        build_neighbourhood=False,
+        neighbourhood_bin=None,
+        reuse_r2_neighbourhood=False,
+        prefix="snapshots",
+        staging_dir=tmp_path / "s5",
+        store=store,
+    ) == (None, None)
+
+    with pytest.raises(ValueError, match="Cannot specify both --build-neighbourhood"):
+        rs.resolve_neighbourhood_input(
+            build_neighbourhood=True,
+            neighbourhood_bin=str(nb_path),
+            reuse_r2_neighbourhood=True,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s6",
+            store=store,
+        )
+
+    with pytest.raises(ValueError, match="requires R2 credentials"):
+        rs.resolve_neighbourhood_input(
+            build_neighbourhood=False,
+            neighbourhood_bin="r2",
+            reuse_r2_neighbourhood=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s7",
+            store=None,
+        )
+
+    empty_store, _ = _make_store()
+    with pytest.raises(ValueError, match="Neighbourhood binary not found in R2"):
+        rs.resolve_neighbourhood_input(
+            build_neighbourhood=False,
+            neighbourhood_bin="r2",
+            reuse_r2_neighbourhood=False,
+            prefix="snapshots",
+            staging_dir=tmp_path / "s8",
+            store=empty_store,
+        )
+
+
+def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Build and publish neighbourhood.bin via refresh_snapshot and CLI."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_bytes = _write_sample_osm(tmp_path / "src_london.osm").read_bytes()
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+
+    # Verify OSM PBF/XML is downloaded once and reused for both walks and
+    # neighbourhood amenities without double-downloading.
+    osm_download_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal osm_download_count
+        if request.url.path.endswith("london.osm"):
+            osm_download_count += 1
+            return httpx.Response(200, request=request, content=osm_bytes)
+        raise AssertionError(f"Unexpected HTTP request: {request.url}")
+
+    store, s3_client = _make_store(
+        {"reference/onspd.csv": nb_csvs["onspd"].read_bytes()}
+    )
+    out_dir = tmp_path / "out_nb"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=archive_path,
+            osm_url="https://osm.example.test/london.osm",
+            build_neighbourhood=True,
+            neighbourhood_onspd="r2://reference/onspd.csv",
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store,
+            client=client,
+        )
+
+    assert osm_download_count == 1
+    snap = result.publish_result.snapshot
+    assert snap.manifest.has_neighbourhood is True
+    assert snap.neighbourhood_council_tax_hexes > 0
+    assert snap.neighbourhood_broadband_hexes > 0
+    assert snap.neighbourhood_air_quality_hexes > 0
+    assert result.neighbourhood_source == "built"
+    assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).is_file()
+
+    expected_order = (
+        *SNAPSHOT_BINARY_FILES,
+        SNAPSHOT_NEIGHBOURHOOD_FILE,
+        "manifest.json",
+    )
+    assert [key for key, _ in s3_client.upload_log] == [
+        *(f"snapshots/2026-12-27/{f}" for f in expected_order),
+        *(f"snapshots/latest/{f}" for f in expected_order),
+    ]
+
+    summary = rs.format_markdown_summary(result)
+    assert "| Neighbourhood H3 hexes |" in summary
+    assert "source: built" in summary
+    assert f"`{SNAPSHOT_NEIGHBOURHOOD_FILE}`" in summary
+
+    # CLI flag forwarding for --build-neighbourhood, --no-build-neighbourhood,
+    # --neighbourhood-bin, --no-reuse-r2-neighbourhood, and source overrides.
+    recorded: list[dict[str, Any]] = []
+
+    def fake_refresh(**kwargs: Any) -> Any:
+        recorded.append(kwargs)
+        raise ValueError("stop-early")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
+    nb_cache = tmp_path / "nb_cache"
+    code1 = rs.main(
+        [
+            "--build-neighbourhood",
+            "--neighbourhood-onspd",
+            "r2://reference/onspd.csv",
+            "--neighbourhood-council-tax-source",
+            "https://gov.example.test/ct.ods",
+            "--neighbourhood-no2-source",
+            "https://uk-air.example.test/no2.csv",
+            "--neighbourhood-pm25-source",
+            "https://uk-air.example.test/pm25.csv",
+            "--neighbourhood-broadband-coverage-source",
+            "https://ofcom.example.test/bb_cov.zip",
+            "--neighbourhood-broadband-performance-source",
+            "https://ofcom.example.test/bb_perf.zip",
+            "--neighbourhood-cache-dir",
+            str(nb_cache),
+            "--no-reuse-r2-neighbourhood",
+            "--dry-run",
+        ]
+    )
+    assert code1 == 2
+    assert recorded[0]["build_neighbourhood"] is True
+    assert recorded[0]["neighbourhood_onspd"] == "r2://reference/onspd.csv"
+    assert (
+        recorded[0]["neighbourhood_council_tax_source"]
+        == "https://gov.example.test/ct.ods"
+    )
+    assert (
+        recorded[0]["neighbourhood_no2_source"] == "https://uk-air.example.test/no2.csv"
+    )
+    assert (
+        recorded[0]["neighbourhood_pm25_source"]
+        == "https://uk-air.example.test/pm25.csv"
+    )
+    assert (
+        recorded[0]["neighbourhood_broadband_coverage_source"]
+        == "https://ofcom.example.test/bb_cov.zip"
+    )
+    assert (
+        recorded[0]["neighbourhood_broadband_performance_source"]
+        == "https://ofcom.example.test/bb_perf.zip"
+    )
+    assert recorded[0]["neighbourhood_cache_dir"] == nb_cache
+    assert recorded[0]["reuse_r2_neighbourhood"] is False
+
+    code2 = rs.main(
+        [
+            "--no-build-neighbourhood",
+            "--neighbourhood-bin",
+            "r2",
+            "--dry-run",
+        ]
+    )
+    assert code2 == 2
+    assert recorded[1]["build_neighbourhood"] is False
+    assert recorded[1]["neighbourhood_bin"] == "r2"
+    assert recorded[1]["reuse_r2_neighbourhood"] is True
+
+
+def test_refresh_snapshot_neighbourhood_outage_falls_back_to_r2_or_omits(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Fall back to R2 neighbourhood.bin (or omit) on remote source outages."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+
+    def outage_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, request=request, headers={"Retry-After": "0"})
+
+    # Case 1: Remote 503 preserves existing snapshots/latest/neighbourhood.bin.
+    store_with_nb, s3_client = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_reuse = tmp_path / "out_nb_reuse"
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(outage_handler)) as client,
+    ):
+        result_reuse = rs.refresh_snapshot(
+            out_dir=out_reuse,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            lookback_days=0,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_with_nb,
+            client=client,
+        )
+
+    assert "Building fresh neighbourhood.bin failed" in caplog.text
+    assert result_reuse.publish_result.snapshot.manifest.has_neighbourhood is True
+    assert result_reuse.neighbourhood_source == "preserved"
+    assert (out_reuse / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+    assert any(
+        key == f"snapshots/2026-12-27/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+        for key, _ in s3_client.upload_log
+    )
+    reuse_summary = rs.format_markdown_summary(result_reuse)
+    assert "| Neighbourhood H3 hexes |" in reuse_summary
+    assert "preserved" in reuse_summary
+    assert f"r2:snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}" in reuse_summary
+
+    # Case 2: No prior neighbourhood.bin in R2 omits cleanly and publishes.
+    store_empty, s3_client_empty = _make_store()
+    out_omit = tmp_path / "out_nb_omit"
+    with httpx.Client(transport=httpx.MockTransport(outage_handler)) as client:
+        result_omit = rs.refresh_snapshot(
+            out_dir=out_omit,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            lookback_days=0,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_empty,
+            client=client,
+        )
+
+    assert result_omit.publish_result.snapshot.manifest.has_neighbourhood is False
+    assert result_omit.neighbourhood_source == "omitted"
+    assert not (out_omit / SNAPSHOT_NEIGHBOURHOOD_FILE).exists()
+    assert any(
+        key == "snapshots/2026-12-27/manifest.json"
+        for key, _ in s3_client_empty.upload_log
+    )
+    omit_summary = rs.format_markdown_summary(result_omit)
+    assert (
+        "| Neighbourhood H3 hexes | omitted "
+        f"(`{SNAPSHOT_NEIGHBOURHOOD_FILE}` not bundled) |"
+    ) in omit_summary
+
+    # Case 3: reuse_r2_neighbourhood=False omits and deletes stale R2 object.
+    store_no_reuse, s3_no_reuse = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_no_reuse = tmp_path / "out_nb_no_reuse"
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(outage_handler)) as client,
+    ):
+        result_no_reuse = rs.refresh_snapshot(
+            out_dir=out_no_reuse,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            reuse_r2_neighbourhood=False,
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            lookback_days=0,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_no_reuse,
+            client=client,
+        )
+
+    assert "omitting neighbourhood.bin (--no-reuse-r2-neighbourhood" in caplog.text
+    assert result_no_reuse.publish_result.snapshot.manifest.has_neighbourhood is False
+    assert result_no_reuse.neighbourhood_source == "omitted"
+    assert (
+        store_no_reuse.config.bucket,
+        f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+    ) not in s3_no_reuse.objects
+
+    # Case 4: In-bounds remote Defra CSV far from snapshot hexes passes loader
+    # parsing, triggers air-quality freshness validation, and falls back to R2.
+    unmatched_defra_csv = (
+        b"no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        b"gridcode,x,y,no22024\n"
+        b"1,496000,151000,15.0\n"
+    )
+
+    def empty_aq_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=unmatched_defra_csv)
+
+    store_empty_aq, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_empty_aq = tmp_path / "out_nb_empty_aq"
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(empty_aq_handler)) as client,
+    ):
+        result_empty_aq = rs.refresh_snapshot(
+            out_dir=out_empty_aq,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_empty_aq,
+            client=client,
+        )
+
+    assert "Remote Defra PCM air-quality feed populated 0 London hexes" in caplog.text
+    assert result_empty_aq.publish_result.snapshot.manifest.has_neighbourhood is True
+    assert result_empty_aq.neighbourhood_source == "preserved"
+    assert (
+        out_empty_aq / SNAPSHOT_NEIGHBOURHOOD_FILE
+    ).read_bytes() == existing_nb_bytes
+
+
+def _make_onspd_zip_bytes(csv_text: str) -> bytes:
+    """Build a valid ONSPD ZIP archive containing a Data/ONSPD.csv member."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("Data/ONSPD_2026.csv", csv_text)
+    return buf.getvalue()
+
+
+def _make_all_33_london_ct_csv_bytes() -> bytes:
+    """Build a valid Council Tax CSV covering all 33 London authorities."""
+    lines = ["ONS Code,Authority,Band D"]
+    for code, name in sorted(LONDON_LAD_CODE_TO_NAME.items()):
+        lines.append(f"{code},{name},1975.00")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def test_refresh_snapshot_http_onspd_cache_outage_and_corruption(
+    tmp_path: Path,
+) -> None:
+    """Cover HTTP ONSPD caching, 503 fallback, corrupt HTTP, and cache fix."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    valid_onspd_zip = _make_onspd_zip_bytes(
+        "pcds,lat,lon,lad25cd\nN1C 4AG,51.5308,-0.1238,E09000007\n"
+    )
+    onspd_url = "https://onspd.example.test/onspd.zip"
+
+    # 1. Valid HTTP ONSPD download + second run reusing cache (0 extra HTTP).
+    nb_cache = tmp_path / "nb_cache_ok"
+    ok_calls = 0
+
+    def valid_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal ok_calls
+        assert str(request.url) == onspd_url
+        ok_calls += 1
+        return httpx.Response(200, request=request, content=valid_onspd_zip)
+
+    store_ok, _ = _make_store()
+    with httpx.Client(transport=httpx.MockTransport(valid_handler)) as client:
+        first = rs.refresh_snapshot(
+            out_dir=tmp_path / "out_http_onspd_1",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_cache_dir=nb_cache,
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_ok,
+            client=client,
+        )
+        second = rs.refresh_snapshot(
+            out_dir=tmp_path / "out_http_onspd_2",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_cache_dir=nb_cache,
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_ok,
+            client=client,
+        )
+
+    assert ok_calls == 1
+    assert first.neighbourhood_source == "built"
+    assert first.publish_result.snapshot.neighbourhood_borough_hexes > 0
+    assert second.neighbourhood_source == "built"
+    assert second.publish_result.snapshot.neighbourhood_borough_hexes > 0
+
+    # 2. HTTP 503 ONSPD falls back cleanly to existing R2 neighbourhood.bin.
+    def outage_503_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, request=request, headers={"Retry-After": "0"})
+
+    store_503, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_503 = tmp_path / "out_http_onspd_503"
+    with httpx.Client(transport=httpx.MockTransport(outage_503_handler)) as client:
+        res_503 = rs.refresh_snapshot(
+            out_dir=out_503,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_503,
+            client=client,
+        )
+
+    assert res_503.neighbourhood_source == "preserved"
+    assert (out_503 / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+    # 3. Corrupt HTTP 200 HTML/bad ZIP falls back without poisoning cache_dir.
+    corrupt_cache = tmp_path / "nb_cache_corrupt_http"
+    serve_valid = False
+
+    def flaky_corrupt_handler(request: httpx.Request) -> httpx.Response:
+        body = valid_onspd_zip if serve_valid else b"<html>502 Bad Gateway</html>"
+        return httpx.Response(200, request=request, content=body)
+
+    store_corrupt, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_corrupt = tmp_path / "out_http_onspd_corrupt"
+    with httpx.Client(transport=httpx.MockTransport(flaky_corrupt_handler)) as client:
+        res_corrupt = rs.refresh_snapshot(
+            out_dir=out_corrupt,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_cache_dir=corrupt_cache,
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_corrupt,
+            client=client,
+        )
+        assert res_corrupt.neighbourhood_source == "preserved"
+        assert (
+            out_corrupt / SNAPSHOT_NEIGHBOURHOOD_FILE
+        ).read_bytes() == existing_nb_bytes
+        assert list(corrupt_cache.iterdir()) == []
+
+        # Subsequent run with valid ONSPD succeeds cleanly.
+        serve_valid = True
+        res_recovered = rs.refresh_snapshot(
+            out_dir=tmp_path / "out_http_onspd_recovered",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_cache_dir=corrupt_cache,
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_corrupt,
+            client=client,
+        )
+
+    assert res_recovered.neighbourhood_source == "built"
+    assert res_recovered.publish_result.snapshot.neighbourhood_borough_hexes > 0
+
+    # 4. Pre-existing corrupted cached ONSPD file is evicted and re-fetched.
+    evict_cache = tmp_path / "nb_cache_evict"
+    evict_cache.mkdir()
+    digest = hashlib.sha256(onspd_url.encode("utf-8")).hexdigest()[:16]
+    poisoned_path = evict_cache / f"{digest}_onspd.zip"
+    poisoned_path.write_bytes(b"corrupted-not-a-zip")
+    refetch_calls = 0
+
+    def refetch_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal refetch_calls
+        refetch_calls += 1
+        return httpx.Response(200, request=request, content=valid_onspd_zip)
+
+    with httpx.Client(transport=httpx.MockTransport(refetch_handler)) as client:
+        res_evict = rs.refresh_snapshot(
+            out_dir=tmp_path / "out_http_onspd_evict",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_cache_dir=evict_cache,
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_ok,
+            client=client,
+        )
+
+    assert refetch_calls == 1
+    assert res_evict.neighbourhood_source == "built"
+    assert res_evict.publish_result.snapshot.neighbourhood_borough_hexes > 0
+    assert poisoned_path.read_bytes() == valid_onspd_zip
+
+    # 5. Header-only HTTP ONSPD (0 London rows) falls back and keeps cache
+    # empty.
+    header_only_zip = _make_onspd_zip_bytes("pcds,lat,lon,lad25cd\n")
+    empty_rows_cache = tmp_path / "nb_cache_header_only"
+
+    def header_only_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=header_only_zip)
+
+    store_empty_rows, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_empty_rows = tmp_path / "out_http_onspd_header_only"
+    with httpx.Client(transport=httpx.MockTransport(header_only_handler)) as client:
+        res_empty_rows = rs.refresh_snapshot(
+            out_dir=out_empty_rows,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=onspd_url,
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_cache_dir=empty_rows_cache,
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_empty_rows,
+            client=client,
+        )
+
+    assert res_empty_rows.neighbourhood_source == "preserved"
+    assert (
+        out_empty_rows / SNAPSHOT_NEIGHBOURHOOD_FILE
+    ).read_bytes() == existing_nb_bytes
+    assert list(empty_rows_cache.iterdir()) == []
+
+    # 6. Malformed or empty r2:// ONSPD uploads fall back cleanly instead of
+    # aborting the refresh.
+    for r2_label, r2_key, r2_payload in (
+        ("corrupt-zip", "reference/bad_onspd.zip", b"not-a-valid-zip"),
+        (
+            "header-only-csv",
+            "reference/empty_onspd.csv",
+            b"pcds,lat,lon,lad25cd\n",
+        ),
+    ):
+        store_bad_r2, _ = _make_store(
+            {
+                r2_key: r2_payload,
+                f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes,
+            }
+        )
+        out_bad_r2 = tmp_path / f"out_r2_onspd_{r2_label}"
+        res_bad_r2 = rs.refresh_snapshot(
+            out_dir=out_bad_r2,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=f"r2://{r2_key}",
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_bad_r2,
+        )
+        assert res_bad_r2.neighbourhood_source == "preserved"
+        assert (
+            out_bad_r2 / SNAPSHOT_NEIGHBOURHOOD_FILE
+        ).read_bytes() == existing_nb_bytes
+
+
+def test_refresh_snapshot_remote_freshness_checks_and_zero_served_fallback(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Exercise every freshness validation branch and zero-served fallback."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+
+    # 1. Council tax = 0: ONSPD without borough column + valid 33-borough CT.
+    onspd_no_borough = tmp_path / "onspd_no_borough.csv"
+    onspd_no_borough.write_text(
+        "pcds,lat,lon\nN1C 4AG,51.5308,-0.1238\n",
+        encoding="utf-8",
+    )
+    all_33_ct_bytes = _make_all_33_london_ct_csv_bytes()
+
+    def ct_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=all_33_ct_bytes)
+
+    store_ct, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_ct = tmp_path / "out_zero_ct"
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(ct_handler)) as client,
+    ):
+        res_ct = rs.refresh_snapshot(
+            out_dir=out_ct,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(onspd_no_borough),
+            neighbourhood_council_tax_source="https://gov.example.test/ct.csv",
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_ct,
+            client=client,
+        )
+
+    assert "Remote MHCLG Council Tax feed populated 0 London hexes" in caplog.text
+    assert res_ct.neighbourhood_source == "preserved"
+    assert (out_ct / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+    # 2. Broadband = 0: valid London postcode > 500 m from snapshot hexes.
+    far_bb_csv = b"postcode,Gigabit availability (% premises)\nCR0 1AA,95.0\n"
+
+    def bb_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=far_bb_csv)
+
+    store_bb, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_bb = tmp_path / "out_zero_bb"
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(bb_handler)) as client,
+    ):
+        res_bb = rs.refresh_snapshot(
+            out_dir=out_bb,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=(
+                "https://ofcom.example.test/bb.csv"
+            ),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_bb,
+            client=client,
+        )
+
+    assert (
+        "Remote Ofcom broadband coverage feed populated 0 London hexes" in caplog.text
+    )
+    assert res_bb.neighbourhood_source == "preserved"
+    assert (out_bb / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+    # 3. Zero-served-hex fallback: no ONSPD + amenity-free OSM + unmatched
+    # in-bounds remote Defra CSV triggers ValueError fallback to R2.
+    unmatched_defra_csv = (
+        b"no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        b"gridcode,x,y,no22024\n"
+        b"1,496000,151000,15.0\n"
+    )
+
+    def unmatched_defra_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=unmatched_defra_csv)
+
+    store_zero, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+    out_zero = tmp_path / "out_zero_served"
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(unmatched_defra_handler)) as client,
+    ):
+        res_zero = rs.refresh_snapshot(
+            out_dir=out_zero,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=None,
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_zero,
+            client=client,
+        )
+
+    assert "neighbourhood.bin contains 0 served hexes" in caplog.text
+    assert res_zero.neighbourhood_source == "preserved"
+    assert (out_zero / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+
+def test_refresh_snapshot_prewarms_remote_nb_single_build_and_cleans_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Pre-warm remote neighbourhood feeds, warn on missing ONSPD, clean up."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    real_build_snapshot = rs.build_snapshot
+
+    # 1. Remote Defra and Council Tax outages trigger fallback before
+    # build_snapshot so build_snapshot is invoked only once per refresh.
+    for label, extra_kwargs in (
+        (
+            "defra-outage",
+            {
+                "neighbourhood_onspd": None,
+                "neighbourhood_no2_source": "https://uk-air.example.test/no2.csv",
+                "neighbourhood_pm25_source": "https://uk-air.example.test/pm25.csv",
+            },
+        ),
+        (
+            "ct-outage",
+            {
+                "neighbourhood_onspd": str(nb_csvs["onspd"]),
+                "neighbourhood_council_tax_source": "https://gov.example.test/ct.csv",
+                "neighbourhood_no2_source": str(nb_csvs["no2"]),
+                "neighbourhood_pm25_source": str(nb_csvs["pm25"]),
+                "neighbourhood_broadband_coverage_source": str(nb_csvs["bb_cov"]),
+            },
+        ),
+        (
+            "bb-perf-outage",
+            {
+                "neighbourhood_onspd": str(nb_csvs["onspd"]),
+                "neighbourhood_council_tax_source": str(nb_csvs["ct"]),
+                "neighbourhood_no2_source": str(nb_csvs["no2"]),
+                "neighbourhood_pm25_source": str(nb_csvs["pm25"]),
+                "neighbourhood_broadband_coverage_source": str(nb_csvs["bb_cov"]),
+                "neighbourhood_broadband_performance_source": (
+                    "https://ofcom.example.test/bb_perf.csv"
+                ),
+            },
+        ),
+    ):
+        build_calls = 0
+
+        def counting_build_snapshot(*args: Any, **kwargs: Any) -> Any:
+            nonlocal build_calls
+            build_calls += 1
+            return real_build_snapshot(*args, **kwargs)
+
+        monkeypatch.setattr(rs, "build_snapshot", counting_build_snapshot)
+
+        def outage_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(503, request=request, headers={"Retry-After": "0"})
+
+        store_outage, _ = _make_store(
+            {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+        )
+        out_outage = tmp_path / f"out_prewarm_{label}"
+        with httpx.Client(transport=httpx.MockTransport(outage_handler)) as client:
+            res_outage = rs.refresh_snapshot(
+                out_dir=out_outage,
+                tfl_archive_path=archive_path,
+                osm_path=osm_path,
+                build_neighbourhood=True,
+                lookback_days=0,
+                prefix="snapshots",
+                dry_run=True,
+                today=date(2026, 12, 27),
+                built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+                store=store_outage,
+                client=client,
+                **extra_kwargs,
+            )
+
+        assert build_calls == 1, f"build_snapshot called {build_calls}x on {label}"
+        assert res_outage.neighbourhood_source == "preserved"
+        assert (
+            out_outage / SNAPSHOT_NEIGHBOURHOOD_FILE
+        ).read_bytes() == existing_nb_bytes
+
+    monkeypatch.setattr(rs, "build_snapshot", real_build_snapshot)
+
+    # 2. Without neighbourhood_cache_dir, pre-warm downloads remote Defra once
+    # and reuses the temp cache inside build_snapshot; omitting ONSPD warns.
+    http_counts: dict[str, int] = {}
+    no2_bytes = nb_csvs["no2"].read_bytes()
+    pm25_bytes = nb_csvs["pm25"].read_bytes()
+
+    def single_fetch_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        http_counts[url] = http_counts.get(url, 0) + 1
+        body = no2_bytes if url.endswith("no2.csv") else pm25_bytes
+        return httpx.Response(200, request=request, content=body)
+
+    store_no_onspd, _ = _make_store()
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(single_fetch_handler)) as client,
+    ):
+        res_no_onspd = rs.refresh_snapshot(
+            out_dir=tmp_path / "out_no_onspd_warn",
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=None,
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            neighbourhood_cache_dir=None,
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_no_onspd,
+            client=client,
+        )
+
+    assert res_no_onspd.neighbourhood_source == "built"
+    assert http_counts == {
+        "https://uk-air.example.test/no2.csv": 1,
+        "https://uk-air.example.test/pm25.csv": 1,
+    }
+    assert "skipping borough, outcode, council tax, and broadband" in caplog.text
+
+    # 2b. Remote broadband performance feed is pre-warmed once and reused in
+    # build_snapshot to populate median_download_mbps.
+    bb_perf_url = "https://ofcom.example.test/bb_perf.csv"
+    bb_perf_bytes = b"postcode,Median download speed (Mbit/s)\nN1C 4AG,150.5\n"
+    bb_perf_calls = 0
+
+    def bb_perf_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal bb_perf_calls
+        assert str(request.url) == bb_perf_url
+        bb_perf_calls += 1
+        return httpx.Response(200, request=request, content=bb_perf_bytes)
+
+    out_bb_perf = tmp_path / "out_prewarm_bb_perf"
+    with httpx.Client(transport=httpx.MockTransport(bb_perf_handler)) as client:
+        res_bb_perf = rs.refresh_snapshot(
+            out_dir=out_bb_perf,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            neighbourhood_broadband_performance_source=bb_perf_url,
+            neighbourhood_cache_dir=None,
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_no_onspd,
+            client=client,
+        )
+
+    assert bb_perf_calls == 1
+    assert res_bb_perf.neighbourhood_source == "built"
+    nb_perf_table = read_neighbourhood_bin(out_bb_perf / SNAPSHOT_NEIGHBOURHOOD_FILE)
+    assert any(speed > 0 for speed in nb_perf_table.median_download_mbps)
+
+    # 3. If post-build freshness validation fails and R2 fallback download
+    # raises, the rejected neighbourhood.bin in out_dir is unlinked cleanly.
+    unmatched_defra_csv = (
+        b"no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
+        b"gridcode,x,y,no22024\n"
+        b"1,496000,151000,15.0\n"
+    )
+
+    def unmatched_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=unmatched_defra_csv)
+
+    store_failing_r2, s3_failing = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes}
+    )
+
+    def fail_download(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("R2 download exploded")
+
+    monkeypatch.setattr(s3_failing, "download_file", fail_download)
+    out_cleanup = tmp_path / "out_cleanup_rejected"
+    with (
+        httpx.Client(transport=httpx.MockTransport(unmatched_handler)) as client,
+        pytest.raises(RuntimeError, match="R2 download exploded"),
+    ):
+        rs.refresh_snapshot(
+            out_dir=out_cleanup,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source="https://uk-air.example.test/no2.csv",
+            neighbourhood_pm25_source="https://uk-air.example.test/pm25.csv",
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_failing_r2,
+            client=client,
+        )
+
+    assert not (out_cleanup / SNAPSHOT_NEIGHBOURHOOD_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_match"),
+    [
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_bin": "neighbourhood.bin",
+            },
+            "Cannot specify both --build-neighbourhood and --neighbourhood-bin",
+            id="nb-build-and-bin-conflict",
+        ),
+        pytest.param(
+            {"neighbourhood_no2_source": "https://uk-air.example.test/no2.csv"},
+            "require --build-neighbourhood",
+            id="nb-source-without-build",
+        ),
+        pytest.param(
+            {"neighbourhood_cache_dir": Path("nb_cache")},
+            "require --build-neighbourhood",
+            id="nb-cache-without-build",
+        ),
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_council_tax_source": "https://gov.test/ct.ods",
+            },
+            "--neighbourhood-onspd is required",
+            id="nb-ct-without-onspd",
+        ),
+        pytest.param(
+            {"neighbourhood_bin": "__missing__"},
+            "Neighbourhood binary does not exist",
+            id="nb-missing-local-bin",
+        ),
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_onspd": "__missing__",
+            },
+            "--neighbourhood-onspd does not exist",
+            id="nb-missing-local-onspd",
+        ),
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_no2_source": "__missing__",
+            },
+            "--neighbourhood-no2-source does not exist",
+            id="nb-missing-local-no2",
+        ),
+        pytest.param(
+            {"neighbourhood_bin": "r2://snapshots/latest/missing_nb.bin"},
+            "Neighbourhood binary not found in R2",
+            id="nb-missing-r2-bin",
+        ),
+        pytest.param(
+            {
+                "build_neighbourhood": True,
+                "neighbourhood_onspd": "r2://reference/missing_onspd.parquet",
+            },
+            "--neighbourhood-onspd not found in R2",
+            id="nb-missing-r2-onspd",
+        ),
+    ],
+)
+def test_refresh_snapshot_neighbourhood_option_guards_before_downloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kwargs: dict[str, Any],
+    expected_match: str,
+) -> None:
+    """Reject invalid neighbourhood options before HTTP downloads or walks."""
+    resolved_kwargs = dict(kwargs)
+    for key in (
+        "neighbourhood_bin",
+        "neighbourhood_onspd",
+        "neighbourhood_no2_source",
+    ):
+        if resolved_kwargs.get(key) == "__missing__":
+            resolved_kwargs[key] = str(tmp_path / f"missing_{key}")
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    def fail_walks(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("resolve_walks_input should not execute")
+
+    monkeypatch.setattr(rs, "resolve_walks_input", fail_walks)
+    empty_store, _ = _make_store()
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client,
+        pytest.raises(ValueError, match=expected_match),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out_nb_guard",
+            tfl_archive_url="https://example.test/timetables.zip",
+            lookback_days=0,
+            dry_run=True,
+            store=empty_store,
+            client=client,
+            **resolved_kwargs,
         )
