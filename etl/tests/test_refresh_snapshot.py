@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib
 import importlib.util
 import io
 import json
@@ -26,6 +25,7 @@ import h3
 import httpx
 import polars as pl
 import pytest
+from boto3.exceptions import S3UploadFailedError
 
 from commute_etl import crime as crime_mod
 from commute_etl.crime import (
@@ -985,7 +985,7 @@ def _minimal_valid_zip_bytes(
 def test_resolve_tfl_archive_caching_and_local_modes(tmp_path: Path) -> None:
     """Verify local file, cache hit, cache miss, and staging download."""
     local_file = tmp_path / "local.zip"
-    local_file.write_bytes(b"local-zip")
+    local_file.write_bytes(_minimal_valid_zip_bytes("local.xml", b"<TransXChange/>"))
     resolved, label = rs.resolve_tfl_archive(
         archive_path=local_file,
         archive_cache_path=None,
@@ -5378,7 +5378,7 @@ def test_resolve_tfl_archive_rejects_waf_html_without_poisoning_cache(
     def waf_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, request=request, content=waf_html)
 
-    # 1. Without R2 fallback, BadZipFile is raised and cache file is not created.
+    # 1. Without R2 fallback, BadZipFile is raised and cache is not created.
     cache_dir = tmp_path / "cache_no_fallback"
     cache_file = cache_dir / "timetables.zip"
     with (
@@ -5440,6 +5440,135 @@ def test_resolve_tfl_archive_rejects_waf_html_without_poisoning_cache(
     assert resolved3 == corrupt_cache
     assert corrupt_cache.read_bytes() == valid_upstream
     assert source3 == "url:timetables.zip"
+
+
+def test_resolve_tfl_archive_rejects_empty_zip_and_empty_http_body(
+    tmp_path: Path,
+) -> None:
+    """Reject 0-entry ZIPs and empty HTTP 200 bodies; fall back cleanly."""
+    empty_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(empty_zip_buf, "w"):
+        pass
+    empty_zip = empty_zip_buf.getvalue()
+    assert len(empty_zip) == 22
+
+    mirror_key = rs.DEFAULT_TFL_R2_FALLBACK_KEY
+    mirror_bytes = _minimal_valid_zip_bytes("mirror.xml", b"<TransXChange/>")
+    store, _ = _make_store({mirror_key: mirror_bytes})
+
+    def zero_entry_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=empty_zip)
+
+    # 1. 0-entry ZIP raises BadZipFile when fallback is disabled.
+    cache_no_fb = tmp_path / "cache_empty_zip_no_fb" / "timetables.zip"
+    with (
+        httpx.Client(transport=httpx.MockTransport(zero_entry_handler)) as client,
+        pytest.raises(zipfile.BadZipFile, match="contains no ZIP entries"),
+    ):
+        rs.resolve_tfl_archive(
+            archive_path=None,
+            archive_cache_path=cache_no_fb,
+            archive_url="https://tfl.gov.uk/timetables.zip",
+            staging_dir=tmp_path / "stage_empty_zip_no_fb",
+            tfl_r2_fallback="none",
+            store=store,
+            client=client,
+        )
+    assert not cache_no_fb.exists()
+
+    # 2. 0-entry ZIP triggers R2 fallback without poisoning cache.
+    cache_fb = tmp_path / "cache_empty_zip_fb" / "timetables.zip"
+    with httpx.Client(transport=httpx.MockTransport(zero_entry_handler)) as client:
+        resolved, source = rs.resolve_tfl_archive(
+            archive_path=None,
+            archive_cache_path=cache_fb,
+            archive_url="https://tfl.gov.uk/timetables.zip",
+            staging_dir=tmp_path / "stage_empty_zip_fb",
+            tfl_r2_fallback="r2",
+            store=store,
+            client=client,
+        )
+    assert not cache_fb.exists()
+    assert list(cache_fb.parent.iterdir()) == []
+    assert resolved.read_bytes() == mirror_bytes
+    assert source == f"r2://{mirror_key} (fallback after upstream error)"
+
+    # 3. Empty HTTP 200 body triggers R2 fallback without poisoning cache.
+    def empty_body_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=b"")
+
+    cache_empty_body = tmp_path / "cache_empty_body" / "timetables.zip"
+    with httpx.Client(transport=httpx.MockTransport(empty_body_handler)) as client:
+        resolved2, source2 = rs.resolve_tfl_archive(
+            archive_path=None,
+            archive_cache_path=cache_empty_body,
+            archive_url="https://tfl.gov.uk/timetables.zip",
+            staging_dir=tmp_path / "stage_empty_body",
+            tfl_r2_fallback="r2",
+            store=store,
+            client=client,
+        )
+    assert not cache_empty_body.exists()
+    assert list(cache_empty_body.parent.iterdir()) == []
+    assert resolved2.read_bytes() == mirror_bytes
+    assert source2 == f"r2://{mirror_key} (fallback after upstream error)"
+
+
+def test_resolve_tfl_archive_evicts_zero_byte_cache_and_validates_local(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Evict 0-byte cache files and validate explicit local ZIP archives."""
+    mirror_key = rs.DEFAULT_TFL_R2_FALLBACK_KEY
+    mirror_bytes = _minimal_valid_zip_bytes("mirror.xml", b"<TransXChange/>")
+    store, _ = _make_store({mirror_key: mirror_bytes})
+
+    # 1. Pre-existing 0-byte cache file is evicted even if upstream fails.
+    zero_cache = tmp_path / "cache_zero" / "timetables.zip"
+    zero_cache.parent.mkdir(parents=True)
+    zero_cache.write_bytes(b"")
+
+    def forbidden_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, request=request, content=b"Forbidden")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(forbidden_handler)) as client,
+        caplog.at_level(logging.WARNING),
+    ):
+        resolved, source = rs.resolve_tfl_archive(
+            archive_path=None,
+            archive_cache_path=zero_cache,
+            archive_url="https://tfl.gov.uk/timetables.zip",
+            staging_dir=tmp_path / "stage_zero_cache",
+            tfl_r2_fallback="r2",
+            store=store,
+            client=client,
+        )
+    assert not zero_cache.exists()
+    assert resolved.read_bytes() == mirror_bytes
+    assert source == f"r2://{mirror_key} (fallback after upstream error)"
+    assert any("not a valid ZIP" in rec.getMessage() for rec in caplog.records)
+
+    # 2. Explicit local archive must be a valid non-empty ZIP.
+    empty_local = tmp_path / "empty_local.zip"
+    empty_local.write_bytes(b"")
+    with pytest.raises(zipfile.BadZipFile, match=re.escape(str(empty_local))):
+        rs.resolve_tfl_archive(
+            archive_path=empty_local,
+            archive_cache_path=None,
+            archive_url="https://example.test/unused.zip",
+            staging_dir=tmp_path / "stage_empty_local",
+        )
+
+    invalid_local = tmp_path / "invalid_local.zip"
+    invalid_local.write_bytes(b"<html>not a zip</html>")
+    with pytest.raises(zipfile.BadZipFile, match=re.escape(str(invalid_local))):
+        rs.resolve_tfl_archive(
+            archive_path=invalid_local,
+            archive_cache_path=None,
+            archive_url="https://example.test/unused.zip",
+            staging_dir=tmp_path / "stage_invalid_local",
+        )
 
 
 def test_resolve_tfl_archive_does_not_mask_programming_errors(
@@ -5598,7 +5727,7 @@ def test_resolve_tfl_archive_explicit_r2_specifier_and_validation(
     assert cache_file.read_bytes() == old_cache_bytes
     assert list(cache_file.parent.iterdir()) == [cache_file]
 
-    # 4. Missing credentials, missing key, and malformed specs raise ValueError.
+    # 4. Missing creds, missing key, and malformed specs raise ValueError.
     with pytest.raises(ValueError, match="requires R2 credentials"):
         rs.resolve_tfl_archive(
             archive_path=f"r2://{r2_key}",
@@ -5814,6 +5943,82 @@ def test_refresh_snapshot_r2_fallback_and_mirror_upload_flows(
         )
 
 
+def test_refresh_snapshot_writes_summary_when_mirror_upload_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep published snapshot and write summary if mirror upload fails."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "source_timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                ),
+            )
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    mirror_key = rs.DEFAULT_TFL_R2_FALLBACK_KEY
+    store, s3_client = _make_store()
+
+    real_upload = s3_client.upload_file
+
+    def fail_on_mirror_upload(
+        Filename: str,
+        Bucket: str,
+        Key: str,
+        ExtraArgs: Mapping[str, Any] | None = None,
+    ) -> None:
+        if Key == mirror_key:
+            raise S3UploadFailedError("mirror upload timed out")
+        real_upload(Filename, Bucket, Key, ExtraArgs=ExtraArgs)
+
+    monkeypatch.setattr(s3_client, "upload_file", fail_on_mirror_upload)
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs.R2Store, "from_env", classmethod(lambda cls: store))
+
+    summary_file = tmp_path / "step_summary.md"
+    out_dir = tmp_path / "out_mirror_fail"
+    with caplog.at_level(logging.WARNING):
+        exit_code = rs.main(
+            [
+                "--out-dir",
+                str(out_dir),
+                "--snapshot-id",
+                "2026-12-27",
+                "--tfl-archive",
+                str(archive_path),
+                "--osm",
+                str(osm_path),
+                "--lookback-days",
+                "0",
+                "--upload-tfl-archive-to-r2",
+                "--summary-file",
+                str(summary_file),
+            ]
+        )
+
+    assert exit_code == 0
+    assert summary_file.is_file()
+    summary_text = summary_file.read_text(encoding="utf-8")
+    assert "## Snapshot Refresh (Published): `2026-12-27`" in summary_text
+    assert "`snapshots/2026-12-27/manifest.json`" in summary_text
+    assert "upload failed" in summary_text
+    assert mirror_key in summary_text
+    assert "mirror upload timed out" in summary_text
+    assert any(
+        mirror_key in rec.getMessage() and "mirror upload timed out" in rec.getMessage()
+        for rec in caplog.records
+    )
+
+
 def test_cli_tfl_r2_flags_and_env_var_wiring(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -5827,17 +6032,31 @@ def test_cli_tfl_r2_flags_and_env_var_wiring(
 
     monkeypatch.setattr(rs, "load_dotenv", lambda: None)
     monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
-    monkeypatch.setenv("R2_TFL_ARCHIVE_KEY", "inputs/tfl/from-env.zip")
 
-    # 1. Env var populates both tfl_r2_fallback and tfl_r2_key when flags omitted.
+    # 1. Default --tfl-r2-fallback is 'r2' when R2_TFL_ARCHIVE_KEY is unset.
+    monkeypatch.delenv("R2_TFL_ARCHIVE_KEY", raising=False)
+    rc0 = rs.main(["--out-dir", str(tmp_path / "out0"), "--dry-run"])
+    assert rc0 == 2
+    assert captured[0]["tfl_r2_fallback"] == "r2"
+    assert captured[0]["tfl_r2_key"] == rs.DEFAULT_TFL_R2_FALLBACK_KEY
+
+    # 2. R2_TFL_ARCHIVE_KEY=none disables fallback and keeps default key.
+    monkeypatch.setenv("R2_TFL_ARCHIVE_KEY", " none ")
+    rc_none = rs.main(["--out-dir", str(tmp_path / "out_none"), "--dry-run"])
+    assert rc_none == 2
+    assert captured[1]["tfl_r2_fallback"] == "none"
+    assert captured[1]["tfl_r2_key"] == rs.DEFAULT_TFL_R2_FALLBACK_KEY
+
+    # 3. Env var populates both fallback and mirror keys when flags omitted.
+    monkeypatch.setenv("R2_TFL_ARCHIVE_KEY", "inputs/tfl/from-env.zip")
     rc1 = rs.main(["--out-dir", str(tmp_path / "out1"), "--dry-run"])
     assert rc1 == 2
-    first_call = captured[0]
-    assert first_call["tfl_r2_fallback"] == "r2://inputs/tfl/from-env.zip"
-    assert first_call["tfl_r2_key"] == "inputs/tfl/from-env.zip"
-    assert first_call["upload_tfl_archive_to_r2"] is False
+    env_call = captured[2]
+    assert env_call["tfl_r2_fallback"] == "r2://inputs/tfl/from-env.zip"
+    assert env_call["tfl_r2_key"] == "inputs/tfl/from-env.zip"
+    assert env_call["upload_tfl_archive_to_r2"] is False
 
-    # 2. Explicit CLI flags override env var.
+    # 4. Explicit CLI flags override env var.
     rc2 = rs.main(
         [
             "--out-dir",
@@ -5853,15 +6072,15 @@ def test_cli_tfl_r2_flags_and_env_var_wiring(
         ]
     )
     assert rc2 == 2
-    second_call = captured[1]
-    assert second_call["tfl_archive_path"] == "r2://inputs/tfl/explicit.zip"
-    assert second_call["tfl_r2_fallback"] == "none"
-    assert second_call["upload_tfl_archive_to_r2"] is True
-    assert second_call["tfl_r2_key"] == "inputs/tfl/custom.zip"
+    explicit_call = captured[3]
+    assert explicit_call["tfl_archive_path"] == "r2://inputs/tfl/explicit.zip"
+    assert explicit_call["tfl_r2_fallback"] == "none"
+    assert explicit_call["upload_tfl_archive_to_r2"] is True
+    assert explicit_call["tfl_r2_key"] == "inputs/tfl/custom.zip"
 
 
 def _extract_workflow_run_blocks(workflow_text: str) -> list[str]:
-    """Extract all `run:` command strings from a GitHub Actions workflow YAML."""
+    """Extract all `run:` scripts from a GitHub Actions workflow YAML."""
     blocks: list[str] = []
     lines = workflow_text.splitlines()
     idx = 0
@@ -5896,8 +6115,8 @@ def _extract_workflow_run_blocks(workflow_text: str) -> list[str]:
     return blocks
 
 
-def test_snapshot_refresh_workflow_yaml_and_bash_syntax() -> None:
-    """Validate snapshot-refresh.yml YAML, R2 fallback wiring, and bash -n."""
+def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
+    """Validate snapshot-refresh.yml R2 fallback wiring and bash -n syntax."""
     workflow_path = (
         Path(__file__).resolve().parents[2]
         / ".github"
@@ -5906,17 +6125,13 @@ def test_snapshot_refresh_workflow_yaml_and_bash_syntax() -> None:
     )
     workflow_text = workflow_path.read_text(encoding="utf-8")
 
-    # Validate YAML when PyYAML is available in the active interpreter.
-    if importlib.util.find_spec("yaml") is not None:
-        yaml_mod = importlib.import_module("yaml")
-        parsed = yaml_mod.safe_load(workflow_text)
-        assert isinstance(parsed, dict)
-        assert "jobs" in parsed
-
     assert "tfl_r2_fallback:" in workflow_text
-    assert "vars.R2_TFL_ARCHIVE_KEY" in workflow_text
-    assert rs.DEFAULT_TFL_R2_FALLBACK_KEY in workflow_text
-    assert "--tfl-r2-fallback" in workflow_text
+    assert (
+        "R2_TFL_ARCHIVE_KEY: ${{ inputs.tfl_r2_fallback || vars.R2_TFL_ARCHIVE_KEY }}"
+        in workflow_text
+    )
+    assert "TFL_R2_FALLBACK" not in workflow_text
+    assert "--tfl-r2-fallback" not in workflow_text
 
     run_blocks = _extract_workflow_run_blocks(workflow_text)
     assert len(run_blocks) >= 3

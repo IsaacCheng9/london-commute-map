@@ -29,6 +29,8 @@ from xml.etree import ElementTree as ET
 
 import httpx
 import polars as pl
+from boto3.exceptions import S3UploadFailedError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from commute_etl.cli import _parse_iso_date
 from commute_etl.crime import (
@@ -188,6 +190,7 @@ class RefreshResult:
     crime_source: str | None = None
     neighbourhood_source: str = "omitted"
     tfl_archive_r2_uploaded_key: str | None = None
+    tfl_archive_r2_upload_error: str | None = None
 
 
 def _parse_non_negative_int(value: str) -> int:
@@ -679,7 +682,7 @@ def _url_basename(url: str, fallback: str) -> str:
 
 
 def _parse_tfl_r2_fallback_spec(spec: str | None) -> str | None:
-    """Parse a `--tfl-r2-fallback` specifier (`'r2'`, `'r2://<key>'`, `'none'`).
+    """Parse a `--tfl-r2-fallback` specifier (`r2`, `r2://<key>`, or `none`).
 
     Args:
         spec: Raw specifier value, or None.
@@ -749,11 +752,15 @@ def _validate_zip_file(path: Path, source_label: str) -> None:
         )
     try:
         with zipfile.ZipFile(path, "r") as archive:
-            archive.infolist()
+            entries = archive.infolist()
     except (zipfile.BadZipFile, zlib.error, OSError) as exc:
         raise zipfile.BadZipFile(
             f"TfL archive from {source_label} is corrupted: {exc}"
         ) from exc
+    if not entries:
+        raise zipfile.BadZipFile(
+            f"TfL archive from {source_label} contains no ZIP entries"
+        )
 
 
 def _is_valid_zip_file(path: Path) -> bool:
@@ -875,13 +882,10 @@ def resolve_tfl_archive(
         local_archive = Path(archive_spec)
         if not local_archive.is_file():
             raise ValueError(f"TfL archive file does not exist: {local_archive}")
+        _validate_zip_file(local_archive, str(local_archive))
         return local_archive, f"local:{local_archive.name}"
 
-    if (
-        archive_cache_path is not None
-        and archive_cache_path.is_file()
-        and archive_cache_path.stat().st_size > 0
-    ):
+    if archive_cache_path is not None and archive_cache_path.is_file():
         if _is_valid_zip_file(archive_cache_path):
             logger.info("Reusing cached TfL archive at %s", archive_cache_path)
             return archive_cache_path, f"cached:{archive_cache_path.name}"
@@ -2548,6 +2552,7 @@ def refresh_snapshot(
         )
 
         uploaded_tfl_r2_key: str | None = None
+        tfl_archive_r2_upload_error: str | None = None
         if upload_tfl_archive_to_r2:
             if tfl_archive_source.startswith("r2://"):
                 logger.info(
@@ -2562,17 +2567,33 @@ def refresh_snapshot(
                 )
             else:
                 assert active_store is not None
-                _validate_zip_file(resolved_tfl_archive, tfl_archive_source)
-                logger.info(
-                    "Uploading TfL archive mirror to r2://%s.",
-                    resolved_tfl_r2_key,
-                )
-                active_store.upload_file(
-                    resolved_tfl_archive,
-                    resolved_tfl_r2_key,
-                    content_type="application/zip",
-                )
-                uploaded_tfl_r2_key = resolved_tfl_r2_key
+                try:
+                    _validate_zip_file(resolved_tfl_archive, tfl_archive_source)
+                    logger.info(
+                        "Uploading TfL archive mirror to r2://%s.",
+                        resolved_tfl_r2_key,
+                    )
+                    active_store.upload_file(
+                        resolved_tfl_archive,
+                        resolved_tfl_r2_key,
+                        content_type="application/zip",
+                    )
+                    uploaded_tfl_r2_key = resolved_tfl_r2_key
+                except (
+                    BotoCoreError,
+                    ClientError,
+                    S3UploadFailedError,
+                    OSError,
+                    RuntimeError,
+                    zipfile.BadZipFile,
+                ) as exc:
+                    tfl_archive_r2_upload_error = f"r2://{resolved_tfl_r2_key}: {exc}"
+                    logger.warning(
+                        "Snapshot published, but optional TfL archive R2 "
+                        "mirror upload to r2://%s failed: %s",
+                        resolved_tfl_r2_key,
+                        exc,
+                    )
 
     final_crime_source = (
         active_crime_source
@@ -2598,6 +2619,7 @@ def refresh_snapshot(
         crime_source=final_crime_source,
         neighbourhood_source=final_neighbourhood_source,
         tfl_archive_r2_uploaded_key=uploaded_tfl_r2_key,
+        tfl_archive_r2_upload_error=tfl_archive_r2_upload_error,
     )
 
 
@@ -2666,6 +2688,20 @@ def format_markdown_summary(result: RefreshResult) -> str:
             f"(`{SNAPSHOT_NEIGHBOURHOOD_FILE}` not bundled) |"
         )
 
+    tfl_mirror_summary_rows: tuple[str, ...] = ()
+    if result.tfl_archive_r2_uploaded_key is not None:
+        tfl_mirror_summary_rows = (
+            "| TfL archive mirror | uploaded to "
+            f"`r2://{result.tfl_archive_r2_uploaded_key}` |",
+        )
+    elif result.tfl_archive_r2_upload_error is not None:
+        safe_mirror_error = " ".join(
+            result.tfl_archive_r2_upload_error.split()
+        ).replace("|", "/")
+        tfl_mirror_summary_rows = (
+            f"| TfL archive mirror | upload failed ({safe_mirror_error}) |",
+        )
+
     lines: list[str] = [
         f"## Snapshot Refresh ({mode_label}): `{manifest.snapshot_id}`",
         "",
@@ -2679,14 +2715,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
             f"Saturday `{result.saturday.isoformat()}` |"
         ),
         f"| TfL archive | `{result.tfl_archive_source}` |",
-        *(
-            (
-                "| TfL archive mirror | uploaded to "
-                f"`r2://{result.tfl_archive_r2_uploaded_key}` |",
-            )
-            if result.tfl_archive_r2_uploaded_key is not None
-            else ()
-        ),
+        *tfl_mirror_summary_rows,
         f"| Live TfL data | {live_summary} |",
         f"| Stations | {manifest.stations:,} |",
         f"| H3 hexes | {manifest.hexes:,} ({snapshot.walks_num_edges:,} walk edges) |",
