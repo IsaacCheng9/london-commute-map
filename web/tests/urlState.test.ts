@@ -808,7 +808,7 @@ describe("urlState", () => {
   it("round-trips the railcard, omits none, and ignores unknown ones", () => {
     const base = createInitialAppState();
     expect(serializeUrlState(base)).toBe("");
-    for (const railcard of ["standard", "disabled"] as const) {
+    for (const railcard of ["standard", "senior", "disabled"] as const) {
       const query = serializeUrlState(withPatch({ railcard }));
       expect(query).toBe(`?railcard=${railcard}`);
       expect(parseUrlState(query, base).railcard).toBe(railcard);

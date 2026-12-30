@@ -161,6 +161,19 @@ const DOCKLANDS = stations("Canary Wharf; Heron Quays");
 
 const UNCONFIRMED = "Fare not confirmed for this mix of National Rail and TfL";
 
+/**
+ * Anytime Day Return prices in GBP into Zone 1 with a 16-25, 26-30, HM Forces
+ * or Veterans railcard, by the zone the trip starts in. These railcards cut
+ * tickets at peak times too, but not below 12 pounds before 10:00, which is
+ * what the Zone 5 ticket costs. Leave out the nearer zones, as pay as you go
+ * costs less than that minimum.
+ *
+ * Source: https://www.brfares.com (15.30 and 18.50 without a railcard), the
+ * same for all 12 stations checked on 30 December 2026. The minimum is in
+ * https://www.railcard.co.uk/26-30-railcard/terms-and-conditions/
+ */
+export const RAILCARD_RETURNS_GBP: Readonly<Record<number, number>> = { 5: 12, 6: 12.3 };
+
 /** One ride on a Tube, DLR, Overground, Elizabeth line or National Rail train. */
 export interface RailRide {
   readonly mode: TransitMode;

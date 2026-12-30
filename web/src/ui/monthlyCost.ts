@@ -15,6 +15,8 @@ import {
 import {
   getNationalRailException,
   getNationalRailFares,
+  NATIONAL_RAIL_FARES,
+  RAILCARD_RETURNS_GBP,
   type Fares,
   type PricesByZone,
   type RailRide,
@@ -201,6 +203,32 @@ export function getRailFareGbp(
   return offPeak && !peakAllDay ? fares.offPeak[low]![high]! : gbp;
 }
 
+/**
+ * Price a day return with a railcard for a trip that uses only National Rail,
+ * or return null when no such ticket could beat pay as you go.
+ */
+function getRailcardReturnGbp(
+  journeys: readonly { readonly rides: readonly RailRide[] }[],
+  railcard: Railcard,
+): number | null {
+  if (railcard !== "standard" || journeys.length !== 1) return null;
+  const { rides } = journeys[0]!;
+  const found = getNationalRailFares(rides);
+  if (
+    found === null ||
+    typeof found === "string" ||
+    found.fares !== NATIONAL_RAIL_FARES ||
+    rides.some((ride) => ride.mode !== "national_rail")
+  ) {
+    return null;
+  }
+  const { low, high } = getCheapestRange(
+    found.stops.map((stop) => getFareZone(stop)!),
+    found.fares.peak,
+  );
+  return low === 1 ? (RAILCARD_RETURNS_GBP[high] ?? null) : null;
+}
+
 /** Keep only the bus and tram boardings, in minutes, that cost a fare. */
 function getPaidBoardings(boardings: readonly number[]): number[] {
   let hopperEnd = -Infinity;
@@ -246,8 +274,9 @@ export interface RouteCostOptions extends Partial<TravelOptions> {
 
 /**
  * Price one person's commute on a single route for 1 to 5 days a week, using
- * pay as you go or a monthly ticket, whichever is cheaper. Charge peak or
- * off-peak fares by when each trip starts, and assume months of 52/12 weeks.
+ * pay as you go, a day return with a railcard or a monthly ticket, whichever is
+ * cheapest. Charge peak or off-peak fares by when each trip starts, and assume
+ * months of 52/12 weeks.
  */
 export function getRouteTravelCost(
   legs: readonly RouteLeg[],
@@ -387,6 +416,8 @@ export function getRouteTravelCost(
     ticket = { gbp: card.gbp, note: `${formatZones(card)} Travelcard` };
   }
 
+  const getMonthly = (dailyGbp: number) =>
+    Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
   /** Price a month of pay as you go, with daily caps, on one railcard. */
   const getPayAsYouGo = (card: Railcard): number => {
     const fares = [
@@ -405,13 +436,25 @@ export function getRouteTravelCost(
       add(false) + Math.min(add(true), applyRailcard(offPeakCap, true, card)),
       applyRailcard(dailyCap, false, card),
     );
-    return Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
+    return getMonthly(dailyGbp);
   };
   const gbp = getPayAsYouGo(railcard);
-  const cheapest =
+  let cheapest =
     gbp < ticket.gbp
       ? { gbp, note: `Pay as you go, ${paidFor.join(" + ")}` }
       : ticket;
+  const returnGbp = getRailcardReturnGbp(railJourneys, railcard);
+  if (returnGbp !== null) {
+    // Buses and trams are paid for separately, up to their own daily cap.
+    const busGbp = busFares.reduce((total, fare) => total + fare.gbp, 0);
+    const monthlyGbp = getMonthly(returnGbp + busGbp);
+    if (monthlyGbp < cheapest.gbp) {
+      cheapest = {
+        gbp: monthlyGbp,
+        note: `Anytime Day Return, ${paidFor.join(" + ")}`,
+      };
+    }
+  }
   if (railcard === "none") return cheapest;
   // Say when the railcard makes no difference, as it often does at peak times.
   const saves = cheapest.gbp < Math.min(getPayAsYouGo("none"), ticket.gbp);

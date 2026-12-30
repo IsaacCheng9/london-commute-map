@@ -842,7 +842,7 @@ describe("off-peak fares and railcards", () => {
     ];
     // TfL's fare finder gave 5.90 at any time, or 3.90 with either railcard.
     expect(daily(heathrow("Green Park"), { times })).toBe(11.8);
-    for (const railcard of ["standard", "disabled"] as const) {
+    for (const railcard of ["standard", "senior", "disabled"] as const) {
       expect(daily(heathrow("Green Park"), { times, railcard })).toBe(7.8);
     }
     // Trips that avoid Zone 1 still have off-peak fares.
@@ -870,6 +870,8 @@ describe("off-peak fares and railcards", () => {
     ["standard", "09:00", "17:30", 11.8, " (no railcard saving)"],
     ["standard", "09:00", "19:00", 8.55, " with railcard"],
     ["standard", "10:15", "19:00", 5.3, " with railcard"],
+    ["senior", "09:00", "17:30", 11.8, " (no railcard saving)"],
+    ["senior", "09:00", "19:00", 8.55, " with railcard"],
     // The Disabled Persons Railcard also cuts 5.90 to 3.90.
     ["disabled", "09:00", "17:30", 7.8, " with railcard"],
     ["disabled", "09:00", "19:00", 6.55, " with railcard"],
@@ -920,6 +922,59 @@ describe("off-peak fares and railcards", () => {
     // One peak fare of 5.90 is added to the off-peak one.
     const late = at("09:00", "19:00");
     expect(daily(legs, { times: late, railcard: "standard" })).toBe(8.9);
+  });
+
+  // Prices from brfares.com on 30 December 2026, with a 26-30 Railcard.
+  const train = (from: string, to: string, via: string[] = []): RouteLeg => ({
+    ...leg(from, to, via, "national_rail", 30),
+    routeName: `Southern to ${to}`,
+  });
+  const surbiton = [train("Surbiton", "Waterloo")];
+
+  it("uses a day return at peak times when a railcard makes it cheaper", () => {
+    const railcard = "standard" as const;
+    const price = (legs: RouteLeg[], officeDays: number, card: Railcard = railcard) =>
+      getRouteTravelCost(legs, 5, { railcard: card, officeDays });
+    // Pay as you go stops at the 16.30 cap, or is 13.20 from Zone 5.
+    expect(price(surbiton, 3)).toEqual({
+      gbp: 159.9,
+      note: "Anytime Day Return, Zones 1-6 with railcard",
+    });
+    expect(price(surbiton, 3, "none").gbp).toBe(211.9);
+    expect(price([train("East Croydon", "Victoria")], 3).gbp).toBe(156);
+    // Oyster is cheaper the other way, as evening trips home to Zone 1 are
+    // off-peak: 6.60 and 2.90.
+    expect(price([train("Victoria", "East Croydon")], 3).gbp).toBe(123.5);
+    // It also beats the 313.40 Travelcard for five days.
+    expect(price(surbiton, 5).gbp).toBe(266.5);
+    // Buses are paid for on top.
+    const withBus = [leg("A (Bus)", "B (Bus)", [], "bus", 5), ...surbiton];
+    expect(price(withBus, 1).gbp).toBe(69.33);
+    expect(price(withBus, 1).note).toBe(
+      "Anytime Day Return, Zones 1-6 + bus with railcard",
+    );
+  });
+
+  it("keeps pay as you go where a day return costs more or is not allowed", () => {
+    const note = (legs: RouteLeg[], options: Parameters<typeof daily>[1]) =>
+      getRouteTravelCost(legs, 5, { officeDays: 1, ...options }).note;
+    // Senior Railcards and Gold Cards don't work in the morning peak, and
+    // Oyster is cheaper with a Disabled Persons Railcard.
+    expect(daily(surbiton, { railcard: "senior" })).toBe(16.3);
+    expect(daily(surbiton, { railcard: "disabled" })).toBe(10.85);
+    // 12.00 is the least a ticket costs before 10:00, so nearer trips, trips
+    // that avoid Zone 1 and one off-peak trip are cheaper on Oyster.
+    const railcard = "standard" as const;
+    expect(daily([train("New Malden", "Waterloo")], { railcard })).toBe(10.6);
+    expect(daily([train("Surbiton", "Wimbledon")], { railcard })).toBe(9.6);
+    expect(daily(surbiton, { railcard, times: at("09:00", "19:00") })).toBe(11.95);
+    // The ticket doesn't cover the Tube.
+    expect(note([...surbiton, leg("Waterloo", "Oxford Circus")], { railcard })).toBe(
+      "Pay as you go, Zones 1-6 (no railcard saving)",
+    );
+    // TfL's own fares, such as from Upminster, are lower than any ticket.
+    const c2c = [{ ...train("Upminster", "Fenchurch Street"), routeName: "c2c to Fenchurch Street" }];
+    expect(daily(c2c, { railcard })).toBe(11.8);
   });
 
   it("says when a railcard cannot help", () => {
