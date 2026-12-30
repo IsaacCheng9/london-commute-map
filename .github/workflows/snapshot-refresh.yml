@@ -146,6 +146,16 @@ jobs:
           key: gb-transit-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gb-transit-
 
+      # The street map of the commuter towns needs about 7 GB, and GitHub's
+      # machines for private repositories only have 8.
+      - name: Add swap space
+        run: |
+          sudo fallocate -l 4G /refresh.swap
+          sudo chmod 600 /refresh.swap
+          sudo mkswap /refresh.swap
+          sudo swapon /refresh.swap
+          free -h
+
       - name: Build and publish routing snapshot
         env:
           EVENT_NAME: ${{ github.event_name }}
