@@ -3628,6 +3628,7 @@ export class LondonDemoEngine {
         if (prevLeg && prevLeg.routeName === line.name) {
           legs[legs.length - 1] = {
             ...prevLeg,
+            viaStops: [...(prevLeg.viaStops ?? []), prevLeg.toStop],
             toStop: toStation.name,
             toCoords,
             durationMins: prevLeg.durationMins + seg.mins,
@@ -3651,6 +3652,7 @@ export class LondonDemoEngine {
             mode: line.mode,
             fromStop: fromStation.name,
             toStop: toStation.name,
+            viaStops: [],
             fromCoords,
             toCoords,
             durationMins: seg.mins,

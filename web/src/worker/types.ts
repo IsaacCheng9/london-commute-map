@@ -444,6 +444,8 @@ export interface RouteLeg {
   readonly mode?: TransitMode;
   readonly fromStop: string;
   readonly toStop: string;
+  /** Stops passed in between, or undefined when they are not known. */
+  readonly viaStops?: readonly string[];
   readonly fromCoords?: readonly [number, number];
   readonly toCoords?: readonly [number, number];
   readonly durationMins: number;

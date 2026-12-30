@@ -820,6 +820,77 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("names the stops each rail leg passes using the timetable's routes", async () => {
+    const nodeFsModule = "node:fs";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: URL): Uint8Array;
+    };
+    // The golden timetable has one route, "R", calling at stops 0, 1 and 2.
+    const timetableBytes = new Uint8Array(
+      readFileSync(
+        new URL(
+          "../../engine/router-core/tests/golden/timetable.bin",
+          import.meta.url,
+        ),
+      ),
+    );
+    const stopNames = ["Canary Wharf", "King's Cross St. Pancras", "Angel"];
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: {
+          from_snapshots: () => ({
+            num_stops: () => 3,
+            num_hexes: () => 2,
+            stop_name: (id: number) => stopNames[id],
+            load_cycles: vi.fn(),
+            has_cycles: () => false,
+            hex_h3_indices_for_access: () =>
+              BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+            query_isochrone_with_access: () => ({
+              num_hexes: 2,
+              scheduled_mins: [25, 22],
+              p50_mins: [27, 24],
+              p90_mins: [32, 29],
+            }),
+            explain_hex_with_access: (id: number) => ({
+              hex_index: BigInt(id),
+              h3_index: BigInt("0x" + second),
+              best_station_name: "Canary Wharf",
+              walk_mins: 2,
+              scheduled_mins: 22,
+              p50_mins: 24,
+              p90_mins: 29,
+              legs: [
+                {
+                  kind: "Transit" as const,
+                  route_name: "R",
+                  mode: "Dlr" as const,
+                  from_stop_id: 0,
+                  from_stop_name: "Canary Wharf",
+                  to_stop_id: 2,
+                  to_stop_name: "Angel",
+                  duration_mins: 20,
+                  p_cancel_bps: 0,
+                  p90_delay_s: 0,
+                },
+              ],
+            }),
+          }),
+        },
+      },
+      { ...makeMockBundle(), timetableBytes },
+    );
+    const { legs } = wasmEngine.explainHex(
+      second,
+      "p90",
+      "morning",
+      hubToPinInput(getOfficeHub("kings_cross")),
+      null,
+    );
+    expect(legs[0]?.viaStops).toEqual(["King's Cross St. Pancras"]);
+  });
+
   it("labels non-zero entrance-to-platform legs as Station entry/exit and preserves coordinates", async () => {
     const bundle = makeMockBundle();
     const customBundle: RemoteSnapshotBundle = {
