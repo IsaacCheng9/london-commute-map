@@ -1579,12 +1579,12 @@ function bootstrap(): void {
   ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
+    pendingSelectionFocus =
+      options?.focusInspectorOnNarrow || options?.focusInspectorClose
+        ? { hexId: h3Index, options }
+        : null;
     // Recompute instead of explaining against stale cells when a silent refresh is pending or failed.
     if (isochroneRevision !== revision) {
-      pendingSelectionFocus =
-        options?.focusInspectorOnNarrow || options?.focusInspectorClose
-          ? { hexId: h3Index, options }
-          : null;
       setState({
         selectedHexId: h3Index,
         explanation: null,
@@ -1599,10 +1599,6 @@ function bootstrap(): void {
       }
       return;
     }
-    pendingSelectionFocus =
-      options?.focusInspectorOnNarrow || options?.focusInspectorClose
-        ? { hexId: h3Index, options }
-        : null;
     const current = revision;
     const {
       mode,

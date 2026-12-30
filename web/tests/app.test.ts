@@ -5434,6 +5434,218 @@ describe("station access mode and max access time app wiring", () => {
     expect(document.activeElement).toBe(el(".inspector-card__close"));
   });
 
+  it("clears pending selection focus after a cached comparison selection completes before BUSES_READY", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Populate comparedExplanations for both pinned hexes so selecting the second column uses the cached path.
+    for (const _ of [0, 1]) {
+      const req = next("EXPLAIN_HEX");
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(requests).toHaveLength(0);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Select the second comparison column; cached path opens the inspector and moves focus immediately.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // Move focus back onto a button inside #comparison-panel so isFocusEligible(comparisonEl) is true.
+    const comparisonCloseBtn = el(
+      ".comparison-tray__close",
+    ) as HTMLButtonElement;
+    comparisonCloseBtn.focus();
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+
+    // Deliver BUSES_READY(true) and resolve the silent bus isochrone and refreshed explanation.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const refreshedExplainReq = next("EXPLAIN_HEX");
+    expect(refreshedExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplainReq.requestId,
+      explanation: engine.explainHex(
+        refreshedExplainReq.h3Index,
+        refreshedExplainReq.mode,
+        refreshedExplainReq.trip,
+        refreshedExplainReq.pinA,
+        refreshedExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+    expect(document.activeElement).not.toBe(el(".inspector-card__close"));
+  });
+
+  it("clears pending selection focus after a fetched comparison selection completes before BUSES_READY", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Leave the second comparison column uncached so selecting it fetches via EXPLAIN_HEX.
+    const initialCompReqA = next("EXPLAIN_HEX");
+    expect(initialCompReqA.h3Index).toBe(h3Index);
+    expect(requests).toHaveLength(0);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Select the second comparison column and resolve its EXPLAIN_HEX to complete the selection.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    const selectExplainReq = next("EXPLAIN_HEX");
+    expect(selectExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: selectExplainReq.requestId,
+      explanation: engine.explainHex(
+        selectExplainReq.h3Index,
+        selectExplainReq.mode,
+        selectExplainReq.trip,
+        selectExplainReq.pinA,
+        selectExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // Consume the follow-up comparison explanation queued for the first pinned hex.
+    const followUpCompReqA = next("EXPLAIN_HEX");
+    expect(followUpCompReqA.h3Index).toBe(h3Index);
+
+    // Move focus back onto a button inside #comparison-panel so isFocusEligible(comparisonEl) is true.
+    const comparisonCloseBtn = el(
+      ".comparison-tray__close",
+    ) as HTMLButtonElement;
+    comparisonCloseBtn.focus();
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+
+    // Deliver BUSES_READY(true) and resolve the silent bus isochrone and refreshed explanation.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const refreshedExplainReq = next("EXPLAIN_HEX");
+    expect(refreshedExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplainReq.requestId,
+      explanation: engine.explainHex(
+        refreshedExplainReq.h3Index,
+        refreshedExplainReq.mode,
+        refreshedExplainReq.trip,
+        refreshedExplainReq.pinA,
+        refreshedExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+    expect(document.activeElement).not.toBe(el(".inspector-card__close"));
+  });
+
   it("defers absent bus-only ?cmp= hexes while buses are loading and explains them after BUSES_READY", async () => {
     vi.resetModules();
     requests.length = 0;
