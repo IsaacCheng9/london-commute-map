@@ -1,5 +1,5 @@
 import { crowdingNote, fillCrowdingCell } from "./crowding";
-import { TRIPS_HINT, explain, hints, notes, costNote, airReading, tripsNote, tripsStatusText } from "./figureInfo";
+import { describeTrips, explain, hints, notes, costNote, airReading, tripsStatusText } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import { QUICK_TRIP_PRESETS } from "../worker/quickTripPresets";
@@ -7,7 +7,6 @@ import {
   RELIABILITY_MODES,
   SATURDAY_HOME_LABEL,
   formatQuickTripLabel,
-  formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
@@ -1555,13 +1554,17 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    const trips = describeTrips(
+      view.activeMode,
+      entries.some(({ exp }) => exp?.weekdayQuickTrips),
+    );
     const formatTrip = (place: QuickTripPlaceTime) =>
-      formatQuickTripMins(getQuickTripMins(place.times, view.activeMode));
+      trips.format(getQuickTripMins(place.times, trips.mode));
     // Say it once for areas that reach none of the fixed places.
     const presetTrips = entries.map(({ exp }) => {
       const presets = exp?.quickTrips?.presets ?? [];
       return presets.some(
-        ({ times }) => getQuickTripMins(times, view.activeMode) !== null,
+        ({ times }) => getQuickTripMins(times, trips.mode) !== null,
       )
         ? presets
         : null;
@@ -1584,10 +1587,10 @@ export class ComparisonPanel {
       labelTh.className = "comparison-table__label";
       labelTh.textContent = formatQuickTripLabel(
         QUICK_TRIP_PRESETS.map(({ label }) => label).join(" / "),
-        view.activeMode,
+        trips.mode,
       );
-      labelTh.dataset.hint = TRIPS_HINT;
-      explain(labelTh, tripsNote(view.activeMode));
+      labelTh.dataset.hint = trips.hint;
+      explain(labelTh, trips.note);
       tr.append(labelTh);
 
       entries.forEach(({ exp, cell }, index) => {
@@ -1604,13 +1607,12 @@ export class ComparisonPanel {
           main.textContent =
             !exp.quickTrips && exp.quickTripsStatus
               ? tripsStatusText[exp.quickTripsStatus]
-              : "No route";
+              : trips.format(null);
           main.classList.add("is-muted");
         } else {
           main.textContent = presets
-            .map(({ times }) =>
-              formatCompactMinutes(getQuickTripMins(times, view.activeMode)),
-            )
+            .map(({ times }) => getQuickTripMins(times, trips.mode))
+            .map((mins) => (mins === null ? "\u2014" : trips.format(mins)))
             .join(" / ");
           main.title = presets
             .map((place) => `${place.label} ${formatTrip(place)}`)
@@ -1629,7 +1631,7 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = formatQuickTripLabel(place.label, view.activeMode);
+      labelTh.textContent = formatQuickTripLabel(place.label, trips.mode);
       tr.append(labelTh);
 
       for (const entry of entries) {
@@ -1645,7 +1647,7 @@ export class ComparisonPanel {
         main.textContent = time ? formatTrip(time) : untimedText(entry);
         main.classList.toggle(
           "is-muted",
-          !time || getQuickTripMins(time.times, view.activeMode) === null,
+          !time || getQuickTripMins(time.times, trips.mode) === null,
         );
         td.append(main);
         tr.append(td);

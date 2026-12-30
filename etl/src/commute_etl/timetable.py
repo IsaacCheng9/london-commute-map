@@ -16,6 +16,10 @@ import polars as pl
 
 from commute_etl.delays import (
     WINDOW_ALL,
+    WINDOW_SATURDAY_AFTERNOON,
+    WINDOW_SATURDAY_LATE,
+    WINDOW_WEEKDAY_AM,
+    WINDOW_WEEKDAY_PM,
     load_delay_profiles,
     normalize_line_name,
     parse_delays_binary,
@@ -50,12 +54,14 @@ MAX_STOP_TIME_MINS = 28 * 60
 
 # Time windows, matching the WINDOW_* constants in engine/router-core. A trip
 # belongs to a window if any of it runs between the two times. The evening
-# runs late so that journeys starting at 19:00 can finish.
-_WINDOWS = (
+# runs late so that journeys starting at 19:00 can finish. The afternoon only
+# has to cover quick trips of up to two hours that arrive by 14:00.
+WINDOWS = (
     # (mask, service day, start, end)
-    (1 << 0, "weekday", 6 * 60, 10 * 60),
-    (1 << 1, "saturday", 22 * 60 + 30, 27 * 60),
-    (1 << 2, "weekday", 16 * 60, 21 * 60),
+    (WINDOW_WEEKDAY_AM, "weekday", 6 * 60, 10 * 60),
+    (WINDOW_SATURDAY_LATE, "saturday", 22 * 60 + 30, 27 * 60),
+    (WINDOW_WEEKDAY_PM, "weekday", 16 * 60, 21 * 60),
+    (WINDOW_SATURDAY_AFTERNOON, "saturday", 12 * 60, 14 * 60),
 )
 
 # These lines share platforms, so changing between them needs no walk.
@@ -307,7 +313,7 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
         pl.when(pl.col("service_day") == day, first <= end, last >= start)
         .then(window)
         .otherwise(0)
-        for window, day, start, end in _WINDOWS
+        for window, day, start, end in WINDOWS
     )
     return stop_times.with_columns(window_mask=mask).filter(pl.col("window_mask") > 0)
 
@@ -574,7 +580,7 @@ def _build_rail_network(
     normalized_profiles = _normalize_delay_profiles(delay_profiles)
     selected = _select_trips(stop_times)
     if selected.is_empty():
-        raise ValueError("No trips run in the morning, evening or late-night windows")
+        raise ValueError("No trips run in any of the timetable's time windows")
 
     stations = (
         selected.select("station_id", "station_name", "lat", "lon")
@@ -626,9 +632,15 @@ def _build_rail_network(
         platform_names.extend([name] * len(stops))
 
     routes: dict[tuple[str, tuple[int, ...]], Route] = {}
-    trips = selected.sort("line", "service_day", "trip_id", "stop_sequence").group_by(
-        "line", "service_day", "trip_id", maintain_order=True
-    )
+    # Put Saturday afternoon last. The engine draws random delays in this order,
+    # so mixing them in would change the weekday figures.
+    trips = selected.sort(
+        pl.col("window_mask") == WINDOW_SATURDAY_AFTERNOON,
+        "line",
+        "service_day",
+        "trip_id",
+        "stop_sequence",
+    ).group_by("line", "service_day", "trip_id", maintain_order=True)
     for (line, _, _), trip in trips:
         line = str(line)
         stops = tuple(

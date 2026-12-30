@@ -3338,6 +3338,7 @@ export class LondonDemoEngine {
           ? { neighbourhood: hex.neighbourhood }
           : {}),
         quickTrips,
+        weekdayQuickTrips: true,
         homeCoords,
         officeCoords,
         legs: evalA.legs,
@@ -3410,6 +3411,7 @@ export class LondonDemoEngine {
         ? { neighbourhood: hex.neighbourhood }
         : {}),
       quickTrips,
+      weekdayQuickTrips: true,
       homeCoords,
       officeCoords,
       pinBOfficeCoords: [resolvedB.lng, resolvedB.lat],

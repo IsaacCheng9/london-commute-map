@@ -482,6 +482,11 @@ def test_build_links_stations_within_500_metres(
         ("weekday", 1260, 1290, 4),
         ("weekday", 1261, 1290, None),
         ("saturday", 480, 500, None),
+        ("saturday", 690, 719, None),
+        ("saturday", 690, 720, 8),
+        ("saturday", 840, 870, 8),
+        ("saturday", 841, 870, None),
+        ("weekday", 720, 840, None),
         ("saturday", 1320, 1349, None),
         ("saturday", 1320, 1350, 2),
         ("saturday", 1620, 1650, 2),
@@ -500,6 +505,23 @@ def test_build_assigns_time_windows(
 
     _, routes, _, _ = _capture(monkeypatch, trip)
     assert [t.window_mask for r in routes for t in r.trips] == [mask]
+
+
+def test_build_puts_saturday_afternoon_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the order of other trips, as the engine draws random delays in it."""
+    usual = [
+        _trip("T2", "Victoria", [("S1", 1400), ("S3", 1420)], day="saturday"),
+        _trip("T3", "Victoria", [("S1", 500), ("S3", 520)]),
+    ]
+    afternoon = [
+        _trip("T0", "Bakerloo", [("S1", 780), ("S2", 800)], day="saturday"),
+        _trip("T1", "Victoria", [("S1", 790), ("S3", 810)], day="saturday"),
+    ]
+    _, before, _, _ = _capture(monkeypatch, pl.concat(usual))
+    _, after, _, _ = _capture(monkeypatch, pl.concat([*afternoon, *usual]))
+    order = [[t.window_mask for t in route.trips] for route in after]
+    assert [[t.window_mask for t in route.trips] for route in before] == [[2, 1]]
+    assert order == [[2, 1, 8], [8]]
 
 
 def test_build_ignores_unusable_calls_when_choosing_windows(

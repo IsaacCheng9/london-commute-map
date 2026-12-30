@@ -5,11 +5,12 @@ import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
-import { notes, tripsNote } from "../src/ui/figureInfo";
+import { describeTrips, notes } from "../src/ui/figureInfo";
 import { GATWICK_PIN, isAtGatwick } from "../src/worker/gatwick";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
   DEFAULT_COMMUTE_TIMES,
+  RELIABILITY_MODES,
   getOfficeHub,
   hubToPinInput,
   type HexExplanation,
@@ -17,6 +18,7 @@ import {
   type ReliabilityMode,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
+import { readGoldenTimetable } from "./goldenTimetable";
 import { NO_TIMES, presetTimes, timesFrom, tripLine, tripTo } from "./quickTripTimes";
 
 const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
@@ -115,9 +117,12 @@ function makeWasmEngine(
     },
     bundle,
   );
-  const tripsIn = (mode: ReliabilityMode, hex: number, ...places: PinInput[]) => {
-    engine.quickCheckTrips(hexes[hex]!, "walk", 30, places);
-    return engine.explainHex(
+  const explain = (
+    hex: number,
+    mode: ReliabilityMode = "p90",
+    places: PinInput[] = [],
+  ) =>
+    engine.explainHex(
       hexes[hex]!,
       mode,
       "morning",
@@ -127,7 +132,10 @@ function makeWasmEngine(
       "walk",
       30,
       places,
-    ).quickTrips!;
+    );
+  const tripsIn = (mode: ReliabilityMode, hex: number, ...places: PinInput[]) => {
+    engine.quickCheckTrips(hexes[hex]!, "walk", 30, places);
+    return explain(hex, mode, places).quickTrips!;
   };
   const trips = (hex: number, ...places: PinInput[]) =>
     tripsIn("p90", hex, ...places);
@@ -140,7 +148,7 @@ function makeWasmEngine(
     query.mock.calls
       .map(([stop, , time]) => [names[stop], time])
       .filter(([name]) => name !== "King's Cross St. Pancras");
-  return { gatwick, shoreditch, trips, tripsIn, query, gatwickCalls };
+  return { gatwick, shoreditch, explain, trips, tripsIn, query, gatwickCalls };
 }
 
 // Use OpenStreetMap's coordinates for each place.
@@ -195,6 +203,30 @@ describe("Gatwick with real data", () => {
     expect(query).toHaveBeenCalledTimes(calls);
   });
 
+  it("arrives by 14:00 on a Saturday, with no simulated delays", async () => {
+    const saturday = await readGoldenTimetable([1, 8]);
+    const { gatwick, explain, query } = makeWasmEngine(stops, saturday);
+    expect(gatwick(0).scheduledMins).toBe(7);
+    const trips = () => query.mock.calls.filter(([, , , window]) => window === 8);
+    expect(trips()).toEqual([[2, 0, 840, 8, 0, 42n, 0, 30]]);
+    gatwick(1);
+    expect(trips()).toHaveLength(1);
+    expect(explain(0).weekdayQuickTrips).toBeUndefined();
+  });
+
+  it.each([undefined, [1, 2]] as const)(
+    "falls back to a weekday when the data has no Saturday afternoon (%s)",
+    async (windows) => {
+      const { gatwick, explain, query } = makeWasmEngine(
+        stops,
+        await readGoldenTimetable(windows),
+      );
+      expect(gatwick(0).p90Mins).toBe(12);
+      expect(query.mock.calls.some(([, , , window]) => window === 8)).toBe(false);
+      expect(explain(0).weekdayQuickTrips).toBe(true);
+    },
+  );
+
   it("returns null when Gatwick is not loaded or reachable", () => {
     const { "Gatwick Airport": _gatwick, ...withoutRail } = stops;
     const missing = makeWasmEngine(withoutRail);
@@ -235,6 +267,15 @@ describe("Shoreditch with real data", () => {
     const calls = query.mock.calls.length;
     trips(1);
     expect(query).toHaveBeenCalledTimes(calls);
+  });
+
+  it("leaves time for the last walk before 14:00 on a Saturday", async () => {
+    const { shoreditch, gatwickCalls } = makeWasmEngine(
+      { "King's Cross St. Pancras": [20, 20], "Old Street": [20, 20] },
+      await readGoldenTimetable([1, 8]),
+    );
+    expect(shoreditch(0).scheduledMins).toBe(20 - 5 + 9);
+    expect(gatwickCalls()).toEqual([["Old Street", 840 - 9]]);
   });
 });
 
@@ -306,6 +347,7 @@ describe("Gatwick text", () => {
     legs: [],
     degradationDriver: "",
     reliabilityNotice: "",
+    weekdayQuickTrips: true,
     quickTrips: {
       saturdayHomeMins: 48,
       presets: presetTimes({
@@ -399,7 +441,7 @@ describe("Gatwick text", () => {
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
-      `${tripsNote("p90")}\n\n${notes.saturdayHome}`,
+      `${describeTrips("p90", true).note}\n\n${notes.saturdayHome}`,
     );
     expect(
       [...host.querySelectorAll(".inspector-quick-trips__place")].map(
@@ -416,7 +458,7 @@ describe("Gatwick text", () => {
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
-      `${tripsNote("p90")}\n\n${notes.saturdayHome}`,
+      `${describeTrips("p90", true).note}\n\n${notes.saturdayHome}`,
     );
   });
 
@@ -432,7 +474,7 @@ describe("Gatwick text", () => {
       root
         .querySelector('[data-metric="quick-trips"] .figure-info')!
         .getAttribute("aria-description"),
-    ).toBe(tripsNote("p90"));
+    ).toBe(describeTrips("p90", true).note);
     expect(rows("quick-trip-place")).toEqual([
       ["Flight (P90)", "74m"],
       ["Gatwick Road (P90)", "31m"],
@@ -491,7 +533,7 @@ describe("Gatwick text", () => {
       const hinted = root.querySelectorAll('[data-hint="weekday by 09:00"]');
       expect(hinted).toHaveLength(1);
       expect(hinted[0]!.textContent).toContain("Soho");
-      const text = tripsNote(mode);
+      const text = describeTrips(mode, true).note;
       expect(text).toContain(note);
       for (const info of [
         section.querySelector(".figure-info"),
@@ -501,6 +543,62 @@ describe("Gatwick text", () => {
       }
     },
   );
+
+  it.each(RELIABILITY_MODES)(
+    "shows timetabled Saturday times in the %s view, and none over 2 hours",
+    (mode) => {
+      const { weekdayQuickTrips: _weekday, ...saturday } = explanation(133);
+      const section = renderCard(saturday, mode).querySelector(
+        '[data-section="quick-trips"]',
+      )!;
+      expect(section.querySelector("h3")!.textContent).toBe(
+        "Quick Trips (Scheduled)",
+      );
+      expect(section.querySelector(".fold__value")!.textContent).toBe(
+        "Saturday by 14:00",
+      );
+      // While loading, the day isn't known yet, so the view may not apply.
+      const loading = renderCard({ ...saturday, loading: true }, mode);
+      expect(
+        loading.querySelector('[data-section="quick-trips"] h3')!.textContent,
+      ).toBe("Quick Trips");
+      const line = tripLine("Soho 12m", "Shoreditch 18m", "Heathrow 12m", "Gatwick 2h+");
+      expect(
+        section.querySelector(".inspector-quick-trips__value")!.textContent,
+      ).toBe(line);
+      expect(
+        [...section.querySelectorAll(".inspector-quick-trips__place")].map(
+          (row) => row.textContent,
+        ),
+      ).toEqual(["Flight2h+", "Gatwick Road19m"]);
+
+      const { root, rows } = renderTable(saturday, mode);
+      expect([...rows("quick-trips"), ...rows("quick-trip-place")]).toEqual([
+        [
+          "Soho / Shoreditch / Heathrow / Gatwick (Scheduled)",
+          "12m / 18m / 12m / 2h+",
+        ],
+        ["Flight (Scheduled)", "2h+"],
+        ["Gatwick Road (Scheduled)", "19m"],
+      ]);
+      expect(root.querySelectorAll('[data-hint="Saturday by 14:00"]')).toHaveLength(1);
+      expect(root.querySelector('[data-hint^="weekday"]')).toBeNull();
+      expect(
+        root
+          .querySelector('[data-metric="quick-trips"] .figure-info')!
+          .getAttribute("aria-description"),
+      ).toContain("Saturday delays aren't known");
+    },
+  );
+
+  it("quotes a Saturday trip of exactly 2 hours, and admits its limit", () => {
+    const { weekdayQuickTrips: _weekday, ...saturday } = explanation(132);
+    expect(renderTable(saturday).rows("quick-trip-place")[0]![1]).toBe("120m");
+    const { weekdayQuickTrips: _none, ...unreachable } = explanation(null);
+    expect(renderTable(unreachable).rows("quick-trip-place")[0]![1]).toBe(
+      "No route within 2h",
+    );
+  });
 
   it("shows a dash, the only known time or no route in the comparison table", () => {
     expect(renderTable(explanation(null)).rows("quick-trips")[0]![1]).toBe(

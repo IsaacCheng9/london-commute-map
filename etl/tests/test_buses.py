@@ -31,13 +31,14 @@ from commute_etl.buses import (
     parse_tfl_bus_network,
 )
 from commute_etl.delays import (
+    WINDOW_SATURDAY_AFTERNOON,
     WINDOW_SATURDAY_LATE,
     WINDOW_WEEKDAY_AM,
     WINDOW_WEEKDAY_PM,
     bus_delay_profiles,
 )
 from commute_etl.snapshot import parse_timetable_binary
-from commute_etl.timetable import NO_DELAY_PROFILE, build_timetable
+from commute_etl.timetable import NO_DELAY_PROFILE, NOT_SERVED, build_timetable
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import (
     WalksTable,
@@ -322,11 +323,11 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
         "<VehicleJourneyCode>VJ_PM</VehicleJourneyCode>"
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
         "<DepartureTime>17:30:00</DepartureTime></VehicleJourney>"
-        # Saturday 23:15 (included, mask=2).
+        # Saturday 23:45 (included, mask=2).
         f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
         "<VehicleJourneyCode>VJ_SAT</VehicleJourneyCode>"
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
-        "<DepartureTime>23:15:00</DepartureTime></VehicleJourney>"
+        "<DepartureTime>23:45:00</DepartureTime></VehicleJourney>"
         # Saturday 01:00 without DepartureDayShift = Friday night (excluded).
         f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
         "<VehicleJourneyCode>VJ_FRI_NIGHT</VehicleJourneyCode>"
@@ -345,7 +346,7 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
         "<DepartureTime>01:30:00</DepartureTime>"
         "<DepartureDayShift>1</DepartureDayShift></VehicleJourney>"
         # MondayToSaturday journeys: run on target weekday (09:00) and
-        # Saturday (23:00), and do NOT run on Sunday (00:30).
+        # Saturday (23:35), and do NOT run on Sunday (00:30).
         f"<VehicleJourney><OperatingProfile>{_MON_TO_SAT}</OperatingProfile>"
         "<VehicleJourneyCode>VJ_M2S_AM</VehicleJourneyCode>"
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
@@ -353,7 +354,7 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
         f"<VehicleJourney><OperatingProfile>{_MON_TO_SAT}</OperatingProfile>"
         "<VehicleJourneyCode>VJ_M2S_SAT</VehicleJourneyCode>"
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
-        "<DepartureTime>23:00:00</DepartureTime></VehicleJourney>"
+        "<DepartureTime>23:35:00</DepartureTime></VehicleJourney>"
         f"<VehicleJourney><OperatingProfile>{_MON_TO_SAT}</OperatingProfile>"
         "<VehicleJourneyCode>VJ_M2S_SUN_EXCL</VehicleJourneyCode>"
         "<JourneyPatternRef>JP1</JourneyPatternRef>"
@@ -381,7 +382,7 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
     assert all(c.name.endswith(" (Bus)") for c in net.clusters)
 
     # 7 surviving trips: AM (480), MondayToSaturday AM (540), PM (1050),
-    # MondayToSaturday Sat 23:00 (1380), Sat 23:15 (1395), Sun 00:45 shifted
+    # MondayToSaturday Sat 23:35 (1415), Sat 23:45 (1425), Sun 00:45 shifted
     # (1485), Sat shifted 01:30 (1530).
     trip_summaries = sorted(
         (t.window_mask, t.arrivals[0], t.departures[0]) for t in net.trips
@@ -389,8 +390,8 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
     assert trip_summaries == [
         (WINDOW_WEEKDAY_AM, 480, 483),
         (WINDOW_WEEKDAY_AM, 540, 543),
-        (WINDOW_SATURDAY_LATE, 1380, 1383),
-        (WINDOW_SATURDAY_LATE, 1395, 1398),
+        (WINDOW_SATURDAY_LATE, 1415, 1418),
+        (WINDOW_SATURDAY_LATE, 1425, 1428),
         (WINDOW_SATURDAY_LATE, 1485, 1488),
         (WINDOW_SATURDAY_LATE, 1530, 1533),
         (WINDOW_WEEKDAY_PM, 1050, 1053),
@@ -404,6 +405,95 @@ def test_parse_tfl_bus_network_windows_sunday_shift_and_exclusions(
     )
     assert am_trip.arrivals == (480, 486, 489)
     assert am_trip.departures == (483, 486, 489)
+
+
+def test_saturday_buses_keep_only_times_the_map_can_use(tmp_path: Path) -> None:
+    """Blank times before 12:00, after 14:00 and before 23:30, but on no weekday."""
+
+    def journeys(profile: str, *departures: str) -> str:
+        return "".join(
+            f"<VehicleJourney><OperatingProfile>{profile}</OperatingProfile>"
+            f"<VehicleJourneyCode>VJ{time}</VehicleJourneyCode>"
+            "<JourneyPatternRef>JP1</JourneyPatternRef>"
+            f"<DepartureTime>{time}:00</DepartureTime></VehicleJourney>"
+            for time in departures
+        )
+
+    # Trips call at minutes 0 to 3, 6 and 9.
+    saturday = ("11:50", "11:52", "11:55", "13:51", "13:53", "13:56")
+    late = ("23:22", "23:25")
+    archive = _write_nested_tfl_archive(
+        tmp_path / "journey-planner-timetables.zip",
+        {
+            "tfl_40-38-_-y05-100.xml": _bus_xml(
+                line="38",
+                journeys=journeys(_WEEKDAYS, "06:55")
+                + journeys(_SATURDAY_ONLY, *saturday, *late),
+            )
+        },
+    )
+    net = parse_tfl_bus_network(archive, weekday=WEEKDAY, saturday=SATURDAY)
+    blank = NOT_SERVED
+    assert [(t.window_mask, t.arrivals, t.departures) for t in net.trips] == [
+        (WINDOW_WEEKDAY_AM, (415, 421, 424), (418, 421, 424)),
+        # Nobody can board the 11:50 after 12:00, as it ends at 11:59, and the
+        # 11:52 only reaches its last stop after then.
+        (WINDOW_SATURDAY_AFTERNOON, (blank, 721, 724), (blank, 721, 724)),
+        (WINDOW_SATURDAY_AFTERNOON, (831, 837, 840), (834, 837, 840)),
+        (WINDOW_SATURDAY_AFTERNOON, (833, 839, blank), (836, 839, blank)),
+        # The 13:56 has no second stop by 14:00.
+        (WINDOW_SATURDAY_LATE, (blank, 1411, 1414), (blank, 1411, 1414)),
+    ]
+
+
+def test_each_saturday_window_uses_its_own_newest_file(tmp_path: Path) -> None:
+    """Keep the late buses when a newer file only has daytime ones."""
+    for name, start, departures in (
+        ("100", "2026-12-19", ("13:00", "23:45")),
+        ("200", "2027-01-10", ("13:10",)),
+    ):
+        journeys = "".join(
+            f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
+            f"<VehicleJourneyCode>VJ{time}</VehicleJourneyCode>"
+            "<JourneyPatternRef>JP1</JourneyPatternRef>"
+            f"<DepartureTime>{time}:00</DepartureTime></VehicleJourney>"
+            for time in departures
+        )
+        (tmp_path / f"tfl_40-38-_-y05-{name}.xml").write_text(
+            _bus_xml(line="38", start=start, journeys=journeys), encoding="utf-8"
+        )
+
+    net = parse_tfl_bus_network(tmp_path, weekday=WEEKDAY, saturday=SATURDAY)
+    assert sorted((t.window_mask, t.arrivals[0]) for t in net.trips) == [
+        (WINDOW_SATURDAY_LATE, 1425),
+        (WINDOW_SATURDAY_AFTERNOON, 790),
+    ]
+
+
+def test_saturday_afternoon_never_moves_other_stops(tmp_path: Path) -> None:
+    """Keep the usual stops as they were, and skip any used only then."""
+    usual = tmp_path / "tfl_40-38-_-y05-1.xml"
+    usual.write_text(_bus_xml(line="38"), encoding="utf-8")
+    before = parse_tfl_bus_network(tmp_path, weekday=WEEKDAY, saturday=SATURDAY)
+
+    # Share a cluster with King's Cross Road, then call somewhere new.
+    stops = (
+        ("490000100C", "Diverted Stop", 530310, 183000),
+        ("490000900A", "Saturday Market", 527000, 180000),
+        *_BUS_38_STOPS[-2:],
+    )
+    diverted = _bus_xml(line="99", stops=stops, profile=_SATURDAY_ONLY)
+    (tmp_path / "tfl_40-99-_-y05-1.xml").write_text(
+        diverted.replace("08:00:00", "13:00:00"), encoding="utf-8"
+    )
+    after = parse_tfl_bus_network(tmp_path, weekday=WEEKDAY, saturday=SATURDAY)
+    assert after.clusters == before.clusters
+    assert after.trips[:-1] == before.trips
+    assert after.trips[-1].window_mask == WINDOW_SATURDAY_AFTERNOON
+    assert after.trips[-1].arrivals == (780, 786, 789)
+    assert {after.clusters[i].name for i in after.trips[-1].cluster_indices} == {
+        cluster.name for cluster in before.clusters
+    }
 
 
 def test_parse_tfl_bus_network_deduplicates_line_to_latest_xml(tmp_path: Path) -> None:
@@ -581,7 +671,7 @@ def test_parse_tfl_bus_network_per_window_dedup_and_bank_holiday_skip(
                 f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
                 "<VehicleJourneyCode>VJ279_SAT</VehicleJourneyCode>"
                 "<JourneyPatternRef>JP1</JourneyPatternRef>"
-                "<DepartureTime>23:10:00</DepartureTime></VehicleJourney>"
+                "<DepartureTime>23:40:00</DepartureTime></VehicleJourney>"
             ),
         ),
         encoding="utf-8",
@@ -599,7 +689,7 @@ def test_parse_tfl_bus_network_per_window_dedup_and_bank_holiday_skip(
     )
     assert trips_279 == [
         (WINDOW_WEEKDAY_AM, 8 * 60 + 10),
-        (WINDOW_SATURDAY_LATE, 23 * 60 + 10),
+        (WINDOW_SATURDAY_LATE, 23 * 60 + 40),
     ]
     # Both File 1's and File 2's stops must be present in clusters.
     cluster_names = {c.name for c in net.clusters}
@@ -639,7 +729,7 @@ def test_parse_tfl_bus_network_deduplicates_saturday_and_sunday_late_separately(
                 f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
                 "<VehicleJourneyCode>VJ23_BASE_SAT</VehicleJourneyCode>"
                 "<JourneyPatternRef>JP1</JourneyPatternRef>"
-                "<DepartureTime>23:15:00</DepartureTime></VehicleJourney>"
+                "<DepartureTime>23:35:00</DepartureTime></VehicleJourney>"
                 f"<VehicleJourney><OperatingProfile>{_SUNDAY_ONLY}</OperatingProfile>"
                 "<VehicleJourneyCode>VJ23_BASE_SUN</VehicleJourneyCode>"
                 "<JourneyPatternRef>JP1</JourneyPatternRef>"
@@ -658,7 +748,7 @@ def test_parse_tfl_bus_network_deduplicates_saturday_and_sunday_late_separately(
                 f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
                 "<VehicleJourneyCode>VJ23_DIV_SAT</VehicleJourneyCode>"
                 "<JourneyPatternRef>JP1</JourneyPatternRef>"
-                "<DepartureTime>23:20:00</DepartureTime></VehicleJourney>"
+                "<DepartureTime>23:45:00</DepartureTime></VehicleJourney>"
             ),
         ),
         encoding="utf-8",
@@ -677,7 +767,7 @@ def test_parse_tfl_bus_network_deduplicates_saturday_and_sunday_late_separately(
                 f"<VehicleJourney><OperatingProfile>{_SATURDAY_ONLY}</OperatingProfile>"
                 "<VehicleJourneyCode>VJ55_OLD_SAT</VehicleJourneyCode>"
                 "<JourneyPatternRef>JP1</JourneyPatternRef>"
-                "<DepartureTime>23:15:00</DepartureTime></VehicleJourney>"
+                "<DepartureTime>23:35:00</DepartureTime></VehicleJourney>"
             ),
         ),
         encoding="utf-8",
@@ -705,14 +795,14 @@ def test_parse_tfl_bus_network_deduplicates_saturday_and_sunday_late_separately(
         (t.window_mask, t.arrivals[0]) for t in net.trips if t.line == "23"
     )
     assert trips_23 == [
-        (WINDOW_SATURDAY_LATE, 23 * 60 + 20),
+        (WINDOW_SATURDAY_LATE, 23 * 60 + 45),
         (WINDOW_SATURDAY_LATE, 24 * 60 + 45),
     ]
     trips_55 = sorted(
         (t.window_mask, t.arrivals[0]) for t in net.trips if t.line == "55"
     )
     assert trips_55 == [
-        (WINDOW_SATURDAY_LATE, 23 * 60 + 15),
+        (WINDOW_SATURDAY_LATE, 23 * 60 + 35),
         (WINDOW_SATURDAY_LATE, 24 * 60 + 45),
     ]
     cluster_names = {c.name for c in net.clusters}

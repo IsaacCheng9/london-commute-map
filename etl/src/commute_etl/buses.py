@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import TypeVar
@@ -21,16 +21,13 @@ import h3
 import polars as pl
 from pyproj import Transformer
 
-from commute_etl.delays import (
-    WINDOW_SATURDAY_LATE,
-    WINDOW_WEEKDAY_AM,
-    WINDOW_WEEKDAY_PM,
-)
+from commute_etl.delays import WINDOW_SATURDAY_AFTERNOON, WINDOW_SATURDAY_LATE
 from commute_etl.timetable import (
     MAX_STOP_TIME_MINS,
     MODES,
     NO_DELAY_PROFILE,
     NOT_SERVED,
+    WINDOWS,
     Route,
     Trip,
     _build_rail_network,
@@ -69,14 +66,12 @@ _WALK_DETOUR = 1.3
 _MAX_TRANSFER_MINS = 255
 _EARTH_RADIUS_M = 6_371_008.8
 
-# Window boundaries matching router-core/src/snapshot.rs and timetable.py.
-_WEEKDAY_AM_START_MINS = 6 * 60
-_WEEKDAY_AM_END_MINS = 10 * 60
-_WEEKDAY_PM_START_MINS = 16 * 60
-_WEEKDAY_PM_END_MINS = 21 * 60
-_SATURDAY_LATE_START_MINS = 22 * 60 + 30
-_SATURDAY_LATE_END_MINS = 27 * 60
 _SUNDAY_POST_MIDNIGHT_CUTOFF_S = 3 * 3600
+
+_USABLE_SATURDAY_MINS = {
+    WINDOW_SATURDAY_AFTERNOON: range(12 * 60, 14 * 60 + 1),
+    WINDOW_SATURDAY_LATE: range(23 * 60 + 30, MAX_STOP_TIME_MINS + 1),
+}
 
 # Only spawn worker processes when enough XML files amortise startup cost.
 _PARALLEL_XML_THRESHOLD = 16
@@ -175,6 +170,41 @@ class BusesBuildResult:
     num_bus_routes: int
     num_bus_trips: int
     num_bus_lines: int
+
+
+def _window_mask(service_day: str, first_mins: int, last_mins: int) -> int:
+    """Combine the masks of the time windows that a trip runs in."""
+    return sum(
+        mask
+        for mask, day, start, end in WINDOWS
+        if day == service_day and first_mins <= end and last_mins >= start
+    )
+
+
+def _usable_trip(trip: ClusteredBusTrip) -> ClusteredBusTrip | None:
+    """Blank the Saturday times that no trip on the map can use.
+
+    The website only asks about arriving by 14:00 and leaving at 23:30. Blank
+    times compress to almost nothing, and buses are most of the download.
+
+    Args:
+        trip: Trip on any day. Weekday trips are returned unchanged.
+
+    Returns:
+        The trip, or None if nobody could travel between two of its stops.
+    """
+    usable = _USABLE_SATURDAY_MINS.get(trip.window_mask)
+    if usable is None:
+        return trip
+    arrivals, departures = (
+        tuple(t if t in usable else NOT_SERVED for t in times)
+        for times in (trip.arrivals, trip.departures)
+    )
+    boards = [i for i, t in enumerate(departures) if t != NOT_SERVED]
+    leaves = [i for i, t in enumerate(arrivals) if t != NOT_SERVED]
+    if not boards or not leaves or boards[0] >= leaves[-1]:
+        return None
+    return replace(trip, arrivals=arrivals, departures=departures)
 
 
 def _clean_text(value: str | None) -> str:
@@ -649,17 +679,7 @@ def _parse_bus_xml_bytes(
         last_arr_min = (dep_s + last_rel_arr_s) // 60
 
         if runs_weekday:
-            wd_mask = 0
-            if (
-                first_dep_min <= _WEEKDAY_AM_END_MINS
-                and last_arr_min >= _WEEKDAY_AM_START_MINS
-            ):
-                wd_mask |= WINDOW_WEEKDAY_AM
-            if (
-                first_dep_min <= _WEEKDAY_PM_END_MINS
-                and last_arr_min >= _WEEKDAY_PM_START_MINS
-            ):
-                wd_mask |= WINDOW_WEEKDAY_PM
+            wd_mask = _window_mask("weekday", first_dep_min, last_arr_min)
             if wd_mask:
                 weekday_trips.append(
                     _RawBusTrip(
@@ -676,15 +696,12 @@ def _parse_bus_xml_bytes(
                 )
                 weekday_stop_refs.update(stop_refs)
 
-        if (
-            runs_saturday
-            and first_dep_min <= _SATURDAY_LATE_END_MINS
-            and last_arr_min >= _SATURDAY_LATE_START_MINS
-        ):
+        sat_mask = _window_mask("saturday", first_dep_min, last_arr_min)
+        if runs_saturday and sat_mask:
             saturday_trips.append(
                 _RawBusTrip(
                     line=trip_line,
-                    window_mask=WINDOW_SATURDAY_LATE,
+                    window_mask=sat_mask,
                     stop_refs=stop_refs,
                     arrivals=tuple(
                         (dep_s + rel_arr_s) // 60 for _, rel_arr_s, _ in rel_calls
@@ -700,14 +717,12 @@ def _parse_bus_xml_bytes(
             shifted_dep_s = dep_s + 86_400
             shifted_first_min = (shifted_dep_s + first_rel_dep_s) // 60
             shifted_last_min = (shifted_dep_s + last_rel_arr_s) // 60
-            if (
-                shifted_first_min <= _SATURDAY_LATE_END_MINS
-                and shifted_last_min >= _SATURDAY_LATE_START_MINS
-            ):
+            sun_mask = _window_mask("saturday", shifted_first_min, shifted_last_min)
+            if sun_mask:
                 sunday_late_trips.append(
                     _RawBusTrip(
                         line=trip_line,
-                        window_mask=WINDOW_SATURDAY_LATE,
+                        window_mask=sun_mask,
                         stop_refs=stop_refs,
                         arrivals=tuple(
                             (shifted_dep_s + rel_arr_s) // 60
@@ -967,13 +982,15 @@ def parse_tfl_bus_network(
 
     Reads bus TransXChange XML files from TfL's journey-planner archive
     (nested `*bus*.zip` excluding `*replacement*`), a flat bus `.zip`, or a
-    directory of `.xml` files. Deduplicates each bus line separately per
-    service day (weekday, Saturday, and Sunday post-midnight) to its latest
-    active XML file, filters trips to weekday AM (`06:00-10:00`), weekday PM
-    (`16:00-21:00`), and Saturday late (`22:30-03:00`, including Sunday
-    `00:00-03:00` shifted `+1440`), snaps stops to H3 Res-9 cells, and
-    collapses consecutive calls in the same H3 cell (keeping first arrival and
-    last departure, dropping degenerate `<2`-stop trips).
+    directory of `.xml` files. Deduplicates each bus line separately for
+    weekdays, Saturday afternoon, late Saturday, and Sunday post-midnight to
+    its latest active XML file, filters trips to weekday AM (`06:00-10:00`),
+    weekday PM (`16:00-21:00`), Saturday afternoon (`12:00-14:00`), and
+    Saturday late (`22:30-03:00`, including Sunday `00:00-03:00` shifted
+    `+1440`), snaps stops to H3 Res-9 cells, and collapses consecutive calls
+    in the same H3 cell (keeping first arrival and last departure, dropping
+    degenerate `<2`-stop trips). Blanks Saturday times that no search can use,
+    and drops stops used only on Saturday afternoons.
 
     Args:
         archive_or_dir: Path to TfL timetable zip, bus zip, or XML directory.
@@ -1002,10 +1019,11 @@ def parse_tfl_bus_network(
     )
 
     # Deduplicate each bus line separately per service day (weekday, Saturday,
-    # Sunday post-midnight) so a one-day diversion or weekend schedule handover
-    # never drops another service day's trips.
+    # Sunday post-midnight), and per Saturday window, so a one-day diversion or
+    # weekend schedule handover never drops another service's trips.
+    saturday_windows = (WINDOW_SATURDAY_AFTERNOON, WINDOW_SATURDAY_LATE)
     latest_weekday_by_line: dict[str, _ParsedBusFile] = {}
-    latest_saturday_by_line: dict[str, _ParsedBusFile] = {}
+    latest_saturday_by_line: dict[tuple[str, int], _ParsedBusFile] = {}
     latest_sunday_late_by_line: dict[str, _ParsedBusFile] = {}
     for parsed in parsed_files:
         line_key = parsed.line.upper()
@@ -1013,10 +1031,10 @@ def parse_tfl_bus_network(
             existing_wd = latest_weekday_by_line.get(line_key)
             if existing_wd is None or parsed.sort_key > existing_wd.sort_key:
                 latest_weekday_by_line[line_key] = parsed
-        if parsed.saturday_trips:
-            existing_sat = latest_saturday_by_line.get(line_key)
+        for window in {trip.window_mask for trip in parsed.saturday_trips}:
+            existing_sat = latest_saturday_by_line.get((line_key, window))
             if existing_sat is None or parsed.sort_key > existing_sat.sort_key:
-                latest_saturday_by_line[line_key] = parsed
+                latest_saturday_by_line[line_key, window] = parsed
         if parsed.sunday_late_trips:
             existing_sun = latest_sunday_late_by_line.get(line_key)
             if existing_sun is None or parsed.sort_key > existing_sun.sort_key:
@@ -1024,7 +1042,7 @@ def parse_tfl_bus_network(
 
     all_line_keys = sorted(
         set(latest_weekday_by_line)
-        | set(latest_saturday_by_line)
+        | {line for line, _ in latest_saturday_by_line}
         | set(latest_sunday_late_by_line)
     )
     if not all_line_keys:
@@ -1046,11 +1064,17 @@ def parse_tfl_bus_network(
             winning_slices.append(
                 (wd_file.sort_key, wd_file.weekday_trips, wd_file.weekday_stops)
             )
-        sat_file = latest_saturday_by_line.get(line_key)
-        if sat_file is not None:
-            winning_slices.append(
-                (sat_file.sort_key, sat_file.saturday_trips, sat_file.saturday_stops)
-            )
+        for window in saturday_windows:
+            sat_file = latest_saturday_by_line.get((line_key, window))
+            if sat_file is not None:
+                trips = tuple(
+                    trip
+                    for trip in sat_file.saturday_trips
+                    if trip.window_mask == window
+                )
+                winning_slices.append(
+                    (sat_file.sort_key, trips, sat_file.saturday_stops)
+                )
         sun_file = latest_sunday_late_by_line.get(line_key)
         if sun_file is not None:
             winning_slices.append(
@@ -1122,13 +1146,14 @@ def parse_tfl_bus_network(
                     clamped_deps,
                 )
             )
-            for cell_int, stop_ref in trip_stop_codes:
-                used_stop_codes_by_hex[cell_int].add(stop_ref)
+            # Leave Saturday afternoon out, so that a stop used only then does
+            # not move the others or change the walks between them.
+            if trip.window_mask != WINDOW_SATURDAY_AFTERNOON:
+                for cell_int, stop_ref in trip_stop_codes:
+                    used_stop_codes_by_hex[cell_int].add(stop_ref)
 
     if not collapsed_trips:
-        raise ValueError(
-            "No TfL bus trips run in the morning, evening or late-night windows"
-        )
+        raise ValueError("No TfL bus trips run in any of the timetable's time windows")
 
     sorted_hexes = sorted(used_stop_codes_by_hex)
     hex_to_cluster_idx = {cell_int: idx for idx, cell_int in enumerate(sorted_hexes)}
@@ -1154,20 +1179,22 @@ def parse_tfl_bus_network(
             )
         )
 
-    clustered_trips = tuple(
-        ClusteredBusTrip(
-            line=line,
-            window_mask=window_mask,
-            cluster_indices=tuple(hex_to_cluster_idx[h] for h in hex_seq),
-            arrivals=arrs,
-            departures=deps,
-        )
-        for line, window_mask, hex_seq, arrs, deps in collapsed_trips
-    )
+    clustered_trips: list[ClusteredBusTrip] = []
+    for line, window_mask, *calls in collapsed_trips:
+        known = [
+            call for call in zip(*calls, strict=True) if call[0] in hex_to_cluster_idx
+        ]
+        if len(known) < 2:
+            continue
+        hex_seq, arrs, deps = zip(*known, strict=True)
+        indices = tuple(hex_to_cluster_idx[h] for h in hex_seq)
+        trip = _usable_trip(ClusteredBusTrip(line, window_mask, indices, arrs, deps))
+        if trip is not None:
+            clustered_trips.append(trip)
     active_lines = tuple(sorted({trip.line for trip in clustered_trips}))
     return ParsedBusNetwork(
         clusters=tuple(clusters),
-        trips=clustered_trips,
+        trips=tuple(clustered_trips),
         lines=active_lines,
     )
 

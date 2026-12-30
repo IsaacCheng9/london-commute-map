@@ -1,4 +1,8 @@
-import type { ReliabilityMode } from "../worker/types";
+import {
+  formatQuickTripMins,
+  formatSaturdayTripMins,
+  type ReliabilityMode,
+} from "../worker/types";
 
 // Good+ follows the first available judgement in neighbourhood.py. On newer
 // report cards that means Strong standard or Exceptional for teaching, and
@@ -55,9 +59,6 @@ export const notes = {
     "Home from Soho is the door-to-door time leaving at 23:30 on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
 
-/** Say when quick trips are for, as the commute times can differ. */
-export const TRIPS_HINT = "weekday by 09:00";
-
 /** Say why an area has no quick trip times. */
 export const tripsStatusText = {
   timing: "Timing trips\u2026",
@@ -71,14 +72,38 @@ export const hints = {
   p90: "bad day",
 };
 
-/** Explain quick trips in the view they are shown in. */
-export function tripsNote(mode: ReliabilityMode): string {
+/**
+ * Say which view quick trips are shown in, when they are for and how to write
+ * them, as these can differ from the commute times.
+ */
+export function describeTrips(
+  chosen: ReliabilityMode,
+  weekday: boolean | undefined,
+): {
+  mode: ReliabilityMode;
+  hint: string;
+  note: string;
+  format: (mins: number | null) => string;
+} {
+  if (!weekday) {
+    return {
+      mode: "scheduled",
+      hint: "Saturday by 14:00",
+      note: "Door-to-door times on a Saturday with no delays, arriving by 14:00. They are always the timetabled times, because Saturday delays aren't known. Trips of more than two hours show as 2h+.",
+      format: formatSaturdayTripMins,
+    };
+  }
   const times = {
     scheduled: "on a weekday with no delays, arriving at 09:00.",
     p50: "on a typical weekday, arriving at 09:00. Half of journeys take this long or less.",
     p90: "on a bad weekday, arriving at 09:00. About 1 journey in 10 takes longer.",
-  }[mode];
-  return `Door-to-door times ${times}`;
+  }[chosen];
+  return {
+    mode: chosen,
+    hint: "weekday by 09:00",
+    note: `Door-to-door times ${times}`,
+    format: formatQuickTripMins,
+  };
 }
 
 /** Explain every figure under Monthly cost, with a paragraph for each. */

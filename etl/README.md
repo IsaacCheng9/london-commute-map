@@ -80,6 +80,11 @@ Always build both together, because walking times refer to stations by their pos
 | Weekday morning | 06:00 and 10:00 | `1` |
 | Late Saturday | 22:30 and 03:00 | `2` |
 | Weekday evening | 16:00 and 21:00 | `4` |
+| Saturday afternoon | 12:00 and 14:00 | `8` |
+
+The Saturday afternoon window is for quick trips that arrive by 14:00, so it gives right answers for journeys of up to two hours. Its trips come last in the file. The engine draws random delays in file order, so mixing them in would change the weekday P50 and P90 times. The window has no delay profiles of its own, because Saturday daytime delays aren't known. The website shows only its timetabled times.
+
+To keep the bus download small, Saturday bus times that the website never asks about are blank: those before 12:00 or after 14:00, and those before 23:30 late at night. A bus stop used only on Saturday afternoons is left out.
 
 TfL's timetables don't say how long it takes to reach platforms or change trains, so these are estimates:
 
@@ -134,7 +139,7 @@ To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build
 - checks each download against its published checksum, which it must have, and rejects feeds that are far too large, take over five minutes to arrive, or have too few trains
 - sends `GITHUB_TOKEN`, if set, when it asks GitHub for the list of releases, because GitHub limits anonymous requests from shared addresses
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
-- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one, both across the map and within London (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
+- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one, both across the map and within London (counting Saturday afternoons and late evenings separately), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
 - never copies the feed to R2
 
 Trains bring many more areas within reach, most of them outside London. The weekly refresh builds rents, crime and neighbourhood data for whatever the new timetable reaches. If one of those fails and it keeps the live copy, areas missing from that copy have no figures until the next refresh that works.

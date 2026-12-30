@@ -1569,6 +1569,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         no2Ugm3: 22.4,
         pm25Ugm3: 9.8,
       },
+      weekdayQuickTrips: true,
       quickTrips: {
         presets: presetTimes({ Soho: 24, Heathrow: 52, Gatwick: 74 }),
       },
@@ -1657,6 +1658,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
           gigabitPct: 88,
           medianDownloadMbps: 145,
         },
+        weekdayQuickTrips: true,
         quickTrips: {
           presets: presetTimes({ Soho: 19 }),
         },
@@ -2379,6 +2381,7 @@ describe("HexInspectorCard sections", () => {
             latestYearMonth: 2026 * 12 + 9,
           },
           neighbourhood: { outcode: "AL10", councilTaxBandDGbp: 1200, parkWalkMins: 4, gigabitPct: 92 },
+          weekdayQuickTrips: true,
           quickTrips: { presets: presetTimes({ Soho: 24, Heathrow: 52 }) },
           ...overrides,
           ...next,

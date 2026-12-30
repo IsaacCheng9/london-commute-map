@@ -43,6 +43,8 @@ WINDOW_ALL = 0
 WINDOW_WEEKDAY_AM = 1 << 0
 WINDOW_SATURDAY_LATE = 1 << 1
 WINDOW_WEEKDAY_PM = 1 << 2
+# No delays are known for this window, so only its timetabled times are used.
+WINDOW_SATURDAY_AFTERNOON = 1 << 3
 _ALL_COMMUTE_WINDOWS: frozenset[int] = frozenset(
     {WINDOW_WEEKDAY_AM, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_PM}
 )

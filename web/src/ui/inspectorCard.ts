@@ -1,5 +1,5 @@
 import { buildCrowdingLine, crowdingNote } from "./crowding";
-import { TRIPS_HINT, explain, hints, notes, costNote, airReading, lineNote, tripsNote, tripsStatusText } from "./figureInfo";
+import { describeTrips, explain, hints, notes, costNote, airReading, lineNote, tripsStatusText } from "./figureInfo";
 import { buildFold, readOpenFolds, rememberFold, setFoldSummary } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
@@ -11,7 +11,6 @@ import {
   SATURDAY_HOME_LABEL,
   formatClockMins,
   formatQuickTripLabel,
-  formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatSaturdayHome,
@@ -919,10 +918,7 @@ export class HexInspectorCard {
           this.loadingFold("reliability", "Reliability", reliabilityLine),
           this.loadingFold("neighbourhood", "Neighbourhood"),
           this.loadingFold("crime", "Crime"),
-          this.loadingFold(
-            "quick-trips",
-            formatQuickTripLabel("Quick Trips", activeMode),
-          ),
+          this.loadingFold("quick-trips", "Quick Trips"),
         ]
       : [
           listingsSection ?? "",
@@ -1332,15 +1328,17 @@ export class HexInspectorCard {
   }
 
   private renderQuickTripsSection(
-    { quickTrips, quickTripsStatus }: HexExplanation,
-    mode: ReliabilityMode,
+    { quickTrips, quickTripsStatus, weekdayQuickTrips }: HexExplanation,
+    chosenMode: ReliabilityMode,
   ): HTMLElement | null {
+    const trips = describeTrips(chosenMode, weekdayQuickTrips);
+    const { mode } = trips;
     // Prefer the times it has, after failing to time only an added place.
     const status = quickTrips ? undefined : quickTripsStatus;
     if (!quickTrips && !status) return null;
     const { presets = [], places = [], saturdayHomeMins } = quickTrips ?? {};
     const format = (place: QuickTripPlaceTime) =>
-      formatQuickTripMins(getQuickTripMins(place.times, mode));
+      trips.format(getQuickTripMins(place.times, mode));
     const reached = presets.filter(
       ({ times }) => getQuickTripMins(times, mode) !== null,
     );
@@ -1389,8 +1387,8 @@ export class HexInspectorCard {
     return this.fold("quick-trips", formatQuickTripLabel("Quick Trips", mode), {
       // Save the short closed line for the places, unless there are none.
       line: parts.join(separator) || saturdayHome || "",
-      value: TRIPS_HINT,
-      note: `${tripsNote(mode)}\n\n${notes.saturdayHome}`,
+      value: trips.hint,
+      note: `${trips.note}\n\n${notes.saturdayHome}`,
       content: [section],
     });
   }

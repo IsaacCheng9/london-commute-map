@@ -472,6 +472,18 @@ export function formatQuickTripMins(mins: number | null): string {
   return mins === null ? "No route" : `${mins}m`;
 }
 
+/** Reach every quick trip by 14:00 on a Saturday. */
+export const SATURDAY_TRIPS_ARRIVE_MINS = 840;
+
+/**
+ * Format a Saturday quick trip. The timetable starts at 12:00, so a longer trip
+ * can miss its first train or bus. Never quote a time that could be wrong.
+ */
+export function formatSaturdayTripMins(mins: number | null): string {
+  if (mins === null) return "No route within 2h";
+  return mins > 120 ? "2h+" : formatQuickTripMins(mins);
+}
+
 /** Leave Soho at 23:30 for the quick trip home late on a Saturday. */
 export const SATURDAY_HOME_DEPART_MINS = 1410;
 
@@ -624,6 +636,8 @@ export interface HexExplanation {
   readonly quickTrips?: QuickCheckTrips;
   /** Say why `quickTrips` is missing, as searching for it can be slow. */
   readonly quickTripsStatus?: "timing" | "failed";
+  /** Set when quick trips are timed on a weekday, as older data needs. */
+  readonly weekdayQuickTrips?: boolean;
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];
   readonly pinBOfficeCoords?: readonly [number, number];

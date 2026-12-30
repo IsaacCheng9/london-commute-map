@@ -55,7 +55,7 @@ The header continues with seven `u32` counts: stops, routes, trips, route stops,
 | `route_mode` | `u8` | Tube `0`, Elizabeth line `1`, Overground `2`, DLR `3`, National Rail `4`, Bus `5`, Tram `6`, River Bus `7` |
 | `route_line_id`, `route_stops` | `u16`, `u16` | Line of each route, then the stops of every route |
 | `trip_stop_time_offsets` | `u32` | Where each trip's times start |
-| `trip_window_mask` | `u8` | Weekday morning `1`, late Saturday `2`, weekday evening `4` |
+| `trip_window_mask` | `u8` | Weekday morning `1`, late Saturday `2`, weekday evening `4`, Saturday afternoon `8`. A search skips trips without its own bit, so new windows don't affect older versions |
 | `trip_delay_profile_id` | `u16` | Entry in `delays.bin`, or `65535` for none |
 | `arrival_mins`, `departure_mins` | `u16`, `u16` | Minutes since midnight, up to `1680` (04:00 the next day), or `65535` if not served. Times never decrease along a trip |
 | `transfer_offsets`, `transfer_to_stop`, `transfer_walk_mins` | `u32`, `u16`, `u8` | Walks from each stop |

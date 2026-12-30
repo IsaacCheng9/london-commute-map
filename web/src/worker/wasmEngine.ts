@@ -13,7 +13,9 @@ import type { RentTrend } from "./rentTrends";
 import {
   findTripStops,
   findViaStops,
-  hasSaturdayTrips,
+  SATURDAY_AFTERNOON_MASK,
+  SATURDAY_LATE_MASK,
+  hasTripsInWindow,
   readRouteStops,
   type PassedStop,
   type RouteStops,
@@ -39,6 +41,7 @@ import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   SATURDAY_HOME_DEPART_MINS,
+  SATURDAY_TRIPS_ARRIVE_MINS,
   SCHOOL_KEYS,
   clampMaxAccessMins,
   describeAllowedRoute,
@@ -219,8 +222,10 @@ function timeForTrip(trip: WeekdayTrip, times: CommuteTimes): number {
   return trip === "evening" ? times.eveningDepartMins : times.morningArriveMins;
 }
 
+type TimedTrip = WeekdayTrip | "saturdayAfternoon" | "saturdayLate";
+
 function queryArgs(
-  trip: WeekdayTrip | "saturday",
+  trip: TimedTrip,
   walk: number,
   targetTimeMins: number,
   numDraws: number,
@@ -232,9 +237,12 @@ function queryArgs(
       return [0, targetTimeMins - walk, 1, numDraws, 42n];
     case "evening":
       return [1, targetTimeMins + walk, 4, numDraws, 42n];
-    case "saturday":
-      // Skip the simulated delays, as only the timetabled time is shown.
-      return [1, targetTimeMins + walk, 2, 0, 42n];
+    // Skip the simulated delays on a Saturday, as only the timetabled time is
+    // shown.
+    case "saturdayAfternoon":
+      return [0, targetTimeMins - walk, SATURDAY_AFTERNOON_MASK, 0, 42n];
+    case "saturdayLate":
+      return [1, targetTimeMins + walk, SATURDAY_LATE_MASK, 0, 42n];
   }
 }
 
@@ -468,6 +476,8 @@ export class WasmEngine {
   private readonly numDraws: number;
   private readonly timetableBytes: Uint8Array;
   private routeStops?: RouteStops;
+  /** Time quick trips on a weekday if the data has no Saturday afternoon. */
+  private readonly weekdayQuickTrips: boolean;
 
   constructor(
     bindings: WasmRouterBindings,
@@ -513,6 +523,7 @@ export class WasmEngine {
       snapshots.walksBytes,
       snapshots.rentsBytes,
     );
+    this.weekdayQuickTrips = !this.runsIn(SATURDAY_AFTERNOON_MASK);
     const { walks, rents } = snapshots;
     rents.hexH3Indices.forEach((h3, id) => this.rentIds.set(h3, id));
     if (this.router.num_hexes() !== this.walkTable.hexIds.size)
@@ -1074,16 +1085,25 @@ export class WasmEngine {
     };
   }
 
+  /** Check for trips in a time window, with none if the file is unreadable. */
+  private runsIn(window: number): boolean {
+    try {
+      return hasTripsInWindow(this.timetableBytes, window);
+    } catch {
+      return false;
+    }
+  }
+
   /** Time trips home from Soho late on Saturday, if the timetable has any. */
   private searchSaturdayHome(
     accessMode: AccessMode,
     maxAccessMins: number,
   ): TripLookup | undefined {
     try {
-      if (!hasSaturdayTrips(this.timetableBytes)) return undefined;
+      if (!this.runsIn(SATURDAY_LATE_MASK)) return undefined;
       return this.queryPin(
         this.resolveTargets(hubToPinInput(getOfficeHub("soho"))),
-        "saturday",
+        "saturdayLate",
         SATURDAY_HOME_DEPART_MINS,
         accessMode,
         maxAccessMins,
@@ -1152,8 +1172,10 @@ export class WasmEngine {
   ): TripLookup {
     return this.queryPin(
       targets,
-      "morning",
-      DEFAULT_COMMUTE_TIMES.morningArriveMins,
+      this.weekdayQuickTrips ? "morning" : "saturdayAfternoon",
+      this.weekdayQuickTrips
+        ? DEFAULT_COMMUTE_TIMES.morningArriveMins
+        : SATURDAY_TRIPS_ARRIVE_MINS,
       accessMode,
       maxAccessMins,
       // Quick trips are occasional, so allow any number of changes.
@@ -1285,7 +1307,7 @@ export class WasmEngine {
 
   private queryPin(
     targets: readonly Target[],
-    trip: WeekdayTrip | "saturday",
+    trip: TimedTrip,
     targetTimeMins: number,
     accessMode: AccessMode,
     maxAccessMins: number,
@@ -1699,6 +1721,7 @@ export class WasmEngine {
       ...(this.findUntimedTrips(...tripArgs).length === 0
         ? { quickTrips: this.quickCheckTrips(h3Index, ...tripArgs) }
         : { quickTripsStatus: "timing" as const }),
+      ...(this.weekdayQuickTrips ? { weekdayQuickTrips: true } : {}),
       homeCoords: [homeLng, homeLat],
       officeCoords: [primaryA.lng, primaryA.lat],
       ...(primaryB ? { pinBOfficeCoords: [primaryB.lng, primaryB.lat] as const } : {}),
