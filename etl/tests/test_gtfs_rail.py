@@ -9,7 +9,11 @@ import polars as pl
 import pytest
 
 from commute_etl import cli, gtfs_rail
-from commute_etl.gtfs_rail import build_gtfs_stop_times, count_london_trains
+from commute_etl.gtfs_rail import (
+    build_gtfs_stop_times,
+    count_london_trains,
+    read_change_mins,
+)
 from commute_etl.timetable import NOT_SERVED, build_timetable
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 
@@ -30,6 +34,8 @@ _STATIONS = {
     "CANWHRF": ("Canary Wharf (Elizabeth line)", 51.5061, -0.0158),
     "BTHNLGR": ("Bethnal Green", 51.5239, -0.0595),
 }
+
+_CHANGE_SECONDS = {"VICTRIC": 900, "KNGX": 900, "STPX": 840, "PURLEY": 240}
 
 type Call = tuple[str, str] | tuple[str, str, str]
 
@@ -96,13 +102,18 @@ def _feed(
             "trip_id,arrival_time,departure_time,stop_id,stop_sequence,"
             "pickup_type,drop_off_type"
         ],
-        "transfers": ["from_stop_id,from_trip_id,to_trip_id,transfer_type"],
+        "transfers": [
+            "from_stop_id,to_stop_id,from_trip_id,to_trip_id,transfer_type,"
+            "min_transfer_time",
+        ],
     }
     for code, (name, lat, lon) in _STATIONS.items():
         tables["stops"] += [
             f"910G{code},{name},{lat},{lon},1,",
             f"9100{code}1,{name} Platform 1,{lat},{lon},0,910G{code}",
         ]
+        seconds = _CHANGE_SECONDS.get(code, 300)
+        tables["transfers"].append(f"910G{code},910G{code},,,2,{seconds}")
     for trip, calls in trips.items():
         days = ",".join(services.get(trip, _EVERY_DAY))
         first_and_last = dates.get(trip, "20270101,20270330")
@@ -116,8 +127,11 @@ def _feed(
                 f"{no_pickup},{no_drop}"
             )
     tables["calendar_dates"] += [",".join(change) for change in changes]
+    # List a walk between two stations, which is not a change time.
+    tables["transfers"].append("910GPURLEY,910GECROYDN,,,2,3600")
     tables["transfers"] += [
-        f"9100{station}1,{first},{second},4" for station, first, second in links
+        f"9100{station}1,9100{station}1,{first},{second},4,"
+        for station, first, second in links
     ]
     with zipfile.ZipFile(path, "w") as feed:
         for name, lines in tables.items():
@@ -462,6 +476,27 @@ def test_stations_match_tfl_by_name_and_distance(tmp_path: Path) -> None:
         ("910GGTWK", "Gatwick Airport", 51.1565),
         ("910GECROYDN", "East Croydon", 51.3754),
     }
+
+
+def test_change_times_use_the_station_ids_of_the_stop_times(tmp_path: Path) -> None:
+    """Share the longer time where two termini share one Tube station."""
+    feed = _feed(tmp_path / "feed.zip", _FILLER)
+    tfl = _tfl_stations(("TFL-KX", "King's Cross St. Pancras", 51.5308, -0.1238))
+    mins = read_change_mins(feed, tfl)
+    assert mins["TFL-KX"] == 15
+    assert mins["910GPURLEY"] == 4
+    assert mins["910GECROYDN"] == 5
+    # Leave out stations beyond the map.
+    assert "910GREDHILL" not in mins
+
+
+def test_stations_without_a_change_time_use_the_usual_one(tmp_path: Path) -> None:
+    """Use the 5 minutes most stations have where one is missing or blank."""
+    feed = _feed(tmp_path / "feed.zip", _FILLER)
+    purley = "910GPURLEY,910GPURLEY,,,2,240\n"
+    for i, damaged in enumerate(("", purley.replace("240", ""))):
+        bad = _damage(feed, tmp_path / f"{i}.zip", "transfers", purley, damaged)
+        assert read_change_mins(bad)["910GPURLEY"] == 5
 
 
 def test_lines_and_modes(tmp_path: Path) -> None:

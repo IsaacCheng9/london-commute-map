@@ -10,6 +10,7 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import httpx
+import polars as pl
 import pytest
 from test_gtfs_rail import Call, _corrupt, _damage, _feed
 from test_refresh_snapshot import (
@@ -407,3 +408,33 @@ def test_snapshot_rejects_partial_rail_and_conflicting_options(tmp_path: Path) -
     for archives in conflicts:
         with pytest.raises(ValueError, match="--rail-gtfs requires --tfl-archive"):
             build_snapshot(**archives, **options)
+
+
+def test_snapshot_gives_only_trains_official_change_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass each station's time to the timetable, leaving the Tube without."""
+    built: list[pl.DataFrame] = []
+
+    def stop_after_stop_times(stop_times: pl.DataFrame, **_kwargs: object) -> None:
+        built.append(stop_times)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(snapshot, "build_timetable", stop_after_stop_times)
+    with pytest.raises(ValueError, match="stop here"):
+        build_snapshot(
+            out_dir=tmp_path / "out",
+            tfl_archive_path=_tfl(tmp_path / "tfl.zip"),
+            rail_gtfs_path=_rail(tmp_path / "rail.zip"),
+            weekday=TUESDAY,
+            saturday=SATURDAY,
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+        )
+    times = built[0].select("mode", "station_name", "change_mins").unique()
+    trains = times.filter(pl.col("mode") != "tube")
+    assert set(trains["mode"]) == {"Elizabeth", "National Rail", "Overground"}
+    assert set(trains.select("station_name", "change_mins").rows()) == {
+        ("Victoria", 15),
+        ("East Croydon", 5),
+    }
+    assert set(times.filter(pl.col("mode") == "tube")["change_mins"]) == {None}
