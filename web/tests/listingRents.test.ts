@@ -284,6 +284,21 @@ describe("a listing's rent in the app", () => {
     expect(requests).toEqual([]);
   });
 
+  it("saves a rent pasted from the right-click menu", async () => {
+    await start(`?hex=${hexA}`);
+    addButton().click();
+    // Chrome on a Mac opens the menu without reporting the button's release.
+    for (const type of ["mousedown", "contextmenu"]) {
+      input().dispatchEvent(new MouseEvent(type, { bubbles: true, button: 2 }));
+    }
+    input().value = "1650";
+    input().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await answerAll();
+    expect(readListingRents()).toEqual({ [hexA]: 1650 });
+  });
+
   it("says why a rent was refused and keeps using the last one", async () => {
     await start(`?hex=${hexA}`);
     typeRent("1,650 pcm");

@@ -50,10 +50,11 @@ export class ListingRentField {
       if (!pressing) this.settle();
     });
     // A new total can move what is being pressed, so let its click land first.
-    // Menus can swallow the release, so their choice counts as one.
+    // Menus can swallow the release, so opening one by right-click, or choosing
+    // from one, counts as a release.
     let pressing = false;
     window.addEventListener("mousedown", () => (pressing = true), true);
-    for (const type of ["mouseup", "dragend", "change"]) {
+    for (const type of ["mouseup", "dragend", "contextmenu", "change"]) {
       const release = ({ target }: Event) => {
         // The press itself makes this field report its own change.
         if (target === this.input && type === "change") return;
