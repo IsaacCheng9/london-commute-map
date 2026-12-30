@@ -238,7 +238,7 @@ class CrimeTable:
         residential_rate_x10: Annualised residential-relevant crime rate per
             1,000 residents x 10 (0 = no data, clamped to 65535).
         total_rate_x10: Annualised all-category crime rate per 1,000
-            residents x 10 (0 = no data, clamped to 65535).
+            residents x 10 (clamped to 65535).
         violence_rate_x10: Annualised violence & weapons rate per 1k x 10.
         asb_order_rate_x10: Annualised ASB, public order & damage rate x 10.
         burglary_robbery_rate_x10: Annualised burglary & robbery rate x 10.
@@ -284,14 +284,8 @@ class CrimeTable:
 
     @property
     def served_hexes(self) -> int:
-        """Return count of H3 cells with non-zero residential or total crime."""
-        return sum(
-            1
-            for res, tot in zip(
-                self.residential_rate_x10, self.total_rate_x10, strict=True
-            )
-            if res > 0 or tot > 0
-        )
+        """Return count of H3 cells with non-zero residential crime data."""
+        return sum(1 for res in self.residential_rate_x10 if res > 0)
 
     def to_dataframe(self) -> pl.DataFrame:
         """Convert the crime table to a Polars DataFrame."""

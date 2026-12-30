@@ -27,6 +27,7 @@ from commute_etl.crime import (
     CRIME_FLAG_HIGH_FOOTFALL,
     LCMC_MAX_YEAR_MONTH,
     LCMC_MIN_YEAR_MONTH,
+    MAX_HEXES,
     CrimeSourceError,
     CrimeTable,
     _compute_percentiles,
@@ -3368,8 +3369,10 @@ def test_exact_half_tie_rounds_to_zero_for_subcategories_and_floors_residential(
 
 def test_ignored_range_200_during_head_without_length_downloads_archive_once(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stream 200 OK probe to disk once (1x bytes) when HEAD lacks length."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -3404,6 +3407,7 @@ def test_ignored_range_200_during_head_without_length_downloads_archive_once(
     assert len(payloads) == 2
     assert stats["bytes_transferred"] == len(zip_bytes)
     assert sum(1 for method, _, _ in log if method == "GET") == 1
+    assert list(tmp_path.glob("crime-zip-*")) == []
 
 
 def test_local_blank_crime_type_raises_value_error_with_remote_population(
@@ -4215,3 +4219,88 @@ def test_download_verified_to_file_retries_and_cleans_up_temp_files(
             assert list((cache_dir / "population").glob("*.tmp")) == []
     assert list(pop_tmp.glob("crime-pop-*")) == []
     assert list(pop_tmp.glob("crime-zip-*")) == []
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_match"),
+    [
+        ("too_many_hexes", "exceeding LCMC maximum"),
+        ("invalid_h3_cell", "Invalid H3 Res-9 cell"),
+        ("months_lt_1", "months must be an integer >= 1"),
+        ("both_walks_and_targets", "Cannot specify both walks_path and target_hexes"),
+        ("neither_walks_nor_targets", "Provide either walks_path or target_hexes"),
+        ("same_bin_and_parquet", "Binary and Parquet output paths must be different"),
+        ("out_path_is_dir", "Crime output path is a directory"),
+    ],
+)
+def test_crime_input_guards_raise_value_error(
+    tmp_path: Path,
+    case: str,
+    expected_match: str,
+) -> None:
+    """Validate all 7 build_crime_table and build_crime_snapshot input guards."""
+    valid_hex = _hex(51.5000, -0.1000)
+    walks_bin = tmp_path / "h3_walks.bin"
+    out_bin = tmp_path / "crime.bin"
+    existing_dir = tmp_path / "existing_out_dir"
+    existing_dir.mkdir()
+
+    with pytest.raises(ValueError, match=expected_match):
+        if case == "too_many_hexes":
+            build_crime_table(target_hexes=range(MAX_HEXES + 1))
+        elif case == "invalid_h3_cell":
+            build_crime_table(target_hexes=[12345])
+        elif case == "months_lt_1":
+            build_crime_table(target_hexes=[valid_hex], months=0)
+        elif case == "both_walks_and_targets":
+            build_crime_snapshot(
+                out_path=out_bin,
+                walks_path=walks_bin,
+                target_hexes=[valid_hex],
+            )
+        elif case == "neither_walks_nor_targets":
+            build_crime_snapshot(out_path=out_bin)
+        elif case == "same_bin_and_parquet":
+            build_crime_snapshot(
+                out_path=out_bin,
+                parquet_out_path=out_bin,
+                target_hexes=[valid_hex],
+            )
+        elif case == "out_path_is_dir":
+            build_crime_snapshot(
+                out_path=existing_dir,
+                target_hexes=[valid_hex],
+            )
+        else:
+            raise AssertionError(f"Unhandled case: {case}")
+
+
+def test_served_hexes_requires_positive_residential_rate_not_shoplifting_only(
+    tmp_path: Path,
+) -> None:
+    """Count served_hexes from residential_rate_x10 > 0, matching web UI."""
+    pt = (51.5150, -0.1410)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1000})
+    police_csv = tmp_path / "shoplifting_only.csv"
+    police_csv.write_bytes(
+        _police_csv(
+            [
+                ("2026-10", "E01000001", pt[0], pt[1], "Shoplifting"),
+                ("2026-10", "E01000001", pt[0], pt[1], "Shoplifting"),
+            ]
+        )
+    )
+
+    out_bin = tmp_path / "shoplifting_crime.bin"
+    res = build_crime_snapshot(
+        out_path=out_bin,
+        target_hexes=[_hex(*pt)],
+        police_source=police_csv,
+        population_source=pop_zip,
+        months=12,
+    )
+    assert res.table.total_rate_x10 == (240,)
+    assert res.table.residential_rate_x10 == (0,)
+    assert res.table.percentile_rank == (0,)
+    assert res.table.served_hexes == 0
+    assert res.served_hexes == 0
