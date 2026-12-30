@@ -359,7 +359,7 @@ Each source is read for the areas on the map plus 5 km around them, so a wider m
 
 - **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `St Albans`
 - **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. For example, St Albans is £2,419 for 2026–27, of which £1,858 goes to Hertfordshire. A home's own parish can charge more or less than the average
-- **Parks, shops, gyms, GPs and hospitals:** these only cover the street map given to `--osm-path`. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
+- **Parks, shops and gyms:** these only cover the street map given to `--osm-path`, which also confirms branch GP surgeries. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
 
 ### Noise and Flood Risk
 
