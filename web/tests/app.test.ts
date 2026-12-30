@@ -8517,4 +8517,65 @@ describe("live TfL disruption status integration", () => {
     expect(inspectorBody.scrollTop).toBe(150);
     expect(document.querySelectorAll(".leg-live-badge")).toHaveLength(0);
   });
+
+  it("preserves keyboard focus on the TfL status Refresh button while loading", async () => {
+    let resolveSecondFetch: ((res: Response) => void) | null = null;
+    let callCount = 0;
+    const fetchMock = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify(sampleTflPayload), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveSecondFetch = resolve;
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+    });
+    await route("wasm");
+    await flushMicrotasks();
+
+    const toggleBtn = el(".tfl-status__toggle") as HTMLButtonElement;
+    const refreshBtn = el(".tfl-status__refresh") as HTMLButtonElement;
+    toggleBtn.click();
+    refreshBtn.focus();
+    expect(document.activeElement).toBe(refreshBtn);
+
+    refreshBtn.click();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(refreshBtn.disabled).toBe(false);
+    expect(refreshBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(refreshBtn.textContent).toBe("Refreshing...");
+    expect(document.activeElement).toBe(refreshBtn);
+
+    // Clicking again while loading is ignored and keeps focus on Refresh.
+    refreshBtn.click();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(refreshBtn);
+
+    resolveSecondFetch!(
+      new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await flushMicrotasks();
+
+    expect(refreshBtn.disabled).toBe(false);
+    expect(refreshBtn.getAttribute("aria-disabled")).toBe("false");
+    expect(refreshBtn.textContent).toBe("Refresh");
+    expect(document.activeElement).toBe(refreshBtn);
+  });
 });

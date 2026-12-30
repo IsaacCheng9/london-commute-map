@@ -123,6 +123,7 @@ export class TflStatusControl {
     this.refreshBtn = this.doc.createElement("button");
     this.refreshBtn.type = "button";
     this.refreshBtn.className = "tfl-status__refresh";
+    this.refreshBtn.setAttribute("aria-disabled", "false");
     this.refreshBtn.textContent = "Refresh";
 
     meta.append(this.updatedEl, this.refreshBtn);
@@ -178,13 +179,13 @@ export class TflStatusControl {
     this.root.hidden = false;
   }
 
-  /** Update the Refresh button busy state. */
+  /** Update the Refresh button busy state without dropping keyboard focus. */
   public setLoading(loading: boolean): void {
     if (this.disposed) {
       return;
     }
     this.loading = loading;
-    this.refreshBtn.disabled = loading;
+    this.refreshBtn.setAttribute("aria-disabled", loading ? "true" : "false");
     this.refreshBtn.textContent = loading ? "Refreshing..." : "Refresh";
   }
 

@@ -8,6 +8,7 @@ import { matchLineLiveStatus, type LineLiveStatus } from "../ui/tflStatus";
 import {
   EMPTY_TRANSIT_NETWORK,
   type TransitLineFeatureCollection,
+  type TransitNetworkMode,
   type TransitNetworkOverlay,
 } from "../worker/transitNetwork";
 import {
@@ -456,6 +457,17 @@ export function buildRouteOverlayGeoJson(
     lines: { type: "FeatureCollection", features: lines },
     stops: { type: "FeatureCollection", features: stops },
   };
+}
+
+function resolveTransitNetworkMode(
+  mode: unknown,
+): TransitNetworkMode | undefined {
+  return mode === "tube" ||
+    mode === "dlr" ||
+    mode === "elizabeth" ||
+    mode === "overground"
+    ? mode
+    : undefined;
 }
 
 function createPinMarkerElement(
@@ -1299,17 +1311,9 @@ export class CommuteMapController {
       if (typeof lineName !== "string" || lineName.trim().length === 0) {
         continue;
       }
-      const mode = hit.properties?.mode;
-      const resolvedMode =
-        mode === "tube" ||
-        mode === "dlr" ||
-        mode === "elizabeth" ||
-        mode === "overground"
-          ? mode
-          : undefined;
       const status = matchLineLiveStatus(
         lineName,
-        resolvedMode,
+        resolveTransitNetworkMode(hit.properties?.mode),
         this.liveStatuses,
       );
       if (status && status.severity !== "good") {
@@ -1330,17 +1334,9 @@ export class CommuteMapController {
       this.hideTooltip();
       return;
     }
-    const mode = props.mode;
-    const resolvedMode =
-      mode === "tube" ||
-      mode === "dlr" ||
-      mode === "elizabeth" ||
-      mode === "overground"
-        ? mode
-        : undefined;
     const status = matchLineLiveStatus(
       rawLineName,
-      resolvedMode,
+      resolveTransitNetworkMode(props.mode),
       this.liveStatuses,
     );
     const displayName =

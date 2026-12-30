@@ -296,12 +296,10 @@ describe("canonical line matching and helpers", () => {
     expect(
       resolveCanonicalTflLineName("Waterloo & City line to Bank", "tube"),
     ).toBe("Waterloo & City");
-    expect(resolveCanonicalTflLineName("Waterloo and City", undefined)).toBe(
+    expect(resolveCanonicalTflLineName("Waterloo and City", "tube")).toBe(
       "Waterloo & City",
     );
-    expect(resolveCanonicalTflLineName("DLR to Stratford", undefined)).toBe(
-      "DLR",
-    );
+    expect(resolveCanonicalTflLineName("DLR to Stratford", "dlr")).toBe("DLR");
 
     // Destination station names must not hijack line matching.
     expect(
@@ -331,6 +329,7 @@ describe("canonical line matching and helpers", () => {
     expect(
       matchLineLiveStatus("Night Underground Shuttle", "tube", sampleStatuses),
     ).toBeNull();
+    expect(matchLineLiveStatus("Northern", undefined, sampleStatuses)).toBeNull();
     expect(matchLineLiveStatus("", "tube", sampleStatuses)).toBeNull();
   });
 
@@ -798,15 +797,23 @@ describe("TflStatusControl", () => {
     ).toBe("Northern Line: Signal failure at Camden Town.");
     expect(rows[2]?.querySelector(".tfl-status__reason")).toBeNull();
 
+    refreshBtn.focus();
     refreshBtn.click();
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
     control.setLoading(true);
-    expect(refreshBtn.disabled).toBe(true);
+    expect(refreshBtn.disabled).toBe(false);
+    expect(refreshBtn.getAttribute("aria-disabled")).toBe("true");
     expect(refreshBtn.textContent).toBe("Refreshing...");
+    expect(document.activeElement).toBe(refreshBtn);
+    refreshBtn.click();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
     control.setLoading(false);
     expect(refreshBtn.disabled).toBe(false);
+    expect(refreshBtn.getAttribute("aria-disabled")).toBe("false");
     expect(refreshBtn.textContent).toBe("Refresh");
+    expect(document.activeElement).toBe(refreshBtn);
   });
 
   it("closes on Escape restoring focus to pill without bubbling, and closes on outside click", () => {

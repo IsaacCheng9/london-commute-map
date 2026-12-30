@@ -1,5 +1,4 @@
 import {
-  KNOWN_OVERGROUND_LINE_NAMES,
   KNOWN_TUBE_LINE_NAMES,
   resolveTflLineStyle,
   type TransitNetworkMode,
@@ -291,7 +290,7 @@ export function buildTflStatusSnapshot(
  */
 export function resolveCanonicalTflLineName(
   routeName: string,
-  mode?: TransitMode,
+  mode: TransitMode | TransitNetworkMode,
 ): string | null {
   const trimmed = routeName.trim();
   if (trimmed.length === 0) {
@@ -310,36 +309,17 @@ export function resolveCanonicalTflLineName(
     const { lineName } = resolveTflLineStyle(trimmed, "overground");
     return lineName.length > 0 ? lineName : null;
   }
-  if (mode === "tube") {
-    const { lineName } = resolveTflLineStyle(trimmed, "tube");
-    return KNOWN_TUBE_LINE_NAMES.has(lineName) ? lineName : null;
-  }
-
-  // Infer mode when omitted (e.g. direct lookups by route label).
-  if (/^(?:dlr|docklands\s+light\s+railway)\b/i.test(trimmed)) {
-    return "DLR";
-  }
-  if (/^elizabeth\b/i.test(trimmed)) {
-    return "Elizabeth line";
-  }
-  const tubeName = resolveTflLineStyle(trimmed, "tube").lineName;
-  if (KNOWN_TUBE_LINE_NAMES.has(tubeName)) {
-    return tubeName;
-  }
-  const overgroundName = resolveTflLineStyle(trimmed, "overground").lineName;
-  if (KNOWN_OVERGROUND_LINE_NAMES.has(overgroundName)) {
-    return overgroundName;
-  }
-  return null;
+  const { lineName } = resolveTflLineStyle(trimmed, "tube");
+  return KNOWN_TUBE_LINE_NAMES.has(lineName) ? lineName : null;
 }
 
 /** Match a route leg or transit line feature against the live status map. */
 export function matchLineLiveStatus(
   routeName: string,
-  mode: TransitMode | undefined,
+  mode: TransitMode | TransitNetworkMode | undefined,
   liveStatuses: ReadonlyMap<string, LineLiveStatus> | undefined | null,
 ): LineLiveStatus | null {
-  if (!liveStatuses || liveStatuses.size === 0) {
+  if (!mode || !liveStatuses || liveStatuses.size === 0) {
     return null;
   }
   const canonical = resolveCanonicalTflLineName(routeName, mode);

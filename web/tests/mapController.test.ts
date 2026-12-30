@@ -759,6 +759,67 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(tooltip.hidden).toBe(true);
     expect(document.body.style.cursor).toBe("");
 
+    // Mousemove on transit-network-lines over a rendered hex hit leaves the hex tooltip in charge.
+    mockState.setRenderedFeatures("commute-hexes-fill", [
+      { properties: { h3Index: "89195da49b7ffff" } },
+    ]);
+    mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Camden Town",
+            walkMins: 4,
+            accessMode: "walk",
+            activeMins: 18,
+            medianRentGbp: 1800,
+            medianPriceKGbp: 550,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+            liveStatus: "Severe Delays",
+          },
+        },
+      ],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toContain("Camden Town");
+    expect(tooltip.textContent).not.toBe("Northern line \u00b7 Severe Delays");
+    mockState.layerListeners.get("mouseleave:commute-hexes-fill")?.({});
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Hiding transit lines while a transit line is hovered clears the active line tooltip and cursor.
+    mockState.clearRenderedFeatures();
+    mockState.layerListeners.get("mousemove:transit-network-lines")?.({
+      point: { x: 120, y: 140 },
+      features: [
+        {
+          properties: {
+            lineName: "Northern",
+            mode: "tube",
+            liveStatus: "Severe Delays",
+          },
+        },
+      ],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
+    expect(document.body.style.cursor).toBe("pointer");
+
+    controller.setTransitLinesVisible(false);
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
     controller.dispose();
   });
 });

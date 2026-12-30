@@ -148,10 +148,6 @@ export const KNOWN_TUBE_LINE_NAMES: ReadonlySet<string> = new Set(
   TUBE_LINE_MATCHERS.map((matcher) => matcher.lineName),
 );
 
-export const KNOWN_OVERGROUND_LINE_NAMES: ReadonlySet<string> = new Set(
-  OVERGROUND_LINE_MATCHERS.map((matcher) => matcher.lineName),
-);
-
 /**
  * Strip a trailing "(Line)" platform qualifier while preserving "(Bus)"
  * suffixes so bus stops are never collapsed onto rail stations.
