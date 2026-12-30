@@ -698,40 +698,72 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
   });
 
-  it("keeps search feedback selectable in a collapsed mobile sheet while targeting input and results to hide", async () => {
+  it("keeps mobile floating top search, compact Filters header, and desktop search re-attachment cleanly styled", async () => {
     const stylesCss = await readStylesCss();
     const mobileMediaCss = extractMobileMediaBlocks(stylesCss);
 
-    const hiddenSearchSelector =
-      ".control-panel:not(.control-panel--expanded) .control-panel__search:not(:has(.search-feedback:not([hidden])))";
-    const hiddenInnerSelector =
-      ".control-panel:not(.control-panel--expanded) .control-panel__search .search-box > :not(.search-feedback)";
+    // Floating top search bar and quick-chip row are hidden on desktop and visible on mobile.
+    expect(stylesCss).toMatch(
+      /\.mobile-top-chrome[\s\S]*?display:\s*none/,
+    );
+    expect(stylesCss).toMatch(
+      /\.header-actions\s+\.header-action-btn--close[\s\S]*?display:\s*none/,
+    );
+    expect(mobileMediaCss).toContain(".mobile-top-chrome {");
+    expect(mobileMediaCss).toContain(".mobile-search-slot .search-input {");
+    expect(mobileMediaCss).toContain(".mobile-quick-chips {");
+    expect(mobileMediaCss).toContain(".mobile-chip {");
+    expect(mobileMediaCss).toContain(
+      ".control-panel--expanded .control-panel__mobile-title {",
+    );
+    expect(mobileMediaCss).toContain(
+      ".app-shell--mobile-sheet-active .control-panel:not(.control-panel--expanded) {",
+    );
 
-    expect(mobileMediaCss).toContain(hiddenSearchSelector);
-    expect(mobileMediaCss).toContain(hiddenInnerSelector);
-
-    const { container, panel } = createPanel({ mobileSheetExpanded: false });
+    const { container, handlers, panel, state } = createPanel({
+      mobileSheetExpanded: true,
+    });
     const search = new LocationSearch(panel.searchContainer, {
       onInspectPlace: vi.fn(),
       onSetWorkplace: vi.fn(),
     });
     try {
-      // Without feedback, the collapsed hide selector matches the search container.
-      expect(document.querySelector(hiddenSearchSelector)).toBe(
-        panel.searchContainer,
-      );
-
-      // With active feedback, the search container stays visible and only non-feedback children are hidden.
-      search.setFeedback("No mapped station within a 15 min walk of Heathrow.");
-      expect(document.querySelector(hiddenSearchSelector)).toBeNull();
-
-      const hiddenChildren = Array.from(
-        document.querySelectorAll(hiddenInnerSelector),
-      ).map((el) => el.className);
-      expect(hiddenChildren).toEqual(["search-input-wrap", "search-results"]);
+      // Mobile header shows compact Filters label and close button while keeping desktop h1.
       expect(
-        container.querySelector(".search-feedback:not([hidden])")?.textContent,
+        container.querySelector(".control-panel__mobile-title")?.textContent,
+      ).toBe("Filters");
+      const closeBtn = container.querySelector<HTMLButtonElement>(
+        ".header-action-btn--close",
+      )!;
+      expect(closeBtn.getAttribute("aria-label")).toBe("Close filters");
+      closeBtn.click();
+      expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
+
+      // Collapsed mobile summary pill shows Updating... while loading and reachable hex count once loaded.
+      const countEl = container.querySelector<HTMLElement>(
+        ".mobile-toggle-count",
+      )!;
+      expect(countEl.hidden).toBe(false);
+      expect(countEl.textContent).toBe("Updating... \u00b7");
+      panel.update({ ...state, loading: false }, EMPTY_SUMMARY);
+      expect(countEl.textContent).toBe("420 hexes \u00b7");
+
+      // Re-parenting searchContainer out (mobile top slot) and back into desktop slot works cleanly.
+      const externalSlot = document.createElement("div");
+      document.body.appendChild(externalSlot);
+      externalSlot.appendChild(panel.searchContainer);
+      expect(panel.searchContainer.parentElement).toBe(externalSlot);
+      search.setFeedback("No mapped station within a 15 min walk of Heathrow.");
+      expect(
+        externalSlot.querySelector(".search-feedback:not([hidden])")
+          ?.textContent,
       ).toBe("No mapped station within a 15 min walk of Heathrow.");
+
+      panel.attachSearchContainer();
+      expect(panel.searchContainer.parentElement).toBe(container);
+      expect(panel.searchContainer.nextElementSibling).toBe(
+        container.querySelector(".control-panel__body"),
+      );
     } finally {
       search.dispose();
     }

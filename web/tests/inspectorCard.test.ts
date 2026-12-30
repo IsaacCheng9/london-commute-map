@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HexInspectorCard,
   TUBE_LINE_SLUGS,
@@ -1307,5 +1307,137 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(updatedBtn.textContent).toBe("Pinned \u2713");
     expect(document.activeElement).toBe(updatedBtn);
     expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
+describe("HexInspectorCard mobile bottom sheet swipe-to-dismiss", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  function makePointerEvent(
+    type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+    clientY: number,
+    clientX = 180,
+    pointerId = 1,
+  ): PointerEvent {
+    return new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX,
+      clientY,
+      pointerId,
+      pointerType: "touch",
+      button: 0,
+    });
+  }
+
+  it("dismisses on downward swipe from the handle/header and snaps back on short drags", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const onClose = vi.fn();
+    const container = document.createElement("aside");
+    document.body.append(container);
+    const card = new HexInspectorCard(container, onClose, () => {});
+    card.render(makeExplanation(), "p90", "morning", PIN_A, null, "wasm");
+
+    const handle = container.querySelector<HTMLElement>(
+      ".inspector-card__handle",
+    )!;
+    const header = container.querySelector<HTMLElement>(
+      ".inspector-card__header",
+    )!;
+    const body = container.querySelector<HTMLElement>(".inspector-card__body")!;
+    expect(handle).not.toBeNull();
+    expect(body).not.toBeNull();
+
+    // Short slow drag below threshold snaps back without closing.
+    handle.dispatchEvent(makePointerEvent("pointerdown", 360));
+    now += 300;
+    window.dispatchEvent(makePointerEvent("pointermove", 384));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    expect(container.style.transform).toBe("translateY(24px)");
+    now += 300;
+    window.dispatchEvent(makePointerEvent("pointerup", 384));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    expect(container.style.transform).toBe("");
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Downward swipe past threshold on the header dismisses cleanly.
+    now += 100;
+    header.dispatchEvent(makePointerEvent("pointerdown", 360));
+    now += 60;
+    window.dispatchEvent(makePointerEvent("pointermove", 430));
+    expect(container.style.transform).toBe("translateY(70px)");
+    window.dispatchEvent(makePointerEvent("pointerup", 430));
+    expect(container.style.transform).toBe("");
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    card.dispose();
+  });
+
+  it("ignores interactive header buttons, scrolled body drags, horizontal swipes, and desktop mode", () => {
+    let now = 2000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const onClose = vi.fn();
+    const container = document.createElement("aside");
+    document.body.append(container);
+    const card = new HexInspectorCard(container, onClose, () => {});
+    card.render(makeExplanation(), "p90", "morning", PIN_A, null, "wasm");
+
+    const compareBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__compare",
+    )!;
+    const body = container.querySelector<HTMLElement>(".inspector-card__body")!;
+    const handle = container.querySelector<HTMLElement>(
+      ".inspector-card__handle",
+    )!;
+
+    // Starting a drag on an interactive button does not start sheet dragging.
+    compareBtn.dispatchEvent(makePointerEvent("pointerdown", 360));
+    window.dispatchEvent(makePointerEvent("pointermove", 450));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointerEvent("pointerup", 450));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Body drag when scrolled past top does not dismiss.
+    body.scrollTop = 32;
+    body.dispatchEvent(makePointerEvent("pointerdown", 420));
+    window.dispatchEvent(makePointerEvent("pointermove", 510));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointerEvent("pointerup", 510));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Horizontal swipe aborts drag cleanly.
+    handle.dispatchEvent(makePointerEvent("pointerdown", 360, 180));
+    window.dispatchEvent(makePointerEvent("pointermove", 362, 210));
+    window.dispatchEvent(makePointerEvent("pointermove", 460, 210));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointerEvent("pointerup", 460, 210));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Hidden handle (desktop viewport) disables swipe-to-dismiss.
+    handle.style.display = "none";
+    const header = container.querySelector<HTMLElement>(
+      ".inspector-card__header",
+    )!;
+    header.dispatchEvent(makePointerEvent("pointerdown", 360));
+    window.dispatchEvent(makePointerEvent("pointermove", 460));
+    expect(container.classList.contains("is-dragging")).toBe(false);
+    window.dispatchEvent(makePointerEvent("pointerup", 460));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Body drag at scrollTop 0 dismisses when mobile handle is visible.
+    handle.style.display = "flex";
+    body.scrollTop = 0;
+    body.dispatchEvent(makePointerEvent("pointerdown", 420));
+    now += 40;
+    window.dispatchEvent(makePointerEvent("pointermove", 490));
+    expect(container.classList.contains("is-dragging")).toBe(true);
+    window.dispatchEvent(makePointerEvent("pointerup", 490));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    card.dispose();
   });
 });

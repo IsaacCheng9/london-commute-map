@@ -213,7 +213,9 @@ export class ControlPanel {
   public readonly searchContainer: HTMLDivElement;
 
   private readonly sheetToggleBtn: HTMLButtonElement;
+  private readonly mobileCountEl: HTMLSpanElement;
   private readonly mobileSummaryEl: HTMLSpanElement;
+  private readonly mobileCloseBtn: HTMLButtonElement;
   private readonly sheetBody: HTMLDivElement;
   private readonly usePointerEvents: boolean;
   private mobileSheetExpanded = false;
@@ -308,11 +310,19 @@ export class ControlPanel {
     mobileToggleLabel.className = "mobile-toggle-label";
     mobileToggleLabel.textContent = "Commute Controls";
 
+    const mobileSummaryLine = document.createElement("span");
+    mobileSummaryLine.className = "mobile-toggle-line";
+
+    this.mobileCountEl = document.createElement("span");
+    this.mobileCountEl.className = "mobile-toggle-count";
+    this.mobileCountEl.hidden = true;
+
     this.mobileSummaryEl = document.createElement("span");
     this.mobileSummaryEl.className = "mobile-toggle-summary";
     this.mobileSummaryEl.textContent = formatMobileSummary(DEFAULT_APP_STATE);
 
-    mobileToggleCopy.append(mobileToggleLabel, this.mobileSummaryEl);
+    mobileSummaryLine.append(this.mobileCountEl, this.mobileSummaryEl);
+    mobileToggleCopy.append(mobileToggleLabel, mobileSummaryLine);
 
     const mobileChevron = document.createElement("span");
     mobileChevron.className = "mobile-toggle-chevron";
@@ -332,6 +342,11 @@ export class ControlPanel {
     const title = document.createElement("h1");
     title.className = "control-panel__title";
     title.textContent = "London Commute Map";
+
+    const mobileSheetTitle = document.createElement("span");
+    mobileSheetTitle.className = "control-panel__mobile-title";
+    mobileSheetTitle.setAttribute("aria-hidden", "true");
+    mobileSheetTitle.textContent = "Filters";
 
     const actionsRow = document.createElement("div");
     actionsRow.className = "header-actions";
@@ -355,13 +370,30 @@ export class ControlPanel {
       this.handlers.onReset();
     });
 
+    this.mobileCloseBtn = document.createElement("button");
+    this.mobileCloseBtn.type = "button";
+    this.mobileCloseBtn.className =
+      "header-action-btn header-action-btn--close";
+    this.mobileCloseBtn.setAttribute("aria-label", "Close filters");
+    this.mobileCloseBtn.textContent = "\u00d7";
+    this.mobileCloseBtn.addEventListener("click", () => {
+      if (this.mobileSheetExpanded) {
+        this.handlers.onToggleMobileSheet();
+      }
+    });
+
     this.shareStatusEl = document.createElement("span");
     this.shareStatusEl.className = "sr-only";
     this.shareStatusEl.setAttribute("role", "status");
     this.shareStatusEl.setAttribute("aria-live", "polite");
 
-    actionsRow.append(this.shareBtn, this.resetBtn, this.shareStatusEl);
-    titleRow.append(title, actionsRow);
+    actionsRow.append(
+      this.shareBtn,
+      this.resetBtn,
+      this.mobileCloseBtn,
+      this.shareStatusEl,
+    );
+    titleRow.append(title, mobileSheetTitle, actionsRow);
 
     const metaRow = document.createElement("div");
     metaRow.className = "header-meta-row";
@@ -842,6 +874,13 @@ export class ControlPanel {
     }
   }
 
+  /** Re-attach the search mount container into its desktop panel slot. */
+  public attachSearchContainer(): void {
+    if (this.searchContainer.parentElement !== this.root) {
+      this.root.insertBefore(this.searchContainer, this.sheetBody);
+    }
+  }
+
   public update(state: AppState, summary: ReachabilitySummary): void {
     this.mobileSheetExpanded = state.mobileSheetExpanded;
     if (
@@ -859,6 +898,17 @@ export class ControlPanel {
       String(state.mobileSheetExpanded),
     );
     this.mobileSummaryEl.textContent = formatMobileSummary(state);
+    const failedCount = Boolean(state.routingError && !state.cells.length);
+    if (state.loading) {
+      this.mobileCountEl.textContent = "Updating... \u00b7";
+      this.mobileCountEl.hidden = false;
+    } else if (!failedCount && summary.reachableHexes > 0) {
+      this.mobileCountEl.textContent = `${summary.reachableHexes.toLocaleString("en-GB")} hexes \u00b7`;
+      this.mobileCountEl.hidden = false;
+    } else {
+      this.mobileCountEl.textContent = "";
+      this.mobileCountEl.hidden = true;
+    }
 
     const isDemo = state.engineSource === "demo";
     this.subtitle.textContent = isDemo

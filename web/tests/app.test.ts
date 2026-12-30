@@ -6124,4 +6124,172 @@ describe("station access mode and max access time app wiring", () => {
       ),
     ).toEqual(["Hatfield", "Stratford"]);
   });
+
+  it("mounts floating top search and quick chips on mobile (<= 768px) with mutual exclusion and Crime disabled when !hasCrime", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    let isMobile = true;
+    const changeListeners: Array<() => void> = [];
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)" ? isMobile : false,
+      media: query,
+      addEventListener: (_event: string, cb: () => void) => {
+        if (query === "(max-width: 768px)") changeListeners.push(cb);
+      },
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasCrime: false,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // 1. Search bar is mounted inside the floating mobile top chrome on <= 768px.
+    const mobileTopChrome = el(".mobile-top-chrome");
+    const mobileSearchSlot = el(".mobile-search-slot");
+    expect(mobileTopChrome.hidden).toBe(false);
+    expect(mobileSearchSlot.contains(el(".control-panel__search"))).toBe(true);
+    expect(el("#control-panel").contains(el(".control-panel__search"))).toBe(
+      false,
+    );
+
+    // 2. Quick chips reflect state: Crime is disabled when !hasCrime, Compare hidden when 0 pins.
+    const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
+    const horizonChip = el('[data-mobile-chip="horizon"]') as HTMLButtonElement;
+    const commuteChip = el(
+      '[data-mobile-chip="overlay-commute"]',
+    ) as HTMLButtonElement;
+    const rentChip = el(
+      '[data-mobile-chip="overlay-rent"]',
+    ) as HTMLButtonElement;
+    const crimeChip = el(
+      '[data-mobile-chip="overlay-crime"]',
+    ) as HTMLButtonElement;
+    const shortlistChip = el(
+      '[data-mobile-chip="shortlist"]',
+    ) as HTMLButtonElement;
+    const compareChip = el('[data-mobile-chip="compare"]') as HTMLButtonElement;
+
+    expect(horizonChip.textContent).toContain("P90");
+    expect(commuteChip.classList.contains("is-active")).toBe(true);
+    expect(crimeChip.disabled).toBe(true);
+    expect(crimeChip.title).toBe("Crime data unavailable in this snapshot");
+    expect(compareChip.hidden).toBe(true);
+    expect(shortlistChip.textContent).toBe("Top areas (2)");
+
+    // Clicking disabled Crime chip is a no-op; clicking Rent switches overlay.
+    crimeChip.click();
+    expect(commuteChip.classList.contains("is-active")).toBe(true);
+    rentChip.click();
+    expect(rentChip.classList.contains("is-active")).toBe(true);
+    expect(commuteChip.classList.contains("is-active")).toBe(false);
+    expect(
+      filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
+    ).toBe(false);
+
+    // 3. Horizon chip cycles P90 -> P50 and recomputes isochrone.
+    horizonChip.click();
+    const { payload: p50Payload } = next("COMPUTE_ISOCHRONE");
+    expect(p50Payload.mode).toBe("p50");
+    const p50Result = engine.computeIsochrone(p50Payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...p50Result,
+        engineSource: "wasm",
+        cells: p50Result.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+    expect(horizonChip.textContent).toContain("P50");
+
+    // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
+    const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
+      ".search-input",
+    )!;
+    searchInput.value = "Hatfield";
+    searchInput.dispatchEvent(new Event("input"));
+    mobileSearchSlot
+      .querySelector<HTMLButtonElement>(".search-result__main")!
+      .click();
+    const expReq = next("EXPLAIN_HEX");
+    expect(expReq.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: expReq.requestId,
+      explanation: engine.explainHex(
+        expReq.h3Index,
+        expReq.mode,
+        expReq.trip,
+        expReq.pinA,
+        expReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(true);
+
+    // Pin Hatfield so Compare (1/3) chip appears cleanly in the top row.
+    el(".inspector-card__compare").click();
+    expect(compareChip.hidden).toBe(false);
+    expect(compareChip.textContent).toBe("Compare (1/3)");
+
+    // 5. Mutual exclusion: tapping Filters closes Inspector; tapping Top areas closes Filters; tapping Compare closes Top areas.
+    filtersChip.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    shortlistChip.click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(true);
+
+    compareChip.click();
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(true);
+
+    // Closing Comparison restores the default map view and bottom summary pill.
+    compareChip.click();
+    expect(el("#comparison-tray").hidden).toBe(true);
+    expect(
+      document.body.classList.contains("app-shell--mobile-sheet-active"),
+    ).toBe(false);
+
+    // 6. Resizing to desktop (> 768px) moves searchContainer cleanly back into #control-panel.
+    isMobile = false;
+    changeListeners.forEach((cb) => cb());
+    expect(el("#control-panel").contains(el(".control-panel__search"))).toBe(
+      true,
+    );
+    expect(mobileSearchSlot.contains(el(".control-panel__search"))).toBe(false);
+  });
 });

@@ -513,10 +513,29 @@ export class CommuteMapController {
     this.tooltipEl.hidden = true;
     this.container.appendChild(this.tooltipEl);
 
+    const isCompactViewport =
+      typeof window !== "undefined" &&
+      (typeof window.matchMedia === "function"
+        ? window.matchMedia("(max-width: 768px)").matches
+        : window.innerWidth <= 768);
+
     this.map.addControl(
-      new maplibregl.AttributionControl({ compact: false }),
+      new maplibregl.AttributionControl({ compact: isCompactViewport }),
       "bottom-right",
     );
+    if (isCompactViewport) {
+      const collapseCompactAttribution = () => {
+        const attrib = this.container.querySelector<HTMLElement>(
+          ".maplibregl-ctrl-attrib.maplibregl-compact",
+        );
+        if (!attrib) return;
+        attrib.classList.remove("maplibregl-compact-show");
+        attrib.removeAttribute("open");
+      };
+      collapseCompactAttribution();
+      this.map.once("style.load", collapseCompactAttribution);
+      this.map.once("load", collapseCompactAttribution);
+    }
     this.map.addControl(
       new maplibregl.NavigationControl({ showCompass: false }),
       "top-right",

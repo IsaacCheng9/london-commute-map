@@ -236,8 +236,15 @@ export class ShortlistPanel {
   private readonly emptyEl: HTMLParagraphElement;
 
   private expanded = false;
+  private itemCount = 0;
   private sortBy: ShortlistSortBy = "rent";
   private view: ShortlistPanelViewState | null = null;
+  private readonly handleBar: HTMLDivElement;
+  private dragPointerId: number | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragStartTime = 0;
+  private dragLocked = false;
 
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
@@ -277,6 +284,13 @@ export class ShortlistPanel {
     this.drawerEl.className = "shortlist-drawer";
     this.drawerEl.setAttribute("aria-label", "Top areas");
     this.drawerEl.hidden = true;
+
+    this.handleBar = document.createElement("div");
+    this.handleBar.className = "sheet-handle shortlist-drawer__handle";
+    this.handleBar.setAttribute("aria-hidden", "true");
+    const handlePill = document.createElement("span");
+    handlePill.className = "mobile-handle";
+    this.handleBar.append(handlePill);
 
     const header = document.createElement("header");
     header.className = "shortlist-drawer__header";
@@ -336,8 +350,18 @@ export class ShortlistPanel {
     this.emptyEl.className = "shortlist-empty";
     this.emptyEl.hidden = true;
 
-    this.drawerEl.append(header, sortGroup, this.listEl, this.emptyEl);
+    this.drawerEl.append(
+      this.handleBar,
+      header,
+      sortGroup,
+      this.listEl,
+      this.emptyEl,
+    );
     this.root.replaceChildren(this.toggleBtn, this.drawerEl);
+
+    if ("PointerEvent" in window) {
+      this.drawerEl.addEventListener("pointerdown", this.handleDrawerPointerDown);
+    }
 
     // Close an expanded drawer on Escape without clobbering unrelated window
     // Escape handlers (inspector or map-pick mode). Ignore Escape if the
@@ -376,6 +400,14 @@ export class ShortlistPanel {
     this.recomputeAndRender();
   }
 
+  public isExpanded(): boolean {
+    return this.expanded;
+  }
+
+  public getItemCount(): number {
+    return this.itemCount;
+  }
+
   public expand(): void {
     if (this.expanded) {
       return;
@@ -386,6 +418,7 @@ export class ShortlistPanel {
   }
 
   public collapse(restoreFocus = false): void {
+    this.clearDrawerDrag();
     if (!this.expanded) {
       return;
     }
@@ -407,7 +440,89 @@ export class ShortlistPanel {
   }
 
   public dispose(): void {
+    this.clearDrawerDrag();
+    this.drawerEl.removeEventListener(
+      "pointerdown",
+      this.handleDrawerPointerDown,
+    );
     window.removeEventListener("keydown", this.onWindowKeyDown);
+  }
+
+  private readonly handleDrawerPointerDown = (event: PointerEvent): void => {
+    if (
+      (event.pointerType === "mouse" && event.button !== 0) ||
+      !this.expanded ||
+      this.dragPointerId !== null ||
+      window.getComputedStyle(this.handleBar).display === "none"
+    ) {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (
+      !target ||
+      target.closest("button, a, input, select, textarea") !== null ||
+      (target.closest(".shortlist-drawer__handle") === null &&
+        target.closest(".shortlist-drawer__header") === null)
+    ) {
+      return;
+    }
+    this.dragPointerId = event.pointerId;
+    this.dragStartX = event.clientX;
+    this.dragStartY = event.clientY;
+    this.dragStartTime = performance.now();
+    this.dragLocked = false;
+    window.addEventListener("pointermove", this.handleDrawerPointerMove);
+    window.addEventListener("pointerup", this.handleDrawerPointerUp);
+    window.addEventListener("pointercancel", this.handleDrawerPointerCancel);
+  };
+
+  private readonly handleDrawerPointerMove = (event: PointerEvent): void => {
+    if (event.pointerId !== this.dragPointerId) return;
+    const dx = event.clientX - this.dragStartX;
+    const dy = event.clientY - this.dragStartY;
+    if (!this.dragLocked) {
+      if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+        this.clearDrawerDrag();
+        return;
+      }
+      if (dy >= 6) {
+        this.dragLocked = true;
+        this.drawerEl.classList.add("is-dragging");
+      }
+    }
+    if (!this.dragLocked) return;
+    if (dy <= 0) {
+      this.clearDrawerDrag();
+      return;
+    }
+    this.drawerEl.style.transform = `translateY(${Math.min(180, dy)}px)`;
+  };
+
+  private readonly handleDrawerPointerUp = (event: PointerEvent): void => {
+    if (event.pointerId !== this.dragPointerId) return;
+    const dy = event.clientY - this.dragStartY;
+    const elapsedMs = performance.now() - this.dragStartTime;
+    const velocity = elapsedMs > 0 ? dy / elapsedMs : 0;
+    const shouldDismiss = dy >= 56 || (dy >= 24 && velocity >= 0.35);
+    this.clearDrawerDrag();
+    if (shouldDismiss) {
+      this.collapse(false);
+    }
+  };
+
+  private readonly handleDrawerPointerCancel = (event: PointerEvent): void => {
+    if (event.pointerId !== this.dragPointerId) return;
+    this.clearDrawerDrag();
+  };
+
+  private clearDrawerDrag(): void {
+    this.dragPointerId = null;
+    this.dragLocked = false;
+    window.removeEventListener("pointermove", this.handleDrawerPointerMove);
+    window.removeEventListener("pointerup", this.handleDrawerPointerUp);
+    window.removeEventListener("pointercancel", this.handleDrawerPointerCancel);
+    this.drawerEl.classList.remove("is-dragging");
+    this.drawerEl.style.transform = "";
   }
 
   private setSortBy(next: ShortlistSortBy): void {
@@ -446,6 +561,7 @@ export class ShortlistPanel {
       rentBedrooms: this.view.rentBedrooms,
       sortBy: this.sortBy,
     });
+    this.itemCount = items.length;
 
     this.toggleLabelEl.textContent =
       this.view.loading && items.length === 0
