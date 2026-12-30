@@ -1,18 +1,27 @@
-/** A railcard that can be added to an Oyster card, or none. */
-export type Railcard = "none" | "standard" | "disabled";
+/**
+ * A railcard that can be added to an Oyster card, or none. Senior and Gold cards
+ * differ from "anytime" ones only in not cutting tickets in the morning peak.
+ * Leave out the HM Forces Railcard, whose terms rule out commuting:
+ * https://www.hmforces-railcard.co.uk/terms-and-conditions
+ */
+export type Railcard = "none" | "anytime" | "senior" | "disabled";
 
 export const DEFAULT_RAILCARD: Railcard = "none";
 
 /** Menu choices, named in full because only some railcards work on Oyster. */
 export const RAILCARD_OPTIONS: Readonly<Record<Railcard, string>> = {
   none: "No railcard",
-  standard: "16-25, 26-30, Senior, HM Forces, Veterans or Gold Card",
+  // Links from 0.85.0 say "standard", which also meant Senior and Gold cards.
+  // Ignore it, so that they never show a ticket those cannot buy.
+  anytime: "16-25, 26-30 or Veterans Railcard",
+  senior: "Senior Railcard or Annual Gold Card",
   disabled: "Disabled Persons Railcard",
 };
 
 const LABELS: Readonly<Record<Railcard, string>> = {
   none: "no railcard",
-  standard: "with railcard",
+  anytime: "with railcard",
+  senior: "with Senior or Gold Card",
   disabled: "with Disabled Persons Railcard",
 };
 
@@ -39,7 +48,7 @@ export function applyRailcard(
   offPeak: boolean,
   railcard: Railcard,
 ): number {
-  if (railcard === "none" || (railcard === "standard" && !offPeak)) return gbp;
+  if (railcard === "none" || (railcard !== "disabled" && !offPeak)) return gbp;
   const pence = Math.round(gbp * 100);
   return (Math.floor((pence * 666) / 5000) * 5) / 100;
 }

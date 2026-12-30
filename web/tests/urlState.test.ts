@@ -808,12 +808,13 @@ describe("urlState", () => {
   it("round-trips the railcard, omits none, and ignores unknown ones", () => {
     const base = createInitialAppState();
     expect(serializeUrlState(base)).toBe("");
-    for (const railcard of ["standard", "disabled"] as const) {
+    for (const railcard of ["anytime", "senior", "disabled"] as const) {
       const query = serializeUrlState(withPatch({ railcard }));
       expect(query).toBe(`?railcard=${railcard}`);
       expect(parseUrlState(query, base).railcard).toBe(railcard);
     }
-    for (const invalid of ["", "yes", "toString"]) {
+    // Links from 0.85.0 used "standard" for Senior and Gold cards as well.
+    for (const invalid of ["", "yes", "toString", "standard"]) {
       expect(parseUrlState(`?railcard=${invalid}`, base)).toEqual(base);
     }
   });
