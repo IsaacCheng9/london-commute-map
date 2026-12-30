@@ -1211,7 +1211,11 @@ describe("routerWorker message handler", () => {
             scheduled_mins: 18,
             p50_mins: 24,
             p90_mins: 45,
-            dominant_risk: { summary: "Circle line delays" },
+            // Match the engine's own wording, from monte_carlo.rs.
+            dominant_risk: {
+              summary:
+                "Circle line (Barbican -> King's Cross St. Pancras): 2.0% cancel, P90 +8m delay",
+            },
             legs: [
               {
                 kind: "Transit" as const,
@@ -1392,6 +1396,8 @@ describe("routerWorker message handler", () => {
         directWalkMins: 35,
         p90Mins: 45,
         legs: [{ routeName: "Circle line" }],
+        degradationDriver:
+          "Biggest delay risk: Circle line (Barbican -> King's Cross St. Pancras): 2.0% cancelled, 8 min late on a bad day (P90)",
       },
     });
 

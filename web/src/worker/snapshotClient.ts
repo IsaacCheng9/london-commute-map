@@ -1072,8 +1072,8 @@ export function formatSnapshotManifestNotice(
   const stations = manifest.stations.toLocaleString("en-GB");
   const hexes = manifest.hexes.toLocaleString("en-GB");
   const stationUnit = manifest.stations === 1 ? "station" : "stations";
-  const hexUnit = manifest.hexes === 1 ? "hex" : "hexes";
-  return `Live snapshot (${dateLabel}): ${coverage} \u00b7 ${stations} ${stationUnit}, ${hexes} ${hexUnit}.`;
+  const areaUnit = manifest.hexes === 1 ? "area" : "areas";
+  return `Live snapshot (${dateLabel}): ${coverage} \u00b7 ${stations} ${stationUnit}, ${hexes} ${areaUnit}.`;
 }
 
 async function fetchBinaryAsset(

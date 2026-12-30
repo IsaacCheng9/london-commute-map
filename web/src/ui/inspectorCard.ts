@@ -361,6 +361,9 @@ export class HexInspectorCard {
       activeEl instanceof HTMLElement &&
       this.root.contains(activeEl) &&
       activeEl.classList.contains("inspector-card__compare");
+    const focusedSection = this.root.querySelector<HTMLElement>(
+      ".fold:has(> .fold__summary:focus)",
+    )?.dataset.section;
     this.sheetSwipe.clearDrag();
     this.root.hidden = false;
     this.root.replaceChildren();
@@ -773,6 +776,12 @@ export class HexInspectorCard {
       } else {
         closeBtn.focus();
       }
+    } else if (focusedSection) {
+      this.root
+        .querySelector<HTMLElement>(
+          `[data-section="${focusedSection}"] > .fold__summary`,
+        )
+        ?.focus({ preventScroll: true });
     }
   }
 

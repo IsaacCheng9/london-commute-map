@@ -1276,6 +1276,7 @@ export class ControlPanel {
         ? ` \u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}`
         : ""
     }`;
+    const rentLimited = state.maxRentGbp < MAX_RENT_UNCAPPED_GBP;
     const crimeLimited = state.hasCrime && state.maxCrimePer1k !== null;
     const areaLimited = AREA_LIMIT_KEYS.some(
       (key) =>
@@ -1285,7 +1286,7 @@ export class ControlPanel {
     );
     // Explain missing areas while the limits that hide them are out of sight.
     this.limitsMarkerEl.textContent =
-      crimeLimited || areaLimited ? "Limits on" : "";
+      rentLimited || crimeLimited || areaLimited ? "Limits on" : "";
     const routingFailed = Boolean(state.routingError && !state.cells.length);
     this.mobileCountEl.classList.toggle("is-loading", state.loading);
     if (state.loading) {

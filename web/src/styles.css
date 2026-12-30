@@ -870,6 +870,11 @@ body {
   white-space: nowrap;
 }
 
+/* The office days at the end change what the total means, so show them. */
+[data-section="cost"] > .fold__summary > .fold__line {
+  white-space: normal;
+}
+
 .fold[open] > .fold__summary > .fold__line {
   display: none;
 }

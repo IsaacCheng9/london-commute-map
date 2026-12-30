@@ -1391,6 +1391,17 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(updatedBtn.textContent).toBe("Pinned \u2713");
     expect(document.activeElement).toBe(updatedBtn);
     expect(document.activeElement).not.toBe(document.body);
+
+    // New figures keep focus on a section's heading too.
+    const heading = () =>
+      container.querySelector<HTMLElement>(
+        '[data-section="cost"] > .fold__summary',
+      )!;
+    const before = heading();
+    before.focus();
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    expect(heading()).not.toBe(before);
+    expect(document.activeElement).toBe(heading());
   });
 });
 

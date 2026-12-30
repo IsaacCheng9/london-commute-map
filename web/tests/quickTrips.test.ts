@@ -449,6 +449,10 @@ describe("quick trips in the app", () => {
     expect(all(".inspector-quick-trips__place")[1]!.textContent).toMatch(
       /^Partner's flat\d+m$/,
     );
+    // The closed section names the place too.
+    expect(el('[data-section="quick-trips"] .fold__line').textContent).toContain(
+      "Partner's flat",
+    );
     expect(window.location.search).toContain(",Partner%27s%20flat");
     rename(1, "   ");
     expect(names()[1]).toBe("Partner's flat");

@@ -1034,6 +1034,7 @@ describe("application routing and map interactions", () => {
     expect(el(".snap-caption + .snap-caption").textContent).toMatch(
       /^Workplace B: /,
     );
+    expect(el(".snap-caption + .snap-caption").hidden).toBe(false);
 
     el(".pin-drop-btn--b").click();
     expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
