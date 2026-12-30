@@ -722,6 +722,8 @@ describe("quick trips in the app", () => {
     });
     expect(el(".comparison-row--p90").textContent).toBe(commutes);
     expect(fixedTimes()).toEqual(times);
+    expect(el("#inspector-card").textContent).not.toContain("Could not time");
+    expect(tableRows()[0]!.slice(1)).toEqual(["Not timed", "Not timed"]);
     // The next edit tries again.
     addPlace("Bank");
     expect(await answerAll()).toEqual(["QUICK_TRIPS"]);

@@ -1280,10 +1280,10 @@ function bootstrap(): void {
     // Say when timing failed, rather than leave an area waiting for ever, but
     // keep any times it already shows.
     const update = (exp: HexExplanation): HexExplanation =>
-      h3Indexes.includes(exp.h3Index) && (results || !exp.quickTrips)
+      h3Indexes.includes(exp.h3Index)
         ? {
             ...exp,
-            quickTrips: results?.[exp.h3Index],
+            quickTrips: results ? results[exp.h3Index] : exp.quickTrips,
             quickTripsStatus: results ? undefined : "failed",
           }
         : exp;

@@ -1105,9 +1105,11 @@ export class HexInspectorCard {
   }
 
   private renderQuickTripsSection(
-    { quickTrips, quickTripsStatus: status }: HexExplanation,
+    { quickTrips, quickTripsStatus }: HexExplanation,
     mode: ReliabilityMode,
   ): HTMLElement | null {
+    // Prefer the times it has, after failing to time only an added place.
+    const status = quickTrips ? undefined : quickTripsStatus;
     if (!quickTrips && !status) return null;
     const { presets = [], places = [], saturdayHomeMins } = quickTrips ?? {};
     const format = (place: QuickTripPlaceTime) =>
