@@ -340,8 +340,8 @@ _MAX_PRIMARY_START_AGE = 7
 _SIXTH_FORM_START_AGE = 16
 _USUAL_SECONDARY_START_AGE = 11
 _OFSTED_PLACEMENT_PHASES = frozenset({"special", "alternative provision"})
-# The November 2026 file has 4,800 schools, of which the rarest kind,
-# Outstanding, has 860. Far fewer means the layout changed.
+# The November 2026 file has 4,587 schools, of which the rarest kind,
+# Outstanding, has 765. Far fewer means the layout changed.
 _MIN_NEWEST_SCHOOLS = 4000
 _MIN_NEWEST_SCHOOLS_PER_KIND = 300
 

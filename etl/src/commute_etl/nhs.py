@@ -20,8 +20,8 @@ from commute_etl.places import clean_name
 _ODS_REPORT = "https://www.odsdatasearchandexport.nhs.uk/api/getReport?report="
 GP_PRACTICES_URL = f"{_ODS_REPORT}epraccur"
 GP_BRANCHES_URL = f"{_ODS_REPORT}ebranchs"
-# Replace this each autumn with the new Site data file, and check that
-# `_HOSPITAL_NAMES` still suits it.
+# Check again by 2027-11-30: hospital list, which comes out each autumn
+# Check that `_HOSPITAL_NAMES` still suits the new Site data file.
 # https://digital.nhs.uk/data-and-information/publications/statistical/estates-returns-information-collection
 HOSPITALS_URL = (
     "https://files.digital.nhs.uk/75/EEA227/"
