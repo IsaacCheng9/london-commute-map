@@ -1555,6 +1555,7 @@ def build_snapshot(
     crime_cache_dir: Path | None = None,
     crime_months: int = DEFAULT_CRIME_MONTHS,
     crime_inputs: CrimeSourceData | None = None,
+    crime_client: httpx.Client | None = None,
     neighbourhood_bin_path: Path | None = None,
     build_neighbourhood: bool = False,
     neighbourhood_onspd_path: Path | None = None,
@@ -1667,10 +1668,11 @@ def build_snapshot(
         crime_inputs: Optional pre-validated `CrimeSourceData` from
             `load_crime_inputs` to avoid reloading sources during
             `build_crime`.
-        neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`, whose
-            matching `places.bin` in the same folder is copied too
+        crime_client: Optional httpx.Client for police data outside London.
+        neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`
             (LCMN v1-v4) to copy and validate (mutually exclusive with
-            `build_neighbourhood`).
+            `build_neighbourhood`). A matching `places.bin` in the same
+            folder is copied too.
         build_neighbourhood: Build optional `neighbourhood.bin` from public
             London datasets over the union of walk, cycle, and bus H3 hexes.
         neighbourhood_onspd_path: Optional ONSPD CSV/ZIP/Parquet path used
@@ -2285,6 +2287,7 @@ def build_snapshot(
                 ),
                 months=crime_months,
                 cache_dir=crime_cache_dir,
+                client=crime_client,
                 preloaded_inputs=crime_inputs,
             )
             crime_table = crime_result.table

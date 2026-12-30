@@ -18,7 +18,7 @@ import polars as pl
 import pytest
 from h3.api import basic_int as h3_int
 
-from commute_etl import cli
+from commute_etl import cli, crime
 from commute_etl.crime import (
     CRIME_BIN_HEADER_SIZE,
     CRIME_BIN_HEADER_STRUCT,
@@ -3443,7 +3443,7 @@ def test_local_blank_crime_type_raises_value_error_with_remote_population(
 
 
 def test_malformed_remote_population_empty_targets_and_preloaded_inputs(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cover malformed remote pop, empty targets, and preloaded_inputs reuse."""
 
@@ -3507,7 +3507,7 @@ def test_malformed_remote_population_empty_targets_and_preloaded_inputs(
         assert read_crime_bin(empty_out) == CrimeTable.empty()
     assert calls == []
 
-    # (c) preloaded_inputs matches direct output byte-for-byte with 0 fetches.
+    # (c) preloaded_inputs matches direct output byte-for-byte with no reload.
     pt1 = (51.5000, -0.1000)
     pt2 = (51.5200, -0.0800)
     pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500, "E01000002": 2200})
@@ -3537,19 +3537,21 @@ def test_malformed_remote_population_empty_targets_and_preloaded_inputs(
     )
 
     preloaded_out = tmp_path / "preloaded_crime.bin"
-    with httpx.Client(transport=httpx.MockTransport(fail_if_called)) as no_call_client:
-        preloaded_res = build_crime_snapshot(
-            out_path=preloaded_out,
-            target_hexes=hexes,
-            police_source="https://unreachable.example.test/latest.zip",
-            population_source="https://unreachable.example.test/ts001.zip",
-            months=12,
-            client=no_call_client,
-            preloaded_inputs=preloaded,
-        )
+    monkeypatch.setattr(
+        crime,
+        "load_crime_inputs",
+        lambda **_: pytest.fail("Reloaded the London inputs"),
+    )
+    preloaded_res = build_crime_snapshot(
+        out_path=preloaded_out,
+        target_hexes=hexes,
+        police_source=police_csv,
+        population_source=pop_zip,
+        months=12,
+        preloaded_inputs=preloaded,
+    )
     assert preloaded_out.read_bytes() == direct_out.read_bytes()
     assert preloaded_res.table == direct_res.table
-    assert calls == []
 
 
 def test_rate_u16_max_saturation_clamp(tmp_path: Path) -> None:
@@ -4398,3 +4400,244 @@ def test_served_hexes_requires_positive_residential_rate_not_shoplifting_only(
     assert res.table.percentile_rank == (0,)
     assert res.table.served_hexes == 0
     assert res.served_hexes == 0
+
+
+_CAMDEN, _CITY = (51.5308, -0.1238), (51.5155, -0.0922)
+_ST_ALBANS, _SEVENOAKS = (51.7517, -0.3363), (51.2724, 0.1909)
+_MONTHS = [f"2025-{month:02}" for month in (11, 12)] + [
+    f"2026-{month:02}" for month in range(1, 11)
+]
+_AREAS = {
+    "E01000950": ("Camden 021A", 1500),
+    "E01000001": ("City of London 001A", 1500),
+    "E01023722": ("St Albans 001A", 1000),
+    "E01024417": ("Sevenoaks 001A", 2000),
+}
+
+
+def _regional_sources(
+    tmp_path: Path,
+    crimes: dict[tuple[str, str], int],
+    st_albans: tuple[float, float] = _ST_ALBANS,
+) -> dict[str, Any]:
+    """Write a national archive and matching populations.
+
+    Args:
+        tmp_path: Folder for both files.
+        crimes: Burglaries by force and month, or by force and `*` for every
+            month not listed. Leave out a force's month by setting 0.
+        st_albans: Place where Hertfordshire's crimes are recorded.
+
+    Returns:
+        Source arguments for `build_crime_table`.
+    """
+    points = {
+        "metropolitan": [("E01000950", _CAMDEN)],
+        "city-of-london": [("E01000001", _CITY)],
+        # Record one crime in Sevenoaks too, as real neighbours do.
+        "hertfordshire": [("E01023722", st_albans), ("E01024417", _SEVENOAKS)],
+        "kent": [("E01024417", _SEVENOAKS)],
+        "cumbria": [("E01019999", (54.5, -3.0))],
+    }
+    reported_by = {
+        "metropolitan": "Metropolitan Police Service",
+        "city-of-london": "City of London Police",
+    }
+    police = tmp_path / "national.zip"
+    with zipfile.ZipFile(police, "w") as archive:
+        for month in _MONTHS:
+            for force, ((lsoa, point), *strays) in points.items():
+                count = crimes.get((force, month), crimes.get((force, "*"), 0))
+                if not count:
+                    continue
+                rows = [(month, lsoa, *point, "Burglary")] * count
+                rows += [(month, code, *at, "Burglary") for code, at in strays]
+                archive.writestr(
+                    f"{month}/{month}-{force}-street.csv",
+                    _police_csv(
+                        rows,
+                        reported_by=reported_by.get(force, force),
+                        lsoa_name=_AREAS.get(lsoa, ("Eden 001A", 0))[0],
+                    ),
+                )
+    population = tmp_path / "population.csv"
+    population.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        + "".join(f"2021,{name},{code},{n}\n" for code, (name, n) in _AREAS.items()),
+        encoding="utf-8",
+    )
+    return {"police_source": police, "population_source": population}
+
+
+_LONDON_CRIMES = {("metropolitan", "*"): 5, ("city-of-london", "*"): 10}
+_TOWN_HEXES = [_hex(*point) for point in (_CAMDEN, _CITY, _ST_ALBANS, _SEVENOAKS)]
+
+
+def _town_figures(
+    sources: dict[str, Any], point: tuple[float, float], **kwargs: Any
+) -> tuple[int, int]:
+    """Return the residential rate and rank for the hex at `point`."""
+    table, _ = build_crime_table(target_hexes=_TOWN_HEXES, **sources, **kwargs)
+    index = table.hex_h3_indices.index(_hex(*point))
+    return table.residential_rate_x10[index], table.percentile_rank[index]
+
+
+def test_outside_london_uses_local_force_and_ranks_against_london(
+    tmp_path: Path,
+) -> None:
+    """Add a town's own force without moving any London figure or rank."""
+    town = {("hertfordshire", "*"): 5}
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    london_only = _regional_sources(before, _LONDON_CRIMES)
+    with_town = _regional_sources(after, _LONDON_CRIMES | town)
+
+    for point in (_CAMDEN, _CITY):
+        assert _town_figures(with_town, point) == _town_figures(london_only, point)
+    assert _town_figures(london_only, _ST_ALBANS) == (0, 0)
+    # 5 a month for 1,000 people is 60 per 1,000 a year. Camden has 40 and the
+    # City 80, so half of London's two areas are lower.
+    assert _town_figures(with_town, _ST_ALBANS) == (600, 50)
+
+
+def test_area_without_crime_uses_nearest_lsoa_across_the_boundary(
+    tmp_path: Path,
+) -> None:
+    """Use the nearer side's figure, but still rank against London alone."""
+    # Put the two LSOAs 1.2 km apart, with an empty hex 0.4 km from each.
+    town = (_CAMDEN[0] + 0.0108, _CAMDEN[1])
+    near_london = _hex(_CAMDEN[0] + 0.0036, _CAMDEN[1])
+    near_town = _hex(_CAMDEN[0] + 0.0072, _CAMDEN[1])
+    sources = _regional_sources(
+        tmp_path, _LONDON_CRIMES | {("hertfordshire", "*"): 5}, st_albans=town
+    )
+    table, stats = build_crime_table(
+        target_hexes=[
+            _hex(*_CAMDEN),
+            _hex(*_CITY),
+            _hex(*town),
+            near_london,
+            near_town,
+        ],
+        **sources,
+    )
+    figures = {
+        cell: (rate, rank)
+        for cell, rate, rank in zip(
+            table.hex_h3_indices,
+            table.residential_rate_x10,
+            table.percentile_rank,
+            strict=True,
+        )
+    }
+    assert stats["fallback_hexes"] == 2
+    # London's nearest figures for the four hexes in reach are 40, 40, 40 and
+    # 80, so three quarters are at or below both 40 and 60.
+    assert figures[near_london] == (400, 75)
+    assert figures[near_town] == figures[_hex(*town)] == (600, 75)
+
+
+def test_neighbours_records_never_stand_in_for_a_silent_force(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Leave a town blank if its own force publishes nothing or too little."""
+    crimes = _LONDON_CRIMES | {("hertfordshire", "*"): 5}
+    # Hertfordshire records a crime a month in Sevenoaks, but Kent is silent.
+    silent = tmp_path / "silent"
+    silent.mkdir()
+    assert _town_figures(_regional_sources(silent, crimes), _SEVENOAKS) == (0, 0)
+
+    sparse = tmp_path / "sparse"
+    sparse.mkdir()
+    crimes |= {("kent", month): 10 for month in _MONTHS[-8:]}
+    assert _town_figures(_regional_sources(sparse, crimes), _SEVENOAKS) == (0, 0)
+    assert "kent has 8 usable months of 12, so its areas are left out" in caplog.text
+
+
+def test_poor_newest_file_does_not_hide_a_force(tmp_path: Path) -> None:
+    """Find a district's force from earlier files if the newest is too thin."""
+    crimes = _LONDON_CRIMES | {("kent", "*"): 4, ("kent", _MONTHS[-1]): 1}
+    # 4 a month for 2,000 people is 24 per 1,000 a year.
+    assert _town_figures(_regional_sources(tmp_path, crimes), _SEVENOAKS)[0] == 240
+
+
+@pytest.mark.parametrize("bad_month", [0, 2], ids=["missing", "incomplete"])
+def test_missing_or_incomplete_months_are_scaled_up(
+    tmp_path: Path, bad_month: int
+) -> None:
+    """Spread the usable months over a year rather than show a quiet town."""
+    crimes = _LONDON_CRIMES | {
+        ("hertfordshire", "*"): 5,
+        ("hertfordshire", "2026-03"): bad_month,
+    }
+    assert _town_figures(_regional_sources(tmp_path, crimes), _ST_ALBANS)[0] == 600
+
+
+@pytest.mark.parametrize("payload", [b"Month\n2026-10\n", b"Month\n\xff\xfe\n"])
+def test_unreadable_remote_file_fails_only_for_a_force_on_the_map(
+    tmp_path: Path, payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep the published file, unless the bad file is from elsewhere."""
+    sources = _regional_sources(
+        tmp_path, _LONDON_CRIMES | {("hertfordshire", "*"): 5, ("cumbria", "*"): 5}
+    )
+    expected = build_crime_table(target_hexes=_TOWN_HEXES, **sources)
+    with zipfile.ZipFile(sources["police_source"]) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+
+    def build_with_bad(force: str) -> tuple[CrimeTable, dict[str, int]]:
+        bad = f"{_MONTHS[-1]}/{_MONTHS[-1]}-{force}-street.csv"
+        assert bad in files
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, payload if name == bad else data)
+        url = "https://police.example.test/latest.zip"
+        transport, _, _ = _make_range_zip_transport(buffer.getvalue(), target_url=url)
+        with httpx.Client(transport=transport) as client:
+            return build_crime_table(
+                target_hexes=_TOWN_HEXES,
+                police_source=url,
+                population_source=sources["population_source"],
+                client=client,
+            )
+
+    assert build_with_bad("cumbria") == expected
+    assert "Skipping unreadable police file 2026-10/2026-10-cumbria" in caplog.text
+    with pytest.raises(CrimeSourceError, match="outside London"):
+        build_with_bad("hertfordshire")
+
+
+def test_remote_police_downloads_only_forces_on_the_map(tmp_path: Path) -> None:
+    """Fetch a year only for forces with a crime in a target hex."""
+    sources = _regional_sources(
+        tmp_path,
+        _LONDON_CRIMES
+        | {("hertfordshire", "*"): 5, ("kent", "*"): 4, ("cumbria", "*"): 5},
+    )
+    url = "https://police.example.test/latest.zip"
+    transport, _, _ = _make_range_zip_transport(
+        sources["police_source"].read_bytes(), target_url=url, etag='"v1"'
+    )
+    cache = tmp_path / "cache"
+    figures = []
+    with httpx.Client(transport=transport) as client:
+        for _ in range(2):
+            table, _ = build_crime_table(
+                target_hexes=_TOWN_HEXES[:3],
+                police_source=url,
+                population_source=sources["population_source"],
+                cache_dir=cache,
+                client=client,
+            )
+            figures.append(table)
+    assert figures[0] == figures[1]
+    assert figures[0] == build_crime_table(target_hexes=_TOWN_HEXES[:3], **sources)[0]
+    files = {
+        re.sub(r".*\d{4}-\d\d-(.*)-street.csv", r"\1", name): Path(name).name
+        for path in cache.rglob("*.zip")
+        if "-newest-" not in path.name
+        for name in zipfile.ZipFile(path).namelist()
+    }
+    assert set(files) == {"metropolitan", "city-of-london", "hertfordshire"}

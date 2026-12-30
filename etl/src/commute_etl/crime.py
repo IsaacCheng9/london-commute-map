@@ -1,4 +1,4 @@
-"""Greater London LSOA-normalised street crime to H3 Res-9 ETL (LCMC v1)."""
+"""LSOA-normalised street crime to H3 Res-9 ETL (LCMC v1)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import bisect
 import contextlib
 import hashlib
 import io
+import logging
 import math
 import re
 import shutil
@@ -18,9 +19,10 @@ import urllib.parse
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,8 @@ from commute_etl.rents import (
 )
 from commute_etl.walks import haversine_m
 
+logger = logging.getLogger(__name__)
+
 CRIME_BIN_MAGIC = b"LCMC"
 CRIME_BIN_VERSION = 1
 CRIME_BIN_FLAGS = 0
@@ -74,6 +78,18 @@ DEFAULT_CRIME_MONTHS = 12
 FALLBACK_RADIUS_M = 1000.0
 HIGH_FOOTFALL_RESIDENTIAL_RATE = 250
 HIGH_FOOTFALL_MIN_POPULATION = 500
+# Real districts record at least 5 crimes a month for every 1,000 residents.
+# Where a force publishes nothing, neighbouring forces still record a few there,
+# at most 0.4, which would look like very low crime.
+MIN_MONTHLY_CRIMES_PER_1000 = 1
+# Skip a month with under half of a force's usual crimes, as part of it is
+# missing. Then require most of the year, because summer has far more anti-social
+# behaviour than winter.
+MIN_USUAL_MONTH_SHARE = 0.5
+MIN_MONTHS_SHARE = 0.75
+# Read a few files to learn which force covers each district, as the newest one
+# can be unreadable or missing most of its crimes.
+NEWEST_FILES_PER_FORCE = 3
 
 # 8 of 14 data.police.uk categories partitioned into 4 residential buckets.
 VIOLENCE_CRIME_TYPES: frozenset[str] = frozenset(
@@ -210,6 +226,9 @@ GREATER_LONDON_LOCAL_AUTHORITIES: frozenset[str] = frozenset(
 )
 
 
+type PoliceFileSelector = Callable[[Sequence[str]], list[str]]
+
+
 class CrimeSourceError(RuntimeError):
     """Raised when a remote crime or population source fails or is invalid."""
 
@@ -243,8 +262,8 @@ class CrimeTable:
         asb_order_rate_x10: Annualised ASB, public order & damage rate x 10.
         burglary_robbery_rate_x10: Annualised burglary & robbery rate x 10.
         vehicle_rate_x10: Annualised vehicle crime rate per 1k x 10.
-        percentile_rank: London residential-rate percentile in 1..=100 among
-            hexes with `residential_rate_x10 > 0` (0 = no data).
+        percentile_rank: Percentile in 1..=100 of the residential rate
+            compared with London hexes (0 = no data).
         hex_flags: Per-hex bitmask (`CRIME_FLAG_HIGH_FOOTFALL = 1 << 0`).
     """
 
@@ -742,6 +761,40 @@ def _select_london_police_names(
         month_names = [matched_names[0] for matched_names in force_map.values()]
         selected.extend(sorted(month_names))
     return selected
+
+
+def _select_nearby_police_names(
+    names: Sequence[str],
+    *,
+    first: int,
+    last: int,
+    forces: Collection[str] | None = None,
+) -> list[str]:
+    """Select files from `first` to `last` for forces outside London.
+
+    Leave out `forces` to take only the newest few files from every force.
+    """
+    by_force: dict[str, dict[int, str]] = defaultdict(dict)
+    for name in sorted(names):
+        match = _NATIONAL_POLICE_CSV_RE.search(name)
+        if match is None or not 1 <= int(match.group(2)) <= 12:
+            continue
+        month = int(match.group(1)) * 12 + int(match.group(2)) - 1
+        force = match.group(3).lower()
+        if force in _EXPECTED_LONDON_FORCES or not first <= month <= last:
+            continue
+        by_force[force][month] = name
+    if forces is None:
+        return [
+            files[month]
+            for _, files in sorted(by_force.items())
+            for month in sorted(files)[-NEWEST_FILES_PER_FORCE:]
+        ]
+    return [
+        name
+        for force in sorted(forces)
+        for _, name in sorted(by_force.get(force, {}).items())
+    ]
 
 
 def _parse_eocd_and_locator(
@@ -1281,8 +1334,12 @@ def _read_local_zip_police_csvs(
     *,
     months: int,
     require_london_names: bool = False,
+    select: PoliceFileSelector | None = None,
 ) -> list[tuple[str, bytes]]:
-    """Read selected London (or generic CSV) entries from a local ZIP file."""
+    """Read selected London (or generic CSV) entries from a local ZIP file.
+
+    Pass `select` to choose other files by name, which may match nothing.
+    """
     try:
         with zipfile.ZipFile(zip_path) as zf:
             all_names = [
@@ -1290,6 +1347,8 @@ def _read_local_zip_police_csvs(
                 for info in zf.infolist()
                 if not info.is_dir() and info.filename.lower().endswith(".csv")
             ]
+            if select is not None:
+                return [(name, zf.read(name)) for name in select(all_names)]
             selected = _select_london_police_names(all_names, months=months)
             if not selected:
                 if require_london_names:
@@ -1406,8 +1465,13 @@ def _fetch_remote_police_csvs(
     cache_dir: Path | None,
     client: httpx.Client | None,
     timeout_s: float = DEFAULT_DOWNLOAD_TIMEOUT_S,
+    select: PoliceFileSelector | None = None,
+    cache_label: str = "london",
 ) -> list[tuple[str, bytes]]:
     """Fetch only the latest London street CSVs from a remote Police UK ZIP.
+
+    Pass `select` to choose other files by name, with a `cache_label` that
+    keeps their cached copy apart.
 
     Uses HTTP Range requests to read the ZIP Central Directory and download
     only the selected Metropolitan Police and City of London street CSV
@@ -1438,7 +1502,9 @@ def _fetch_remote_police_csvs(
                     stem = _safe_cache_stem(final_url)
                     identity = _cache_identity_hash(final_url, remote_meta)
                     cache_zip = (
-                        cache_dir / "police" / f"{stem}-{identity}-london-{months}m.zip"
+                        cache_dir
+                        / "police"
+                        / f"{stem}-{identity}-{cache_label}-{months}m.zip"
                     )
                     if (
                         spooled_zip is None
@@ -1450,6 +1516,7 @@ def _fetch_remote_police_csvs(
                                 cache_zip,
                                 months=months,
                                 require_london_names=True,
+                                select=select,
                             )
                         except zipfile.BadZipFile, zlib.error, OSError, ValueError:
                             cache_zip.unlink(missing_ok=True)
@@ -1461,6 +1528,7 @@ def _fetch_remote_police_csvs(
                         path,
                         months=months,
                         require_london_names=True,
+                        select=select,
                     )
                     if cache_zip is not None and publish_cache:
                         _write_trimmed_police_cache(payloads, cache_zip)
@@ -1542,8 +1610,12 @@ def _fetch_remote_police_csvs(
                     if not entry.filename.endswith("/")
                     and entry.filename.lower().endswith(".csv")
                 ]
-                selected_names = _select_london_police_names(csv_names, months=months)
-                if not selected_names:
+                selected_names = (
+                    select(csv_names)
+                    if select is not None
+                    else _select_london_police_names(csv_names, months=months)
+                )
+                if not selected_names and select is None:
                     raise ValueError(
                         f"Remote police ZIP archive {final_url} contains no "
                         "recognised London YYYY-MM-<force>-street.csv entries"
@@ -1595,8 +1667,13 @@ def _load_police_csv_payloads(
     months: int,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
+    select: PoliceFileSelector | None = None,
+    cache_label: str = "london",
 ) -> list[tuple[str, bytes]]:
-    """Load London Police UK street CSV byte payloads from URL, ZIP, dir, or CSV."""
+    """Load London Police UK street CSV byte payloads from URL, ZIP, dir, or CSV.
+
+    Pass `select` to choose other files by name from an archive or directory.
+    """
     if _is_http_url(source):
         assert isinstance(source, str)
         return _fetch_remote_police_csvs(
@@ -1604,6 +1681,8 @@ def _load_police_csv_payloads(
             months=months,
             cache_dir=cache_dir,
             client=client,
+            select=select,
+            cache_label=cache_label,
         )
 
     local_path = Path(source)
@@ -1618,17 +1697,21 @@ def _load_police_csv_payloads(
         if not csv_files:
             raise ValueError(f"No CSV files found in directory: {local_path}")
         rel_map = {p.relative_to(local_path).as_posix(): p for p in csv_files}
+        if select is not None:
+            return [(key, rel_map[key].read_bytes()) for key in select(list(rel_map))]
         selected_rel = _select_london_police_names(list(rel_map.keys()), months=months)
         chosen_keys = selected_rel if selected_rel else sorted(rel_map.keys())
         return [(key, rel_map[key].read_bytes()) for key in chosen_keys]
     if local_path.suffix.lower() == ".zip":
         try:
-            return _read_local_zip_police_csvs(local_path, months=months)
+            return _read_local_zip_police_csvs(local_path, months=months, select=select)
         except (zipfile.BadZipFile, zlib.error) as exc:
             raise ValueError(
                 f"Invalid local police ZIP archive {local_path}: {exc}"
             ) from exc
     if local_path.suffix.lower() == ".csv":
+        if select is not None:
+            return []
         match = _NATIONAL_POLICE_CSV_RE.search(local_path.name)
         if match is not None and 1 <= int(match.group(2)) <= 12:
             force = match.group(3).lower()
@@ -1717,6 +1800,73 @@ def _probe_remote_population_identity(
     return str(head.url), _extract_validators(head.headers), content_length
 
 
+def _load_population_frame(
+    source: str | Path,
+    *,
+    cache_dir: Path | None,
+    client: httpx.Client | None,
+) -> pl.DataFrame:
+    """Read the raw population table from a local file or a cached download."""
+    if not _is_http_url(source):
+        return _read_population_dataframe(Path(source))
+    url = str(source).strip()
+    owns_client = client is None
+    active_client = (
+        client
+        if client is not None
+        else httpx.Client(
+            follow_redirects=True,
+            timeout=DEFAULT_DOWNLOAD_TIMEOUT_S,
+            headers={"User-Agent": DEFAULT_USER_AGENT},
+        )
+    )
+    try:
+        final_url = url
+        head_validators = _RemoteValidators()
+        remote_meta: str | None = None
+        if cache_dir is not None:
+            final_url, head_validators, head_len = _probe_remote_population_identity(
+                active_client, url
+            )
+            remote_meta = head_validators.to_cache_meta(content_length=head_len)
+        validators = head_validators if head_validators.has_validator else None
+        stem = _safe_cache_stem(final_url)
+        ext = _population_url_extension(final_url)
+        cache_path: Path | None = None
+        df: pl.DataFrame | None = None
+        if cache_dir is not None and remote_meta is not None:
+            identity = _cache_identity_hash(final_url, remote_meta)
+            cache_path = cache_dir / "population" / f"{stem}-{identity}{ext}"
+            if cache_path.is_file() and cache_path.stat().st_size > 0:
+                try:
+                    df = _read_population_dataframe(cache_path)
+                except (
+                    zipfile.BadZipFile,
+                    zlib.error,
+                    OSError,
+                    ValueError,
+                    pl.exceptions.PolarsError,
+                ):
+                    cache_path.unlink(missing_ok=True)
+        if df is None:
+            with tempfile.TemporaryDirectory(prefix="crime-pop-") as tmp_str:
+                tmp_file = Path(tmp_str) / f"{stem}{ext}"
+                can_cache = _download_verified_to_file(
+                    active_client,
+                    final_url,
+                    tmp_file,
+                    validators=validators,
+                )
+                df = _read_population_dataframe(tmp_file)
+                if cache_path is not None and can_cache:
+                    with _staged_output(cache_path) as staged_path:
+                        shutil.copyfile(tmp_file, staged_path)
+    finally:
+        if owns_client:
+            active_client.close()
+    return df
+
+
 def _load_lsoa_population_with_meta(
     source: str | Path = DEFAULT_POPULATION_URL,
     *,
@@ -1726,66 +1876,7 @@ def _load_lsoa_population_with_meta(
     """Load LSOA populations and report if London name filtering applied."""
     is_remote = _is_http_url(source)
     try:
-        if is_remote:
-            assert isinstance(source, str)
-            url = source.strip()
-            owns_client = client is None
-            active_client = (
-                client
-                if client is not None
-                else httpx.Client(
-                    follow_redirects=True,
-                    timeout=DEFAULT_DOWNLOAD_TIMEOUT_S,
-                    headers={"User-Agent": DEFAULT_USER_AGENT},
-                )
-            )
-            try:
-                final_url = url
-                head_validators = _RemoteValidators()
-                remote_meta: str | None = None
-                if cache_dir is not None:
-                    final_url, head_validators, head_len = (
-                        _probe_remote_population_identity(active_client, url)
-                    )
-                    remote_meta = head_validators.to_cache_meta(content_length=head_len)
-                validators = head_validators if head_validators.has_validator else None
-                stem = _safe_cache_stem(final_url)
-                ext = _population_url_extension(final_url)
-                cache_path: Path | None = None
-                df: pl.DataFrame | None = None
-                if cache_dir is not None and remote_meta is not None:
-                    identity = _cache_identity_hash(final_url, remote_meta)
-                    cache_path = cache_dir / "population" / f"{stem}-{identity}{ext}"
-                    if cache_path.is_file() and cache_path.stat().st_size > 0:
-                        try:
-                            df = _read_population_dataframe(cache_path)
-                        except (
-                            zipfile.BadZipFile,
-                            zlib.error,
-                            OSError,
-                            ValueError,
-                            pl.exceptions.PolarsError,
-                        ):
-                            cache_path.unlink(missing_ok=True)
-                if df is None:
-                    with tempfile.TemporaryDirectory(prefix="crime-pop-") as tmp_str:
-                        tmp_file = Path(tmp_str) / f"{stem}{ext}"
-                        can_cache = _download_verified_to_file(
-                            active_client,
-                            final_url,
-                            tmp_file,
-                            validators=validators,
-                        )
-                        df = _read_population_dataframe(tmp_file)
-                        if cache_path is not None and can_cache:
-                            with _staged_output(cache_path) as staged_path:
-                                shutil.copyfile(tmp_file, staged_path)
-            finally:
-                if owns_client:
-                    active_client.close()
-        else:
-            df = _read_population_dataframe(Path(source))
-
+        df = _load_population_frame(source, cache_dir=cache_dir, client=client)
         code_col = _resolve_column(df.columns, _POP_CODE_CANDIDATES)
         value_col = _resolve_column(df.columns, _POP_VALUE_CANDIDATES)
         name_col = _resolve_column(df.columns, _POP_NAME_CANDIDATES)
@@ -2009,16 +2100,22 @@ def _encode_rate_x10(
     return min(U16_MAX, max(min_positive, rounded))
 
 
-def _compute_percentiles(residential_rates_x10: Sequence[int]) -> tuple[int, ...]:
+def _compute_percentiles(
+    residential_rates_x10: Sequence[int],
+    london_rates_x10: Sequence[int] | None = None,
+) -> tuple[int, ...]:
     """Compute deterministic 1..=100 empirical CDF percentiles for served hexes.
 
-    Among all hexes with `residential_rate_x10 > 0` (count `n`), each hex with
-    rate `r` receives `ceil(100 * count_le(r) / n)` computed via exact integer
+    Rank every hex against `london_rates_x10`, or against each other if it is
+    left out. Among those with a rate above 0 (count `n`), each hex with rate
+    `r` receives `ceil(100 * count_le(r) / n)` computed via exact integer
     arithmetic `(100 * count_le + n - 1) // n`, where `count_le(r)` is the
-    number of served hexes with rate `<= r`. Ties receive identical ranks;
-    hexes with `residential_rate_x10 == 0` receive `0`.
+    number of served hexes with rate `<= r`. Ties receive identical ranks; a
+    hex below every London one receives 1, and hexes with
+    `residential_rate_x10 == 0` receive `0`.
     """
-    served_sorted = sorted(rate for rate in residential_rates_x10 if rate > 0)
+    compared = residential_rates_x10 if london_rates_x10 is None else london_rates_x10
+    served_sorted = sorted(rate for rate in compared if rate > 0)
     n = len(served_sorted)
     if n == 0:
         return (0,) * len(residential_rates_x10)
@@ -2029,7 +2126,7 @@ def _compute_percentiles(residential_rates_x10: Sequence[int]) -> tuple[int, ...
             ranks.append(0)
             continue
         count_le = bisect.bisect_right(served_sorted, rate)
-        ranks.append((100 * count_le + n - 1) // n)
+        ranks.append(max(1, (100 * count_le + n - 1) // n))
     return tuple(ranks)
 
 
@@ -2061,6 +2158,71 @@ def _nearest_lsoa_within_radius(
                     best_dist_m = dist_m
                     best_lsoa = lsoa_code
     return best_lsoa
+
+
+_VALID_COORD = (
+    pl.col("lat").is_not_null()
+    & pl.col("lon").is_not_null()
+    & pl.col("lat").is_finite()
+    & pl.col("lon").is_finite()
+    & (pl.col("lat") >= -90.0)
+    & (pl.col("lat") <= 90.0)
+    & (pl.col("lon") >= -180.0)
+    & (pl.col("lon") <= 180.0)
+    & ~((pl.col("lat") == 0.0) & (pl.col("lon") == 0.0))
+)
+
+
+def _summarise_lsoas(
+    crimes: pl.DataFrame,
+) -> tuple[
+    dict[str, tuple[int, int, int, int, int]],
+    dict[tuple[int, int], list[tuple[str, float, float]]],
+]:
+    """Count crimes by type and index the typical location of each LSOA."""
+    lsoa_agg = crimes.group_by("lsoa").agg(
+        pl.len().alias("total"),
+        pl.col("crime_type").is_in(VIOLENCE_CRIME_TYPES).sum().alias("violence"),
+        pl.col("crime_type").is_in(ASB_ORDER_CRIME_TYPES).sum().alias("asb_order"),
+        pl.col("crime_type")
+        .is_in(BURGLARY_ROBBERY_CRIME_TYPES)
+        .sum()
+        .alias("burglary_robbery"),
+        pl.col("crime_type").is_in(VEHICLE_CRIME_TYPES).sum().alias("vehicle"),
+        pl.col("lat").filter(_VALID_COORD).median().alias("med_lat"),
+        pl.col("lon").filter(_VALID_COORD).median().alias("med_lon"),
+    )
+
+    lsoa_counts: dict[str, tuple[int, int, int, int, int]] = {}
+    spatial_grid: dict[tuple[int, int], list[tuple[str, float, float]]] = defaultdict(
+        list
+    )
+    for (
+        lsoa_code,
+        total_cnt,
+        viol_cnt,
+        asb_cnt,
+        burg_cnt,
+        veh_cnt,
+        med_lat,
+        med_lon,
+    ) in lsoa_agg.iter_rows():
+        code = str(lsoa_code)
+        lsoa_counts[code] = (
+            int(total_cnt),
+            int(viol_cnt),
+            int(asb_cnt),
+            int(burg_cnt),
+            int(veh_cnt),
+        )
+        if med_lat is not None and med_lon is not None:
+            lat_f = float(med_lat)
+            lon_f = float(med_lon)
+            if math.isfinite(lat_f) and math.isfinite(lon_f):
+                gx = math.floor(lat_f / _GRID_LAT_STEP_DEG)
+                gy = math.floor(lon_f / _GRID_LON_STEP_DEG)
+                spatial_grid[(gx, gy)].append((code, lat_f, lon_f))
+    return lsoa_counts, dict(spatial_grid)
 
 
 def load_crime_inputs(
@@ -2320,18 +2482,6 @@ def load_crime_inputs(
         raise
 
     pop_lsoa_series = pl.Series("lsoa", list(lsoa_population.keys()), dtype=pl.Utf8)
-    valid_coord = (
-        pl.col("lat").is_not_null()
-        & pl.col("lon").is_not_null()
-        & pl.col("lat").is_finite()
-        & pl.col("lon").is_finite()
-        & (pl.col("lat") >= -90.0)
-        & (pl.col("lat") <= 90.0)
-        & (pl.col("lon") >= -180.0)
-        & (pl.col("lon") <= 180.0)
-        & ~((pl.col("lat") == 0.0) & (pl.col("lon") == 0.0))
-    )
-
     filtered = valid_lsoa.filter(pl.col("lsoa").is_in(pop_lsoa_series.implode()))
     if filtered.is_empty():
         msg = "No Police UK crime rows matched any LSOA in the population table"
@@ -2350,7 +2500,7 @@ def load_crime_inputs(
                     )
 
         unique_points_df = (
-            filtered.filter(valid_coord).select("lsoa", "lat", "lon").unique()
+            filtered.filter(_VALID_COORD).select("lsoa", "lat", "lon").unique()
         )
         unique_points = tuple(
             (str(lsoa_code), float(lat_f), float(lon_f))
@@ -2367,56 +2517,219 @@ def load_crime_inputs(
             ) from exc
         raise
 
-    lsoa_agg = filtered.group_by("lsoa").agg(
-        pl.len().alias("total"),
-        pl.col("crime_type").is_in(VIOLENCE_CRIME_TYPES).sum().alias("violence"),
-        pl.col("crime_type").is_in(ASB_ORDER_CRIME_TYPES).sum().alias("asb_order"),
-        pl.col("crime_type")
-        .is_in(BURGLARY_ROBBERY_CRIME_TYPES)
-        .sum()
-        .alias("burglary_robbery"),
-        pl.col("crime_type").is_in(VEHICLE_CRIME_TYPES).sum().alias("vehicle"),
-        pl.col("lat").filter(valid_coord).median().alias("med_lat"),
-        pl.col("lon").filter(valid_coord).median().alias("med_lon"),
-    )
-
-    lsoa_counts: dict[str, tuple[int, int, int, int, int]] = {}
-    spatial_grid: dict[tuple[int, int], list[tuple[str, float, float]]] = defaultdict(
-        list
-    )
-    for (
-        lsoa_code,
-        total_cnt,
-        viol_cnt,
-        asb_cnt,
-        burg_cnt,
-        veh_cnt,
-        med_lat,
-        med_lon,
-    ) in lsoa_agg.iter_rows():
-        code = str(lsoa_code)
-        lsoa_counts[code] = (
-            int(total_cnt),
-            int(viol_cnt),
-            int(asb_cnt),
-            int(burg_cnt),
-            int(veh_cnt),
-        )
-        if med_lat is not None and med_lon is not None:
-            lat_f = float(med_lat)
-            lon_f = float(med_lon)
-            if math.isfinite(lat_f) and math.isfinite(lon_f):
-                gx = math.floor(lat_f / _GRID_LAT_STEP_DEG)
-                gy = math.floor(lon_f / _GRID_LON_STEP_DEG)
-                spatial_grid[(gx, gy)].append((code, lat_f, lon_f))
-
+    lsoa_counts, spatial_grid = _summarise_lsoas(filtered)
     return CrimeSourceData(
         months_covered=months_covered,
         latest_year_month=latest_year_month,
         lsoa_population=lsoa_population,
         lsoa_counts=lsoa_counts,
-        spatial_grid=dict(spatial_grid),
+        spatial_grid=spatial_grid,
         unique_points=unique_points,
+    )
+
+
+def _join_nearby_crimes(
+    payloads: Sequence[tuple[str, bytes]],
+    areas: pl.DataFrame,
+    *,
+    skip_unreadable: bool,
+) -> pl.DataFrame | None:
+    """Combine police files, keeping rows in known areas.
+
+    Return None if there is nothing to combine.
+    """
+    frames = []
+    for name, data in payloads:
+        match = _NATIONAL_POLICE_CSV_RE.search(name)
+        assert match is not None
+        try:
+            frame = _parse_police_csv_frame(name, data)
+        except (ValueError, pl.exceptions.PolarsError) as exc:
+            if not skip_unreadable:
+                raise
+            logger.warning("Skipping unreadable police file %s: %s", name, exc)
+            continue
+        frames.append(
+            frame.join(areas.select("lsoa", "lad"), on="lsoa")
+            .select("lsoa", "lad", "month", "crime_type", "lat", "lon")
+            .with_columns(pl.lit(match.group(3).lower()).alias("force"))
+        )
+    return pl.concat(frames) if frames else None
+
+
+def load_nearby_crime_inputs(
+    *,
+    target_hexes: Collection[int],
+    london: CrimeSourceData,
+    police_source: str | Path = DEFAULT_POLICE_URL,
+    population_source: str | Path = DEFAULT_POPULATION_URL,
+    months: int = DEFAULT_CRIME_MONTHS,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> CrimeSourceData | None:
+    """Load crime outside London from every force that covers a target hex.
+
+    Read the newest few files from each force first, to learn which districts it
+    covers, then the whole year only for forces with a crime in a target hex.
+    Skip an unreadable file in the first step, as it can come from a force far
+    from the map, but fail in the second, where the map needs it.
+
+    Count each district from its own force alone, so the few crimes that
+    neighbours record there never stand in for a force that publishes nothing.
+
+    Leave a force out if too many of its months are missing or incomplete.
+    Otherwise scale its counts up to the full period.
+
+    Args:
+        target_hexes: H3 Res-9 cells on the map.
+        london: Loaded London inputs, which set the period to cover.
+        police_source: Same source as `load_crime_inputs`.
+        population_source: Same source as `load_crime_inputs`.
+        months: Number of months requested, used to name cached files.
+        cache_dir: Optional directory for caching remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Crime and population by LSOA, or None if no force covers a target hex
+        or the inputs don't say which district each LSOA is in.
+
+    Raises:
+        CrimeSourceError: If a remote source fails or is invalid.
+        ValueError: If a local source is invalid.
+        OSError: If a local input file cannot be read.
+    """
+    last = london.latest_year_month
+    first = last - london.months_covered + 1
+
+    def read(label: str, forces: Collection[str] | None = None) -> pl.DataFrame | None:
+        payloads = _load_police_csv_payloads(
+            police_source,
+            months=months,
+            cache_dir=cache_dir,
+            client=client,
+            select=partial(
+                _select_nearby_police_names, first=first, last=last, forces=forces
+            ),
+            cache_label=label,
+        )
+        return _join_nearby_crimes(payloads, areas, skip_unreadable=forces is None)
+
+    try:
+        table = _load_population_frame(
+            population_source, cache_dir=cache_dir, client=client
+        )
+        code_col = _resolve_column(table.columns, _POP_CODE_CANDIDATES)
+        name_col = _resolve_column(table.columns, _POP_NAME_CANDIDATES)
+        value_col = _resolve_column(table.columns, _POP_VALUE_CANDIDATES)
+        if code_col is None or name_col is None or value_col is None:
+            return None
+        areas = table.select(
+            pl.col(code_col).str.strip_chars().str.to_uppercase().alias("lsoa"),
+            pl.col(name_col)
+            .str.strip_chars()
+            .str.replace(_LSOA_SUFFIX_RE, "")
+            .alias("lad"),
+            pl.col(value_col).cast(pl.Int64, strict=False).alias("pop"),
+        ).filter(
+            (pl.col("pop") > 0) & ~pl.col("lad").is_in(GREATER_LONDON_LOCAL_AUTHORITIES)
+        )
+        newest = read("newest")
+        if newest is None:
+            return None
+        # Judge each district by its fullest month, so one poor file can't hide
+        # its force.
+        home_forces = (
+            newest.group_by("lad", "force", "month")
+            .len()
+            .join(areas.group_by("lad").agg(pl.col("pop").sum()), on="lad")
+            .filter(pl.col("len") * 1000 >= pl.col("pop") * MIN_MONTHLY_CRIMES_PER_1000)
+            .sort("len", "force", descending=[True, False])
+            .unique("lad", keep="first", maintain_order=True)
+            .select("lad", "force")
+        )
+        points = (
+            newest.join(home_forces, on=["lad", "force"], how="semi")
+            .filter(_VALID_COORD)
+            .select("force", "lat", "lon")
+            .unique()
+        )
+        targets = set(target_hexes)
+        forces = {
+            force
+            for force, lat, lon in points.iter_rows()
+            if h3_int.latlng_to_cell(lat, lon, H3_RESOLUTION) in targets
+        }
+        crimes = read("-".join(sorted(forces)), forces) if forces else None
+        if crimes is None:
+            return None
+        crimes = crimes.join(home_forces, on=["lad", "force"], how="semi")
+        usable = (
+            crimes.group_by("force", "month")
+            .len()
+            .filter(
+                pl.col("len")
+                >= pl.col("len").median().over("force") * MIN_USUAL_MONTH_SHARE
+            )
+        )
+        month_counts = dict(usable.group_by("force").len().iter_rows())
+        needed = london.months_covered * MIN_MONTHS_SHARE
+        kept = [force for force, count in month_counts.items() if count >= needed]
+        for force in sorted(forces):
+            if (count := month_counts.get(force, 0)) < london.months_covered:
+                logger.warning(
+                    "Police data for %s has %d usable months of %d, so its areas "
+                    "are %s.",
+                    force,
+                    count,
+                    london.months_covered,
+                    "scaled up" if force in kept else "left out",
+                )
+        crimes = crimes.join(usable, on=["force", "month"], how="semi").filter(
+            pl.col("force").is_in(kept)
+        )
+        if crimes.is_empty():
+            return None
+        raw_counts, spatial_grid = _summarise_lsoas(crimes)
+        scales = {
+            lsoa: london.months_covered / month_counts[force]
+            for lsoa, force in crimes.select("lsoa", "force").unique().iter_rows()
+        }
+        total, violence, asb_order, burglary, vehicle = range(5)
+        lsoa_counts = {
+            lsoa: (
+                round(counts[total] * scales[lsoa]),
+                round(counts[violence] * scales[lsoa]),
+                round(counts[asb_order] * scales[lsoa]),
+                round(counts[burglary] * scales[lsoa]),
+                round(counts[vehicle] * scales[lsoa]),
+            )
+            for lsoa, counts in raw_counts.items()
+        }
+    except (
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        zipfile.BadZipFile,
+        zlib.error,
+        ValueError,
+        pl.exceptions.PolarsError,
+    ) as exc:
+        if _is_http_url(police_source) or _is_http_url(population_source):
+            raise CrimeSourceError(
+                f"Could not load police data outside London: {exc}"
+            ) from exc
+        raise ValueError(f"Invalid police data outside London: {exc}") from exc
+    return CrimeSourceData(
+        months_covered=london.months_covered,
+        latest_year_month=last,
+        lsoa_population=dict(areas.select("lsoa", "pop").iter_rows()),
+        lsoa_counts=lsoa_counts,
+        spatial_grid=spatial_grid,
+        unique_points=tuple(
+            crimes.filter(_VALID_COORD)
+            .select("lsoa", "lat", "lon")
+            .unique()
+            .iter_rows()
+        ),
     )
 
 
@@ -2487,17 +2800,35 @@ def build_crime_table(
     )
     months_covered = crime_data.months_covered
     latest_year_month = crime_data.latest_year_month
-    lsoa_population = crime_data.lsoa_population
-    lsoa_counts = crime_data.lsoa_counts
-    spatial_grid = crime_data.spatial_grid
-
-    # Deduplicate (lsoa, lat, lon) snap points before H3 projection.
     target_hex_set = set(sorted_hexes)
-    hex_lsoas: dict[int, set[str]] = defaultdict(set)
-    for lsoa_code, lat_f, lon_f in crime_data.unique_points:
-        cell = h3_int.latlng_to_cell(lat_f, lon_f, H3_RESOLUTION)
-        if cell in target_hex_set:
-            hex_lsoas[cell].add(lsoa_code)
+    nearby = load_nearby_crime_inputs(
+        target_hexes=target_hex_set,
+        london=crime_data,
+        police_source=police_source,
+        population_source=population_source,
+        months=months,
+        cache_dir=cache_dir,
+        client=client,
+    )
+    sources = [crime_data] if nearby is None else [crime_data, nearby]
+    lsoa_population: dict[str, int] = {}
+    lsoa_counts: dict[str, tuple[int, int, int, int, int]] = {}
+    spatial_grid: dict[tuple[int, int], list[tuple[str, float, float]]] = defaultdict(
+        list
+    )
+    # Deduplicate (lsoa, lat, lon) snap points before H3 projection.
+    source_hex_lsoas: list[dict[int, set[str]]] = []
+    for source in sources:
+        lsoa_population |= source.lsoa_population
+        lsoa_counts |= source.lsoa_counts
+        for bucket, centroids in source.spatial_grid.items():
+            spatial_grid[bucket] += centroids
+        hex_lsoas: dict[int, set[str]] = defaultdict(set)
+        for lsoa_code, lat_f, lon_f in source.unique_points:
+            cell = h3_int.latlng_to_cell(lat_f, lon_f, H3_RESOLUTION)
+            if cell in target_hex_set:
+                hex_lsoas[cell].add(lsoa_code)
+        source_hex_lsoas.append(hex_lsoas)
 
     res_rates_x10: list[int] = []
     tot_rates_x10: list[int] = []
@@ -2506,21 +2837,48 @@ def build_crime_table(
     burg_rates_x10: list[int] = []
     veh_rates_x10: list[int] = []
     flags_list: list[int] = []
+    london_rates_x10: list[int] = []
 
     direct_hexes = 0
     fallback_hexes = 0
     high_footfall_hexes = 0
 
+    def residential_rate_x10(lsoas: Collection[str]) -> int:
+        # Reserve 0 as the LCMC v1 `no data` sentinel, so a served hex with > 0
+        # residential crimes never collapses to 0.
+        return _encode_rate_x10(
+            sum(sum(lsoa_counts[code][1:]) for code in lsoas),
+            months_covered=months_covered,
+            matched_pop=sum(lsoa_population[code] for code in lsoas),
+            min_positive=1,
+        )
+
     for cell in sorted_hexes:
-        matched = hex_lsoas.get(cell)
-        if matched:
-            direct_hexes += 1
-        else:
+        # Prefer London LSOAs, so recorded crimes there don't depend on other
+        # forces.
+        matched = next(
+            (lsoas[cell] for lsoas in source_hex_lsoas if cell in lsoas), None
+        )
+        direct_hexes += int(matched is not None)
+
+        # Compare with every hex that a London LSOA can describe, including the
+        # few at the edge that use another force, so the comparison doesn't
+        # depend on those forces.
+        london = source_hex_lsoas[0].get(cell)
+        if london is None:
             hex_lat, hex_lon = h3_int.cell_to_latlng(cell)
-            nearest = _nearest_lsoa_within_radius(hex_lat, hex_lon, spatial_grid)
-            if nearest is not None:
-                matched = {nearest}
-                fallback_hexes += 1
+            nearest = _nearest_lsoa_within_radius(
+                hex_lat, hex_lon, crime_data.spatial_grid
+            )
+            london = {nearest} if nearest is not None else None
+            if matched is None:
+                # Use the nearest LSOA on either side of the boundary.
+                nearest = _nearest_lsoa_within_radius(hex_lat, hex_lon, spatial_grid)
+                if nearest is not None:
+                    matched = {nearest}
+                    fallback_hexes += 1
+        if london is not None:
+            london_rates_x10.append(residential_rate_x10(london))
 
         if not matched:
             res_rates_x10.append(0)
@@ -2547,16 +2905,7 @@ def build_crime_table(
             raw_veh += veh_c
         raw_res = raw_viol + raw_asb + raw_burg + raw_veh
 
-        # Reserve residential_rate_x10 == 0 as the LCMC v1 `no data` sentinel
-        # so a served hex with > 0 residential crimes never collapses to 0.
-        res_rates_x10.append(
-            _encode_rate_x10(
-                raw_res,
-                months_covered=months_covered,
-                matched_pop=matched_pop,
-                min_positive=1,
-            )
-        )
+        res_rates_x10.append(residential_rate_x10(matched))
         tot_rates_x10.append(
             _encode_rate_x10(
                 raw_total, months_covered=months_covered, matched_pop=matched_pop
@@ -2603,7 +2952,7 @@ def build_crime_table(
         else:
             flags_list.append(0)
 
-    percentiles = _compute_percentiles(res_rates_x10)
+    percentiles = _compute_percentiles(res_rates_x10, london_rates_x10)
     table = CrimeTable(
         months_covered=months_covered,
         latest_year_month=latest_year_month,
@@ -2641,7 +2990,7 @@ def build_crime_snapshot(
     client: httpx.Client | None = None,
     preloaded_inputs: CrimeSourceData | None = None,
 ) -> CrimeBuildResult:
-    """Run the Greater London crime ETL and write `crime.bin` (and Parquet).
+    """Run the street crime ETL and write `crime.bin` (and Parquet).
 
     Args:
         out_path: Destination path for the LCMC v1 `crime.bin` binary.
@@ -2823,7 +3172,7 @@ def register_crime_commands(subparsers: Any) -> None:
     """
     crime_parser = subparsers.add_parser(
         "crime",
-        help="Build H3 Res-9 Greater London normalised crime snapshots.",
+        help="Build H3 Res-9 normalised crime snapshots.",
         description=(
             "Aggregate data.police.uk street crime normalised by ONS Census "
             "2021 TS001 LSOA usual-resident population onto H3 Res-9 hexes."
@@ -2836,7 +3185,7 @@ def register_crime_commands(subparsers: Any) -> None:
         "build",
         help="Build crime.bin (LCMC v1) from data.police.uk and ONS TS001.",
         description=(
-            "Fetch or read Greater London street crime CSVs and ONS Census "
+            "Fetch or read street crime CSVs for each force and ONS Census "
             "2021 LSOA populations, compute residential-normalised rates, and "
             "write an LCMC v1 crime.bin binary."
         ),
