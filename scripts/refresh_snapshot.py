@@ -1250,7 +1250,7 @@ def _reject_r2_walks_spec(spec: str) -> None:
 
 
 def _download_osm(url: str, dest_path: Path, *, client: httpx.Client | None) -> None:
-    """Download a street map, waiting out about three minutes of failures.
+    """Download a street map, waiting out up to three minutes of failures.
 
     GitHub sometimes cannot reach the server for a minute, which the usual few
     seconds of retries do not cover.

@@ -1621,6 +1621,28 @@ def test_resolve_walks_input_osm_local_cache_and_staging_downloads(
         assert downloads == 2
 
 
+@pytest.mark.parametrize("cached", [True, False])
+def test_resolve_walks_input_waits_for_the_street_map_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
+    """Keep trying for longer than a minute, whatever the random variation."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(rs, "download_file", lambda *_, **kw: calls.append(kw))
+    rs.resolve_walks_input(
+        osm_path=None,
+        osm_cache_path=tmp_path / "cache.osm.pbf" if cached else None,
+        osm_url="https://example.test/london.osm.pbf",
+        walks_bin=None,
+        staging_dir=tmp_path,
+    )
+    (call,) = calls
+    waits = [
+        min(call["base_backoff_s"] * 2**attempt, call["max_backoff_s"])
+        for attempt in range(call["max_retries"])
+    ]
+    assert sum(waits) / 2 > 60
+
+
 def test_resolve_rents_input_explicit_r2_local_and_no_reuse(
     tmp_path: Path,
 ) -> None:
