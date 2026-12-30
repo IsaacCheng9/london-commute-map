@@ -534,7 +534,7 @@ describe("quick trips in the app", () => {
     await start(serializeUrlState(withPlaces(mum, gym)));
     expect(names()).toEqual([mum.label, gym.label]);
     expect(el(".quick-trips .snap-caption").textContent).toBe(
-      "Times follow the view you choose, for a weekday 09:00 arrival. The page link includes these places and their names.",
+      "Each area's details say which day and time these are for. The page link includes these places and their names.",
     );
     const reset = el<HTMLButtonElement>(".header-action-btn--reset");
     expect(reset.disabled).toBe(false);

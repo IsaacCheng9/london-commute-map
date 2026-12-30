@@ -268,6 +268,15 @@ describe("Shoreditch with real data", () => {
     trips(1);
     expect(query).toHaveBeenCalledTimes(calls);
   });
+
+  it("leaves time for the last walk before 14:00 on a Saturday", async () => {
+    const { shoreditch, gatwickCalls } = makeWasmEngine(
+      { "King's Cross St. Pancras": [20, 20], "Old Street": [20, 20] },
+      await readGoldenTimetable([1, 8]),
+    );
+    expect(shoreditch(0).scheduledMins).toBe(20 - 5 + 9);
+    expect(gatwickCalls()).toEqual([["Old Street", 840 - 9]]);
+  });
 });
 
 describe("Gatwick in the demo", () => {
