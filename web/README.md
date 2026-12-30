@@ -79,6 +79,7 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
     - Peak times depend on the direction. Trips into Zone 1 cost more in the morning and trips out of it in the evening, but trips that avoid Zone 1 often do both, and a few from London don't, such as Liverpool Street to Chelmsford.
     - TfL publishes daily and weekly caps for stations that take Oyster, such as Epsom and Potters Bar, and for Iver to Reading, so those prices stop at the cap. The lower off-peak daily cap covers trips from 09:30, even ones home in the evening peak.
     - National Rail lists caps for the rest, but [its terms](https://www.nationalrail.co.uk/terms-and-conditions/) don't allow copying them, so the note says that a weekly cap may cost less. Trips that avoid London have no caps.
+    - Hertford East, Broxbourne and stations between them use cheaper Zones 2-8 tickets on trips that avoid Zone 1.
     - Season ticket prices aren't included, because no free source allows it. They can cost less if you travel most days, and the note says so.
     - Contactless takes no railcards. A few Anytime Day Returns with a railcard are included for direct trains from Hatfield, St Albans City and Welwyn Garden City. For example, Hatfield to King's Cross is £14.85 a day instead of £22. Elsewhere, the note says that a day return may cost less.
     - Run [`scripts/outer_fares.py`](../scripts/outer_fares.py) to read the fares again, usually each March. It takes over two hours, because it asks TfL for less than one price a second.

@@ -177,6 +177,18 @@ describe("fares beyond the zones", () => {
     }
   });
 
+  it("uses cheaper tickets for trips that stay out of Zone 1", () => {
+    expect(
+      price("Greater Anglia: Hertford East; Hackney Downs"),
+    ).toMatchObject({
+      gbp: 367.9,
+      note: "Monthly Travelcard to Zones 2-8. A season ticket may cost less",
+    });
+    expect(
+      price("Greater Anglia: Hertford East; Hackney Downs; Liverpool Street"),
+    ).toMatchObject({ gbp: 459.33 });
+  });
+
   it("adds buses", () => {
     const { gbp, note } = price(`Bus: Hill; Hatfield Station + ${HATFIELD}`, {
       officeDays: 1,

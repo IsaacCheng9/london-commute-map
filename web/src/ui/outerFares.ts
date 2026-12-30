@@ -56,8 +56,12 @@ interface OuterCaps {
   readonly weekly: number;
   /** Highest zone that the caps cover. */
   readonly zones: number;
+  /** Lowest zone, if it is not Zone 1. */
+  readonly lowestZone?: number;
   /** Monthly Travelcard for the same zones, where TfL sells one. */
   readonly travelcard?: number;
+  /** Cheaper prices for trips that stay out of Zone 1. */
+  readonly outsideZone1?: Partial<OuterCaps>;
   /** Mark stations that take contactless but not Oyster, so no railcards. */
   readonly contactlessOnly?: true;
 }
@@ -67,7 +71,7 @@ const caps = (
   offPeak: number,
   weekly: number,
   zones = 6,
-  others: Pick<OuterCaps, "travelcard" | "contactlessOnly"> = {},
+  others: Partial<OuterCaps> = {},
 ): OuterCaps => ({ peak, offPeak, weekly, zones, ...others });
 
 const contactlessOnly = true;
@@ -86,7 +90,10 @@ const CAPS_BY_STATION: ReadonlyMap<string, OuterCaps> = new Map(
     [
       [
         "Broxbourne; Hertford East; Ware; St Margarets (Herts); Rye House",
-        caps(32.3, 24.5, 122, 8, { travelcard: 468.5 }),
+        caps(32.3, 24.5, 122, 8, {
+          travelcard: 468.5,
+          outsideZone1: { lowestZone: 2, weekly: 95.8, travelcard: 367.9 },
+        }),
       ],
       ["Gatwick Airport", caps(40.8, 24.1, 129.4)],
       ["Horley; Salfords; Earlswood; Redhill", caps(36, 20, 113.4)],
@@ -305,9 +312,13 @@ function getCaps(
   }
   const found = CAPS_BY_STATION.get([...outside][0]!);
   // Caps cover trips between one outer station and London, not between two.
-  return found && outside.size === 1 && highestZone <= found.zones
-    ? found
-    : undefined;
+  if (!found || outside.size !== 1 || highestZone > found.zones) {
+    return undefined;
+  }
+  const usesZone1 = journeys
+    .flat()
+    .some((ride) => ride.stops.some((stop) => getFareZone(stop)?.[0] === "1"));
+  return usesZone1 ? found : { ...found, ...found.outsideZone1 };
 }
 
 /**
@@ -407,7 +418,7 @@ export function getOuterTravelCost({
   if (found?.travelcard !== undefined && found.travelcard <= cheapest.gbp) {
     cheapest = {
       gbp: found.travelcard,
-      note: `Monthly Travelcard to Zones 1-${found.zones}`,
+      note: `Monthly Travelcard to Zones ${found.lowestZone ?? 1}-${found.zones}`,
     };
   }
   const returnGbp = getReturnGbp(journeys, railcard);
