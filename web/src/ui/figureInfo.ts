@@ -2,7 +2,7 @@
 // report cards that means Strong standard or Exceptional for teaching.
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
 const school =
-  "Good+ means Ofsted rates the school Good or better, or gave it a similar result under its newer system. It can be any type of London state school, so check it suits your child's age.";
+  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected standard, the grade below, is not counted. It can be any type of London state school, so check it suits your child's age.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband. Mbps is the typical local download speed.";
 
@@ -28,7 +28,7 @@ export const notes = {
     "Rent plus council tax for a Band D home. It does not include household bills.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse.",
-  best: "Ranks areas by shorter commute, cheaper rent and lower crime, where figures are available, with one area for each station. Raise a weight to make it count for more.",
+  best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   school: "Estimated walking time. " + school,

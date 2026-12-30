@@ -63,6 +63,14 @@ it("opens on hover and dismisses on pointer leave", () => {
   expect(tooltip()).toBeNull();
 });
 
+it("closes when a redraw removes its button", async () => {
+  const button = setup();
+  button.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+  expect(tooltip()).not.toBeNull();
+  document.querySelector("aside")!.replaceChildren("P90");
+  await vi.waitFor(() => expect(tooltip()).toBeNull());
+});
+
 it.each([
   ["no2", 10, "Meets WHO guideline"],
   ["no2", 10.1, "Above WHO guideline"],
