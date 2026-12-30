@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
+  URL_STATE_PARAMS,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
@@ -62,6 +63,7 @@ vi.mock("maplibre-gl", () => ({
 const engine = new LondonDemoEngine();
 const hexA = engine.getStationHex("clapham_junction")!;
 const hexB = engine.getStationHex("stratford")!;
+const hexC = engine.getStationHex("victoria")!;
 const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
 
 const mum: PinInput = { lat: 51.4641, lng: -0.1703, label: "Mum's, SW11" };
@@ -308,7 +310,7 @@ describe("quick trips in the app", () => {
       } else if (request.type === "COMPUTE_ISOCHRONE") {
         const result = engine.computeIsochrone(request.payload);
         const cells = result.cells.filter(({ h3Index }) =>
-          [hexA, hexB].includes(h3Index),
+          [hexA, hexB, hexC].includes(h3Index),
         );
         await reply({ type: "ISOCHRONE_RESULT", payload: { ...result, cells } });
       } else if (request.type === "QUICK_TRIPS") {
@@ -480,6 +482,55 @@ describe("quick trips in the app", () => {
     el(".saved-searches-item__apply").click();
     expect(names()).toEqual(["Victoria"]);
     expect(await answerAll()).toEqual([]);
+    window.localStorage.clear();
+  });
+
+  it("saves and restores the longest valid search in full", async () => {
+    // Use four-byte characters, which take 12 characters each once encoded.
+    const label = "\u{1f3cb}".repeat(80);
+    const place = { lat: 51.51234, lng: -0.12345, label };
+    const full = serializeUrlState({
+      ...withPlaces(
+        ...Array(3).fill({ ...place, label: "\u{1f3cb}".repeat(30) }),
+      ),
+      mode: "scheduled",
+      trip: "evening",
+      morningArriveMins: 450,
+      eveningDepartMins: 1170,
+      satLateDepartMins: 1350,
+      maxCutoffMins: 75,
+      accessMode: "cycle",
+      maxAccessMins: 15,
+      includeBuses: false,
+      rentBedrooms: "3bed",
+      maxRentGbp: 2350,
+      maxCrimePer1k: 110,
+      shortlistSort: "commute",
+      shortlistWeights: { commute: 33, rent: 33, crime: 34 },
+      overlayMode: "fragility",
+      showTransitLines: true,
+      coupleMode: true,
+      pinA: place,
+      pinB: place,
+      selectedHexId: hexA,
+      comparedHexIds: [hexA, hexB, hexC],
+    });
+    // Cover every parameter, so that a new one has to be counted here too.
+    const used = new Set(new URLSearchParams(full).keys());
+    expect(URL_STATE_PARAMS.filter((name) => !used.has(name))).toEqual([]);
+
+    await start(full);
+    el(".header-action-btn--saved").click();
+    el<HTMLInputElement>(".saved-searches-form input").value = "Longest";
+    el(".saved-searches-form__submit").click();
+    el(".header-action-btn--reset").click();
+    expect(rows()).toHaveLength(0);
+    if (el(".saved-searches-popover").hidden) {
+      el(".header-action-btn--saved").click();
+    }
+    el(".saved-searches-item__apply").click();
+    expect(names()).toHaveLength(3);
+    expect(window.location.search).toBe(full);
     window.localStorage.clear();
   });
 

@@ -52,6 +52,11 @@ describe("savedSearches", () => {
     expect(loadSavedSearches()).toHaveLength(MAX_SAVED_SEARCHES - 1);
   });
 
+  it("bounds the stored query length", () => {
+    const query = `?al=${"a".repeat(10_000)}`;
+    expect(sanitizeSavedSearchQuery(query)).toHaveLength(4096);
+  });
+
   it("sanitizes search names, queries, and generates readable defaults for single and couple mode", () => {
     const initial = createInitialAppState();
     expect(formatDefaultSavedSearchName(initial)).toBe(
