@@ -62,7 +62,6 @@ export interface HexFeatureProperties {
   readonly scheduledMins: number;
   readonly p50Mins: number;
   readonly p90Mins: number;
-  readonly satLateMins: number;
   readonly fragilityMins: number;
   readonly medianRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
@@ -176,7 +175,6 @@ export function buildHexGeoJson(
         scheduledMins: cell.scheduledMins ?? -1,
         p50Mins: cell.p50Mins ?? -1,
         p90Mins: cell.p90Mins ?? -1,
-        satLateMins: cell.satLateMins ?? -1,
         fragilityMins,
         medianRentGbp: activeRentGbp,
         rentBedrooms,

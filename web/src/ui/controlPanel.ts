@@ -41,7 +41,6 @@ import {
   OFFICE_HUBS,
   RELIABILITY_MODES,
   RENT_BEDROOM_BANDS,
-  SAT_LATE_DEPART_OPTIONS,
   formatClockMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
@@ -118,10 +117,9 @@ function formatMaxAccessTitle(mode: AccessMode): string {
   }
 }
 
-const TRIP_OPTIONS: readonly (readonly [WeekdayTrip | "sat_late", string])[] = [
+const TRIP_OPTIONS: readonly (readonly [WeekdayTrip, string])[] = [
   ["morning", "To work (arrive)"],
   ["evening", "Home (leave)"],
-  ["sat_late", "Home late on Saturday"],
 ];
 
 /** Return the workplace, which shortens first on phones, and the settings. */
@@ -130,7 +128,7 @@ function formatMobileSummary(state: AppState): [string, string] {
   const workplace = `${
     state.coupleMode ? "2 workplaces" : state.pinA.label.trim() || "Workplace"
   } \u00b7`;
-  const horizon = formatReliabilityLabel(state.mode, state);
+  const horizon = formatReliabilityLabel(state.mode);
   // Keep this short and first, so that phones never cut it off.
   const changes = { 0: "Direct", 1: "\u22641 change", 2: "\u22642 changes" };
   const limit =
@@ -199,7 +197,6 @@ export function hasNonDefaultFilters(state: AppState): boolean {
     state.trip !== DEFAULT_APP_STATE.trip ||
     state.morningArriveMins !== DEFAULT_APP_STATE.morningArriveMins ||
     state.eveningDepartMins !== DEFAULT_APP_STATE.eveningDepartMins ||
-    state.satLateDepartMins !== DEFAULT_APP_STATE.satLateDepartMins ||
     state.maxCutoffMins !== DEFAULT_APP_STATE.maxCutoffMins ||
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
@@ -242,7 +239,6 @@ export interface ControlPanelHandlers {
   readonly onTripChange: (trip: WeekdayTrip) => void;
   readonly onMorningArriveChange: (mins: number) => void;
   readonly onEveningDepartChange: (mins: number) => void;
-  readonly onSatLateDepartChange: (mins: number) => void;
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
@@ -319,7 +315,7 @@ export class ControlPanel {
   private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
   private readonly tripSelectEl: HTMLSelectElement;
   private readonly timeSelectEl: HTMLSelectElement;
-  private activeTimeWindow: "morning" | "evening" | "sat_late" | null = null;
+  private activeTimeWindow: WeekdayTrip | null = null;
   private readonly tripNoteEl: HTMLElement;
   private readonly reachableCountEl: HTMLElement;
   private readonly reachableAreaEl: HTMLElement;
@@ -621,21 +617,12 @@ export class ControlPanel {
     const modePills = document.createElement("div");
     modePills.className = "horizon-pills";
     for (const mode of RELIABILITY_MODES) {
-      // Offer the late Saturday trip in the trip menu instead.
-      if (mode === "sat_late") {
-        continue;
-      }
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "horizon-pill";
       btn.textContent = formatReliabilityLabel(mode);
       btn.dataset.hint = hints[mode];
-      btn.addEventListener("click", () => {
-        // Scheduled looks selected on Saturday, so it must not change the trip.
-        if (btn.getAttribute("aria-pressed") !== "true") {
-          this.handlers.onModeChange(mode);
-        }
-      });
+      btn.addEventListener("click", () => this.handlers.onModeChange(mode));
       this.modeButtons.set(mode, btn);
       modePills.appendChild(btn);
     }
@@ -651,9 +638,7 @@ export class ControlPanel {
     );
     this.tripSelectEl.addEventListener("change", () => {
       const next = this.tripSelectEl.value;
-      if (next === "sat_late") {
-        this.handlers.onModeChange(next);
-      } else if (next === "morning" || next === "evening") {
+      if (next === "morning" || next === "evening") {
         this.handlers.onTripChange(next);
       }
     });
@@ -667,9 +652,7 @@ export class ControlPanel {
       if (!Number.isFinite(mins)) {
         return;
       }
-      if (this.activeTimeWindow === "sat_late") {
-        this.handlers.onSatLateDepartChange(mins);
-      } else if (this.activeTimeWindow === "evening") {
+      if (this.activeTimeWindow === "evening") {
         this.handlers.onEveningDepartChange(mins);
       } else {
         this.handlers.onMorningArriveChange(mins);
@@ -1387,16 +1370,12 @@ export class ControlPanel {
       ? "Reset filters, workplaces, and selection to defaults"
       : "All filters are at defaults";
 
-    // Saturday times come from the timetable, so only Scheduled applies.
-    const saturday = state.mode === "sat_late";
-    const kindOfDay = saturday ? "scheduled" : state.mode;
     for (const [mode, btn] of this.modeButtons.entries()) {
-      btn.classList.toggle("is-active", mode === kindOfDay);
-      btn.setAttribute("aria-pressed", String(mode === kindOfDay));
-      btn.disabled = saturday && mode !== kindOfDay;
+      btn.classList.toggle("is-active", mode === state.mode);
+      btn.setAttribute("aria-pressed", String(mode === state.mode));
     }
 
-    const timeWindow = saturday ? "sat_late" : state.trip;
+    const timeWindow = state.trip;
     this.tripSelectEl.value = timeWindow;
     if (timeWindow !== this.activeTimeWindow) {
       this.activeTimeWindow = timeWindow;
@@ -1405,11 +1384,9 @@ export class ControlPanel {
         timeWindow === "morning" ? "Arrive by" : "Leave at",
       );
       const options =
-        timeWindow === "sat_late"
-          ? SAT_LATE_DEPART_OPTIONS
-          : timeWindow === "evening"
-            ? EVENING_DEPART_OPTIONS
-            : MORNING_ARRIVE_OPTIONS;
+        timeWindow === "evening"
+          ? EVENING_DEPART_OPTIONS
+          : MORNING_ARRIVE_OPTIONS;
       this.timeSelectEl.replaceChildren(
         ...options.map((mins) => {
           const opt = document.createElement("option");
@@ -1420,31 +1397,20 @@ export class ControlPanel {
       );
     }
     const activeTimeMins =
-      timeWindow === "sat_late"
-        ? state.satLateDepartMins
-        : timeWindow === "evening"
-          ? state.eveningDepartMins
-          : state.morningArriveMins;
+      timeWindow === "evening"
+        ? state.eveningDepartMins
+        : state.morningArriveMins;
     const defaultTimeMins =
-      timeWindow === "sat_late"
-        ? DEFAULT_COMMUTE_TIMES.satLateDepartMins
-        : timeWindow === "evening"
-          ? DEFAULT_COMMUTE_TIMES.eveningDepartMins
-          : DEFAULT_COMMUTE_TIMES.morningArriveMins;
+      timeWindow === "evening"
+        ? DEFAULT_COMMUTE_TIMES.eveningDepartMins
+        : DEFAULT_COMMUTE_TIMES.morningArriveMins;
     this.timeSelectEl.value = String(activeTimeMins);
 
     const demoNonDefaultTime =
       state.engineSource === "demo" && activeTimeMins !== defaultTimeMins;
     const demoTimeCaveat =
       "Demo network uses fixed synthetic times; live snapshots route by the selected clock time.";
-    // Say why P50 and P90 are disabled, and clarify demo assumptions.
-    if (saturday) {
-      const satNote =
-        "Saturday is timetable only, so P50 and P90 are unavailable.";
-      this.tripNoteEl.textContent = demoNonDefaultTime
-        ? `${satNote} ${demoTimeCaveat}`
-        : satNote;
-    } else if (demoNonDefaultTime) {
+    if (demoNonDefaultTime) {
       this.tripNoteEl.textContent = demoTimeCaveat;
     } else if (state.engineSource === "demo" && state.trip === "evening") {
       this.tripNoteEl.textContent =
@@ -1469,8 +1435,7 @@ export class ControlPanel {
       this.deltaBadgeEl.textContent = "Baseline (Scheduled)";
       this.deltaBadgeEl.className = "reach-delta reach-delta--neutral";
     } else {
-      const baseline = saturday ? "Morning Sched" : "Scheduled";
-      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs ${baseline}`;
+      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs Scheduled`;
       this.deltaBadgeEl.className =
         summary.deltaPctVsScheduled < 0
           ? "reach-delta reach-delta--negative"

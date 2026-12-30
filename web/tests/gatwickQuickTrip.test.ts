@@ -5,7 +5,7 @@ import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
-import { tripsNote } from "../src/ui/figureInfo";
+import { notes, tripsNote } from "../src/ui/figureInfo";
 import { isAtGatwick } from "../src/worker/gatwick";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
@@ -38,7 +38,10 @@ const NINE_AM = 540;
  * Build a real-data engine whose stops have fixed P90 minutes per area. P50 is
  * 2 minutes quicker and Scheduled is 5.
  */
-function makeWasmEngine(stops: Record<string, [home: number, away: number]>) {
+function makeWasmEngine(
+  stops: Record<string, [home: number, away: number]>,
+  timetableBytes?: Uint8Array,
+) {
   const hexes = [
     latLngToCell(51.4641, -0.1703, 9),
     latLngToCell(51.5035, -0.0195, 9),
@@ -75,6 +78,7 @@ function makeWasmEngine(stops: Record<string, [home: number, away: number]>) {
   };
   const none = new Uint16Array(2);
   const bundle = {
+    timetableBytes,
     walks: {
       header: { numHexes: 2, numStations: 1, numEdges: 1 },
       hexH3Indices: hexes,
@@ -188,7 +192,7 @@ describe("Gatwick estimate with real data", () => {
     const shown = tripsIn("p90", 0, northTerminal);
     expect(shown.places).toEqual([{ ...northTerminal, times: tripTo({ quickTrips: shown }, "Gatwick") }]);
     const calls = query.mock.calls.length;
-    for (const mode of ["scheduled", "p50", "sat_late"] as const) {
+    for (const mode of ["scheduled", "p50"] as const) {
       expect(tripsIn(mode, 0, northTerminal)).toEqual(shown);
     }
     expect(query).toHaveBeenCalledTimes(calls);
@@ -325,13 +329,13 @@ describe("Gatwick estimate text", () => {
     scheduledMins: 20,
     p50Mins: 22,
     p90Mins: 26,
-    satLateMins: 30,
     medianRentGbp: 0,
     medianPriceKGbp: 0,
     legs: [],
     degradationDriver: "",
     reliabilityNotice: "",
     quickTrips: {
+      saturdayHomeMins: 48,
       presets: presetTimes({
         Soho: others,
         Shoreditch: others && others + 6,
@@ -422,7 +426,7 @@ describe("Gatwick estimate text", () => {
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
-      tripsNote("p90", true),
+      `${tripsNote("p90", true)}\n\n${notes.saturdayHome}`,
     );
     expect(tripsNote("p90", true)).toContain("the longest usual wait");
     expect(tripsNote("p90", true)).toContain(
@@ -442,7 +446,9 @@ describe("Gatwick estimate text", () => {
       tripLine("Soho 24m", "Shoreditch 30m", "Heathrow 24m"),
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
-    expect(info.getAttribute("aria-description")).toBe(tripsNote("p90", false));
+    expect(info.getAttribute("aria-description")).toBe(
+      `${tripsNote("p90", false)}\n\n${notes.saturdayHome}`,
+    );
   });
 
   it("labels the estimate in the comparison table", () => {
@@ -464,15 +470,14 @@ describe("Gatwick estimate text", () => {
     ]);
   });
 
-  // Late Saturday has no delay figures, so it shows the timetable.
   it.each([
     ["scheduled", "Scheduled", 12, 62, 19, "no delays"],
     ["p50", "P50", 17, 67, 24, "typical weekday"],
     ["p90", "P90", 24, 74, 31, "bad weekday"],
-    ["sat_late", "Scheduled", 12, 62, 19, "no delays"],
   ] as const)(
     "matches the %s view everywhere",
     (mode, label, soho, gatwick, road, note) => {
+      const saturday = ["Home from Soho, Saturday 23:30", "48m"];
       const line = tripLine(
         `Soho ${soho}m`,
         `Shoreditch ${soho + 6}m`,
@@ -493,7 +498,9 @@ describe("Gatwick estimate text", () => {
       );
       expect(
         section.querySelector(".inspector-quick-trips")!.textContent,
-      ).toBe(`${line}Flightest. ${gatwick}mGatwick Road${road}m`);
+      ).toBe(
+        `${line}Flightest. ${gatwick}mGatwick Road${road}m${saturday.join("")}`,
+      );
 
       const { root, rows } = renderTable(explanation(74), mode);
       expect([...rows("quick-trips"), ...rows("quick-trip-place")]).toEqual([
@@ -510,6 +517,8 @@ describe("Gatwick estimate text", () => {
       ).toBe(
         `Soho ${soho}m \u00b7 Shoreditch ${soho + 6}m \u00b7 Heathrow ${soho}m \u00b7 Gatwick est. ${gatwick}m`,
       );
+      // Saturday stays on the timetable, whichever view is chosen.
+      expect(rows("saturday-home")).toEqual([saturday]);
       const hinted = root.querySelectorAll('[data-hint="weekday by 09:00"]');
       expect(hinted).toHaveLength(1);
       expect(hinted[0]!.textContent).toContain("Soho");
@@ -520,7 +529,7 @@ describe("Gatwick estimate text", () => {
         section.querySelector(".figure-info"),
         root.querySelector('[data-metric="quick-trips"] .figure-info'),
       ]) {
-        expect(info!.getAttribute("aria-description")).toBe(text);
+        expect(info!.getAttribute("aria-description")).toContain(text);
       }
     },
   );

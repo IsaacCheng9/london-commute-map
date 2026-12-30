@@ -50,7 +50,6 @@ export interface AppState {
   readonly trip: WeekdayTrip;
   readonly morningArriveMins: number;
   readonly eveningDepartMins: number;
-  readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
   readonly accessMode: AccessMode;
   readonly maxAccessMins: number;
@@ -102,7 +101,6 @@ export function createInitialAppState(): AppState {
     trip: "morning",
     morningArriveMins: DEFAULT_COMMUTE_TIMES.morningArriveMins,
     eveningDepartMins: DEFAULT_COMMUTE_TIMES.eveningDepartMins,
-    satLateDepartMins: DEFAULT_COMMUTE_TIMES.satLateDepartMins,
     maxCutoffMins: 60,
     accessMode: DEFAULT_ACCESS_MODE,
     maxAccessMins: DEFAULT_MAX_ACCESS_MINS,

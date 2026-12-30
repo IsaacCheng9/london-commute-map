@@ -1,5 +1,5 @@
 import { gatwickNote } from "../worker/gatwick";
-import { getQuickTripMode, type ReliabilityMode } from "../worker/types";
+import type { ReliabilityMode } from "../worker/types";
 
 // Good+ follows the first available judgement in neighbourhood.py. On newer
 // report cards that means Strong standard or Exceptional for teaching, and
@@ -12,7 +12,7 @@ const gigabit =
 
 export const notes = {
   times:
-    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. Sat is the trip home late on Saturday, from the timetable only, leaving work at the time shown.",
+    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
@@ -47,6 +47,8 @@ export const notes = {
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
+  saturdayHome:
+    "Home from Soho is the door-to-door time leaving at 23:30 on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
 
 /** Say when quick trips are for, as the commute times can differ. */
@@ -57,7 +59,6 @@ export const hints = {
   scheduled: "no delays",
   p50: "typical day",
   p90: "bad day",
-  sat_late: "trip home",
 };
 
 /** Explain quick trips in the view they are shown in. */
@@ -66,7 +67,7 @@ export function tripsNote(mode: ReliabilityMode, hasGatwick: boolean): string {
     scheduled: "on a weekday with no delays, arriving at 09:00.",
     p50: "on a typical weekday, arriving at 09:00. Half of journeys take this long or less.",
     p90: "on a bad weekday, arriving at 09:00. About 1 journey in 10 takes longer.",
-  }[getQuickTripMode(mode)];
+  }[mode];
   const gatwick = hasGatwick ? ` ${gatwickNote(mode)}` : "";
   return `Door-to-door times ${times}${gatwick}`;
 }

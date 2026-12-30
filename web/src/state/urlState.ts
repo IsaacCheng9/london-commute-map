@@ -24,7 +24,6 @@ import {
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
-  SAT_LATE_DEPART_OPTIONS,
   SCHOOL_KEYS,
   WEEKDAY_TRIPS,
   formatClockMins,
@@ -135,7 +134,6 @@ function parseAccessMode(raw: string | null): AccessMode | null {
 function parseClockOption(
   raw: string | null,
   allowed: readonly number[],
-  wrapEarlyMorning = false,
 ): number | null {
   if (raw === null) {
     return null;
@@ -149,10 +147,7 @@ function parseClockOption(
   if (hours > 23 || minutes > 59) {
     return null;
   }
-  let totalMins = hours * 60 + minutes;
-  if (wrapEarlyMorning && totalMins < 12 * 60) {
-    totalMins += 24 * 60;
-  }
+  const totalMins = hours * 60 + minutes;
   return allowed.includes(totalMins) ? totalMins : null;
 }
 
@@ -533,7 +528,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm sat cutoff access walk changes buses rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk changes buses rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
   ),
 ];
@@ -551,8 +546,11 @@ export function hasUrlState(search: string): boolean {
 export function parseUrlState(search: string, base: AppState): AppState {
   const params = new URLSearchParams(search);
 
-  const mode = parseReliabilityMode(params.get("mode"));
-  const trip = parseWeekdayTrip(params.get("trip"));
+  const rawMode = params.get("mode");
+  const mode = parseReliabilityMode(rawMode);
+  // Open old links to the removed late Saturday trip as the default trip.
+  const rawTrip = params.get("trip");
+  const trip = rawMode === "sat_late" ? null : parseWeekdayTrip(rawTrip);
   const morningArriveMins = parseClockOption(
     params.get("am"),
     MORNING_ARRIVE_OPTIONS,
@@ -560,11 +558,6 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const eveningDepartMins = parseClockOption(
     params.get("pm"),
     EVENING_DEPART_OPTIONS,
-  );
-  const satLateDepartMins = parseClockOption(
-    params.get("sat"),
-    SAT_LATE_DEPART_OPTIONS,
-    true,
   );
   const maxCutoffMins = parseClampedInt(
     params.get("cutoff"),
@@ -608,7 +601,6 @@ export function parseUrlState(search: string, base: AppState): AppState {
     trip: trip ?? base.trip,
     morningArriveMins: morningArriveMins ?? base.morningArriveMins,
     eveningDepartMins: eveningDepartMins ?? base.eveningDepartMins,
-    satLateDepartMins: satLateDepartMins ?? base.satLateDepartMins,
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     accessMode: accessMode ?? base.accessMode,
     maxAccessMins: maxAccessMins ?? base.maxAccessMins,
@@ -659,12 +651,6 @@ export function serializeUrlState(state: AppState): string {
     EVENING_DEPART_OPTIONS.includes(state.eveningDepartMins)
   ) {
     parts.push(`pm=${formatCompactClock(state.eveningDepartMins)}`);
-  }
-  if (
-    state.satLateDepartMins !== DEFAULT_STATE.satLateDepartMins &&
-    SAT_LATE_DEPART_OPTIONS.includes(state.satLateDepartMins)
-  ) {
-    parts.push(`sat=${formatCompactClock(state.satLateDepartMins)}`);
   }
 
   const cutoff = clamp(

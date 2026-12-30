@@ -4,6 +4,7 @@ import { LCMT_HEADER_BYTES, parseTimetableHeader } from "./snapshotClient";
 export type RouteStops = ReadonlyMap<string, readonly Uint16Array[]>;
 
 const BUS_MODE_CODE = 5;
+const LATE_SATURDAY_MASK = 2;
 
 /**
  * Read the ordered stops of each rail route from an LCMT timetable that the
@@ -51,6 +52,23 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
     routes.set(name, [...(routes.get(name) ?? []), stops]);
   }
   return routes;
+}
+
+/** Return whether a valid LCMT timetable has any late Saturday trips. */
+export function hasSaturdayTrips(bytes: Uint8Array): boolean {
+  const header = parseTimetableHeader(bytes);
+  // Skip the columns before trip_window_mask, listed in engine/README.md.
+  const start =
+    LCMT_HEADER_BYTES +
+    4 * (header.numStops + 1) +
+    2 * header.numStopRoutes +
+    8 * (header.numRoutes + 1) +
+    3 * header.numRoutes +
+    2 * header.numRouteStops +
+    4 * (header.numTrips + 1);
+  return bytes
+    .subarray(start, start + header.numTrips)
+    .some((mask) => (mask & LATE_SATURDAY_MASK) !== 0);
 }
 
 /**

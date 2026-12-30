@@ -70,7 +70,6 @@ function explanation(overrides: Partial<HexExplanation> = {}): HexExplanation {
     scheduledMins: 20,
     p50Mins: 22,
     p90Mins: 25,
-    satLateMins: 30,
     medianRentGbp: 2000,
     medianRent1BedGbp: 2000,
     medianPriceKGbp: 500,
@@ -1221,13 +1220,8 @@ describe("monthly cost display", () => {
     // the wrong way round, this would look like a home in Zone 1.
     const toHome = explanation({ legs: [leg("Victoria", "Brixton")] });
     expect(renderCard(toHome, null, "evening").travel).toContain("\u00a3156/mo");
-    for (const overrides of [
-      { trip: "evening" },
-      { activeMode: "sat_late" },
-    ] as const) {
-      const homeRow = renderTable(toHome, toHome, false, overrides);
-      expect(homeRow("travel").cells[0]).toContain("\u00a3156/mo");
-    }
+    const homeRow = renderTable(toHome, toHome, false, { trip: "evening" });
+    expect(homeRow("travel").cells[0]).toContain("\u00a3156/mo");
   });
 
   it("explains railcards in both views only when one is chosen", () => {

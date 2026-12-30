@@ -8,12 +8,13 @@ import {
   DEFAULT_RENT_BEDROOM_BAND,
   DEFAULT_SCHOOL_KEY,
   RELIABILITY_MODES,
-  effectiveWeekdayTrip,
+  SATURDAY_HOME_LABEL,
   formatClockMins,
   formatQuickTripLabel,
   formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
+  formatSaturdayHome,
   getMonthlyCouncilTaxGbp,
   getQuickTripMins,
   getRentForBand,
@@ -212,8 +213,6 @@ function getExplanationMinutes(
       return exp.p50Mins;
     case "p90":
       return exp.p90Mins;
-    case "sat_late":
-      return exp.satLateMins;
   }
 }
 
@@ -368,7 +367,7 @@ export class HexInspectorCard {
     liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
-    const homebound = isHomebound(activeMode, trip);
+    const homebound = isHomebound(trip);
     const demo = engine === "demo";
     const activeEl = document.activeElement;
     const restoreCompareFocus =
@@ -506,9 +505,8 @@ export class HexInspectorCard {
     horizonSection.className = "inspector-section";
     const horizonTitle = document.createElement("h3");
     horizonTitle.className = "inspector-section__title";
-    const weekdayTrip = effectiveWeekdayTrip(activeMode, trip);
     const weekdaySuffix =
-      weekdayTrip === "evening"
+      trip === "evening"
         ? resolvedTimes.eveningDepartMins !==
           DEFAULT_COMMUTE_TIMES.eveningDepartMins
           ? ` \u00b7 from ${formatClockMins(resolvedTimes.eveningDepartMins)}`
@@ -517,7 +515,7 @@ export class HexInspectorCard {
             DEFAULT_COMMUTE_TIMES.morningArriveMins
           ? ` \u00b7 by ${formatClockMins(resolvedTimes.morningArriveMins)}`
           : "";
-    horizonTitle.textContent = `Commute Times (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
+    horizonTitle.textContent = `Commute Times (Weekday ${trip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
 
     const grid = document.createElement("div");
     grid.className = "horizon-grid";
@@ -532,7 +530,7 @@ export class HexInspectorCard {
 
       const label = document.createElement("span");
       label.className = "horizon-stat__label";
-      label.textContent = formatReliabilityLabel(mode, resolvedTimes);
+      label.textContent = formatReliabilityLabel(mode);
       label.dataset.hint = hints[mode];
 
       const mins = document.createElement("strong");
@@ -665,11 +663,7 @@ export class HexInspectorCard {
     driverBody.textContent = explanation.degradationDriver;
     driverSection.append(driverBody);
 
-    const cushionedNote = this.formatCushionedDriverNote(
-      explanation,
-      activeMode,
-      pinB,
-    );
+    const cushionedNote = this.formatCushionedDriverNote(explanation, pinB);
     if (cushionedNote !== null) {
       const driverNote = document.createElement("p");
       driverNote.className = "inspector-driver__note";
@@ -1091,7 +1085,12 @@ export class HexInspectorCard {
       `${place.label} ${format(place)}`.replaceAll(" ", "\u00a0"),
     );
     const places = quickTrips.places ?? [];
-    if (parts.length === 0 && places.length === 0) {
+    const { saturdayHomeMins } = quickTrips;
+    if (
+      parts.length === 0 &&
+      places.length === 0 &&
+      saturdayHomeMins === undefined
+    ) {
       return null;
     }
 
@@ -1101,21 +1100,30 @@ export class HexInspectorCard {
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(separator);
     section.append(value);
-    for (const place of places) {
+    const addRow = (kind: string, label: string, time: string) => {
       const row = document.createElement("div");
-      row.className = "inspector-quick-trips__place";
+      row.className = `inspector-quick-trips__${kind}`;
       const name = document.createElement("span");
-      name.textContent = place.label;
+      name.textContent = label;
       const mins = document.createElement("strong");
-      mins.textContent = format(place);
+      mins.textContent = time;
       row.append(name, mins);
       section.append(row);
-      parts.push(`${place.label} ${mins.textContent}`);
+      return `${label} ${time}`;
+    };
+    for (const place of places) {
+      parts.push(addRow("place", place.label, format(place)));
     }
+    const saturdayHome = addRow(
+      "saturday",
+      SATURDAY_HOME_LABEL,
+      formatSaturdayHome(saturdayHomeMins),
+    );
     return this.fold("quick-trips", formatQuickTripLabel("Quick Trips", mode), {
-      line: parts.join(separator),
+      // Save the short closed line for the places, unless there are none.
+      line: parts.join(separator) || saturdayHome,
       value: TRIPS_HINT,
-      note: tripsNote(mode, reached.some(isAtGatwick)),
+      note: `${tripsNote(mode, reached.some(isAtGatwick))}\n\n${notes.saturdayHome}`,
       content: [section],
     });
   }
@@ -1370,11 +1378,9 @@ export class HexInspectorCard {
 
   private formatCushionedDriverNote(
     explanation: HexExplanation,
-    mode: ReliabilityMode,
     pinB: ResolvedPin | null,
   ): string | null {
     if (
-      mode === "sat_late" ||
       pinB !== null ||
       isDirectWalkOnly(
         explanation.legs,

@@ -35,7 +35,6 @@ function explanation(neighbourhood: NeighbourhoodSummary): HexExplanation {
     scheduledMins: 32,
     p50Mins: 35,
     p90Mins: 44,
-    satLateMins: 58,
     medianRentGbp: 1850,
     medianRent1BedGbp: 1450,
     medianRent2BedGbp: 1950,

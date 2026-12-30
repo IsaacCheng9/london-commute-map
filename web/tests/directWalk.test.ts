@@ -120,7 +120,6 @@ describe("directWalk", () => {
       scheduledMins: 24,
       p50Mins: 24,
       p90Mins: 24,
-      satLateMins: 24,
       medianRentGbp: 2700,
       medianPriceKGbp: 750,
       homeCoords: [-0.1053, 51.5203],

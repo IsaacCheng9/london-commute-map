@@ -151,21 +151,18 @@ async function route(
 }
 
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-const chooseTrip = (trip: "morning" | "evening" | "sat_late") => {
+const chooseTrip = (trip: "morning" | "evening") => {
   const select = el('select[aria-label="Trip"]') as HTMLSelectElement;
   select.value = trip;
   select.dispatchEvent(new Event("change"));
 };
-/** Read each kind of day as its name, with '*' if selected or '-' if off. */
+/** Read each kind of day as its name, with '*' if selected. */
 const kindsOfDay = () =>
   [...document.querySelectorAll<HTMLButtonElement>(".horizon-pill")].map(
     (pill) =>
       pill.textContent +
-      (pill.getAttribute("aria-pressed") === "true" ? "*" : "") +
-      (pill.disabled ? "-" : ""),
+      (pill.getAttribute("aria-pressed") === "true" ? "*" : ""),
   );
-const SATURDAY_NOTE =
-  "Saturday is timetable only, so P50 and P90 are unavailable.";
 const clickMap = () =>
   listeners.get("click")!({
     point: { x: 10, y: 10 },
@@ -487,11 +484,14 @@ describe("application routing and map interactions", () => {
     expect(el(".snap-caption").textContent).toContain("via Liverpool Street");
   });
 
-  it("shows weekday trips home and keeps the trip menu open to change on Saturday", async () => {
+  it("shows weekday trips home and offers no Saturday trip", async () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
     expect(tripSelect().value).toBe("morning");
-    expect(tripSelect().disabled).toBe(false);
+    expect([...tripSelect().options].map(({ value }) => value)).toEqual([
+      "morning",
+      "evening",
+    ]);
     expect(el(".trip-note").hidden).toBe(true);
     tripSelect().value = "evening";
     tripSelect().dispatchEvent(new Event("change"));
@@ -511,108 +511,13 @@ describe("application routing and map interactions", () => {
     expect(el(".leg-item:last-child").textContent).toContain(
       "Walk home from Hatfield",
     );
-
-    chooseTrip("sat_late");
-    await route();
-    expect(tripSelect().value).toBe("sat_late");
-    expect(tripSelect().disabled).toBe(false);
-    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
     expect(
-      el(`#${el(".time-row__trip-select").getAttribute("aria-describedby")}`)
-        .textContent,
-    ).toBe(SATURDAY_NOTE);
+      el(`#${tripSelect().getAttribute("aria-describedby")}`).textContent,
+    ).toBe(el(".trip-note").textContent);
+    expect(el("#inspector-card").textContent).not.toContain("Sat ");
   });
 
-  it("shows Saturday as Scheduled only and restores the earlier kind of day", async () => {
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
-    for (const [index, kinds, search] of [
-      [0, ["Scheduled*", "P50", "P90"], "?mode=scheduled"],
-      [1, ["Scheduled", "P50*", "P90"], "?mode=p50"],
-      [2, ["Scheduled", "P50", "P90*"], ""],
-    ] as const) {
-      document
-        .querySelectorAll<HTMLButtonElement>(".horizon-pill")
-        [index]!.click();
-      await route();
-
-      chooseTrip("sat_late");
-      expect(window.location.search).toBe("?mode=sat_late");
-      await route();
-      expect(kindsOfDay()).toEqual(["Scheduled*", "P50-", "P90-"]);
-      expect(el(".trip-note").hidden).toBe(false);
-      expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
-
-      // Clicking the selected button must not leave the Saturday trip.
-      el(".horizon-pill:first-child").click();
-      expect(requests).toHaveLength(0);
-      expect(window.location.search).toBe("?mode=sat_late");
-
-      // The trip was already morning, so only the kind of day changes.
-      chooseTrip("morning");
-      expect(window.location.search).toBe(search);
-      await route();
-      expect(kindsOfDay()).toEqual(kinds);
-      expect(el(".trip-note").hidden).toBe(true);
-    }
-  });
-
-  it("labels Saturday against the morning scheduled baseline and restores evening trip on P90", async () => {
-    const tripSelect = () =>
-      el('select[aria-label="Trip"]') as HTMLSelectElement;
-    tripSelect().value = "evening";
-    tripSelect().dispatchEvent(new Event("change"));
-    await route();
-    expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
-
-    chooseTrip("sat_late");
-    await route();
-    expect(el(".reach-delta").textContent).toMatch(/% vs Morning Sched$/);
-
-    clickMap();
-    const satExplain = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: satExplain.requestId,
-      explanation: engine.explainHex(
-        satExplain.h3Index,
-        satExplain.mode,
-        satExplain.trip,
-        satExplain.pinA,
-        satExplain.pinB,
-      ),
-    });
-    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
-      "Commute Times (Weekday Morning)",
-    );
-
-    chooseTrip("evening");
-    expect(requests[0]).toMatchObject({
-      type: "COMPUTE_ISOCHRONE",
-      payload: { mode: "p90", trip: "evening" },
-    });
-    await route();
-    expect(tripSelect().value).toBe("evening");
-    expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
-
-    const p90Explain = next("EXPLAIN_HEX");
-    expect(p90Explain).toMatchObject({ mode: "p90", trip: "evening" });
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: p90Explain.requestId,
-      explanation: engine.explainHex(
-        p90Explain.h3Index,
-        p90Explain.mode,
-        p90Explain.trip,
-        p90Explain.pinA,
-        p90Explain.pinB,
-      ),
-    });
-    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
-      "Commute Times (Weekday Evening)",
-    );
-  });
-
-  it("hides the evening trip note for the WASM engine and still shows the Saturday note", async () => {
+  it("hides the evening trip note for the WASM engine", async () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
     el(".hub-chip:first-child").click();
@@ -626,15 +531,10 @@ describe("application routing and map interactions", () => {
     expect(tripSelect().value).toBe("evening");
     expect(el(".trip-note").hidden).toBe(true);
     expect(el(".trip-note").textContent).toBe("");
-
-    chooseTrip("sat_late");
-    await route("wasm");
-    expect(el(".trip-note").hidden).toBe(false);
-    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
   });
 
-  it("places Saturday office and home walks on the correct ends of the timeline", async () => {
-    chooseTrip("sat_late");
+  it("places evening office and home walks on the correct ends of the timeline", async () => {
+    chooseTrip("evening");
     await route();
     clickMap();
     const q = next("EXPLAIN_HEX");
@@ -1303,7 +1203,7 @@ describe("application routing and map interactions", () => {
     vi.useRealTimers();
   });
 
-  it("switches the inline time selector across morning, evening, and Saturday modes, syncs URL, and refreshes open inspector", async () => {
+  it("switches the inline time selector between morning and evening, syncs URL, and refreshes open inspector", async () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
     const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
@@ -1345,7 +1245,6 @@ describe("application routing and map interactions", () => {
       payload: {
         morningArriveMins: 510,
         eveningDepartMins: 1050,
-        satLateDepartMins: 1410,
       },
     });
     await route("demo");
@@ -1368,7 +1267,6 @@ describe("application routing and map interactions", () => {
         {
           morningArriveMins: refreshedAmExplain.morningArriveMins,
           eveningDepartMins: refreshedAmExplain.eveningDepartMins,
-          satLateDepartMins: refreshedAmExplain.satLateDepartMins,
         },
       ),
     });
@@ -1410,7 +1308,6 @@ describe("application routing and map interactions", () => {
         trip: "evening",
         morningArriveMins: 510,
         eveningDepartMins: 1080,
-        satLateDepartMins: 1410,
       },
     });
     await route("wasm");
@@ -1432,68 +1329,16 @@ describe("application routing and map interactions", () => {
     expect(el(".inspector-card .inspector-section__title").textContent).toBe(
       "Commute Times (Weekday Evening \u00b7 from 18:00)",
     );
-
-    // Switch to Saturday late: Leave at 23:30, 5 options from 22:30 to 00:30.
-    chooseTrip("sat_late");
-    await route("wasm");
-    const satExplain1 = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: satExplain1.requestId,
-      explanation: engine.explainHex(
-        satExplain1.h3Index,
-        satExplain1.mode,
-        satExplain1.trip,
-        satExplain1.pinA,
-        satExplain1.pinB,
-      ),
-    });
-    expect(timeLabel()).toBe("Leave at");
-    expect(timeSelect().value).toBe("1410");
-    expect(optionLabels()).toEqual(["22:30", "23:00", "23:30", "00:00", "00:30"]);
-    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
-
-    // Change Saturday late departure to 00:00 (1440).
-    timeSelect().value = "1440";
-    timeSelect().dispatchEvent(new Event("change"));
-    expect(window.location.search).toBe(
-      `?mode=sat_late&trip=evening&am=0830&pm=1800&sat=0000&hex=${h3Index}`,
-    );
-    await route("wasm");
-    expect(timeSelect().value).toBe("1440");
-    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
-
-    const satExplain2 = next("EXPLAIN_HEX");
-    expect(satExplain2.satLateDepartMins).toBe(1440);
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: satExplain2.requestId,
-      explanation: engine.explainHex(
-        satExplain2.h3Index,
-        satExplain2.mode,
-        satExplain2.trip,
-        satExplain2.pinA,
-        satExplain2.pinB,
-        {
-          morningArriveMins: satExplain2.morningArriveMins,
-          eveningDepartMins: satExplain2.eveningDepartMins,
-          satLateDepartMins: satExplain2.satLateDepartMins,
-        },
-      ),
-    });
-    const inspectorText = el("#inspector-card").textContent ?? "";
-    expect(inspectorText).toContain("Sat 00:00");
-    expect(inspectorText).not.toContain("23:30");
   });
 
-  it("hydrates configured commute times from URL parameters on startup", async () => {
+  it("opens old late Saturday links as the default trip and tidies the URL", async () => {
     vi.resetModules();
     requests.length = 0;
     port = new TestWorker();
     window.history.replaceState(
       null,
       "",
-      "/?mode=sat_late&am=08:30&pm=1800&sat=00:00",
+      "/?mode=sat_late&trip=evening&am=08:30&pm=1800&sat=00:00",
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
@@ -1504,10 +1349,10 @@ describe("application routing and map interactions", () => {
 
     const computeReq = next("COMPUTE_ISOCHRONE");
     expect(computeReq.payload).toMatchObject({
-      mode: "sat_late",
+      mode: "p90",
+      trip: "morning",
       morningArriveMins: 510,
       eveningDepartMins: 1080,
-      satLateDepartMins: 1440,
     });
     const result = engine.computeIsochrone(computeReq.payload);
     await reply({
@@ -1522,18 +1367,11 @@ describe("application routing and map interactions", () => {
     const tripSelect = el(
       'select[aria-label="Trip"]',
     ) as HTMLSelectElement;
-    expect(tripSelect.value).toBe("sat_late");
-    expect(kindsOfDay()).toEqual(["Scheduled*", "P50-", "P90-"]);
-    expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("1440");
-    expect(el(".trip-note").textContent).toContain(SATURDAY_NOTE);
-    expect(el(".trip-note").textContent).toContain("fixed synthetic times");
-    expect(window.location.search).toBe("?mode=sat_late&am=0830&pm=1800&sat=0000");
-
-    // A link has no earlier kind of day, so use the default and keep the times.
-    chooseTrip("morning");
-    expect(window.location.search).toBe("?am=0830&pm=1800&sat=0000");
-    await route();
+    expect(tripSelect.value).toBe("morning");
     expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("510");
+    expect(el('[role="alert"]').hidden).toBe(true);
+    expect(window.location.search).toBe("?am=0830&pm=1800");
   });
 
   it("switches bedroom rent bands instantly without worker recompute and updates map, legend, tooltip, inspector, and URL", async () => {
@@ -1951,7 +1789,6 @@ describe("application routing and map interactions", () => {
       trip: "morning",
       morningArriveMins: 540,
       eveningDepartMins: 1050,
-      satLateDepartMins: 1410,
       maxCutoffMins: 60,
       pinA: { hubId: "kings_cross" },
       pinB: null,
@@ -2975,7 +2812,6 @@ function createControlPanelHandlers(
     onTripChange: vi.fn(),
     onMorningArriveChange: vi.fn(),
     onEveningDepartChange: vi.fn(),
-    onSatLateDepartChange: vi.fn(),
     onCutoffChange: vi.fn(),
     onAccessModeChange: vi.fn(),
     onMaxAccessMinsChange: vi.fn(),
@@ -3081,7 +2917,6 @@ describe("hasNonDefaultState", () => {
     ["trip", { trip: "evening" }],
     ["morningArriveMins", { morningArriveMins: 510 }],
     ["eveningDepartMins", { eveningDepartMins: 1080 }],
-    ["satLateDepartMins", { satLateDepartMins: 1440 }],
     ["maxCutoffMins", { maxCutoffMins: 45 }],
     ["accessMode", { accessMode: "cycle" }],
     ["maxAccessMins", { maxAccessMins: 15 }],
@@ -3422,7 +3257,6 @@ describe("station access mode and max access time app wiring", () => {
       scheduledMins: null,
       p50Mins: null,
       p90Mins: null,
-      satLateMins: null,
       medianRentGbp: 2000,
       medianRent1BedGbp: 1600,
       medianRent2BedGbp: 2100,
@@ -3527,15 +3361,15 @@ describe("station access mode and max access time app wiring", () => {
     expect(explainReq.h3Index).toBe(searchedHex);
   });
 
-  it("opens the inspector under sat_late with maxAccessMins < 30 when weekday horizons are reachable, and rejects only when all four horizons are null", async () => {
+  it("opens the inspector with maxAccessMins < 30 when any time is reachable, and rejects only when every time is null", async () => {
     vi.useFakeTimers();
-    const weekdayLat = 51.466;
-    const weekdayLng = -0.068;
-    const weekdayHex = latLngToCell(weekdayLat, weekdayLng, 9);
+    const reachableLat = 51.466;
+    const reachableLng = -0.068;
+    const reachableHex = latLngToCell(reachableLat, reachableLng, 9);
     const allNullLat = 51.475;
     const allNullLng = -0.055;
     const allNullHex = latLngToCell(allNullLat, allNullLng, 9);
-    expect(allNullHex).not.toBe(weekdayHex);
+    expect(allNullHex).not.toBe(reachableHex);
 
     vi.stubGlobal(
       "fetch",
@@ -3550,8 +3384,8 @@ describe("station access mode and max access time app wiring", () => {
             }
           : {
               postcode: "SE15 4QN",
-              latitude: weekdayLat,
-              longitude: weekdayLng,
+              latitude: reachableLat,
+              longitude: reachableLng,
               admin_district: "Southwark",
             };
         return new Response(JSON.stringify({ status: 200, result }), {
@@ -3570,12 +3404,11 @@ describe("station access mode and max access time app wiring", () => {
       hasCycles: true,
     });
     const initialIso = next("COMPUTE_ISOCHRONE");
-    const weekdayOnlyCell = {
-      h3Index: weekdayHex,
+    const timetableOnlyCell = {
+      h3Index: reachableHex,
       scheduledMins: 30,
-      p50Mins: 33,
-      p90Mins: 40,
-      satLateMins: null,
+      p50Mins: null,
+      p90Mins: null,
       medianRentGbp: 2000,
       medianRent1BedGbp: 1600,
       medianRent2BedGbp: 2100,
@@ -3583,14 +3416,11 @@ describe("station access mode and max access time app wiring", () => {
       medianPriceKGbp: 500,
     };
     const allNullCell = {
-      ...weekdayOnlyCell,
+      ...timetableOnlyCell,
       h3Index: allNullHex,
       scheduledMins: null,
-      p50Mins: null,
-      p90Mins: null,
-      satLateMins: null,
     };
-    const cells = [weekdayOnlyCell, allNullCell];
+    const cells = [timetableOnlyCell, allNullCell];
     await reply({
       type: "ISOCHRONE_RESULT",
       payload: {
@@ -3601,32 +3431,21 @@ describe("station access mode and max access time app wiring", () => {
     });
     listeners.get("style.load")?.({});
 
-    // Switch to Saturday late mode and lower maxAccessMins to 15.
-    chooseTrip("sat_late");
-    const satIso = next("COMPUTE_ISOCHRONE");
-    await reply({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        ...engine.computeIsochrone(satIso.payload),
-        engineSource: "wasm",
-        cells,
-      },
-    });
-
+    // Lower maxAccessMins to 15.
     const slider = el("#max-access-slider") as HTMLInputElement;
     slider.value = "15";
     slider.dispatchEvent(new Event("input"));
-    const sat15Iso = next("COMPUTE_ISOCHRONE");
+    const shortIso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
       payload: {
-        ...engine.computeIsochrone(sat15Iso.payload),
+        ...engine.computeIsochrone(shortIso.payload),
         engineSource: "wasm",
         cells,
       },
     });
 
-    // Cell reachable on weekdays (scheduledMins: 30) with satLateMins: null opens the inspector.
+    // A cell reachable only when nothing is late (scheduledMins: 30) opens.
     const searchInput = el(".search-input") as HTMLInputElement;
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input"));
@@ -3634,12 +3453,11 @@ describe("station access mode and max access time app wiring", () => {
     el(".search-result__main").click();
 
     const explainReq = next("EXPLAIN_HEX");
-    expect(explainReq.h3Index).toBe(weekdayHex);
-    expect(explainReq.mode).toBe("sat_late");
+    expect(explainReq.h3Index).toBe(reachableHex);
     expect(explainReq.maxAccessMins).toBe(15);
     expect(el(".search-feedback").hidden).toBe(true);
 
-    // Cell with all four horizons null under maxAccessMins: 15 shows "No reachable station within ...".
+    // Cell with every time null under maxAccessMins: 15 shows "No reachable station within ...".
     await vi.advanceTimersByTimeAsync(1000);
     searchInput.value = "SE14 5AA";
     searchInput.dispatchEvent(new Event("input"));
@@ -3698,7 +3516,6 @@ describe("station access mode and max access time app wiring", () => {
       scheduledMins: null,
       p50Mins: null,
       p90Mins: null,
-      satLateMins: null,
       medianRentGbp: 2000,
       medianRent1BedGbp: 1600,
       medianRent2BedGbp: 2100,
@@ -7138,35 +6955,6 @@ describe("station access mode and max access time app wiring", () => {
       expect(horizonChip.textContent).toBe(label);
     }
 
-    // On Saturday it opens Filters, where the trip menu is.
-    const cycleIcon = horizonChip.querySelector<HTMLElement>(
-      ".mobile-chip__cycle",
-    )!;
-    expect(cycleIcon.hidden).toBe(false);
-    chooseTrip("sat_late");
-    await route("wasm", [h3Index, secondH3Index]);
-    expect(horizonChip.textContent).toBe("Sat 23:30");
-    expect(cycleIcon.hidden).toBe(true);
-    expect(horizonChip.getAttribute("aria-label")).toBe(
-      "Trip: Home late on Saturday, Sat 23:30. Tap to change it in Filters",
-    );
-    horizonChip.click();
-    expect(requests).toHaveLength(0);
-    expect(window.location.search).toContain("mode=sat_late");
-    expect(
-      el("#control-panel").classList.contains("control-panel--expanded"),
-    ).toBe(true);
-    // Another tap keeps Filters open.
-    horizonChip.click();
-    expect(
-      el("#control-panel").classList.contains("control-panel--expanded"),
-    ).toBe(true);
-    chooseTrip("morning");
-    await route("wasm", [h3Index, secondH3Index]);
-    expect(horizonChip.textContent).toBe("P50");
-    expect(cycleIcon.hidden).toBe(false);
-    filtersChip.click();
-
     // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
     const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
       ".search-input",
@@ -9081,21 +8869,6 @@ describe("Best match weights, export, and saved searches integration", () => {
 
       vi.advanceTimersByTime(2000);
       expect(mdBtn.textContent).toBe("Copy MD");
-
-      // Name the chosen Saturday time, not the default 23:30.
-      const choose = (selector: string, value: string) => {
-        const select = el(selector) as HTMLSelectElement;
-        select.value = value;
-        select.dispatchEvent(new Event("change"));
-      };
-      choose("#trip-select", "sat_late");
-      await route("demo", [h3Index, secondH3Index]);
-      choose("#commute-time-select", "1440");
-      await route("demo", [h3Index, secondH3Index]);
-      mdBtn.click();
-      expect(writeText).toHaveBeenLastCalledWith(
-        expect.stringContaining("Sat 00:00"),
-      );
     } finally {
       if (originalCreateObjectURL) {
         Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
@@ -9440,42 +9213,33 @@ describe("Best match weights, export, and saved searches integration", () => {
     );
   });
 
-  it("applies a saved Saturday search, then restores the kind of day before it", async () => {
+  it("applies a saved late Saturday search as the default trip", async () => {
+    localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([
+        {
+          id: "old",
+          name: "Late Saturday",
+          query: "?mode=sat_late&trip=evening&sat=0000&cutoff=45",
+          savedAt: 1,
+        },
+      ]),
+    );
     await import("../src/main");
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
     await route();
-
-    chooseTrip("sat_late");
-    await route();
-    const time = el("#commute-time-select") as HTMLSelectElement;
-    time.value = "1440";
-    time.dispatchEvent(new Event("change"));
-    await route();
-    el(".header-action-btn--saved").click();
-    el(".saved-searches-form").dispatchEvent(
-      new Event("submit", { cancelable: true }),
-    );
-    el(".header-action-btn--reset").click();
-    await route();
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
-    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    chooseTrip("evening");
     await route();
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
-    expect(window.location.search).toBe("?mode=sat_late&sat=0000");
+    expect(window.location.search).toBe("?cutoff=45");
     await route();
     expect((el('select[aria-label="Trip"]') as HTMLSelectElement).value).toBe(
-      "sat_late",
+      "morning",
     );
-    expect(time.value).toBe("1440");
-    expect(kindsOfDay()).toEqual(["Scheduled*", "P50-", "P90-"]);
-
-    chooseTrip("evening");
-    expect(window.location.search).toBe("?mode=p50&trip=evening&sat=0000");
-    await route();
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50*", "P90"]);
+    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
   });
 
   it("keeps session-only searches through later saves and deletes when storage is full", async () => {

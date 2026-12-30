@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+import { latLngToCell } from "h3-js";
+import { describe, expect, it, vi } from "vitest";
+import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
+import { ComparisonPanel } from "../src/ui/comparisonPanel";
+import { notes } from "../src/ui/figureInfo";
+import { HexInspectorCard } from "../src/ui/inspectorCard";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import {
+  DEFAULT_COMMUTE_TIMES,
+  RELIABILITY_MODES,
+  getOfficeHub,
+  hubToPinInput,
+  type HexExplanation,
+  type ReliabilityMode,
+} from "../src/worker/types";
+import { WasmEngine } from "../src/worker/wasmEngine";
+import { readGoldenTimetable } from "./goldenTimetable";
+import { presetTimes } from "./quickTripTimes";
+
+const LABEL = "Home from Soho, Saturday 23:30";
+const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
+const NO_ROUTE = 65535;
+const SATURDAY = 2;
+
+/** Build a real-data engine that gets home on Saturday only to one area. */
+function makeWasmEngine(timetableBytes: Uint8Array) {
+  const hexes = [
+    latLngToCell(51.4641, -0.1703, 9),
+    latLngToCell(51.5035, -0.0195, 9),
+  ].sort();
+  const query = vi.fn((...args: unknown[]) => {
+    const isSaturday = args[3] === SATURDAY;
+    const mins = isSaturday ? [41, NO_ROUTE] : [20, 20];
+    return {
+      num_hexes: 2,
+      scheduled_mins: mins,
+      p50_mins: isSaturday ? [NO_ROUTE, NO_ROUTE] : mins,
+      p90_mins: isSaturday ? [NO_ROUTE, NO_ROUTE] : mins,
+    };
+  });
+  const router = {
+    num_stops: () => 1,
+    num_hexes: () => 2,
+    stop_name: () => "Tottenham Court Road",
+    load_cycles: vi.fn(),
+    has_cycles: () => false,
+    hex_h3_indices_for_access: () =>
+      BigUint64Array.from(hexes.map((h3) => BigInt(`0x${h3}`))),
+    query_isochrone_with_access: query,
+    explain_hex_with_access: vi.fn(),
+  };
+  const none = new Uint16Array(2);
+  const bundle = {
+    timetableBytes,
+    walks: {
+      header: { numHexes: 2, numStations: 1, numEdges: 1 },
+      hexH3Indices: hexes,
+      stationEdgeOffsets: new Uint32Array([0, 1]),
+      edgeHexIds: new Uint16Array([0]),
+      edgeWalkMins: new Uint8Array([4]),
+    },
+    rents: {
+      header: { numHexes: 2 },
+      hexH3Indices: hexes,
+      medianRentGbp: none,
+      medianRent1BedGbp: none,
+      medianRent2BedGbp: none,
+      medianRent3BedGbp: none,
+      medianPriceKGbp: none,
+      priceSalesCount: none,
+      lastSoldDays: none,
+    },
+  } as unknown as RemoteSnapshotBundle;
+  const engine = new WasmEngine(
+    {
+      default: async () => undefined,
+      WasmRouter: { from_snapshots: () => router },
+    },
+    bundle,
+  );
+  const homeMins = (hex: number, maxAccessMins = 30) =>
+    engine.quickCheckTrips(hexes[hex]!, "walk", maxAccessMins, [])
+      .saturdayHomeMins;
+  const saturdayCalls = () =>
+    query.mock.calls.filter((args) => args[3] === SATURDAY);
+  return { homeMins, saturdayCalls };
+}
+
+describe("trip home from Soho with real data", () => {
+  it("leaves Soho at 23:30 on Saturday and skips the simulated delays", async () => {
+    const { homeMins, saturdayCalls } = makeWasmEngine(
+      await readGoldenTimetable([1, SATURDAY]),
+    );
+    expect(homeMins(0)).toBe(41);
+    // Search homebound from 23:30, with no delay draws and a 30-minute walk.
+    expect(saturdayCalls()).toEqual([[0, 1, 1410, 2, 0, 42n, 0, 30]]);
+  });
+
+  it("says when there is no way home", async () => {
+    const { homeMins } = makeWasmEngine(
+      await readGoldenTimetable([1, SATURDAY]),
+    );
+    expect(homeMins(1)).toBeNull();
+  });
+
+  it("searches once for every area until the walking limit changes", async () => {
+    const { homeMins, saturdayCalls } = makeWasmEngine(
+      await readGoldenTimetable([1, SATURDAY]),
+    );
+    homeMins(0);
+    homeMins(1);
+    expect(saturdayCalls()).toHaveLength(1);
+    homeMins(0, 15);
+    expect(saturdayCalls().map((args) => args.at(-1))).toEqual([30, 15]);
+  });
+
+  it("gives no time without a Saturday timetable", async () => {
+    const { homeMins, saturdayCalls } = makeWasmEngine(
+      await readGoldenTimetable(),
+    );
+    expect(homeMins(0)).toBeUndefined();
+    expect(saturdayCalls()).toEqual([]);
+  });
+});
+
+it("times the trip home in the demo within the walking limit", () => {
+  const demo = new LondonDemoEngine();
+  const hex = demo.getStationHex("clapham_junction")!;
+  const trips = (h3Index: string, maxAccessMins: number) =>
+    demo.quickCheckTrips(h3Index, "walk", maxAccessMins, []);
+  const home = trips(hex, 30);
+  const soho = home.presets[0]!;
+  expect(soho.label).toBe("Soho");
+  // Late trains run less often, so it is slower than the weekday timetable.
+  expect(home.saturdayHomeMins).toBeGreaterThan(soho.times.scheduledMins!);
+  const far = demo
+    .computeIsochrone({
+      requestId: 1,
+      mode: "scheduled",
+      trip: "morning",
+      pinA: kingsCross,
+      pinB: null,
+      maxCutoffMins: 120,
+    })
+    .cells.find(({ walkMins }) => walkMins! > 10)!;
+  expect(trips(far.h3Index, 30).saturdayHomeMins).toBeGreaterThan(0);
+  expect(trips(far.h3Index, 5).saturdayHomeMins).toBeNull();
+});
+
+describe("trip home from Soho text", () => {
+  const explanation = (
+    saturdayHomeMins: number | null | undefined,
+    presets = presetTimes({ Soho: 24 }),
+  ): HexExplanation => ({
+    h3Index: "89194ad1683ffff",
+    bestStationName: "Brixton",
+    walkMins: 5,
+    scheduledMins: 20,
+    p50Mins: 22,
+    p90Mins: 26,
+    medianRentGbp: 0,
+    medianPriceKGbp: 0,
+    legs: [],
+    degradationDriver: "",
+    reliabilityNotice: "",
+    quickTrips: { presets, saturdayHomeMins },
+  });
+
+  function renderCard(value: HexExplanation, mode: ReliabilityMode = "p90") {
+    const host = document.createElement("div");
+    new HexInspectorCard(host, vi.fn()).render(
+      value,
+      mode,
+      "morning",
+      {
+        ...kingsCross,
+        snappedStationId: "0",
+        snappedStationName: "King's Cross St. Pancras",
+        snapWalkMins: 0,
+      },
+      null,
+      "wasm",
+    );
+    return host.querySelector('[data-section="quick-trips"]');
+  }
+
+  function renderRow(value: HexExplanation, mode: ReliabilityMode = "p90") {
+    const root = document.createElement("aside");
+    new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    }).update({
+      comparedHexIds: [value.h3Index],
+      comparedExplanations: { [value.h3Index]: value },
+      cells: [],
+      open: true,
+      activeMode: mode,
+      trip: "morning",
+      times: DEFAULT_COMMUTE_TIMES,
+      rentBedrooms: "1bed",
+      maxRentGbp: MAX_RENT_UNCAPPED_GBP,
+      coupleMode: false,
+      pinALabel: "King's Cross",
+      pinBLabel: "",
+      selectedHexId: null,
+      inspectorOpen: false,
+      mapPickActive: false,
+      loading: false,
+      engineSource: "wasm",
+    });
+    return root.querySelector('[data-metric="saturday-home"]')!;
+  }
+
+  it.each([
+    [48, "48m"],
+    [null, "No route"],
+    [undefined, "No Saturday timetable"],
+  ])("shows %s in area details and the comparison, in every view", (mins, text) => {
+    for (const mode of RELIABILITY_MODES) {
+      const card = renderCard(explanation(mins), mode)!;
+      expect(
+        card.querySelector(".inspector-quick-trips__saturday")!.textContent,
+      ).toBe(LABEL + text);
+      const row = renderRow(explanation(mins), mode);
+      expect([...row.children].map((cell) => cell.textContent)).toEqual([
+        LABEL,
+        text,
+      ]);
+      for (const info of [card, row]) {
+        expect(
+          info.querySelector(".figure-info")!.getAttribute("aria-description"),
+        ).toContain(notes.saturdayHome);
+      }
+    }
+  });
+
+  it("keeps the section when only the trip home is known", () => {
+    const none = presetTimes({});
+    expect(
+      renderCard(explanation(48, none))!.querySelector(".fold__line")!.textContent,
+    ).toBe(`${LABEL} 48m`);
+    expect(renderCard(explanation(undefined, none))).toBeNull();
+  });
+});

@@ -15,7 +15,6 @@ import {
   EVENING_DEPART_OPTIONS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
-  SAT_LATE_DEPART_OPTIONS,
   SCHOOL_KEYS,
   formatClockMins,
   formatReliabilityLabel,
@@ -428,42 +427,46 @@ describe("urlState", () => {
     expect(parseUrlState("?am=0830", base)).toEqual(morningChanged);
 
     const allChanged = withPatch({
-      mode: "sat_late",
+      mode: "scheduled",
       trip: "evening",
       morningArriveMins: 450,
       eveningDepartMins: 1080,
-      satLateDepartMins: 1440,
     });
     const qs = serializeUrlState(allChanged);
-    expect(qs).toBe("?mode=sat_late&trip=evening&am=0730&pm=1800&sat=0000");
+    expect(qs).toBe("?mode=scheduled&trip=evening&am=0730&pm=1800");
     expect(qs).not.toContain("%3A");
     expect(parseUrlState(qs, base)).toEqual(allChanged);
+  });
 
-    const afterMidnight = withPatch({ satLateDepartMins: 1470 });
-    expect(serializeUrlState(afterMidnight)).toBe("?sat=0030");
-    expect(parseUrlState("?sat=0030", base)).toEqual(afterMidnight);
+  it("opens old late Saturday links as the default trip", () => {
+    const base = createInitialAppState();
+    for (const query of [
+      "?mode=sat_late",
+      "?mode=sat_late&sat=0000",
+      "?mode=sat_late&trip=evening&sat=2230",
+      "?sat=0030",
+    ]) {
+      expect(parseUrlState(query, base)).toEqual(base);
+    }
+    // Everything else in the link still applies.
+    const rest = parseUrlState("?mode=sat_late&sat=0000&cutoff=45", base);
+    expect(serializeUrlState(rest)).toBe("?cutoff=45");
+    expect(hasUrlState("?mode=sat_late")).toBe(true);
   });
 
   it("parses both HHMM and HH:MM clock strings and rejects invalid or off-step times", () => {
     const base = createInitialAppState();
 
-    const colonParsed = parseUrlState("?am=08:30&pm=19:30&sat=00:30", base);
+    const colonParsed = parseUrlState("?am=08:30&pm=19:30", base);
     expect(colonParsed.morningArriveMins).toBe(510);
     expect(colonParsed.eveningDepartMins).toBe(1170);
-    expect(colonParsed.satLateDepartMins).toBe(1470);
-
-    const satLateNight = parseUrlState("?sat=22:30", base);
-    expect(satLateNight.satLateDepartMins).toBe(1350);
-
-    const satMidnight = parseUrlState("?sat=00:00", base);
-    expect(satMidnight.satLateDepartMins).toBe(1440);
 
     const invalidCases = [
-      "?am=0700&pm=1600&sat=2200",
-      "?am=1015&pm=1945&sat=0100",
-      "?am=0835&pm=1740&sat=2245",
-      "?am=830&pm=18:5&sat=2400",
-      "?am=2500&pm=1860&sat=nope",
+      "?am=0700&pm=1600",
+      "?am=1015&pm=1945",
+      "?am=0835&pm=1740",
+      "?am=830&pm=18:5",
+      "?am=2500&pm=1860",
     ];
     for (const qs of invalidCases) {
       expect(parseUrlState(qs, base)).toEqual(base);
@@ -475,20 +478,18 @@ describe("urlState", () => {
         withPatch({
           morningArriveMins: 515,
           eveningDepartMins: 1200,
-          satLateDepartMins: 1500,
         }),
       ),
     ).toBe("");
   });
 
-  it("formats clock minutes and dynamic commute labels cleanly across midnight", () => {
+  it("formats clock minutes and commute labels cleanly across midnight", () => {
     expect(MORNING_ARRIVE_OPTIONS[0]).toBe(450);
     expect(MORNING_ARRIVE_OPTIONS.at(-1)).toBe(600);
     expect(MORNING_ARRIVE_OPTIONS).toHaveLength(11);
     expect(EVENING_DEPART_OPTIONS[0]).toBe(990);
     expect(EVENING_DEPART_OPTIONS.at(-1)).toBe(1170);
     expect(EVENING_DEPART_OPTIONS).toHaveLength(13);
-    expect(SAT_LATE_DEPART_OPTIONS).toEqual([1350, 1380, 1410, 1440, 1470]);
 
     expect(formatClockMins(450)).toBe("07:30");
     expect(formatClockMins(DEFAULT_COMMUTE_TIMES.morningArriveMins)).toBe(
@@ -497,12 +498,7 @@ describe("urlState", () => {
     expect(formatClockMins(1440)).toBe("00:00");
     expect(formatClockMins(1470)).toBe("00:30");
 
-    expect(
-      formatReliabilityLabel("sat_late", { satLateDepartMins: 1440 }),
-    ).toBe("Sat 00:00");
-    expect(formatReliabilityLabel("p90", { satLateDepartMins: 1440 })).toBe(
-      "P90",
-    );
+    expect(formatReliabilityLabel("p90")).toBe("P90");
   });
 
   it("serializes non-default bedroom bands, parses aliases, and rejects invalid values", () => {
