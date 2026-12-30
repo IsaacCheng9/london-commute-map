@@ -14,6 +14,8 @@ import {
 } from "./map/mapController";
 import {
   MAX_COMPARED_HEXES,
+  MAX_QUICK_TRIP_PLACES,
+  cleanQuickTripName,
   createInitialAppState,
   type AppState,
 } from "./state/appState";
@@ -51,6 +53,7 @@ import {
 import {
   LocationSearch,
   buildLocalPlaces,
+  isWithinLondonBounds,
   type SearchPlace,
 } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
@@ -94,6 +97,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "pinB",
   "selectedHexId",
   "comparedHexIds",
+  "quickTripPlaces",
 ];
 
 const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
@@ -145,6 +149,8 @@ function bootstrap(): void {
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
     readonly focusInspectorClose?: boolean;
+    /** Refresh the open area without hiding its details first. */
+    readonly keepVisible?: boolean;
   }
 
   let routingReady = false;
@@ -161,6 +167,8 @@ function bootstrap(): void {
     readonly options: SelectHexOptions;
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
+  // Track compared areas whose details predate the latest quick trips.
+  let staleQuickTripHexes = new Set<string>();
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
@@ -244,6 +252,16 @@ function bootstrap(): void {
 
   function applySavedSearch(search: Pick<SavedSearch, "query">): void {
     const parsed = parseUrlState(search.query, createInitialAppState());
+    const target = serializeUrlState(parsed);
+    if (
+      state.interactionMode === "inspect" &&
+      serializeUrlState(state) !== target &&
+      serializeUrlState({ ...state, quickTripPlaces: parsed.quickTripPlaces }) === target
+    ) {
+      locationSearch.clear();
+      setQuickTripPlaces(parsed.quickTripPlaces);
+      return;
+    }
     const coercedAccessMode: AccessMode =
       !state.hasCycles && parsed.accessMode !== "walk"
         ? "walk"
@@ -296,6 +314,7 @@ function bootstrap(): void {
       interactionMode: "inspect",
       selectedHexId: parsed.selectedHexId,
       comparedHexIds: parsed.comparedHexIds,
+      quickTripPlaces: parsed.quickTripPlaces,
       comparedExplanations: {},
       comparisonOpen,
       explanation: null,
@@ -502,6 +521,9 @@ function bootstrap(): void {
     },
     onReset: () => {
       const defaults = createInitialAppState();
+      const onlyQuickTrips =
+        state.quickTripPlaces.length > 0 &&
+        !serializeUrlState({ ...state, quickTripPlaces: [] });
       comparisonExplainSeq += 1;
       comparedExplanationRevisions.clear();
       setState({
@@ -527,6 +549,7 @@ function bootstrap(): void {
         interactionMode: defaults.interactionMode,
         selectedHexId: defaults.selectedHexId,
         comparedHexIds: defaults.comparedHexIds,
+        quickTripPlaces: defaults.quickTripPlaces,
         comparedExplanations: defaults.comparedExplanations,
         comparisonOpen: defaults.comparisonOpen,
         explanation: null,
@@ -539,6 +562,10 @@ function bootstrap(): void {
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
+      if (onlyQuickTrips) {
+        refreshControlPanel();
+        return;
+      }
       if (!routingReady) {
         refreshVisualLayers();
         return;
@@ -573,6 +600,13 @@ function bootstrap(): void {
         tflStatusControl.closePopover();
       }
     },
+    onStartAddPlace: () => {
+      if (state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
+      locationSearch.startAddingPlace();
+    },
+    onQuickTripsChange: (places) => setQuickTripPlaces(places),
   });
   controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
@@ -1027,7 +1061,41 @@ function bootstrap(): void {
       mapController.flyTo(place.lng, place.lat, 12);
       void recomputeIsochrone();
     },
+    onAddPlace: ({ lng, lat, label }: SearchPlace) => {
+      if (state.quickTripPlaces.length >= MAX_QUICK_TRIP_PLACES) {
+        return;
+      }
+      if (!isWithinLondonBounds(lat, lng)) {
+        locationSearch.setFeedback(`${label} is too far from London to add.`);
+        return;
+      }
+      // Reopen the sheet on phones, where the new name can be edited.
+      if (isMobileViewport() && !state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
+      setQuickTripPlaces([
+        ...state.quickTripPlaces,
+        { lng, lat, label: cleanQuickTripName(label) },
+      ]);
+      controlPanel.quickTrips.focusLastName();
+    },
   });
+
+  /** Update quick trips and re-explain only the open and compared areas. */
+  function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
+    setState({ quickTripPlaces });
+    refreshControlPanel();
+    // A pending recompute explains these areas again when it finishes.
+    if (state.loading || isochroneRevision !== revision) {
+      return;
+    }
+    staleQuickTripHexes = new Set(state.comparedHexIds);
+    if (state.selectedHexId !== null) {
+      void selectHex(state.selectedHexId, { keepVisible: true });
+    } else {
+      void refreshComparedExplanations();
+    }
+  }
 
   function syncSearchPlacement(): void {
     if (isMobileViewport()) {
@@ -1325,6 +1393,7 @@ function bootstrap(): void {
       pinA,
       pinB,
       coupleMode,
+      quickTripPlaces,
     } = state;
 
     const hexIds = [...state.comparedHexIds];
@@ -1335,7 +1404,10 @@ function bootstrap(): void {
       if (!state.comparedHexIds.includes(h3Index)) {
         continue;
       }
-      if (comparedExplanationRevisions.get(h3Index) === currentRevision) {
+      if (
+        comparedExplanationRevisions.get(h3Index) === currentRevision &&
+        !staleQuickTripHexes.has(h3Index)
+      ) {
         continue;
       }
       // Defer bus-only pins until background bus loading completes.
@@ -1373,6 +1445,7 @@ function bootstrap(): void {
           accessMode,
           maxAccessMins,
           includeBuses,
+          quickTripPlaces,
         });
         if (seq !== comparisonExplainSeq || currentRevision !== revision) {
           return;
@@ -1381,6 +1454,7 @@ function bootstrap(): void {
           continue;
         }
         comparedExplanationRevisions.set(h3Index, currentRevision);
+        staleQuickTripHexes.delete(h3Index);
         setState({
           comparedExplanations: {
             ...state.comparedExplanations,
@@ -1797,6 +1871,7 @@ function bootstrap(): void {
       pinB,
       coupleMode,
       resolvedPinA,
+      quickTripPlaces,
     } = state;
     if (!resolvedPinA) {
       pendingSelectionFocus = null;
@@ -1804,7 +1879,8 @@ function bootstrap(): void {
     }
 
     const cachedCompared =
-      comparedExplanationRevisions.get(h3Index) === current
+      comparedExplanationRevisions.get(h3Index) === current &&
+      !staleQuickTripHexes.has(h3Index)
         ? state.comparedExplanations[h3Index]
         : undefined;
     if (cachedCompared) {
@@ -1844,14 +1920,16 @@ function bootstrap(): void {
     const explainSeq = ++selectedExplainSeq;
     activeSelectedExplainSeq = explainSeq;
     mapController.setSelectedHex(h3Index);
-    setState({
-      selectedHexId: h3Index,
-      explanation: null,
-      routingError: undefined,
-    });
-    inspectorCard.hide();
-    mapController.setRouteOverlay(null);
-    refreshControlPanel();
+    if (!options?.keepVisible) {
+      setState({
+        selectedHexId: h3Index,
+        explanation: null,
+        routingError: undefined,
+      });
+      inspectorCard.hide();
+      mapController.setRouteOverlay(null);
+      refreshControlPanel();
+    }
 
     try {
       const explanation = await workerClient.explainHex({
@@ -1866,6 +1944,7 @@ function bootstrap(): void {
         accessMode,
         maxAccessMins,
         includeBuses,
+        quickTripPlaces,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       pendingSelectionFocus = null;
@@ -1876,6 +1955,7 @@ function bootstrap(): void {
       const inCompared = state.comparedHexIds.includes(h3Index);
       if (inCompared) {
         comparedExplanationRevisions.set(h3Index, current);
+        staleQuickTripHexes.delete(h3Index);
       }
       setState({
         explanation,

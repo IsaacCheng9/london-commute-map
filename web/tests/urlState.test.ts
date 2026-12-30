@@ -845,10 +845,10 @@ describe("urlState", () => {
 
   it("recognises every parameter it reads and ignores unrelated ones", () => {
     const read = vi.spyOn(URLSearchParams.prototype, "get");
+    const repeated = vi.spyOn(URLSearchParams.prototype, "getAll");
     parseUrlState("", createInitialAppState());
-    expect(read.mock.calls.map(([name]) => name).sort()).toEqual(
-      [...URL_STATE_PARAMS].sort(),
-    );
+    const calls = [...read.mock.calls, ...repeated.mock.calls];
+    expect(calls.map(([name]) => name).sort()).toEqual([...URL_STATE_PARAMS].sort());
     for (const name of URL_STATE_PARAMS) {
       expect(hasUrlState(`?${name}=1`)).toBe(true);
     }

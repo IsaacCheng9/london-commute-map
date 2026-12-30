@@ -6,6 +6,7 @@ import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
   formatClockMins,
+  formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   getMonthlyCouncilTaxGbp,
@@ -907,7 +908,8 @@ export class HexInspectorCard {
     ) {
       parts.push(`Heathrow ${quickTrips.heathrowP90Mins}m`);
     }
-    if (parts.length === 0) {
+    const places = quickTrips.places ?? [];
+    if (parts.length === 0 && places.length === 0) {
       return null;
     }
 
@@ -920,6 +922,16 @@ export class HexInspectorCard {
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(" \u00b7 ");
     section.append(label, value);
+    for (const place of places) {
+      const row = document.createElement("div");
+      row.className = "inspector-quick-trips__place";
+      const name = document.createElement("span");
+      name.textContent = place.label;
+      const mins = document.createElement("strong");
+      mins.textContent = formatQuickTripMins(place.p90Mins);
+      row.append(name, mins);
+      section.append(row);
+    }
     return section;
   }
 

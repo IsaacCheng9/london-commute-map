@@ -16,6 +16,7 @@ import {
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
+  type PinInput,
   type WorkerResponse,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
@@ -6792,6 +6793,33 @@ describe("routerWorker message handler", () => {
     // Returning to 30m recomputes rather than keeping an unbounded map of past limits.
     wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 30);
     expect(queryIso).toHaveBeenCalledTimes(12);
+
+    // Each added place costs one query, which other areas and renames reuse.
+    const explainPlaces = (hex: string, ...places: PinInput[]) =>
+      wasmEngine.explainHex(
+        hex,
+        "p90",
+        "morning",
+        pinA,
+        null,
+        undefined,
+        "walk",
+        30,
+        places,
+      ).quickTrips?.places;
+    const mum = { lat: 51.4641, lng: -0.1703, label: "Mum" };
+    const unmapped = { lat: 51.9, lng: 0.6, label: "Farm" };
+    expect(explainPlaces(sohoHex, mum, unmapped)).toEqual([
+      { ...mum, p90Mins: 20 + 4 },
+      { ...unmapped, p90Mins: null },
+    ]);
+    expect(queryIso).toHaveBeenCalledTimes(13);
+    explainPlaces(heathrowHex, { ...mum, label: "Mother" }, unmapped);
+    expect(queryIso).toHaveBeenCalledTimes(13);
+    // Dropping a place frees its result, so adding it back queries again.
+    expect(explainPlaces(sohoHex)).toBeUndefined();
+    explainPlaces(sohoHex, mum);
+    expect(queryIso).toHaveBeenCalledTimes(14);
   });
 
   it("provides deterministic neighbourhood metadata and quickTrips in LondonDemoEngine", () => {

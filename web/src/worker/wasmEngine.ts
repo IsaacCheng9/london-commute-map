@@ -289,8 +289,7 @@ export class WasmEngine {
   private readonly neighbourhoodIds = new Map<string, number>();
   private quickTripCache?: {
     readonly key: string;
-    readonly soho: TripLookup | null;
-    readonly heathrow: TripLookup | null;
+    readonly lookups: ReadonlyMap<string, TripLookup | null>;
   };
   private readonly nearestWalk = new Map<
     string,
@@ -807,36 +806,40 @@ export class WasmEngine {
     hexId: number,
     accessMode: AccessMode,
     maxAccessMins: number,
+    places: readonly PinInput[],
   ): QuickCheckTrips {
     const key = `${accessMode}/${maxAccessMins}`;
-    if (this.quickTripCache?.key !== key) {
-      const buildLookup = (pin: PinInput): TripLookup | null => {
+    const cached =
+      this.quickTripCache?.key === key ? this.quickTripCache.lookups : undefined;
+    // Keep only the current places, so removed ones free their results.
+    const lookups = new Map<string, TripLookup | null>();
+    const p90To = (pin: PinInput): number | null => {
+      const pinKey = `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}`;
+      let lookup = lookups.get(pinKey) ?? cached?.get(pinKey);
+      if (lookup === undefined) {
         try {
-          const targets = this.resolveTargets(pin);
-          return this.queryPin(
-            targets,
+          lookup = this.queryPin(
+            this.resolveTargets(pin),
             "morning",
             DEFAULT_COMMUTE_TIMES.morningArriveMins,
             accessMode,
             maxAccessMins,
           );
         } catch {
-          return null;
+          lookup = null;
         }
-      };
-      this.quickTripCache = {
-        key,
-        soho: buildLookup(QUICK_CHECK_SOHO_PIN),
-        heathrow: buildLookup(QUICK_CHECK_HEATHROW_PIN),
-      };
-    }
+      }
+      lookups.set(pinKey, lookup);
+      return lookup ? lookup(hexId).p90Mins : null;
+    };
+    const sohoP90Mins = p90To(QUICK_CHECK_SOHO_PIN);
+    const heathrowP90Mins = p90To(QUICK_CHECK_HEATHROW_PIN);
+    const placeTimes = places.map((pin) => ({ ...pin, p90Mins: p90To(pin) }));
+    this.quickTripCache = { key, lookups };
     return {
-      heathrowP90Mins: this.quickTripCache.heathrow
-        ? this.quickTripCache.heathrow(hexId).p90Mins
-        : null,
-      sohoP90Mins: this.quickTripCache.soho
-        ? this.quickTripCache.soho(hexId).p90Mins
-        : null,
+      heathrowP90Mins,
+      sohoP90Mins,
+      ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };
   }
 
@@ -1122,6 +1125,7 @@ export class WasmEngine {
     times?: Partial<CommuteTimes>,
     accessMode?: AccessMode,
     maxAccessMins?: number,
+    quickTripPlaces: readonly PinInput[] = [],
   ): HexExplanation {
     const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
     const resolvedMaxAccessMins = clampMaxAccessMins(
@@ -1233,6 +1237,7 @@ export class WasmEngine {
       id,
       effectiveAccessMode,
       resolvedMaxAccessMins,
+      quickTripPlaces,
     );
     return {
       h3Index,

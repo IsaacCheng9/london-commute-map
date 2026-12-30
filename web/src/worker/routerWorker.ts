@@ -269,6 +269,7 @@ export function createRouterWorkerHandler(
             },
             message.accessMode,
             message.maxAccessMins,
+            message.quickTripPlaces,
           );
           deps.postMessage({
             type: "EXPLAIN_RESULT",

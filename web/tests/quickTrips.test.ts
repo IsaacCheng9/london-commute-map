@@ -1,0 +1,524 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createInitialAppState, type AppState } from "../src/state/appState";
+import {
+  parseUrlState,
+  serializeUrlState,
+  writeUrlState,
+} from "../src/state/urlState";
+import { LocationSearch } from "../src/ui/search";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  type PinInput,
+  type WorkerRequest,
+  type WorkerResponse,
+} from "../src/worker/types";
+import { readStylesCss } from "./readStylesCss";
+
+const mapListeners = new Map<string, (event: unknown) => void>();
+const sourceUpdates: string[] = [];
+let clickedHex = "";
+
+vi.mock("maplibre-gl", () => ({
+  default: {
+    addProtocol: vi.fn(),
+    NavigationControl: class {},
+    AttributionControl: class {},
+    ScaleControl: class {},
+    Map: class {
+      on(name: string, ...args: ((event: unknown) => void)[]) {
+        mapListeners.set(name, args.at(-1)!);
+      }
+      once = this.on;
+      addLayer() {}
+      addControl() {}
+      removeControl() {}
+      addSource() {}
+      getSource = (id: string) => ({ setData: () => sourceUpdates.push(id) });
+      setFilter() {}
+      setPaintProperty() {}
+      setLayoutProperty() {}
+      queryRenderedFeatures = () => [{ properties: { h3Index: clickedHex } }];
+      getCanvas = () => document.body;
+      getZoom = () => 10;
+      easeTo() {}
+      remove() {}
+    },
+    Marker: class {
+      setLngLat() {
+        return this;
+      }
+      addTo() {
+        return this;
+      }
+      remove() {}
+    },
+  },
+}));
+
+const engine = new LondonDemoEngine();
+const hexA = engine.getStationHex("clapham_junction")!;
+const hexB = engine.getStationHex("stratford")!;
+const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
+
+const mum: PinInput = { lat: 51.4641, lng: -0.1703, label: "Mum's, SW11" };
+const gym: PinInput = { lat: 51.5427, lng: -0.0013, label: "Gym \u{1f3cb}" };
+// Inside London bounds, but far from every demo station.
+const remote: PinInput = { lat: 51.9, lng: 0.6, label: "Remote farm" };
+
+const parse = (search: string) =>
+  parseUrlState(search, createInitialAppState()).quickTripPlaces;
+const withPlaces = (...quickTripPlaces: PinInput[]): AppState => ({
+  ...createInitialAppState(),
+  quickTripPlaces,
+});
+
+describe("quick trips in the URL", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("round-trips places and keeps the browser URL stable", () => {
+    const state = withPlaces(mum, gym);
+    const search = serializeUrlState(state);
+    expect(search).toBe(
+      "?qt=51.4641,-0.1703,Mum%27s%2C%20SW11&qt=51.5427,-0.0013,Gym%20%F0%9F%8F%8B",
+    );
+    expect(parse(search)).toEqual([mum, gym]);
+
+    writeUrlState(state);
+    expect(window.location.search).toBe(search);
+    expect(serializeUrlState(withPlaces())).toBe("");
+  });
+
+  it("ignores malformed and out-of-London entries but keeps valid ones", () => {
+    const bad = [
+      "",
+      ",,",
+      "soho",
+      "soho,,Hub",
+      "51.5",
+      "51.5,-0.1",
+      "51.5,-0.1,",
+      "51.5,-0.1,%20%00%20",
+      "NaN,-0.1,Name",
+      "1e2,-0.1,Name",
+      "51.5,Infinity,Name",
+      "53.48,-2.24,Manchester",
+      "-51.5,-0.1,South",
+      "%E0%A4%A",
+    ];
+    for (const entry of bad) {
+      expect(parse(`?qt=${entry}`), entry).toEqual([]);
+    }
+    const all = bad.map((entry) => `qt=${entry}`).join("&");
+    expect(parse(`?${all}&qt=51.5,-0.1,Good`)).toEqual([
+      { lat: 51.5, lng: -0.1, label: "Good" },
+    ]);
+  });
+
+  it("limits the count, the name length and hidden characters", () => {
+    const many = Array.from({ length: 50 }, (_, i) => `qt=51.5,-0.1,P${i}`);
+    expect(parse(`?${many.join("&")}`).map(({ label }) => label)).toEqual([
+      "P0",
+      "P1",
+      "P2",
+    ]);
+    const [long] = parse(`?qt=51.5,-0.1,${"%F0%9F%8F%8B".repeat(500)}`);
+    expect(long!.label).toBe("\u{1f3cb}".repeat(30));
+    const [hidden] = parse("?qt=51.5,-0.1,a%E2%80%AEb%0A%09c");
+    expect(hidden!.label).toBe("a b c");
+  });
+});
+
+describe("quick trips in the demo engine", () => {
+  const explain = (places?: PinInput[], maxAccessMins?: number) =>
+    engine.explainHex(
+      hexB,
+      "scheduled",
+      "evening",
+      kingsCross,
+      null,
+      undefined,
+      "walk",
+      maxAccessMins,
+      places,
+    );
+
+  it("times each place as a bad-day morning trip", () => {
+    const direct = engine.explainHex(hexB, "p90", "morning", mum, null);
+    const { quickTrips, ...rest } = explain([mum, remote]);
+    expect(direct.p90Mins).toBeGreaterThan(0);
+    expect(quickTrips?.places).toEqual([
+      { ...mum, p90Mins: direct.p90Mins },
+      { ...remote, p90Mins: null },
+    ]);
+    const { quickTrips: base, ...baseRest } = explain();
+    expect(base).not.toHaveProperty("places");
+    expect(rest).toEqual(baseRest);
+    expect(quickTrips?.sohoP90Mins).toBe(base?.sohoP90Mins);
+  });
+
+  it("receives the places through the worker", async () => {
+    const replies: WorkerResponse[] = [];
+    const handle = createRouterWorkerHandler({
+      postMessage: (message) => replies.push(message),
+    });
+    await handle({
+      type: "EXPLAIN_HEX",
+      requestId: 1,
+      h3Index: hexB,
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCross,
+      pinB: null,
+      quickTripPlaces: [mum],
+    });
+    expect(replies[0]).toMatchObject({
+      type: "EXPLAIN_RESULT",
+      explanation: { quickTrips: { places: [mum] } },
+    });
+  });
+});
+
+describe("adding a place from the search", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  function mountSearch() {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const fetchImpl = vi.fn(
+      async () => ({ ok: false, status: 404 }) as Response,
+    );
+    const handlers = {
+      onInspectPlace: vi.fn(),
+      onSetWorkplace: vi.fn(),
+      onAddPlace: vi.fn(),
+    };
+    const search = new LocationSearch(host, handlers, { fetchImpl });
+    const input = host.querySelector("input")!;
+    const type = (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+    };
+    return { host, search, handlers, input, type, fetchImpl };
+  }
+
+  it("adds the chosen result once, then returns to normal searching", () => {
+    const { host, search, handlers, input, type } = mountSearch();
+    search.startAddingPlace();
+    expect(document.activeElement).toBe(input);
+    expect(input.placeholder).toBe("Search for a place to add...");
+    type("Wrong place");
+    host.querySelector<HTMLButtonElement>(".search-clear")!.click();
+    type("Victoria");
+    expect(host.querySelector(".search-result__action")).toBeNull();
+    expect(host.querySelector(".search-result__meta")?.textContent).toContain(
+      "Add to quick trips",
+    );
+    host.querySelector<HTMLButtonElement>(".search-result__main")!.click();
+    expect(handlers.onAddPlace).toHaveBeenCalledOnce();
+    expect(handlers.onInspectPlace).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+
+    type("Victoria");
+    host.querySelector<HTMLButtonElement>(".search-result__main")!.click();
+    expect(handlers.onAddPlace).toHaveBeenCalledOnce();
+    expect(handlers.onInspectPlace).toHaveBeenCalledOnce();
+    search.dispose();
+  });
+
+  it("stops adding on Escape or a press elsewhere", () => {
+    const { search, input } = mountSearch();
+    const cancels = [
+      () =>
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        ),
+      () =>
+        document.body.dispatchEvent(
+          new Event("pointerdown", { bubbles: true }),
+        ),
+    ];
+    for (const cancel of cancels) {
+      search.startAddingPlace();
+      cancel();
+      expect(input.placeholder).toBe("Search station, postcode, or place...");
+    }
+    search.dispose();
+  });
+
+  it("keeps the one-request-a-second limit while adding", async () => {
+    vi.useFakeTimers();
+    const { search, type, fetchImpl } = mountSearch();
+    search.startAddingPlace();
+    type("SW11 1AA");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    search.startAddingPlace();
+    type("SW11 1AB");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    search.dispose();
+  });
+});
+
+describe("quick trips in the app", () => {
+  const requests: WorkerRequest[] = [];
+  const addedListeners: [string, EventListenerOrEventListenerObject][] = [];
+  const fetchMock = vi.fn(async () => {
+    throw new TypeError("Offline in unit test");
+  });
+  let port: EventTarget;
+
+  const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    document.querySelector<T>(selector)!;
+  const all = (selector: string) => [
+    ...document.querySelectorAll<HTMLElement>(selector),
+  ];
+  const addButton = () => el<HTMLButtonElement>(".quick-trips .pin-drop-btn");
+  const rows = () =>
+    all(".quick-trips__row").filter((row) => !row.hidden);
+  const names = () => rows().map((row) => row.querySelector("input")!.value);
+  const tableRows = () =>
+    all('tr[data-metric="quick-trip-place"]').map((row) =>
+      [...row.children].map((cell) => cell.textContent),
+    );
+
+  async function reply(data: WorkerResponse) {
+    port.dispatchEvent(new MessageEvent("message", { data }));
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  /** Answer every waiting request, returning the request types seen. */
+  async function answerAll(): Promise<string[]> {
+    const seen: string[] = [];
+    for (let request = requests.shift(); request; request = requests.shift()) {
+      seen.push(request.type);
+      if (request.type === "INIT") {
+        const { requestId } = request;
+        await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+      } else if (request.type === "COMPUTE_ISOCHRONE") {
+        const result = engine.computeIsochrone(request.payload);
+        const cells = result.cells.filter(({ h3Index }) =>
+          [hexA, hexB].includes(h3Index),
+        );
+        await reply({ type: "ISOCHRONE_RESULT", payload: { ...result, cells } });
+      } else {
+        const { requestId } = request;
+        const explanation = engine.explainHex(
+          request.h3Index,
+          request.mode,
+          request.trip,
+          request.pinA,
+          request.pinB,
+          request,
+          request.accessMode,
+          request.maxAccessMins,
+          request.quickTripPlaces,
+        );
+        await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      }
+    }
+    return seen;
+  }
+
+  async function start(search = "") {
+    window.history.replaceState(null, "", `/${search}`);
+    await import("../src/main");
+    const seen = await answerAll();
+    mapListeners.get("style.load")?.({});
+    sourceUpdates.length = 0;
+    return seen;
+  }
+
+  async function openArea(h3Index: string) {
+    clickedHex = h3Index;
+    mapListeners.get("click")!({
+      point: { x: 1, y: 1 },
+      lngLat: { lat: 51.5, lng: -0.1 },
+    });
+    return answerAll();
+  }
+
+  function addPlace(query: string) {
+    addButton().click();
+    const input = el<HTMLInputElement>(".search-input");
+    input.value = query;
+    input.dispatchEvent(new Event("input"));
+    el<HTMLButtonElement>(".search-result__main").click();
+  }
+
+  function rename(index: number, name: string) {
+    const input = rows()[index]!.querySelector("input")!;
+    input.value = name;
+    input.dispatchEvent(new Event("change"));
+  }
+
+  beforeEach(() => {
+    vi.resetModules();
+    requests.length = 0;
+    fetchMock.mockClear();
+    port = Object.assign(new EventTarget(), {
+      postMessage: (message: WorkerRequest) => requests.push(message),
+    });
+    const target: EventTarget = window;
+    const add = target.addEventListener.bind(target);
+    vi.spyOn(target, "addEventListener").mockImplementation(
+      (type, listener, options) => {
+        addedListeners.push([type, listener!]);
+        add(type, listener, options);
+      },
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    for (const [type, listener] of addedListeners.splice(0)) {
+      window.removeEventListener(type, listener);
+    }
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("adds, renames and removes a place without recomputing commutes", async () => {
+    await start();
+    addPlace("Victoria");
+    expect(requests).toEqual([]);
+    await openArea(hexB);
+    const card = el("#inspector-card");
+    expect(el(".inspector-quick-trips__place").textContent).toMatch(
+      /^Victoria\d+m$/,
+    );
+    sourceUpdates.length = 0;
+
+    addPlace("Bank");
+    // The open details stay on screen while the new time is worked out.
+    expect(card.hidden).toBe(false);
+    expect(names()).toEqual(["Victoria", "Bank"]);
+    expect(await answerAll()).toEqual(["EXPLAIN_HEX"]);
+    expect(all(".inspector-quick-trips__place")).toHaveLength(2);
+
+    rename(1, "  Partner's   flat ");
+    expect(await answerAll()).toEqual(["EXPLAIN_HEX"]);
+    expect(all(".inspector-quick-trips__place")[1]!.textContent).toMatch(
+      /^Partner's flat\d+m$/,
+    );
+    expect(window.location.search).toContain(",Partner%27s%20flat");
+    rename(1, "   ");
+    expect(names()[1]).toBe("Partner's flat");
+    expect(await answerAll()).toEqual([]);
+
+    rows()[0]!.querySelector("button")!.click();
+    expect(await answerAll()).toEqual(["EXPLAIN_HEX"]);
+    expect(names()).toEqual(["Partner's flat"]);
+    expect(all(".inspector-quick-trips__place")).toHaveLength(1);
+    expect(sourceUpdates).not.toContain("commute-hexes");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("stops at three places and allows another after a removal", async () => {
+    await start();
+    for (const query of ["Victoria", "Bank", "Mayfair"]) addPlace(query);
+    expect(rows()).toHaveLength(3);
+    expect(addButton().disabled).toBe(true);
+    rows()[0]!.querySelector("button")!.click();
+    expect(addButton().disabled).toBe(false);
+    expect(names()).toEqual(["Bank", "Mayfair"]);
+  });
+
+  it("opens a shared link with its places and clears them on Reset", async () => {
+    await start(serializeUrlState(withPlaces(mum, gym)));
+    expect(names()).toEqual([mum.label, gym.label]);
+    expect(el(".quick-trips .snap-caption").textContent).toBe(
+      "The page link includes these places and their names.",
+    );
+    const reset = el<HTMLButtonElement>(".header-action-btn--reset");
+    expect(reset.disabled).toBe(false);
+    reset.click();
+    expect(rows()).toHaveLength(0);
+    expect(window.location.search).toBe("");
+    expect(reset.disabled).toBe(true);
+    expect(await answerAll()).toEqual([]);
+  });
+
+  it("restores just the saved places without recomputing commutes", async () => {
+    await start();
+    addPlace("Victoria");
+    const saved = el(".header-action-btn--saved");
+    saved.click();
+    el<HTMLInputElement>(".saved-searches-form input").value = "Places";
+    el(".saved-searches-form__submit").click();
+    rename(0, "Gym");
+    if (el(".saved-searches-popover").hidden) saved.click();
+    el(".saved-searches-item__apply").click();
+    expect(names()).toEqual(["Victoria"]);
+    expect(await answerAll()).toEqual([]);
+    window.localStorage.clear();
+  });
+
+  it("refreshes every compared area and says when there is no route", async () => {
+    const search = serializeUrlState(withPlaces(remote));
+    await start(`${search}&hex=${hexA}&cmp=${hexA},${hexB}`);
+    expect(el(".inspector-quick-trips__place").textContent).toBe(
+      "Remote farmNo route",
+    );
+    expect(tableRows()).toEqual([
+      ["Remote farm (P90)", "No route", "No route"],
+    ]);
+
+    addPlace("Victoria");
+    // Keep the main commute times on screen while the areas refresh.
+    expect(el(".comparison-row--p90").textContent).toMatch(/\d/);
+    expect(await answerAll()).toEqual(["EXPLAIN_HEX", "EXPLAIN_HEX"]);
+    expect(tableRows()[1]).toEqual([
+      "Victoria (P90)",
+      expect.stringMatching(/^\d+m$/),
+      expect.stringMatching(/^\d+m$/),
+    ]);
+    // Reopening a compared area reuses the refreshed details.
+    expect(await openArea(hexB)).toEqual([]);
+    expect(all(".inspector-quick-trips__place")).toHaveLength(2);
+  });
+
+  it("shows hostile names as text only", async () => {
+    const name = "<img src=x onerror=alert(1)>";
+    await start(
+      `?qt=51.5,-0.1,${encodeURIComponent(name)}&hex=${hexA}&cmp=${hexA},${hexB}`,
+    );
+    expect(names()).toEqual([name]);
+    expect(el(".inspector-quick-trips__place").textContent).toContain(name);
+    expect(tableRows()[0]![0]).toBe(`${name} (P90)`);
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("uses the 16px touch-screen rule for the name fields", async () => {
+    await start(serializeUrlState(withPlaces(mum)));
+    const input = rows()[0]!.querySelector("input")!;
+    expect(input.className).toBe("saved-searches-form__input");
+    const css = await readStylesCss();
+    expect(css).toMatch(
+      /@media \(max-width: 768px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.saved-searches-form__input \{\s*font-size: 1rem;/,
+    );
+    expect(css).not.toMatch(/\.quick-trips[^{}]*input/);
+  });
+});

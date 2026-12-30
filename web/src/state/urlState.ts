@@ -8,6 +8,7 @@ import {
   type ShortlistSortBy,
   type ShortlistWeights,
 } from "../ui/shortlistPanel";
+import { isWithinLondonBounds } from "../ui/search";
 import {
   ACCESS_MODES,
   EVENING_DEPART_OPTIONS,
@@ -30,6 +31,8 @@ import {
 } from "../worker/types";
 import {
   MAX_COMPARED_HEXES,
+  MAX_QUICK_TRIP_PLACES,
+  cleanQuickTripName,
   createInitialAppState,
   type AppState,
 } from "./appState";
@@ -399,6 +402,24 @@ function parsePin(
   };
 }
 
+/** Read `lat,lng,name` entries, skipping any that are malformed. */
+function parseQuickTripPlaces(entries: readonly string[]): PinInput[] {
+  const places: PinInput[] = [];
+  for (const entry of entries) {
+    const [lat, lng, ...nameParts] = entry.split(",");
+    const pin = parsePin(`${lat},${lng}`, null);
+    const label = cleanQuickTripName(nameParts.join(","));
+    if (!pin || !label || !isWithinLondonBounds(pin.lat, pin.lng)) {
+      continue;
+    }
+    places.push({ lat: pin.lat, lng: pin.lng, label });
+    if (places.length >= MAX_QUICK_TRIP_PLACES) {
+      break;
+    }
+  }
+  return places;
+}
+
 function isValidRes9Hex(value: string): boolean {
   return (
     H3_INDEX_RE.test(value) && isValidCell(value) && getResolution(value) === 9
@@ -454,6 +475,11 @@ function shouldEncodeCustomLabel(label: string): boolean {
   );
 }
 
+/** Percent-encode apostrophes to match WHATWG URL serialization in location.search. */
+function encodeLabel(label: string): string {
+  return encodeURIComponent(label).replace(/'/g, "%27");
+}
+
 function isSamePin(pin: PinInput, defaultPin: PinInput): boolean {
   return pin.hubId !== undefined && pin.hubId === defaultPin.hubId;
 }
@@ -480,18 +506,13 @@ function appendPinParams(
   }
   parts.push(`${key}=${formatCoord(pin.lat)},${formatCoord(pin.lng)}`);
   if (shouldEncodeCustomLabel(pin.label)) {
-    // Percent-encode apostrophes to match WHATWG URL serialization in location.search.
-    const encoded = encodeURIComponent(truncateLabel(pin.label.trim())).replace(
-      /'/g,
-      "%27",
-    );
-    parts.push(`${labelKey}=${encoded}`);
+    parts.push(`${labelKey}=${encodeLabel(truncateLabel(pin.label.trim()))}`);
   }
 }
 
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] =
-  "mode trip am pm sat cutoff access walk buses rent beds maxCrime sort w overlay lines couple a al b bl hex cmp".split(
+  "mode trip am pm sat cutoff access walk buses rent beds maxCrime sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
   );
 
@@ -551,6 +572,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const pinB = parsePin(params.get("b"), params.get("bl"));
   const selectedHexId = parseHexId(params.get("hex"));
   const comparedHexIds = parseComparedHexIds(params.get("cmp"));
+  const quickTripPlaces = parseQuickTripPlaces(params.getAll("qt"));
 
   return {
     ...base,
@@ -575,6 +597,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     pinB: pinB ?? base.pinB,
     selectedHexId: selectedHexId ?? base.selectedHexId,
     comparedHexIds: comparedHexIds ?? base.comparedHexIds,
+    quickTripPlaces:
+      quickTripPlaces.length > 0 ? quickTripPlaces : base.quickTripPlaces,
   };
 }
 
@@ -703,6 +727,12 @@ export function serializeUrlState(state: AppState): string {
   const compared = sanitizeComparedHexIds(state.comparedHexIds);
   if (compared.length > 0) {
     parts.push(`cmp=${compared.join(",")}`);
+  }
+
+  for (const place of state.quickTripPlaces) {
+    parts.push(
+      `qt=${formatCoord(place.lat)},${formatCoord(place.lng)},${encodeLabel(place.label)}`,
+    );
   }
 
   return parts.length > 0 ? `?${parts.join("&")}` : "";

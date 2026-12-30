@@ -3171,6 +3171,7 @@ export class LondonDemoEngine {
     times?: Partial<CommuteTimes>,
     accessMode?: AccessMode,
     maxAccessMins?: number,
+    quickTripPlaces: readonly PinInput[] = [],
   ): HexExplanation {
     const resolvedTimes = resolveCommuteTimes(times);
     const effectiveAccessMode: AccessMode = accessMode ?? DEFAULT_ACCESS_MODE;
@@ -3208,6 +3209,7 @@ export class LondonDemoEngine {
       hex,
       effectiveAccessMode,
       resolvedMaxAccessMins,
+      quickTripPlaces,
     );
 
     if (!pinB) {
@@ -3357,20 +3359,28 @@ export class LondonDemoEngine {
     hex: HexGeometryMeta,
     accessMode: AccessMode,
     maxAccessMins: number,
+    places: readonly PinInput[],
   ): QuickCheckTrips {
-    const sohoPin = this.resolvePin(hubToPinInput(getOfficeHub("soho")));
-    const sohoTables = this.getTablesForTarget(
-      sohoPin.snappedStationId,
-      "morning",
+    const p90To = (pin: ResolvedPin): number | null =>
+      this.evaluateHexForPin(
+        hex,
+        pin,
+        this.getTablesForTarget(pin.snappedStationId, "morning"),
+        "p90",
+        accessMode,
+        maxAccessMins,
+      ).p90Mins;
+    const sohoP90Mins = p90To(
+      this.resolvePin(hubToPinInput(getOfficeHub("soho"))),
     );
-    const sohoP90Mins = this.evaluateHexForPin(
-      hex,
-      sohoPin,
-      sohoTables,
-      "p90",
-      accessMode,
-      maxAccessMins,
-    ).p90Mins;
+    const placeTimes = places.map((place) => {
+      try {
+        return { ...place, p90Mins: p90To(this.resolvePin(place)) };
+      } catch {
+        // Places too far from a demo station have no route.
+        return { ...place, p90Mins: null };
+      }
+    });
 
     // Estimate Heathrow P90 via West London rail hubs plus typical Elizabeth/Piccadilly leg.
     const gateways: readonly (readonly [string, number])[] = [
@@ -3390,15 +3400,7 @@ export class LondonDemoEngine {
         snappedStationName: station.name,
         snapWalkMins: 0,
       };
-      const gatewayTables = this.getTablesForTarget(station.id, "morning");
-      const toGateway = this.evaluateHexForPin(
-        hex,
-        gatewayPin,
-        gatewayTables,
-        "p90",
-        accessMode,
-        maxAccessMins,
-      ).p90Mins;
+      const toGateway = p90To(gatewayPin);
       if (toGateway !== null) {
         const candidate = toGateway + airportLegMins;
         if (bestHeathrow === null || candidate < bestHeathrow) {
@@ -3410,6 +3412,7 @@ export class LondonDemoEngine {
     return {
       heathrowP90Mins: bestHeathrow,
       sohoP90Mins,
+      ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };
   }
 

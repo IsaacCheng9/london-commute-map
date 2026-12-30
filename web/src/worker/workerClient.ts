@@ -197,6 +197,7 @@ export class RouterWorkerClient {
     readonly accessMode?: AccessMode;
     readonly maxAccessMins?: number;
     readonly includeBuses?: boolean;
+    readonly quickTripPlaces?: readonly PinInput[];
   }): Promise<HexExplanation> {
     const requestId = this.allocateId();
     const promise = this.explainSeq.enqueue(requestId);

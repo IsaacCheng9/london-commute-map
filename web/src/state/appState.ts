@@ -24,6 +24,19 @@ import {
 } from "../worker/types";
 
 export const MAX_COMPARED_HEXES = 3;
+export const MAX_QUICK_TRIP_PLACES = 3;
+export const MAX_QUICK_TRIP_NAME_LENGTH = 30;
+
+/** Collapse spaces, drop control and text-direction characters, and shorten. */
+export function cleanQuickTripName(raw: string): string {
+  const collapsed = raw
+    .replace(/[\s\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]+/gu, " ")
+    .trim();
+  return Array.from(collapsed)
+    .slice(0, MAX_QUICK_TRIP_NAME_LENGTH)
+    .join("")
+    .trim();
+}
 
 export interface AppState {
   readonly mode: ReliabilityMode;
@@ -50,6 +63,7 @@ export interface AppState {
   readonly coupleMode: boolean;
   readonly pinA: PinInput;
   readonly pinB: PinInput;
+  readonly quickTripPlaces: readonly PinInput[];
   readonly interactionMode: MapInteractionMode;
   readonly selectedHexId: string | null;
   readonly comparedHexIds: readonly string[];
@@ -94,6 +108,7 @@ export function createInitialAppState(): AppState {
     coupleMode: false,
     pinA: hubToPinInput(getOfficeHub("kings_cross")),
     pinB: hubToPinInput(getOfficeHub("canary_wharf")),
+    quickTripPlaces: [],
     interactionMode: "inspect",
     selectedHexId: null,
     comparedHexIds: [],

@@ -3,6 +3,7 @@ import { MAX_COMPARED_HEXES } from "../state/appState";
 import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
+  formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
@@ -1272,6 +1273,8 @@ export class ComparisonPanel {
         (qt.sohoP90Mins !== null || qt.heathrowP90Mins !== null)
       );
     });
+    const quickTripPlaces =
+      entries.find(({ exp }) => exp)?.exp?.quickTrips?.places ?? [];
     if (hasAnyQuickTrips) {
       const tr = document.createElement("tr");
       tr.dataset.metric = "quick-trips";
@@ -1303,6 +1306,38 @@ export class ComparisonPanel {
           main.textContent = `${soho} / ${heathrow}`;
           main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90`;
         }
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
+    for (const place of quickTripPlaces) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "quick-trip-place";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = `${place.label} (P90)`;
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        // Match by place, as columns refresh one at a time after an edit.
+        const time = exp?.quickTrips?.places?.find(
+          ({ label, lat, lng }) =>
+            label === place.label && lat === place.lat && lng === place.lng,
+        );
+        main.textContent = time
+          ? formatQuickTripMins(time.p90Mins)
+          : exp || cell !== undefined || view.loading
+            ? "\u2026"
+            : "Unavailable";
+        main.classList.toggle("is-muted", !time || time.p90Mins === null);
         td.append(main);
         tr.append(td);
       }
