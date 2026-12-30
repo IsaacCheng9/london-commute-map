@@ -809,11 +809,23 @@ describe("TflStatusControl", () => {
     refreshBtn.click();
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
+    // Clicks stay ignored for 30 seconds after a load.
+    vi.useFakeTimers();
     control.setLoading(false);
+    expect(refreshBtn.textContent).toBe("Refresh");
+    expect(refreshBtn.title).toContain("30 seconds");
+    vi.advanceTimersByTime(29_999);
+    refreshBtn.click();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1);
     expect(refreshBtn.disabled).toBe(false);
     expect(refreshBtn.getAttribute("aria-disabled")).toBe("false");
-    expect(refreshBtn.textContent).toBe("Refresh");
+    expect(refreshBtn.title).toBe("");
     expect(document.activeElement).toBe(refreshBtn);
+    refreshBtn.click();
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
   });
 
   it("closes on Escape restoring focus to pill without bubbling, and closes on outside click", () => {

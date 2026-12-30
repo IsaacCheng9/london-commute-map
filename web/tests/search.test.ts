@@ -1817,6 +1817,43 @@ describe("LocationSearch UI", () => {
     search.dispose();
   });
 
+  it("caps postcodes.io at one request per second and keeps Enter's fallback while waiting", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (_url: string) =>
+      jsonResponse({ status: 404 }, false, 404),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(
+      host,
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { debounceMs: 50, fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const type = async (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(50);
+    };
+
+    // Four quick lookups send only the first, then the latest one.
+    await type("E14");
+    await type("E15");
+    await type("E16");
+    await type("O2");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Enter during the wait asks for OpenStreetMap once the outcode 404s.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.advanceTimersByTimeAsync(1000);
+    const urls = fetchMock.mock.calls.map(([url]) => url);
+    expect(urls).toHaveLength(3);
+    expect(urls[1]).toContain("postcodes.io/outcodes/O2");
+    expect(urls[2]).toContain("nominatim");
+
+    search.dispose();
+  });
+
   it("does not poison cache or fall through to Nominatim on transient outcode HTTP 503 errors", async () => {
     vi.useFakeTimers();
     let attempt = 0;
@@ -1854,6 +1891,8 @@ describe("LocationSearch UI", () => {
     // Only postcodes.io was called (no Nominatim fallthrough on 503).
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(placeItems(host)).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1000);
 
     // Retrying hits postcodes.io again and resolves cleanly to E14.
     input.value = "E14";
@@ -1977,6 +2016,8 @@ describe("LocationSearch UI", () => {
     expect(host.querySelector(".search-status")?.textContent).toBe(
       "No matching London locations found.",
     );
+
+    await vi.advanceTimersByTimeAsync(1000);
 
     // Subsequent valid postcode resolves cleanly (not poisoned by the 404).
     input.value = "SE15 4QN";
@@ -2560,6 +2601,8 @@ describe("LocationSearch UI", () => {
     await flushMicrotasks();
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
     expect(enterHint()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1000);
 
     // Resolved outcode: Enter selects E14 -> action row stays clickable without Enter hint.
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
@@ -3164,6 +3207,8 @@ describe("LocationSearch UI", () => {
       "The O2",
     );
 
+    await vi.advanceTimersByTimeAsync(1000);
+
     // 3. Switch away and retype O2 -> postcodes.io returns 404.
     input.value = "Bank";
     input.dispatchEvent(new Event("input"));
@@ -3439,6 +3484,8 @@ describe("LocationSearch UI", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(placeItems(host)).toHaveLength(0);
 
+      await vi.advanceTimersByTimeAsync(1000);
+
       // Subsequent retry via Enter still calls postcodes.io and resolves E14.
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
       await flushMicrotasks();
@@ -3486,6 +3533,8 @@ describe("LocationSearch UI", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(placeItems(host)).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1000);
 
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
       await flushMicrotasks();
@@ -3551,6 +3600,8 @@ describe("LocationSearch UI", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(placeItems(host)).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1000);
 
       // Retrying still hits postcodes.io and resolves E14.
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
@@ -4159,6 +4210,8 @@ describe("LocationSearch UI", () => {
     expect(
       placeItems(host)[0]?.querySelector(".search-result__label")?.textContent,
     ).toBe("The O2");
+
+    await vi.advanceTimersByTimeAsync(1000);
 
     // Edit to "O", then retype "O2" and wait for the uncached outcode 503.
     input.value = "O";

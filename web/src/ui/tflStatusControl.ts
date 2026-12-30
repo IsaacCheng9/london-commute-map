@@ -11,6 +11,8 @@ export interface TflStatusControlHandlers {
 
 let nextTflPopoverId = 1;
 
+const REFRESH_COOLDOWN_MS = 30_000;
+
 /**
  * Compact floating TfL live status pill and accessible popover displaying
  * per-line official TfL swatches, severity badges, disruption reasons,
@@ -30,6 +32,7 @@ export class TflStatusControl {
 
   private popoverOpen = false;
   private loading = false;
+  private cooldownTimer: ReturnType<typeof setTimeout> | null = null;
   private lastRenderedSnapshot: TflStatusSnapshot | null = null;
   private disposed = false;
 
@@ -41,7 +44,7 @@ export class TflStatusControl {
   };
 
   private readonly handleRefreshClick = (): void => {
-    if (this.loading) {
+    if (this.loading || this.cooldownTimer !== null) {
       return;
     }
     this.handlers?.onRefresh?.();
@@ -179,14 +182,42 @@ export class TflStatusControl {
     this.root.hidden = false;
   }
 
-  /** Update the Refresh button busy state without dropping keyboard focus. */
+  /**
+   * Update the Refresh button without dropping keyboard focus. Keep it off for
+   * a short time after each load so repeated clicks cannot flood TfL.
+   */
   public setLoading(loading: boolean): void {
     if (this.disposed) {
       return;
     }
+    if (this.loading && !loading) {
+      this.clearCooldown();
+      this.cooldownTimer = setTimeout(() => {
+        this.cooldownTimer = null;
+        this.renderRefreshButton();
+      }, REFRESH_COOLDOWN_MS);
+    }
     this.loading = loading;
-    this.refreshBtn.setAttribute("aria-disabled", loading ? "true" : "false");
-    this.refreshBtn.textContent = loading ? "Refreshing..." : "Refresh";
+    this.renderRefreshButton();
+  }
+
+  private renderRefreshButton(): void {
+    const coolingDown = this.cooldownTimer !== null;
+    this.refreshBtn.setAttribute(
+      "aria-disabled",
+      String(this.loading || coolingDown),
+    );
+    this.refreshBtn.textContent = this.loading ? "Refreshing..." : "Refresh";
+    this.refreshBtn.title = coolingDown
+      ? "You can refresh every 30 seconds"
+      : "";
+  }
+
+  private clearCooldown(): void {
+    if (this.cooldownTimer !== null) {
+      clearTimeout(this.cooldownTimer);
+      this.cooldownTimer = null;
+    }
   }
 
   /** Close the popover without hiding the pill. */
@@ -201,6 +232,7 @@ export class TflStatusControl {
     }
     this.disposed = true;
     this.popoverOpen = false;
+    this.clearCooldown();
     this.toggleBtn.removeEventListener("click", this.handleToggleClick);
     this.refreshBtn.removeEventListener("click", this.handleRefreshClick);
     this.doc.removeEventListener("click", this.handleOutsideClick);

@@ -3532,6 +3532,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".search-feedback").hidden).toBe(true);
 
     // Cell with all four horizons null under maxAccessMins: 15 shows "No reachable station within ...".
+    await vi.advanceTimersByTimeAsync(1000);
     searchInput.value = "SE14 5AA";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
@@ -3642,6 +3643,7 @@ describe("station access mode and max access time app wiring", () => {
     );
 
     // Present hex excluded by maxAccessMins < 30 still reports the access limit.
+    await vi.advanceTimersByTimeAsync(1000);
     searchInput.value = "SE14 5AA";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
@@ -7902,6 +7904,7 @@ describe("live TfL disruption status integration", () => {
   }
 
   beforeEach(() => {
+    vi.useFakeTimers();
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
@@ -7939,6 +7942,7 @@ describe("live TfL disruption status integration", () => {
     window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     vi.useRealTimers();
   });
 
@@ -8075,6 +8079,7 @@ describe("live TfL disruption status integration", () => {
     document.body.click();
     expect(popover.hidden).toBe(true);
 
+    vi.advanceTimersByTime(30_000);
     // Clicking Refresh triggers another TfL status fetch.
     toggleBtn.click();
     refreshBtn.click();
@@ -8276,6 +8281,7 @@ describe("live TfL disruption status integration", () => {
     };
     expect(beforeLines.features[0]?.properties.liveSeverity).toBe("severe");
 
+    vi.advanceTimersByTime(30_000);
     // Failing refresh clears stale status across pill, open inspector, and map lines.
     shouldFail = true;
     (el(".tfl-status__toggle") as HTMLButtonElement).click();
@@ -8322,6 +8328,7 @@ describe("live TfL disruption status integration", () => {
 
     const toggleBtn = el(".tfl-status__toggle") as HTMLButtonElement;
     const refreshBtn = el(".tfl-status__refresh") as HTMLButtonElement;
+    vi.advanceTimersByTime(30_000);
     toggleBtn.click();
     refreshBtn.click();
     await flushMicrotasks();
@@ -8558,6 +8565,7 @@ describe("live TfL disruption status integration", () => {
     refreshBtn.focus();
     expect(document.activeElement).toBe(refreshBtn);
 
+    vi.advanceTimersByTime(30_000);
     refreshBtn.click();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(refreshBtn.disabled).toBe(false);
@@ -8578,6 +8586,7 @@ describe("live TfL disruption status integration", () => {
     );
     await flushMicrotasks();
 
+    vi.advanceTimersByTime(30_000);
     expect(refreshBtn.disabled).toBe(false);
     expect(refreshBtn.getAttribute("aria-disabled")).toBe("false");
     expect(refreshBtn.textContent).toBe("Refresh");
