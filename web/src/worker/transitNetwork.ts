@@ -352,7 +352,7 @@ function selectNationalRailLinks(
 }
 
 /**
- * Deduplicate consecutive station pairs per canonical line, filter out rare
+ * Deduplicate consecutive station pairs per canonical line, filter out rare TfL
  * positioning-trip segments (< 5% of that line's busiest segment when another
  * line runs strictly more trips on the same station pair, or < 1% otherwise,
  * when trip counts are present), and build a compact GeoJSON overlay of kept
