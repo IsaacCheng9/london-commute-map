@@ -97,6 +97,25 @@ describe("LondonDemoEngine", () => {
     ]);
   });
 
+  // Expect the times from before Tottenham Court Road split each link, which
+  // include a 3 minute wait.
+  it.each([
+    ["camden_town", "Waterloo", -0.1143, 51.5036, 15],
+    ["bond_street", "Farringdon", -0.1053, 51.5203, 8],
+    ["oxford_circus", "Bank / Monument", -0.0886, 51.5133, 12],
+  ])("keeps the through time from %s to %s", (stationId, station, lng, lat, mins) => {
+    const { legs } = engine.explainHex(
+      engine.getStationHex(stationId)!,
+      "scheduled",
+      "morning",
+      { lng, lat, label: station },
+      null,
+    );
+    expect(legs.map((leg) => [leg.toStop, leg.durationMins])).toEqual([
+      [station, mins],
+    ]);
+  });
+
   it("maintains Scheduled <= P50 <= P90 monotonicity across all office hubs", () => {
     expect(engine.getHexCount()).toBeGreaterThan(500);
 

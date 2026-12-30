@@ -6566,7 +6566,16 @@ describe("routerWorker message handler", () => {
     expect(exp1.neighbourhood?.no2Ugm3).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.pm25Ugm3).toBeGreaterThan(0);
     expect(exp1.quickTrips).toEqual(exp2.quickTrips);
-    expect(exp1.quickTrips?.sohoP90Mins).toBeGreaterThan(0);
+    const p90To = (hubId: string) =>
+      demo.explainHex(
+        claphamHex,
+        "p90",
+        "morning",
+        hubToPinInput(getOfficeHub(hubId)),
+        null,
+      ).p90Mins;
+    expect(exp1.quickTrips?.sohoP90Mins).toBe(p90To("soho"));
+    expect(p90To("soho")).not.toBe(p90To("mayfair"));
     expect(exp1.quickTrips?.heathrowP90Mins).toBeGreaterThan(0);
   });
 
