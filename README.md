@@ -69,7 +69,7 @@ Most commute maps assume every train runs on time. This one models what happens 
 
 ## How Commute Times Are Calculated
 
-Every hexagon on the map is an [H3 resolution-9](https://h3geo.org) cell (roughly 350 m across). Each door-to-door commute time adds station access, station entry/exit, and transit/transfer time, then applies a direct-walk cap and delay simulation. At the workplace end, preset offices finish at the station entrance, while dropped pins also add the walk from the nearest station to the pin:
+Every hexagon on the map is an [H3 resolution-9](https://h3geo.org) cell (roughly 350 m across). Each door-to-door commute time adds station access, station entry/exit, and transit/transfer time, then simulates delays and caps the result with a direct walk where that is quicker. At the workplace end, preset offices finish at the station entrance, while dropped pins also add the walk from the nearest station to the pin:
 
 1. **Home to station** – the data pipeline runs shortest-path searches over OpenStreetMap footpaths at 4.8 km/h (up to 30 minutes) and cycleways at 15 km/h plus a 2-minute lock/unlock allowance (up to 30 minutes), recording the fastest access time from every rail station to each nearby hexagon. Bus stops are grouped into H3 resolution-9 clusters with 2-minute access inside the cluster's own hexagon and 4-minute access to its immediate neighbours.
 2. **Station entry and exit** – published timetables only measure platform-to-platform train times, so the pipeline adds realistic street-to-platform times at each end:
@@ -88,7 +88,7 @@ Every hexagon on the map is an [H3 resolution-9](https://h3geo.org) cell (roughl
    | Shared-platform lines | No walking transfer between Circle, District, Hammersmith & City and Metropolitan lines |
    | Same-stop connection buffer | Minimum `1 min` between rail services; `3 min` when either leg is a bus |
    | Cross-station walk (up to 500 m) | Walk at 4.8 km/h with a 1.3x street detour, plus `4 min` when changing trains (or platform access time when entering or leaving) |
-   | Bus transfers | Bus-to-rail within 400 m (minimum `2 min`); bus-to-bus within 300 m (minimum `4 min`) |
+   | Bus transfers | Bus-to-rail within 400 m (minimum `2 min` to the entrance, plus platform access time); bus-to-bus within 300 m (minimum `4 min`) |
 4. **Direct-walk cap** – a door-to-door walk from the hexagon to the workplace is estimated from straight-line distance times a 1.3x street detour at 4.8 km/h. Whenever that walk is 30 minutes or less, it caps the reported commute time so nearby areas never show a slower transit route; walks up to 35 minutes also appear as a walk-only alternative in the journey card.
 5. **Typical day (`P50`), bad day (`P90`) and Saturday late night** – for weekday views, the engine replays the timetable with seeded random delays and cancellations (`Xoshiro256**` seeded via `SplitMix64` from fixed seed `42` so results are repeatable) – 50 draws for rail-only queries and 25 draws when buses are enabled – and takes the median (`P50`) and 90th percentile (`P90`). Delays on services sharing a delay profile are correlated (`rho = 0.75`) so a disrupted line slows consecutive trains together instead of letting passengers jump onto an on-time train two minutes later, while individual cancellations stay independent per trip. Saturday late night shows the scheduled journey home from the workplace, and enabling a second workplace scores each hexagon by the longer of the two commutes.
 
@@ -188,7 +188,7 @@ uv run commute-etl snapshot build \
   --out-dir ../data/snapshot
 ```
 
-You can also enable cycling (`--build-cycles`), buses (`--build-buses`), street crime (`--build-crime`), neighbourhood data (`--build-neighbourhood`) or run each stage separately. To test the resulting folder in the map locally, serve `data/snapshot` alongside the compiled WASM files from Step 2 (or point `VITE_WASM_URL` at them) and start `web/` with `VITE_SNAPSHOT_BASE_URL`. See the [data pipeline guide](etl/README.md) for all commands, options and which workflows need API keys.
+You can also enable cycling (`--build-cycles`), buses (`--build-buses`), street crime (`--build-crime`), neighbourhood data (`--build-neighbourhood`) or run each stage separately. Without delay or housing inputs, `delays.bin` and `rents.bin` are valid but empty; pass delay or housing files to `snapshot build` for P50/P90 and rents, and `--neighbourhood-onspd` for the postcode-based neighbourhood data. To test the resulting folder in the map locally, serve `data/snapshot` alongside the compiled WASM files from Step 2 (or point `VITE_WASM_URL` at them) and start `web/` with `VITE_SNAPSHOT_BASE_URL`. See the [data pipeline guide](etl/README.md) for all commands, options and which workflows need API keys.
 
 ### 4. Tests and Checks
 
