@@ -49,6 +49,7 @@ function makeViewState(
     mode: "p90",
     satLateDepartMins: 1410,
     maxCutoffMins: 60,
+    maxChanges: null,
     maxRentGbp: null,
     rentBedrooms: "1bed",
     coupleMode: false,

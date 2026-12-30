@@ -453,6 +453,16 @@ describe("LondonDemoEngine", () => {
       expect(cellsWith()).toEqual(any);
     }
 
+    // Keep a slower way to a station that needs fewer rides, as only that one
+    // can finish this route within the limit.
+    const liverpoolStreet = hubToPinInput(getOfficeHub("liverpool_street"));
+    const viaBromleySouth = engine.explainHex(
+      ...(["89194ad0d3bffff", "p90", "morning", liverpoolStreet, null] as const),
+      ...([undefined, undefined, undefined, [], 1] as const),
+    );
+    expect(viaBromleySouth.scheduledMins).toBe(71);
+    expect(countRides(viaBromleySouth.legs)).toBe(2);
+
     // Say why an area has no route, and leave occasional quick trips alone.
     const home = engine.getStationHex("hatfield")!;
     const explain = (maxChanges: 0 | null) =>

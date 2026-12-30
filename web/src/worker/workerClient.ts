@@ -203,7 +203,7 @@ export class RouterWorkerClient {
     readonly satLateDepartMins?: number;
     readonly accessMode?: AccessMode;
     readonly maxAccessMins?: number;
-    readonly maxChanges?: MaxChanges;
+    readonly maxChanges: MaxChanges;
     readonly includeBuses?: boolean;
     readonly quickTripPlaces?: readonly PinInput[];
   }): Promise<HexExplanation> {

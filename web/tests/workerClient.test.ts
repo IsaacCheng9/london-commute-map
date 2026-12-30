@@ -188,6 +188,7 @@ describe("RouterWorkerClient", () => {
       trip: "morning",
       pinA: hubToPinInput(kingsCross),
       pinB: null,
+      maxChanges: null,
     });
 
     port.emitError("Worker script failed to load");
@@ -282,6 +283,7 @@ describe("RouterWorkerClient", () => {
         trip: "morning",
         pinA: hubToPinInput(kingsCross),
         pinB: null,
+        maxChanges: null,
         includeBuses: false,
       })
       .catch(() => {});

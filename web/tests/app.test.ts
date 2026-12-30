@@ -9387,6 +9387,38 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
 
+  it("uses the limit on changes in the comparison, Top areas and Copy MD", async () => {
+    const hexes = [h3Index, secondH3Index];
+    window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", hexes);
+    for (const id of hexes) {
+      const request = next("EXPLAIN_HEX");
+      expect([request.h3Index, request.maxChanges]).toEqual([id, 1]);
+      const { mode, trip, pinA, pinB } = request;
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: request.requestId,
+        explanation: engine.explainHex(id, mode, trip, pinA, pinB),
+      });
+    }
+
+    expect(el(".shortlist-drawer__subtitle").textContent).toContain(
+      "Up to 1 change",
+    );
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    el('[data-shortlist-export="markdown"]').click();
+    expect(writeText.mock.calls[0]![0].split("\n")[0]).toContain(
+      "Up to 1 change",
+    );
+  });
+
   it("applies a saved Saturday search, then restores the kind of day before it", async () => {
     await import("../src/main");
     const { requestId } = next("INIT");

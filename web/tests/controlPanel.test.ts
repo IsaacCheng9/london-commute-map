@@ -1143,8 +1143,13 @@ describe("ControlPanel mobile bottom sheet", () => {
     panel.update({ ...state, maxChanges: 1 }, EMPTY_SUMMARY);
     expect(changes.value).toBe("1");
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Up to 1 change",
+      "King's Cross \u00b7 \u22641 change \u00b7 P90 \u00b7 60m",
     );
+    panel.update({ ...state, maxChanges: 0 }, EMPTY_SUMMARY);
+    expect(Array.from(summaryEl.children, (part) => part.textContent)).toEqual([
+      "King's Cross",
+      " \u00b7 Direct \u00b7 P90 \u00b7 60m",
+    ]);
     panel.update(state, EMPTY_SUMMARY);
     expect(changes.selectedOptions[0]!.text).toBe("Any");
 

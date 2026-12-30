@@ -122,7 +122,7 @@ export interface ShortlistPanelViewState {
   readonly mode: ReliabilityMode;
   readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
-  readonly maxChanges?: MaxChanges;
+  readonly maxChanges: MaxChanges;
   readonly maxRentGbp: number | null;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k?: number | null;
@@ -1235,7 +1235,7 @@ export class ShortlistPanel {
       formatRentBedroomShortLabel(this.view.rentBedrooms),
       `\u2264${this.view.maxCutoffMins}m`,
     ];
-    if (this.view.maxChanges != null) {
+    if (this.view.maxChanges !== null) {
       parts.push(formatMaxChanges(this.view.maxChanges));
     }
     if (this.view.maxRentGbp !== null) {

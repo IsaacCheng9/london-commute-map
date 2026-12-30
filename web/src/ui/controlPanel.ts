@@ -43,7 +43,6 @@ import {
   RENT_BEDROOM_BANDS,
   SAT_LATE_DEPART_OPTIONS,
   formatClockMins,
-  formatMaxChanges,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
@@ -125,21 +124,22 @@ const TRIP_OPTIONS: readonly (readonly [WeekdayTrip | "sat_late", string])[] = [
   ["sat_late", "Home late on Saturday"],
 ];
 
-function formatMobileSummary(state: AppState): string {
+/** Return the workplace, which shortens first on phones, and the settings. */
+function formatMobileSummary(state: AppState): [string, string] {
   const workplace = state.coupleMode
     ? "2 workplaces"
     : state.pinA.label.trim() || "Workplace";
   const horizon = formatReliabilityLabel(state.mode, state);
-  const changes =
-    state.maxChanges === null
-      ? ""
-      : ` \u00b7 ${formatMaxChanges(state.maxChanges)}`;
-  const base = `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m${changes}`;
+  // Keep this short and first, so that phones never cut it off.
+  const changes = { 0: "Direct", 1: "\u22641 change", 2: "\u22642 changes" };
+  const limit =
+    state.maxChanges === null ? "" : ` \u00b7 ${changes[state.maxChanges]}`;
+  const base = `${limit} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
   const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
   const maxAccessChanged =
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins;
   if (!accessChanged && !maxAccessChanged) {
-    return base;
+    return [workplace, base];
   }
   if (maxAccessChanged) {
     const unit =
@@ -148,10 +148,10 @@ function formatMobileSummary(state: AppState): string {
         : state.accessMode === "both"
           ? "walk/cycle"
           : "walk";
-    return `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`;
+    return [workplace, `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`];
   }
   const modeLabel = state.accessMode === "cycle" ? "Cycle" : "Walk/Cycle";
-  return `${base} \u00b7 ${modeLabel}`;
+  return [workplace, `${base} \u00b7 ${modeLabel}`];
 }
 
 function findTouchById(
@@ -409,7 +409,7 @@ export class ControlPanel {
 
     this.mobileSummaryEl = document.createElement("span");
     this.mobileSummaryEl.className = "mobile-toggle-summary";
-    this.mobileSummaryEl.textContent = formatMobileSummary(DEFAULT_APP_STATE);
+    this.mobileSummaryEl.innerHTML = "<span></span><span></span>";
 
     // Show the home settings too where the folded bar has room for them.
     this.homeSummaryEl = document.createElement("span");
@@ -1322,7 +1322,9 @@ export class ControlPanel {
       this.toggleLabelEl.textContent = "Filters";
       this.sheetToggleBtn.removeAttribute("aria-label");
     }
-    this.mobileSummaryEl.textContent = formatMobileSummary(state);
+    formatMobileSummary(state).forEach((text, index) => {
+      this.mobileSummaryEl.children[index]!.textContent = text;
+    });
     this.homeSummaryEl.textContent = `\u00a0\u00b7 ${formatRentBedroomShortLabel(state.rentBedrooms)}${
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP
         ? ` \u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}`
