@@ -160,6 +160,11 @@ function bootstrap(): void {
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
+  interface SelectHexOptions {
+    readonly focusInspectorOnNarrow?: boolean;
+    readonly focusInspectorClose?: boolean;
+  }
+
   let routingReady = false;
   let revision = 0;
   let isochroneRevision = 0;
@@ -169,6 +174,10 @@ function bootstrap(): void {
   let selectedExplainSeq = 0;
   let activeSelectedExplainSeq: number | null = null;
   let selectedExplanationRevision: number | null = null;
+  let pendingSelectionFocus: {
+    readonly hexId: string;
+    readonly options: SelectHexOptions;
+  } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   const workerClient = new RouterWorkerClient();
 
@@ -176,6 +185,7 @@ function bootstrap(): void {
     if (!isMobileViewport() || state.selectedHexId === null) {
       return;
     }
+    pendingSelectionFocus = null;
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
@@ -186,6 +196,7 @@ function bootstrap(): void {
     const focusInInspector =
       document.activeElement instanceof Node &&
       inspectorEl.contains(document.activeElement);
+    pendingSelectionFocus = null;
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
@@ -1017,6 +1028,7 @@ function bootstrap(): void {
     ) {
       return;
     }
+    pendingSelectionFocus = null;
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
@@ -1354,12 +1366,16 @@ function bootstrap(): void {
 
   async function recomputeIsochrone(options?: {
     readonly silent?: boolean;
+    readonly preservePendingFocus?: boolean;
   }): Promise<void> {
     if (!routingReady) {
       refreshControlPanel();
       return;
     }
     const silent = options?.silent === true;
+    if (!silent && options?.preservePendingFocus !== true) {
+      pendingSelectionFocus = null;
+    }
     const current = ++revision;
     isochroneInFlight = true;
     comparisonExplainSeq += 1;
@@ -1405,14 +1421,7 @@ function bootstrap(): void {
       isochroneInFlight = false;
       isochroneRevision = current;
       hasValidIsochrone = true;
-      const currentComparedExplanations: Record<string, HexExplanation> = {};
-      for (const [id, exp] of Object.entries(state.comparedExplanations)) {
-        if (comparedExplanationRevisions.get(id) === current) {
-          currentComparedExplanations[id] = exp;
-        } else {
-          comparedExplanationRevisions.delete(id);
-        }
-      }
+      comparedExplanationRevisions.clear();
       const explanationStale =
         state.explanation !== null && selectedExplanationRevision !== current;
       setState({
@@ -1423,7 +1432,7 @@ function bootstrap(): void {
         resolvedPinB: result.pinB,
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
-        comparedExplanations: currentComparedExplanations,
+        comparedExplanations: {},
         ...(explanationStale ? { explanation: null } : {}),
         loading: false,
         routingError: undefined,
@@ -1447,14 +1456,22 @@ function bootstrap(): void {
       if (state.selectedHexId) {
         if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
           explainingSelected = true;
-          void selectHex(state.selectedHexId);
+          const deferredFocusOptions =
+            pendingSelectionFocus?.hexId === state.selectedHexId
+              ? pendingSelectionFocus.options
+              : undefined;
+          pendingSelectionFocus = null;
+          void selectHex(state.selectedHexId, deferredFocusOptions);
         } else if (!(state.busesLoading && state.includeBuses)) {
+          pendingSelectionFocus = null;
           setState({ selectedHexId: null, explanation: null });
           mapController.setSelectedHex(null);
           mapController.setRouteOverlay(null);
           inspectorCard.hide();
           refreshControlPanel();
         }
+      } else {
+        pendingSelectionFocus = null;
       }
       if (!explainingSelected && state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
@@ -1464,6 +1481,7 @@ function bootstrap(): void {
         return;
       isochroneInFlight = false;
       hasValidIsochrone = false;
+      pendingSelectionFocus = null;
       const preserveSelectedHex = state.busesLoading && state.includeBuses;
       setState({
         loading: false,
@@ -1537,12 +1555,7 @@ function bootstrap(): void {
   }
 
   function focusInspectorCloseIfEligible(
-    options:
-      | {
-          readonly focusInspectorOnNarrow?: boolean;
-          readonly focusInspectorClose?: boolean;
-        }
-      | undefined,
+    options: SelectHexOptions | undefined,
     shortlistFocusEligible: boolean,
     comparisonFocusEligible: boolean,
   ): void {
@@ -1562,13 +1575,14 @@ function bootstrap(): void {
 
   async function selectHex(
     h3Index: string,
-    options?: {
-      readonly focusInspectorOnNarrow?: boolean;
-      readonly focusInspectorClose?: boolean;
-    },
+    options?: SelectHexOptions,
   ): Promise<void> {
     if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
       return;
+    pendingSelectionFocus =
+      options?.focusInspectorOnNarrow || options?.focusInspectorClose
+        ? { hexId: h3Index, options }
+        : null;
     // Recompute instead of explaining against stale cells when a silent refresh is pending or failed.
     if (isochroneRevision !== revision) {
       setState({
@@ -1581,7 +1595,7 @@ function bootstrap(): void {
       if (isochroneInFlight) {
         refreshControlPanel();
       } else {
-        void recomputeIsochrone();
+        void recomputeIsochrone({ preservePendingFocus: true });
       }
       return;
     }
@@ -1600,13 +1614,17 @@ function bootstrap(): void {
       coupleMode,
       resolvedPinA,
     } = state;
-    if (!resolvedPinA) return;
+    if (!resolvedPinA) {
+      pendingSelectionFocus = null;
+      return;
+    }
 
     const cachedCompared =
       comparedExplanationRevisions.get(h3Index) === current
         ? state.comparedExplanations[h3Index]
         : undefined;
     if (cachedCompared) {
+      pendingSelectionFocus = null;
       selectedExplainSeq += 1;
       activeSelectedExplainSeq = null;
       selectedExplanationRevision = current;
@@ -1666,6 +1684,7 @@ function bootstrap(): void {
         includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
+      pendingSelectionFocus = null;
       if (activeSelectedExplainSeq === explainSeq) {
         activeSelectedExplainSeq = null;
       }
@@ -1713,6 +1732,7 @@ function bootstrap(): void {
         error instanceof SupersededRequestError
       )
         return;
+      pendingSelectionFocus = null;
       if (activeSelectedExplainSeq === explainSeq) {
         activeSelectedExplainSeq = null;
       }

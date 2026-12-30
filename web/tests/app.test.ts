@@ -4908,6 +4908,744 @@ describe("station access mode and max access time app wiring", () => {
     expect(el('tr[data-metric="p90"] td').textContent).toBe("31 min");
   });
 
+  it("defers comparison column selection during in-flight BUSES_READY refresh, preserves keyboard focus intent, and syncs refreshed values", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Resolve initial rail-only comparison explanations for both pinned hexes.
+    const railCompReqA = next("EXPLAIN_HEX");
+    const railExpA = {
+      ...engine.explainHex(
+        railCompReqA.h3Index,
+        railCompReqA.mode,
+        railCompReqA.trip,
+        railCompReqA.pinA,
+        railCompReqA.pinB,
+      ),
+      p90Mins: 48,
+    };
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railCompReqA.requestId,
+      explanation: railExpA,
+    });
+    const railCompReqB = next("EXPLAIN_HEX");
+    const railExpB = {
+      ...engine.explainHex(
+        railCompReqB.h3Index,
+        railCompReqB.mode,
+        railCompReqB.trip,
+        railCompReqB.pinA,
+        railCompReqB.pinB,
+      ),
+      p90Mins: 52,
+    };
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: railCompReqB.requestId,
+      explanation: railExpB,
+    });
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Open the inspector on the first pinned hex so we can verify stale inspector hides on deferred switch.
+    const firstHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[0]!;
+    firstHeaderBtn.click();
+    expect(el("#inspector-card").hidden).toBe(false);
+
+    // BUSES_READY triggers a single silent COMPUTE_ISOCHRONE (in flight while stale rail cells remain).
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+
+    // Focus and activate the second pinned column while the bus refresh is still in flight.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    // Must NOT fire a duplicate COMPUTE_ISOCHRONE or premature EXPLAIN_HEX, and must hide stale inspector.
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Resolve the single in-flight bus isochrone with refreshed P90 values (43 min and 38 min).
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells
+          .filter(
+            (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+          )
+          .map((cell) => ({
+            ...cell,
+            p90Mins: cell.h3Index === h3Index ? 43 : 38,
+          })),
+      },
+    });
+
+    // Selected second hex is explained first, then the remaining pinned comparison hex refreshes.
+    const busSelectedExplain = next("EXPLAIN_HEX");
+    expect(busSelectedExplain.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busSelectedExplain.requestId,
+      explanation: {
+        ...railExpB,
+        p90Mins: 38,
+      },
+    });
+
+    // Inspector opens with refreshed P90 and receives the deferred keyboard focus transfer.
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").textContent).toContain("38 min");
+    expect(document.activeElement).toBe(
+      document.querySelector(".inspector-card__close"),
+    );
+
+    const busFirstExplain = next("EXPLAIN_HEX");
+    expect(busFirstExplain.h3Index).toBe(h3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busFirstExplain.requestId,
+      explanation: {
+        ...railExpA,
+        p90Mins: 43,
+      },
+    });
+
+    // Comparison tray and inspector show consistent refreshed bus-enabled values.
+    const p90Cells = Array.from(
+      document.querySelectorAll<HTMLTableCellElement>(
+        'tr[data-metric="p90"] td',
+      ),
+    ).map((td) => td.textContent);
+    expect(p90Cells).toEqual(["43 min", "38 min"]);
+  });
+
+  it("does not steal focus when a user moves focus elsewhere during a deferred comparison selection", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Resolve initial comparison explanations.
+    for (const _ of [0, 1]) {
+      const req = next("EXPLAIN_HEX");
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    // User moves focus into the control panel before the silent refresh finishes.
+    const controlBtn = el(
+      "#control-panel button:not([disabled])",
+    ) as HTMLButtonElement;
+    controlBtn.focus();
+    expect(document.activeElement).toBe(controlBtn);
+
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const busSelectedExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busSelectedExplain.requestId,
+      explanation: engine.explainHex(
+        busSelectedExplain.h3Index,
+        busSelectedExplain.mode,
+        busSelectedExplain.trip,
+        busSelectedExplain.pinA,
+        busSelectedExplain.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(controlBtn);
+  });
+
+  it("preserves keyboard focus intent across recovery recomputation after a failed silent BUSES_READY refresh", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Resolve initial rail-only comparison explanations for both pinned hexes.
+    for (const _ of [0, 1]) {
+      const req = next("EXPLAIN_HEX");
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Trigger silent BUSES_READY refresh and fail it so isochroneRevision !== revision with isochroneInFlight === false.
+    await reply({ type: "BUSES_READY", available: true });
+    const failedBusIsoReq = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: failedBusIsoReq.payload.requestId,
+      message: "Bus refresh failed",
+    });
+
+    // Focus and activate the second comparison column to trigger recovery recomputation.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    const recoveryIsoReq = next("COMPUTE_ISOCHRONE");
+    expect(requests).toHaveLength(0);
+
+    // Resolve the recovery isochrone and the resulting explanation for secondH3Index.
+    const recoveryIsoResult = engine.computeIsochrone(recoveryIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...recoveryIsoResult,
+        requestId: recoveryIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: recoveryIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const recoveryExplain = next("EXPLAIN_HEX");
+    expect(recoveryExplain.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: recoveryExplain.requestId,
+      explanation: engine.explainHex(
+        recoveryExplain.h3Index,
+        recoveryExplain.mode,
+        recoveryExplain.trip,
+        recoveryExplain.pinA,
+        recoveryExplain.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+  });
+
+  it("preserves narrow/mobile shortlist deferred focus intent during an in-flight BUSES_READY refresh", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    port = new TestWorker();
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Open the mobile shortlist sheet before delivering BUSES_READY.
+    const shortlistChip = el(
+      '[data-mobile-chip="shortlist"]',
+    ) as HTMLButtonElement;
+    shortlistChip.click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+
+    // Deliver BUSES_READY(true) so a silent COMPUTE_ISOCHRONE is in flight.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+
+    // Focus and activate a shortlist row while the silent refresh is in flight.
+    const row = el(".shortlist-row") as HTMLButtonElement;
+    row.focus();
+    row.click();
+
+    // Must not send a premature EXPLAIN_HEX or duplicate COMPUTE_ISOCHRONE.
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Resolve the in-flight bus isochrone and the resulting EXPLAIN_HEX.
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const busExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: busExplain.requestId,
+      explanation: engine.explainHex(
+        busExplain.h3Index,
+        busExplain.mode,
+        busExplain.trip,
+        busExplain.pinA,
+        busExplain.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+  });
+
+  it("preserves keyboard focus intent when BUSES_READY interrupts an in-flight EXPLAIN_HEX from comparison selection", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Leave the second comparison column uncached so selecting it sends EXPLAIN_HEX immediately.
+    const initialCompReqA = next("EXPLAIN_HEX");
+    expect(initialCompReqA.h3Index).toBe(h3Index);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Focus and click the second comparison column while isochroneRevision === revision.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    const staleExplainReq = next("EXPLAIN_HEX");
+    expect(staleExplainReq.h3Index).toBe(secondH3Index);
+
+    // Deliver BUSES_READY(true) while that EXPLAIN_HEX is still in flight.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+
+    // Resolve the now-stale EXPLAIN_HEX; inspector stays hidden and focus intent survives.
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: staleExplainReq.requestId,
+      explanation: engine.explainHex(
+        staleExplainReq.h3Index,
+        staleExplainReq.mode,
+        staleExplainReq.trip,
+        staleExplainReq.pinA,
+        staleExplainReq.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // Resolve the bus COMPUTE_ISOCHRONE and the refreshed EXPLAIN_HEX.
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const refreshedExplainReq = next("EXPLAIN_HEX");
+    expect(refreshedExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplainReq.requestId,
+      explanation: engine.explainHex(
+        refreshedExplainReq.h3Index,
+        refreshedExplainReq.mode,
+        refreshedExplainReq.trip,
+        refreshedExplainReq.pinA,
+        refreshedExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+  });
+
+  it("clears pending selection focus after a cached comparison selection completes before BUSES_READY", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Populate comparedExplanations for both pinned hexes so selecting the second column uses the cached path.
+    for (const _ of [0, 1]) {
+      const req = next("EXPLAIN_HEX");
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: req.requestId,
+        explanation: engine.explainHex(
+          req.h3Index,
+          req.mode,
+          req.trip,
+          req.pinA,
+          req.pinB,
+        ),
+      });
+    }
+    expect(requests).toHaveLength(0);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Select the second comparison column; cached path opens the inspector and moves focus immediately.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // Move focus back onto a button inside #comparison-panel so isFocusEligible(comparisonEl) is true.
+    const comparisonCloseBtn = el(
+      ".comparison-tray__close",
+    ) as HTMLButtonElement;
+    comparisonCloseBtn.focus();
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+
+    // Deliver BUSES_READY(true) and resolve the silent bus isochrone and refreshed explanation.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const refreshedExplainReq = next("EXPLAIN_HEX");
+    expect(refreshedExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplainReq.requestId,
+      explanation: engine.explainHex(
+        refreshedExplainReq.h3Index,
+        refreshedExplainReq.mode,
+        refreshedExplainReq.trip,
+        refreshedExplainReq.pinA,
+        refreshedExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+    expect(document.activeElement).not.toBe(el(".inspector-card__close"));
+  });
+
+  it("clears pending selection focus after a fetched comparison selection completes before BUSES_READY", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    port = new TestWorker();
+    window.history.replaceState(
+      null,
+      "",
+      `/?cmp=${h3Index},${secondH3Index}`,
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+    });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    // Leave the second comparison column uncached so selecting it fetches via EXPLAIN_HEX.
+    const initialCompReqA = next("EXPLAIN_HEX");
+    expect(initialCompReqA.h3Index).toBe(h3Index);
+    expect(requests).toHaveLength(0);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    // Select the second comparison column and resolve its EXPLAIN_HEX to complete the selection.
+    const secondHeaderBtn = document.querySelectorAll<HTMLButtonElement>(
+      ".comparison-col__select",
+    )[1]!;
+    secondHeaderBtn.focus();
+    secondHeaderBtn.click();
+
+    const selectExplainReq = next("EXPLAIN_HEX");
+    expect(selectExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: selectExplainReq.requestId,
+      explanation: engine.explainHex(
+        selectExplainReq.h3Index,
+        selectExplainReq.mode,
+        selectExplainReq.trip,
+        selectExplainReq.pinA,
+        selectExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(el(".inspector-card__close"));
+
+    // Consume the follow-up comparison explanation queued for the first pinned hex.
+    const followUpCompReqA = next("EXPLAIN_HEX");
+    expect(followUpCompReqA.h3Index).toBe(h3Index);
+
+    // Move focus back onto a button inside #comparison-panel so isFocusEligible(comparisonEl) is true.
+    const comparisonCloseBtn = el(
+      ".comparison-tray__close",
+    ) as HTMLButtonElement;
+    comparisonCloseBtn.focus();
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+
+    // Deliver BUSES_READY(true) and resolve the silent bus isochrone and refreshed explanation.
+    await reply({ type: "BUSES_READY", available: true });
+    const busIsoReq = next("COMPUTE_ISOCHRONE");
+    const busIsoResult = engine.computeIsochrone(busIsoReq.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...busIsoResult,
+        requestId: busIsoReq.payload.requestId,
+        engineSource: "wasm",
+        cells: busIsoResult.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    const refreshedExplainReq = next("EXPLAIN_HEX");
+    expect(refreshedExplainReq.h3Index).toBe(secondH3Index);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: refreshedExplainReq.requestId,
+      explanation: engine.explainHex(
+        refreshedExplainReq.h3Index,
+        refreshedExplainReq.mode,
+        refreshedExplainReq.trip,
+        refreshedExplainReq.pinA,
+        refreshedExplainReq.pinB,
+      ),
+    });
+
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(document.activeElement).toBe(comparisonCloseBtn);
+    expect(document.activeElement).not.toBe(el(".inspector-card__close"));
+  });
+
   it("defers absent bus-only ?cmp= hexes while buses are loading and explains them after BUSES_READY", async () => {
     vi.resetModules();
     requests.length = 0;

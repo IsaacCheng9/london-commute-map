@@ -1030,6 +1030,62 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     );
   });
 
+  it("matches leg delay-profile tooltip granularity to National Rail, bus, and TfL rail modes", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({
+        scheduledMins: 34,
+        p50Mins: 36,
+        p90Mins: 42,
+        legs: [
+          {
+            routeName: "Great Northern",
+            mode: "national_rail",
+            fromStop: "Hatfield",
+            toStop: "Finsbury Park",
+            durationMins: 18,
+            cancelRatePct: 2.0,
+            p90DelayMins: 6,
+          },
+          {
+            routeName: "Bus 29",
+            mode: "bus",
+            fromStop: "Finsbury Park",
+            toStop: "Camden Town",
+            durationMins: 10,
+            cancelRatePct: 3.5,
+            p90DelayMins: 5,
+          },
+          {
+            routeName: "DLR",
+            mode: "dlr",
+            fromStop: "Bank",
+            toStop: "Cutty Sark",
+            durationMins: 14,
+            cancelRatePct: 1.0,
+            p90DelayMins: 2,
+          },
+        ],
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+
+    const tooltips = Array.from(
+      container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
+    ).map((node) => node.title);
+    expect(tooltips).toEqual([
+      "Service-level single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+      "Network-level bus delay profile; journey P90 can be lower when backup lines or routes exist",
+      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+    ]);
+  });
+
   it("appends cushioned-delay clarifying note only when single-pin weekday driver leg rounded P90 exceeds journey P90 spread", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
