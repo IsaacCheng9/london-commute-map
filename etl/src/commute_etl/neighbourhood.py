@@ -340,6 +340,9 @@ _MAX_PRIMARY_START_AGE = 7
 _SIXTH_FORM_START_AGE = 16
 _USUAL_SECONDARY_START_AGE = 11
 _OFSTED_PLACEMENT_PHASES = frozenset({"special", "alternative provision"})
+_OFSTED_PHASES = _OFSTED_PLACEMENT_PHASES | {"nursery", "primary", "secondary"}
+# A cut-off file can keep enough London schools, so count all 21,920 rows too.
+_MIN_NEWEST_OFSTED_ROWS = 20_000
 # The November 2026 file has 4,587 schools, of which the rarest kind,
 # Outstanding, has 765. Far fewer means the layout changed.
 _MIN_NEWEST_SCHOOLS = 4000
@@ -1845,8 +1848,9 @@ def _parse_ofsted_csv_file(
             ungraded_idx,
             postcode_idx,
             phase_idx,
+            name_idx,
         ):
-            raise ValueError("missing a rating, school type or postcode column")
+            raise ValueError("missing a rating, type, name or postcode column")
 
         if (
             lat_idx is None
@@ -1862,7 +1866,10 @@ def _parse_ofsted_csv_file(
         def _cell(row: Sequence[str], idx: int | None) -> str | None:
             return row[idx] if idx is not None and idx < len(row) else None
 
-        for row in reader:
+        rows = list(reader)
+        if newest and len(rows) < _MIN_NEWEST_OFSTED_ROWS:
+            raise ValueError(f"has only {len(rows)} rows")
+        for row in rows:
             judgements = (
                 _cell(row, overall_idx),
                 _cell(row, quality_idx),
@@ -1881,6 +1888,9 @@ def _parse_ofsted_csv_file(
             if not (good or expected):
                 continue
             phase = _norm_ofsted_val(_cell(row, phase_idx))
+            # A renamed type could bring back schools that should not count.
+            if newest and phase not in _OFSTED_PHASES:
+                raise ValueError(f"has an unknown school type: {phase!r}")
             # Most children cannot choose these, such as a hospital's school.
             if phase in _OFSTED_PLACEMENT_PHASES:
                 continue

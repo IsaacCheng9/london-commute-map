@@ -132,9 +132,9 @@ def test_ignores_links_to_other_sites(link: str) -> None:
 _FULL_OFSTED_CSV = (
     "Postcode,Latitude,Longitude,Latest OEIF quality of education,"
     "Curriculum and teaching,Ungraded inspection overall outcome,"
-    "Ofsted phase,Statutory lowest age\n"
-    "N1C 4AG,51.53,-0.12,1,Exceptional,School remains Outstanding,Primary,4\n"
-    "N1C 4AG,51.53,-0.12,1,Exceptional,School remains Outstanding,Secondary,11\n"
+    "Ofsted phase,Statutory lowest age,School name\n"
+    "N1C 4AG,51.53,-0.12,1,Exceptional,School remains Outstanding,Primary,4,A\n"
+    "N1C 4AG,51.53,-0.12,1,Exceptional,School remains Outstanding,Secondary,11,B\n"
 )
 
 
@@ -147,12 +147,14 @@ _FULL_OFSTED_CSV = (
         "Ungraded inspection overall outcome",
         "Ofsted phase",
         "Statutory lowest age",
+        "School name",
     ],
 )
 def test_a_new_ofsted_file_needs_every_column(
     column: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reject a renamed column, which would quietly leave out some schools."""
+    """Reject a renamed column, which would quietly lose schools or names."""
+    monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_OFSTED_ROWS", 2)
     monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS", 0)
     monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS_PER_KIND", 0)
     path = tmp_path / "ofsted.csv"
@@ -169,11 +171,30 @@ def test_a_new_ofsted_file_needs_enough_schools_of_each_kind(
     schools: int, per_kind: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reject two schools when three, or two of each type, are needed."""
+    monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_OFSTED_ROWS", 2)
     monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS", schools)
     monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS_PER_KIND", per_kind)
     path = tmp_path / "ofsted.csv"
     path.write_text(_FULL_OFSTED_CSV, encoding="utf-8")
     with pytest.raises(ValueError, match="has only 2 schools"):
+        load_ofsted_schools(path, newest=True)
+
+
+@pytest.mark.parametrize(
+    ("rows", "phase", "problem"),
+    [(3, "Secondary", "only 2 rows"), (2, "Special school", "unknown school type")],
+)
+def test_a_new_ofsted_file_needs_every_row_and_known_types(
+    rows: int, phase: str, problem: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a cut-off file, or a type that may stand for special schools."""
+    monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_OFSTED_ROWS", rows)
+    monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS", 0)
+    monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS_PER_KIND", 0)
+    path = tmp_path / "ofsted.csv"
+    path.write_text(_FULL_OFSTED_CSV.replace("Secondary", phase), encoding="utf-8")
+    assert load_ofsted_schools(path)
+    with pytest.raises(ValueError, match=problem):
         load_ofsted_schools(path, newest=True)
 
 
@@ -285,10 +306,10 @@ _ONSPD_CSV = (
     b"N1C 4AH,51.5308,-0.1238,E09000007,202601\n"
 )
 _OFSTED_CSV = (
-    b"URN,Postcode,Latest OEIF quality of education,Ofsted phase,"
+    b"URN,School name,Postcode,Latest OEIF quality of education,Ofsted phase,"
     b"Statutory lowest age,Curriculum and teaching,"
     b"Ungraded inspection overall outcome\n"
-    b"1,N1C 4AG,1,Primary,4,NULL,NULL\n2,N1C 4AG,1,Secondary,11,NULL,NULL\n"
+    b"1,A,N1C 4AG,1,Primary,4,NULL,NULL\n2,B,N1C 4AG,1,Secondary,11,NULL,NULL\n"
 )
 _NEW_OFSTED = f"{ASSETS}/28_February_2027.csv"
 _NEW_ONSPD = f"{newest._ARCGIS_URL}/content/items/February2027/data"
@@ -301,6 +322,7 @@ def refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., An
     # The sample files have one borough and two schools.
     monkeypatch.setattr(rs, "_MIN_NEWEST_POSTCODES", 1)
     monkeypatch.setattr(rs, "_MIN_NEWEST_BOROUGHS", 1)
+    monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_OFSTED_ROWS", 1)
     monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS", 2)
     monkeypatch.setattr(neighbourhood, "_MIN_NEWEST_SCHOOLS_PER_KIND", 1)
     archive = _write_tfl_archive(
@@ -408,7 +430,7 @@ def test_refresh_uses_the_newest_files_and_records_their_dates(
         None,
         b"<html>Not found</html>",
         # One school instead of two, then no secondary schools.
-        _OFSTED_CSV.rsplit(b"2,N1C", 1)[0],
+        _OFSTED_CSV.rsplit(b"2,B,N1C", 1)[0],
         _OFSTED_CSV.replace(b"Secondary", b"Primary"),
         _OFSTED_CSV.replace(b"Ungraded inspection overall outcome", b"Renamed"),
     ],
