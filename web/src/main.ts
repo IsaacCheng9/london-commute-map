@@ -1317,9 +1317,6 @@ function bootstrap(): void {
 
   function reconcileMobileSheetsOnResize(): void {
     if (!isMobileViewport()) {
-      if (state.comparisonOpen && state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
-      }
       refreshControlPanel();
       // Check the selected area again once the map has its new size.
       frontPanel = null;

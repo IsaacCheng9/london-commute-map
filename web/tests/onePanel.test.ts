@@ -369,12 +369,24 @@ it("replaces a move under way, which would end behind the panel", async () => {
   expect(map.fitBounds).toHaveBeenCalledTimes(1);
 });
 
-it.each(["a search", "a comparison column with cached details"])(
+it.each([
+  "a search",
+  "a search over an open area and Top areas",
+  "a comparison column with cached details",
+])(
   "ends at the zoom asked for after choosing %s",
   async (source) => {
-    const column = source !== "a search";
-    await open(column ? `?hex=${hatfield}&cmp=${hatfield},${stratford}` : "");
+    const column = source.includes("column");
+    const covered = source.includes("Top areas");
+    await open(
+      column
+        ? `?hex=${hatfield}&cmp=${hatfield},${stratford}`
+        : covered
+          ? `?hex=${hatfield}`
+          : "",
+    );
     placePanels();
+    if (covered) el(".shortlist-toggle").click();
     // Replacing a move ends it first.
     map.fitBounds.mockImplementation(() => listeners.get("moveend")!({}));
     // Details arrive part-way through the move to zoom 12.
@@ -409,6 +421,18 @@ it.each(["a search", "a comparison column with cached details"])(
     expect(lastFit().maxZoom).toBe(8.5);
   },
 );
+
+it("forgets a chosen place when the map is clicked before its details load", async () => {
+  await open("");
+  placePanels();
+  map.isMoving.mockReturnValue(true);
+  choosePlace("Stratford");
+  const { center } = map.easeTo.mock.lastCall![0];
+  await clickArea(hatfield);
+  // Fit the clicked area and the workplace, not only the chosen place.
+  expect(lastFit().bounds).not.toEqual([center, center]);
+  expect(lastFit().bounds[1][1]).toBeGreaterThan(51.7);
+});
 
 it("moves the area clear of the details when the window narrows", async () => {
   compact = false;
