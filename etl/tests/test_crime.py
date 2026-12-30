@@ -4555,6 +4555,13 @@ def test_neighbours_records_never_stand_in_for_a_silent_force(
     assert "kent has 8 usable months of 12, so its areas are left out" in caplog.text
 
 
+def test_poor_newest_file_does_not_hide_a_force(tmp_path: Path) -> None:
+    """Find a district's force from earlier files if the newest is too thin."""
+    crimes = _LONDON_CRIMES | {("kent", "*"): 4, ("kent", _MONTHS[-1]): 1}
+    # 4 a month for 2,000 people is 24 per 1,000 a year.
+    assert _town_figures(_regional_sources(tmp_path, crimes), _SEVENOAKS)[0] == 240
+
+
 @pytest.mark.parametrize("bad_month", [0, 2], ids=["missing", "incomplete"])
 def test_missing_or_incomplete_months_are_scaled_up(
     tmp_path: Path, bad_month: int
@@ -4565,6 +4572,41 @@ def test_missing_or_incomplete_months_are_scaled_up(
         ("hertfordshire", "2026-03"): bad_month,
     }
     assert _town_figures(_regional_sources(tmp_path, crimes), _ST_ALBANS)[0] == 600
+
+
+@pytest.mark.parametrize("payload", [b"Month\n2026-10\n", b"Month\n\xff\xfe\n"])
+def test_unreadable_remote_file_fails_only_for_a_force_on_the_map(
+    tmp_path: Path, payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep the published file, unless the bad file is from elsewhere."""
+    sources = _regional_sources(
+        tmp_path, _LONDON_CRIMES | {("hertfordshire", "*"): 5, ("cumbria", "*"): 5}
+    )
+    expected = build_crime_table(target_hexes=_TOWN_HEXES, **sources)
+    with zipfile.ZipFile(sources["police_source"]) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+
+    def build_with_bad(force: str) -> tuple[CrimeTable, dict[str, int]]:
+        bad = f"{_MONTHS[-1]}/{_MONTHS[-1]}-{force}-street.csv"
+        assert bad in files
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, payload if name == bad else data)
+        url = "https://police.example.test/latest.zip"
+        transport, _, _ = _make_range_zip_transport(buffer.getvalue(), target_url=url)
+        with httpx.Client(transport=transport) as client:
+            return build_crime_table(
+                target_hexes=_TOWN_HEXES,
+                police_source=url,
+                population_source=sources["population_source"],
+                client=client,
+            )
+
+    assert build_with_bad("cumbria") == expected
+    assert "Skipping unreadable police file 2026-10/2026-10-cumbria" in caplog.text
+    with pytest.raises(CrimeSourceError, match="outside London"):
+        build_with_bad("hertfordshire")
 
 
 def test_remote_police_downloads_only_forces_on_the_map(tmp_path: Path) -> None:
@@ -4595,7 +4637,7 @@ def test_remote_police_downloads_only_forces_on_the_map(tmp_path: Path) -> None:
     files = {
         re.sub(r".*\d{4}-\d\d-(.*)-street.csv", r"\1", name): Path(name).name
         for path in cache.rglob("*.zip")
+        if "-newest-" not in path.name
         for name in zipfile.ZipFile(path).namelist()
-        if not name.startswith(_MONTHS[-1])
     }
     assert set(files) == {"metropolitan", "city-of-london", "hertfordshire"}

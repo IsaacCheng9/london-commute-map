@@ -87,6 +87,9 @@ MIN_MONTHLY_CRIMES_PER_1000 = 1
 # behaviour than winter.
 MIN_USUAL_MONTH_SHARE = 0.5
 MIN_MONTHS_SHARE = 0.75
+# Read a few files to learn which force covers each district, as the newest one
+# can be unreadable or missing most of its crimes.
+NEWEST_FILES_PER_FORCE = 3
 
 # 8 of 14 data.police.uk categories partitioned into 4 residential buckets.
 VIOLENCE_CRIME_TYPES: frozenset[str] = frozenset(
@@ -769,7 +772,7 @@ def _select_nearby_police_names(
 ) -> list[str]:
     """Select files from `first` to `last` for forces outside London.
 
-    Leave out `forces` to take only the newest file from every force.
+    Leave out `forces` to take only the newest few files from every force.
     """
     by_force: dict[str, dict[int, str]] = defaultdict(dict)
     for name in sorted(names):
@@ -784,7 +787,11 @@ def _select_nearby_police_names(
             raise ValueError(f"Duplicate police CSVs: {by_force[force][month]}, {name}")
         by_force[force][month] = name
     if forces is None:
-        return [files[max(files)] for _, files in sorted(by_force.items()) if files]
+        return [
+            files[month]
+            for _, files in sorted(by_force.items())
+            for month in sorted(files)[-NEWEST_FILES_PER_FORCE:]
+        ]
     return [
         name
         for force in sorted(forces)
@@ -2524,21 +2531,33 @@ def load_crime_inputs(
 
 
 def _join_nearby_crimes(
-    payloads: Sequence[tuple[str, bytes]], areas: pl.DataFrame
-) -> pl.DataFrame:
-    """Combine police files, keeping rows in known areas and the right month."""
+    payloads: Sequence[tuple[str, bytes]],
+    areas: pl.DataFrame,
+    *,
+    skip_unreadable: bool,
+) -> pl.DataFrame | None:
+    """Combine police files, keeping rows in known areas and the right month.
+
+    Return None if there is nothing to combine.
+    """
     frames = []
     for name, data in payloads:
         match = _NATIONAL_POLICE_CSV_RE.search(name)
         assert match is not None
+        try:
+            frame = _parse_police_csv_frame(name, data)
+        except (ValueError, pl.exceptions.PolarsError) as exc:
+            if not skip_unreadable:
+                raise
+            logger.warning("Skipping unreadable police file %s: %s", name, exc)
+            continue
         frames.append(
-            _parse_police_csv_frame(name, data)
-            .filter(pl.col("month") == f"{match.group(1)}-{match.group(2)}")
+            frame.filter(pl.col("month") == f"{match.group(1)}-{match.group(2)}")
             .join(areas.select("lsoa", "lad"), on="lsoa")
             .select("lsoa", "lad", "month", "crime_type", "lat", "lon")
             .with_columns(pl.lit(match.group(3).lower()).alias("force"))
         )
-    return pl.concat(frames)
+    return pl.concat(frames) if frames else None
 
 
 def load_nearby_crime_inputs(
@@ -2553,9 +2572,12 @@ def load_nearby_crime_inputs(
 ) -> CrimeSourceData | None:
     """Load crime outside London from every force that covers a target hex.
 
-    Read the newest file from each force first, to learn which districts it
-    covers, then the rest of the year only for forces with a crime in a target
-    hex. Count each district from its own force alone, so the few crimes that
+    Read the newest few files from each force first, to learn which districts it
+    covers, then the whole year only for forces with a crime in a target hex.
+    Skip an unreadable file in the first step, as it can come from a force far
+    from the map, but fail in the second, where the map needs it.
+
+    Count each district from its own force alone, so the few crimes that
     neighbours record there never stand in for a force that publishes nothing.
 
     Leave a force out if too many of its months are missing or incomplete.
@@ -2593,7 +2615,7 @@ def load_nearby_crime_inputs(
             ),
             cache_label=label,
         )
-        return _join_nearby_crimes(payloads, areas) if payloads else None
+        return _join_nearby_crimes(payloads, areas, skip_unreadable=forces is None)
 
     try:
         table = _load_population_frame(
@@ -2617,8 +2639,10 @@ def load_nearby_crime_inputs(
         newest = read("newest")
         if newest is None:
             return None
+        # Judge each district by its fullest month, so one poor file can't hide
+        # its force.
         home_forces = (
-            newest.group_by("lad", "force")
+            newest.group_by("lad", "force", "month")
             .len()
             .join(areas.group_by("lad").agg(pl.col("pop").sum()), on="lad")
             .filter(pl.col("len") * 1000 >= pl.col("pop") * MIN_MONTHLY_CRIMES_PER_1000)
