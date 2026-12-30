@@ -30,6 +30,7 @@ from commute_etl.crime import (
     CrimeTable,
     _compute_percentiles,
     _fetch_remote_police_csvs,
+    _nearest_lsoa_within_radius,
     _parse_central_directory,
     _parse_eocd_and_locator,
     _parse_zip64_eocd,
@@ -3544,3 +3545,194 @@ def test_malformed_remote_population_empty_targets_and_preloaded_inputs(
     assert preloaded_out.read_bytes() == direct_out.read_bytes()
     assert preloaded_res.table == direct_res.table
     assert calls == []
+
+
+def test_rate_u16_max_saturation_clamp(tmp_path: Path) -> None:
+    """Clamp extreme annualised rates cleanly at U16_MAX (65535)."""
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 10})
+    # 60 burglaries in 1 month for pop 10 -> 720,000 tenths > 65535.
+    rows = [("2026-10", "E01000001", pt[0], pt[1], "Burglary") for _ in range(60)]
+    csv_path = tmp_path / "extreme.csv"
+    csv_path.write_bytes(_police_csv(rows))
+
+    table, _ = build_crime_table(
+        target_hexes=[_hex(*pt)],
+        police_source=csv_path,
+        population_source=pop_zip,
+        months=12,
+    )
+    assert table.residential_rate_x10 == (65535,)
+    assert table.total_rate_x10 == (65535,)
+    assert table.burglary_robbery_rate_x10 == (65535,)
+    assert parse_crime_binary(serialize_crime_binary(table)) == table
+
+
+def test_nearest_lsoa_lookup_across_adjacent_longitude_grid_columns(
+    tmp_path: Path,
+) -> None:
+    """Find fallback LSOAs in both dy=-1 and dy=+1 longitude grid columns."""
+    # _GRID_LON_STEP_DEG is 0.02, so -0.1000 is an exact column boundary:
+    # -0.1020 lies in gy=-6 while -0.0980 lies in gy=-5 (~277 m apart).
+    west_pt = (51.5000, -0.1020)
+    east_pt = (51.5000, -0.0980)
+    h_west = _hex(*west_pt)
+    h_east = _hex(*east_pt)
+    assert h_west != h_east
+
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1000})
+
+    # Case 1 (dy = -1): LSOA in gy=-6 serves fallback hex in gy=-5.
+    west_csv = tmp_path / "west.csv"
+    west_csv.write_bytes(
+        _police_csv([("2026-10", "E01000001", west_pt[0], west_pt[1], "Burglary")])
+    )
+    table_e, stats_e = build_crime_table(
+        target_hexes=[h_east],
+        police_source=west_csv,
+        population_source=pop_zip,
+        months=12,
+    )
+    assert stats_e["fallback_hexes"] == 1
+    assert table_e.residential_rate_x10 == (120,)
+
+    # Case 2 (dy = +1): LSOA in gy=-5 serves fallback hex in gy=-6.
+    east_csv = tmp_path / "east.csv"
+    east_csv.write_bytes(
+        _police_csv([("2026-10", "E01000001", east_pt[0], east_pt[1], "Burglary")])
+    )
+    table_w, stats_w = build_crime_table(
+        target_hexes=[h_west],
+        police_source=east_csv,
+        population_source=pop_zip,
+        months=12,
+    )
+    assert stats_w["fallback_hexes"] == 1
+    assert table_w.residential_rate_x10 == (120,)
+
+
+def test_nearest_lsoa_deterministic_code_tie_break(tmp_path: Path) -> None:
+    """Break equidistant LSOA fallback ties deterministically by LSOA code."""
+    c_lat, c_lon = 51.5030, -0.1000
+    hex_lat, hex_lon = 51.5000, -0.1000
+    cell = (5150, -5)
+    # Reversed and forward bucket orders must both select E01000001.
+    grid_rev = {cell: [("E01000002", c_lat, c_lon), ("E01000001", c_lat, c_lon)]}
+    grid_fwd = {cell: [("E01000001", c_lat, c_lon), ("E01000002", c_lat, c_lon)]}
+    assert _nearest_lsoa_within_radius(hex_lat, hex_lon, grid_rev) == "E01000001"
+    assert _nearest_lsoa_within_radius(hex_lat, hex_lon, grid_fwd) == "E01000001"
+
+    # End-to-end check: two LSOAs share identical centroid coords.
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1000, "E01000002": 1000})
+    rows: list[tuple[str, str, float | str, float | str, str]] = [
+        ("2026-10", "E01000002", c_lat, c_lon, "Burglary"),
+        ("2026-10", "E01000002", c_lat, c_lon, "Burglary"),
+        ("2026-10", "E01000002", c_lat, c_lon, "Burglary"),
+        ("2026-10", "E01000001", c_lat, c_lon, "Burglary"),
+    ]
+    csv_path = tmp_path / "tie.csv"
+    csv_path.write_bytes(_police_csv(rows))
+
+    table, stats = build_crime_table(
+        target_hexes=[_hex(hex_lat, hex_lon)],
+        police_source=csv_path,
+        population_source=pop_zip,
+        months=12,
+    )
+    assert stats["fallback_hexes"] == 1
+    # E01000001 (1 crime -> 120) wins over E01000002 (3 crimes -> 360).
+    assert table.residential_rate_x10 == (120,)
+
+
+def test_lsoa_centroid_uses_median_latitude_not_max_or_mean(
+    tmp_path: Path,
+) -> None:
+    """Use median centroid so an outlier point cannot pull fallback radius."""
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1000})
+    # Three points at lon=-0.1000: median lat is 51.5001, mean is 51.5050,
+    # max is 51.5150.
+    rows = [
+        ("2026-10", "E01000001", 51.5000, -0.1000, "Burglary"),
+        ("2026-10", "E01000001", 51.5001, -0.1000, "Burglary"),
+        ("2026-10", "E01000001", 51.5150, -0.1000, "Burglary"),
+    ]
+    csv_path = tmp_path / "median_centroid.csv"
+    csv_path.write_bytes(_police_csv(rows))
+
+    # ~678 m south of median (<= 1 km from median, > 1 km from mean/max).
+    h_near_median = _hex(51.4940, -0.1000)
+    # ~1323 m north of median (> 1 km from median, <= 1 km from mean/max).
+    h_near_outlier = _hex(51.5120, -0.1000)
+
+    table, stats = build_crime_table(
+        target_hexes=[h_near_median, h_near_outlier],
+        police_source=csv_path,
+        population_source=pop_zip,
+        months=12,
+    )
+    assert stats["direct_hexes"] == 0
+    assert stats["fallback_hexes"] == 1
+    by_hex = {cell: idx for idx, cell in enumerate(table.hex_h3_indices)}
+    assert table.residential_rate_x10[by_hex[h_near_median]] == 360
+    assert table.residential_rate_x10[by_hex[h_near_outlier]] == 0
+
+
+def test_local_police_missing_file_raises_oserror_before_remote_population(
+    tmp_path: Path,
+) -> None:
+    """Fail with local OSError before touching a failing remote population."""
+    http_calls: list[str] = []
+
+    def failing_pop_handler(request: httpx.Request) -> httpx.Response:
+        http_calls.append(str(request.url))
+        return httpx.Response(500)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(failing_pop_handler)) as client,
+        pytest.raises(FileNotFoundError),
+    ):
+        load_crime_inputs(
+            police_source=tmp_path / "missing_local_police.csv",
+            population_source="https://broken-pop.example.test/ts001.zip",
+            months=12,
+            client=client,
+        )
+    assert http_calls == []
+
+
+def test_invalid_remote_url_raises_crime_source_error_and_cli_exits_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Wrap httpx.InvalidURL as CrimeSourceError and exit 1 cleanly in CLI."""
+    bad_url = "https://example.test:abc/latest.zip"
+    with pytest.raises(CrimeSourceError, match="Failed to load remote police"):
+        _fetch_remote_police_csvs(
+            bad_url,
+            months=12,
+            cache_dir=None,
+            client=None,
+        )
+
+    with pytest.raises(CrimeSourceError, match="Failed to load remote population"):
+        load_lsoa_population("https://example.test:abc/ts001.zip")
+
+    pt = (51.5000, -0.1000)
+    walks_bin = _make_walks_bin(tmp_path / "h3_walks.bin", [_hex(*pt)])
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500})
+    code = cli.main(
+        [
+            "crime",
+            "build",
+            "--walks",
+            str(walks_bin),
+            "--police-source",
+            bad_url,
+            "--population-source",
+            str(pop_zip),
+            "--out",
+            str(tmp_path / "bad_url.bin"),
+        ]
+    )
+    assert code == 1
+    assert "error:" in capsys.readouterr().err

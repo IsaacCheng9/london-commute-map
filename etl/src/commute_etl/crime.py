@@ -562,9 +562,6 @@ def serialize_crime_binary(table: CrimeTable) -> bytes:
         table.months_covered,
         table.latest_year_month,
     )
-    if num_hexes == 0:
-        return header
-
     payload = bytearray(header)
     payload.extend(struct.pack(f"<{num_hexes}Q", *table.hex_h3_indices))
     payload.extend(struct.pack(f"<{num_hexes}H", *table.residential_rate_x10))
@@ -627,23 +624,6 @@ def parse_crime_binary(data: bytes) -> CrimeTable:
             f"Invalid LCMC length for {num_hexes} hexes: "
             f"expected {expected_bytes} bytes, got {len(data)}"
         )
-
-    if num_hexes == 0:
-        table = CrimeTable(
-            months_covered=months_covered,
-            latest_year_month=latest_year_month,
-            hex_h3_indices=(),
-            residential_rate_x10=(),
-            total_rate_x10=(),
-            violence_rate_x10=(),
-            asb_order_rate_x10=(),
-            burglary_robbery_rate_x10=(),
-            vehicle_rate_x10=(),
-            percentile_rank=(),
-            hex_flags=(),
-        )
-        _validate_crime_table(table)
-        return table
 
     pos = CRIME_BIN_HEADER_SIZE
     hex_h3_indices = struct.unpack_from(f"<{num_hexes}Q", data, pos)
@@ -1546,6 +1526,7 @@ def _fetch_remote_police_csvs(
             raise
         except (
             httpx.HTTPError,
+            httpx.InvalidURL,
             zipfile.BadZipFile,
             zlib.error,
             RuntimeError,
@@ -1825,6 +1806,7 @@ def _load_lsoa_population_with_meta(
         raise
     except (
         httpx.HTTPError,
+        httpx.InvalidURL,
         zipfile.BadZipFile,
         zlib.error,
         RuntimeError,
@@ -2589,12 +2571,17 @@ def build_crime_snapshot(
         cache_dir: Optional local cache directory for remote downloads.
         parquet_out_path: Optional ZSTD Parquet export path.
         client: Optional httpx.Client for dependency injection.
+        preloaded_inputs: Optional validated `CrimeSourceData` from
+            `load_crime_inputs` to avoid repeating source loading.
 
     Returns:
         CrimeBuildResult with coverage statistics and byte count.
 
     Raises:
+        CrimeSourceError: If a remote HTTP crime or population source fails.
         ValueError: If inputs/outputs conflict or fail validation.
+        OSError: If a local input file cannot be read or output fails to
+            write.
     """
     if walks_path is not None and target_hexes is not None:
         raise ValueError("Cannot specify both walks_path and target_hexes")
@@ -2708,6 +2695,7 @@ def _run_crime_build(args: argparse.Namespace) -> int:
     except (
         CrimeSourceError,
         httpx.HTTPError,
+        httpx.InvalidURL,
         zipfile.BadZipFile,
         zlib.error,
         RuntimeError,
