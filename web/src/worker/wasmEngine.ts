@@ -497,7 +497,6 @@ export class WasmEngine {
     return extractTransitNetworkFromTimetable(
       timetableBytes,
       this.stopCoordsByName,
-      this.stopCoords,
     );
   }
 

@@ -166,13 +166,15 @@ function buildLcmtV1(
 describe("transitNetwork", () => {
   it("parses LCMT v1 timetable bytes, deduplicates bidirectional segments, maps platform names, and filters out National Rail and Bus", () => {
     const stopNames = [
-      // Entrances (0..4)
+      // Entrances (0..6)
       "King's Cross St. Pancras",
       "Oxford Circus",
       "Victoria",
       "Bank",
       "Canary Wharf",
-      // Platforms (5..12)
+      "Highbury & Islington",
+      "Stratford",
+      // Platforms (7..16)
       "King's Cross St. Pancras (Victoria)",
       "Oxford Circus (Victoria)",
       "Victoria (Victoria)",
@@ -180,6 +182,8 @@ describe("transitNetwork", () => {
       "Canary Wharf (DLR)",
       "Bank (Elizabeth)",
       "Canary Wharf (Elizabeth)",
+      "Highbury & Islington (Mildmay)",
+      "Stratford (Mildmay)",
       "Bank (Bus)",
     ];
 
@@ -189,6 +193,8 @@ describe("transitNetwork", () => {
       ["Victoria", [-0.1448, 51.4965]],
       ["Bank", [-0.0886, 51.5133]],
       ["Canary Wharf", [-0.0195, 51.5035]],
+      ["Highbury & Islington", [-0.1038, 51.5461]],
+      ["Stratford", [-0.0042, 51.5416]],
       ["Bank (Bus)", [-0.088, 51.513]],
     ]);
 
@@ -200,7 +206,7 @@ describe("transitNetwork", () => {
           name: "Victoria line to Brixton",
           mode: 0,
           lineId: 0,
-          stops: [5, 6, 7],
+          stops: [7, 8, 9],
           trips: [{ windowMask: 1, arrivals: [480, 485, 490], departures: [480, 485, 490] }],
         },
         // Northbound Victoria line (opposite direction -> must deduplicate!)
@@ -208,7 +214,7 @@ describe("transitNetwork", () => {
           name: "Victoria line to Walthamstow Central",
           mode: 0,
           lineId: 0,
-          stops: [7, 6, 5],
+          stops: [9, 8, 7],
           trips: [{ windowMask: 1, arrivals: [480, 485, 490], departures: [480, 485, 490] }],
         },
         // DLR
@@ -216,37 +222,44 @@ describe("transitNetwork", () => {
           name: "DLR to Lewisham",
           mode: 3,
           lineId: 1,
-          stops: [8, 9],
+          stops: [10, 11],
         },
         // Elizabeth line sharing the same station pair (different line -> NOT deduplicated against DLR)
         {
           name: "Elizabeth line to Abbey Wood",
           mode: 1,
           lineId: 2,
-          stops: [10, 11],
+          stops: [12, 13],
+        },
+        // Overground (mode 2)
+        {
+          name: "Mildmay line to Stratford",
+          mode: 2,
+          lineId: 3,
+          stops: [14, 15],
         },
         // National Rail (mode 4 -> skipped)
         {
           name: "Great Northern to Hatfield",
           mode: 4,
-          lineId: 3,
+          lineId: 4,
           stops: [0, 3],
         },
         // Bus (mode 5 -> skipped)
         {
           name: "Bus 25 to Ilford",
           mode: 5,
-          lineId: 4,
-          stops: [12, 4],
+          lineId: 5,
+          stops: [16, 4],
         },
       ],
-      [[0, 5, 4]],
+      [[0, 7, 4]],
     );
 
     const overlay = extractTransitNetworkFromTimetable(lcmt, coords);
 
-    // 2 unique Victoria segments + 1 DLR segment + 1 Elizabeth segment = 4 segments total.
-    expect(overlay.lines.features).toHaveLength(4);
+    // 2 unique Victoria segments + 1 DLR + 1 Elizabeth + 1 Overground = 5 segments total.
+    expect(overlay.lines.features).toHaveLength(5);
     expect(
       overlay.lines.features.map((f) => ({
         lineName: f.properties.lineName,
@@ -262,17 +275,24 @@ describe("transitNetwork", () => {
         mode: "elizabeth",
         color: TFL_LINE_COLORS.elizabeth,
       },
+      {
+        lineName: "Mildmay",
+        mode: "overground",
+        color: TFL_LINE_COLORS.mildmay,
+      },
     ]);
 
-    // 5 unique stations across Victoria, DLR, and Elizabeth lines (no duplicates, no bus stops).
-    expect(overlay.stations.features).toHaveLength(5);
+    // 7 unique stations across Victoria, DLR, Elizabeth, and Overground lines (no duplicates, no bus stops).
+    expect(overlay.stations.features).toHaveLength(7);
     expect(
       overlay.stations.features.map((s) => s.properties.name).sort(),
     ).toEqual([
       "Bank",
       "Canary Wharf",
+      "Highbury & Islington",
       "King's Cross St. Pancras",
       "Oxford Circus",
+      "Stratford",
       "Victoria",
     ]);
   });

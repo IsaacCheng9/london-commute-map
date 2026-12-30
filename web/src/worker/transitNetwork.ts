@@ -413,7 +413,6 @@ function readOffsetsValidated(
 export function extractTransitNetworkFromTimetable(
   timetableBytes: Uint8Array,
   stopCoordsByName: ReadonlyMap<string, readonly [number, number]>,
-  stopCoordsById?: ReadonlyMap<number, readonly [number, number]>,
 ): TransitNetworkOverlay {
   if (timetableBytes.byteLength < LCMT_HEADER_BYTES) {
     return EMPTY_TRANSIT_NETWORK;
@@ -561,9 +560,7 @@ export function extractTransitNetworkFromTimetable(
     const canonicalName = stripPlatformSuffix(rawName) ?? rawName.trim();
     if (!canonicalName) return null;
     const coords =
-      stopCoordsByName.get(canonicalName) ??
-      stopCoordsByName.get(rawName) ??
-      stopCoordsById?.get(stopId);
+      stopCoordsByName.get(canonicalName) ?? stopCoordsByName.get(rawName);
     if (!coords) return null;
     return { name: canonicalName, coords };
   };

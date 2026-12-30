@@ -1742,7 +1742,6 @@ function bootstrap(): void {
         wasmUrl: import.meta.env.VITE_WASM_URL,
       });
       routingReady = true;
-      mapController.setTransitNetwork(ack.transitNetwork ?? null);
       const hasCycles = ack.hasCycles ?? state.hasCycles;
       const hasBuses = Boolean(ack.hasBuses);
       const hasCrime = ack.hasCrime ?? state.hasCrime;
@@ -1764,6 +1763,7 @@ function bootstrap(): void {
         accessMode: coercedAccessMode,
         overlayMode: coercedOverlayMode,
       });
+      mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (overlayChanged) {
         mapController.setOverlayMode(coercedOverlayMode);
       }
