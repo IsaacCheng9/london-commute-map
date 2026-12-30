@@ -8328,4 +8328,193 @@ describe("live TfL disruption status integration", () => {
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("updates open Inspector leg badges in place across background polls without resetting focus or scroll", async () => {
+    vi.useFakeTimers();
+
+    const allGoodPayload = [
+      {
+        id: "northern",
+        name: "Northern",
+        modeName: "tube",
+        lineStatuses: [
+          {
+            statusSeverity: 10,
+            statusSeverityDescription: "Good Service",
+          },
+        ],
+      },
+      {
+        id: "dlr",
+        name: "DLR",
+        modeName: "dlr",
+        lineStatuses: [
+          {
+            statusSeverity: 10,
+            statusSeverityDescription: "Good Service",
+          },
+        ],
+      },
+    ];
+    const minorPayload = [
+      {
+        id: "northern",
+        name: "Northern",
+        modeName: "tube",
+        lineStatuses: [
+          {
+            statusSeverity: 9,
+            statusSeverityDescription: "Minor Delays",
+            reason: "Northern Line: Minor delays on Bank branch.",
+          },
+        ],
+      },
+      {
+        id: "dlr",
+        name: "DLR",
+        modeName: "dlr",
+        lineStatuses: [
+          {
+            statusSeverity: 10,
+            statusSeverityDescription: "Good Service",
+          },
+        ],
+      },
+    ];
+
+    let activeResponse: () => Response = () =>
+      new Response(JSON.stringify(allGoodPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    const fetchMock = vi.fn(async () => activeResponse());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "wasm",
+      transitNetwork: sampleTransitNetwork,
+    });
+    await route("wasm", [h3Index], ["Tube", "DLR"]);
+    listeners.get("style.load")?.({});
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Open an area Inspector with Northern and DLR legs.
+    clickMap();
+    const explainReq = next("EXPLAIN_HEX");
+    const baseExp = engine.explainHex(
+      explainReq.h3Index,
+      explainReq.mode,
+      explainReq.trip,
+      explainReq.pinA,
+      explainReq.pinB,
+    );
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: explainReq.requestId,
+      explanation: {
+        ...baseExp,
+        legs: [
+          {
+            routeName: "Northern line to Golders Green",
+            mode: "tube",
+            fromStop: "Camden Town",
+            toStop: "Euston",
+            durationMins: 5,
+            cancelRatePct: 2.0,
+            p90DelayMins: 6,
+          },
+          {
+            routeName: "DLR to Bank",
+            mode: "dlr",
+            fromStop: "Shadwell",
+            toStop: "Bank",
+            durationMins: 6,
+            cancelRatePct: 1.5,
+            p90DelayMins: 4,
+          },
+        ],
+      },
+    });
+
+    const closeBtn = el(".inspector-card__close") as HTMLButtonElement;
+    const inspectorBody = el(".inspector-card__body");
+    closeBtn.focus();
+    inspectorBody.scrollTop = 150;
+    expect(document.activeElement).toBe(closeBtn);
+    expect(document.querySelectorAll(".leg-live-badge")).toHaveLength(0);
+
+    // 1. Background poll returning an unchanged Good Service payload keeps focus and scroll intact.
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(el(".inspector-card__body")).toBe(inspectorBody);
+    expect(inspectorBody.scrollTop).toBe(150);
+    expect(document.querySelectorAll(".leg-live-badge")).toHaveLength(0);
+
+    // 2. Background poll introducing a minor disruption inserts the badge in place.
+    activeResponse = () =>
+      new Response(JSON.stringify(minorPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(inspectorBody.scrollTop).toBe(150);
+    const minorBadges = Array.from(
+      document.querySelectorAll<HTMLElement>(".leg-live-badge"),
+    );
+    expect(minorBadges).toHaveLength(1);
+    expect(minorBadges[0]?.textContent).toBe("Minor Delays");
+    expect(minorBadges[0]?.classList.contains("leg-live-badge--minor")).toBe(
+      true,
+    );
+    expect(minorBadges[0]?.title).toBe(
+      "Northern Line: Minor delays on Bank branch.",
+    );
+
+    // 3. Background poll returning an unchanged disrupted payload keeps focus, scroll, and badge node.
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(inspectorBody.scrollTop).toBe(150);
+    expect(document.querySelector(".leg-live-badge")).toBe(minorBadges[0]);
+
+    // 4. Background poll escalating Northern and disrupting DLR updates/inserts badges in place.
+    activeResponse = () =>
+      new Response(JSON.stringify(sampleTflPayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(inspectorBody.scrollTop).toBe(150);
+    const escalatedBadges = Array.from(
+      document.querySelectorAll<HTMLElement>(".leg-live-badge"),
+    );
+    expect(escalatedBadges).toHaveLength(2);
+    expect(escalatedBadges[0]).toBe(minorBadges[0]);
+    expect(escalatedBadges[0]?.textContent).toBe("Severe Delays");
+    expect(
+      escalatedBadges[0]?.classList.contains("leg-live-badge--severe"),
+    ).toBe(true);
+    expect(escalatedBadges[1]?.textContent).toBe("Minor Delays");
+    expect(
+      escalatedBadges[1]?.classList.contains("leg-live-badge--minor"),
+    ).toBe(true);
+
+    // 5. Background poll returning an error clears badges in place without touching focus or scroll.
+    activeResponse = () => new Response("Internal Server Error", { status: 500 });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(inspectorBody.scrollTop).toBe(150);
+    expect(document.querySelectorAll(".leg-live-badge")).toHaveLength(0);
+  });
 });

@@ -89,6 +89,13 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
   return null;
 }
 
+function isTransitMode(value: string | undefined): value is TransitMode {
+  return (
+    value !== undefined &&
+    Object.prototype.hasOwnProperty.call(MODE_LABELS, value)
+  );
+}
+
 /** Return the delay-profile tooltip copy for a transit leg mode. */
 function legMetricsTooltip(mode: TransitMode): string {
   if (mode === "national_rail") {
@@ -233,6 +240,29 @@ export class HexInspectorCard {
 
   public dispose(): void {
     this.sheetSwipe.destroy();
+  }
+
+  /**
+   * Sync live TfL disruption badges on already-rendered transit legs in place
+   * so background status polls never reset focus or scroll position.
+   */
+  public updateLiveStatuses(
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
+  ): void {
+    if (this.root.hidden) {
+      return;
+    }
+    const legContainers = this.root.querySelectorAll<HTMLElement>(
+      ".leg-item__left[data-live-route][data-live-mode]",
+    );
+    for (const left of legContainers) {
+      const routeName = left.dataset.liveRoute;
+      const mode = left.dataset.liveMode;
+      if (routeName === undefined || !isTransitMode(mode)) {
+        continue;
+      }
+      this.syncLegLiveBadge(left, routeName, mode, liveStatuses);
+    }
   }
 
   public render(
@@ -1037,20 +1067,9 @@ export class HexInspectorCard {
       if (leg.mode) left.append(modePill);
       left.append(routeName);
       if (leg.mode) {
-        const liveStatus = matchLineLiveStatus(
-          leg.routeName,
-          leg.mode,
-          liveStatuses,
-        );
-        if (liveStatus && liveStatus.severity !== "good") {
-          const liveBadge = document.createElement("span");
-          liveBadge.className = `leg-live-badge leg-live-badge--${liveStatus.severity}`;
-          liveBadge.textContent = liveStatus.statusDescription;
-          if (liveStatus.reason) {
-            liveBadge.title = liveStatus.reason;
-          }
-          left.append(liveBadge);
-        }
+        left.dataset.liveRoute = leg.routeName;
+        left.dataset.liveMode = leg.mode;
+        this.syncLegLiveBadge(left, leg.routeName, leg.mode, liveStatuses);
       }
 
       const dur = document.createElement("span");
@@ -1078,6 +1097,39 @@ export class HexInspectorCard {
       list.append(officeWalk);
     }
     return list;
+  }
+
+  private syncLegLiveBadge(
+    left: HTMLElement,
+    routeName: string,
+    mode: TransitMode,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
+  ): void {
+    const liveStatus = matchLineLiveStatus(routeName, mode, liveStatuses);
+    const existing = left.querySelector<HTMLSpanElement>(".leg-live-badge");
+    if (!liveStatus || liveStatus.severity === "good") {
+      existing?.remove();
+      return;
+    }
+
+    const badge = existing ?? left.ownerDocument.createElement("span");
+    const nextClass = `leg-live-badge leg-live-badge--${liveStatus.severity}`;
+    if (badge.className !== nextClass) {
+      badge.className = nextClass;
+    }
+    if (badge.textContent !== liveStatus.statusDescription) {
+      badge.textContent = liveStatus.statusDescription;
+    }
+    if (liveStatus.reason) {
+      if (badge.title !== liveStatus.reason) {
+        badge.title = liveStatus.reason;
+      }
+    } else if (badge.hasAttribute("title")) {
+      badge.removeAttribute("title");
+    }
+    if (!existing) {
+      left.append(badge);
+    }
   }
 
   private formatCushionedDriverNote(

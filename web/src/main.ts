@@ -651,7 +651,9 @@ function bootstrap(): void {
       liveTflStatus = snapshot;
       refreshTflStatusControl();
       mapController.setLiveStatuses(snapshot?.byLine ?? null);
-      refreshOpenInspector();
+      if (!inspectorEl.hidden) {
+        inspectorCard.updateLiveStatuses(liveTflStatus?.byLine);
+      }
     },
     onLoadingChange: (loading: boolean) => {
       tflStatusControl.setLoading(loading);

@@ -1829,4 +1829,137 @@ describe("HexInspectorCard live TfL leg badges", () => {
 
     card.dispose();
   });
+
+  it("updates live TfL leg badges in place without rebuilding the inspector DOM, focus, or scroll position", () => {
+    const container = document.createElement("aside");
+    document.body.append(container);
+    const card = new HexInspectorCard(container, () => {});
+    const exp = makeExplanation({
+      bestStationName: "Camden Town",
+      pinAStationName: "Camden Town",
+      pinAWalkMins: 7,
+      legs: [
+        {
+          routeName: "Northern line to Golders Green",
+          mode: "tube",
+          fromStop: "Camden Town",
+          toStop: "Euston",
+          durationMins: 5,
+          cancelRatePct: 2.0,
+          p90DelayMins: 6,
+        },
+        {
+          routeName: "DLR to Bank",
+          mode: "dlr",
+          fromStop: "Shadwell",
+          toStop: "Bank",
+          durationMins: 6,
+          cancelRatePct: 1.2,
+          p90DelayMins: 4,
+        },
+      ],
+      pinBStationName: "Whitechapel",
+      pinBWalkMins: 5,
+      pinBLegs: [
+        {
+          routeName: "Hammersmith & City line to Barking",
+          mode: "tube",
+          fromStop: "Whitechapel",
+          toStop: "Liverpool Street",
+          durationMins: 5,
+          cancelRatePct: 3.0,
+          p90DelayMins: 9,
+        },
+      ],
+    });
+
+    card.render(exp, "p90", "morning", PIN_A, PIN_B, "wasm");
+    expect(container.querySelectorAll(".leg-live-badge")).toHaveLength(0);
+
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      ".inspector-card__close",
+    )!;
+    const bodyEl = container.querySelector<HTMLElement>(
+      ".inspector-card__body",
+    )!;
+    closeBtn.focus();
+    bodyEl.scrollTop = 120;
+
+    // Insert badges on previously clean legs in place.
+    card.updateLiveStatuses(liveStatuses);
+    expect(container.querySelector(".inspector-card__close")).toBe(closeBtn);
+    expect(container.querySelector(".inspector-card__body")).toBe(bodyEl);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(bodyEl.scrollTop).toBe(120);
+
+    const initialBadges = Array.from(
+      container.querySelectorAll<HTMLElement>(".leg-live-badge"),
+    );
+    expect(initialBadges.map((b) => b.textContent)).toEqual([
+      "Severe Delays",
+      "Minor Delays",
+      "Part Suspended",
+    ]);
+
+    // Update severity and clear stale reason tooltip in place on the same badge node.
+    const downgradedStatuses = buildTflStatusSnapshot(
+      parseTflStatusResponse([
+        {
+          id: "northern",
+          name: "Northern",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 9,
+              statusSeverityDescription: "Minor Delays",
+            },
+          ],
+        },
+        {
+          id: "dlr",
+          name: "DLR",
+          modeName: "dlr",
+          lineStatuses: [
+            {
+              statusSeverity: 10,
+              statusSeverityDescription: "Good Service",
+            },
+          ],
+        },
+        {
+          id: "hammersmith-city",
+          name: "Hammersmith & City",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 10,
+              statusSeverityDescription: "Good Service",
+            },
+          ],
+        },
+      ]),
+    ).byLine;
+
+    card.updateLiveStatuses(downgradedStatuses);
+    const updatedBadges = Array.from(
+      container.querySelectorAll<HTMLElement>(".leg-live-badge"),
+    );
+    expect(updatedBadges).toHaveLength(1);
+    expect(updatedBadges[0]).toBe(initialBadges[0]);
+    expect(updatedBadges[0]?.textContent).toBe("Minor Delays");
+    expect(updatedBadges[0]?.className).toBe(
+      "leg-live-badge leg-live-badge--minor",
+    );
+    expect(updatedBadges[0]?.hasAttribute("title")).toBe(false);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(bodyEl.scrollTop).toBe(120);
+
+    // Clearing liveStatuses removes remaining badges without touching card DOM.
+    card.updateLiveStatuses(undefined);
+    expect(container.querySelectorAll(".leg-live-badge")).toHaveLength(0);
+    expect(document.activeElement).toBe(closeBtn);
+    expect(bodyEl.scrollTop).toBe(120);
+
+    card.dispose();
+  });
 });
