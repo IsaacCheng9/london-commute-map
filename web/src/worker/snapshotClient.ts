@@ -17,6 +17,7 @@ export const LCMC_VERSION_V1 = 1;
 export const LCMN_VERSION_V1 = 1;
 export const LCMN_VERSION_V2 = 2;
 export const LCMN_VERSION_V3 = 3;
+export const LCMN_VERSION_V4 = 4;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -35,6 +36,7 @@ export const LCMN_HEADER_BYTES = 16;
 export const LCMN_BYTES_PER_HEX = 24;
 export const LCMN_BYTES_PER_HEX_V2 = 27;
 export const LCMN_BYTES_PER_HEX_V3 = 35;
+export const LCMN_BYTES_PER_HEX_V4 = 37;
 // List the v3 school columns in file order. The v2 `schoolWalkMins` column
 // already covers Good or better schools of any type.
 export const LCMN_V3_SCHOOL_COLUMNS = [
@@ -154,6 +156,10 @@ export interface NeighbourhoodSnapshot {
   readonly gpWalkMins?: Uint8Array;
   readonly hospitalWalkMins?: Uint8Array;
   readonly schoolOptionWalkMins?: Readonly<Record<SchoolColumnV3, Uint8Array>>;
+  /** Typical road and rail noise in dB Lden, where 0 means below 40. */
+  readonly noiseDb?: Uint8Array;
+  /** Share of land with at least a 1 in 100 chance of flooding each year. */
+  readonly floodPct?: Uint8Array;
   readonly stringTable: readonly string[];
 }
 
@@ -663,7 +669,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 /**
- * Parse and validate an LCMN (neighbourhood.bin) v1, v2 or v3 columnar binary snapshot.
+ * Parse and validate an LCMN (neighbourhood.bin) v1 to v4 columnar binary snapshot.
  */
 export function parseNeighbourhoodBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -673,7 +679,7 @@ export function parseNeighbourhoodBinary(
     bytes,
     "LCMN",
     LCMN_HEADER_BYTES,
-    [LCMN_VERSION_V1, LCMN_VERSION_V2, LCMN_VERSION_V3],
+    [LCMN_VERSION_V1, LCMN_VERSION_V2, LCMN_VERSION_V3, LCMN_VERSION_V4],
   );
 
   const numHexes = view.getUint32(8, true);
@@ -691,11 +697,13 @@ export function parseNeighbourhoodBinary(
   }
 
   const bytesPerHex =
-    version === LCMN_VERSION_V3
-      ? LCMN_BYTES_PER_HEX_V3
-      : version === LCMN_VERSION_V2
-        ? LCMN_BYTES_PER_HEX_V2
-        : LCMN_BYTES_PER_HEX;
+    version === LCMN_VERSION_V4
+      ? LCMN_BYTES_PER_HEX_V4
+      : version === LCMN_VERSION_V3
+        ? LCMN_BYTES_PER_HEX_V3
+        : version === LCMN_VERSION_V2
+          ? LCMN_BYTES_PER_HEX_V2
+          : LCMN_BYTES_PER_HEX;
   const expectedLength =
     LCMN_HEADER_BYTES + bytesPerHex * numHexes + stringTableBytes;
   if (bytes.byteLength !== expectedLength) {
@@ -777,6 +785,19 @@ export function parseNeighbourhoodBinary(
       ]),
     ) as Record<SchoolColumnV3, Uint8Array>;
     offset += LCMN_V3_SCHOOL_COLUMNS.length * numHexes;
+  }
+  let noiseDb: Uint8Array | undefined;
+  let floodPct: Uint8Array | undefined;
+  if (version >= LCMN_VERSION_V4) {
+    noiseDb = bytes.slice(offset, offset + numHexes);
+    offset += numHexes;
+    floodPct = bytes.slice(offset, offset + numHexes);
+    offset += numHexes;
+    if (floodPct.some((pct) => pct > 100 && pct !== NEIGHBOURHOOD_NO_DATA_U8)) {
+      throw new Error(
+        `LCMN flood_pct must be 0..=100 or ${NEIGHBOURHOOD_NO_DATA_U8}.`,
+      );
+    }
   }
 
   const strCount = view.getUint16(offset, true);
@@ -866,6 +887,8 @@ export function parseNeighbourhoodBinary(
     ...(gpWalkMins ? { gpWalkMins } : {}),
     ...(hospitalWalkMins ? { hospitalWalkMins } : {}),
     ...(schoolOptionWalkMins ? { schoolOptionWalkMins } : {}),
+    ...(noiseDb ? { noiseDb } : {}),
+    ...(floodPct ? { floodPct } : {}),
     stringTable,
   };
 }

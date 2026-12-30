@@ -12,7 +12,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
 | [`crime build`](#street-crime) | Builds `crime.bin`, normalised Greater London street crime rates | No |
-| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v3), Greater London council tax, amenities, schools, GP/hospitals, broadband and air quality | No |
+| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v4), Greater London council tax, amenities, schools, GP/hospitals, broadband, air quality, noise and flood risk | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
 | [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
@@ -308,7 +308,7 @@ uv run commute-etl crime build \
 
 ## Neighbourhood Data
 
-Build `neighbourhood.bin` (`LCMN` v3, 35 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms/GPs/hospitals, Ofsted-rated state schools, Ofcom Connected Nations broadband and Defra PCM air quality (NO2 and PM2.5):
+Build `neighbourhood.bin` (`LCMN` v4, 37 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms/GPs/hospitals, Ofsted-rated state schools, Ofcom Connected Nations broadband, Defra PCM air quality (NO2 and PM2.5) and a stored summary of [noise and flood risk](#noise-and-flood-risk):
 
 ```bash
 uv run commute-etl neighbourhood build \
@@ -324,8 +324,29 @@ uv run commute-etl neighbourhood build \
 
 - `--onspd-path` enables borough, outcode, council tax (`--council-tax-source`, defaulting to MHCLG Table 10) and broadband (`--broadband-coverage-source`, defaulting to Ofcom Connected Nations, plus optional `--broadband-performance-source`). When omitted, those layers are skipped and only OSM amenities (`--osm-path`), optional Ofsted schools (`--ofsted-csv`, if coordinates are embedded) and Defra PCM air quality (`--no2-source` / `--pm25-source`) are populated.
 - `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest school for three minimum ratings (Expected standard or better, Good or better, and Outstanding only) and three types (any, primary and secondary). See [school ratings and types](#school-ratings-and-types).
-- `--format-version` defaults to `3` (`LCMN` v3); pass `2` or `1` to emit an older 27-byte/hex or 24-byte/hex file. A website deployed before v3 support can't read v3 files, so deploy the website first.
-- `LCMN` v3 stores a 16-byte header (`<4sHHII`), 35 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 8 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary and Expected or better secondary) and a UTF-8 string table. In the school columns, `255` means none within 5 km, unless the whole column is `255`, which means the source could not answer.
+- `--format-version` defaults to `4` (`LCMN` v4); pass `3`, `2` or `1` to emit an older 35, 27 or 24-byte/hex file. A website deployed before v4 support hides the whole Neighbourhood section when it meets a v4 file, so deploy the website first.
+- `LCMN` v4 stores a 16-byte header (`<4sHHII`), 37 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 8 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary and Expected or better secondary; and then the 2 `u8` columns v4 adds for typical noise in decibels and the percentage of land at risk of flooding, with `255` = no data) and a UTF-8 string table. In the school columns, `255` means none within 5 km, unless the whole column is `255`, which means the source could not answer.
+
+### Noise and Flood Risk
+
+These official maps change about once a year, so the build reads a 180 KB summary, `src/commute_etl/noise_flood.csv.gz`, instead of downloading about 170 MB each week. Recreate it when Defra or the Environment Agency updates a map (about 2 minutes):
+
+```bash
+uv run python -m commute_etl.noise_flood
+```
+
+Nothing changes if a download fails. Areas missing from the file, or with too little mapped land, are stored as `255` (unknown), never as quiet or low risk.
+
+| Column | Meaning | Source |
+| --- | --- | --- |
+| `noise_db` | Road and rail noise that at least half the land reaches, as a yearly average weighted towards evenings and nights (dB Lden). `0` means below 40 dB, the lowest level mapped. | [Road](https://www.data.gov.uk/dataset/562c9d56-7c2d-4d42-83bb-578d6e97a517/road-noise-all-metrics-england-round-4) and [rail](https://www.data.gov.uk/dataset/3fb3c2d7-292c-4e0a-bd5b-d8e4e1fe2947/rail-noise-all-metrics-england-round-4) noise, Defra round 4 (2021 traffic) |
+| `flood_pct` | Percentage of land with at least a 1 in 100 chance of flooding each year. | [Rivers and sea](https://www.data.gov.uk/dataset/96ab4342-82c1-4095-87f1-0082e8d84ef1/risk-of-flooding-from-rivers-and-sea2) (December 2026) and [surface water](https://www.data.gov.uk/dataset/b5aaa28d-6eb9-460e-8d6f-43caa71fbe0e/risk-of-flooding-from-surface-water3) (November 2026), Environment Agency |
+
+- **Measure:** each area is sampled at 271 evenly spread points, so one loud road or flooded underpass can't speak for all of it
+- **Rivers:** the flood map counts the Thames itself as flooded, so land likely to be 1.2 m deep in water is left out
+- **Flood defences:** the rivers and sea map allows for defences and the chance that they fail. The Environment Agency doesn't name the Thames Barrier, but central London's mapped flood area is about a third of its size without defences.
+- **Not covered:** sewers, groundwater and the risk to a single home, which the Environment Agency says these maps generally can't show
+- **Aircraft:** Defra's aircraft and combined maps use 2021 flights, when Heathrow's 55 dB area was 76 km² instead of 176 km² in 2019 ([noise action plan](https://www.heathrow.com/company/local-community/noise/making-heathrow-quieter/noise-action-plan), table 7.1). They would make places under the flight path look quiet, so aircraft noise is left out.
 
 ### School Ratings and Types
 
@@ -380,7 +401,7 @@ uv run commute-etl snapshot build \
 - Pass one or more `--osm` extracts (repeatable) or a pre-built `--walks-bin`; add `--build-cycles` (requires `--osm`) or a pre-built `--cycles-bin` to include `h3_cycles.bin`.
 - Add `--build-buses` (requires `--tfl-archive`), or pass pre-built `--buses-timetable-bin` and `--buses-walks-bin` together, to bundle `timetable_buses.bin` (rail plus H3 Res-9 stop-clustered TfL buses with calibrated `"Bus"` delay profiles) and `h3_walks_buses.bin` (baseline rail walks plus 1-ring bus walks), setting `"hasBuses": true` in `manifest.json` and extending the rent hex filter union to bus-unlocked hexes. When passing pre-built bus binaries, provide the same rail delay inputs that were used to build them so delay profile IDs stay aligned.
 - Add `--build-crime` (optionally with `--police-source`, `--population-source`, `--crime-cache-dir` and `--crime-months`) or a pre-built `--crime-bin` to bundle `crime.bin` (`LCMC` v1) across the union of walk, cycle and bus hex grids, setting `"hasCrime": true` and a `"crime"` provenance entry in `manifest.json`.
-- Add `--build-neighbourhood` (reusing `--osm` and `--postcodes` automatically, or overriding with `--neighbourhood-osm`, `--neighbourhood-onspd`, `--neighbourhood-ofsted-csv`, `--neighbourhood-council-tax-source`, `--neighbourhood-no2-source`, `--neighbourhood-pm25-source`, `--neighbourhood-broadband-coverage-source`, `--neighbourhood-broadband-performance-source` and `--neighbourhood-cache-dir`; when multiple `--osm` extracts are given without `--neighbourhood-osm`, only the first `--osm` extract is used for neighbourhood amenities) or a pre-built `--neighbourhood-bin` to bundle `neighbourhood.bin` (`LCMN` v3 by default, or v1/v2 when pre-built) across the union of walk, cycle and bus hex grids, setting `"hasNeighbourhood": true` and a `"neighbourhood"` provenance entry in `manifest.json`.
+- Add `--build-neighbourhood` (reusing `--osm` and `--postcodes` automatically, or overriding with `--neighbourhood-osm`, `--neighbourhood-onspd`, `--neighbourhood-ofsted-csv`, `--neighbourhood-council-tax-source`, `--neighbourhood-no2-source`, `--neighbourhood-pm25-source`, `--neighbourhood-broadband-coverage-source`, `--neighbourhood-broadband-performance-source` and `--neighbourhood-cache-dir`; when multiple `--osm` extracts are given without `--neighbourhood-osm`, only the first `--osm` extract is used for neighbourhood amenities) or a pre-built `--neighbourhood-bin` to bundle `neighbourhood.bin` (`LCMN` v4 by default, or v1 to v3 when pre-built) across the union of walk, cycle and bus hex grids, setting `"hasNeighbourhood": true` and a `"neighbourhood"` provenance entry in `manifest.json`.
 - Add `--build-rent-trends` to store one-year and five-year [borough rent changes](#borough-rent-changes) as `rentTrends` in `manifest.json`.
 - Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`. Without delay inputs, `delays.bin` holds only the built-in fallback profiles for modes in the timetable (Tram, River Bus and, with `--build-buses`, Bus); without housing inputs, `rents.bin` is valid but empty.
 - `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.

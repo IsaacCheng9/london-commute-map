@@ -22,6 +22,7 @@ commute-etl = "commute_etl.cli:main"
 
 [dependency-groups]
 dev = [
+    "pillow",
     "pyrefly",
     "pytest",
     "ruff",
