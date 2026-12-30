@@ -94,6 +94,8 @@ export interface ShortlistArea {
   readonly rentGbp: number;
   /** Rent, council tax and travel, left out unless all are known. */
   readonly totalGbp?: number;
+  /** Whether a season ticket or weekly cap may make the total less. */
+  readonly upTo?: boolean;
   readonly crimeRatePer1k: number;
   readonly lat: number;
   readonly lon: number;
@@ -112,6 +114,7 @@ export interface BuildTopAreasShortlistOptions {
   readonly allowedAreas?: ReadonlySet<string> | null;
   /** Monthly total by area where known, or null until worked out. */
   readonly areaTotals?: ReadonlyMap<string, number> | null;
+  readonly upTo?: ReadonlySet<string>;
 }
 
 export interface ShortlistPanelHandlers {
@@ -135,6 +138,7 @@ export interface ShortlistPanelViewState {
   readonly hasCrime?: boolean;
   readonly allowedAreas?: ReadonlySet<string> | null;
   readonly areaTotals?: ReadonlyMap<string, number> | null;
+  readonly upTo?: ReadonlySet<string>;
   /** Find the areas that meet every area limit except the one on totals. */
   readonly findAreasIgnoringTotal?: () => ReadonlySet<string> | null;
   /** Say when the data lacks a part of the total, so it cannot rank by it. */
@@ -506,7 +510,9 @@ export function buildTopAreasShortlist(
       accessMode,
       walkSort: walkMins ?? Number.POSITIVE_INFINITY,
       rentGbp,
-      ...(totalGbp === undefined ? {} : { totalGbp }),
+      ...(totalGbp === undefined
+        ? {}
+        : { totalGbp, upTo: options.upTo?.has(cell.h3Index) }),
       crimeRatePer1k,
       bestScore: 0,
     });
@@ -543,7 +549,9 @@ export function buildTopAreasShortlist(
       walkMins: item.walkMins,
       accessMode: item.accessMode,
       rentGbp: item.rentGbp,
-      ...(item.totalGbp === undefined ? {} : { totalGbp: item.totalGbp }),
+      ...(item.totalGbp === undefined
+        ? {}
+        : { totalGbp: item.totalGbp, upTo: item.upTo }),
       crimeRatePer1k: item.crimeRatePer1k,
       lat,
       lon,
@@ -1284,6 +1292,7 @@ export class ShortlistPanel {
       hasCrime,
       allowedAreas: this.view.allowedAreas,
       areaTotals: this.view.areaTotals,
+      upTo: this.view.upTo,
       sortBy: this.sortBy,
       weights: this.weights,
     };
@@ -1417,7 +1426,7 @@ export class ShortlistPanel {
           this.sortBy === "total"
             ? "shortlist-row__total is-primary"
             : "shortlist-row__total";
-        totalEl.textContent = `\u00a3${area.totalGbp.toLocaleString("en-GB")} total`;
+        totalEl.textContent = `${area.upTo ? "Up to " : ""}\u00a3${area.totalGbp.toLocaleString("en-GB")} total`;
         costEl.append(totalEl);
       }
 

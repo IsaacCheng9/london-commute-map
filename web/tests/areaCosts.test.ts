@@ -285,6 +285,7 @@ describe("getAreaTotals", () => {
   const travel: AreaTravel = {
     h3Indexes,
     travelGbp: Float64Array.of(156.25, 100, 100, NaN, 0),
+    upTo: new Set(),
   };
   const figures: AreaFigures = {
     h3Indexes: [...h3Indexes].reverse(),
@@ -333,6 +334,37 @@ describe("getAreaTotals", () => {
         ).travelGbp[0]!,
     );
     expect(prices[0]).toBeLessThan(prices[1]!);
+  });
+
+  it("marks an area when either commute may cost less", () => {
+    const trip = (fromStop: string, toStop: string) => ({
+      legs: [
+        {
+          mode: "national_rail" as const,
+          routeName: "Thameslink to Somewhere",
+          fromStop,
+          toStop,
+          viaStops: [],
+          durationMins: 20,
+          cancelRatePct: 1,
+          p90DelayMins: 2,
+        },
+      ],
+      officeWalkMins: 0,
+    });
+    const { upTo } = getAreaTravel(
+      {
+        h3Indexes: ["neither", "a", "b"],
+        routes: [
+          trip("Elephant & Castle", "Blackfriars"),
+          trip("St Albans City", "Blackfriars"),
+        ],
+        pinA: Uint32Array.of(0, 1, 0),
+        pinB: Uint32Array.of(0, 0, 1),
+      },
+      { officeDays: 5, railcard: "none", homebound: false },
+    );
+    expect([...upTo]).toEqual(["a", "b"]);
   });
 });
 

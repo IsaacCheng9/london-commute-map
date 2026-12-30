@@ -7,7 +7,7 @@ import {
   summariseCrowding,
 } from "../src/ui/crowding";
 import shipped from "../src/ui/crowding.json";
-import { getFareZone } from "../src/ui/fareZones";
+import { getHomeZone } from "../src/ui/outerFares";
 import type { HexExplanation, RouteLeg, TransitMode } from "../src/worker/types";
 
 function ride(
@@ -303,7 +303,7 @@ it("uses station names that the fare zones know too", () => {
   const stations = Object.values(shipped.lines).flatMap((hops) =>
     Object.keys(hops).flatMap((hop) => hop.split(" > ")),
   );
-  expect([...new Set(stations.filter((name) => !getFareZone(name)))]).toEqual([]);
+  expect([...new Set(stations.filter((name) => !getHomeZone(name)))]).toEqual([]);
 });
 
 it("names the year of the figures in the note", () => {

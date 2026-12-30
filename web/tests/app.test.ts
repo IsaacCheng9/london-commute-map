@@ -7536,9 +7536,9 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(el(".inspector-card__area").textContent).toContain("AL10");
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
-    // Hatfield is outside the fare zones, so the total must say it is partial.
+    // Hatfield is outside the fare zones, but its trains take contactless.
     const cost = el('[data-section="cost"] > summary').textContent;
-    expect(cost).toMatch(/^Partial monthly cost.*no travel figure$/);
+    expect(cost).toMatch(/^Monthly costUp to .*Travel up to \u00a3476\.67$/);
     expect(el(".inspector-neighbourhood").textContent).toContain("Gigabit");
     expect(el(".inspector-quick-trips").textContent).toContain("Soho");
     expect(el(".inspector-quick-trips").textContent).toContain("Heathrow");

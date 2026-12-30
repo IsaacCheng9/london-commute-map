@@ -233,6 +233,7 @@ describe("total cost in Top areas and exports", () => {
       rentBedrooms: "1bed",
       sortBy,
       areaTotals: totals,
+      upTo: new Set(["89194ad14d3ffff"]),
     });
 
   it("ranks by total, leaves out unknown totals, and keeps Cheapest on rent", () => {
@@ -253,7 +254,7 @@ describe("total cost in Top areas and exports", () => {
     expect(formatShortlistCsv(listed, context).split("\r\n")).toEqual([
       "Rank,Area,Commute (min),Rent (GBP/mo),Total cost (GBP/mo)",
       "1,Not Known,20,1300,",
-      "2,Dear Travel,20,1400,2000",
+      "2,Dear Travel,20,1400,Up to 2000",
       "3,Cheap Travel,20,1500,1850",
     ]);
     expect(formatShortlistMarkdown(listed, context).split("\n")).toEqual([
@@ -262,7 +263,7 @@ describe("total cost in Top areas and exports", () => {
       "| Rank | Area | Commute (min) | Rent (GBP/mo) | Total cost (GBP/mo) |",
       "| ---: | --- | ---: | ---: | ---: |",
       "| 1 | Not Known | 20 | 1,300 | - |",
-      "| 2 | Dear Travel | 20 | 1,400 | 2,000 |",
+      "| 2 | Dear Travel | 20 | 1,400 | Up to 2,000 |",
       "| 3 | Cheap Travel | 20 | 1,500 | 1,850 |",
     ]);
     const without = build("rent", null);
@@ -579,6 +580,21 @@ describe("area limits in the app", () => {
   const overlayBtn = (mode: string) =>
     el<HTMLButtonElement>(`[data-overlay-mode="${mode}"]`);
   const legend = () => el(".panel-section--legend").textContent!;
+
+  it("marks totals that may be less on the map and in the list", async () => {
+    await start("?maxTotal=3500&sort=rent");
+    const { features } = drawn.at(-1)!;
+    const marked = features.filter(({ properties: p }) => p.totalUpTo);
+    const hex = engine.getStationHex("st_albans")!;
+    expect(marked.map(({ id }) => id)).toContain(hex);
+    expect(marked.length).toBeLessThan(features.length / 2);
+    el(".shortlist-toggle").click();
+    const totals = [...document.querySelectorAll(".shortlist-row__total")].map(
+      (row) => row.textContent!,
+    );
+    expect(totals.some((text) => text.startsWith("Up to \u00a3"))).toBe(true);
+    expect(totals.some((text) => text.startsWith("\u00a3"))).toBe(true);
+  });
 
   it("draws the map before limiting areas by total cost", async () => {
     await start("?maxTotal=1750");

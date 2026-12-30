@@ -117,6 +117,15 @@ function formatShortlistHeaders(
   ];
 }
 
+/** Mark a total that may well be less, as it is on screen. */
+function formatTotal(
+  { totalGbp, upTo }: ShortlistArea,
+  format: (gbp: number) => string,
+): string | undefined {
+  if (totalGbp === undefined) return undefined;
+  return `${upTo ? "Up to " : ""}${format(totalGbp)}`;
+}
+
 /**
  * Format ranked Top areas shortlist rows as an RFC-4180 CSV document.
  */
@@ -136,7 +145,7 @@ export function formatShortlistCsv(
       formatShortlistAreaLabel(area),
       area.activeMins,
       area.rentGbp > 0 ? area.rentGbp : "",
-      ...(includeTotal ? [area.totalGbp ?? ""] : []),
+      ...(includeTotal ? [formatTotal(area, String) ?? ""] : []),
     ];
     if (includeCrime) {
       const crime = formatCrimeInt(area.crimeRatePer1k);
@@ -223,7 +232,9 @@ export function formatShortlistMarkdown(
       formatShortlistAreaLabel(area),
       area.activeMins,
       area.rentGbp > 0 ? area.rentGbp.toLocaleString("en-GB") : "-",
-      ...(includeTotal ? [area.totalGbp?.toLocaleString("en-GB") ?? "-"] : []),
+      ...(includeTotal
+        ? [formatTotal(area, (gbp) => gbp.toLocaleString("en-GB")) ?? "-"]
+        : []),
     ];
     if (includeCrime) {
       const crime = formatCrimeInt(area.crimeRatePer1k);

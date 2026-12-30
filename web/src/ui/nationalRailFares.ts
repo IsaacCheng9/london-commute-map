@@ -215,7 +215,8 @@ function usesNationalRailFares(ride: RailRide): boolean {
   );
 }
 
-function usesTflNetwork({ mode, stops }: RailRide): boolean {
+/** Return whether a ride counts as TfL's network rather than National Rail. */
+export function usesTflNetwork({ mode, stops }: RailRide): boolean {
   return (
     mode === "tube" ||
     mode === "dlr" ||

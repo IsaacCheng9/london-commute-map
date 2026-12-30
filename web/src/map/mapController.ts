@@ -1490,7 +1490,7 @@ export class CommuteMapController {
     } else if (this.overlayMode === "total") {
       const total = Number(props.totalGbp ?? -1);
       if (total >= 0) {
-        overlaySuffix = ` \u00b7 Total ${total > 0 ? formatHousing(total, "/mo") : "not known"}`;
+        overlaySuffix = ` \u00b7 Total ${total > 0 ? `${props.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`;
       }
     } else if (this.overlayMode === "fragility") {
       const fragilityMins = Number(props.fragilityMins ?? -1);

@@ -565,6 +565,8 @@ export interface AreaTravel {
   readonly h3Indexes: readonly string[];
   /** Pounds a month in the order of h3Indexes, or NaN without a price. */
   readonly travelGbp: Float64Array;
+  /** Areas where a season ticket or weekly cap may make travel cost less. */
+  readonly upTo: ReadonlySet<string>;
 }
 
 export interface IsochroneResponse {

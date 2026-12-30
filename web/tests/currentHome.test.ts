@@ -161,6 +161,20 @@ describe("describeHomeGaps", () => {
   });
 });
 
+describe("describeHomeGaps with a price that may be less", () => {
+  // The marked side may cost less than its figure, which moves the gap.
+  it.each([
+    [900, "area", "Up to \u00a3900 a month more"],
+    [-900, "area", "At least \u00a3900 a month less"],
+    [20, "area", "About the same cost or less"],
+    [900, "home", "At least \u00a3900 a month more"],
+    [-900, "home", "Up to \u00a3900 a month less"],
+    [20, "home", "About the same cost or more"],
+  ] as const)("describes a gap of %s with the %s marked", (gbp, upTo, sub) => {
+    expect(describeHomeGaps({ mins: 5, gbp, upTo })).toMatchObject({ sub });
+  });
+});
+
 describe("getHomeGaps", () => {
   const settings: HomeSettings = {
     mode: "p90",
@@ -235,6 +249,81 @@ describe("getHomeGaps", () => {
       mins: "no commute time for home",
       gbp: "no travel cost for home",
     });
+  });
+
+  it("marks the side that may cost less, unless both use the same travel", () => {
+    const outer = {
+      ...area,
+      legs: [
+        {
+          mode: "national_rail" as const,
+          routeName: "Thameslink to Brighton",
+          fromStop: "St Albans City",
+          toStop: "St Pancras",
+          viaStops: [],
+          durationMins: 20,
+          cancelRatePct: 1,
+          p90DelayMins: 2,
+        },
+      ],
+    };
+    expect(getHomeGaps(outer, home, null, settings).upTo).toBe("area");
+    expect(getHomeGaps(home, outer, null, settings).upTo).toBe("home");
+    const other = {
+      ...outer,
+      legs: [{ ...outer.legs[0]!, fromStop: "Luton" }],
+    };
+    expect(getHomeGaps(outer, other, null, settings).gbp).toBe(
+      "both may cost less than shown",
+    );
+    // Both reach Reading's weekly cap, but a season ticket to the Tube differs.
+    const reading = {
+      ...outer,
+      legs: [
+        {
+          ...outer.legs[0]!,
+          routeName: "Great Western Railway to Paddington",
+          fromStop: "Reading",
+          toStop: "Paddington",
+        },
+      ],
+    };
+    const onTube = {
+      ...reading,
+      legs: [
+        ...reading.legs,
+        {
+          ...reading.legs[0]!,
+          mode: "tube" as const,
+          routeName: "Bakerloo to Elephant & Castle",
+          fromStop: "Paddington",
+          toStop: "Oxford Circus",
+        },
+      ],
+    };
+    expect(getHomeGaps(reading, onTube, null, settings).gbp).toBe(
+      "both may cost less than shown",
+    );
+    // Notes don't say how many buses are charged, so the prices must match too.
+    const bus = { ...outer.legs[0]!, mode: "bus" as const, routeName: "SB1" };
+    // The train takes over an hour, so the second bus costs a new fare.
+    const train = { ...outer.legs[0]!, durationMins: 70 };
+    const oneBus = { ...outer, legs: [bus, train] };
+    const twoBuses = { ...outer, legs: [bus, train, bus] };
+    expect(getTravelCost(oneBus, false, settings.travel).note).toBe(
+      getTravelCost(twoBuses, false, settings.travel).note,
+    );
+    expect(getHomeGaps(oneBus, twoBuses, null, settings).gbp).toBe(
+      "both may cost less than shown",
+    );
+    // Two areas on one station save the same, so only their housing differs.
+    const dearer = {
+      ...outer,
+      medianRent1BedGbp: outer.medianRent1BedGbp! + 200,
+    };
+    const gaps = getHomeGaps(dearer, outer, null, settings);
+    expect(gaps).toEqual({ mins: 0, gbp: 200 });
+    expect(describeHomeGaps(gaps).sub).toBe("\u00a3200 a month more");
   });
 
   it("says when home is this area, still loading or off the map", () => {

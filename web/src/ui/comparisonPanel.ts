@@ -1124,7 +1124,7 @@ export class ComparisonPanel {
         monthlyTotals.map(
           (total, index) =>
             total && {
-              text: formatMonthlyGbp(total.gbp),
+              text: formatMonthlyGbp(total.gbp, travelCosts[index]?.upTo),
               sub:
                 entries[index]!.exp?.listingRentGbp === undefined
                   ? total.parts
@@ -1142,7 +1142,9 @@ export class ComparisonPanel {
           (travel) =>
             travel && {
               text:
-                travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
+                travel.gbp === null
+                  ? "No price"
+                  : formatMonthlyGbp(travel.gbp, travel.upTo),
               sub: travel.note,
               rank: travel.gbp,
             },

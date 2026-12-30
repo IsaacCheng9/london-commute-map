@@ -9,7 +9,6 @@ import {
   getFareZone,
   isOneFareChange,
   ONE_FARE_WALKS,
-  OUTSIDE_ZONES,
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
 import { notes } from "../src/ui/figureInfo";
@@ -29,6 +28,7 @@ import {
   TFL_FARES,
   TRAVELCARD_GBP,
 } from "../src/ui/monthlyCost";
+import { getHomeZone, OUTSIDE_ZONES } from "../src/ui/outerFares";
 import { applyRailcard, type Railcard } from "../src/ui/railcard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
@@ -81,6 +81,8 @@ function explanation(overrides: Partial<HexExplanation> = {}): HexExplanation {
   };
 }
 
+const NO_CONTACTLESS = "Fare not known, as Guildford has no contactless";
+
 const PIN_A: ResolvedPin = {
   lng: 0,
   lat: 51.5,
@@ -111,7 +113,7 @@ describe("getFareZone", () => {
     ["Kensington (Olympia) (District)", "2"],
     ["Stratford", "2/3"],
     ["Amersham (Metropolitan)", "9"],
-    ["Reading", OUTSIDE_ZONES],
+    ["Reading", undefined],
     ["Wimbledon Tram", "3"],
     ["Wimbledon Tram (Tram)", "3"],
     ["Stratford (Bus)", undefined],
@@ -136,9 +138,9 @@ describe("getFareZone", () => {
     );
     // Guard against the lookup passing because only a few names were found.
     expect(names.size).toBeGreaterThanOrEqual(61);
-    expect([...names].filter((n) => getFareZone(n) === undefined)).toEqual([]);
+    expect([...names].filter((n) => getHomeZone(n) === undefined)).toEqual([]);
     expect(
-      [...names].filter((n) => getFareZone(n) === OUTSIDE_ZONES).sort(),
+      [...names].filter((n) => getHomeZone(n) === OUTSIDE_ZONES).sort(),
     ).toEqual([
       "Guildford",
       "Hatfield",
@@ -644,17 +646,6 @@ describe("getRouteTravelCost", () => {
       gbp: null,
       note: "Special fares apply at Heathrow Terminal 5",
     });
-    for (const [stop, terminus] of [
-      ["Carpenders Park", "Euston"],
-      ["Watford High Street", "Euston"],
-      ["Theobalds Grove", "Liverpool Street"],
-      ["Cheshunt", "Liverpool Street"],
-    ] as const) {
-      expect(price(stop, terminus, "overground")).toEqual({
-        gbp: null,
-        note: `Fare not confirmed for ${stop}`,
-      });
-    }
     // The Tube to Heathrow and TfL trains inside Zone 6 use the normal fares.
     expect(price("Heathrow Terminal 5", "Holborn", "tube").gbp).toBe(255.67);
     expect(price("Romford", "Liverpool Street", "elizabeth").gbp).toBe(255.67);
@@ -672,7 +663,7 @@ describe("getRouteTravelCost", () => {
     delete (unknownStops as { viaStops?: unknown }).viaStops;
     const cases: [RouteLeg[], number | undefined, string][] = [
       [[], undefined, "No route available"],
-      [[leg("Reading", "Paddington")], 5, "Reading is outside Zones 1-9"],
+      [[leg("Guildford", "Waterloo")], 5, NO_CONTACTLESS],
       [[leg("Nowhere", "Paddington")], 5, "Zone not known for Nowhere"],
       [[unknownStops], 5, "Stops on this route are not known"],
       [
@@ -1066,10 +1057,10 @@ describe("getTravelCost with two workplaces", () => {
   });
 
   it("gives no price when either commute has none", () => {
-    const exp = { ...TWO_WORKPLACES, pinBLegs: [leg("Slough", "Paddington")] };
+    const exp = { ...TWO_WORKPLACES, pinBLegs: [leg("Guildford", "Waterloo")] };
     expect(getTravelCost(exp, true)).toEqual({
       gbp: null,
-      note: "A: Pay as you go, Zones 1-2 \u00b7 B: Slough is outside Zones 1-9",
+      note: `A: Pay as you go, Zones 1-2 \u00b7 B: ${NO_CONTACTLESS}`,
     });
   });
 });
@@ -1244,9 +1235,9 @@ describe("monthly cost display", () => {
       "Partial monthly cost\u00a32,156/moRent \u00a32,000 \u00b7 no council tax figure \u00b7 Travel \u00a3156",
     );
     const noTravel = renderCard(
-      explanation({ legs: [leg("Reading", "Paddington")] }),
+      explanation({ legs: [leg("Guildford", "Waterloo")] }),
     );
-    expect(noTravel.travel).toContain("No priceReading is outside Zones 1-9");
+    expect(noTravel.travel).toContain(`No price${NO_CONTACTLESS}`);
     expect(noTravel.total).toBe(
       "Partial monthly cost\u00a32,100/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
     );
@@ -1281,10 +1272,58 @@ describe("monthly cost display", () => {
     expect(row("est-total").best).toEqual([false, true]);
   });
 
+  it("marks prices and totals that may be less in both views", () => {
+    const outer = {
+      ...leg("St Albans City", "St Pancras", [], "national_rail"),
+      routeName: "Thameslink to Brighton",
+    };
+    const exp = explanation({ legs: [outer] });
+    const card = renderCard(exp);
+    expect(card.travel).toContain("Up to \u00a3585/moWeekly cap not included");
+    expect(card.total).toBe(
+      "Monthly costUp to \u00a32,685/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel up to \u00a3585",
+    );
+    const row = renderTable(exp, explanation());
+    expect(row("travel").cells[0]).toMatch(/^Up to \u00a3585\/mo/);
+    expect(row("est-total").cells).toEqual([
+      "Up to \u00a32,685/moRent + council tax + travel",
+      "\u00a32,256/moRent + council tax + travel",
+    ]);
+    // An exact price for the other workplace does not make the sum exact.
+    for (const [part, gbp] of [
+      [{ legs: [outer] }, 684.67],
+      [{ pinBLegs: [outer] }, 741],
+    ] as const) {
+      const both = getTravelCost({ ...TWO_WORKPLACES, ...part }, true);
+      expect(both).toMatchObject({ gbp, upTo: true });
+    }
+  });
+
+  it("does not mark a total that leaves travel out", () => {
+    const marked = {
+      ...leg("St Albans City", "St Pancras", [], "national_rail"),
+      routeName: "Thameslink to Brighton",
+    };
+    const unpriced = leg("Guildford", "Waterloo");
+    for (const [legs, pinBLegs] of [
+      [[marked], [unpriced]],
+      [[unpriced], [marked]],
+    ] as const) {
+      const exp = { ...TWO_WORKPLACES, legs, pinBLegs };
+      const card = renderCard(exp, PIN_B);
+      expect(card.travel).toContain("No price");
+      expect(card.total).toContain("Partial monthly cost\u00a32,100/mo");
+      const row = renderTable(exp, exp, true);
+      expect(row("est-total").cells[0]).toBe(
+        "\u00a32,100/moRent + council tax, without travel",
+      );
+    }
+  });
+
   it("does not rank a partial total against a complete one", () => {
     const row = renderTable(
       explanation(),
-      explanation({ legs: [leg("Reading", "Paddington")] }),
+      explanation({ legs: [leg("Guildford", "Waterloo")] }),
     );
     expect(row("est-total").cells[1]).toBe(
       "\u00a32,100/moRent + council tax, without travel",

@@ -16,7 +16,6 @@ import {
   getChargedZones,
   getFareZone,
   isOneFareChange,
-  OUTSIDE_ZONES,
 } from "./fareZones";
 import {
   getNationalRailException,
@@ -27,6 +26,14 @@ import {
   type RailRide,
 } from "./nationalRailFares";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
+import {
+  getHomeZone,
+  getOuterFare,
+  getOuterTravelCost,
+  OUTSIDE_ZONES,
+  type OuterFare,
+  type PaidFare,
+} from "./outerFares";
 import { applyRailcard, DEFAULT_RAILCARD, type Railcard } from "./railcard";
 import type { TravelOptions } from "./travelMenus";
 
@@ -133,6 +140,8 @@ const OFF_PEAK_CAP_GBP = 16.3;
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
   readonly gbp: number | null;
+  /** Whether a season ticket or weekly cap may well make it cost less. */
+  readonly upTo?: boolean;
   /** Ticket the price is for, or the reason there is no price. */
   readonly note: string;
 }
@@ -249,10 +258,18 @@ function getPaidBoardings(boardings: readonly number[]): number[] {
     });
 }
 
+const isMorningPeak = (mins: number) => mins >= 390 && mins < 570;
+
 /** Peak fares apply on weekdays from 06:30 to 09:29 and 16:00 to 18:59. */
-function isPeak(mins: number): boolean {
-  return (mins >= 390 && mins < 570) || (mins >= 960 && mins < 1140);
-}
+const isPeak = (mins: number) =>
+  isMorningPeak(mins) || (mins >= 960 && mins < 1140);
+
+/** Note when a fare is charged, as well as how much it is. */
+const pay = (gbp: number, offPeak: boolean, start: number): PaidFare => ({
+  gbp,
+  offPeak,
+  morningPeak: isMorningPeak(start),
+});
 
 /**
  * Return whether a trip home comes into Zone 1 from outside, so it has no
@@ -308,7 +325,15 @@ export function getRouteTravelCost(
 
   // Changing trains keeps one fare going, but a bus or tram ride in between
   // starts another, and so does a walk to a station that TfL does not link.
-  const railJourneys: { rides: RailRide[]; start: number; end: number }[] = [];
+  const railJourneys: {
+    rides: RailRide[];
+    start: number;
+    end: number;
+    /** Why zone fares do not apply, if they do not. */
+    problem?: string;
+    /** Fare that replaces them, if there is one. */
+    outer?: OuterFare;
+  }[] = [];
   let lastRide: RailRide | undefined;
   const busRides: { start: number; end: number }[] = [];
   // Walks have no departure time, so count back from the first timed ride.
@@ -356,21 +381,26 @@ export function getRouteTravelCost(
         const zone = getFareZone(stop);
         // Leave the platform out of a name such as "Woking (Southern)".
         const name = stop.replace(/ \([^()]*\)$/, "");
-        if (zone === undefined) {
-          return { gbp: null, note: `Zone not known for ${name}` };
-        }
-        if (zone === OUTSIDE_ZONES) {
-          return { gbp: null, note: `${name} is outside Zones 1-9` };
-        }
-        const exception = getFareException(leg.mode, name, zone);
-        if (exception) return { gbp: null, note: exception };
+        const problem =
+          zone === undefined
+            ? `Zone not known for ${name}`
+            : getFareException(leg.mode, name, zone);
+        if (problem) journey.problem ??= problem;
       }
     }
+  }
+  for (const journey of railJourneys) {
+    if (!journey.problem) continue;
+    const outer = getOuterFare(journey.rides, homebound) ?? journey.problem;
+    if (typeof outer === "string") return { gbp: null, note: outer };
+    journey.outer = outer;
   }
 
   const railZones = railJourneys
     .flatMap((journey) => journey.rides)
-    .flatMap((ride) => ride.stops.map((stop) => getFareZone(stop)!));
+    .flatMap((ride) =>
+      ride.stops.map((stop) => getHomeZone(stop) ?? OUTSIDE_ZONES),
+    );
   const paidFor: string[] = (["bus", "tram"] as const).filter((mode) =>
     rides.some((leg) => leg.mode === mode),
   );
@@ -392,8 +422,8 @@ export function getRouteTravelCost(
     ...getPaidBoardings(busStarts.map((ride) => ride.evening)),
   ]
     .slice(0, Math.round(BUS_TRAM_DAILY_CAP_GBP / BUS_TRAM_FARE_GBP))
-    .map((start) => ({ gbp: BUS_TRAM_FARE_GBP, offPeak: !isPeak(start) }));
-  const trainFares: { gbp: number; offPeak: boolean }[] = [];
+    .map((start) => pay(BUS_TRAM_FARE_GBP, !isPeak(start), start));
+  const trainFares: PaidFare[] = [];
   let dailyCap = Infinity;
   let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
   if (railZones.length > 0) {
@@ -404,14 +434,37 @@ export function getRouteTravelCost(
       ] as const;
       const [work, home] = homebound ? ends : [ends[1], ends[0]];
       const { morning, evening } = getStarts(journey);
-      for (const offPeak of [
-        !isPeak(morning),
-        !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
-      ]) {
+      if (journey.outer) {
+        const { peak, offPeak, morningPeak, eveningPeak } = journey.outer;
+        for (const [start, hasPeak] of [
+          [morning, morningPeak],
+          [evening, eveningPeak],
+        ] as const) {
+          const isDear = hasPeak && isPeak(start);
+          trainFares.push(pay(isDear ? peak : offPeak, !isDear, start));
+        }
+        continue;
+      }
+      for (const [start, offPeak] of [
+        [morning, !isPeak(morning)],
+        [
+          evening,
+          !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
+        ],
+      ] as const) {
         const gbp = getRailFareGbp(journey.rides, offPeak);
         if (typeof gbp === "string") return { gbp: null, note: gbp };
-        trainFares.push({ gbp, offPeak });
+        trainFares.push(pay(gbp, offPeak, start));
       }
+    }
+    if (railZones.includes(OUTSIDE_ZONES)) {
+      return getOuterTravelCost({
+        journeys: railJourneys.map((journey) => journey.rides),
+        trainFares,
+        busFares,
+        officeDays,
+        railcard,
+      });
     }
     // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
     const card = getCheapestRange(
@@ -492,8 +545,11 @@ export function getTravelCost(
     ...options,
     officeWalkMins: exp.pinBOfficeWalkMins,
   });
+  const gbp = addTravelGbp(a.gbp, b.gbp);
   return {
-    gbp: addTravelGbp(a.gbp, b.gbp),
+    gbp,
+    // Without a sum, travel is left out of the total, so do not mark that.
+    upTo: gbp === null ? undefined : a.upTo || b.upTo,
     note: `A: ${a.note} \u00b7 B: ${b.note}`,
   };
 }
@@ -537,13 +593,18 @@ export function getAreaTravel(
       getRouteTravelCost(legs ?? [], legs ? 0 : undefined, {
         ...options,
         officeWalkMins,
-      }).gbp,
+      }),
   );
   const travelGbp = Float64Array.from(pinA, (route, i) => {
-    const a = prices[route]!;
-    return (pinB ? addTravelGbp(a, prices[pinB[i]!]!) : a) ?? NaN;
+    const a = prices[route]!.gbp;
+    return (pinB ? addTravelGbp(a, prices[pinB[i]!]!.gbp) : a) ?? NaN;
   });
-  return { h3Indexes, travelGbp };
+  const upTo = new Set(
+    h3Indexes.filter(
+      (_, i) => prices[pinA[i]!]!.upTo || (pinB && prices[pinB[i]!]!.upTo),
+    ),
+  );
+  return { h3Indexes, travelGbp, upTo };
 }
 
 /**
@@ -579,10 +640,13 @@ export function getAreaTotals(
   );
 }
 
-/** Format a monthly price, keeping pence only when there are any. */
-export function formatMonthlyGbp(gbp: number): string {
+/**
+ * Format a monthly price, keeping pence only when there are any. Say "Up to" if
+ * it includes travel that a season ticket or weekly cap may make cheaper.
+ */
+export function formatMonthlyGbp(gbp: number, upTo = false): string {
   const text = gbp.toLocaleString("en-GB", { minimumFractionDigits: 2 });
-  return `\u00a3${text.replace(/\.00$/, "")}/mo`;
+  return `${upTo ? "Up to " : ""}\u00a3${text.replace(/\.00$/, "")}/mo`;
 }
 
 /**
@@ -605,7 +669,7 @@ export function formatHomeZone(exp: HexExplanation): string | null {
       .filter((leg) => leg.mode === undefined)
       .map((leg) => (leg.fromStop === name ? leg.toStop : leg.fromStop)),
   ]
-    .map(getFareZone)
+    .map(getHomeZone)
     .find((found) => found !== undefined);
   if (zone === undefined) return null;
   return zone === OUTSIDE_ZONES ? "Outside Zones 1-9" : `Zone ${zone}`;
