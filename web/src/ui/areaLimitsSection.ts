@@ -41,7 +41,7 @@ export class AreaLimitsSection {
       label.htmlFor = `area-limit-${key}`;
       label.textContent = LABELS[key];
       row.append(label);
-      if (key === "maxNo2") explain(row, notes.no2.trim());
+      if (key === "maxNo2") explain(row, notes.no2);
 
       const select = document.createElement("select");
       select.id = label.htmlFor;

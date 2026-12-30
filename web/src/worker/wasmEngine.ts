@@ -1322,7 +1322,10 @@ export class WasmEngine {
         legs: walkOnly ? [] : this.mapLegs(exp.legs),
         driver: walkOnly
           ? formatDirectWalkDriver(target.label, directWalk, homebound)
-          : (exp.dominant_risk?.summary || fallbackDriver),
+          : exp.dominant_risk?.summary.replace(
+              /^(.*)% cancel, P90 \+(\d+)m delay$/,
+              "Biggest delay risk: $1% cancelled, $2 min late on a bad day (P90)",
+            ) || fallbackDriver,
         total: effectiveTotal ?? Infinity,
         scheduledTotal: effectiveScheduledTotal ?? Infinity,
         snapWalkMins: target.snapWalkMins,
@@ -1400,10 +1403,10 @@ export class WasmEngine {
         : {}),
       pinBLegs: right?.legs,
       degradationDriver: primaryB
-        ? `Couple overlap is governed by ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
+        ? `The longer commute is for ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
         : left.driver,
       reliabilityNotice:
-        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. Percentiles use ${this.numDraws} draws and may favour other stations. Saturday shows scheduled travel home.`,
+        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations. Saturday shows scheduled travel home.`,
     };
   }
 }

@@ -1,4 +1,4 @@
-import { explain, notes } from "./figureInfo";
+import { explain, hints, notes } from "./figureInfo";
 import { buildFold } from "./fold";
 import {
   AREA_LIMIT_KEYS,
@@ -598,7 +598,7 @@ export class ControlPanel {
     reliabilitySection.className = "panel-section";
     const relHeading = document.createElement("h2");
     relHeading.className = "panel-section__title";
-    relHeading.textContent = "Reliability Horizon";
+    relHeading.textContent = "Time and Reliability";
 
     explain(relHeading, notes.times);
     const modePills = document.createElement("div");
@@ -608,6 +608,7 @@ export class ControlPanel {
       btn.type = "button";
       btn.className = "horizon-pill";
       btn.textContent = formatReliabilityLabel(mode);
+      btn.dataset.hint = hints[mode];
       btn.addEventListener("click", () => this.handlers.onModeChange(mode));
       this.modeButtons.set(mode, btn);
       modePills.appendChild(btn);
@@ -657,7 +658,7 @@ export class ControlPanel {
     this.reachableCountEl.className = "reach-stat__value";
     const countLabel = document.createElement("span");
     countLabel.className = "reach-stat__label";
-    countLabel.textContent = "hexes";
+    countLabel.textContent = "areas";
     this.reachInfo = explain(countLabel, notes.reach);
     countStat.append(this.reachableCountEl, countLabel);
 
@@ -785,7 +786,7 @@ export class ControlPanel {
     filterSection.className = "panel-section";
     const filterHeading = document.createElement("h2");
     filterHeading.className = "panel-section__title";
-    filterHeading.textContent = "Commute & Rent Filters";
+    filterHeading.textContent = "Commute and Rent";
 
     const cutoffField = document.createElement("div");
     cutoffField.className = "slider-field";
@@ -1276,7 +1277,7 @@ export class ControlPanel {
       this.mobileCountEl.textContent = "Updating... \u00b7";
       this.mobileCountEl.hidden = false;
     } else if (!routingFailed && summary.reachableHexes > 0) {
-      this.mobileCountEl.textContent = `${summary.reachableHexes.toLocaleString("en-GB")} hexes \u00b7`;
+      this.mobileCountEl.textContent = `${summary.reachableHexes.toLocaleString("en-GB")} areas \u00b7`;
       this.mobileCountEl.hidden = false;
     } else {
       this.mobileCountEl.textContent = "";
@@ -1286,7 +1287,7 @@ export class ControlPanel {
     const isDemo = state.engineSource === "demo";
     this.subtitle.textContent = isDemo
       ? "Demo reliability, housing and crime figures are illustrative."
-      : "Door-to-Door Reliability & Late-Night Isochrones";
+      : "Door-to-door commute times, including bad days";
     this.demoBadge.hidden = !isDemo;
     this.demoBadge.textContent = isDemo ? "Demo mode" : "";
     this.errorEl.hidden = !state.routingError;
@@ -2036,9 +2037,9 @@ export class ControlPanel {
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
         : overlayMode === "crime"
-          ? "Residential Crime Rate (per 1k / yr)"
+          ? "Crimes a Year per 1,000 Residents"
           : overlayMode === "fragility"
-            ? "Reliability Fragility (P90 - Scheduled)"
+            ? "Fragility: Minutes Added on a Bad Day (P90)"
             : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
     // Keep an open explanation and its focus through background refreshes.

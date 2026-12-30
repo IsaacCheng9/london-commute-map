@@ -3344,7 +3344,7 @@ export class LondonDemoEngine {
       resolvedMaxAccessMins,
     );
 
-    const coupleDriver = `Couple overlap is governed by ${bindingTarget}: ${baseDriver}`;
+    const coupleDriver = `The longer commute is for ${bindingTarget}: ${baseDriver}`;
 
     return {
       h3Index: hex.h3Index,

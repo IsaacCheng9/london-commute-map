@@ -258,7 +258,7 @@ describe("LondonDemoEngine", () => {
       hubToPinInput(canaryWharf),
     );
     expect(explanation.pinBLegs).toBeDefined();
-    expect(explanation.degradationDriver).toContain("Couple overlap");
+    expect(explanation.degradationDriver).toContain("The longer commute is for");
   });
 
   it("reconstructs Saturday journeys from the office to the home station", () => {
@@ -471,7 +471,7 @@ describe("LondonDemoEngine", () => {
     expect(expAB.satLateMins).toBeNull();
     expect(expAB.pinBLegs).toEqual([]);
     expect(expAB.degradationDriver).toContain(
-      `Couple overlap is governed by ${farWestPin.label}`,
+      `The longer commute is for ${farWestPin.label}`,
     );
     expect(expAB.degradationDriver).toContain("Unreachable");
     expect(expAB.degradationDriver).not.toContain("Walking distance directly");
@@ -487,7 +487,7 @@ describe("LondonDemoEngine", () => {
     expect(expBA.satLateMins).toBeNull();
     expect(expBA.legs).toEqual([]);
     expect(expBA.degradationDriver).toContain(
-      `Couple overlap is governed by ${farWestPin.label}`,
+      `The longer commute is for ${farWestPin.label}`,
     );
     expect(expBA.degradationDriver).toContain("Unreachable");
     expect(expBA.degradationDriver).not.toContain("Walking distance directly");

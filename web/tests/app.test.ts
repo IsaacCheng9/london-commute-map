@@ -1917,7 +1917,7 @@ describe("application routing and map interactions", () => {
       pinB: null,
     });
     expect(el(".control-panel__subtitle").textContent).toBe(
-      "Door-to-Door Reliability & Late-Night Isochrones",
+      "Door-to-door commute times, including bad days",
     );
     expect(el(".pill--demo").hidden).toBe(true);
     expect(el(".pill--status").hidden).toBe(false);
@@ -1946,7 +1946,7 @@ describe("application routing and map interactions", () => {
         .getAttribute("aria-pressed"),
     ).toBe("true");
     expect(el(".control-panel__subtitle").textContent).toBe(
-      "Door-to-Door Reliability & Late-Night Isochrones",
+      "Door-to-door commute times, including bad days",
     );
     expect(el(".status-pills").hidden).toBe(true);
     expect(el(".pill--demo").hidden).toBe(true);
@@ -7460,7 +7460,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
     expect(filtersDot.hidden).toBe(false);
     expect(el(".panel-section--legend .panel-section__title").textContent).toBe(
-      "Reliability Fragility (P90 - Scheduled)",
+      "Fragility: Minutes Added on a Bad Day (P90)",
     );
 
     // Toggling lines off via mobile chip updates URL, checkbox, and MapLibre visibility.
