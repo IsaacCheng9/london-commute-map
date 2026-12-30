@@ -4,6 +4,7 @@ import { buildLocalPlaces, matchLocalPlaces } from "../src/ui/search";
 import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
+import type { loadNearestPlaces } from "../src/worker/nearestPlaces";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   parseCrimeBinary,
@@ -34,8 +35,11 @@ const second = "89195da6807ffff";
 const farringdonHex = "89194ad329bffff";
 const walkAlternativeHex = "89194ad3283ffff";
 
-async function setupWasm() {
-  const bundle = makeMockBundle();
+async function setupWasm(
+  extra: Partial<RemoteSnapshotBundle> = {},
+  loadPlaces?: typeof loadNearestPlaces,
+) {
+  const bundle = { ...makeMockBundle(), ...extra };
   const messages: WorkerResponse[] = [];
   const times = (direction: number) => ({
     num_hexes: 2,
@@ -88,6 +92,7 @@ async function setupWasm() {
     postMessage: (msg) => messages.push(msg),
     loadSnapshots: async () => bundle,
     importWasm: async () => bindings,
+    loadPlaces,
   });
   await handler({
     type: "INIT",
@@ -492,6 +497,51 @@ describe("routerWorker message handler", () => {
       payload: { ...payload, pinB: null },
     });
     expect(messages[4]).toMatchObject({ type: "ERROR", message: "bad stop" });
+  });
+
+  it("loads place names on first use only, and tries again after a failure", async () => {
+    const park = { name: "Hyde Park", lat: 51.5, lng: -0.16 };
+    const loadPlaces = vi
+      .fn<typeof loadNearestPlaces>()
+      .mockRejectedValueOnce(new Error("HTTP 503"))
+      .mockResolvedValue((id) => (id === first ? { park } : {}));
+    const { handler, messages } = await setupWasm(
+      {
+        manifest: {
+          builtAtUtc: "2026-12-30T00:00:00Z",
+          modes: ["Tube"],
+          coverageNote: "Tube",
+          stations: 2,
+          hexes: 2,
+          hasPlaces: true,
+        },
+        neighbourhood: {
+          hexH3Indices: [first, second],
+          boroughNameIdx: new Uint16Array(2),
+          parkWalkMins: new Uint8Array(2),
+          no2Ugm3X10: new Uint16Array(2),
+          stringTable: [""],
+        },
+      } as unknown as Partial<RemoteSnapshotBundle>,
+      loadPlaces,
+    );
+    expect(messages[0]).toMatchObject({ hasPlaces: true });
+    expect(loadPlaces).not.toHaveBeenCalled();
+
+    const ask = (requestId: number) =>
+      handler({ type: "NEAREST_PLACES", requestId, h3Indexes: [first, second] });
+    await ask(2);
+    expect(messages.at(-1)).toMatchObject({ type: "ERROR", requestId: 2 });
+    const places = { [first]: { park }, [second]: {} };
+    for (const requestId of [3, 4]) {
+      await ask(requestId);
+      expect(messages.at(-1)).toEqual({
+        type: "NEAREST_PLACES_RESULT",
+        requestId,
+        places,
+      });
+    }
+    expect(loadPlaces).toHaveBeenCalledTimes(2);
   });
 
   it("falls back gracefully to LondonDemoEngine when R2 snapshot fetch fails", async () => {

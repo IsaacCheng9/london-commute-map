@@ -564,6 +564,60 @@ body {
   white-space: pre-line;
 }
 
+.figure-tip--place {
+  display: grid;
+  justify-items: start;
+  width: max-content;
+  max-width: min(260px, 100vw - 16px);
+  padding-bottom: 5px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.figure-tip--place a {
+  padding: 4px 0;
+  color: inherit;
+}
+
+/* Give each walking time that names its place enough room to tap. */
+.place-figure {
+  position: relative;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline dotted var(--ink-subtle);
+  text-underline-offset: 3px;
+  vertical-align: top;
+  cursor: help;
+}
+
+/* Widen short times over the separators, so they stay evenly spaced. */
+.comparison-cell .place-figure::before {
+  position: absolute;
+  inset: 0 -4px;
+  content: "";
+}
+
+.place-figure:hover {
+  text-decoration-color: currentColor;
+}
+
+:is(.neighbourhood-row__value, .comparison-cell__value):has(.place-figure) {
+  margin-block: -1px;
+  line-height: 24px;
+}
+
+/* Use the cell's own padding, so that its row hardly grows. */
+.comparison-cell__value:has(.place-figure) {
+  margin-block: -4px;
+}
+
 /* Fit a whole section's explanation, leaving space outside it to tap. */
 .figure-tip--long {
   width: min(440px, 100vw - 16px);
@@ -2842,6 +2896,28 @@ span:has(+ .school-options-btn) {
   background: transparent;
   color: var(--accent-primary);
   cursor: pointer;
+}
+
+/* Keep the first row clear of the section's explanation button. */
+.neighbourhood-list:has(.place-figure) {
+  margin-top: 2px;
+}
+
+/* Keep this clear of the walking times that can be tapped around it. */
+.neighbourhood-row__value:has(.place-figure) {
+  .school-figure {
+    padding-right: 20px;
+  }
+
+  .school-options-btn {
+    height: 24px;
+    margin-block: 0;
+    vertical-align: top;
+  }
+
+  .school-options-btn::after {
+    inset: 0;
+  }
 }
 
 .comparison-table [data-hint]::after {
@@ -5322,8 +5398,21 @@ select:focus-visible {
     inset: auto !important;
   }
 
-  .figure-info {
+  .figure-info, .figure-tip {
     display: none !important;
+  }
+
+  .place-figure {
+    min-height: 0;
+  }
+
+  :is(.neighbourhood-row__value, .comparison-cell__value):has(.place-figure) {
+    margin-block: 0;
+    line-height: 1.32;
+  }
+
+  .place-figure::after {
+    content: " (" attr(data-name) ")";
   }
 
   .fold::details-content {

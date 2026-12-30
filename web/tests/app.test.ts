@@ -8965,6 +8965,61 @@ describe("Best match weights, export, and saved searches integration", () => {
     );
   });
 
+  it("asks for the names of places once, and adds them without a redraw", async () => {
+    const hexes = [h3Index, secondH3Index];
+    window.history.replaceState(null, "", `/?hex=${h3Index}&cmp=${hexes.join(",")}`);
+    const asked: string[][] = [];
+    // Answer the areas' details, and collect the requests for names.
+    const answer = async () => {
+      let names: Extract<WorkerRequest, { type: "NEAREST_PLACES" }> | undefined;
+      while (requests.length > 0) {
+        if (requests[0]!.type === "NEAREST_PLACES") {
+          names = next("NEAREST_PLACES");
+          asked.push([...names.h3Indexes]);
+          continue;
+        }
+        const { requestId, h3Index: id, mode, trip, pinA, pinB } = next("EXPLAIN_HEX");
+        const explanation = {
+          ...engine.explainHex(id, mode, trip, pinA, pinB),
+          neighbourhood: { parkWalkMins: 6 },
+        };
+        await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      return names!;
+    };
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasPlaces: true });
+    // The link opens the comparison, so it needs names straight away.
+    asked.push([...next("NEAREST_PLACES").h3Indexes]);
+    await route("wasm", hexes);
+    const last = await answer();
+    expect([...new Set(asked.at(-1))].sort()).toEqual([...hexes].sort());
+    expect(document.querySelector(".place-figure")).toBeNull();
+    const park = { name: "Hyde Park", lat: 51.5, lng: -0.16 };
+    await reply({
+      type: "NEAREST_PLACES_RESULT",
+      requestId: last.requestId,
+      places: { [h3Index]: { park }, [secondH3Index]: {} },
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(el("#inspector-card .place-figure").dataset.name).toBe("Hyde Park");
+    expect(
+      [...document.querySelectorAll('[data-metric="amenities"] td')].map(
+        (cell) => cell.querySelectorAll(".place-figure").length,
+      ),
+    ).toEqual([1, 0]);
+
+    // Redraw both panels: the names stay, and nothing is asked again.
+    [...document.querySelectorAll<HTMLElement>("button")]
+      .find(({ textContent }) => textContent === "2-bed")!
+      .click();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(requests).toHaveLength(0);
+    expect(document.querySelectorAll(".place-figure")).toHaveLength(2);
+  });
+
   it("shares one school setting between area details, comparison, link, saved searches, and Reset", async () => {
     installPopovers();
     try {

@@ -134,15 +134,35 @@ export function explain(
   // Name only roles that allow it, so they are not read as "P50 Explain P50".
   if (label.matches("h2, h3, th")) label.setAttribute("aria-label", label.textContent ?? "");
   label.append(button);
+  attachTip(button, (tip) => {
+    tip.classList.toggle("figure-tip--long", text.includes("\n"));
+    tip.setAttribute("role", "tooltip");
+    tip.textContent = text;
+    document.body.append(tip);
+  });
+  return button;
+}
+
+/** Open a box beside a button on hover, focus or tap, one box at a time. */
+export function attachTip(
+  button: HTMLButtonElement,
+  fillAndPlace: (tip: HTMLElement) => void,
+): void {
   let pinned = false;
   let close: (() => void) | undefined;
   let closing: ReturnType<typeof setTimeout> | undefined;
+  const tip = document.createElement("div");
+  tip.className = "figure-tip";
+  tip.id = "figure-tip";
+
+  const holds = (target: EventTarget | null) =>
+    target === button || (target instanceof Node && tip.contains(target));
 
   // Allow time to move the pointer from the button onto the box.
   function leave() {
     clearTimeout(closing);
     if (close) closing = setTimeout(() => {
-      if (!pinned && document.activeElement !== button) close?.();
+      if (!pinned && !holds(document.activeElement)) close?.();
     }, 200);
   }
 
@@ -150,17 +170,8 @@ export function explain(
     clearTimeout(closing);
     if (close) return;
     dismiss?.();
-    const tip = document.createElement("div");
-    tip.className = "figure-tip";
-    tip.classList.toggle("figure-tip--long", text.includes("\n"));
-    tip.id = "figure-tip";
     button.setAttribute("aria-describedby", tip.id);
-    tip.setAttribute("role", "tooltip");
-    tip.textContent = text;
-    tip.onpointerenter = () => clearTimeout(closing);
-    tip.onpointerleave = leave;
-    tip.onmousedown = (event) => event.preventDefault();
-    document.body.append(tip);
+    fillAndPlace(tip);
     if (tip.showPopover) {
       tip.popover = "manual";
       tip.showPopover();
@@ -171,15 +182,16 @@ export function explain(
     const observer = new MutationObserver(() => {
       if (!button.isConnected) close?.();
     });
-    observer.observe(label.getRootNode(), { childList: true, subtree: true });
+    observer.observe(button.getRootNode(), { childList: true, subtree: true });
     close = dismiss = () => {
       clearTimeout(closing);
       observer.disconnect();
       events.abort();
       button.removeAttribute("aria-describedby");
-      tip.remove();
       pinned = false;
       close = dismiss = undefined;
+      // Remove it last, because losing a focused link calls blur.
+      tip.remove();
     };
     function position() {
       const r = button.getBoundingClientRect();
@@ -192,24 +204,32 @@ export function explain(
     window.addEventListener("resize", position, options);
     window.addEventListener("scroll", position, options);
     window.addEventListener("pointerdown", (event) => {
-      if (event.target !== button && event.target !== tip) close?.();
+      if (!holds(event.target)) close?.();
     }, options);
     window.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       event.stopImmediatePropagation();
       event.preventDefault();
+      // Keep the reader's place when a link in the box had the focus.
+      if (tip.contains(document.activeElement)) button.focus({ preventScroll: true });
       close?.();
     }, options);
   }
+  function blur(event: FocusEvent) {
+    if (!holds(event.relatedTarget)) close?.();
+  }
+  tip.onpointerenter = () => clearTimeout(closing);
+  tip.onpointerleave = leave;
+  tip.onmousedown = (event) => event.preventDefault();
+  tip.addEventListener("focusout", blur);
   button.onpointerenter = (event) => { if (event.pointerType !== "touch") show(); };
   button.onpointerleave = leave;
   button.onfocus = show;
-  button.onblur = () => close?.();
+  button.onblur = blur;
   button.onclick = () => {
     if (pinned) return close?.();
     button.focus({ preventScroll: true });
     show();
     pinned = true;
   };
-  return button;
 }

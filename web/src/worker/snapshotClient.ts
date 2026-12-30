@@ -176,6 +176,7 @@ export interface SnapshotManifest {
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
   readonly hasNeighbourhood?: boolean;
+  readonly hasPlaces?: boolean;
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   readonly sources?: Readonly<Record<string, string>>;
 }
@@ -205,6 +206,7 @@ export interface RemoteSnapshotBundle {
   readonly rents: RentSnapshot;
   readonly crime?: CrimeSnapshot;
   readonly neighbourhood?: NeighbourhoodSnapshot;
+  readonly neighbourhoodBytes?: Uint8Array;
   readonly manifest?: SnapshotManifest;
 }
 
@@ -1001,6 +1003,11 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hasNeighbourhood = raw.hasNeighbourhood;
   }
 
+  const { hasPlaces } = raw;
+  if (hasPlaces !== undefined && typeof hasPlaces !== "boolean") {
+    throw new Error('Invalid snapshot manifest: "hasPlaces" must be a boolean.');
+  }
+
   let sources: Record<string, string> | undefined;
   if (raw.sources !== undefined) {
     if (!isPlainObject(raw.sources)) {
@@ -1039,6 +1046,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(hasBuses !== undefined ? { hasBuses } : {}),
     ...(hasCrime !== undefined ? { hasCrime } : {}),
     ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
+    ...(hasPlaces !== undefined ? { hasPlaces } : {}),
     ...(rentTrends ? { rentTrends } : {}),
     ...(sources ? { sources } : {}),
   };
@@ -1076,7 +1084,7 @@ export function formatSnapshotManifestNotice(
   return `Live snapshot (${dateLabel}): ${coverage} \u00b7 ${stations} ${stationUnit}, ${hexes} ${areaUnit}.`;
 }
 
-async function fetchBinaryAsset(
+export async function fetchBinaryAsset(
   url: string,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
@@ -1171,11 +1179,11 @@ async function fetchOptionalNeighbourhood(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number = DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS,
-): Promise<NeighbourhoodSnapshot | undefined> {
+): Promise<{ bytes: Uint8Array; snapshot: NeighbourhoodSnapshot } | undefined> {
   // Missing, malformed, or stalled neighbourhood tables must never block core snapshots.
   try {
     const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
-    return parseNeighbourhoodBinary(bytes);
+    return { bytes, snapshot: parseNeighbourhoodBinary(bytes) };
   } catch {
     return undefined;
   }
@@ -1261,7 +1269,12 @@ export async function loadRemoteSnapshots(
     ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
     ...(crime ? { crime } : {}),
-    ...(neighbourhood ? { neighbourhood } : {}),
+    ...(neighbourhood
+      ? {
+          neighbourhood: neighbourhood.snapshot,
+          neighbourhoodBytes: neighbourhood.bytes,
+        }
+      : {}),
     ...(manifest ? { manifest } : {}),
   };
 }

@@ -5,7 +5,7 @@ const DRAG_FLICK_MIN_PX = 24;
 const DRAG_FLICK_VELOCITY = 0.35;
 const DRAG_MAX_Y = 180;
 const NON_DRAG_SELECTOR =
-  "button, a, input, select, textarea, [contenteditable='true']";
+  "button, a, input, select, textarea, .figure-tip, [contenteditable='true']";
 
 interface ActiveSheetDrag {
   readonly source: "header" | "body";

@@ -46,20 +46,23 @@ describe("describeSchool", () => {
       "none within 5 km",
     ],
   ] as const)("names the choice shown for %s", (key, label, value) => {
-    expect(describeSchool(ALL, key)).toEqual({ label, value });
+    expect(describeSchool(ALL, key)).toEqual({ key, label, value });
     expect(notes.school).toContain(`${label.match(/[A-Z][a-z]+\+?(?=[,)])/)![0]} `);
   });
 
   it("labels what older data can answer rather than what was asked for", () => {
     expect(describeSchool(RATINGS_ONLY, "outstanding_primary")).toEqual({
+      key: "outstanding_any",
       label: "School (Outstanding)",
       value: "9m",
     });
     expect(describeSchool(OLD, "outstanding_primary")).toEqual({
+      key: "good_any",
       label: "School (Good+)",
       value: "5m",
     });
     expect(describeSchool(NO_EXPECTED, "expected_secondary")).toEqual({
+      key: "good_secondary",
       label: "School (Good+, secondary)",
       value: "12m",
     });

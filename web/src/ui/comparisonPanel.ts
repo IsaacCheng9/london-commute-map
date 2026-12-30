@@ -20,6 +20,7 @@ import {
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
+  type NearestPlaces,
   type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
@@ -45,6 +46,7 @@ import {
 import { buildPropertyLinks } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "./railcard";
+import { placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
@@ -67,6 +69,7 @@ export interface ComparisonPanelHandlers {
   readonly onRestoreFocus?: () => boolean;
   readonly schoolTrigger?: SchoolTrigger;
   readonly travelMenus?: TravelMenus;
+  readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined;
 }
 
 export interface ComparisonPanelViewState {
@@ -734,6 +737,15 @@ export class ComparisonPanel {
     return tr;
   }
 
+  /** Name the places behind the walking times, once their names have loaded. */
+  public showPlaces(): void {
+    for (const cell of this.tableWrapEl.querySelectorAll<HTMLElement>(
+      ".comparison-cell__value[data-hex-id]",
+    )) {
+      showPlaces(cell, this.handlers.getPlaces?.(cell.dataset.hexId!));
+    }
+  }
+
   private renderTable(view: ComparisonPanelViewState): void {
     // Keep the current rows, buttons included, when only quick trips change.
     const access = view.quickTripsOnly
@@ -1290,7 +1302,14 @@ export class ComparisonPanel {
           const park = formatAmenitySlot(nb.parkWalkMins);
           const shop = formatAmenitySlot(nb.supermarketWalkMins);
           const gym = formatAmenitySlot(nb.gymWalkMins);
-          main.textContent = `${park} / ${shop} / ${gym}`;
+          main.dataset.hexId = exp.h3Index;
+          main.append(
+            placeFigure("park", park, `Park ${park}`),
+            " / ",
+            placeFigure("shop", shop, `Shop ${shop}`),
+            " / ",
+            placeFigure("gym", gym, `Gym ${gym}`),
+          );
         }
         td.append(main);
         tr.append(td);
@@ -1351,11 +1370,18 @@ export class ComparisonPanel {
           main.textContent = "\u2014";
           main.classList.add("is-muted");
         } else {
-          const school =
-            describeSchool(nb.schoolWalks, view.schoolKey)?.value ?? "\u2014";
+          const nearest = describeSchool(nb.schoolWalks, view.schoolKey);
+          const school = nearest?.value ?? "\u2014";
           const gp = formatAmenitySlot(nb.gpWalkMins);
           const hospital = formatAmenitySlot(nb.hospitalWalkMins);
-          main.textContent = `${school} / ${gp} / ${hospital}`;
+          main.dataset.hexId = exp.h3Index;
+          main.append(
+            placeFigure(nearest?.key, school, `${nearest?.label} ${school}`),
+            " / ",
+            placeFigure("gp", gp, `GP ${gp}`),
+            " / ",
+            placeFigure("hospital", hospital, `Hospital ${hospital}`),
+          );
         }
         td.append(main);
         tr.append(td);
@@ -1722,6 +1748,7 @@ export class ComparisonPanel {
     const metric = active?.closest(".figure-info")?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
     if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
     this.tableWrapEl.replaceChildren(table);
+    this.showPlaces();
     focusedButton?.focus({ preventScroll: true });
     const info = table.querySelector<HTMLButtonElement>(`[data-metric="${this.infoFocus?.metric}"] .figure-info`);
     if (info && this.infoFocus) this.tableWrapEl.scrollTop = this.infoFocus.top;

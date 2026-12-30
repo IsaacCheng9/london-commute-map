@@ -2690,6 +2690,17 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     }
   });
 
+  it("validates optional hasPlaces on manifest.json", () => {
+    const parse = (hasPlaces?: unknown) =>
+      parseSnapshotManifest({
+        ...validManifestInput,
+        ...(hasPlaces === undefined ? {} : { hasPlaces }),
+      });
+    expect(parse(true).hasPlaces).toBe(true);
+    expect("hasPlaces" in parse()).toBe(false);
+    expect(() => parse("yes")).toThrow("hasPlaces");
+  });
+
   it("validates optional hasNeighbourhood on manifest.json and loads neighbourhood.bin gracefully", async () => {
     expect(
       parseSnapshotManifest({

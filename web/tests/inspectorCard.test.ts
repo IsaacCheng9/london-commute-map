@@ -15,6 +15,7 @@ import {
 import type { RentTrend } from "../src/worker/rentTrends";
 import type {
   HexExplanation,
+  NearestPlaces,
   ResolvedPin,
   TransitMode,
 } from "../src/worker/types";
@@ -1807,7 +1808,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(button.previousElementSibling!.textContent).toBe(
       "School (Outstanding, primary) 14m",
     );
-    expect(button.nextSibling!.textContent).toBe(" \u00b7 GP 4m");
+    expect(button.nextSibling!.textContent).toBe(" \u00b7 ");
 
     card.setSchoolKey("outstanding_secondary");
     expect(container.contains(value)).toBe(true);
@@ -1817,6 +1818,49 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     // A later redraw keeps the choice.
     render();
     expect(container.textContent).toContain("(Outstanding, secondary)");
+    card.dispose();
+  });
+
+  it("names the school that matches the chosen options", () => {
+    const container = document.createElement("aside");
+    const place = (name: string) => ({ name, lat: 51.5, lng: -0.1 });
+    let places: NearestPlaces | undefined;
+    const card = new HexInspectorCard(
+      container,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      (id) => (id === "89194ad1683ffff" ? places : undefined),
+    );
+    const neighbourhood = {
+      parkWalkMins: 6,
+      schoolWalks: { good_any: 5, outstanding_any: 14, outstanding_primary: null },
+      gpWalkMins: 4,
+    };
+    card.render(makeExplanation({ neighbourhood }), "p90", "morning", PIN_A, null, "wasm");
+    const names = () =>
+      [...container.querySelectorAll<HTMLElement>(".place-figure")].map(
+        (el) => `${el.textContent}: ${el.dataset.name}`,
+      );
+    expect(names()).toEqual([]);
+
+    places = {
+      park: place("Hyde Park"),
+      gp: place("The Surgery"),
+      good_any: place("Good School"),
+      outstanding_any: place("Top School"),
+    };
+    card.showPlaces();
+    expect(names()).toEqual([
+      "Park 6m: Hyde Park",
+      "School (Good+) 5m: Good School",
+      "GP 4m: The Surgery",
+    ]);
+    card.setSchoolKey("outstanding_any");
+    expect(names()[1]).toBe("School (Outstanding) 14m: Top School");
+    card.setSchoolKey("outstanding_primary");
+    expect(names()).toHaveLength(2);
     card.dispose();
   });
 

@@ -64,12 +64,18 @@ function resolveChoice(
 export function describeSchool(
   walks: SchoolWalks | undefined,
   wanted: SchoolKey = DEFAULT_SCHOOL_KEY,
-): { readonly label: string; readonly value: string } | null {
+): {
+  readonly key: SchoolKey;
+  readonly label: string;
+  readonly value: string;
+} | null {
   const choice = resolveChoice(walks, wanted);
   if (!choice) return null;
   const [rating, type] = choice;
-  const mins = walks![choice.join("_") as SchoolKey]!;
+  const key = choice.join("_") as SchoolKey;
+  const mins = walks![key]!;
   return {
+    key,
     label: `School (${RATING_LABELS[rating]}${type === "any" ? "" : `, ${type}`})`,
     value:
       mins === null ? "none within 5 km" : mins === 0 ? "<1m" : `${mins}m`,
