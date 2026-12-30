@@ -7,12 +7,14 @@ import {
   getComparisonModePills,
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
+import { crowdingNote } from "../src/ui/crowding";
 import { costNote, notes } from "../src/ui/figureInfo";
 import { createTravelMenus } from "../src/ui/travelMenus";
 import {
   DEFAULT_COMMUTE_TIMES,
   type HexCommuteCell,
   type HexExplanation,
+  type RouteLeg,
 } from "../src/worker/types";
 import { presetTimes } from "./quickTripTimes";
 
@@ -1436,6 +1438,65 @@ describe("ComparisonPanel", () => {
   });
 });
 
+describe("ComparisonPanel crowding", () => {
+  function mount(overrides: Partial<ComparisonPanelViewState> = {}) {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const leg: RouteLeg = {
+      routeName: "Victoria line to Brixton",
+      mode: "tube",
+      fromStop: "Highbury & Islington (Victoria)",
+      toStop: "King's Cross St. Pancras (Victoria)",
+      viaStops: [],
+      viaDepartureMins: [],
+      departureMins: 540,
+      durationMins: 3,
+      cancelRatePct: 0,
+      p90DelayMins: 0,
+    };
+        panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B, HEX_C],
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, { legs: [leg] }),
+          [HEX_B]: makeExplanation(HEX_B, { legs: [] }),
+        },
+        ...overrides,
+      }),
+    );
+    const row = root.querySelector<HTMLTableRowElement>('[data-metric="crowding"]');
+    return { root, panel, cells: [...(row?.cells ?? [])] };
+  }
+
+  it("shows how busy each journey is", async () => {
+    const { panel, cells } = mount();
+    await vi.waitFor(() =>
+      expect(cells[1]?.textContent).toMatch(
+        /^[A-Z][a-z ]+Highbury & Islington to King's Cross St\. Pancras, about \d+0 people, 252 seats$/,
+      ),
+    );
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      "How busy",
+      cells[1]!.textContent,
+      "No trains",
+      "Unavailable",
+    ]);
+    panel.dispose();
+  });
+
+  it("leaves the row and its note out of the demo", () => {
+    const { root, panel, cells } = mount({ engineSource: "demo" });
+    expect(cells).toEqual([]);
+    expect(root.innerHTML).not.toContain("How busy");
+    panel.dispose();
+  });
+});
+
 describe("ComparisonPanel explanations", () => {
   const crime = {
     residentialRatePer1k: 54.2,
@@ -1487,6 +1548,7 @@ describe("ComparisonPanel explanations", () => {
 
   it.each([
     ["times", notes.times],
+    ["crowding", crowdingNote],
     ["group-Monthly cost", costNote(false, false)],
     [
       "group-Neighbourhood",
@@ -1499,7 +1561,7 @@ describe("ComparisonPanel explanations", () => {
     expect(button(metric)?.getAttribute("aria-description")).toBe(note);
     const header = button(metric)!.closest("th")!;
     expect(header.getAttribute("aria-label")).toBe(header.textContent);
-    expect(root.querySelectorAll(".figure-info")).toHaveLength(5);
+    expect(root.querySelectorAll(".figure-info")).toHaveLength(6);
     panel.dispose();
   });
 
@@ -1508,7 +1570,7 @@ describe("ComparisonPanel explanations", () => {
     const metrics = [...root.querySelectorAll("tbody")].map((group) =>
       [...group.rows].map((row) => row.dataset.metric),
     );
-    expect(metrics[0]).toEqual(["scheduled", "p50", "p90"]);
+    expect(metrics[0]).toEqual(["scheduled", "p50", "p90", "crowding"]);
     expect(metrics[1]).toEqual(
       expect.arrayContaining(["rent", "est-total", "travel", "price"]),
     );

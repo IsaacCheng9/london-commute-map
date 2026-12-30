@@ -1,3 +1,4 @@
+import { buildCrowdingLine, crowdingNote } from "./crowding";
 import { TRIPS_HINT, explain, hints, notes, costNote, airReading, lineNote, tripsNote } from "./figureInfo";
 import { buildFold, readOpenFolds, rememberFold } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
@@ -761,6 +762,7 @@ export class HexInspectorCard {
 
     const { legs, pinBLegs = [], p90Mins, scheduledMins } = explanation;
     const modes = [...legs, ...pinBLegs].flatMap(({ mode }) => mode ?? []);
+    const hasCrowding = !demo && modes.length > 0;
     const journeyTitle = `Journey ${homebound ? "from" : "to"} ${pinA.label}`;
 
     const body = document.createElement("div");
@@ -771,8 +773,10 @@ export class HexInspectorCard {
       listingsSection ?? "",
       this.fold("journey", pinB ? "Journeys" : journeyTitle, {
         line: journeyLine,
-        note: lineNote(modes),
-        content: journeys,
+        note: [lineNote(modes), hasCrowding ? crowdingNote : ""]
+          .filter(Boolean)
+          .join("\n\n"),
+        content: [hasCrowding ? buildCrowdingLine(explanation) : "", ...journeys],
       }),
       this.fold("reliability", "Reliability", {
         line:

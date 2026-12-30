@@ -551,6 +551,8 @@ export interface RouteLeg {
   readonly toStop: string;
   /** Stops passed in between, or undefined when they are not known. */
   readonly viaStops?: readonly string[];
+  /** When the train leaves each of `viaStops`, if its trip is known. */
+  readonly viaDepartureMins?: readonly number[];
   readonly fromCoords?: readonly [number, number];
   readonly toCoords?: readonly [number, number];
   readonly departureMins?: number;

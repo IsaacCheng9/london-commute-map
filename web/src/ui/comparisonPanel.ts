@@ -1,3 +1,4 @@
+import { crowdingNote, fillCrowdingCell } from "./crowding";
 import { TRIPS_HINT, explain, hints, notes, costNote, airReading, tripsNote } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
@@ -950,6 +951,24 @@ export class ComparisonPanel {
         tr.append(td);
       });
 
+      tbody.append(tr);
+    }
+
+    if (view.engineSource !== "demo") {
+      const none = entries.map(() => null);
+      const tr = this.buildCostRow(
+        view,
+        entries,
+        "crowding",
+        "How busy",
+        none,
+        "\u2026",
+      );
+      explain(tr.querySelector("th")!, crowdingNote);
+      tr.querySelectorAll("td").forEach((cell, index) => {
+        const exp = entries[index]?.exp;
+        if (exp) fillCrowdingCell(cell, exp);
+      });
       tbody.append(tr);
     }
 

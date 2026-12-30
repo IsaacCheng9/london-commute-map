@@ -119,7 +119,35 @@ def _write_minimal_xlsx(
         f"{sst_items}</sst>"
     )
 
+    # DuckDB's reader finds the sheets through these two files.
+    office = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    parts = {
+        "workbook": f"{office}.sheet.main+xml",
+        "sharedStrings": f"{office}.sharedStrings+xml",
+        **{
+            f"worksheets/sheet{idx}": f"{office}.worksheet+xml"
+            for idx in range(1, len(sheets) + 1)
+        },
+    }
+    overrides = "".join(
+        f'<Override PartName="/xl/{name}.xml" ContentType="{content_type}"/>'
+        for name, content_type in parts.items()
+    )
+    content_types_xml = (
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        f"{overrides}</Types>"
+    )
+    root_rels_xml = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+        'relationships/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types_xml)
+        archive.writestr("_rels/.rels", root_rels_xml)
         archive.writestr("xl/workbook.xml", workbook_xml)
         archive.writestr("xl/_rels/workbook.xml.rels", rels_xml)
         archive.writestr("xl/sharedStrings.xml", shared_strings_xml)

@@ -6,6 +6,7 @@ import {
   getTubeLineSlug,
   type TubeLineSlug,
 } from "../src/ui/inspectorCard";
+import { crowdingNote } from "../src/ui/crowding";
 import { costNote, lineNote, notes } from "../src/ui/figureInfo";
 import { floodNote, noiseNote } from "../src/ui/noiseFlood";
 import {
@@ -17,6 +18,7 @@ import type {
   HexExplanation,
   NearestPlaces,
   ResolvedPin,
+  RouteLeg,
   TransitMode,
 } from "../src/worker/types";
 import { presetTimes, tripLine } from "./quickTripTimes";
@@ -2252,7 +2254,7 @@ describe("HexInspectorCard explanations", () => {
       `${notes.amenities}\n\n${notes.air}`,
     ],
     ["Crime", {}, notes.crime],
-    ["Journey to King's Cross", {}, lineNote(["national_rail"])],
+    ["Journey to King's Cross", {}, `${lineNote(["national_rail"])}\n\n${crowdingNote}`],
   ])("explains %s with %o", (label, neighbourhood, note) => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -2276,6 +2278,48 @@ describe("HexInspectorCard explanations", () => {
       (node) => node.getAttribute("aria-label") === `Explain ${label}`,
     );
     expect(button?.getAttribute("aria-description")).toBe(note);
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard crowding", () => {
+  function mount(engine: "wasm" | "demo") {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const leg: RouteLeg = {
+      routeName: "Victoria line to Brixton",
+      mode: "tube",
+      fromStop: "Highbury & Islington (Victoria)",
+      toStop: "King's Cross St. Pancras (Victoria)",
+      viaStops: [],
+      viaDepartureMins: [],
+      departureMins: 540,
+      durationMins: 3,
+      cancelRatePct: 0,
+      p90DelayMins: 0,
+    };
+    card.render(makeExplanation({ legs: [leg] }), "p90", "morning", PIN_A, null, engine);
+    const note = container
+      .querySelector('[data-section="journey"] .figure-info')
+      ?.getAttribute("aria-description");
+    return { card, note, line: container.querySelector(".inspector-crowding") };
+  }
+
+  it("says how busy the trains of a journey are", async () => {
+    const { card, note, line } = mount("wasm");
+    await vi.waitFor(() =>
+      expect(line?.textContent).toMatch(
+        /^How busy: [A-Z][a-z ]+ between Highbury & Islington and King's Cross St\. Pancras, about \d+0 people on a train with 252 seats\.$/,
+      ),
+    );
+    expect(note).toBe(`${lineNote(["tube"])}\n\n${crowdingNote}`);
+    card.dispose();
+  });
+
+  it("has no figures in the demo", () => {
+    const { card, note, line } = mount("demo");
+    expect(line).toBeNull();
+    expect(note).toBe(lineNote(["tube"]));
     card.dispose();
   });
 });

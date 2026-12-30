@@ -1,41 +1,67 @@
 import { LCMT_HEADER_BYTES, parseTimetableHeader } from "./snapshotClient";
 
-/** Stop IDs of every rail route pattern in a timetable, by route name. */
-export type RouteStops = ReadonlyMap<string, readonly Uint16Array[]>;
+/** The stops that some of a route's trains call at, in order. */
+export interface RoutePattern {
+  readonly stops: Uint16Array;
+  readonly numTrips: number;
+  /** Read when a trip runs, as a mask of the router-core WINDOW_* constants. */
+  readonly readWindows: (trip: number) => number;
+  /** Read when a trip arrives at and leaves the stop at a position. */
+  readonly readTimes: (
+    trip: number,
+    position: number,
+  ) => readonly [number, number];
+}
+
+/** Every rail route pattern in a timetable, by route name. */
+export type RouteStops = ReadonlyMap<string, readonly RoutePattern[]>;
+
+export interface PassedStop {
+  readonly stop: number;
+  /** When the train leaves, or undefined when the trip is not known. */
+  readonly departureMins?: number;
+}
 
 const BUS_MODE_CODE = 5;
 const LATE_SATURDAY_MASK = 2;
+/** Mark a time at which a trip doesn't pick up or set down. */
+const NOT_SERVED = 65535;
 
 /**
  * Read the ordered stops of each rail route from an LCMT timetable that the
- * engine has already validated.
+ * engine has already validated. Leave the times in the file until a route
+ * needs them, as there are hundreds of thousands.
  */
 export function readRouteStops(bytes: Uint8Array): RouteStops {
   const header = parseTimetableHeader(bytes);
   const { numStops, numRoutes, numTrips, numRouteStops } = header;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const decoder = new TextDecoder();
+  const u16 = (start: number, index: number) =>
+    view.getUint16(start + 2 * index, true);
   const u32 = (start: number, index: number) =>
     view.getUint32(start + 4 * index, true);
 
   // Walk the column layout documented in engine/README.md.
   const stopOffsets =
     LCMT_HEADER_BYTES + 4 * (numStops + 1) + 2 * header.numStopRoutes;
-  const modes = stopOffsets + 8 * (numRoutes + 1);
+  const tripOffsets = stopOffsets + 4 * (numRoutes + 1);
+  const modes = tripOffsets + 4 * (numRoutes + 1);
   const routeStops = modes + 3 * numRoutes;
+  const timeOffsets = routeStops + 2 * numRouteStops;
+  const windowMasks = timeOffsets + 4 * (numTrips + 1);
+  const arrivals = windowMasks + 3 * numTrips;
+  const departures = arrivals + 2 * header.numStopTimes;
   const stopNameOffsets =
-    routeStops +
-    2 * numRouteStops +
-    4 * (numTrips + 1) +
-    3 * numTrips +
-    4 * header.numStopTimes +
+    departures +
+    2 * header.numStopTimes +
     4 * (numStops + 1) +
     3 * header.numTransfers;
   const nameOffsets =
     stopNameOffsets + 4 * (numStops + 1) + u32(stopNameOffsets, numStops);
   const names = nameOffsets + 4 * (numRoutes + 1);
 
-  const routes = new Map<string, Uint16Array[]>();
+  const routes = new Map<string, RoutePattern[]>();
   for (let route = 0; route < numRoutes; route += 1) {
     if (view.getUint8(modes + route) === BUS_MODE_CODE) continue;
     const name = decoder.decode(
@@ -47,9 +73,19 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
     const first = u32(stopOffsets, route);
     const stops = Uint16Array.from(
       { length: u32(stopOffsets, route + 1) - first },
-      (_, index) => view.getUint16(routeStops + 2 * (first + index), true),
+      (_, index) => u16(routeStops, first + index),
     );
-    routes.set(name, [...(routes.get(name) ?? []), stops]);
+    const firstTrip = u32(tripOffsets, route);
+    const pattern: RoutePattern = {
+      stops,
+      numTrips: u32(tripOffsets, route + 1) - firstTrip,
+      readWindows: (trip) => view.getUint8(windowMasks + firstTrip + trip),
+      readTimes: (trip, position) => {
+        const index = u32(timeOffsets, firstTrip + trip) + position;
+        return [u16(arrivals, index), u16(departures, index)];
+      },
+    };
+    routes.set(name, [...(routes.get(name) ?? []), pattern]);
   }
   return routes;
 }
@@ -72,6 +108,45 @@ export function hasSaturdayTrips(bytes: Uint8Array): boolean {
 }
 
 /**
+ * Return the stops that one timetabled train calls at between two stops, or
+ * undefined when no train on the route runs at exactly those times on that
+ * kind of day. Patterns share route names, so only the times tell which one a
+ * journey uses.
+ */
+export function findTripStops(
+  routes: RouteStops,
+  routeName: string,
+  fromStop: number,
+  toStop: number,
+  departureMins: number,
+  arrivalMins: number,
+  windowMask: number,
+): readonly PassedStop[] | undefined {
+  for (const pattern of routes.get(routeName) ?? []) {
+    const { stops, numTrips, readWindows, readTimes } = pattern;
+    if (!stops.includes(fromStop) || !stops.includes(toStop)) continue;
+    for (let trip = 0; trip < numTrips; trip += 1) {
+      if ((readWindows(trip) & windowMask) === 0) continue;
+      let passed: PassedStop[] | undefined;
+      for (let position = 0; position < stops.length; position += 1) {
+        const stop = stops[position]!;
+        const [arrival, departure] = readTimes(trip, position);
+        if (passed && stop === toStop && arrival === arrivalMins) return passed;
+        if (stop === fromStop && departure === departureMins) {
+          passed = [];
+        } else if (arrival !== NOT_SERVED || departure !== NOT_SERVED) {
+          passed?.push({
+            stop,
+            departureMins: departure === NOT_SERVED ? arrival : departure,
+          });
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * Return the stops between two stops on a named route, using the pattern with
  * the fewest, or undefined when no pattern runs from one to the other.
  */
@@ -82,7 +157,7 @@ export function findViaStops(
   toStop: number,
 ): readonly number[] | undefined {
   let best: readonly number[] | undefined;
-  for (const stops of routes.get(routeName) ?? []) {
+  for (const { stops } of routes.get(routeName) ?? []) {
     let from = -1;
     for (let index = 0; index < stops.length; index += 1) {
       // Restart at the latest boarding stop because a loop can call twice.
