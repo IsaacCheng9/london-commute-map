@@ -428,10 +428,10 @@ def _format_neighbourhood_source_attribution(counts: Mapping[str, int]) -> str:
         counts["park_hexes"] > 0
         or counts["supermarket_hexes"] > 0
         or counts["gym_hexes"] > 0
-        or counts["gp_hexes"] > 0
-        or counts["hospital_hexes"] > 0
     ):
         parts.append("OSM")
+    if counts["gp_hexes"] > 0 or counts["hospital_hexes"] > 0:
+        parts.append("NHS")
     if counts["school_hexes"] > 0:
         parts.append("Ofsted")
     if counts["broadband_hexes"] > 0:
@@ -2331,8 +2331,8 @@ def build_snapshot(
             else:
                 print(
                     "warning: --neighbourhood-onspd (and --postcodes) "
-                    "omitted; skipping borough, outcode, council tax, and "
-                    "broadband layers in neighbourhood.bin",
+                    "omitted; skipping borough, outcode, council tax, "
+                    "broadband, GP, and hospital layers in neighbourhood.bin",
                     file=sys.stderr,
                 )
                 resolved_ct_source = None

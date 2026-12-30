@@ -37,12 +37,12 @@ on:
         type: boolean
         default: true
       build_neighbourhood:
-        description: "Build neighbourhood.bin and places.bin from MHCLG Council Tax, OSM, Ofsted, Defra PCM, and Ofcom broadband (if off, non-dry-run publish removes any existing copies under the target prefixes)"
+        description: "Build neighbourhood.bin and places.bin from MHCLG Council Tax, OSM, NHS, Ofsted, Defra PCM, and Ofcom broadband (if off, non-dry-run publish removes any existing copies under the target prefixes)"
         required: false
         type: boolean
         default: true
       neighbourhood_onspd:
-        description: "Optional ONSPD postcode archive/CSV/Parquet for neighbourhood.bin (URL or r2://<key>; omitting skips borough, outcode, council tax, and broadband layers)"
+        description: "Optional ONSPD postcode archive/CSV/Parquet for neighbourhood.bin (URL or r2://<key>; omitting skips borough, outcode, council tax, broadband, GP, and hospital layers)"
         required: false
         type: string
         default: ""

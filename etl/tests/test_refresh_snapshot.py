@@ -27,6 +27,7 @@ import polars as pl
 import pytest
 from boto3.exceptions import Boto3Error, RetriesExceededError, S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
+from conftest import NhsFiles, practice_row
 
 from commute_etl import crime as crime_mod
 from commute_etl.crime import (
@@ -5072,6 +5073,88 @@ def test_refresh_snapshot_neighbourhood_outage_falls_back_to_r2_or_omits(
     ).read_bytes() == existing_nb_bytes
 
 
+@pytest.mark.parametrize(
+    ("url", "postcode", "reason"),
+    [
+        (
+            "https://nhs.example.test/gps.csv",
+            "N1C 4AG",
+            "Failed to download NHS GP practices",
+        ),
+        (None, "ZZ1 1ZZ", "NHS GP or hospital list populated 0 London hexes"),
+    ],
+    ids=["outage", "no-match"],
+)
+def test_nhs_list_failure_keeps_the_last_good_neighbourhood_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    nhs_files: NhsFiles,
+    url: str | None,
+    postcode: str,
+    reason: str,
+) -> None:
+    """Never publish a file whose GPs or hospitals are missing."""
+    if url is not None:
+        monkeypatch.setattr("commute_etl.neighbourhood.GP_PRACTICES_URL", url)
+    nhs_files.practices.write_text(
+        practice_row("A1", "A SURGERY", postcode), encoding="utf-8"
+    )
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    last_good = _make_sample_neighbourhood_bytes()
+    store, _ = _make_store(
+        {f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": last_good}
+    )
+
+    def outage(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, request=request, headers={"Retry-After": "0"})
+
+    out_dir = tmp_path / "out"
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(outage)) as client,
+    ):
+        result = rs.refresh_snapshot(
+            out_dir=out_dir,
+            tfl_archive_path=archive_path,
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            prefix="snapshots",
+            dry_run=True,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store,
+            client=client,
+        )
+
+    assert reason in caplog.text
+    assert result.neighbourhood_source == "preserved"
+    assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == last_good
+
+
 def _make_onspd_zip_bytes(csv_text: str) -> bytes:
     """Build a valid ONSPD ZIP archive containing a Data/ONSPD.csv member."""
     buf = io.BytesIO()
@@ -5679,7 +5762,7 @@ def test_refresh_snapshot_prewarms_remote_nb_single_build_and_cleans_up(
         "https://uk-air.example.test/no2.csv": 1,
         "https://uk-air.example.test/pm25.csv": 1,
     }
-    assert "skipping borough, outcode, council tax, and broadband" in caplog.text
+    assert "council tax, broadband, GP, and hospital layers" in caplog.text
 
     # 2b. Remote broadband performance feed is pre-warmed once and reused in
     # build_snapshot to populate median_download_mbps.

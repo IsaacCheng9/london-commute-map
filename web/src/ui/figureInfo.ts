@@ -6,7 +6,7 @@ import type { ReliabilityMode } from "../worker/types";
 // Expected+ adds Expected standard.
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
 const school =
-  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of London state school unless the label names one, so check it suits your child's age.";
+  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of London state school unless the label names one, so check it suits your child's age. Special schools and pupil referral units aren't counted.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 
@@ -39,9 +39,9 @@ export const notes = {
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   school: "Estimated walking time. " + school,
   health:
-    "Estimated walking times to the nearest GP or similar clinic, and the nearest hospital, which may not have an A&E.",
+    "Estimated walking times to the nearest NHS GP surgery and NHS hospital. The hospital may not have an A&E.",
   services:
-    "Estimated walking times. " + school + " The hospital may not have an A&E.",
+    "Estimated walking times. " + school + " GPs and hospitals are NHS ones only. The hospital may not have an A&E.",
   broadband: gigabit,
   speed: " Mbps is the typical local download speed.",
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",

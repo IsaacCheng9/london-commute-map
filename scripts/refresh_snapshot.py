@@ -65,6 +65,7 @@ from commute_etl.neighbourhood import (
     NeighbourhoodSourceError,
     load_council_tax,
     load_defra_pcm_grid,
+    load_nhs_lists,
     load_ofcom_broadband_coverage,
     load_ofcom_broadband_performance,
     load_ofsted_schools,
@@ -1743,6 +1744,7 @@ def _prewarm_remote_neighbourhood_sources(
     if _is_http_url(eff_pm25):
         load_defra_pcm_grid(eff_pm25, cache_dir=cache_dir, client=client)
     if has_onspd:
+        load_nhs_lists(cache_dir=cache_dir, client=client)
         eff_ct = (
             council_tax_source
             if council_tax_source is not None
@@ -1816,7 +1818,7 @@ def _validate_remote_neighbourhood_result(
     """Verify remote neighbourhood feeds populated expected core layers.
 
     Raises:
-        NeighbourhoodSourceError: If a remote air-quality, Ofsted,
+        NeighbourhoodSourceError: If a remote air-quality, Ofsted, NHS,
             council-tax, or broadband source produced 0 populated hexes.
     """
     eff_no2 = no2_source if no2_source is not None else DEFAULT_NO2_URL
@@ -1836,6 +1838,13 @@ def _validate_remote_neighbourhood_result(
             "Remote Ofsted schools feed populated 0 London hexes"
         )
     if has_onspd:
+        if 0 in (
+            validated.neighbourhood_gp_hexes,
+            validated.neighbourhood_hospital_hexes,
+        ):
+            raise NeighbourhoodSourceError(
+                "NHS GP or hospital list populated 0 London hexes"
+            )
         eff_ct = (
             council_tax_source
             if council_tax_source is not None
@@ -2762,8 +2771,8 @@ def refresh_snapshot(
             else:
                 logger.warning(
                     "--neighbourhood-onspd omitted; skipping borough, "
-                    "outcode, council tax, and broadband layers in "
-                    "neighbourhood.bin."
+                    "outcode, council tax, broadband, GP, and hospital "
+                    "layers in neighbourhood.bin."
                 )
 
         effective_nb_cache_dir = neighbourhood_cache_dir

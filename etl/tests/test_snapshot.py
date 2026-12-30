@@ -3229,9 +3229,9 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
         snapshot_id="ofsted",
     )
     assert result.neighbourhood_school_hexes > 0
-    assert result.neighbourhood_gp_hexes == 0
-    assert result.neighbourhood_hospital_hexes == 0
-    assert "Ofsted" in result.manifest.sources["neighbourhood"]
+    assert result.neighbourhood_gp_hexes > 0
+    assert result.neighbourhood_hospital_hexes > 0
+    assert "NHS + Ofsted" in result.manifest.sources["neighbourhood"]
     assert "EA flood risk" in result.manifest.sources["neighbourhood"]
     payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
     assert struct.unpack_from("<H", payload, 4) == (4,)
