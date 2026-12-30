@@ -33,6 +33,7 @@ _STATIONS = {
     "STPX": ("London St Pancras International", 51.5322, -0.1262),
     "CANWHRF": ("Canary Wharf (Elizabeth line)", 51.5061, -0.0158),
     "BTHNLGR": ("Bethnal Green", 51.5239, -0.0595),
+    "STFODOM": ("Stratford International", 51.5448, -0.0088),
 }
 
 _CHANGE_SECONDS = {"VICTRIC": 900, "KNGX": 900, "STPX": 840, "PURLEY": 240}
@@ -476,6 +477,18 @@ def test_stations_match_tfl_by_name_and_distance(tmp_path: Path) -> None:
         ("910GGTWK", "Gatwick Airport", 51.1565),
         ("910GECROYDN", "East Croydon", 51.3754),
     }
+
+
+def test_high_speed_trains_are_left_out(tmp_path: Path) -> None:
+    """Show the normal route from Stratford, not a train that costs more."""
+    feed = _feed(
+        tmp_path / "feed.zip",
+        {**_FILLER, "FAST": [("STFODOM", "08:00"), ("STPX", "08:07")]},
+    )
+    tfl = _tfl_stations(("T-SI", "Stratford International", 51.5453, -0.0096))
+    assert _build(feed) == {}
+    assert _build(feed, tfl) == {}
+    assert "T-SI" not in read_change_mins(feed, tfl)
 
 
 def test_change_times_use_the_station_ids_of_the_stop_times(tmp_path: Path) -> None:

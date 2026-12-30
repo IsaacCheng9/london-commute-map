@@ -52,6 +52,11 @@ _TFL_STATION_NAMES = {
 }
 # The Elizabeth line station is a six-minute walk from the Tube station.
 _SEPARATE_STATIONS = frozenset({"910GCANWHRF"})
+# Only high-speed trains call at Stratford International. They usually save
+# under 10 minutes but cost about twice as much, as caps and Travelcards leave
+# them out, so show the normal route instead. The DLR station of the same name
+# stays.
+_HIGH_SPEED_STATIONS = frozenset({"910GSTFODOM"})
 _MAX_MATCH_M = 500.0
 
 _TRAIN_ROUTE_TYPE = "2"
@@ -302,6 +307,8 @@ def _match_stations(
         .select("stop_id", "stop_name", "stop_lat", "stop_lon")
         .iter_rows()
     ):
+        if stop_id in _HIGH_SPEED_STATIONS:
+            continue
         lat, lon = float(raw_lat), float(raw_lon)
         if stop_id not in _EXTRA_STATIONS and not _in_london(lat, lon):
             continue

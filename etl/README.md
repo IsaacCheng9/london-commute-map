@@ -122,6 +122,7 @@ uv run commute-etl rail timetable --gtfs \
 > It is unclear whether the feed's 'Rail Settlement Plan data licence' lets a public website serve files made from it, and Rail Delivery Group hasn't been asked to confirm it. This map publishes them anyway, because it isn't commercial. Decide for yourself before you publish anything built from this feed, and keep the credit to Rail Delivery Group and gb-transit.
 
 - Only stations in Greater London are kept, plus Gatwick Airport. Trains that go further are cut at the last station inside that area.
+- Southeastern's high-speed trains from Stratford International are left out. They cost £7.40 each way at peak times, and daily caps and Travelcards don't cover them, so the map shows the normal route instead. The DLR station stays.
 - With `--merge-with`, a station within 500 m of a TfL station of the same name becomes part of it. Canary Wharf stays separate, because the Elizabeth line station is a six-minute walk from the Tube.
 - Stops that only pick up or only set down keep that rule. Passengers can stay aboard trains that split or join.
 - Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
