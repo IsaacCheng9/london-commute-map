@@ -1,4 +1,5 @@
-import { explain, notes, airReading, lineNote } from "./figureInfo";
+import { explain, hints, notes, costNote, airReading, lineNote } from "./figureInfo";
+import { buildFold, readOpenFolds, rememberFold } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
@@ -117,13 +118,12 @@ function isTransitMode(value: string | undefined): value is TransitMode {
   );
 }
 
-/** Name the source and scope of a leg's delay figures. */
-function legMetricsLabels(mode: TransitMode | undefined): [string, string] {
-  if (mode === "national_rail") return ["Operator estimate", "operator "];
-  if (mode === "elizabeth" || mode === "overground") {
-    return ["Line or operator estimate", ""];
-  }
-  return ["Line profile", "line "];
+/** Name the source of a leg's delay figures. */
+function legMetricsLabel(mode: TransitMode | undefined): string {
+  if (mode === "national_rail") return "Operator estimate";
+  return mode === "elizabeth" || mode === "overground"
+    ? "Line or operator estimate"
+    : "Line average";
 }
 
 /**
@@ -156,22 +156,11 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-/** Format a positive integer with its English ordinal suffix (e.g. 1st, 2nd, 11th). */
-export function formatOrdinal(n: number): string {
-  const mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) {
-    return `${n}th`;
-  }
-  switch (n % 10) {
-    case 1:
-      return `${n}st`;
-    case 2:
-      return `${n}nd`;
-    case 3:
-      return `${n}rd`;
-    default:
-      return `${n}th`;
-  }
+/** Turn a 1 to 100 rank, where 100 is the most crime, into a comparison. */
+export function formatCrimeRank(rank: number): string {
+  return rank > 1
+    ? `Above ${rank - 1}% of London`
+    : "Lowest 1% in London";
 }
 
 function formatCrimePeriod(crime: CrimeSummary, demo: boolean): string | null {
@@ -186,7 +175,17 @@ function formatCrimePeriod(crime: CrimeSummary, demo: boolean): string | null {
   if (!monthLabel) {
     return null;
   }
-  return `${crime.monthsCovered} mo to ${monthLabel} ${year}`;
+  return `${crime.monthsCovered} months to ${monthLabel} ${year}`;
+}
+
+/** Name the lines or modes ridden, in order, to summarise a route. */
+function describeRoute(legs: readonly RouteLeg[], walkMins?: number): string {
+  if (walkMins === undefined) return "No route available";
+  const rides = legs.flatMap(({ mode, routeName }) => {
+    if (!mode) return [];
+    return mode === "tube" ? routeName.replace(/ to .*/, "") : MODE_LABELS[mode];
+  });
+  return rides.join(", then ") || "Walk all the way";
 }
 
 function formatMinutes(value: number | null): string {
@@ -234,6 +233,7 @@ export class HexInspectorCard {
   private schoolWalks: SchoolWalks | undefined;
   private officeDays = DEFAULT_OFFICE_DAYS;
   private redrawCosts?: () => void;
+  private readonly openFolds = readOpenFolds();
 
   constructor(
     container: HTMLElement,
@@ -288,16 +288,34 @@ export class HexInspectorCard {
       }
       this.syncLegLiveBadge(left, routeName, mode, liveStatuses);
     }
+    this.syncJourneyStatus();
+  }
+
+  /** Say that a line is disrupted even while the journey is closed. */
+  private syncJourneyStatus(): void {
+    const journey = this.root.querySelector('[data-section="journey"]')!;
+    journey.querySelector(".fold__value")!.textContent =
+      journey.querySelector(".leg-live-badge") ? "Disrupted now" : "";
+  }
+
+  private fold(
+    key: string,
+    ...parts: Parameters<typeof buildFold>
+  ): HTMLDetailsElement {
+    return rememberFold(buildFold(...parts), key, this.openFolds);
   }
 
   /** Redraw only the quick trips, so a click that commits a rename lands. */
   public updateQuickTrips(quickTrips: QuickCheckTrips): boolean {
     const current = this.root.querySelector(".inspector-quick-trips");
-    const next = this.renderQuickTripsSection(quickTrips);
+    const next = this.renderQuickTripsSection(quickTrips)?.querySelector(
+      ".inspector-quick-trips",
+    );
     if (!current || !next) return false;
-    // Keep the label, so its explanation stays open.
-    [...current.children].slice(1).forEach((child) => child.remove());
-    current.append(...[...next.children].slice(1));
+    // Keep the section and its explanation as they are, open or closed.
+    current.closest(".fold")!.querySelector(".fold__line")!.textContent =
+      next.closest(".fold")!.querySelector(".fold__line")!.textContent;
+    current.replaceChildren(...next.children);
     return true;
   }
 
@@ -416,20 +434,14 @@ export class HexInspectorCard {
       meta.append(areaTag);
     }
 
-    const h3Tag = document.createElement("code");
-    h3Tag.className = "h3-chip";
-    h3Tag.textContent = explanation.h3Index;
-
     if (explanation.walkMins !== undefined) meta.append(walkTag);
     const homeZone = formatHomeZone(explanation);
     if (homeZone !== null) {
       const zoneTag = document.createElement("span");
       zoneTag.className = "inspector-card__zone";
       zoneTag.textContent = homeZone;
-      explain(zoneTag, notes.zone);
       meta.append(zoneTag);
     }
-    meta.append(h3Tag);
     titleBlock.append(title, meta);
 
     const actions = document.createElement("div");
@@ -465,7 +477,7 @@ export class HexInspectorCard {
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "inspector-card__close";
-    closeBtn.setAttribute("aria-label", "Close Hex Inspector");
+    closeBtn.setAttribute("aria-label", "Close area details");
     closeBtn.textContent = "\u00d7";
     closeBtn.addEventListener("click", () => this.onClose());
 
@@ -488,7 +500,7 @@ export class HexInspectorCard {
             DEFAULT_COMMUTE_TIMES.morningArriveMins
           ? ` \u00b7 by ${formatClockMins(resolvedTimes.morningArriveMins)}`
           : "";
-    horizonTitle.textContent = `Door-to-Door Horizons (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
+    horizonTitle.textContent = `Commute Times (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
 
     const grid = document.createElement("div");
     grid.className = "horizon-grid";
@@ -504,6 +516,7 @@ export class HexInspectorCard {
       const label = document.createElement("span");
       label.className = "horizon-stat__label";
       label.textContent = formatReliabilityLabel(mode, resolvedTimes);
+      label.dataset.hint = hints[mode];
 
       const mins = document.createElement("strong");
       mins.className = "horizon-stat__value";
@@ -517,7 +530,10 @@ export class HexInspectorCard {
         explanation.scheduledMins !== null
       ) {
         const diff = value - explanation.scheduledMins;
-        delta.textContent = diff >= 0 ? `+${diff}m vs Sched` : `${diff}m`;
+        delta.textContent =
+          diff === 0
+            ? "Same time"
+            : `${Math.abs(diff)} min ${diff > 0 ? "longer" : "shorter"}`;
       } else {
         delta.textContent = mode === "scheduled" ? "Timetable" : "\u2014";
       }
@@ -542,13 +558,24 @@ export class HexInspectorCard {
     rentLabel.className = "housing-metric__label";
     rentLabel.textContent = demo
       ? `Illustrative ${bedroomLabel} Rent`
-      : `${bedroomLabel} Median Rent`;
+      : `Typical ${bedroomLabel} Rent`;
     const activeRent = getRentForBand(explanation, rentBedrooms);
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
     rentVal.textContent = formatHousing(activeRent, "/mo");
-    if (Number.isFinite(activeRent) && activeRent > 0) explain(rentLabel, notes.rent);
     rentBox.append(rentLabel, rentVal);
+    const rentTrend = explanation.neighbourhood?.boroughRentTrend;
+    if (rentTrend !== undefined) {
+      const change = rentTrend && formatRentTrend(rentTrend);
+      const trendEl = document.createElement("span");
+      trendEl.className = "housing-metric__meta";
+      trendEl.dataset.metric = "rent-trend";
+      // Keep the month together when the figures fill the first line.
+      trendEl.textContent = change
+        ? `Borough rents: ${change.fiveYear} \u00b7 ${change.oneYear} ${`(to ${change.month})`.replaceAll(" ", "\u00a0")}`
+        : "Borough rents: not available";
+      rentBox.append(trendEl);
+    }
 
     const priceBox = document.createElement("div");
     priceBox.className = "housing-metric";
@@ -556,7 +583,7 @@ export class HexInspectorCard {
     priceLabel.className = "housing-metric__label";
     priceLabel.textContent = demo
       ? "Illustrative Sold Price (all types)"
-      : "Median Sold Price (all types)";
+      : "Typical Sold Price (all types)";
     const priceVal = document.createElement("strong");
     priceVal.className = "housing-metric__value";
     priceVal.textContent = formatHousing(explanation.medianPriceKGbp, "k");
@@ -566,7 +593,6 @@ export class HexInspectorCard {
       Number.isFinite(explanation.medianPriceKGbp) &&
       explanation.medianPriceKGbp > 0
     ) {
-      explain(priceLabel, notes.price);
       const sampleText = formatSoldPriceSample(
         explanation.priceSalesCount,
         explanation.lastSoldDays,
@@ -582,7 +608,12 @@ export class HexInspectorCard {
     housingSection.append(rentBox, priceBox);
 
     const drawCosts = () =>
-      this.renderMonthlyCostSection(explanation, activeRent, pinB !== null);
+      this.renderMonthlyCostSection(
+        explanation,
+        activeRent,
+        pinB !== null,
+        housingSection,
+      );
     let costSection = drawCosts();
     this.redrawCosts = () => {
       const next = drawCosts();
@@ -611,15 +642,10 @@ export class HexInspectorCard {
     // Degradation Driver Callout
     const driverSection = document.createElement("section");
     driverSection.className = "inspector-driver";
-    const driverTitle = document.createElement("h3");
-    driverTitle.className = "inspector-section__title";
-    driverTitle.textContent = demo
-      ? "Illustrative Reliability"
-      : "Reliability Driver";
     const driverBody = document.createElement("p");
     driverBody.className = "inspector-driver__text";
     driverBody.textContent = explanation.degradationDriver;
-    driverSection.append(driverTitle, driverBody);
+    driverSection.append(driverBody);
 
     const cushionedNote = this.formatCushionedDriverNote(
       explanation,
@@ -639,13 +665,11 @@ export class HexInspectorCard {
       : (explanation.pinAAccessMode ?? explanation.accessMode ?? "walk");
     const legsSection = document.createElement("section");
     legsSection.className = "inspector-section";
-    const legsTitle = document.createElement("h3");
+    const legsTitle = document.createElement("h4");
     legsTitle.className = "inspector-section__title";
-    legsTitle.textContent = pinB
-      ? `Route Breakdown \u2013 Pin A (${pinA.label})`
-      : `Route Breakdown (${pinA.label})`;
+    legsTitle.textContent = `Workplace A: ${pinA.label}`;
+    if (pinB) legsSection.append(legsTitle);
     legsSection.append(
-      legsTitle,
       this.renderLegList(
         pinA,
         homebound,
@@ -667,17 +691,8 @@ export class HexInspectorCard {
     );
     if (pinAAlternative) legsSection.append(pinAAlternative);
 
-    const bodySections: HTMLElement[] = [
-      horizonSection,
-      housingSection,
-      costSection,
-      ...(neighbourhoodSection ? [neighbourhoodSection] : []),
-      ...(quickTripsSection ? [quickTripsSection] : []),
-      ...(listingsSection ? [listingsSection] : []),
-      ...(crimeSection ? [crimeSection] : []),
-      driverSection,
-      legsSection,
-    ];
+    const journeys = [legsSection];
+    let journeyLine = describeRoute(explanation.legs, pinAWalkMins);
 
     // Optional Pin B Route Breakdown in Couple Overlap Mode
     if (pinB && explanation.pinBLegs) {
@@ -685,9 +700,9 @@ export class HexInspectorCard {
         explanation.pinBAccessMode ?? "walk";
       const legsBSection = document.createElement("section");
       legsBSection.className = "inspector-section";
-      const legsBTitle = document.createElement("h3");
+      const legsBTitle = document.createElement("h4");
       legsBTitle.className = "inspector-section__title";
-      legsBTitle.textContent = `Route Breakdown \u2013 Pin B (${pinB.label})`;
+      legsBTitle.textContent = `Workplace B: ${pinB.label}`;
       legsBSection.append(
         legsBTitle,
         this.renderLegList(
@@ -710,23 +725,45 @@ export class HexInspectorCard {
         explanation.pinBDirectWalkMins,
       );
       if (pinBAlternative) legsBSection.append(pinBAlternative);
-      bodySections.push(legsBSection);
+      journeys.push(legsBSection);
+      journeyLine = `A: ${journeyLine} \u00b7 B: ${describeRoute(explanation.pinBLegs, explanation.pinBWalkMins)}`;
     }
 
-    // Methodology Disclosure Badge
-    const disclosure = document.createElement("footer");
-    disclosure.className = "inspector-disclosure";
     const notice = document.createElement("p");
     notice.className = "inspector-disclosure__text";
     notice.textContent = explanation.reliabilityNotice;
-    disclosure.append(notice);
-    bodySections.push(disclosure);
+    driverSection.append(notice);
+
+    const { legs, pinBLegs = [], p90Mins, scheduledMins } = explanation;
+    const modes = [...legs, ...pinBLegs].flatMap(({ mode }) => mode ?? []);
+    const journeyTitle = `Journey ${homebound ? "from" : "to"} ${pinA.label}`;
 
     const body = document.createElement("div");
     body.className = "inspector-card__body";
-    body.append(...bodySections);
+    body.append(
+      horizonSection,
+      costSection,
+      listingsSection ?? "",
+      this.fold("journey", pinB ? "Journeys" : journeyTitle, {
+        line: journeyLine,
+        note: lineNote(modes),
+        content: journeys,
+      }),
+      this.fold("reliability", "Reliability", {
+        line:
+          p90Mins === null || scheduledMins === null
+            ? "No delay estimate"
+            : `A bad day (P90) adds ${Math.max(0, p90Mins - scheduledMins)} min`,
+        value: demo ? "Illustrative" : "",
+        content: [driverSection],
+      }),
+      neighbourhoodSection ?? "",
+      crimeSection ?? "",
+      quickTripsSection ?? "",
+    );
 
     this.root.append(handleBar, header, body);
+    this.syncJourneyStatus();
     if (restoreCompareFocus) {
       const nextCompareBtn = this.root.querySelector<HTMLButtonElement>(
         ".inspector-card__compare",
@@ -739,18 +776,19 @@ export class HexInspectorCard {
     }
   }
 
-  /** Show council tax, travel and their total with the selected rent. */
+  /** Total the rent, council tax and travel, with each one inside. */
   private renderMonthlyCostSection(
     explanation: HexExplanation,
     activeRent: number,
     twoWorkplaces: boolean,
+    housing: HTMLElement,
   ): HTMLElement {
     const section = document.createElement("section");
     section.className = "inspector-section inspector-tax";
     const addBox = (
       label: string,
       value: string,
-      details: { readonly note?: string; readonly sub?: string; readonly meta?: string },
+      details: { readonly sub?: string; readonly meta?: string },
       modifier = "",
     ): void => {
       const box = document.createElement("div");
@@ -763,7 +801,6 @@ export class HexInspectorCard {
         return el;
       };
       const labelEl = add(box, "span", "label", label);
-      if (details.note) explain(labelEl, details.note);
       if (modifier === "tax-metric--travel") {
         this.officeDaysControl?.(labelEl, this.officeDays);
       }
@@ -776,9 +813,10 @@ export class HexInspectorCard {
 
     const bandD = explanation.neighbourhood?.councilTaxBandDGbp;
     const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
-    if (bandD !== undefined && monthlyTax !== null) {
+    if (bandD === undefined || monthlyTax === null) {
+      addBox("Council Tax (Band D)", "No data", {});
+    } else {
       addBox("Council Tax (Band D)", formatMonthlyGbp(monthlyTax), {
-        note: notes.tax,
         sub: ` \u00b7 \u00a3${bandD.toLocaleString("en-GB")}/yr`,
       });
     }
@@ -787,20 +825,34 @@ export class HexInspectorCard {
     addBox(
       `Travel${twoWorkplaces ? " to Both Workplaces" : ""} (Adult), ${formatOfficeDays(this.officeDays)}`,
       travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
-      { note: notes.travel, meta: travel.note },
+      { meta: travel.note },
       "tax-metric--travel",
     );
 
     const total = getMonthlyTotal(activeRent, bandD, travel.gbp);
-    if (total) {
-      addBox(
-        total.complete ? "Est. Monthly Total" : "Partial Monthly Total",
-        formatMonthlyGbp(total.gbp),
-        { note: notes.total, meta: total.parts },
-        "tax-metric--total",
-      );
-    }
-    return section;
+    const parts = Object.entries({
+      Rent: activeRent > 0 ? activeRent : null,
+      "Council tax": monthlyTax,
+      Travel: travel.gbp,
+    }).map(([label, gbp]) =>
+      gbp === null
+        ? `no ${label.toLowerCase()} figure`
+        : `${label} ${formatMonthlyGbp(gbp).replace("/mo", "")}`,
+    );
+    const title = total?.complete === false ? "Partial monthly cost" : "Monthly cost";
+    return this.fold("cost", title, {
+      value: total ? formatMonthlyGbp(total.gbp) : "No total",
+      // Say when the hidden total is not for a full week in the office.
+      line:
+        parts.join(" \u00b7 ") +
+        (travel.gbp !== null && this.officeDays !== DEFAULT_OFFICE_DAYS
+          ? `, ${formatOfficeDays(this.officeDays)}`
+          : ""),
+      note: costNote(
+        explanation.neighbourhood?.boroughRentTrend !== undefined,
+      ),
+      content: [housing, section],
+    });
   }
 
   private renderNeighbourhoodSection(
@@ -813,20 +865,6 @@ export class HexInspectorCard {
       readonly value: string;
       readonly note: string;
     }[] = [];
-
-    const rentTrend = neighbourhood.boroughRentTrend;
-    if (rentTrend !== undefined) {
-      const change = rentTrend && formatRentTrend(rentTrend);
-      rows.push({
-        key: "rent-trend",
-        label: "Borough rents",
-        // Keep the month together when the figures fill the first line.
-        value: change
-          ? `${change.fiveYear} \u00b7 ${change.oneYear} ${`(to ${change.month})`.replaceAll(" ", "\u00a0")}`
-          : "Not available",
-        note: notes.rentTrend,
-      });
-    }
 
     const amenityParts: string[] = [];
     if (
@@ -960,20 +998,6 @@ export class HexInspectorCard {
     const section = document.createElement("section");
     section.className = "inspector-section inspector-neighbourhood";
 
-    const head = document.createElement("div");
-    head.className = "inspector-neighbourhood__head";
-    const title = document.createElement("h3");
-    title.className = "inspector-section__title";
-    title.textContent = "Neighbourhood";
-    head.append(title);
-
-    if (demo) {
-      const badge = document.createElement("span");
-      badge.className = "inspector-crime__period";
-      badge.textContent = "Illustrative";
-      head.append(badge);
-    }
-
     const list = document.createElement("dl");
     list.className = "neighbourhood-list";
     for (const row of rows) {
@@ -983,7 +1007,8 @@ export class HexInspectorCard {
       const dt = document.createElement("dt");
       dt.className = "neighbourhood-row__label";
       dt.textContent = row.label;
-      explain(dt, row.note);
+      // Explain school ratings beside them, and the other rows together.
+      if (row.key === "schools-health") explain(dt, row.note);
       const dd = document.createElement("dd");
       dd.className = "neighbourhood-row__value";
       dd.textContent = row.value;
@@ -1003,8 +1028,14 @@ export class HexInspectorCard {
       list.append(item);
     }
 
-    section.append(head, list);
-    return section;
+    section.append(list);
+    const others = rows.filter(({ key }) => key !== "schools-health");
+    return this.fold("neighbourhood", "Neighbourhood", {
+      line: others[0]?.value ?? rows[0]!.label,
+      value: demo ? "Illustrative" : "",
+      note: others.map(({ note }) => note).join("\n\n"),
+      content: [section],
+    });
   }
 
   private renderQuickTripsSection(
@@ -1036,17 +1067,10 @@ export class HexInspectorCard {
 
     const section = document.createElement("section");
     section.className = "inspector-section inspector-quick-trips";
-    const label = document.createElement("span");
-    label.className = "inspector-quick-trips__label";
-    label.textContent = "Quick Trips (P90)";
-    explain(
-      label,
-      hasGatwick ? `${notes.trips} ${GATWICK_ESTIMATE_NOTE}` : notes.trips,
-    );
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(" \u00b7 ");
-    section.append(label, value);
+    section.append(value);
     for (const place of places) {
       const row = document.createElement("div");
       row.className = "inspector-quick-trips__place";
@@ -1059,8 +1083,13 @@ export class HexInspectorCard {
       );
       row.append(name, mins);
       section.append(row);
+      parts.push(`${place.label} ${mins.textContent}`);
     }
-    return section;
+    return this.fold("quick-trips", "Quick Trips (P90)", {
+      line: parts.join(" \u00b7 "),
+      note: hasGatwick ? `${notes.trips} ${GATWICK_ESTIMATE_NOTE}` : notes.trips,
+      content: [section],
+    });
   }
 
   private renderListingsSection(
@@ -1080,7 +1109,7 @@ export class HexInspectorCard {
     const label = document.createElement("span");
     label.className = "inspector-listings__label";
     label.textContent = cleanedOutcode
-      ? `Search listings (${cleanedOutcode})`
+      ? `Listings (${cleanedOutcode})`
       : "Search listings";
 
     const pills = document.createElement("div");
@@ -1106,12 +1135,6 @@ export class HexInspectorCard {
     const head = document.createElement("div");
     head.className = "inspector-crime__head";
 
-    const title = document.createElement("h3");
-    title.className = "inspector-section__title";
-    title.textContent = "Residential Crime";
-    explain(title, notes.crime);
-    head.append(title);
-
     const periodText = formatCrimePeriod(crime, demo);
     if (periodText) {
       const period = document.createElement("span");
@@ -1125,22 +1148,24 @@ export class HexInspectorCard {
 
     const rate = document.createElement("strong");
     rate.className = "inspector-crime__rate";
-    rate.textContent = `${crime.residentialRatePer1k.toFixed(1)} / 1k`;
+    rate.textContent = `${crime.residentialRatePer1k.toFixed(1)} per 1,000 residents`;
     headline.append(rate);
+    let line = rate.textContent;
 
     if (crime.percentileRank >= 1 && crime.percentileRank <= 100) {
       const pct = document.createElement("span");
       pct.className = "inspector-crime__pct";
-      pct.textContent = `${formatOrdinal(crime.percentileRank)} pct in London`;
+      pct.textContent = formatCrimeRank(crime.percentileRank);
       headline.append(pct);
+      line = pct.textContent;
     }
 
     const breakdown = document.createElement("p");
     breakdown.className = "inspector-crime__breakdown";
     breakdown.textContent =
       `Violence ${crime.violenceRatePer1k.toFixed(1)}` +
-      ` \u00b7 ASB & order ${crime.asbOrderRatePer1k.toFixed(1)}` +
-      ` \u00b7 Burglary/robbery ${crime.burglaryRobberyRatePer1k.toFixed(1)}` +
+      ` \u00b7 Antisocial behaviour & public order ${crime.asbOrderRatePer1k.toFixed(1)}` +
+      ` \u00b7 Burglary & robbery ${crime.burglaryRobberyRatePer1k.toFixed(1)}` +
       ` \u00b7 Vehicle ${crime.vehicleRatePer1k.toFixed(1)}`;
 
     section.append(head, headline, breakdown);
@@ -1148,7 +1173,7 @@ export class HexInspectorCard {
     if (crime.totalRatePer1k > crime.residentialRatePer1k) {
       const total = document.createElement("p");
       total.className = "inspector-crime__total";
-      total.textContent = `All crime incl. theft: ${crime.totalRatePer1k.toFixed(1)} / 1k`;
+      total.textContent = `All crime, including theft: ${crime.totalRatePer1k.toFixed(1)} per 1,000`;
       section.append(total);
     }
 
@@ -1156,11 +1181,16 @@ export class HexInspectorCard {
       const caveat = document.createElement("p");
       caveat.className = "inspector-crime__caveat";
       caveat.textContent =
-        "High-footfall area \u2013 resident-based rate may appear elevated";
+        "Busy area: visitors can make this rate look higher";
       section.append(caveat);
+      line += " \u00b7 Busy area";
     }
 
-    return section;
+    return this.fold("crime", "Crime", {
+      line,
+      note: notes.crime,
+      content: [section],
+    });
   }
 
   private renderLegList(
@@ -1260,12 +1290,10 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      const [source, scope] = legMetricsLabels(leg.mode);
-      metrics.textContent = `${source}: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m ${scope}P90`;
+      metrics.textContent = `${legMetricsLabel(leg.mode)}: ${leg.cancelRatePct.toFixed(1)}% cancelled \u00b7 ${Number(leg.p90DelayMins.toFixed(1))} min late on a bad day (P90)`;
 
       item.append(head, stops);
       if (leg.mode) {
-        explain(metrics, lineNote(leg.mode));
         item.append(metrics);
       }
       list.appendChild(item);
@@ -1339,7 +1367,7 @@ export class HexInspectorCard {
     if (maxLegP90 === null || Math.round(maxLegP90) <= spread) {
       return null;
     }
-    return `Overall P90 (+${spread}m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.`;
+    return `A bad day adds less to the whole journey (${spread} min) when other departures or routes can absorb one line's delays.`;
   }
 
   private getMaxDisplayedLegP90DelayMins(

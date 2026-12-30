@@ -727,7 +727,7 @@ describe("LondonDemoEngine", () => {
     const card = new HexInspectorCard(container, () => {});
     const findSection = (needle: string) =>
       Array.from(container.querySelectorAll("section.inspector-section")).find((s) =>
-        s.querySelector("h3")?.textContent?.includes(needle),
+        s.querySelector("h4")?.textContent?.includes(needle),
       );
 
     // 1. Governing transit Pin A vs non-governing direct-walk Pin B sharing station name and walk minutes:
@@ -799,7 +799,7 @@ describe("LondonDemoEngine", () => {
     expect(pinBGovernsMeta).toContain(`${pinBGovernsWalk.walkMins} min direct walk`);
     expect(pinBGovernsMeta).not.toContain("walk to station");
 
-    const pinBWalkSection = findSection("Pin B");
+    const pinBWalkSection = findSection("Workplace B");
     expect(pinBWalkSection).toBeDefined();
     const pinBWalkRows = pinBWalkSection!.querySelectorAll(".leg-item");
     expect(pinBWalkRows).toHaveLength(1);
@@ -836,8 +836,8 @@ describe("LondonDemoEngine", () => {
       resolvedKingsCross,
       "demo",
     );
-    const pinASection = findSection("Pin A");
-    const pinBAltSection = findSection("Pin B");
+    const pinASection = findSection("Workplace A");
+    const pinBAltSection = findSection("Workplace B");
     expect(pinASection?.querySelector(".walk-alternative")).toBeNull();
     expect(pinBAltSection?.querySelector(".walk-alternative")?.textContent).toBe(
       `Walk-only alternative: about ${pinBAltExp.pinBDirectWalkMins} min directly to King's Cross (no rail delay risk).`,
@@ -859,7 +859,7 @@ describe("LondonDemoEngine", () => {
       resolvedKingsCross,
       "demo",
     );
-    expect(findSection("Pin B")?.querySelector(".walk-alternative")?.textContent).toBe(
+    expect(findSection("Workplace B")?.querySelector(".walk-alternative")?.textContent).toBe(
       `Walk-only alternative: about ${pinBAltEvening.pinBDirectWalkMins} min directly from King's Cross (no rail delay risk).`,
     );
   });
@@ -960,8 +960,8 @@ describe("LondonDemoEngine", () => {
         ...container.querySelectorAll(".housing-metric__label"),
       ].map((node) => node.textContent);
       expect(wasmLabels).toEqual([
-        `${metric} Median Rent`,
-        "Median Sold Price (all types)",
+        `Typical ${metric} Rent`,
+        "Typical Sold Price (all types)",
       ]);
     }
   });

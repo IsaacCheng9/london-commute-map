@@ -172,10 +172,14 @@ it.each([
   expect(row?.querySelectorAll("td")[1]?.textContent).toBe(text);
 });
 
-it("explains the comparison row", () => {
-  const note = comparisonRow({ noiseDb: 62, floodPct: 12 })
-    ?.querySelector(".figure-info")
-    ?.getAttribute("aria-description");
-  expect(note).toContain("Aircraft aren't included");
-  expect(note).toContain("flood defences");
+it("explains both readings in the comparison's Neighbourhood heading", () => {
+  const note = (neighbourhood: NeighbourhoodSummary) =>
+    comparisonRow(neighbourhood)
+      ?.closest("tbody")
+      ?.querySelector(".comparison-group .figure-info")
+      ?.getAttribute("aria-description");
+  const text = note({ noiseDb: 62, floodPct: 12 });
+  expect(text).toContain("Aircraft aren't included");
+  expect(text).toContain("flood defences");
+  expect(text).toContain("It can't tell you about one home");
 });

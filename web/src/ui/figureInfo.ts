@@ -9,31 +9,26 @@ const gigabit =
 
 export const notes = {
   times:
-    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. Sat is the trip home late on Saturday night.",
-  scheduled: "The weekday journey if everything runs on time.",
-  p50: "A typical weekday. Half of journeys take this long or less.",
-  p90: "A bad weekday. About 1 journey in 10 takes longer.",
-  sat_late:
-    "The timetabled trip home, leaving work late on Saturday night at the time shown.",
+    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. Sat is the timetabled trip home, leaving work late on Saturday night at the time shown.",
   reach:
-    "How many map hexagons meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
+    "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
     "Estimated door-to-door time. With two workplaces, it is the longer of the two commutes.",
   fragility:
     "Fragility is how many minutes a bad day (P90) adds to the timetable.",
-  rent: "Estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
+  rent: "Rent is estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
   rentTrend:
-    "How private rents have changed across the whole borough, not just this area. It covers existing tenancies as well as new ones, so advertised rents can move faster. Some boroughs have few homes in the sample, so the one-year figure can jump around and the five-year one is a better guide. From the Office for National Statistics. Not available for the City of London or outside Greater London.",
+    "Borough rents show how private rents have changed across the whole borough, not just this area. They cover existing tenancies as well as new ones, so advertised rents can move faster. Some boroughs have few homes in the sample, so the one-year figure can jump around and the five-year one is a better guide. From the Office for National Statistics. Not available for the City of London or outside Greater London.",
   price:
-    "The middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
-  tax: "The yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
+    "The sold price is the middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
+  tax: "Council tax is the yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
   total:
-    "Typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
+    "The total is typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
   travel:
-    "The cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
-  zone: "The Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
+    "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
+  zone: "The zone is the Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
   crime:
-    "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse. Likely ones are marked Commercial or High-footfall.",
+    "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. The rate is also compared with other parts of London. Places with many visitors can look worse. Likely ones are marked as a busy area.",
   best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
@@ -48,23 +43,44 @@ export const notes = {
   speed: " Mbps is the typical local download speed.",
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
-    " NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
+    "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
 };
 
-export function lineNote(mode: string): string {
-  const scope =
+/** Say what each commute time means beside its label. */
+export const hints = {
+  scheduled: "no delays",
+  p50: "typical day",
+  p90: "bad day",
+  sat_late: "trip home",
+};
+
+/** Explain every figure under Monthly cost, with a paragraph for each. */
+export const costNote = (hasRentTrend: boolean) =>
+  [
+    notes.total,
+    notes.rent,
+    ...(hasRentTrend ? [notes.rentTrend] : []),
+    ...[notes.tax, notes.travel, notes.zone, notes.price],
+  ].join("\n\n");
+
+/** Explain the delay figures for every mode in a journey, naming each source once. */
+export function lineNote(modes: readonly string[]): string {
+  const operator = "operator's average across all its routes and times of day";
+  const scopes = modes.flatMap((mode) =>
     mode === "bus"
       ? "bus network"
       : mode === "national_rail"
-        ? "operator's average across all its routes and times of day"
+        ? operator
         : mode === "elizabeth" || mode === "overground"
-          ? "whole line or the operator's average"
+          ? ["whole line", operator]
           : mode === "river_bus"
             ? "River Bus service"
-            : "whole line";
+            : "whole line",
+  );
+  if (scopes.length === 0) return "";
   return (
     "The estimated chance of a cancellation, and the delay on a bad day (about 1 trip in 10 is worse). Based on the " +
-    scope +
+    [...new Set(scopes)].join(" or the ") +
     ", so your stretch may differ. Another route can reduce the delay to your journey."
   );
 }
@@ -116,6 +132,7 @@ export function explain(
     dismiss?.();
     const tip = document.createElement("div");
     tip.className = "figure-tip";
+    tip.classList.toggle("figure-tip--long", text.includes("\n"));
     tip.id = "figure-tip";
     button.setAttribute("aria-describedby", tip.id);
     tip.setAttribute("role", "tooltip");

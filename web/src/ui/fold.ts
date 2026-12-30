@@ -1,5 +1,7 @@
 import { explain } from "./figureInfo";
 
+const OPEN_FOLDS_STORAGE_KEY = "lcm.openSections.v1";
+
 interface FoldParts {
   /** Show a one-line summary while the section is closed. */
   readonly line?: string;
@@ -26,5 +28,39 @@ export function buildFold(
   // Keep the button out of the summary, which is a button itself.
   if (note) explain(body, note, title).classList.add("fold__info");
   body.append(...content);
+  return fold;
+}
+
+/** Read which sections were left open, or none if storage fails. */
+export function readOpenFolds(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(
+      window.localStorage.getItem(OPEN_FOLDS_STORAGE_KEY) ?? "[]",
+    );
+    return new Set(Array.isArray(saved) ? saved : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Open the section if it was left open, and remember later changes. */
+export function rememberFold(
+  fold: HTMLDetailsElement,
+  key: string,
+  openFolds: Set<string>,
+): HTMLDetailsElement {
+  fold.dataset.section = key;
+  fold.open = openFolds.has(key);
+  fold.addEventListener("toggle", () => {
+    if (fold.open === openFolds.has(key)) return;
+    if (fold.open) openFolds.add(key);
+    else openFolds.delete(key);
+    try {
+      const saved = JSON.stringify([...openFolds]);
+      window.localStorage.setItem(OPEN_FOLDS_STORAGE_KEY, saved);
+    } catch {
+      // Ignore blocked or full storage: the choice lasts until a reload.
+    }
+  });
   return fold;
 }

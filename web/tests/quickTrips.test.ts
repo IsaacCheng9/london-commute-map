@@ -597,11 +597,11 @@ describe("quick trips in the app", () => {
     expect(isochrone).toHaveBeenCalledTimes(1);
     // Renaming and removing need no worker at all.
     const compare = el(".inspector-card__compare");
-    const info = el(".inspector-quick-trips .figure-info");
+    const info = el('[data-section="quick-trips"] .figure-info');
     expect(info.getAttribute("aria-description")).toContain(notes.trips);
     rename(1, "Office");
-    expect(el(".inspector-quick-trips .figure-info")).toBe(info);
-    expect(all(".inspector-quick-trips .figure-info")).toHaveLength(1);
+    expect(el('[data-section="quick-trips"] .figure-info')).toBe(info);
+    expect(all('[data-section="quick-trips"] .figure-info')).toHaveLength(1);
     expect(
       el('tr[data-metric="quick-trips"] .figure-info').getAttribute("aria-description"),
     ).toContain(notes.trips);

@@ -536,7 +536,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el(".inspector-card .inspector-section__title").textContent).toBe(
-      "Door-to-Door Horizons (Weekday Morning)",
+      "Commute Times (Weekday Morning)",
     );
 
     p90Pill.click();
@@ -563,7 +563,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el(".inspector-card .inspector-section__title").textContent).toBe(
-      "Door-to-Door Horizons (Weekday Evening)",
+      "Commute Times (Weekday Evening)",
     );
   });
 
@@ -613,7 +613,7 @@ describe("application routing and map interactions", () => {
     );
     const card = el("#inspector-card").textContent!;
     const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
-    expect(el(".inspector-disclosure").textContent).toContain(
+    expect(el(".inspector-disclosure__text").textContent).toContain(
       "Reliability, housing and crime figures are illustrative",
     );
     expect(demoCopy).not.toMatch(
@@ -708,7 +708,7 @@ describe("application routing and map interactions", () => {
     const tails = [...document.querySelectorAll(".leg-item__metrics")].map(
       (metrics) => metrics.textContent?.split(" \u00b7 ")[1],
     );
-    expect(tails).toEqual(["+2.8m operator P90", "+2m operator P90"]);
+    expect(tails).toEqual(["2.8 min late on a bad day (P90)", "2 min late on a bad day (P90)"]);
   });
 
   it("shows partner controls and marker only in couple mode", async () => {
@@ -935,6 +935,10 @@ describe("application routing and map interactions", () => {
 
     const hubGrids = document.querySelectorAll("#control-panel .hub-grid");
     expect(hubGrids).toHaveLength(2);
+    // The closed section says that the link changed a setting inside it.
+    const more = el("#control-panel .fold");
+    expect(more.hasAttribute("open")).toBe(false);
+    expect(more.querySelector(".fold__value")!.textContent).toBe("1 changed");
     expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(7);
     expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(7);
     expect(
@@ -1327,7 +1331,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el(".inspector-card .inspector-section__title").textContent).toBe(
-      "Door-to-Door Horizons (Weekday Morning \u00b7 by 08:30)",
+      "Commute Times (Weekday Morning \u00b7 by 08:30)",
     );
 
     // Switch to evening: Leave at 17:30, 13 options from 16:30 to 19:30.
@@ -1384,7 +1388,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el(".inspector-card .inspector-section__title").textContent).toBe(
-      "Door-to-Door Horizons (Weekday Evening \u00b7 from 18:00)",
+      "Commute Times (Weekday Evening \u00b7 from 18:00)",
     );
 
     // Switch to Saturday late: Leave at 23:30, 5 options from 22:30 to 00:30.
@@ -7541,9 +7545,8 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".inspector-card__area").textContent).toContain("AL10");
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
     // Hatfield is outside the fare zones, so the total must say it is partial.
-    expect(el(".tax-metric--total").textContent).toContain(
-      "Rent + council tax, without travel",
-    );
+    const cost = el('[data-section="cost"] > summary').textContent;
+    expect(cost).toMatch(/^Partial monthly cost.*no travel figure$/);
     expect(el(".inspector-neighbourhood").textContent).toContain("Gigabit");
     expect(el(".inspector-quick-trips").textContent).toContain("Soho");
     expect(el(".inspector-quick-trips").textContent).toContain("Heathrow");
@@ -9176,7 +9179,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const shown = () => [
       el(".tax-metric--travel .office-days > span").textContent,
       el(".tax-metric--travel .tax-metric__value").textContent,
-      el(".tax-metric--total .tax-metric__value").textContent,
+      el('[data-section="cost"] .fold__value').textContent,
       el('[data-metric="travel"] .office-days > span').textContent,
       el('[data-metric="travel"] .comparison-cell__value').textContent,
       el('[data-metric="est-total"] .comparison-cell__value').textContent,
@@ -9198,6 +9201,10 @@ describe("Best match weights, export, and saved searches integration", () => {
     choose("#inspector-card", "1");
     expect(requests).toHaveLength(0);
     expect(shown()).toEqual(costs("1 day a week", "31.20", "2,131"));
+    // The closed section says so too, as the menu is hidden inside it.
+    expect(el('[data-section="cost"] .fold__line').textContent).toMatch(
+      /Travel \u00a331\.20, 1 day a week$/,
+    );
     expect(window.location.search).toContain("days=1");
     expect(document.activeElement).toBe(menu("#inspector-card"));
     choose("#comparison-panel", "2");

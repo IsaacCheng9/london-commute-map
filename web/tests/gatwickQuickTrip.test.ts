@@ -333,7 +333,7 @@ describe("Gatwick estimate text", () => {
     expect(value.textContent).toBe(
       "Soho 24m \u00b7 Heathrow 24m \u00b7 Gatwick est. 74m",
     );
-    const info = host.querySelector(".inspector-quick-trips .figure-info")!;
+    const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
       `${notes.trips} ${GATWICK_ESTIMATE_NOTE}`,
     );
@@ -351,7 +351,7 @@ describe("Gatwick estimate text", () => {
     const host = renderCard(explanation(null));
     const value = host.querySelector(".inspector-quick-trips__value")!;
     expect(value.textContent).toBe("Soho 24m \u00b7 Heathrow 24m");
-    const info = host.querySelector(".inspector-quick-trips .figure-info")!;
+    const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(notes.trips);
   });
 
