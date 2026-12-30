@@ -185,4 +185,14 @@ describe("welcome guide on app start", () => {
     expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(el(".shortlist-drawer__close"));
   });
+
+  it("closes Top areas when an example does not ask for it", async () => {
+    await startApp("/");
+    el(".shortlist-toggle").click();
+    expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("true");
+    document
+      .querySelectorAll<HTMLButtonElement>(".welcome-guide__example")[1]!
+      .click();
+    expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("false");
+  });
 });
