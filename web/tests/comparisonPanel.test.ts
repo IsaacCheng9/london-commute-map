@@ -1017,4 +1017,141 @@ describe("ComparisonPanel", () => {
       panel.dispose();
     }
   });
+
+  it("renders est. total, council tax, neighbourhood metrics, quick trips, and listing links when present", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    panel.update(
+      makeViewState({
+        maxRentGbp: 2600,
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            bestStationName: "Clapham Junction",
+            medianRent1BedGbp: 2050,
+            neighbourhood: {
+              boroughName: "Wandsworth",
+              outcode: "SW11",
+              councilTaxBandDGbp: 1015,
+              councilTaxMonthlyGbp: 85,
+              parkWalkMins: 4,
+              supermarketWalkMins: 2,
+              gymWalkMins: 6,
+              gigabitPct: 92,
+              no2Ugm3: 22.4,
+            },
+            quickTrips: {
+              sohoP90Mins: 24,
+              heathrowP90Mins: 52,
+            },
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            bestStationName: "Highbury & Islington",
+            medianRent1BedGbp: 2000,
+            neighbourhood: {
+              boroughName: "Islington",
+              outcode: "N1",
+              councilTaxBandDGbp: 2010,
+              councilTaxMonthlyGbp: 168,
+              parkWalkMins: 0,
+              supermarketWalkMins: 3,
+              gymWalkMins: 4,
+              gigabitPct: 91,
+              no2Ugm3: 24.5,
+            },
+            quickTrips: {
+              sohoP90Mins: 18,
+              heathrowP90Mins: null,
+            },
+          }),
+        },
+      }),
+    );
+
+    const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
+
+    // Est. total highlights Wandsworth (2050 + 85 = 2135) over Islington (2000 + 168 = 2168).
+    const totalCells = [
+      ...tray.querySelectorAll('tr[data-metric="est-total"] td'),
+    ];
+    expect(totalCells[0]?.textContent).toBe("\u00a32,135/mo");
+    expect(totalCells[0]?.classList.contains("is-best")).toBe(true);
+    expect(totalCells[1]?.textContent).toBe("\u00a32,168/mo");
+    expect(totalCells[1]?.classList.contains("is-best")).toBe(false);
+
+    // Council tax highlights lowest monthly Band D tax.
+    const taxCells = [
+      ...tray.querySelectorAll('tr[data-metric="council-tax"] td'),
+    ];
+    expect(taxCells[0]?.textContent).toBe("\u00a385/mo");
+    expect(taxCells[0]?.classList.contains("is-best")).toBe(true);
+    expect(taxCells[1]?.textContent).toBe("\u00a3168/mo");
+    expect(taxCells[1]?.classList.contains("is-best")).toBe(false);
+
+    const amenityCells = [
+      ...tray.querySelectorAll('tr[data-metric="amenities"] td'),
+    ];
+    expect(amenityCells[0]?.textContent).toBe("4m / 2m / 6m");
+    expect(amenityCells[1]?.textContent).toBe("<1m / 3m / 4m");
+
+    const broadbandCells = [
+      ...tray.querySelectorAll('tr[data-metric="broadband-air"] td'),
+    ];
+    expect(broadbandCells[0]?.textContent).toBe("92% \u00b7 22.4");
+    expect(broadbandCells[1]?.textContent).toBe("91% \u00b7 24.5");
+
+    const quickCells = [
+      ...tray.querySelectorAll('tr[data-metric="quick-trips"] td'),
+    ];
+    expect(quickCells[0]?.textContent).toBe("24m / 52m");
+    expect(quickCells[1]?.textContent).toBe("18m / \u2014");
+
+    const listingCells = [
+      ...tray.querySelectorAll('tr[data-metric="listings"] td'),
+    ];
+    const firstLinks = [
+      ...listingCells[0]!.querySelectorAll<HTMLAnchorElement>(
+        ".comparison-listing-link",
+      ),
+    ];
+    expect(firstLinks.map((a) => a.textContent)).toEqual([
+      "Rightmove",
+      "Zoopla",
+      "OpenRent",
+    ]);
+    for (const a of firstLinks) {
+      expect(a.target).toBe("_blank");
+      expect(a.rel).toBe("noopener noreferrer");
+    }
+    expect(firstLinks[1]?.href).toContain("beds_min=1");
+    expect(firstLinks[1]?.href).toContain("price_max=2600");
+
+    panel.dispose();
+  });
+
+  it("omits neighbourhood, quick-trip, and listing rows when no pinned area has data", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    panel.update(makeViewState());
+    const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
+    expect(tray.querySelector('tr[data-metric="est-total"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="council-tax"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="amenities"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="broadband-air"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="quick-trips"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="listings"]')).toBeNull();
+
+    panel.dispose();
+  });
 });

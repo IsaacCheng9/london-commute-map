@@ -1,3 +1,4 @@
+import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import {
   RELIABILITY_MODES,
@@ -25,6 +26,7 @@ import {
   isDirectWalkOnly,
   type TubeLineSlug,
 } from "./inspectorCard";
+import { buildPropertyLinks } from "./propertyLinks";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
@@ -48,6 +50,7 @@ export interface ComparisonPanelViewState {
   readonly trip: WeekdayTrip;
   readonly times: CommuteTimes;
   readonly rentBedrooms: RentBedroomBand;
+  readonly maxRentGbp?: number;
   readonly coupleMode: boolean;
   readonly pinALabel: string;
   readonly pinBLabel: string;
@@ -95,6 +98,13 @@ function formatCommuteMinutes(value: number | null): string {
 
 function formatCompactMinutes(value: number | null): string {
   return value === null ? "\u2014" : `${value}m`;
+}
+
+function formatAmenitySlot(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value) || value < 0) {
+    return "\u2014";
+  }
+  return value === 0 ? "<1m" : `${value}m`;
 }
 
 /**
@@ -768,7 +778,13 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    // 2. Housing rows: Active bedroom-band Median Rent + Median Sold Price.
+    // 2. Housing rows: Active bedroom-band Median Rent + Est. total + Council Tax + Median Sold Price.
+    const rents = entries.map(({ exp, cell }) => {
+      const source = exp ?? cell;
+      if (!source) return null;
+      const rent = getRentForBand(source, view.rentBedrooms);
+      return Number.isFinite(rent) && rent > 0 ? rent : null;
+    });
     {
       const tr = document.createElement("tr");
       tr.dataset.metric = "rent";
@@ -778,12 +794,6 @@ export class ComparisonPanel {
       labelTh.textContent = `${formatRentBedroomMetricLabel(view.rentBedrooms)} Rent`;
       tr.append(labelTh);
 
-      const rents = entries.map(({ exp, cell }) => {
-        const source = exp ?? cell;
-        if (!source) return null;
-        const rent = getRentForBand(source, view.rentBedrooms);
-        return Number.isFinite(rent) && rent > 0 ? rent : null;
-      });
       const bestRent = findBestMin(rents);
 
       entries.forEach(({ exp, cell }, index) => {
@@ -803,6 +813,107 @@ export class ComparisonPanel {
         } else {
           main.textContent = formatHousing(rent, "/mo");
           if (bestRent !== null && rent === bestRent) {
+            td.classList.add("is-best");
+          }
+        }
+        td.append(main);
+        tr.append(td);
+      });
+
+      tbody.append(tr);
+    }
+
+    const monthlyTaxes = entries.map(({ exp }) => {
+      const nb = exp?.neighbourhood;
+      if (!nb) return null;
+      if (
+        nb.councilTaxMonthlyGbp !== undefined &&
+        Number.isFinite(nb.councilTaxMonthlyGbp) &&
+        nb.councilTaxMonthlyGbp > 0
+      ) {
+        return nb.councilTaxMonthlyGbp;
+      }
+      if (
+        nb.councilTaxBandDGbp !== undefined &&
+        Number.isFinite(nb.councilTaxBandDGbp) &&
+        nb.councilTaxBandDGbp > 0
+      ) {
+        return Math.round(nb.councilTaxBandDGbp / 12);
+      }
+      return null;
+    });
+    const monthlyTotals = entries.map((_, index) => {
+      const rent = rents[index] ?? null;
+      const tax = monthlyTaxes[index] ?? null;
+      return rent !== null && tax !== null ? rent + tax : null;
+    });
+
+    if (monthlyTotals.some((total) => total !== null)) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "est-total";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Est. total (rent + tax)";
+      tr.append(labelTh);
+
+      const bestTotal = findBestMin(monthlyTotals);
+
+      entries.forEach(({ exp, cell }, index) => {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const total = monthlyTotals[index] ?? null;
+
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          main.classList.add("is-muted");
+        } else if (total === null) {
+          main.textContent = "\u2014";
+          main.classList.add("is-muted");
+        } else {
+          main.textContent = formatHousing(total, "/mo");
+          if (bestTotal !== null && total === bestTotal) {
+            td.classList.add("is-best");
+          }
+        }
+        td.append(main);
+        tr.append(td);
+      });
+
+      tbody.append(tr);
+    }
+
+    if (monthlyTaxes.some((tax) => tax !== null)) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "council-tax";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Council tax (Band D)";
+      tr.append(labelTh);
+
+      const bestTax = findBestMin(monthlyTaxes);
+
+      entries.forEach(({ exp, cell }, index) => {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const tax = monthlyTaxes[index] ?? null;
+
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          main.classList.add("is-muted");
+        } else if (tax === null) {
+          main.textContent = "No data";
+          main.classList.add("is-muted");
+        } else {
+          main.textContent = `\u00a3${tax.toLocaleString("en-GB")}/mo`;
+          if (bestTax !== null && tax === bestTax) {
             td.classList.add("is-best");
           }
         }
@@ -942,6 +1053,153 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    // 3b. Neighbourhood rows: Park / Shop / Gym, Gigabit / Air (NO2), Soho / Heathrow.
+    const hasAnyAmenities = entries.some(({ exp }) => {
+      const nb = exp?.neighbourhood;
+      return (
+        nb !== undefined &&
+        (nb.parkWalkMins !== undefined ||
+          nb.supermarketWalkMins !== undefined ||
+          nb.gymWalkMins !== undefined)
+      );
+    });
+    if (hasAnyAmenities) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "amenities";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Park / Shop / Gym";
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        const nb = exp?.neighbourhood;
+        const hasData =
+          nb !== undefined &&
+          (nb.parkWalkMins !== undefined ||
+            nb.supermarketWalkMins !== undefined ||
+            nb.gymWalkMins !== undefined);
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          main.classList.add("is-muted");
+        } else if (!hasData) {
+          main.textContent = "\u2014";
+          main.classList.add("is-muted");
+        } else {
+          const park = formatAmenitySlot(nb.parkWalkMins);
+          const shop = formatAmenitySlot(nb.supermarketWalkMins);
+          const gym = formatAmenitySlot(nb.gymWalkMins);
+          main.textContent = `${park} / ${shop} / ${gym}`;
+          main.title = `Park ${park} \u00b7 Shop ${shop} \u00b7 Gym ${gym}`;
+        }
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
+    const hasAnyBroadbandAir = entries.some(({ exp }) => {
+      const nb = exp?.neighbourhood;
+      return (
+        nb !== undefined &&
+        (nb.gigabitPct !== undefined ||
+          (nb.no2Ugm3 !== undefined && nb.no2Ugm3 > 0))
+      );
+    });
+    if (hasAnyBroadbandAir) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "broadband-air";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Gigabit / Air (NO\u2082)";
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        const nb = exp?.neighbourhood;
+        const giga =
+          nb?.gigabitPct !== undefined && Number.isFinite(nb.gigabitPct)
+            ? `${nb.gigabitPct}%`
+            : null;
+        const no2 =
+          nb?.no2Ugm3 !== undefined &&
+          Number.isFinite(nb.no2Ugm3) &&
+          nb.no2Ugm3 > 0
+            ? nb.no2Ugm3.toFixed(1)
+            : null;
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          main.classList.add("is-muted");
+        } else if (giga === null && no2 === null) {
+          main.textContent = "\u2014";
+          main.classList.add("is-muted");
+        } else {
+          main.textContent = `${giga ?? "\u2014"} \u00b7 ${no2 ?? "\u2014"}`;
+          main.title = `Gigabit ${giga ?? "No data"} \u00b7 NO\u2082 ${no2 ? `${no2} \u00b5g/m\u00b3` : "No data"}`;
+        }
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
+    const hasAnyQuickTrips = entries.some(({ exp }) => {
+      const qt = exp?.quickTrips;
+      return (
+        qt !== undefined &&
+        (qt.sohoP90Mins !== null || qt.heathrowP90Mins !== null)
+      );
+    });
+    if (hasAnyQuickTrips) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "quick-trips";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Soho / Heathrow";
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        const qt = exp?.quickTrips;
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          main.classList.add("is-muted");
+        } else if (
+          !qt ||
+          (qt.sohoP90Mins === null && qt.heathrowP90Mins === null)
+        ) {
+          main.textContent = "\u2014";
+          main.classList.add("is-muted");
+        } else {
+          const soho = formatCompactMinutes(qt.sohoP90Mins);
+          const heathrow = formatCompactMinutes(qt.heathrowP90Mins);
+          main.textContent = `${soho} / ${heathrow}`;
+          main.title = `Soho ${soho} P90 \u00b7 Heathrow ${heathrow} P90`;
+        }
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
     // 4. Access & Modes row.
     {
       const tr = document.createElement("tr");
@@ -994,6 +1252,66 @@ export class ComparisonPanel {
 
         tr.append(td);
       }
+
+      tbody.append(tr);
+    }
+
+    // 5. Property listing links row: shown when any pinned area has a valid outcode.
+    const maxRentGbp = view.maxRentGbp ?? MAX_RENT_UNCAPPED_GBP;
+    const linksByEntry = entries.map(({ exp }) =>
+      buildPropertyLinks(
+        exp?.neighbourhood?.outcode,
+        view.rentBedrooms,
+        maxRentGbp,
+      ),
+    );
+    if (linksByEntry.some((links) => links.length > 0)) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "listings";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Listings";
+      tr.append(labelTh);
+
+      entries.forEach(({ exp, cell }, index) => {
+        const td = document.createElement("td");
+        td.className = "comparison-cell comparison-cell--listings";
+        const links = linksByEntry[index] ?? [];
+        if (!exp) {
+          const main = document.createElement("span");
+          main.className = "comparison-cell__value is-muted";
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          td.append(main);
+        } else if (links.length === 0) {
+          const main = document.createElement("span");
+          main.className = "comparison-cell__value is-muted";
+          main.textContent = "\u2014";
+          td.append(main);
+        } else {
+          const wrap = document.createElement("div");
+          wrap.className = "comparison-listings";
+          links.forEach((link, linkIdx) => {
+            if (linkIdx > 0) {
+              const sep = document.createElement("span");
+              sep.className = "comparison-listings__sep";
+              sep.setAttribute("aria-hidden", "true");
+              sep.textContent = "\u00b7";
+              wrap.append(sep);
+            }
+            const a = document.createElement("a");
+            a.className = "comparison-listing-link";
+            a.href = link.href;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = link.label;
+            wrap.append(a);
+          });
+          td.append(wrap);
+        }
+        tr.append(td);
+      });
 
       tbody.append(tr);
     }
