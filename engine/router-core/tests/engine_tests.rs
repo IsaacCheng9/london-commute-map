@@ -3435,9 +3435,10 @@ fn raptor_routes_over_tram_and_river_bus_with_mode_transfer_buffers() {
         assert_reconstructed_invariants(&rev_ok, &[dest_ok], &tt, &delays);
     }
 
-    // 2. RiverBus uses the 3-min surface-boarding buffer (SAME_STOP_BUS_TRANSFER_MINS):
-    //    Tram -> RiverBus and RiverBus -> Tube with a 2-min gap fail, while a
-    //    3-min gap succeeds in both DepartAfter and ArriveBy.
+    // 2. RiverBus uses the 3-min surface-boarding buffer
+    //    (SAME_STOP_BUS_TRANSFER_MINS): Tram -> RiverBus and RiverBus -> Tube
+    //    with a 2-min gap fail, while a 3-min gap succeeds in both
+    //    DepartAfter and ArriveBy.
     for (first_mode, second_mode) in [
         (TransitMode::Tram, TransitMode::RiverBus),
         (TransitMode::RiverBus, TransitMode::Tube),

@@ -27,15 +27,14 @@ STOP_TIMES_SCHEMA: dict[str, pl.DataType] = {
 }
 
 _NS = {"t": "http://www.transxchange.org.uk/"}
-_TXC_ROOT_TAG = f"{{{_NS['t']}}}TransXChange"
 _RAIL_ARCHIVE_PREFIX = "LULDLR"
 # TfL prefixes Tube files with operator group 1 and DLR files with 25.
 _TUBE_OR_DLR_FILE = re.compile(r"tfl_(?:1|25)-", re.IGNORECASE)
 _RIVER_BUS_LINE = re.compile(r"^RB\d+[A-Z]?$", re.IGNORECASE)
-_RIVER_XML_MODES = frozenset({"ferry", "water", "river"})
+_RIVER_XML_MODES = frozenset({"ferry", "water"})
 _PLATFORM_CODE = re.compile(r"9400(ZZ(?:(?:LU|DL|CR)[A-Z0-9]{3}|[A-Z]+))\d*")
 _PIER_CODE = re.compile(r"9300([A-Z]+)\d*")
-_BOARDING_SUFFIX = re.compile(r" (?:Platform|Berth|Boarding Point) .*$")
+_BOARDING_SUFFIX = re.compile(r" (?:Platform|Berth) .*$")
 _STATION_SUFFIX = re.compile(
     r"(?:(?: DLR| Underground)? Station(?: DLR| \(London\))?| Tram Stop| DLR|\.)$"
 )
@@ -295,8 +294,6 @@ def _iter_mode_documents(
             if not is_tube_or_dlr and not (include_trams or include_river_bus):
                 continue
             root = ET.fromstring(zf.read(name))
-            if not is_tube_or_dlr and root.tag != _TXC_ROOT_TAG:
-                continue
             service = root.find("t:Services/t:Service", _NS)
             if service is None:
                 if is_tube_or_dlr:
@@ -388,11 +385,7 @@ def _build_stations(
             name += " DLR"
         elif station.startswith("940GZZCR") and name in tube_names:
             name += " Tram"
-        elif (
-            station.startswith("930G")
-            and name in tube_names
-            and not name.lower().endswith("pier")
-        ):
+        elif station.startswith("930G") and name in tube_names:
             name += " Pier"
 
         lon, lat = to_wgs84.transform(

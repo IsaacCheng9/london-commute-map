@@ -205,9 +205,11 @@ impl TripPerturbation {
 enum ReachChannel {
     /// Round 0 target seed or explicit footpath transfer (0 min extra buffer).
     WalkOrSeed,
-    /// Rail or tram transit leg (1 min buffer to rail/tram, 3 min to bus/river bus).
+    /// Rail or tram transit leg (1 min buffer to rail/tram, 3 min to
+    /// bus/river bus).
     RailTransit,
-    /// Surface-boarding transit leg (`Bus` or `RiverBus`: 3 min buffer to any mode).
+    /// Surface-boarding transit leg (`Bus` or `RiverBus`: 3 min buffer to
+    /// any mode).
     BusTransit,
 }
 
@@ -600,19 +602,20 @@ impl Labels {
         }
     }
 
-    /// Record a trip reaching `stop_id` on either the rail or bus channel.
+    /// Record a trip reaching `stop_id` on either the rail/tram or
+    /// surface-boarding (`Bus` / `RiverBus`) channel.
     #[inline]
     fn offer_transit(
         &mut self,
         mode: QueryMode,
         round: u8,
         stop_id: u16,
-        is_bus: bool,
+        is_surface_boarding: bool,
         time_mins: u16,
         parent: impl FnOnce() -> TransitParent,
     ) {
         let stop = usize::from(stop_id);
-        let channel_best = if is_bus {
+        let channel_best = if is_surface_boarding {
             &mut self.bus_transit[stop]
         } else {
             &mut self.rail_transit[stop]
@@ -644,7 +647,7 @@ impl Labels {
 
         if let Some(parents) = &mut self.parents {
             let slot = usize::from(round) * self.best.len() + stop;
-            let (reach_channel, transit_source) = if is_bus {
+            let (reach_channel, transit_source) = if is_surface_boarding {
                 parents.bus_transit[slot] = parent();
                 (ReachChannel::BusTransit, TransitSource::Bus)
             } else {
@@ -723,9 +726,11 @@ pub struct RaptorScratch {
     /// Arrive-By only: times reported to the traveller, which use the
     /// scheduled departure of the first trip and never affect feasibility.
     reported: Labels,
-    /// Effective connection limit at each stop for a connecting non-bus route.
+    /// Effective connection limit at each stop for a connecting rail/tram
+    /// route (modes where `uses_surface_boarding_buffer` is false).
     prev_rail_limit: Vec<u16>,
-    /// Effective connection limit at each stop for a connecting bus route.
+    /// Effective connection limit at each stop for a connecting
+    /// surface-boarding route (`Bus` or `RiverBus`).
     prev_bus_limit: Vec<u16>,
     /// Parent source for `prev_rail_limit` (used only when parents are tracked).
     prev_rail_source: Vec<ConnectSource>,

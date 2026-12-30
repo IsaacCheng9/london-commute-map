@@ -591,9 +591,7 @@ def _build_rail_network(
         if route is None:
             mode_code = MODES[trip["mode"][0]]
             name = (
-                line
-                if line == "DLR" or mode_code in {2, 4, 5, 6, 7}
-                else f"{line} line"
+                line if line == "DLR" or mode_code in {2, 4, 6, 7} else f"{line} line"
             )
             route = routes[line, stops] = Route(
                 name=f"{name} to {trip['station_name'][-1]}",

@@ -494,6 +494,15 @@ def test_build_parses_trams_and_river_bus_alongside_tube(tmp_path: Path) -> None
     )
     assert set(trams_only_opt["mode"].unique().to_list()) == {"tube", "tram"}
 
+    river_only_opt = build_tfl_stop_times(
+        archive,
+        weekday=WEEKDAY,
+        saturday=SATURDAY,
+        include_trams=False,
+        include_river_bus=True,
+    )
+    assert set(river_only_opt["mode"].unique().to_list()) == {"tube", "river_bus"}
+
 
 def test_build_supports_water_mode_and_weekday_rb6(
     tmp_path: Path,
