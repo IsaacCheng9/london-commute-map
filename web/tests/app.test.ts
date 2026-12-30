@@ -3455,13 +3455,35 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     const searchInput = el(".search-input") as HTMLInputElement;
-    searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
-    await vi.advanceTimersByTimeAsync(220);
-    el(".search-result__main").click();
-
+    const search = async () => {
+      searchInput.value = "SE15 4QN";
+      searchInput.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(220);
+      el(".search-result__main").click();
+    };
+    await search();
     expect(el(".search-feedback").textContent).toBe(
       "No reachable station within a 15-minute walk of SE15 4QN.",
+    );
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // With a limit on changes, a nearby station may only lack a direct route.
+    const changesMenu = el("#max-changes-select") as HTMLSelectElement;
+    changesMenu.value = "0";
+    changesMenu.dispatchEvent(new Event("change"));
+    const directIso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(directIso.payload),
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+    await search();
+    expect(el(".search-feedback").textContent).toBe(
+      "No station within a 15-minute walk of SE15 4QN has a direct route.",
     );
     expect(requests).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
@@ -3478,11 +3500,7 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
-
-    searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
-    await vi.advanceTimersByTimeAsync(220);
-    el(".search-result__main").click();
+    await search();
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(searchedHex);

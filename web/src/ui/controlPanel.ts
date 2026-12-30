@@ -901,7 +901,7 @@ export class ControlPanel {
     changesLabel.className = "inline-control-row__label";
     changesLabel.htmlFor = "max-changes-select";
     changesLabel.textContent = "Changes";
-    changesRow.title = "Most changes on each commute. Any allows up to 3.";
+    changesRow.title = "Most changes on each commute";
     this.maxChangesSelect = document.createElement("select");
     this.maxChangesSelect.id = changesLabel.htmlFor;
     this.maxChangesSelect.className = "time-row__select time-row__trip-select";

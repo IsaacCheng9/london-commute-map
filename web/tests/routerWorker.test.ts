@@ -2756,6 +2756,7 @@ describe("routerWorker message handler", () => {
   });
 
   it("passes a limit on changes to every commute query, but not to quick trips", async () => {
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
     const times = (mins: number) => ({
       num_hexes: 2,
       scheduled_mins: [mins, mins],
@@ -2844,6 +2845,42 @@ describe("routerWorker message handler", () => {
     // The first explanation times the quick trips, which have no limit, and
     // reuses the map's times. Only the new limit then needs new times.
     expect(limits()).toEqual(["none", 0, 0]);
+
+    // Limit the commute to each of two workplaces, on weekdays and Saturday.
+    const both = {
+      mode: "p90",
+      trip: "morning",
+      maxChanges: 1,
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+    } as const;
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...both, requestId: 4, maxCutoffMins: 60 },
+    });
+    expect(
+      query.mock.calls.map((args) => [args[0], args[8]]).sort(),
+    ).toEqual([
+      [0, 1],
+      [0, 1],
+      [1, 1],
+      [1, 1],
+    ]);
+    router.explain_hex_with_access.mockClear();
+    await handler({
+      ...both,
+      type: "EXPLAIN_HEX",
+      requestId: 5,
+      h3Index: first,
+    });
+    expect(
+      router.explain_hex_with_access.mock.calls
+        .map((args) => [args[1], args[9]])
+        .sort(),
+    ).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
   });
 
   it("reports an access-limit message when WASM explainHex returns no best station or dominant risk", async () => {

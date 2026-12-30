@@ -1258,6 +1258,49 @@ mod tests {
             assert_eq!(exp.legs.len(), rides);
             // Always allow a journey without a ride.
             assert_eq!(iso.scheduled_mins[1], 5);
+
+            // Limit both commutes, whichever workplace takes longer.
+            let near = router
+                .compute_isochrone_with_access(
+                    home,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    5,
+                    42,
+                    0,
+                    30,
+                    max_changes,
+                )
+                .unwrap();
+            assert!(near.scheduled_mins[0] < mins);
+            for (first, second) in [(home, hub), (hub, home)] {
+                let dual = router
+                    .compute_dual_isochrone_with_access(
+                        first,
+                        second,
+                        0,
+                        540,
+                        WINDOW_WEEKDAY_AM,
+                        5,
+                        42,
+                        0,
+                        30,
+                        max_changes,
+                    )
+                    .unwrap();
+                assert_eq!((dual.scheduled_mins[0], dual.p90_mins[0]), (mins, mins));
+                for hex in 0..dual.num_hexes {
+                    assert_eq!(
+                        dual.scheduled_mins[hex],
+                        iso.scheduled_mins[hex].max(near.scheduled_mins[hex])
+                    );
+                    assert_eq!(
+                        dual.p90_mins[hex],
+                        iso.p90_mins[hex].max(near.p90_mins[hex])
+                    );
+                }
+            }
         }
 
         // Reject a limit looser than having no limit.
