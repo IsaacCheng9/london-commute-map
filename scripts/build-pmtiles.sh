@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Extract a Greater London Protomaps PMTiles basemap and optionally upload it
-# to Cloudflare R2.
+# Extract a Protomaps PMTiles basemap for London and its commuter towns, and
+# optionally upload it to Cloudflare R2.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-DEFAULT_BBOX="-0.75,51.10,0.50,51.90"
+# Cover the 60 km around Charing Cross that etl/src/commute_etl/map_area.py maps.
+DEFAULT_BBOX="-1.05,50.92,0.80,52.10"
 DEFAULT_OUT="${REPO_ROOT}/data/basemap/london.pmtiles"
 DEFAULT_R2_KEY="basemap/london.pmtiles"
 DEFAULT_CACHE_CONTROL="public, max-age=604800, stale-while-revalidate=86400"
@@ -33,7 +34,7 @@ Options:
   --source URL_OR_PATH    Protomaps .pmtiles URL or local file path. Defaults
                           to the latest v4 daily build from Protomaps.
   --bbox COORDS           Bounding box as min_lon,min_lat,max_lon,max_lat.
-                          Default: -0.75,51.10,0.50,51.90
+                          Default: -1.05,50.92,0.80,52.10
   --out PATH              Output .pmtiles file path.
                           Default: data/basemap/london.pmtiles
   --maxzoom N             Optional maximum zoom level for pmtiles extract.
