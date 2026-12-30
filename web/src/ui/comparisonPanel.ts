@@ -2,7 +2,6 @@ import { crowdingNote, fillCrowdingCell } from "./crowding";
 import { TRIPS_HINT, explain, hints, notes, costNote, airReading, tripsNote, tripsStatusText } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
-import { isAtGatwick } from "../worker/gatwick";
 import { QUICK_TRIP_PRESETS } from "../worker/quickTripPresets";
 import {
   RELIABILITY_MODES,
@@ -1541,10 +1540,7 @@ export class ComparisonPanel {
     }
 
     const formatTrip = (place: QuickTripPlaceTime) =>
-      formatQuickTripMins(
-        getQuickTripMins(place.times, view.activeMode),
-        isAtGatwick(place),
-      );
+      formatQuickTripMins(getQuickTripMins(place.times, view.activeMode));
     // Say it once for areas that reach none of the fixed places.
     const presetTrips = entries.map(({ exp }) => {
       const presets = exp?.quickTrips?.presets ?? [];
@@ -1557,9 +1553,6 @@ export class ComparisonPanel {
     // Show every row while timing, so that the ones below stay where they are.
     const hasTrips = entries.some(
       ({ exp }) => exp?.quickTrips || exp?.quickTripsStatus,
-    );
-    const presetNames = QUICK_TRIP_PRESETS.map(
-      (place) => place.label + (isAtGatwick(place) ? " est." : ""),
     );
     const untimedText = ({ exp, cell }: (typeof entries)[number]) =>
       exp?.quickTripsStatus === "failed"
@@ -1574,11 +1567,11 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = formatQuickTripLabel(
-        presetNames.join(" / "),
+        QUICK_TRIP_PRESETS.map(({ label }) => label).join(" / "),
         view.activeMode,
       );
       labelTh.dataset.hint = TRIPS_HINT;
-      explain(labelTh, tripsNote(view.activeMode, true));
+      explain(labelTh, tripsNote(view.activeMode));
       tr.append(labelTh);
 
       entries.forEach(({ exp, cell }, index) => {

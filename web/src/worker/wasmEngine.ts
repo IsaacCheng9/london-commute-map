@@ -213,8 +213,6 @@ export interface WasmRouterBindings {
 
 interface Target extends ResolvedPin {
   stop: number;
-  /** Walk to assume on a bad day, when it is longer than usual. */
-  badDaySnapWalkMins?: number;
 }
 
 function timeForTrip(trip: WeekdayTrip, times: CommuteTimes): number {
@@ -397,6 +395,7 @@ function pickTarget<T extends TargetTiming>(timings: readonly T[]): T {
 
 /** Return the pin to time a place by, with the key its search is held under. */
 function resolveTripPin(place: PinInput): { pin: PinInput; pinKey: string } {
+  // Use the station for both terminals, as its trains serve them.
   const pin = isAtGatwick(place) ? GATWICK_PIN : place;
   return { pin, pinKey: `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}` };
 }
@@ -896,7 +895,6 @@ export class WasmEngine {
         snappedStationId: String(stop),
         snappedStationName: name,
         snapWalkMins: gateway.allowanceMins,
-        badDaySnapWalkMins: gateway.badDayAllowanceMins,
       };
     });
     if (targets.length === 0) {
@@ -1031,7 +1029,7 @@ export class WasmEngine {
     const nb = this.neighbourhood;
     if (!nb) return undefined;
     // Leave out a column that is blank everywhere, so a limit on it shows as
-    // unavailable instead of hiding all of London.
+    // unavailable instead of hiding the whole map.
     const hasParks = nb.parkWalkMins.some((v) => v < NEIGHBOURHOOD_NO_DATA_U8);
     const hasNo2 = nb.no2Ugm3X10.some((v) => v > 0);
     const hasTax = nb.councilTaxBandDGbp.some((v) => v > 0);
@@ -1223,9 +1221,12 @@ export class WasmEngine {
     const table = this.getCellTable(accessMode);
     const n = table.indices.length;
     const results = targets.map((target) => {
-      const badDayWalkMins = target.badDaySnapWalkMins ?? target.snapWalkMins;
-      // Search once, early enough for a bad day, rather than once per view.
-      const args = queryArgs(trip, badDayWalkMins, targetTimeMins, this.numDraws);
+      const args = queryArgs(
+        trip,
+        target.snapWalkMins,
+        targetTimeMins,
+        this.numDraws,
+      );
       const result = this.router.query_isochrone_with_access(
         target.stop,
         ...args,
@@ -1239,7 +1240,7 @@ export class WasmEngine {
       ) {
         throw new Error("Router result does not match the walk table.");
       }
-      return { target, badDayWalkMins, result };
+      return { target, result };
     });
     const primary = targets[0]!;
     const walkCap = directWalkCapMins(maxAccessMins);
@@ -1248,7 +1249,7 @@ export class WasmEngine {
       let scheduled: number | null = null;
       let p50: number | null = null;
       let p90: number | null = null;
-      for (const { target, badDayWalkMins, result } of results) {
+      for (const { target, result } of results) {
         scheduled = minNullable(
           scheduled,
           minutes(result.scheduled_mins[id]!, target.snapWalkMins),
@@ -1259,7 +1260,7 @@ export class WasmEngine {
         );
         p90 = minNullable(
           p90,
-          minutes(result.p90_mins[id]!, badDayWalkMins),
+          minutes(result.p90_mins[id]!, target.snapWalkMins),
         );
       }
       return {

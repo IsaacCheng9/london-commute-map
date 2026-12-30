@@ -552,7 +552,8 @@ export class CommuteMapController {
       style: resolveBasemapStyle(pmtilesUrl),
       center: LONDON_CENTER,
       zoom: LONDON_ZOOM,
-      minZoom: 8.2,
+      // Let a phone show the whole map, about 120 km across.
+      minZoom: 7.2,
       maxZoom: 15.5,
       attributionControl: false,
     });

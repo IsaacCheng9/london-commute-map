@@ -1114,7 +1114,7 @@ describe("ComparisonPanel", () => {
 
     const quickRow = tray.querySelector('tr[data-metric="quick-trips"]')!;
     expect(quickRow.querySelector("th")?.textContent).toBe(
-      "Soho / Shoreditch / Heathrow / Gatwick est. (P90)",
+      "Soho / Shoreditch / Heathrow / Gatwick (P90)",
     );
     const quickCells = [...quickRow.querySelectorAll("td")];
     expect(quickCells[0]?.textContent).toBe("24m / 31m / 52m / 74m");

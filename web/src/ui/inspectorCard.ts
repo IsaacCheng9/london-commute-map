@@ -3,7 +3,6 @@ import { TRIPS_HINT, explain, hints, notes, costNote, airReading, lineNote, trip
 import { buildFold, readOpenFolds, rememberFold } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
-import { isAtGatwick } from "../worker/gatwick";
 import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_RENT_BEDROOM_BAND,
@@ -1160,10 +1159,7 @@ export class HexInspectorCard {
     if (!quickTrips && !status) return null;
     const { presets = [], places = [], saturdayHomeMins } = quickTrips ?? {};
     const format = (place: QuickTripPlaceTime) =>
-      formatQuickTripMins(
-        getQuickTripMins(place.times, mode),
-        isAtGatwick(place),
-      );
+      formatQuickTripMins(getQuickTripMins(place.times, mode));
     const reached = presets.filter(
       ({ times }) => getQuickTripMins(times, mode) !== null,
     );
@@ -1213,7 +1209,7 @@ export class HexInspectorCard {
       // Save the short closed line for the places, unless there are none.
       line: parts.join(separator) || saturdayHome || "",
       value: TRIPS_HINT,
-      note: `${tripsNote(mode, Boolean(status) || reached.some(isAtGatwick))}\n\n${notes.saturdayHome}`,
+      note: `${tripsNote(mode)}\n\n${notes.saturdayHome}`,
       content: [section],
     });
   }

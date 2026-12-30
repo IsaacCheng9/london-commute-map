@@ -1,4 +1,3 @@
-import { gatwickNote } from "../worker/gatwick";
 import type { ReliabilityMode } from "../worker/types";
 
 // Good+ follows the first available judgement in neighbourhood.py. On newer
@@ -73,14 +72,13 @@ export const hints = {
 };
 
 /** Explain quick trips in the view they are shown in. */
-export function tripsNote(mode: ReliabilityMode, hasGatwick: boolean): string {
+export function tripsNote(mode: ReliabilityMode): string {
   const times = {
     scheduled: "on a weekday with no delays, arriving at 09:00.",
     p50: "on a typical weekday, arriving at 09:00. Half of journeys take this long or less.",
     p90: "on a bad weekday, arriving at 09:00. About 1 journey in 10 takes longer.",
   }[mode];
-  const gatwick = hasGatwick ? ` ${gatwickNote(mode)}` : "";
-  return `Door-to-door times ${times}${gatwick}`;
+  return `Door-to-door times ${times}`;
 }
 
 /** Explain every figure under Monthly cost, with a paragraph for each. */

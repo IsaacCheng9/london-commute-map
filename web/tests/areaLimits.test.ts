@@ -518,7 +518,7 @@ describe("area limits in the app", () => {
     expect(el(".legend-keys").textContent).not.toContain("Excluded");
     expect(marker()).toBe("");
     expect(note()).not.toContain("school");
-    expect(note()).toContain("Outside London many parks are missing");
+    expect(note()).toBe("Areas without a figure are hidden.");
 
     choose("maxPark", "10");
     expect(el(".legend-keys").textContent).toContain("Excluded by Filters");

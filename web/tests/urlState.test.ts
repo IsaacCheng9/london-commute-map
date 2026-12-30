@@ -286,7 +286,7 @@ describe("urlState", () => {
     expect(clampedLow.maxRentGbp).toBe(1000);
 
     const clampedHigh = parseUrlState("?cutoff=180&rent=9999", base);
-    expect(clampedHigh.maxCutoffMins).toBe(90);
+    expect(clampedHigh.maxCutoffMins).toBe(120);
     expect(clampedHigh.maxRentGbp).toBe(4000);
 
     const malformed = parseUrlState(

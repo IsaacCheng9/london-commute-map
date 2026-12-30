@@ -463,11 +463,8 @@ export function formatQuickTripLabel(
 }
 
 /** Format a quick trip time, stating plainly when no route exists. */
-export function formatQuickTripMins(
-  mins: number | null,
-  isEstimate = false,
-): string {
-  return mins === null ? "No route" : `${isEstimate ? "est. " : ""}${mins}m`;
+export function formatQuickTripMins(mins: number | null): string {
+  return mins === null ? "No route" : `${mins}m`;
 }
 
 /** Leave Soho at 23:30 for the quick trip home late on a Saturday. */

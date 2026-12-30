@@ -63,7 +63,7 @@ describe("WelcomeGuide", () => {
     const title = document.getElementById(
       guide().getAttribute("aria-labelledby")!,
     )!;
-    expect(title.textContent).toBe("Where in London could you live?");
+    expect(title.textContent).toBe("Where could you live?");
     expect(title.hasAttribute("autofocus")).toBe(true);
     expect(
       document.getElementById(guide().getAttribute("aria-describedby")!),

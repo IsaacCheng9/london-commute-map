@@ -288,6 +288,7 @@ const COMMUTE_RAMP_STOPS: readonly CommuteRampStop[] = [
   { minutes: 60, color: "#e87030", legendLabel: "60m" },
   { minutes: 75, color: "#c23232", legendLabel: "75m+" },
   { minutes: 90, color: "#7c1d2e" },
+  { minutes: 120, color: "#3d0f2b" },
 ];
 
 export const COMMUTE_LEGEND_STOPS: readonly {
