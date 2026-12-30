@@ -292,7 +292,20 @@ def test_build_snapshot_minimal_emits_empty_delays_and_rents(tmp_path: Path) -> 
         "stations": 4,
         "hexes": result.walks_num_hexes,
         "delayProfiles": 0,
+        # Stations are in ID order: Bank DLR, Shadwell DLR, Euston, King's Cross.
+        "stationAreas": [
+            h3.latlng_to_cell(lat, lon, 9)
+            for lat, lon in (
+                (51.5133, -0.0886),
+                (51.5117, -0.0560),
+                (51.5282, -0.1337),
+                (51.5308, -0.1238),
+            )
+        ],
     }
+    walks_table = read_walks_bin(out_dir / "h3_walks.bin")
+    for station, area in enumerate(raw_manifest["stationAreas"]):
+        assert h3.str_to_int(area) in dict(walks_table.station_edges(station))
     assert "sources" not in raw_manifest
 
     revalidated = validate_snapshot_dir(out_dir)
@@ -728,6 +741,9 @@ def test_parse_snapshot_manifest_enforces_schema_v1_rules() -> None:
         {**valid, "sources": {"tfl": ""}},
         {**valid, "sources": {"": "v"}},
         {**valid, "rentTrends": {}},
+        {**valid, "stationAreas": "89194ad32abffff"},
+        {**valid, "stationAreas": ["not-a-cell"]},
+        {**valid, "stationAreas": [617420388352655359]},
     ]
     for bad in bad_payloads:
         with pytest.raises(ValueError):
@@ -755,6 +771,16 @@ def test_validate_snapshot_dir_detects_missing_and_mismatched_artefacts(
         json.dumps({**orig_manifest, "stations": 999}), encoding="utf-8"
     )
     with pytest.raises(ValueError, match="Manifest stations"):
+        validate_snapshot_dir(snap_dir)
+
+    # Drop a station's area, which would shift every later station's.
+    manifest_path.write_text(
+        json.dumps(
+            {**orig_manifest, "stationAreas": orig_manifest["stationAreas"][1:]}
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Manifest stationAreas"):
         validate_snapshot_dir(snap_dir)
 
     # Corrupt manifest hexes count.
@@ -4511,7 +4537,7 @@ def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
     write_walks_bin(
         WalksTable(
             hex_h3_indices=(walk_only_hex,),
-            station_edge_offsets=(0, 1, 1),
+            station_edge_offsets=(0, 1, 1, 1, 1),
             edge_hex_ids=(0,),
             edge_walk_mins=(3,),
         ),
@@ -4521,7 +4547,7 @@ def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
     write_walks_bin(
         WalksTable(
             hex_h3_indices=tuple(sorted((walk_only_hex, cycle_only_hex))),
-            station_edge_offsets=(0, 2, 2),
+            station_edge_offsets=(0, 2, 2, 2, 2),
             edge_hex_ids=(0, 1),
             edge_walk_mins=(2, 6),
         ),
@@ -4538,7 +4564,7 @@ def test_build_snapshot_neighbourhood_covers_walk_cycle_and_bus_union(
     write_walks_bin(
         WalksTable(
             hex_h3_indices=tuple(sorted((walk_only_hex, bus_only_hex))),
-            station_edge_offsets=(0, 2, 2),
+            station_edge_offsets=(0, 2, 2, 2, 2),
             edge_hex_ids=(0, 1),
             edge_walk_mins=(3, 4),
         ),

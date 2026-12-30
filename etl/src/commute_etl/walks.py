@@ -1069,8 +1069,7 @@ def compute_walks_table(
     Resolution-9 cell the median access time of its nodes, or only of those on
     streets that homes front when it has at least 3. Nodes past the cutoff
     count towards the median, so a cell is left out when fewer than half of
-    its nodes are within it. A station's own H3 cell is always
-    included and, in 'walk' mode, never further than any other.
+    its nodes are within it. A station's own H3 cell is always included.
 
     Args:
         graph: Pedestrian or bicycle WalkGraph.
@@ -1202,14 +1201,6 @@ def compute_walks_table(
             cell_int: min(max_walk_mins, _round_access_mins(secs))
             for cell_int, secs in hex_secs.items()
         }
-        if access_mode == "walk":
-            # Keep the station's own cell the closest, because the website
-            # places each station in the cell with the shortest walk.
-            next_closest = min(
-                (m for c, m in rounded.items() if c != station_h3),
-                default=max_walk_mins + 1,
-            )
-            rounded[station_h3] = min(rounded[station_h3], max(0, next_closest - 1))
         per_station_hex_mins.append(rounded)
         all_hexes.update(rounded)
 

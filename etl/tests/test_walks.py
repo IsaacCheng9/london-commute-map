@@ -432,9 +432,8 @@ class TestDijkstraAndH3Projection:
         assert len({st0_h3, n1_h3, n2_h3, n3_h3, n4_h3, st1_h3}) == 6
 
         st0_edges = dict(result.table.station_edges(0))
-        # The station's own cell has no street, so use the walk to the first
-        # one, less a minute to stay the closest.
-        assert st0_edges[st0_h3] == round(expected_snap_secs / 60.0) - 1
+        # The station's own cell has no street, so use the walk to the first.
+        assert st0_edges[st0_h3] == round(expected_snap_secs / 60.0)
         # Walk times include the initial snap walk time to node 1.
         assert st0_edges[n1_h3] == round(expected_snap_secs / 60.0)
         assert st0_edges[n2_h3] == round((expected_snap_secs + 300.0) / 60.0)
@@ -528,8 +527,8 @@ class TestDijkstraAndH3Projection:
             self._mins_to_streets(streets, front_homes=4, isolated_station=True) == 10
         )
 
-    def test_station_cell_has_its_own_walk_but_stays_the_closest(self) -> None:
-        """Count the walk in a station's cell, below any other when walking."""
+    def test_station_cell_keeps_its_own_walk_when_another_is_closer(self) -> None:
+        """Give a station's own cell its real walk, however close others are."""
         own = h3.latlng_to_cell(51.5119, -0.1278, 9)
         lat, lon = h3.cell_to_latlng(own)
         station = (_offset_lat_m(lat, -120.0), lon)
@@ -554,8 +553,8 @@ class TestDijkstraAndH3Projection:
             return dict(table.station_edges(0))[own_id]
 
         assert own_mins(300.0) == 4
-        assert own_mins(180.0) == 2
-        # Cycling adds two minutes to lock up, and does not place the station.
+        assert own_mins(180.0) == 4
+        # Cycling adds two minutes to lock up.
         assert own_mins(180.0, "cycle") == 6
 
     def test_empty_stations_produces_valid_empty_table(self) -> None:

@@ -179,6 +179,8 @@ export interface SnapshotManifest {
   /** SHA-256 of places.bin in hexadecimal, if the snapshot has one. */
   readonly placesSha256?: string;
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
+  /** H3 cell of each rail station, in the order of the walk table. */
+  readonly stationAreas?: readonly string[];
   readonly sources?: Readonly<Record<string, string>>;
 }
 
@@ -1038,6 +1040,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
   }
 
   const rentTrends = parseRentTrends(raw.rentTrends);
+  const { stationAreas } = raw;
 
   return {
     schemaVersion: SNAPSHOT_MANIFEST_SCHEMA_VERSION,
@@ -1054,6 +1057,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
     ...(placesSha256 !== undefined ? { placesSha256 } : {}),
     ...(rentTrends ? { rentTrends } : {}),
+    ...(Array.isArray(stationAreas) ? { stationAreas } : {}),
     ...(sources ? { sources } : {}),
   };
 }
@@ -1262,6 +1266,12 @@ export async function loadRemoteSnapshots(
   const delays = parseDelaysHeader(delaysBytes);
   const walks = parseH3WalksBinary(walksBytes);
   const rents = parseRentsBinary(rentsBytes);
+  // During a refresh the manifest can be older than the walks. Ignore its list
+  // if a station was added or removed, as every later one would be misplaced.
+  const stationAreas =
+    manifest?.stationAreas?.length === walks.header.numStations
+      ? manifest.stationAreas
+      : undefined;
 
   return {
     timetableBytes,
@@ -1281,7 +1291,7 @@ export async function loadRemoteSnapshots(
           neighbourhoodBytes: neighbourhood.bytes,
         }
       : {}),
-    ...(manifest ? { manifest } : {}),
+    ...(manifest ? { manifest: { ...manifest, stationAreas } } : {}),
   };
 }
 
