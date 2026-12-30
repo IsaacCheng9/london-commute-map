@@ -4184,6 +4184,16 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
             snapshot_id="2026-12-28",
         )
 
+    # Do not claim sources for a pre-built file, which may predate the NHS list.
+    unlabelled = build_snapshot(
+        out_dir=tmp_path / "snap_unlabelled_nb",
+        stop_times_path=stop_times,
+        osm_path=osm,
+        neighbourhood_bin_path=built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE,
+        snapshot_id="2026-12-28",
+    )
+    assert unlabelled.manifest.sources["neighbourhood"] == "local:neighbourhood.bin"
+
     # Pre-built neighbourhood.bin round-trips and keeps custom source label.
     prebuilt_dir = tmp_path / "snap_prebuilt_nb"
     copied = build_snapshot(
