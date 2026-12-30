@@ -10,6 +10,12 @@ import {
   isOneFareChange,
   OUTSIDE_ZONES,
 } from "./fareZones";
+import {
+  getNationalRailException,
+  getNationalRailFares,
+  type PricesByZone,
+  type RailRide,
+} from "./nationalRailFares";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 
 /*
@@ -18,8 +24,6 @@ import { DEFAULT_OFFICE_DAYS } from "./officeDays";
  * 2027, but the Mayor has not announced any new prices:
  * https://www.london.gov.uk/tfl-fares-increase-expected-soon
  */
-
-type PricesByZone = Readonly<Record<number, Readonly<Record<number, number>>>>;
 
 /**
  * Adult monthly Travelcard prices in GBP by lowest then highest zone, so
@@ -120,7 +124,8 @@ export function getCheapestRange(
   let best = { gbp: Infinity, low: 1, high: 9 };
   for (let low = 1; low <= 9; low += 1) {
     for (let high = low; high <= 9; high += 1) {
-      const gbp = prices[low]![high]!;
+      // National Rail's tables stop at Zone 6.
+      const gbp = prices[low]?.[high] ?? Infinity;
       // A boundary station counts as whichever of its zones is cheaper, so it
       // only needs one of them inside the range.
       const covered = options.every((zones) =>
@@ -140,20 +145,30 @@ function formatZones({ low, high }: { low: number; high: number }): string {
   return low === high ? `Zone ${low}` : `Zones ${low}-${high}`;
 }
 
-/** Return why TfL's zone fares do not apply at a stop, or null if they do. */
+/** Return why zone fares do not apply at a stop, or null if they do. */
 function getFareException(
   mode: TransitMode,
   stop: string,
   zone: string,
 ): string | null {
-  if (mode === "national_rail") return "National Rail fares are not included";
   if (mode === "tube" || mode === "dlr") return null;
-  // The Elizabeth line charges more to Heathrow, and some Overground and
-  // Elizabeth line stations beyond Zone 6 have their own fares. The Overground
-  // from Kenton to Wembley Central is also 10p cheaper to Euston, which is too
-  // small to lose the price over.
+  // The Elizabeth line charges more to Heathrow, and some train stations beyond
+  // Zone 6 have their own fares. The Overground from Kenton to Wembley Central
+  // is also 10p cheaper to Euston, which is too small to lose the price over.
   if (stop.startsWith("Heathrow")) return `Special fares apply at ${stop}`;
   return parseInt(zone, 10) > 6 ? `Fare not confirmed for ${stop}` : null;
+}
+
+/** Return the adult peak fare for one journey, or why it has no price. */
+export function getRailFareGbp(rides: readonly RailRide[]): number | string {
+  const fares = getNationalRailFares(rides);
+  if (typeof fares === "string") return fares;
+  if (!fares) {
+    const zones = getChargedZones(rides.flatMap((ride) => ride.stops));
+    return getCheapestRange(zones, PEAK_FARE_GBP).gbp;
+  }
+  const zones = fares.stops.map((stop) => getFareZone(stop)!);
+  return getCheapestRange(zones, fares.prices).gbp + fares.extraGbp;
 }
 
 /** Count the fares for buses and trams boarded at these times in minutes. */
@@ -187,8 +202,8 @@ export function getRouteTravelCost(
 
   // Changing trains keeps one fare going, but a bus or tram ride in between
   // starts another, and so does a walk to a station that TfL does not link.
-  const railJourneys: string[][] = [];
-  let lastRailStop: string | undefined;
+  const railJourneys: RailRide[][] = [];
+  let lastRide: RailRide | undefined;
   const boardings: number[] = [];
   const homeBoardings: number[] = [];
   let mins = 0;
@@ -197,7 +212,7 @@ export function getRouteTravelCost(
     const start = leg.departureMins ?? mins;
     mins = start + leg.durationMins;
     if (leg.mode === "bus" || leg.mode === "tram") {
-      lastRailStop = undefined;
+      lastRide = undefined;
       boardings.push(start);
       // The trip home runs in reverse, so it boards where this ride ends.
       homeBoardings.unshift(-mins);
@@ -207,26 +222,42 @@ export function getRouteTravelCost(
       if (!leg.viaStops) {
         return { gbp: null, note: "Stops on this route are not known" };
       }
-      if (!lastRailStop || !isOneFareChange(lastRailStop, leg.fromStop)) {
-        railJourneys.push([]);
-      }
-      lastRailStop = leg.toStop;
-      for (const stop of [leg.fromStop, ...leg.viaStops, leg.toStop]) {
+      const ride: RailRide = {
+        mode: leg.mode,
+        routeName: leg.routeName,
+        stops: [leg.fromStop, ...leg.viaStops, leg.toStop],
+      };
+      const oneFare =
+        lastRide &&
+        isOneFareChange(
+          lastRide.stops.at(-1)!,
+          leg.fromStop,
+          [lastRide.mode, leg.mode].includes("national_rail"),
+        );
+      const unpriced = getNationalRailException(ride);
+      if (unpriced) return { gbp: null, note: unpriced };
+      if (!oneFare) railJourneys.push([]);
+      railJourneys.at(-1)!.push(ride);
+      lastRide = ride;
+      for (const stop of ride.stops) {
         const zone = getFareZone(stop);
+        // Leave the platform out of a name such as "Woking (Southern)".
+        const name = stop.replace(/ \([^()]*\)$/, "");
         if (zone === undefined) {
-          return { gbp: null, note: `Zone not known for ${stop}` };
+          return { gbp: null, note: `Zone not known for ${name}` };
         }
         if (zone === OUTSIDE_ZONES) {
-          return { gbp: null, note: `${stop} is outside Zones 1-9` };
+          return { gbp: null, note: `${name} is outside Zones 1-9` };
         }
-        const exception = getFareException(leg.mode, stop, zone);
+        const exception = getFareException(leg.mode, name, zone);
         if (exception) return { gbp: null, note: exception };
-        railJourneys.at(-1)!.push(stop);
       }
     }
   }
 
-  const railZones = railJourneys.flat().map((stop) => getFareZone(stop)!);
+  const railZones = railJourneys
+    .flat()
+    .flatMap((ride) => ride.stops.map((stop) => getFareZone(stop)!));
   const paidFor: string[] = (["bus", "tram"] as const).filter((mode) =>
     rides.some((leg) => leg.mode === mode),
   );
@@ -234,9 +265,10 @@ export function getRouteTravelCost(
   let dailyGbp = Math.min(busFares * BUS_TRAM_FARE_GBP, BUS_TRAM_DAILY_CAP_GBP);
   let ticket = { gbp: BUS_TRAM_PASS_GBP, note: "Bus & Tram Pass" };
   if (railZones.length > 0) {
-    for (const stops of railJourneys) {
-      const zones = getChargedZones(stops);
-      dailyGbp += 2 * getCheapestRange(zones, PEAK_FARE_GBP).gbp;
+    for (const rides of railJourneys) {
+      const fare = getRailFareGbp(rides);
+      if (typeof fare === "string") return { gbp: null, note: fare };
+      dailyGbp += 2 * fare;
     }
     // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
     const card = getCheapestRange(

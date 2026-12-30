@@ -616,12 +616,13 @@ describe("getRouteTravelCost", () => {
   });
 
   it("never prices National Rail as if it were the Tube", () => {
-    const train = leg("Clapham Junction", "Victoria", [], "national_rail");
-    const note = "National Rail fares are not included";
-    expect(getRouteTravelCost([train], 5)).toEqual({ gbp: null, note });
-    expect(
-      getRouteTravelCost([leg("Oxford Circus", "Victoria"), train], 5),
-    ).toEqual({ gbp: null, note });
+    const train = {
+      ...leg("Clapham Junction", "Victoria", [], "national_rail"),
+      routeName: "Southern",
+    };
+    const tube = leg("Clapham Common", "Victoria");
+    expect(getRouteTravelCost([train], 5).gbp).toBe(169);
+    expect(getRouteTravelCost([tube], 5).gbp).toBe(156);
   });
 
   it("gives no price where TfL's zone fares may not apply", () => {

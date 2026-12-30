@@ -171,7 +171,7 @@ it.each([undefined, 0, -1, NaN, Infinity])("omits invalid reading %s", (value) =
 
 it("describes the travel price as the cheapest option, not only a ticket", () => {
   expect(notes.travel).toBe(
-    "The cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly ticket. It is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
+    "The cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
   );
   expect(notes.zone).toMatch(
     /It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling\.$/,
