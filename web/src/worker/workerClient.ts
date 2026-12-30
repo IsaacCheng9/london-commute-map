@@ -1,6 +1,9 @@
+import type { TravelOptions } from "../ui/travelMenus";
 import type {
   AccessMode,
   AreaFigures,
+  AreaRoutesRequest,
+  AreaTravel,
   EngineSource,
   HexExplanation,
   IsochroneRequest,
@@ -135,6 +138,7 @@ export class RouterWorkerClient {
     { resolve: (ack: InitAck) => void; reject: (err: Error) => void }
   >();
   private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
+  private readonly areaTravelSeq = new LatestWinsSequencer<AreaTravel>();
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
   private readonly quickTripsSeq = new LatestWinsSequencer<
     Readonly<Record<string, QuickCheckTrips>>
@@ -193,6 +197,22 @@ export class RouterWorkerClient {
         ...params,
         requestId,
       },
+    });
+    return promise;
+  }
+
+  /** Price the route that details would show for every area. */
+  public areaTravel(
+    request: AreaRoutesRequest,
+    options: TravelOptions,
+  ): Promise<AreaTravel> {
+    const requestId = this.allocateId();
+    const promise = this.areaTravelSeq.enqueue(requestId);
+    this.worker.postMessage({
+      type: "AREA_TRAVEL",
+      requestId,
+      request,
+      options,
     });
     return promise;
   }
@@ -263,6 +283,7 @@ export class RouterWorkerClient {
     }
     this.initPending.clear();
     this.isochroneSeq.clear(err);
+    this.areaTravelSeq.clear(err);
     this.explainSeq.clear(err);
     this.quickTripsSeq.clear(err);
     this.placesSeq.clear(err);
@@ -316,6 +337,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "AREA_TRAVEL_RESULT": {
+        this.areaTravelSeq.resolve(message.requestId, message.areaTravel);
+        return;
+      }
+
       case "EXPLAIN_RESULT": {
         this.explainSeq.resolve(message.requestId, message.explanation);
         return;
@@ -342,6 +368,7 @@ export class RouterWorkerClient {
         if (this.isochroneSeq.reject(message.requestId, err)) {
           return;
         }
+        this.areaTravelSeq.reject(message.requestId, err);
         this.explainSeq.reject(message.requestId, err);
         this.quickTripsSeq.reject(message.requestId, err);
         this.placesSeq.reject(message.requestId, err);

@@ -1,0 +1,460 @@
+import { cellToLatLng } from "h3-js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  getAreaTravel,
+  getTravelCost,
+} from "../src/ui/monthlyCost";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
+import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  isHomebound,
+  resolveCommuteTimes,
+  type AreaRoutesRequest,
+  type AreaTravel,
+  type RouteLeg,
+  type WorkerResponse,
+} from "../src/worker/types";
+import { WasmEngine } from "../src/worker/wasmEngine";
+
+const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
+const canaryWharf = hubToPinInput(getOfficeHub("canary_wharf"));
+const options = { officeDays: 5, railcard: "anytime" } as const;
+
+/** Vary what decides a route or its price, one setting at a time or more. */
+const REQUESTS: readonly AreaRoutesRequest[] = [
+  { mode: "p90", trip: "morning", pinA: kingsCross, pinB: null },
+  { mode: "scheduled", trip: "evening", pinA: canaryWharf, pinB: null },
+  {
+    mode: "p50",
+    trip: "morning",
+    pinA: kingsCross,
+    pinB: canaryWharf,
+    maxChanges: 1,
+  },
+  { mode: "p90", trip: "morning", pinA: kingsCross, pinB: canaryWharf },
+  {
+    mode: "p90",
+    trip: "evening",
+    pinA: canaryWharf,
+    pinB: kingsCross,
+    eveningDepartMins: 19 * 60,
+    accessMode: "cycle",
+    maxAccessMins: 10,
+    maxChanges: 0,
+  },
+];
+
+/** Price one area the way its details do. */
+function priceDetails(
+  engine: Pick<LondonDemoEngine | WasmEngine, "explainHex">,
+  h3Index: string,
+  request: AreaRoutesRequest,
+) {
+  const explanation = engine.explainHex(
+    h3Index,
+    request.mode,
+    request.trip,
+    request.pinA,
+    request.pinB,
+    request,
+    request.accessMode,
+    request.maxAccessMins,
+    [],
+    request.maxChanges,
+  );
+  const cost = getTravelCost(explanation, Boolean(request.pinB), {
+    ...options,
+    times: resolveCommuteTimes(request),
+    homebound: isHomebound(request.trip),
+  });
+  return cost.gbp;
+}
+
+function priceAreas(
+  engine: Pick<LondonDemoEngine | WasmEngine, "areaRoutes">,
+  request: AreaRoutesRequest,
+): AreaTravel {
+  return getAreaTravel(engine.areaRoutes(request), {
+    ...options,
+    times: resolveCommuteTimes(request),
+    homebound: isHomebound(request.trip),
+  });
+}
+
+describe("travel for every area", () => {
+  it.each(REQUESTS)("matches area details in demo mode (%#)", (request) => {
+    const engine = new LondonDemoEngine();
+    const travel = priceAreas(engine, request);
+    let known = 0;
+    for (const [i, h3Index] of travel.h3Indexes.entries()) {
+      const travelGbp = priceDetails(engine, h3Index, request);
+      expect(travel.travelGbp[i]).toBe(travelGbp ?? NaN);
+      known += travelGbp === null ? 0 : 1;
+    }
+    expect(known).toBeGreaterThan(20);
+  });
+
+  it.each(REQUESTS)("matches area details with the routing engine (%#)", (request) => {
+    const { engine, hexes, router, passedStops } = makeEngine();
+    // Put one workplace by a station and a closer bus stop, so that each area
+    // picks its own.
+    const [lat, lng] = cellToLatLng(hexes[1]!);
+    for (const pinA of [request.pinA, { lat, lng, label: "Pin" }]) {
+      const moved = { ...request, pinA };
+      const travel = priceAreas(engine, moved);
+      const prices = hexes.map(
+        (hex) => priceDetails(engine, hex, moved) ?? NaN,
+      );
+      expect([...travel.travelGbp]).toEqual(prices);
+      expect(prices.some(Number.isNaN)).toBe(true);
+      expect(new Set(prices).size).toBeGreaterThan(2);
+    }
+    // Look up trains in the same part of the timetable as area details.
+    expect(new Set(passedStops.mock.calls.map(([, mask]) => mask))).toEqual(
+      new Set([request.trip === "morning" ? 1 : 4]),
+    );
+    // Give the batch the same question as each area's details.
+    const [, stop, ...args] = router.explain_hex_with_access.mock.calls.at(-1)!;
+    const [direction, time, mask] = args;
+    expect(router.hex_routes_with_access.mock.calls).toContainEqual([
+      stop,
+      direction,
+      time,
+      mask,
+      ...args.slice(5),
+    ]);
+  });
+
+  it("keeps each trip's own stops when one engine prices both", () => {
+    const { engine, hexes } = makeEngine();
+    const [lat, lng] = cellToLatLng(hexes[1]!);
+    const request = { ...REQUESTS[0]!, pinA: { lat, lng, label: "Pin" } };
+    // Price both trips first, so that the second finds the first one cached.
+    const priced = (["morning", "evening"] as const).map((trip) => {
+      const asked = { ...request, trip };
+      return { asked, travel: priceAreas(engine, asked) };
+    });
+    for (const { asked, travel } of priced) {
+      expect([...travel.travelGbp]).toEqual(
+        hexes.map((hex) => priceDetails(engine, hex, asked) ?? NaN),
+      );
+    }
+  });
+});
+
+describe("AREA_TRAVEL", () => {
+  it("prices new office days and railcards without routing again", async () => {
+    const engine = new LondonDemoEngine();
+    const areaRoutes = vi.spyOn(engine, "areaRoutes");
+    const messages: WorkerResponse[] = [];
+    const handle = createRouterWorkerHandler({
+      postMessage: (message) => messages.push(message),
+      demoEngine: engine,
+    });
+    const request = REQUESTS[0]!;
+    const ask = async (
+      requestId: number,
+      officeDays: number,
+      asked = request,
+    ) => {
+      await handle({
+        type: "AREA_TRAVEL",
+        requestId,
+        request: asked,
+        options: { ...options, officeDays },
+      });
+      const reply = messages.at(-1)!;
+      if (reply.type !== "AREA_TRAVEL_RESULT") throw new Error(reply.type);
+      expect(reply.requestId).toBe(requestId);
+      return Math.max(
+        ...reply.areaTravel.travelGbp.filter((gbp) => !Number.isNaN(gbp)),
+      );
+    };
+    const five = await ask(1, 5);
+    expect(await ask(2, 1)).toBeLessThan(five);
+    expect(areaRoutes).toHaveBeenCalledTimes(1);
+    await ask(3, 1, { ...request, trip: "evening" });
+    expect(areaRoutes).toHaveBeenCalledTimes(2);
+    await ask(4, 1, { ...request, trip: "evening", maxChanges: 0 });
+    expect(areaRoutes).toHaveBeenCalledTimes(3);
+  });
+
+  it("routes again once buses load, instead of keeping rail-only routes", async () => {
+    const rail = makeEngine();
+    const bus = makeEngine();
+    const { messages, ask, finishBuses } = await startWorker(rail, bus);
+    const railLookups = rail.router.hex_routes_with_access;
+    const busLookups = bus.router.hex_routes_with_access;
+    for (const requestId of [2, 3]) {
+      expect(await ask(requestId)).toMatchObject({
+        type: "AREA_TRAVEL_RESULT",
+        requestId,
+      });
+    }
+    expect(railLookups).toHaveBeenCalledTimes(1);
+    expect(busLookups).not.toHaveBeenCalled();
+
+    finishBuses();
+    await vi.waitFor(() =>
+      expect(messages.at(-1)).toEqual({ type: "BUSES_READY", available: true }),
+    );
+    expect(await ask(4)).toMatchObject({
+      type: "AREA_TRAVEL_RESULT",
+      requestId: 4,
+    });
+    expect(railLookups).toHaveBeenCalledTimes(1);
+    expect(busLookups).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers with an error when the cached engine is too old to list routes", async () => {
+    const old = makeEngine();
+    Reflect.deleteProperty(old.router, "hex_routes_with_access");
+    const { ask } = await startWorker(old);
+    for (const requestId of [2, 3]) {
+      expect(await ask(requestId)).toEqual({
+        type: "ERROR",
+        requestId,
+        message: "This version of the engine cannot list routes.",
+      });
+    }
+  });
+
+  it("answers with an error when the engine has no area routes", async () => {
+    const messages: WorkerResponse[] = [];
+    const handle = createRouterWorkerHandler({
+      postMessage: (message) => messages.push(message),
+      demoEngine: Object.assign(new LondonDemoEngine(), {
+        areaRoutes: undefined,
+      }),
+    });
+    for (const requestId of [1, 2]) {
+      await handle({
+        type: "AREA_TRAVEL",
+        requestId,
+        request: REQUESTS[0]!,
+        options,
+      });
+      expect(messages.at(-1)).toEqual({
+        type: "ERROR",
+        requestId,
+        message: "Area routes unavailable.",
+      });
+    }
+  });
+});
+
+describe("getAreaTravel", () => {
+  it("uses the walk to work when it decides between peak and off-peak", () => {
+    const legs: readonly RouteLeg[] = [
+      {
+        routeName: "Victoria line",
+        mode: "tube",
+        fromStop: "Brixton",
+        toStop: "Victoria",
+        viaStops: ["Stockwell"],
+        durationMins: 7,
+        cancelRatePct: 1,
+        p90DelayMins: 2,
+      },
+    ];
+    const prices = [0, 20].map(
+      (officeWalkMins) =>
+        getAreaTravel(
+          {
+            h3Indexes: ["a"],
+            routes: [{ legs, officeWalkMins }],
+            pinA: Uint32Array.of(0),
+            pinB: null,
+          },
+          {
+            officeDays: 1,
+            railcard: "none",
+            homebound: false,
+            times: resolveCommuteTimes({ morningArriveMins: 9 * 60 + 45 }),
+          },
+        ).travelGbp[0]!,
+    );
+    expect(prices[0]).toBeLessThan(prices[1]!);
+  });
+});
+
+/** Start a worker on a mock engine, with one for buses that loads later. */
+async function startWorker(
+  rail: ReturnType<typeof makeEngine>,
+  bus?: ReturnType<typeof makeEngine>,
+) {
+  const messages: WorkerResponse[] = [];
+  let finishBuses = () => {};
+  const handle = createRouterWorkerHandler({
+    postMessage: (message) => messages.push(message),
+    loadSnapshots: async () => ({
+      ...rail.bundle,
+      manifest: {
+        schemaVersion: 1,
+        snapshotId: "test",
+        builtAtUtc: "2026-12-29T00:00:00Z",
+        modes: ["Tube"],
+        coverageNote: "Test",
+        stations: 2,
+        hexes: rail.hexes.length,
+        delayProfiles: 1,
+        hasBuses: Boolean(bus),
+      },
+    }),
+    loadBusSnapshots: () =>
+      new Promise((resolve) => {
+        finishBuses = () => resolve(bus!.bundle);
+      }),
+    importWasm: async () => ({
+      default: async () => undefined,
+      WasmRouter: {
+        from_snapshots: vi
+          .fn()
+          .mockReturnValueOnce(rail.router)
+          .mockReturnValueOnce(bus?.router),
+      },
+    }),
+  });
+  await handle({
+    type: "INIT",
+    requestId: 1,
+    config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+  });
+  expect(messages).toMatchObject([{ type: "INIT_READY", engineSource: "wasm" }]);
+  const ask = async (requestId: number) => {
+    await handle({
+      type: "AREA_TRAVEL",
+      requestId,
+      request: { ...REQUESTS[0]!, includeBuses: true },
+      options,
+    });
+    return messages.at(-1);
+  };
+  return { messages, ask, finishBuses: () => finishBuses() };
+}
+
+/** Build an engine whose routes differ by area, station and direction. */
+function makeEngine() {
+  const hexes = [
+    "89194ad1683ffff",
+    "89194ad329bffff",
+    "89194ad3283ffff",
+    "89195da6807ffff",
+    "89194e699c3ffff",
+    "89194ad14d3ffff",
+  ];
+  const rides = [
+    ["Tube", "Brixton", "King's Cross St. Pancras"],
+    ["Tube", "Morden", "Bank"],
+    ["Bus", "Hackney", "Bank"],
+  ] as const;
+  // Leave the last area without a route, and share routes between others.
+  const NONE = 65535;
+  const routeOf = (hex: number, stop: number, direction: number) =>
+    hex === hexes.length - 1 ? NONE : (hex + stop + direction) % rides.length;
+  const legsOf = (route: number) => {
+    const [mode, from, to] = rides[route]!;
+    return [
+      {
+        kind: "Transit" as const,
+        route_name: "Ride",
+        mode,
+        from_stop_name: from,
+        to_stop_name: to,
+        duration_mins: 10 + route,
+        departure_mins: 500,
+        p_cancel_bps: 30,
+        p90_delay_s: 120,
+      },
+    ];
+  };
+  // Vary times by direction, so that each trip can pick a different stop.
+  const minsOf = (hex: number, stop: number, direction: number) =>
+    hex === hexes.length - 1
+      ? NONE
+      : 25 + ((hex * 7 + (stop ^ direction) * 5) % 11);
+  const timesFor = (stop: number, direction: number) =>
+    hexes.map((_, hex) => minsOf(hex, stop, direction));
+  const router = {
+    num_stops: () => 3,
+    num_hexes: () => hexes.length,
+    stop_name: (id: number) =>
+      ["Canary Wharf", "King's Cross St. Pancras", "Bank (Bus)"][id],
+    load_cycles: () => {},
+    has_cycles: () => false,
+    hex_h3_indices_for_access: () =>
+      BigUint64Array.from(hexes, (hex) => BigInt(`0x${hex}`)),
+    query_isochrone_with_access: (stop: number, direction: number) => ({
+      num_hexes: hexes.length,
+      scheduled_mins: timesFor(stop, direction),
+      p50_mins: timesFor(stop, direction),
+      p90_mins: timesFor(stop, direction),
+    }),
+    explain_hex_with_access: vi.fn(
+      (hex: number, stop: number, direction: number, ..._rest: unknown[]) => {
+        const route = routeOf(hex, stop, direction);
+        const mins = minsOf(hex, stop, direction);
+        return {
+          hex_index: BigInt(hex),
+          h3_index: BigInt(`0x${hexes[hex]!}`),
+          ...(route === NONE
+            ? {}
+            : { best_station_name: "Home", walk_mins: 5 }),
+          scheduled_mins: mins,
+          p50_mins: mins,
+          p90_mins: mins,
+          legs: route === NONE ? [] : legsOf(route),
+        };
+      },
+    ),
+    hex_routes_with_access: vi.fn(
+      (stop: number, direction: number, ..._rest: unknown[]) => ({
+        hex_routes: hexes.map((_, hex) => routeOf(hex, stop, direction)),
+        routes: rides.map((_, route) => legsOf(route)),
+      }),
+    ),
+  };
+  const none = new Uint16Array(0);
+  const bundle = {
+    timetable: { numStops: 3 },
+    delays: { numProfiles: 1 },
+    walks: {
+      header: { numHexes: hexes.length, numStations: 3, numEdges: 4 },
+      hexH3Indices: hexes,
+      stationEdgeOffsets: Uint32Array.of(0, 2, 3, 4),
+      edgeHexIds: Uint16Array.of(0, 1, 1, 1),
+      edgeWalkMins: Uint8Array.of(4, 4, 7, 2),
+    },
+    rents: {
+      header: { numHexes: 0 },
+      hexH3Indices: [],
+      medianRentGbp: none,
+      medianRent1BedGbp: none,
+      medianRent2BedGbp: none,
+      medianRent3BedGbp: none,
+      medianPriceKGbp: none,
+      priceSalesCount: none,
+      lastSoldDays: none,
+    },
+  } as unknown as RemoteSnapshotBundle;
+  const engine = new WasmEngine(
+    {
+      default: async () => undefined,
+      WasmRouter: { from_snapshots: () => router },
+    } as unknown as ConstructorParameters<typeof WasmEngine>[0],
+    bundle,
+  );
+  // Stand in for the stops that the timetable file would list.
+  const passedStops = vi
+    .spyOn(
+      engine as unknown as {
+        describePassedStops: (leg: unknown, mask: number) => object;
+      },
+      "describePassedStops",
+    )
+    .mockReturnValue({ viaStops: [] });
+  return { engine, hexes, router, bundle, passedStops };
+}

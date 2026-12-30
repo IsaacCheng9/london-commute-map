@@ -3,10 +3,10 @@
 #![forbid(unsafe_code)]
 
 use router_core::monte_carlo::{
-    AccessMode, AccessUnionIndex, HexExplanation, MonteCarloHexResult, combine_dual_hex_results,
-    explain_hex, explain_hex_with_max_walk, explain_union_hex, project_monte_carlo_to_hexes,
-    project_monte_carlo_to_hexes_with_max_walk, project_monte_carlo_to_union_hexes,
-    run_monte_carlo_sequential,
+    AccessMode, AccessUnionIndex, HexExplanation, HexRoutes, MonteCarloHexResult,
+    collect_hex_routes, combine_dual_hex_results, explain_hex, explain_hex_with_max_walk,
+    explain_union_hex, project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk,
+    project_monte_carlo_to_union_hexes, run_monte_carlo_sequential,
 };
 use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryMode, RaptorQuery};
 use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
@@ -42,6 +42,23 @@ fn resolve_max_rounds(max_changes: Option<u8>) -> Result<u8, String> {
             DEFAULT_MAX_ROUNDS - 1
         )),
     }
+}
+
+/// Build the scheduled query that every call for a workplace shares.
+fn build_query(
+    target_stops: &[u16],
+    mode: u8,
+    time_mins: u16,
+    window_mask: u8,
+    max_changes: Option<u8>,
+) -> Result<RaptorQuery<'_>, String> {
+    Ok(RaptorQuery {
+        target_stops,
+        mode: QueryMode::from_u8(mode).map_err(|e| e.to_string())?,
+        time_mins,
+        max_rounds: resolve_max_rounds(max_changes)?,
+        window_mask,
+    })
 }
 
 /// Stateful WebAssembly router holding decoded binary snapshots in linear memory.
@@ -175,14 +192,8 @@ impl WasmRouter {
         max_changes: Option<u8>,
     ) -> Result<MonteCarloHexResult, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
-        let query = RaptorQuery {
-            target_stops: &[target_stop_id],
-            mode: query_mode,
-            time_mins,
-            max_rounds: resolve_max_rounds(max_changes)?,
-            window_mask,
-        };
+        let target_stops = [target_stop_id];
+        let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
         let station_res =
             run_monte_carlo_sequential(&self.timetable, &self.delays, &query, num_draws, seed)
                 .map_err(|e| e.to_string())?;
@@ -266,14 +277,8 @@ impl WasmRouter {
         max_changes: Option<u8>,
     ) -> Result<HexExplanation, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
-        let query = RaptorQuery {
-            target_stops: &[target_stop_id],
-            mode: query_mode,
-            time_mins,
-            max_rounds: resolve_max_rounds(max_changes)?,
-            window_mask,
-        };
+        let target_stops = [target_stop_id];
+        let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
 
         match access {
             ResolvedAccess::Single { mode, table } => {
@@ -316,6 +321,46 @@ impl WasmRouter {
         }
     }
 
+    /// Collect the scheduled legs behind every hex in one run, matching what
+    /// `compute_hex_explanation_with_access` returns for each.
+    pub fn compute_hex_routes_with_access(
+        &self,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        access_mode: u8,
+        max_access_mins: u8,
+        max_changes: Option<u8>,
+    ) -> Result<HexRoutes, String> {
+        let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
+        let target_stops = [target_stop_id];
+        let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
+        let (tables, num_hexes) = match access {
+            ResolvedAccess::Single { table, .. } => (vec![(table, None)], table.num_hexes()),
+            ResolvedAccess::Union {
+                walks,
+                cycles,
+                union_index,
+            } => (
+                vec![
+                    (walks, Some(union_index.walk_hex_to_union.as_slice())),
+                    (cycles, Some(union_index.cycle_hex_to_union.as_slice())),
+                ],
+                union_index.num_hexes(),
+            ),
+        };
+        collect_hex_routes(
+            &self.timetable,
+            &self.delays,
+            &tables,
+            num_hexes,
+            &query,
+            max_access_mins,
+        )
+        .map_err(|e| e.to_string())
+    }
+
     /// Runs a single-pin Monte Carlo isochrone query and projects results to H3 hexes.
     pub fn compute_isochrone(
         &self,
@@ -326,14 +371,8 @@ impl WasmRouter {
         num_draws: u16,
         seed: u64,
     ) -> Result<MonteCarloHexResult, String> {
-        let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
-        let query = RaptorQuery {
-            target_stops: &[target_stop_id],
-            mode: query_mode,
-            time_mins,
-            max_rounds: DEFAULT_MAX_ROUNDS,
-            window_mask,
-        };
+        let target_stops = [target_stop_id];
+        let query = build_query(&target_stops, mode, time_mins, window_mask, None)?;
         let station_res =
             run_monte_carlo_sequential(&self.timetable, &self.delays, &query, num_draws, seed)
                 .map_err(|e| e.to_string())?;
@@ -369,14 +408,8 @@ impl WasmRouter {
         num_draws: u16,
         seed: u64,
     ) -> Result<HexExplanation, String> {
-        let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
-        let query = RaptorQuery {
-            target_stops: &[target_stop_id],
-            mode: query_mode,
-            time_mins,
-            max_rounds: DEFAULT_MAX_ROUNDS,
-            window_mask,
-        };
+        let target_stops = [target_stop_id];
+        let query = build_query(&target_stops, mode, time_mins, window_mask, None)?;
         explain_hex(
             hex_index as usize,
             &self.timetable,
@@ -639,6 +672,35 @@ impl WasmRouter {
         serde::Serialize::serialize(&result, &serializer)
             .map_err(|err| JsValue::from_str(&err.to_string()))
     }
+
+    /// Return the scheduled legs behind every hex, once per home station, as
+    /// `{ hex_routes, routes }`. `hex_routes` follows
+    /// `hex_h3_indices_for_access(access_mode)`, with 65535 for no station.
+    /// Omit `max_changes` for no limit, as in `explain_hex_with_access`.
+    #[wasm_bindgen]
+    pub fn hex_routes_with_access(
+        &self,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        access_mode: u8,
+        max_access_mins: u8,
+        max_changes: Option<u8>,
+    ) -> Result<JsValue, JsValue> {
+        let result = self
+            .compute_hex_routes_with_access(
+                target_stop_id,
+                mode,
+                time_mins,
+                window_mask,
+                access_mode,
+                max_access_mins,
+                max_changes,
+            )
+            .map_err(|err| JsValue::from_str(&err))?;
+        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -646,6 +708,7 @@ mod tests {
     use std::fmt;
 
     use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
+    use router_core::monte_carlo::NO_ROUTE;
     use router_core::raptor::UNREACHABLE;
     use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
 
@@ -1164,6 +1227,59 @@ mod tests {
                 assert_eq!(combined, &expected);
             }
         }
+
+        // The batched routes match a separate explanation of every hex, and
+        // hexes that share a station share its legs.
+        for access_mode in [0u8, 1u8, 2u8] {
+            for (direction, time) in [(0u8, 540u16), (1u8, 480u16)] {
+                for max_access in [4u8, 15u8, 30u8] {
+                    let batch = router
+                        .compute_hex_routes_with_access(
+                            kgx,
+                            direction,
+                            time,
+                            WINDOW_WEEKDAY_AM,
+                            access_mode,
+                            max_access,
+                            None,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        batch.hex_routes.len(),
+                        router.compute_num_hexes_for_access(access_mode).unwrap()
+                    );
+                    let mut stations = std::collections::BTreeSet::new();
+                    for (hex, &route) in batch.hex_routes.iter().enumerate() {
+                        let exp = router
+                            .compute_hex_explanation_with_access(
+                                hex as u32,
+                                kgx,
+                                direction,
+                                time,
+                                WINDOW_WEEKDAY_AM,
+                                0,
+                                42,
+                                access_mode,
+                                max_access,
+                                None,
+                            )
+                            .unwrap();
+                        assert_eq!(route == NO_ROUTE, exp.best_station_id.is_none());
+                        if let Some(station) = exp.best_station_id {
+                            stations.insert(station);
+                            assert_eq!(batch.routes[usize::from(route)], exp.legs);
+                        }
+                    }
+                    assert_eq!(batch.routes.len(), stations.len());
+                }
+            }
+        }
+        assert!(
+            router
+                .compute_hex_routes_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 1, 31, None)
+                .unwrap_err()
+                .contains("max_access_mins")
+        );
     }
 
     #[test]
@@ -1256,6 +1372,11 @@ mod tests {
             assert_eq!((iso.scheduled_mins[0], iso.p90_mins[0]), (mins, mins));
             assert_eq!((exp.scheduled_mins, exp.p90_mins), (mins, mins));
             assert_eq!(exp.legs.len(), rides);
+            // Batch the same limited route that the explanation shows.
+            let batch = router
+                .compute_hex_routes_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 0, 30, max_changes)
+                .unwrap();
+            assert_eq!(batch.routes[usize::from(batch.hex_routes[0])], exp.legs);
             // Always allow a journey without a ride.
             assert_eq!(iso.scheduled_mins[1], 5);
 

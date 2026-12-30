@@ -31,6 +31,8 @@ import {
   SCHOOL_KEYS,
   type AccessMode,
   type AreaFigures,
+  type AreaRoutes,
+  type AreaRoutesRequest,
   type CommuteTimes,
   type CrimeSummary,
   type HexCommuteCell,
@@ -3199,6 +3201,47 @@ export class LondonDemoEngine {
       engineSource: "demo",
       pinA: resolvedA,
       pinB: resolvedB,
+    };
+  }
+
+  /** Find the route that explainHex would show for every area at once. */
+  public areaRoutes(request: AreaRoutesRequest): AreaRoutes {
+    const accessMode = request.accessMode ?? DEFAULT_ACCESS_MODE;
+    const maxAccessMins = clampMaxAccessMins(request.maxAccessMins, accessMode);
+    // Areas that share a station share its legs, so list each only once.
+    const walk: readonly RouteLeg[] = [];
+    const routeIds = new Map<readonly RouteLeg[] | null, number>();
+    const findRoutes = (input: PinInput): Uint32Array => {
+      const pin = this.resolvePin(input);
+      const tables = this.getTablesForTarget(
+        pin.snappedStationId,
+        request.trip,
+        request.maxChanges,
+      );
+      return Uint32Array.from(this.hexCells, (hex) => {
+        const { walkMins, legs } = this.evaluateHexForPin(
+          hex,
+          pin,
+          tables,
+          request.mode,
+          accessMode,
+          maxAccessMins,
+        );
+        const key =
+          walkMins === undefined ? null : legs.length === 0 ? walk : legs;
+        const id = routeIds.get(key) ?? routeIds.size;
+        routeIds.set(key, id);
+        return id;
+      });
+    };
+    const pinA = findRoutes(request.pinA);
+    const pinB = request.pinB && findRoutes(request.pinB);
+    return {
+      h3Indexes: this.hexCells.map((hex) => hex.h3Index),
+      // Details leave out the demo's office walk, so match them.
+      routes: [...routeIds.keys()].map((legs) => ({ legs, officeWalkMins: 0 })),
+      pinA,
+      pinB,
     };
   }
 

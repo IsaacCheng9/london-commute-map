@@ -7,12 +7,16 @@ import {
   type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
 } from "./snapshotClient";
-import type {
-  EngineSource,
-  TransitNetworkOverlay,
-  WorkerInitConfig,
-  WorkerRequest,
-  WorkerResponse,
+import { getAreaTravel } from "../ui/monthlyCost";
+import {
+  isHomebound,
+  resolveCommuteTimes,
+  type AreaRoutes,
+  type EngineSource,
+  type TransitNetworkOverlay,
+  type WorkerInitConfig,
+  type WorkerRequest,
+  type WorkerResponse,
 } from "./types";
 
 import {
@@ -27,7 +31,12 @@ export interface RouterWorkerDeps {
     LondonDemoEngine,
     "computeIsochrone" | "explainHex" | "quickCheckTrips"
   > &
-    Partial<Pick<LondonDemoEngine, "getTransitNetwork" | "getAreaFigures">>;
+    Partial<
+      Pick<
+        LondonDemoEngine,
+        "getTransitNetwork" | "getAreaFigures" | "areaRoutes"
+      >
+    >;
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
   readonly loadBusSnapshots?: (
     baseUrl: string,
@@ -70,6 +79,9 @@ export function createRouterWorkerHandler(
   let busEngine: WasmEngine | null = null;
   let initGeneration = 0;
   let activeSource: EngineSource = "demo";
+  let areaRoutes:
+    | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
+    | undefined;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let getPlaces: () => Promise<PlaceLookup | undefined> = async () => undefined;
@@ -274,6 +286,27 @@ export function createRouterWorkerHandler(
               snapshotNotice,
               ...(snapshotModes ? { snapshotModes } : {}),
             },
+          });
+          return;
+        }
+
+        case "AREA_TRAVEL": {
+          const { requestId, request, options } = message;
+          const engine = selectEngine(request.includeBuses);
+          const key = JSON.stringify(request);
+          // Keep the routes, so new office days or railcards only need prices.
+          if (areaRoutes?.engine !== engine || areaRoutes.key !== key) {
+            if (!engine.areaRoutes) throw new Error("Area routes unavailable.");
+            areaRoutes = { engine, key, routes: engine.areaRoutes(request) };
+          }
+          deps.postMessage({
+            type: "AREA_TRAVEL_RESULT",
+            requestId,
+            areaTravel: getAreaTravel(areaRoutes.routes, {
+              ...options,
+              times: resolveCommuteTimes(request),
+              homebound: isHomebound(request.trip),
+            }),
           });
           return;
         }
