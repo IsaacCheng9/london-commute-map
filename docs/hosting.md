@@ -143,3 +143,19 @@ Confirm:
 - `<PAGES_URL>/wasm/router_wasm_bg.wasm` returns `content-type: application/wasm` and `cache-control: public, max-age=300` so `WebAssembly.instantiateStreaming` succeeds in the worker and redeploys propagate quickly (if overriding `VITE_WASM_URL` to R2, check `<SNAPSHOT_BASE_URL>/router_wasm_bg.wasm` with `Origin: <ORIGIN>` instead and confirm `access-control-allow-origin: <ORIGIN>`).
 - `timetable.bin` returns `200 OK` with `access-control-allow-origin: <ORIGIN>`.
 - `<PAGES_URL>/` returns `cache-control: public, max-age=300` alongside `x-content-type-options: nosniff`, `referrer-policy: strict-origin-when-cross-origin`, and `permissions-policy: geolocation=(), microphone=(), camera=()`.
+
+## 5. Trains in the weekly refresh
+
+[snapshot-refresh.yml](../.github/workflows/snapshot-refresh.yml) adds Elizabeth line, Overground and National Rail trains to each scheduled snapshot. [Permission to republish the timetable](../README.md#data-sources) hasn't been confirmed.
+
+### Turn trains off
+
+Change `build_rail="true"` to `build_rail="false"` in the `else` branch for scheduled runs, and push to `main`. Trains leave the live map at the next scheduled refresh. To remove them straight away, also run **Snapshot Refresh** from the **Actions** tab with `build_rail` and `dry_run` off.
+
+The website needs no change, because it describes whichever transport the snapshot contains. Older dated snapshots in R2 (`snapshots/<id>/`) still contain trains, so delete those too if the data has to come down.
+
+### If the train timetable can't be downloaded
+
+The refresh uses the last good copy, which GitHub Actions keeps between runs (never R2, whose files are public). If that is missing or out of date too, the refresh fails and the live map stays as it was.
+
+GitHub deletes copies [unused for 7 days](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching) by default, which a weekly refresh only just meets. To keep them longer, raise the cache retention in the repository's **Settings -> Actions -> General**, for example to 30 days.

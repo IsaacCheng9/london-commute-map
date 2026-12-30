@@ -3350,7 +3350,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Add the Elizabeth line, Overground and National Rail from "
             "gb-transit: 'latest' or a local zip path (default: leave out). "
-            "Confirm the timetable licence before publishing the result."
+            "Permission to republish this timetable has not been confirmed."
         ),
     )
     parser.add_argument(

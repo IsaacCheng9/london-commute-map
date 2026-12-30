@@ -6776,6 +6776,18 @@ def test_snapshot_refresh_workflow_wiring_and_bash_syntax() -> None:
         'args+=(--neighbourhood-ofsted-csv "$NEIGHBOURHOOD_OFSTED_CSV")'
         in workflow_text
     )
+    # Match the script's flags, and keep trains on for scheduled runs.
+    rail = (
+        "--rail-gtfs latest --rail-gtfs-cache "
+        "../.cache/rail/gtfs-national-rail-only.zip"
+    )
+    assert f"args+=({rail})" in workflow_text
+    parsed = rs.build_parser().parse_args(rail.split())
+    assert parsed.rail_gtfs == "latest"
+    assert 'build_rail="true"' in workflow_text
+    # A fixed key would never save a newer feed.
+    assert "key: gb-transit-${{ github.run_id }}" in workflow_text
+    assert "restore-keys: gb-transit-" in workflow_text
     assert "TFL_R2_FALLBACK" not in workflow_text
     assert "--tfl-r2-fallback" not in workflow_text
 
