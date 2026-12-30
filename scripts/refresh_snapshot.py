@@ -1396,7 +1396,12 @@ def _resolve_neighbourhood_ofsted(
     if r2_key is not None:
         assert store is not None
         source = staging_dir / "neighbourhood_ofsted" / Path(r2_key).name
-        store.download_file(r2_key, source)
+        try:
+            store.download_file(r2_key, source)
+        except (BotoCoreError, ClientError, OSError) as exc:
+            raise NeighbourhoodSourceError(
+                f"Could not download Ofsted source {spec}: {exc}"
+            ) from exc
 
     postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else None
     try:

@@ -4551,6 +4551,53 @@ def test_refresh_snapshot_r2_ofsted_with_no_nearby_schools_falls_back(
     assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
 
 
+def test_refresh_snapshot_failed_r2_ofsted_download_falls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reuse the R2 neighbourhood.bin when the Ofsted download fails."""
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    existing_nb_bytes = _make_sample_neighbourhood_bytes()
+    store, _ = _make_store(
+        {
+            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes,
+            "reference/ofsted.csv": b"unused",
+        }
+    )
+    real_download = store.download_file
+
+    def flaky_download(key: str, *args: Any, **kwargs: Any) -> Any:
+        if key == "reference/ofsted.csv":
+            raise BotoCoreError()
+        return real_download(key, *args, **kwargs)
+
+    monkeypatch.setattr(store, "download_file", flaky_download)
+    out_dir = tmp_path / "out"
+    result = rs.refresh_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=_write_tfl_archive(
+            tmp_path / "timetables.zip",
+            [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
+        ),
+        osm_path=_write_sample_osm(tmp_path / "london.osm"),
+        build_neighbourhood=True,
+        neighbourhood_onspd=str(nb_csvs["onspd"]),
+        neighbourhood_ofsted_csv="r2://reference/ofsted.csv",
+        neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+        neighbourhood_no2_source=str(nb_csvs["no2"]),
+        neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+        neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+        lookback_days=0,
+        prefix="snapshots",
+        dry_run=True,
+        today=date(2026, 12, 27),
+        store=store,
+    )
+
+    assert result.neighbourhood_source == "preserved"
+    assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
+
+
 def test_refresh_snapshot_malformed_local_ofsted_fails_before_builds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
