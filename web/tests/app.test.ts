@@ -910,6 +910,47 @@ describe("application routing and map interactions", () => {
     expect(replaceSpy).toHaveBeenCalled();
   });
 
+  it("switches between Scheduled, P50 and P90 in area details, in place", async () => {
+    const explain = async () => {
+      const request = next("EXPLAIN_HEX");
+      const { h3Index, mode, trip, pinA, pinB, requestId } = request;
+      const explanation = engine.explainHex(h3Index, mode, trip, pinA, pinB);
+      await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      return mode;
+    };
+    const time = (mode: string) => el(`.horizon-stat[data-mode="${mode}"]`);
+    const pressed = () =>
+      [...document.querySelectorAll<HTMLElement>(".horizon-stat")]
+        .filter((stat) => stat.getAttribute("aria-pressed") === "true")
+        .map((stat) => stat.dataset.mode);
+    clickMap();
+    await explain();
+    expect(pressed()).toEqual(["p90"]);
+    el(".inspector-card__body").scrollTop = 40;
+
+    for (const mode of ["p50", "scheduled"]) {
+      time(mode).focus();
+      time(mode).click();
+      // Show the choice at once, and keep details open while routes load.
+      const check = () => {
+        expect(el("#inspector-card").hidden).toBe(false);
+        expect(pressed()).toEqual([mode]);
+        expect(document.activeElement).toBe(time(mode));
+        expect(el(".inspector-card__body").scrollTop).toBe(40);
+      };
+      check();
+      expect(window.location.search).toContain(`mode=${mode}`);
+      expect(kindsOfDay()).toContain(mode === "p50" ? "P50*" : "Scheduled*");
+      await route();
+      check();
+      expect(await explain()).toBe(mode);
+      check();
+    }
+
+    time("scheduled").click();
+    expect(requests).toHaveLength(0);
+  });
+
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
     vi.resetModules();
     requests.length = 0;

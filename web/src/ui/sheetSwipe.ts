@@ -5,8 +5,9 @@ const DRAG_FLICK_MIN_PX = 24;
 const DRAG_FLICK_VELOCITY = 0.35;
 const DRAG_MAX_Y = 180;
 const TALL_CLASS = "sheet--tall";
+// The time buttons fill the top of area details, where drags often start.
 const NON_DRAG_SELECTOR =
-  "button, a, input, select, textarea, .figure-tip, [contenteditable='true']";
+  "button:not(.horizon-stat), a, input, select, textarea, .figure-tip, [contenteditable='true']";
 
 interface ActiveSheetDrag {
   readonly source: "header" | "body";

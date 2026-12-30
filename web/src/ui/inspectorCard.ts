@@ -270,6 +270,7 @@ export class HexInspectorCard {
     private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
     private readonly homeActions?: InspectorHomeActions,
     onListingRent?: (h3Index: string, gbp: number | null) => void,
+    private readonly onModeChange?: (mode: ReliabilityMode) => void,
   ) {
     this.listingRent = new ListingRentField((gbp) =>
       onListingRent?.(this.h3Index, gbp),
@@ -452,6 +453,7 @@ export class HexInspectorCard {
       ".inspector-card__compare",
       ".inspector-card__close",
       ".home-line > .home-link",
+      ...RELIABILITY_MODES.map((mode) => `.horizon-stat[data-mode="${mode}"]`),
     ].find((selector) => this.root.querySelector(selector) === activeEl);
     const focusedSection = this.root.querySelector<HTMLElement>(
       ".fold:has(> .fold__summary:focus)",
@@ -611,11 +613,13 @@ export class HexInspectorCard {
 
     for (const mode of RELIABILITY_MODES) {
       const value = getExplanationMinutes(explanation, mode);
-      const card = document.createElement("div");
+      const card = document.createElement("button");
+      card.type = "button";
       card.className = "horizon-stat";
-      if (mode === activeMode) {
-        card.classList.add("is-active");
-      }
+      card.dataset.mode = mode;
+      card.classList.toggle("is-active", mode === activeMode);
+      card.setAttribute("aria-pressed", String(mode === activeMode));
+      card.addEventListener("click", () => this.onModeChange?.(mode));
 
       const label = document.createElement("span");
       label.className = "horizon-stat__label";

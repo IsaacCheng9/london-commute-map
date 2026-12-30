@@ -324,6 +324,20 @@ describe("attachSheetSwipeDismiss", () => {
       }
     });
 
+    it("moves from the time buttons, but not from other buttons", () => {
+      const { bodyEl, isTall } = mountTallSheet();
+      for (const [className, moves] of [
+        ["listing-pill", false],
+        ["horizon-stat", true],
+      ] as const) {
+        const button = document.createElement("button");
+        button.className = className;
+        bodyEl.replaceChildren(button);
+        drag(button, [400, 340], 200);
+        expect(isTall()).toBe(moves);
+      }
+    });
+
     it("follows the finger between both heights, then slides down", () => {
       const { sheetEl, headerEl, isTall } = mountTallSheet();
       headerEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 400 }));

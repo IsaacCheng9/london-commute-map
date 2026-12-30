@@ -1527,7 +1527,13 @@ body {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
+  font: inherit;
   text-align: center;
+  cursor: pointer;
+}
+
+.horizon-stat:hover {
+  border-color: var(--border-strong);
 }
 
 .horizon-stat.is-active {

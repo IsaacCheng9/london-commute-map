@@ -480,13 +480,7 @@ function bootstrap(): void {
   );
 
   const controlPanel = new ControlPanel(panelEl, {
-    onModeChange: (mode: ReliabilityMode) => {
-      if (mode === state.mode) {
-        return;
-      }
-      setState({ mode });
-      void recomputeIsochrone();
-    },
+    onModeChange: changeMode,
     onTripChange: (trip: WeekdayTrip) => {
       if (trip === state.trip) {
         return;
@@ -775,6 +769,7 @@ function bootstrap(): void {
       saveListingRents(listingRents);
       showListingRents(listingRents);
     },
+    changeMode,
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -1062,9 +1057,7 @@ function bootstrap(): void {
     '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.5M3.5 9.5a4.75 4.75 0 0 0 8.2 2"/><path d="M12.8 3.6v3h-3M3.2 12.4v-3h3"/></svg>';
   mobileHorizonChip.append(mobileHorizonLabel, mobileHorizonIcon);
   mobileHorizonChip.addEventListener("click", () => {
-    const nextMode = nextHorizonMode(state.mode);
-    setState({ mode: nextMode });
-    void recomputeIsochrone();
+    changeMode(nextHorizonMode(state.mode));
   });
 
   const mobileOverlayChips = new Map<MapOverlayMode, HTMLButtonElement>();
@@ -2276,6 +2269,15 @@ function bootstrap(): void {
       liveTflStatus?.byLine,
     );
     void loadNearestPlaces();
+  }
+
+  /** Switch between Scheduled, P50 and P90, keeping open details in place. */
+  function changeMode(mode: ReliabilityMode): void {
+    if (mode === state.mode) return;
+    setState({ mode });
+    // Areas already hold all three times, but the best route can differ.
+    refreshOpenInspector();
+    void recomputeIsochrone({ silent: hasValidIsochrone });
   }
 
   async function recomputeIsochrone(options?: {
