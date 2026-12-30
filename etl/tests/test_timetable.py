@@ -198,32 +198,66 @@ def test_build_models_station_platform_access_and_hub_interchanges(
     monkeypatch.setitem(_STATIONS, "S4", ("Bank", 51.5133))
     monkeypatch.setitem(_STATIONS, "S5", ("Regular Hub", 51.4800))
     monkeypatch.setitem(_STATIONS, "S6", ("Canary Wharf DLR", 51.5050))
+    monkeypatch.setitem(_STATIONS, "S7", ("Old Street", 51.5263))
+    monkeypatch.setitem(_STATIONS, "S8", ("Camden Town", 51.5392))
+    monkeypatch.setitem(_STATIONS, "S9", ("Canary Wharf", 51.5035))
 
     _, _, walks, _ = _capture(
         monkeypatch,
-        _trip("N1", "Northern", [("S1", 480), ("S2", 483), ("S3", 495), ("S4", 510)]),
+        _trip(
+            "N1",
+            "Northern",
+            [
+                ("S1", 480),
+                ("S2", 483),
+                ("S7", 486),
+                ("S8", 491),
+                ("S3", 495),
+                ("S4", 510),
+            ],
+        ),
         _trip("V1", "Victoria", [("S1", 480), ("S5", 490)]),
         _trip("C1", "Circle", [("S1", 480), ("S5", 490)]),
         _trip("M1", "Metropolitan", [("S1", 480), ("S5", 490)]),
         _trip("CE1", "Central", [("S4", 480), ("S5", 490)]),
-        _trip("E1", "Elizabeth", [("S5", 480), ("S6", 490)], mode="elizabeth"),
+        _trip(
+            "E1",
+            "Elizabeth",
+            [("S5", 480), ("S9", 490)],
+            mode="elizabeth",
+        ),
         _trip("D1", "DLR", [("S5", 480), ("S6", 490)], mode="dlr"),
         _trip("R1", "Great Northern", [("S5", 480), ("S6", 490)], mode="national_rail"),
     )
 
-    # Regular station defaults: 2 min deep Tube / Elizabeth, 1 min surface/DLR/NR.
+    # Regular station defaults (entry and exit): 2 min deep Tube / Elizabeth,
+    # 1 min sub-surface / DLR / National Rail.
     assert walks["Regular Hub", "Regular Hub (Victoria)"] == 2
+    assert walks["Regular Hub (Victoria)", "Regular Hub"] == 2
     assert walks["Regular Hub", "Regular Hub (Elizabeth)"] == 2
+    assert walks["Regular Hub (Elizabeth)", "Regular Hub"] == 2
     assert walks["Regular Hub", "Regular Hub (Circle, Metropolitan)"] == 1
+    assert walks["Regular Hub (Circle, Metropolitan)", "Regular Hub"] == 1
     assert walks["Regular Hub", "Regular Hub (DLR)"] == 1
+    assert walks["Regular Hub (DLR)", "Regular Hub"] == 1
     assert walks["Regular Hub", "Regular Hub (Great Northern)"] == 1
+    assert walks["Regular Hub (Great Northern)", "Regular Hub"] == 1
     assert walks["Canary Wharf DLR", "Canary Wharf DLR (DLR)"] == 1
+    assert walks["Canary Wharf DLR (DLR)", "Canary Wharf DLR"] == 1
 
-    # Curated deep-station overrides apply to deep lines, not sub-surface lines.
-    assert walks["Angel", "Angel (Northern)"] == 3
-    assert walks["Angel (Northern)", "Angel"] == 3
-    assert walks["King's Cross St. Pancras", "King's Cross St. Pancras (Northern)"] == 3
-    assert walks["King's Cross St. Pancras", "King's Cross St. Pancras (Victoria)"] == 3
+    # 3-min tier: smaller single-concourse deep stations (entry and exit).
+    assert walks["Old Street", "Old Street (Northern)"] == 3
+    assert walks["Old Street (Northern)", "Old Street"] == 3
+    assert walks["Camden Town", "Camden Town (Northern)"] == 3
+    assert walks["Camden Town (Northern)", "Camden Town"] == 3
+
+    # 4-min tier: major hubs and deep lift/long-escalator stations.
+    assert walks["Angel", "Angel (Northern)"] == 4
+    assert walks["Angel (Northern)", "Angel"] == 4
+    assert walks["King's Cross St. Pancras", "King's Cross St. Pancras (Northern)"] == 4
+    assert walks["King's Cross St. Pancras (Northern)", "King's Cross St. Pancras"] == 4
+    assert walks["King's Cross St. Pancras", "King's Cross St. Pancras (Victoria)"] == 4
+    assert walks["King's Cross St. Pancras (Victoria)", "King's Cross St. Pancras"] == 4
     assert (
         walks[
             "King's Cross St. Pancras",
@@ -231,9 +265,23 @@ def test_build_models_station_platform_access_and_hub_interchanges(
         ]
         == 1
     )
-    assert walks["Hampstead", "Hampstead (Northern)"] == 4
-    assert walks["Hampstead (Northern)", "Hampstead"] == 4
-    assert walks["Bank", "Bank (Central)"] == 3
+    assert (
+        walks[
+            "King's Cross St. Pancras (Circle, Metropolitan)",
+            "King's Cross St. Pancras",
+        ]
+        == 1
+    )
+    assert walks["Bank", "Bank (Central)"] == 4
+    assert walks["Bank (Central)", "Bank"] == 4
+    assert walks["Bank", "Bank (Northern)"] == 4
+    assert walks["Bank (Northern)", "Bank"] == 4
+    assert walks["Canary Wharf", "Canary Wharf (Elizabeth)"] == 4
+    assert walks["Canary Wharf (Elizabeth)", "Canary Wharf"] == 4
+
+    # 5-min tier: Hampstead, deepest lift-only station (entry and exit).
+    assert walks["Hampstead", "Hampstead (Northern)"] == 5
+    assert walks["Hampstead (Northern)", "Hampstead"] == 5
 
     # Mega-hub same-station interchanges vs regular 4 min and shared 0 min.
     assert walks["Bank (Central)", "Bank (Northern)"] == 6
@@ -260,13 +308,13 @@ def test_build_models_station_platform_access_and_hub_interchanges(
 def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
     """Normalise case, whitespace, and trailing Underground/DLR suffixes."""
     assert (
-        timetable._platform_access_mins("  angel underground station ", "Northern") == 3
+        timetable._platform_access_mins("  angel underground station ", "Northern") == 4
     )
     assert (
         timetable._platform_access_mins(
             "King's Cross   St. Pancras Underground Station", "Victoria"
         )
-        == 3
+        == 4
     )
     assert (
         timetable._platform_access_mins(
@@ -274,9 +322,14 @@ def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
         )
         == 1
     )
-    assert timetable._platform_access_mins("HAMPSTEAD", "Northern") == 4
+    assert timetable._platform_access_mins("HAMPSTEAD", "Northern") == 5
     assert timetable._platform_access_mins("Canary Wharf DLR Station", "DLR") == 1
-    assert timetable._platform_access_mins("Canary Wharf", "Elizabeth") == 3
+    assert timetable._platform_access_mins("Canary Wharf", "Elizabeth") == 4
+    assert (
+        timetable._platform_access_mins("Old Street Underground Station", "Northern")
+        == 3
+    )
+    assert timetable._platform_access_mins("Camden Town", "Northern") == 3
     assert timetable._platform_access_mins("Monument", "shared") == 1
     assert timetable._interchange_mins("  BANK underground station ") == 6
     assert timetable._interchange_mins("Euston Underground Station") == 5
@@ -285,15 +338,59 @@ def test_platform_access_normalises_station_suffixes_and_whitespace() -> None:
 
 def test_platform_access_handles_london_terminus_prefix() -> None:
     """Match ATOC CIF 'London <Terminus>' names while keeping London Bridge."""
-    assert timetable._platform_access_mins("London Paddington", "Elizabeth") == 3
+    assert timetable._platform_access_mins("London Paddington", "Elizabeth") == 4
     assert timetable._platform_access_mins("London Paddington", "shared") == 1
     assert timetable._interchange_mins("London Paddington") == 5
-    assert timetable._platform_access_mins("London Liverpool Street", "Central") == 3
-    assert timetable._platform_access_mins("London Liverpool Street", "Elizabeth") == 3
+    assert timetable._platform_access_mins("London Liverpool Street", "Central") == 4
+    assert timetable._platform_access_mins("London Liverpool Street", "Elizabeth") == 4
     assert timetable._interchange_mins("London Liverpool Street") == 5
-    assert timetable._platform_access_mins("London Bridge", "Jubilee") == 3
-    assert timetable._platform_access_mins("London Bridge", "Northern") == 3
+    assert timetable._platform_access_mins("London Bridge", "Jubilee") == 4
+    assert timetable._platform_access_mins("London Bridge", "Northern") == 4
     assert timetable._interchange_mins("London Bridge") == timetable.CHANGE_MINS
+
+
+def test_deep_station_access_tiers_cover_all_curated_stations() -> None:
+    """Verify 5/4/3-min deep tiers plus 2-min deep and 1-min surface."""
+    assert set(timetable._DEEP_STATION_ACCESS_MINS.values()) == {3, 4, 5}
+    for station, expected in (
+        ("Hampstead", 5),
+        ("Angel", 4),
+        ("Bank", 4),
+        ("Bond Street", 4),
+        ("Canary Wharf", 4),
+        ("Covent Garden", 4),
+        ("Euston", 4),
+        ("Green Park", 4),
+        ("Holborn", 4),
+        ("King's Cross St. Pancras", 4),
+        ("Liverpool Street", 4),
+        ("London Bridge", 4),
+        ("Oxford Circus", 4),
+        ("Paddington", 4),
+        ("Russell Square", 4),
+        ("Tottenham Court Road", 4),
+        ("Victoria", 4),
+        ("Waterloo", 4),
+        ("Westminster", 4),
+        ("Archway", 3),
+        ("Belsize Park", 3),
+        ("Camden Town", 3),
+        ("Chalk Farm", 3),
+        ("Charing Cross", 3),
+        ("Elephant & Castle", 3),
+        ("Goodge Street", 3),
+        ("Leicester Square", 3),
+        ("Moorgate", 3),
+        ("Old Street", 3),
+        ("Piccadilly Circus", 3),
+        ("Warren Street", 3),
+        ("Highgate", 2),
+    ):
+        assert timetable._platform_access_mins(station, "Northern") == expected
+
+    # Surface/sub-surface lines stay at 1 min even at major deep hubs.
+    for line in ("shared", "Circle", "District", "DLR", "Overground", "Thameslink"):
+        assert timetable._platform_access_mins("King's Cross St. Pancras", line) == 1
 
 
 def test_build_out_of_station_transfer_from_mega_hub_uses_change_mins(

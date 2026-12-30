@@ -76,40 +76,46 @@ _DEEP_LEVEL_LINES = frozenset(
 _SURFACE_ACCESS_MINS = 1
 _DEEP_ACCESS_MINS = 2
 
-# Curated entrance-to-platform times (minutes) for deep-level lines at
-# stations with long escalators, deep lifts, or large multi-level concourses.
+# Curated entrance-to-platform times (minutes) for deep-level lines, grouped
+# into three tiers above the 2-minute baseline:
+# - 5 min: Hampstead (deepest station on the network, 58.5 m, lift-only).
+# - 4 min: major multi-level hubs and deep lift/long-escalator stations.
+# - 3 min: smaller single-concourse deep stations.
 _DEEP_STATION_ACCESS_MINS: dict[str, int] = {
-    "hampstead": 4,
-    "angel": 3,
+    # 5 min: deepest station on the network (58.5 m, lift-only access).
+    "hampstead": 5,
+    # 4 min: major multi-level hubs and deep lift/long-escalator stations.
+    "angel": 4,
+    "bank": 4,
+    "bond street": 4,
+    "canary wharf": 4,
+    "covent garden": 4,
+    "euston": 4,
+    "green park": 4,
+    "holborn": 4,
+    "king's cross st. pancras": 4,
+    "liverpool street": 4,
+    "london bridge": 4,
+    "oxford circus": 4,
+    "paddington": 4,
+    "russell square": 4,
+    "tottenham court road": 4,
+    "victoria": 4,
+    "waterloo": 4,
+    "westminster": 4,
+    # 3 min: smaller single-concourse deep stations.
     "archway": 3,
-    "bank": 3,
     "belsize park": 3,
-    "bond street": 3,
     "camden town": 3,
-    "canary wharf": 3,
     "chalk farm": 3,
     "charing cross": 3,
-    "covent garden": 3,
     "elephant & castle": 3,
-    "euston": 3,
     "goodge street": 3,
-    "green park": 3,
-    "holborn": 3,
-    "king's cross st. pancras": 3,
     "leicester square": 3,
-    "liverpool street": 3,
-    "london bridge": 3,
     "moorgate": 3,
     "old street": 3,
-    "oxford circus": 3,
-    "paddington": 3,
     "piccadilly circus": 3,
-    "russell square": 3,
-    "tottenham court road": 3,
-    "victoria": 3,
     "warren street": 3,
-    "waterloo": 3,
-    "westminster": 3,
 }
 
 CHANGE_MINS = 4
@@ -334,8 +340,8 @@ def _platform_access_mins(station_name: str, line_or_group: str) -> int:
 
     Sub-surface, DLR, Overground, and National Rail platforms default to 1 min.
     Platforms on deep-level Tube lines and the Elizabeth line (including their
-    surface stations) default to 2 min, with 3-4 min overrides at stations with
-    long escalators, deep lifts, or large hubs.
+    surface stations) default to 2 min, with 3-5 min overrides at deep-level
+    stations with long escalators, deep lifts, or large multi-level hubs.
 
     Args:
         station_name: Station name for the entrance.
