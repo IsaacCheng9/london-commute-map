@@ -51,7 +51,7 @@ Hover over, focus or tap an ‘i’ beside a figure to see how to read it. Press
   - The trip home is assumed to run the same route in reverse, and buses and trams stop at their £5.55 daily cap.
   - Weekly caps are left out, because a monthly ticket is already cheaper by the time one covers the whole trip.
   - Most National Rail trains use their own peak fares, and a trip that also uses the Tube, DLR or central Elizabeth line in Zone 1 usually costs more again. For example, Balham to Victoria is £4.60 by train, while Balham to Oxford Circus is £6.60 by train and Tube, or £3.90 by Tube alone. Some lines, such as Stratford to Liverpool Street, charge TfL's own fares instead.
-  - Changing to a short Tube ride at the edge of Zone 1, such as Vauxhall, costs the train fare up to there plus £2.90. That rule and a few cheaper fares around the City come from [TfL's fare finder](https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder) and not from a published table.
+  - Changing at the edge of Zone 1, such as Vauxhall, to a Tube ride that stays in Zone 1 costs the train fare up to there plus £2.90. That rule and a few cheaper fares around the City come from [TfL's fare finder](https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder) and not from a published table.
   - Travelcards cost the same on National Rail in Zones 1-9. Season tickets between two National Rail stations can be cheaper but aren't included, because their prices are only in a large licensed data feed.
   - These have no price, because zone fares don't apply or can't be relied on, and the total then says what it leaves out:
     - River Bus, the Heathrow Express, the Gatwick Express and Southeastern's high-speed trains

@@ -78,7 +78,8 @@ const TFL_FARE_OPERATORS: ReadonlySet<string> = new Set([
 
 /**
  * Lines where the other operators charge TfL's fares too, from the same pages.
- * The whole ride must stay on one of them.
+ * The Peckham line isn't listed there, but TfL's fare finder charged its fares
+ * on 30 December 2026. The whole ride must stay on one line.
  */
 const TFL_FARE_LINES = [
   `Finsbury Park; Drayton Park; Highbury & Islington; Essex Road; Old Street;
@@ -114,16 +115,19 @@ const SHARED_CENTRAL = stations(
  * of the second costs no more than staying on National Rail.
  */
 const CITY_CHANGES = stations(
-  `Finsbury Park; Highbury & Islington; Moorgate; Farringdon; Kentish Town;
-  King's Cross St Pancras; West Hampstead Thameslink`,
+  `Abbey Wood; Finsbury Park; Highbury & Islington; Moorgate; Farringdon;
+  Kentish Town; King's Cross St Pancras; West Hampstead Thameslink`,
 );
-const CITY_ENDS = stations("Barbican; Liverpool Street; Moorgate; Old Street");
+const CITY_ENDS = stations(
+  "Barbican; Farringdon; Liverpool Street; Moorgate; Old Street",
+);
 const GREAT_NORTHERN_CHANGES = stations("Finsbury Park; Highbury & Islington");
 
-/** Changes to the Tube, DLR or Elizabeth line here never pass through gates. */
-const UNSEEN_CHANGES = stations(
-  "Abbey Wood; Farringdon; Kentish Town; Richmond; Wimbledon",
-);
+/**
+ * Changes here never pass through gates. On a trip from one of the outer
+ * stations above, TfL may charge its own lower fare instead.
+ */
+const UNSEEN_CHANGES = stations("Farringdon; Greenwich; Kentish Town");
 
 /** The only stations where a mixed trip outside Zone 1 has a reliable fare. */
 const DOCKLANDS = stations("Canary Wharf; Heron Quays");
@@ -230,6 +234,13 @@ export function getNationalRailFares(
   const changesAt = (names: ReadonlySet<string>) =>
     changes.length === 1 && names.has(changes[0]!);
 
+  // TfL cannot see these changes, so it may charge less than for this route.
+  if (
+    endsIn(SHARED_OUTER) &&
+    changes.some((name) => UNSEEN_CHANGES.has(name))
+  ) {
+    return UNCONFIRMED;
+  }
   if (stops.every((stop) => getFareZone(stop) !== "1")) {
     return endsIn(DOCKLANDS) ? nationalRail : UNCONFIRMED;
   }
@@ -240,12 +251,10 @@ export function getNationalRailFares(
   ) {
     return nationalRail;
   }
-  // TfL cannot see these changes, so it may charge less than for this route.
+  // It cannot see these either, wherever the trip starts.
   const passesBlackfriars = trainStops.map(stationKey).includes("blackfriars");
   if (
     changes.includes("greenwich") ||
-    (endsIn(SHARED_OUTER) &&
-      changes.some((name) => UNSEEN_CHANGES.has(name))) ||
     (changes.includes("farringdon") &&
       passesBlackfriars &&
       !getFareZone(tubeEnd)!.startsWith("1"))

@@ -119,10 +119,17 @@ describe("getRailFareGbp", () => {
     ["Thameslink: Tulse Hill; Elephant & Castle + Tube: Elephant & Castle; Oxford Circus", 6.5],
     // The cheaper fare needs the rest of the trip to stay in Zone 1.
     ["South Western Railway: Surbiton; Vauxhall + Tube: Vauxhall; Victoria; Finsbury Park", 10.4],
+    // The train must not have passed through Zone 1 already.
+    ["Thameslink: Hendon; Farringdon; Elephant & Castle + Tube: Elephant & Castle; Waterloo", 6.6],
     // Short changes to the Tube in the City.
     ["Thameslink: Tulse Hill; Farringdon + Tube: Farringdon; Liverpool Street", 4.6],
     ["Great Northern: Palmers Green; Finsbury Park + Tube: Finsbury Park; King's Cross St Pancras", 5.3],
     ["Thameslink: Hendon; Kentish Town + Tube: Kentish Town; King's Cross St Pancras", 6.6],
+    ["Great Northern: Palmers Green; Moorgate + Tube: Moorgate; Farringdon", 5.3],
+    // TfL cannot see a change at Abbey Wood.
+    ["Southeastern: Belvedere; Abbey Wood + Elizabeth: Abbey Wood; Farringdon", 6.6],
+    ["Southeastern: Plumstead; Abbey Wood + Elizabeth: Abbey Wood; Liverpool Street", 5.3],
+    ["Southeastern: Erith; Abbey Wood + Elizabeth: Abbey Wood; Liverpool Street + Tube: Liverpool Street; Moorgate", 8.5],
     // Canary Wharf without Zone 1.
     ["Southeastern: Bexleyheath; Lewisham + DLR: Lewisham; Canary Wharf", 4.8],
     ["Southeastern: Erith; Abbey Wood + Elizabeth: Abbey Wood; Canary Wharf", 5.5],
@@ -140,6 +147,9 @@ describe("getRailFareGbp", () => {
     "Thameslink: Denmark Hill; Blackfriars; Farringdon + Elizabeth: Farringdon; Stratford",
     "Thameslink: Wimbledon; Blackfriars; Farringdon + Elizabeth: Farringdon; Bond Street",
     "Southeastern: London Bridge; Greenwich + DLR: Greenwich; Crossharbour",
+    "Thameslink: Wimbledon; Blackfriars; Farringdon + Tube: Farringdon; Liverpool Street",
+    "Thameslink: Wimbledon; Blackfriars; Kentish Town + Tube: Kentish Town; Archway",
+    "Southeastern: Woolwich Arsenal; Greenwich + DLR: Greenwich; Canary Wharf",
   ])("gives no price for %s", (route) => {
     expect(getRailFareGbp(rides(route))).toBe(UNCONFIRMED);
     expect(getRailFareGbp(reverse(route))).toBe(UNCONFIRMED);
