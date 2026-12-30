@@ -24,6 +24,8 @@ from commute_etl.crime import (
     CRIME_BIN_MAGIC,
     CRIME_BYTES_PER_HEX,
     CRIME_FLAG_HIGH_FOOTFALL,
+    LCMC_MAX_YEAR_MONTH,
+    LCMC_MIN_YEAR_MONTH,
     CrimeSourceError,
     CrimeTable,
     _compute_percentiles,
@@ -36,6 +38,7 @@ from commute_etl.crime import (
     decode_year_month,
     encode_year_month,
     format_year_month,
+    load_crime_inputs,
     load_lsoa_population,
     parse_crime_binary,
     read_crime_bin,
@@ -508,9 +511,11 @@ def test_low_nonzero_residential_rate_floors_at_one(tmp_path: Path) -> None:
         population_source=pop_csv,
         months=12,
     )
-    # 1 / 500000 * 1000 * 10 = 0.02 -> floored to 1 so UI distinguishes from no-data.
+    # 1 / 500000 * 1000 * 10 = 0.02: residential floors at 1 (no-data sentinel
+    # is 0), while total and subcategory rates preserve exact ties-to-even.
     assert table.residential_rate_x10 == (1,)
-    assert table.total_rate_x10 == (1,)
+    assert table.total_rate_x10 == (0,)
+    assert table.burglary_robbery_rate_x10 == (0,)
     assert table.percentile_rank == (100,)
 
 
@@ -2164,7 +2169,8 @@ def test_code_only_population_enforces_london_filter_via_police_lsoa_name(
     elmbridge_only_csv.write_text(
         "Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
         "Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
-        f"c2,2026-10,Met,Met,{elmbridge_pt[1]},{elmbridge_pt[0]},St,"
+        "c2,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        f"{elmbridge_pt[1]},{elmbridge_pt[0]},St,"
         "E01030332,Elmbridge 001C,Burglary,,\n",
         encoding="utf-8",
     )
@@ -2842,3 +2848,699 @@ def test_police_head_405_501_fallback_no_cache_reuse(
         assert dict(res_b)["2026-10/2026-10-metropolitan-street.csv"] == met_b
 
     assert not (cache_dir / "police").exists()
+
+
+def test_rejects_missing_latest_or_intervening_london_months(
+    tmp_path: Path,
+) -> None:
+    """Reject missing latest or intervening London months in national feeds."""
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500, "E01000002": 1500})
+
+    def _met(ym: str) -> bytes:
+        return _police_csv([(ym, "E01000001", pt[0], pt[1], "Burglary")])
+
+    def _col(ym: str) -> bytes:
+        return _police_csv(
+            [(ym, "E01000002", pt[0], pt[1], "Robbery")],
+            reported_by="City of London Police",
+            lsoa_name="City of London 001A",
+        )
+
+    def _surrey(ym: str) -> bytes:
+        return _police_csv(
+            [(ym, "E01030332", 51.37, -0.36, "Burglary")],
+            reported_by="Surrey Police",
+            lsoa_name="Elmbridge 001C",
+        )
+
+    # (a) Aug + Oct London with Sep Surrey-only fails for months=2 and 3.
+    gap_zip = tmp_path / "sep_surrey_only.zip"
+    with zipfile.ZipFile(gap_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2026-08/2026-08-metropolitan-street.csv", _met("2026-08"))
+        zf.writestr("2026-08/2026-08-city-of-london-street.csv", _col("2026-08"))
+        zf.writestr("2026-09/2026-09-surrey-street.csv", _surrey("2026-09"))
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", _met("2026-10"))
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", _col("2026-10"))
+
+    for req_months in (2, 3):
+        with pytest.raises(
+            ValueError,
+            match="Incomplete London police force coverage for 2026-09: "
+            "missing city-of-london, metropolitan",
+        ):
+            build_crime_table(
+                target_hexes=[_hex(*pt)],
+                police_source=gap_zip,
+                population_source=pop_zip,
+                months=req_months,
+            )
+
+    transport_gap, _, _ = _make_range_zip_transport(gap_zip.read_bytes())
+    with (
+        httpx.Client(transport=transport_gap, follow_redirects=True) as client,
+        pytest.raises(
+            CrimeSourceError,
+            match="Incomplete London police force coverage for 2026-09",
+        ),
+    ):
+        _fetch_remote_police_csvs(
+            "https://s3.example.test/archive/2026-10.zip",
+            months=2,
+            cache_dir=None,
+            client=client,
+        )
+
+    # (b) Sep London with Oct Surrey-only fails for missing latest month.
+    stale_zip = tmp_path / "oct_surrey_only.zip"
+    with zipfile.ZipFile(stale_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2026-09/2026-09-metropolitan-street.csv", _met("2026-09"))
+        zf.writestr("2026-09/2026-09-city-of-london-street.csv", _col("2026-09"))
+        zf.writestr("2026-10/2026-10-surrey-street.csv", _surrey("2026-10"))
+
+    for req_months in (1, 12):
+        with pytest.raises(
+            ValueError,
+            match="Incomplete London police force coverage for 2026-10: "
+            "missing city-of-london, metropolitan",
+        ):
+            build_crime_table(
+                target_hexes=[_hex(*pt)],
+                police_source=stale_zip,
+                population_source=pop_zip,
+                months=req_months,
+            )
+
+    # (c) Jul + Aug + Oct non-consecutive local directory fails for months=3.
+    gap_dir = tmp_path / "non_consecutive_dir"
+    gap_dir.mkdir()
+    for ym in ("2026-07", "2026-08", "2026-10"):
+        (gap_dir / f"{ym}-metropolitan-street.csv").write_bytes(_met(ym))
+        (gap_dir / f"{ym}-city-of-london-street.csv").write_bytes(_col(ym))
+
+    with pytest.raises(
+        ValueError,
+        match="Incomplete London police force coverage for 2026-09: "
+        "missing city-of-london, metropolitan",
+    ):
+        build_crime_table(
+            target_hexes=[_hex(*pt)],
+            police_source=gap_dir,
+            population_source=pop_zip,
+            months=3,
+        )
+
+
+def test_remote_zip_requires_london_names_and_generic_csv_checks_reported_by(
+    tmp_path: Path,
+) -> None:
+    """Reject generic remote ZIPs and non-London Reported by in local CSVs."""
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500})
+
+    # (a) Remote ZIP containing only generic street.csv is rejected on both
+    # Range 206 and ignored-Range 200 paths.
+    generic_buf = io.BytesIO()
+    with zipfile.ZipFile(generic_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "street.csv",
+            _police_csv([("2026-10", "E01000001", pt[0], pt[1], "Burglary")]),
+        )
+    generic_zip_bytes = generic_buf.getvalue()
+
+    for support_range in (True, False):
+        transport, _, _ = _make_range_zip_transport(
+            generic_zip_bytes, support_range=support_range
+        )
+        with (
+            httpx.Client(transport=transport, follow_redirects=True) as client,
+            pytest.raises(
+                CrimeSourceError,
+                match="no recognised London YYYY-MM-<force>-street.csv entries",
+            ),
+        ):
+            _fetch_remote_police_csvs(
+                "https://s3.example.test/archive/2026-10.zip",
+                months=12,
+                cache_dir=None,
+                client=client,
+            )
+
+    # (b) Local generic CSV with Reported by = Surrey Police is rejected.
+    surrey_csv = tmp_path / "street.csv"
+    surrey_csv.write_bytes(
+        _police_csv(
+            [("2026-10", "E01000001", pt[0], pt[1], "Burglary")],
+            reported_by="Surrey Police",
+            lsoa_name="Camden 001A",
+        )
+    )
+    with pytest.raises(
+        ValueError,
+        match="non-London Reported by values: Surrey Police",
+    ):
+        build_crime_table(
+            target_hexes=[_hex(*pt)],
+            police_source=surrey_csv,
+            population_source=pop_zip,
+            months=12,
+        )
+
+
+def test_remote_downloaders_verify_get_validators_against_head_before_caching(
+    tmp_path: Path,
+) -> None:
+    """Reject HEAD/GET validator mismatches and HTTP 412 without caching."""
+    met_bytes = _police_csv([("2026-10", "E01000001", 51.5, -0.1, "Burglary")])
+    col_bytes = _police_csv(
+        [("2026-10", "E01000002", 51.51, -0.09, "Robbery")],
+        reported_by="City of London Police",
+        lsoa_name="City of London 001A",
+    )
+    police_buf = io.BytesIO()
+    with zipfile.ZipFile(police_buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", met_bytes)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", col_bytes)
+    police_zip = police_buf.getvalue()
+    range_re = re.compile(r"^bytes=(\d+)-(\d+)$")
+
+    # (a) Police: HEAD returns strong ETag "v2", GET Range returns "v1".
+    seen_if_match: list[str | None] = []
+
+    def police_mismatch_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={
+                    "ETag": '"v2"',
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(len(police_zip)),
+                },
+            )
+        seen_if_match.append(request.headers.get("If-Match"))
+        match = range_re.fullmatch(request.headers["Range"])
+        assert match is not None
+        start, end = int(match.group(1)), min(int(match.group(2)), len(police_zip) - 1)
+        chunk = police_zip[start : end + 1]
+        return httpx.Response(
+            206,
+            content=chunk,
+            headers={
+                "ETag": '"v1"',
+                "Content-Range": f"bytes {start}-{end}/{len(police_zip)}",
+                "Content-Length": str(len(chunk)),
+            },
+        )
+
+    police_cache = tmp_path / "police_mismatch_cache"
+    with (
+        httpx.Client(transport=httpx.MockTransport(police_mismatch_handler)) as client,
+        pytest.raises(CrimeSourceError, match="ETag mismatch"),
+    ):
+        _fetch_remote_police_csvs(
+            "https://data.police.uk/data/archive/latest.zip",
+            months=12,
+            cache_dir=police_cache,
+            client=client,
+        )
+    assert seen_if_match == ['"v2"']
+    assert not (police_cache / "police").exists()
+
+    # (b) Police: HEAD returns strong ETag "v2", GET Range returns HTTP 412.
+    def police_412_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={
+                    "ETag": '"v2"',
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(len(police_zip)),
+                },
+            )
+        assert request.headers.get("If-Match") == '"v2"'
+        return httpx.Response(412)
+
+    police_412_cache = tmp_path / "police_412_cache"
+    with (
+        httpx.Client(transport=httpx.MockTransport(police_412_handler)) as client,
+        pytest.raises(CrimeSourceError, match="HTTP 412"),
+    ):
+        _fetch_remote_police_csvs(
+            "https://data.police.uk/data/archive/latest.zip",
+            months=12,
+            cache_dir=police_412_cache,
+            client=client,
+        )
+    assert not (police_412_cache / "police").exists()
+
+    # (c) Police: weak ETag omits If-Match, still catches W/"v2" vs W/"v1".
+    weak_if_match: list[str | None] = []
+
+    def police_weak_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={
+                    "ETag": 'W/"v2"',
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(len(police_zip)),
+                },
+            )
+        weak_if_match.append(request.headers.get("If-Match"))
+        match = range_re.fullmatch(request.headers["Range"])
+        assert match is not None
+        start, end = int(match.group(1)), min(int(match.group(2)), len(police_zip) - 1)
+        chunk = police_zip[start : end + 1]
+        return httpx.Response(
+            206,
+            content=chunk,
+            headers={
+                "ETag": 'W/"v1"',
+                "Content-Range": f"bytes {start}-{end}/{len(police_zip)}",
+                "Content-Length": str(len(chunk)),
+            },
+        )
+
+    weak_cache = tmp_path / "police_weak_cache"
+    with (
+        httpx.Client(transport=httpx.MockTransport(police_weak_handler)) as client,
+        pytest.raises(CrimeSourceError, match="ETag mismatch"),
+    ):
+        _fetch_remote_police_csvs(
+            "https://data.police.uk/data/archive/latest.zip",
+            months=12,
+            cache_dir=weak_cache,
+            client=client,
+        )
+    assert weak_if_match == [None]
+    assert not (weak_cache / "police").exists()
+
+    # (d) Population: HEAD returns ETag "v2", GET returns ETag "v1" and 412,
+    # plus Last-Modified mismatch; none write or publish a cache file.
+    pop_bytes = _ts001_zip(tmp_path / "src_ts001.zip", {"E01000001": 1500}).read_bytes()
+    pop_url = "https://nomis.example.test/census2021-ts001.zip"
+
+    pop_if_match: list[str | None] = []
+
+    def pop_mismatch_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={"ETag": '"v2"', "Content-Length": str(len(pop_bytes))},
+            )
+        pop_if_match.append(request.headers.get("If-Match"))
+        return httpx.Response(
+            200,
+            content=pop_bytes,
+            headers={"ETag": '"v1"', "Content-Length": str(len(pop_bytes))},
+        )
+
+    pop_cache = tmp_path / "pop_mismatch_cache"
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_mismatch_handler)) as client,
+        pytest.raises(CrimeSourceError, match="ETag mismatch"),
+    ):
+        load_lsoa_population(pop_url, cache_dir=pop_cache, client=client)
+    assert pop_if_match == ['"v2"']
+    assert not (pop_cache / "population").exists()
+
+    def pop_lm_mismatch_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={
+                    "Last-Modified": "Thu, 22 Oct 2026 07:00:00 GMT",
+                    "Content-Length": str(len(pop_bytes)),
+                },
+            )
+        assert request.headers.get("If-Match") is None
+        return httpx.Response(
+            200,
+            content=pop_bytes,
+            headers={
+                "Last-Modified": "Wed, 21 Oct 2026 07:00:00 GMT",
+                "Content-Length": str(len(pop_bytes)),
+            },
+        )
+
+    pop_lm_cache = tmp_path / "pop_lm_cache"
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_lm_mismatch_handler)) as client,
+        pytest.raises(CrimeSourceError, match="Last-Modified mismatch"),
+    ):
+        load_lsoa_population(pop_url, cache_dir=pop_lm_cache, client=client)
+    assert not (pop_lm_cache / "population").exists()
+
+    def pop_412_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={"ETag": '"v2"', "Content-Length": str(len(pop_bytes))},
+            )
+        assert request.headers.get("If-Match") == '"v2"'
+        return httpx.Response(412)
+
+    pop_412_cache = tmp_path / "pop_412_cache"
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_412_handler)) as client,
+        pytest.raises(CrimeSourceError, match="HTTP 412"),
+    ):
+        load_lsoa_population(pop_url, cache_dir=pop_412_cache, client=client)
+    assert not (pop_412_cache / "population").exists()
+
+
+def test_load_lsoa_population_rejects_conflicting_duplicates_allows_identical(
+    tmp_path: Path,
+) -> None:
+    """Reject conflicting duplicate LSOA populations; collapse identicals."""
+    conflict_csv = tmp_path / "conflict_pop.csv"
+    conflict_csv.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        "2021,Camden 001A,E01000001,1500\n"
+        "2021,Camden 001A, e01000001 ,1600\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match="Conflicting duplicate population values for LSOA E01000001: "
+        "1500 vs 1600",
+    ):
+        load_lsoa_population(conflict_csv)
+
+    conflict_bytes = conflict_csv.read_bytes()
+
+    def conflict_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(
+                200, headers={"Content-Length": str(len(conflict_bytes))}
+            )
+        return httpx.Response(200, content=conflict_bytes)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(conflict_handler)) as client,
+        pytest.raises(
+            CrimeSourceError,
+            match="Conflicting duplicate population values for LSOA E01000001",
+        ),
+    ):
+        load_lsoa_population(
+            "https://nomis.example.test/conflict.csv",
+            client=client,
+        )
+
+    identical_csv = tmp_path / "identical_pop.csv"
+    identical_csv.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        "2021,Camden 001A,E01000001,1500\n"
+        "2021,Camden 001A, e01000001 ,1500\n",
+        encoding="utf-8",
+    )
+    assert load_lsoa_population(identical_csv) == {"E01000001": 1500}
+
+
+def test_lcmc_year_month_bounds_match_web_decoder(tmp_path: Path) -> None:
+    """Enforce 2000-01..=2999-12 year-month bounds across codec and remote."""
+    assert encode_year_month(2000, 1) == LCMC_MIN_YEAR_MONTH == 24_000
+    assert encode_year_month(2999, 12) == LCMC_MAX_YEAR_MONTH == 35_999
+    assert decode_year_month(LCMC_MIN_YEAR_MONTH) == (2000, 1)
+    assert decode_year_month(LCMC_MAX_YEAR_MONTH) == (2999, 12)
+
+    for bad_y, bad_m in ((1999, 12), (3000, 1)):
+        with pytest.raises(ValueError, match="2000-01..=2999-12"):
+            encode_year_month(bad_y, bad_m)
+    for bad_code in (LCMC_MIN_YEAR_MONTH - 1, LCMC_MAX_YEAR_MONTH + 1):
+        with pytest.raises(ValueError, match="Invalid LCMC latest_year_month"):
+            decode_year_month(bad_code)
+
+    # Boundary tables serialize and parse cleanly.
+    for valid_ym in (LCMC_MIN_YEAR_MONTH, LCMC_MAX_YEAR_MONTH):
+        kwargs = _valid_table_kwargs()
+        kwargs["latest_year_month"] = valid_ym
+        table = CrimeTable(**kwargs)
+        assert parse_crime_binary(serialize_crime_binary(table)) == table
+
+    # Out-of-range year-months rejected by serialize and parse.
+    valid_bytes = bytearray(serialize_crime_binary(CrimeTable(**_valid_table_kwargs())))
+    for bad_ym in (LCMC_MIN_YEAR_MONTH - 1, LCMC_MAX_YEAR_MONTH + 1):
+        kwargs = _valid_table_kwargs()
+        kwargs["latest_year_month"] = bad_ym
+        with pytest.raises(ValueError, match="Invalid LCMC latest_year_month"):
+            serialize_crime_binary(CrimeTable(**kwargs))
+
+        corrupted = bytearray(valid_bytes)
+        struct.pack_into("<H", corrupted, 14, bad_ym)
+        with pytest.raises(ValueError, match="Invalid LCMC latest_year_month"):
+            parse_crime_binary(bytes(corrupted))
+
+        # Empty table with non-zero out-of-range latest_year_month is rejected.
+        empty_bad = CRIME_BIN_HEADER_STRUCT.pack(b"LCMC", 1, 0, 0, 0, bad_ym)
+        with pytest.raises(ValueError, match="Invalid LCMC latest_year_month"):
+            parse_crime_binary(empty_bad)
+
+    # Remote police archives with 9999-10 or 0000-10 raise CrimeSourceError.
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500, "E01000002": 1500})
+    for bad_ym_str in ("9999-10", "0000-10"):
+        bad_ym_buf = io.BytesIO()
+        with zipfile.ZipFile(bad_ym_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                f"{bad_ym_str}/{bad_ym_str}-metropolitan-street.csv",
+                _police_csv([(bad_ym_str, "E01000001", pt[0], pt[1], "Burglary")]),
+            )
+            zf.writestr(
+                f"{bad_ym_str}/{bad_ym_str}-city-of-london-street.csv",
+                _police_csv(
+                    [(bad_ym_str, "E01000002", pt[0], pt[1], "Robbery")],
+                    reported_by="City of London Police",
+                    lsoa_name="City of London 001A",
+                ),
+            )
+        archive_url = f"https://s3.example.test/archive/{bad_ym_str}.zip"
+        transport, _, _ = _make_range_zip_transport(
+            bad_ym_buf.getvalue(), target_url=archive_url
+        )
+        with (
+            httpx.Client(transport=transport, follow_redirects=True) as client,
+            pytest.raises(CrimeSourceError, match="2000-01..=2999-12"),
+        ):
+            load_crime_inputs(
+                police_source=archive_url,
+                population_source=pop_zip,
+                months=12,
+                client=client,
+            )
+
+
+def test_exact_half_tie_rounds_to_zero_for_subcategories_and_floors_residential(
+    tmp_path: Path,
+) -> None:
+    """Round exact 0.5 tie to 0 for subcategories/total; floor residential at 1."""
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 10_000})
+
+    # 24 calendar months, 10,000 residents, 1 vehicle crime:
+    # annualised x10 = 1 * 120_000 / (24 * 10_000) = 0.5 exactly.
+    rows: list[tuple[str, str, float | str, float | str, str]] = [
+        ("2026-10", "E01000001", pt[0], pt[1], "Vehicle crime")
+    ]
+    for idx in range(23):
+        ym_idx = (2026 * 12 + 9) - 1 - idx
+        y, m = ym_idx // 12, (ym_idx % 12) + 1
+        rows.append((f"{y:04d}-{m:02d}", "E01999999", 51.0, 0.0, "Burglary"))
+
+    csv_path = tmp_path / "half_tie.csv"
+    csv_path.write_bytes(_police_csv(rows))
+
+    table, _ = build_crime_table(
+        target_hexes=[_hex(*pt)],
+        police_source=csv_path,
+        population_source=pop_zip,
+        months=24,
+    )
+    assert table.months_covered == 24
+    assert table.vehicle_rate_x10 == (0,)
+    assert table.total_rate_x10 == (0,)
+    assert table.residential_rate_x10 == (1,)
+    assert table.percentile_rank == (100,)
+
+
+def test_ignored_range_200_during_head_without_length_downloads_archive_once(
+    tmp_path: Path,
+) -> None:
+    """Stream 200 OK probe to disk once (1x bytes) when HEAD lacks length."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "2026-10/2026-10-metropolitan-street.csv",
+            _police_csv([("2026-10", "E01000001", 51.5, -0.1, "Burglary")]),
+        )
+        zf.writestr(
+            "2026-10/2026-10-city-of-london-street.csv",
+            _police_csv(
+                [("2026-10", "E01000002", 51.51, -0.09, "Robbery")],
+                reported_by="City of London Police",
+                lsoa_name="City of London 001A",
+            ),
+        )
+    zip_bytes = buf.getvalue()
+
+    transport, log, stats = _make_range_zip_transport(
+        zip_bytes,
+        support_range=False,
+        omit_head_length=True,
+        etag='"single-download-v1"',
+    )
+    cache_dir = tmp_path / "single_download_cache"
+    with httpx.Client(transport=transport, follow_redirects=True) as client:
+        payloads = _fetch_remote_police_csvs(
+            "https://s3.example.test/archive/2026-10.zip",
+            months=12,
+            cache_dir=cache_dir,
+            client=client,
+        )
+
+    assert len(payloads) == 2
+    assert stats["bytes_transferred"] == len(zip_bytes)
+    assert sum(1 for method, _, _ in log if method == "GET") == 1
+
+
+def test_local_blank_crime_type_raises_value_error_with_remote_population(
+    tmp_path: Path,
+) -> None:
+    """Raise ValueError (not CrimeSourceError) for local blank Crime type."""
+    pt = (51.5308, -0.1238)
+    pop_bytes = _ts001_zip(tmp_path / "ts001.zip", {"E01000950": 1500}).read_bytes()
+
+    def pop_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": str(len(pop_bytes))})
+        return httpx.Response(200, content=pop_bytes)
+
+    blank_type_csv = tmp_path / "blank_crime_type.csv"
+    blank_type_csv.write_bytes(
+        _police_csv([("2026-10", "E01000950", pt[0], pt[1], "")])
+    )
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_handler)) as client,
+        pytest.raises(
+            ValueError,
+            match="Police crime source contains no rows with a valid Crime type",
+        ),
+    ):
+        build_crime_table(
+            target_hexes=[_hex(*pt)],
+            police_source=blank_type_csv,
+            population_source="https://nomis.example.test/census2021-ts001.zip",
+            months=12,
+            client=client,
+        )
+
+
+def test_malformed_remote_population_empty_targets_and_preloaded_inputs(
+    tmp_path: Path,
+) -> None:
+    """Cover malformed remote pop, empty targets, and preloaded_inputs reuse."""
+
+    # (a) Malformed remote population CSV and ZIP raise CrimeSourceError.
+    def bad_csv_handler(request: httpx.Request) -> httpx.Response:
+        body = b"col_a,col_b\n1,2\n"
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": str(len(body))})
+        return httpx.Response(200, content=body)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(bad_csv_handler)) as client,
+        pytest.raises(CrimeSourceError, match="LSOA code and population columns"),
+    ):
+        load_lsoa_population("https://nomis.example.test/bad.csv", client=client)
+
+    def bad_zip_handler(request: httpx.Request) -> httpx.Response:
+        body = b"not-a-valid-zip"
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": str(len(body))})
+        return httpx.Response(200, content=body)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(bad_zip_handler)) as client,
+        pytest.raises(CrimeSourceError, match="Failed to load remote population"),
+    ):
+        load_lsoa_population("https://nomis.example.test/bad.zip", client=client)
+
+    # (b) Empty target_hexes returns empty snapshot without touching sources.
+    calls: list[str] = []
+
+    def fail_if_called(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        raise AssertionError(f"Unexpected HTTP request to {request.url}")
+
+    with httpx.Client(transport=httpx.MockTransport(fail_if_called)) as no_call_client:
+        empty_table, empty_stats = build_crime_table(
+            target_hexes=(),
+            police_source="https://unreachable.example.test/latest.zip",
+            population_source="https://unreachable.example.test/ts001.zip",
+            client=no_call_client,
+        )
+        assert empty_table == CrimeTable.empty()
+        assert empty_stats == {
+            "direct_hexes": 0,
+            "fallback_hexes": 0,
+            "high_footfall_hexes": 0,
+            "matched_lsoas": 0,
+        }
+
+        empty_out = tmp_path / "empty_crime.bin"
+        empty_res = build_crime_snapshot(
+            out_path=empty_out,
+            target_hexes=(),
+            police_source="https://unreachable.example.test/latest.zip",
+            population_source="https://unreachable.example.test/ts001.zip",
+            client=no_call_client,
+        )
+        assert empty_res.table == CrimeTable.empty()
+        assert empty_res.bytes_written == CRIME_BIN_HEADER_SIZE
+        assert read_crime_bin(empty_out) == CrimeTable.empty()
+    assert calls == []
+
+    # (c) preloaded_inputs matches direct output byte-for-byte with 0 fetches.
+    pt1 = (51.5000, -0.1000)
+    pt2 = (51.5200, -0.0800)
+    pop_zip = _ts001_zip(tmp_path / "ts001.zip", {"E01000001": 1500, "E01000002": 2200})
+    police_csv = tmp_path / "street.csv"
+    police_csv.write_bytes(
+        _police_csv(
+            [
+                ("2026-09", "E01000001", pt1[0], pt1[1], "Burglary"),
+                ("2026-10", "E01000002", pt2[0], pt2[1], "Vehicle crime"),
+            ]
+        )
+    )
+    hexes = [_hex(*pt1), _hex(*pt2)]
+
+    direct_out = tmp_path / "direct_crime.bin"
+    direct_res = build_crime_snapshot(
+        out_path=direct_out,
+        target_hexes=hexes,
+        police_source=police_csv,
+        population_source=pop_zip,
+        months=12,
+    )
+    preloaded = load_crime_inputs(
+        police_source=police_csv,
+        population_source=pop_zip,
+        months=12,
+    )
+
+    preloaded_out = tmp_path / "preloaded_crime.bin"
+    with httpx.Client(transport=httpx.MockTransport(fail_if_called)) as no_call_client:
+        preloaded_res = build_crime_snapshot(
+            out_path=preloaded_out,
+            target_hexes=hexes,
+            police_source="https://unreachable.example.test/latest.zip",
+            population_source="https://unreachable.example.test/ts001.zip",
+            months=12,
+            client=no_call_client,
+            preloaded_inputs=preloaded,
+        )
+    assert preloaded_out.read_bytes() == direct_out.read_bytes()
+    assert preloaded_res.table == direct_res.table
+    assert calls == []
