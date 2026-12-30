@@ -49,10 +49,12 @@ const SET_HOME_PLACEHOLDER = "Search for your current home...";
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 
-const LONDON_LAT_MIN = 51.0;
-const LONDON_LAT_MAX = 52.0;
-const LONDON_LON_MIN = -1.0;
-const LONDON_LON_MAX = 0.7;
+// Match the basemap's box in scripts/build-pmtiles.sh, which covers the
+// commuter towns within 60 km of Charing Cross as well as London.
+const LONDON_LAT_MIN = 50.92;
+const LONDON_LAT_MAX = 52.1;
+const LONDON_LON_MIN = -1.05;
+const LONDON_LON_MAX = 0.8;
 
 const MAX_LOCAL_RESULTS = 6;
 const POSTCODE_DEBOUNCE_MS = 220;
@@ -638,7 +640,7 @@ export async function fetchNominatimPlaces(
   const separator = nominatimUrl.includes("?") ? "&" : "?";
   const url =
     `${nominatimUrl}${separator}q=${encodeURIComponent(query)}` +
-    "&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.0,52.0,0.7,51.0&bounded=1&countrycodes=gb";
+    "&format=jsonv2&addressdetails=1&limit=6&viewbox=-1.05,52.1,0.8,50.92&bounded=1&countrycodes=gb";
   const res = await fetchJsonResult<unknown>(url, fetchImpl, signal);
   if (!res.ok || !Array.isArray(res.data)) {
     return null;
@@ -1584,7 +1586,7 @@ export class LocationSearch {
         const status = document.createElement("li");
         status.className = "search-status";
         status.setAttribute("role", "status");
-        status.textContent = "Searching London locations...";
+        status.textContent = "Searching places...";
         this.listEl.appendChild(status);
       } else if (showRemoteAction) {
         const remoteRow = this.createNominatimActionRow(trimmed);
@@ -1598,7 +1600,7 @@ export class LocationSearch {
         const status = document.createElement("li");
         status.className = "search-status";
         status.setAttribute("role", "status");
-        status.textContent = "No matching London locations found.";
+        status.textContent = "No matching places found.";
         this.listEl.appendChild(status);
       }
       this.inputEl.removeAttribute("aria-activedescendant");
@@ -1714,7 +1716,7 @@ export class LocationSearch {
       const status = document.createElement("li");
       status.className = "search-status";
       status.setAttribute("role", "status");
-      status.textContent = "Searching London locations...";
+      status.textContent = "Searching places...";
       this.listEl.appendChild(status);
     } else if (showRemoteAction) {
       const remoteRow = this.createNominatimActionRow(trimmed);

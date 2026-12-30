@@ -66,8 +66,8 @@ function guideHtml(): string {
   return `
     <div class="welcome-guide__scroll">
       <p class="welcome-guide__name">London Commute Map</p>
-      <h2 id="welcome-guide-title" tabindex="-1" autofocus>Where in London could you live?</h2>
-      <p id="welcome-guide-lead">This map shows how long it takes to get to work from areas across London, including on bad days when services run late. It also shows rent and, where available, crime and other local details to help you decide where to live.</p>
+      <h2 id="welcome-guide-title" tabindex="-1" autofocus>Where could you live?</h2>
+      <p id="welcome-guide-lead">This map shows how long it takes to get to work from areas in and around London, including on bad days when services run late. It also shows rent and, where available, crime and other local details to help you decide where to live.</p>
       <div class="welcome-guide__columns">
         <div>
           <section>

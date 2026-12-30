@@ -7,7 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
-import type { Gateway } from "./gatwick";
+import { isAtGatwick, type Gateway } from "./gatwick";
 import {
   HEATHROW_PIN,
   QUICK_TRIP_PRESETS,
@@ -3490,7 +3490,7 @@ export class LondonDemoEngine {
         p50Mins: null as number | null,
         p90Mins: null as number | null,
       };
-      for (const { demoStationId, allowanceMins, ...badDay } of gateways) {
+      for (const { demoStationId, allowanceMins } of gateways) {
         const station = this.stationMap.get(demoStationId ?? "");
         if (!station) continue;
         const gatewayPin: ResolvedPin = {
@@ -3505,11 +3505,7 @@ export class LondonDemoEngine {
         for (const key of ["scheduledMins", "p50Mins", "p90Mins"] as const) {
           const mins = toGateway[key];
           if (mins === null) continue;
-          const allowance =
-            key === "p90Mins"
-              ? (badDay.badDayAllowanceMins ?? allowanceMins)
-              : allowanceMins;
-          best[key] = Math.min(best[key] ?? Infinity, mins + allowance);
+          best[key] = Math.min(best[key] ?? Infinity, mins + allowanceMins);
         }
       }
       return best;
@@ -3530,7 +3526,14 @@ export class LondonDemoEngine {
           estimateDirectWalkMins(hex.lat, hex.lng, place.lat, place.lng),
           directWalkCapMins(maxAccessMins),
         );
-      const gateways = findGateways(place);
+      // Go by a direct train, as the demo network does not reach Gatwick.
+      const gateways = isAtGatwick(place)
+        ? [
+            { demoStationId: "victoria", allowanceMins: 47 },
+            { demoStationId: "london_bridge", allowanceMins: 45 },
+            { demoStationId: "east_croydon", allowanceMins: 23 },
+          ]
+        : findGateways(place);
       if (gateways) {
         const { scheduledMins, p50Mins, p90Mins } = viaGateways(gateways);
         const times = {

@@ -107,6 +107,6 @@ export class AreaLimitsSection {
     const rating = figures
       ? limitSchoolRating(figures, schoolKey)
       : schoolKey.split("_")[0]!;
-    this.note.textContent = `${hasSchoolLimit ? `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. ` : ""}Areas without a figure are hidden.${this.selects.get("maxPark")!.disabled ? "" : " Outside London many parks are missing from the data, so a park limit hides too much there."}`;
+    this.note.textContent = `${hasSchoolLimit ? `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. ` : ""}Areas without a figure are hidden.`;
   }
 }

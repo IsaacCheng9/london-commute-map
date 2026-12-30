@@ -4,7 +4,7 @@
 [![Rust CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/rust-ci.yml/badge.svg)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/rust-ci.yml)
 [![Web CI](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/web-ci.yml/badge.svg)](https://github.com/IsaacCheng9/london-commute-map/actions/workflows/web-ci.yml)
 
-**Find where you could live in London, based on how long the commute really takes – including on a bad day.**
+**Find where you could live in and around London, based on how long the commute really takes – including on a bad day.**
 
 Try the live map at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
@@ -30,10 +30,10 @@ Most commute maps assume every train runs on time. This one models what happens 
 - **Flexible commute times** – switch weekday views between arriving at work (`Arrive by` 07:30–10:00, default 09:00) and leaving the office (`Leave at` 16:30–19:30, default 17:30)
 - **Walk, cycle, buses and transit lines** – pick `Walk`, `Cycle` or `Both` station access (5–45 minutes for Walk, 5–30 for Cycle or Both, default 30), toggle Greater London TfL buses (`Include buses`), limit each commute to `Direct only`, `Up to 1` or `Up to 2` changes, and overlay colour-coded `Transport lines` from the active timetable
 - **Four map overlays** – colour neighbourhoods by `Commute`, `Rent` (`1-bed`, `2-bed`, `3-bed` or `All` monthly rents with a max-budget slider), `Fragility` (`P90 - Scheduled` minutes, showing where delays hit hardest), or `Crime` (annualised residential street crime per 1,000 residents, activating once `crime.bin` is included in a published snapshot)
-- **Journey breakdown and quick trips** – click any hexagon to draw its route on the map, inspect every walk, station entry, ride, transfer, exit and the biggest delay risk, check a walk-only alternative (up to 35 minutes by default), and view times to Soho, Shoreditch, Heathrow, Gatwick (an estimate) and up to three places you choose, for the same kind of day as the map, plus the timetabled trip home from Soho at 23:30 on a Saturday
+- **Journey breakdown and quick trips** – click any hexagon to draw its route on the map, inspect every walk, station entry, ride, transfer, exit and the biggest delay risk, check a walk-only alternative (up to 35 minutes by default), and view times to Soho, Shoreditch, Heathrow, Gatwick and up to three places you choose, for the same kind of day as the map, plus the timetabled trip home from Soho at 23:30 on a Saturday
 - **Neighbourhood context and property links** – when `neighbourhood.bin` is included in a published snapshot, the card also adds borough, Council Tax Band D (included in an estimated monthly total with rent and travel), walk times to parks, supermarkets and gyms (plus GPs, hospitals and schools by minimum Ofsted rating and type), gigabit broadband, air quality, road and rail noise, flood risk, and pre-filled Rightmove, Zoopla and OpenRent search links
 - **`Top areas` shortlist and comparison** – rank matching areas by `Best match`, `Cheapest` or `Fastest`, pin up to 3 neighbourhoods into the `Compare` tray, and filter by `Max crime` (`Any`, `≤50`, `≤80`, `≤110`, activating once `crime.bin` is included in a published snapshot)
-- **Two workplaces and place search** – add a second workplace to colour each area by the longer commute, drop a custom pin, or search presets, stations, UK postcodes/outcodes (`postcodes.io`) and London places (OpenStreetMap Nominatim on submit)
+- **Two workplaces and place search** – add a second workplace to colour each area by the longer commute, drop a custom pin, or search presets, stations, UK postcodes/outcodes (`postcodes.io`) and other places in and around London (OpenStreetMap Nominatim on submit)
 - **Shareable URLs and mobile layout** – copy a URL synced to your current filters and pins, or browse on phones using the floating search bar, quick-filter chips and swipeable bottom sheets
 
 ## Screenshots

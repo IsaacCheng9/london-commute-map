@@ -443,6 +443,11 @@ describe("hexLayer", () => {
       evaluatedAt.set(mins, evaluated);
     }
 
+    // Keep two-hour journeys apart from 90-minute ones.
+    expect(evaluate(colorExpr, propsAt(120))).not.toBe(
+      evaluate(colorExpr, propsAt(90)),
+    );
+
     // Composite over the mean muted basemap colour at the commute fill opacity.
     const basemap = [213, 212, 208];
     const opacity = Number(evaluate(opacityExpr, propsAt(30)));

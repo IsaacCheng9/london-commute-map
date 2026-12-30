@@ -1606,7 +1606,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
-      tripLine("Soho 24m", "Heathrow 52m", "Gatwick est. 74m"),
+      tripLine("Soho 24m", "Heathrow 52m", "Gatwick 74m"),
     );
 
     const links = Array.from(

@@ -1,9 +1,4 @@
-import {
-  GATWICK_GATEWAYS,
-  GATWICK_PIN,
-  isAtGatwick,
-  type Gateway,
-} from "./gatwick";
+import { GATWICK_PIN, type Gateway } from "./gatwick";
 import { getOfficeHub, hubToPinInput, type PinInput } from "./types";
 
 export const HEATHROW_PIN: PinInput = {
@@ -49,7 +44,6 @@ const SHOREDITCH_GATEWAYS: readonly Gateway[] = [
 
 /** Return the stations to time a place through, or none to use its own. */
 export function findGateways(place: PinInput): readonly Gateway[] | undefined {
-  if (isAtGatwick(place)) return GATWICK_GATEWAYS;
   return place === SHOREDITCH_PIN ? SHOREDITCH_GATEWAYS : undefined;
 }
 

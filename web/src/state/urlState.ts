@@ -46,7 +46,7 @@ import {
 } from "./appState";
 
 const MIN_CUTOFF_MINS = 15;
-const MAX_CUTOFF_MINS = 90;
+export const MAX_CUTOFF_MINS = 120;
 const MIN_RENT_GBP = 1000;
 const MAX_RENT_GBP = MAX_RENT_UNCAPPED_GBP;
 const MIN_CRIME_PER_1K = 10;

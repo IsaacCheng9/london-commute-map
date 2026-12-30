@@ -27,6 +27,7 @@ import {
 import type { MapInteractionMode } from "../map/mapController";
 import { AreaLimitsSection } from "./areaLimitsSection";
 import { createInitialAppState, type AppState } from "../state/appState";
+import { MAX_CUTOFF_MINS } from "../state/urlState";
 import {
   MAX_SAVED_SEARCHES,
   MAX_SAVED_SEARCH_NAME_LENGTH,
@@ -834,7 +835,7 @@ export class ControlPanel {
     this.cutoffSlider.id = "cutoff-slider";
     this.cutoffSlider.type = "range";
     this.cutoffSlider.min = "15";
-    this.cutoffSlider.max = "90";
+    this.cutoffSlider.max = String(MAX_CUTOFF_MINS);
     this.cutoffSlider.step = "5";
     this.cutoffSlider.className = "range-input";
     this.cutoffSlider.addEventListener("input", () => {

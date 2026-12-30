@@ -6,7 +6,7 @@ import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { notes, tripsNote } from "../src/ui/figureInfo";
-import { isAtGatwick } from "../src/worker/gatwick";
+import { GATWICK_PIN, isAtGatwick } from "../src/worker/gatwick";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
   DEFAULT_COMMUTE_TIMES,
@@ -46,13 +46,16 @@ function makeWasmEngine(
     latLngToCell(51.4641, -0.1703, 9),
     latLngToCell(51.5035, -0.0195, 9),
   ].sort();
+  hexes.push(latLngToCell(GATWICK_PIN.lat, GATWICK_PIN.lng, 9));
   const names = Object.keys(stops);
+  const airport = names.indexOf("Gatwick Airport");
+  const edges = airport < 0 ? [0] : [0, 2];
   const query = vi.fn((stop: number, ..._args: unknown[]) => {
-    const mins = stops[names[stop]!]!;
+    const mins = [...stops[names[stop]!]!, NO_ROUTE];
     const lessBy = (gap: number) =>
       mins.map((value) => (value === NO_ROUTE ? value : value - gap));
     return {
-      num_hexes: 2,
+      num_hexes: 3,
       scheduled_mins: lessBy(5),
       p50_mins: lessBy(2),
       p90_mins: mins,
@@ -60,7 +63,7 @@ function makeWasmEngine(
   });
   const router = {
     num_stops: () => names.length,
-    num_hexes: () => 2,
+    num_hexes: () => 3,
     stop_name: (stop: number) => names[stop],
     load_cycles: vi.fn(),
     has_cycles: () => false,
@@ -76,18 +79,25 @@ function makeWasmEngine(
       legs: [],
     }),
   };
-  const none = new Uint16Array(2);
+  const none = new Uint16Array(3);
   const bundle = {
     timetableBytes,
     walks: {
-      header: { numHexes: 2, numStations: 1, numEdges: 1 },
+      header: {
+        numHexes: 3,
+        numStations: names.length,
+        numEdges: edges.length,
+      },
       hexH3Indices: hexes,
-      stationEdgeOffsets: new Uint32Array([0, 1]),
-      edgeHexIds: new Uint16Array([0]),
-      edgeWalkMins: new Uint8Array([4]),
+      stationEdgeOffsets: Uint32Array.from(
+        { length: names.length + 1 },
+        (_, stop) => (stop === 0 ? 0 : airport >= 0 && stop > airport ? 2 : 1),
+      ),
+      edgeHexIds: Uint16Array.from(edges),
+      edgeWalkMins: new Uint8Array(edges.length),
     },
     rents: {
-      header: { numHexes: 2 },
+      header: { numHexes: 3 },
       hexH3Indices: hexes,
       medianRentGbp: none,
       medianRent1BedGbp: none,
@@ -145,54 +155,39 @@ it.each([
   expect(isAtGatwick({ label, lat, lng })).toBe(expected);
 });
 
-describe("Gatwick estimate with real data", () => {
-  const base = { "King's Cross St. Pancras": [20, 20] } as Record<
-    string,
-    [number, number]
-  >;
+describe("Gatwick with real data", () => {
+  // Leave the way to Victoria far slower than the direct train, as it is from
+  // Crawley, so going by Victoria would show.
+  const stops: Record<string, [number, number]> = {
+    "King's Cross St. Pancras": [20, 20],
+    Victoria: [70, 60],
+    "Gatwick Airport": [12, 45],
+  };
 
-  it("adds each station's allowance, keeps a 09:00 arrival and picks the quickest", () => {
-    const { gatwick, gatwickCalls } = makeWasmEngine({
-      ...base,
-      Victoria: [20, 60],
-      "London Bridge": [17, 10],
-      "East Croydon": [90, 70],
-    });
-    // London Bridge is nearer in both areas, but its Gatwick trains leave less
-    // often, so a small lead is not enough on a bad day.
-    expect(gatwick(0)).toEqual({
-      scheduledMins: 17 - 5 + 45,
-      p50Mins: 17 - 2 + 45,
-      p90Mins: 20 + 51,
-    });
-    expect(gatwick(1).p90Mins).toBe(10 + 55);
-    expect(gatwickCalls()).toEqual([
-      ["Victoria", NINE_AM - 51],
-      ["London Bridge", NINE_AM - 55],
-      ["East Croydon", NINE_AM - 27],
-    ]);
+  it("uses the timetable's own trains, for a 09:00 arrival", () => {
+    const { gatwick, gatwickCalls } = makeWasmEngine(stops);
+    expect(gatwick(0)).toEqual({ scheduledMins: 7, p50Mins: 10, p90Mins: 12 });
+    expect(gatwick(1).p90Mins).toBe(45);
+    expect(gatwickCalls()).toEqual([["Gatwick Airport", NINE_AM]]);
   });
 
   it("reuses the result for other areas and for places at Gatwick", () => {
-    const { gatwick, trips, query } = makeWasmEngine({
-      ...base,
-      Victoria: [20, 60],
-      "London Bridge": [30, 10],
-    });
-    expect(gatwick(0).p90Mins).toBe(71);
+    const { gatwick, trips, query } = makeWasmEngine(stops);
+    expect(gatwick(0).p90Mins).toBe(12);
     const calls = query.mock.calls.length;
     expect(trips(1, northTerminal, gatwickRoad).places).toMatchObject([
-      { ...northTerminal, times: { p90Mins: 65 } },
+      { ...northTerminal, times: { p90Mins: 45 } },
       { ...gatwickRoad, times: NO_TIMES },
     ]);
-    expect(gatwick(1).p90Mins).toBe(65);
     expect(query).toHaveBeenCalledTimes(calls);
   });
 
   it("answers every view from one search", () => {
-    const { tripsIn, query } = makeWasmEngine({ ...base, Victoria: [20, 60] });
+    const { tripsIn, query } = makeWasmEngine(stops);
     const shown = tripsIn("p90", 0, northTerminal);
-    expect(shown.places).toEqual([{ ...northTerminal, times: tripTo({ quickTrips: shown }, "Gatwick") }]);
+    expect(shown.places).toEqual([
+      { ...northTerminal, times: tripTo({ quickTrips: shown }, "Gatwick") },
+    ]);
     const calls = query.mock.calls.length;
     for (const mode of ["scheduled", "p50"] as const) {
       expect(tripsIn(mode, 0, northTerminal)).toEqual(shown);
@@ -200,37 +195,16 @@ describe("Gatwick estimate with real data", () => {
     expect(query).toHaveBeenCalledTimes(calls);
   });
 
-  it("skips stations that are not loaded", () => {
-    const { gatwick, gatwickCalls } = makeWasmEngine({
-      ...base,
-      "London Bridge": [30, 10],
-    });
-    expect(gatwick(0).p90Mins).toBe(30 + 55);
-    expect(gatwickCalls()).toHaveLength(1);
-  });
-
-  it("uses the East Croydon bus stop only until trams are loaded", () => {
-    const bus = "East Croydon Rail Station (Bus)";
-    const busOnly = makeWasmEngine({ ...base, [bus]: [12, 40] });
-    expect(busOnly.gatwick(0).p90Mins).toBe(12 + 27);
-    const both = makeWasmEngine({
-      ...base,
-      [bus]: [12, 40],
-      "East Croydon": [15, 40],
-    });
-    expect(both.gatwick(0).p90Mins).toBe(15 + 27);
-    expect(both.gatwickCalls()).toHaveLength(1);
-  });
-
-  it("returns null when no station is loaded or reachable", () => {
-    const missing = makeWasmEngine(base);
+  it("returns null when Gatwick is not loaded or reachable", () => {
+    const { "Gatwick Airport": _gatwick, ...withoutRail } = stops;
+    const missing = makeWasmEngine(withoutRail);
     expect(missing.gatwick(0)).toEqual(NO_TIMES);
     expect(missing.trips(0, northTerminal).places).toEqual([
       { ...northTerminal, times: NO_TIMES },
     ]);
-    const cutOff = makeWasmEngine({ ...base, Victoria: [NO_ROUTE, 60] });
+    const cutOff = makeWasmEngine({ ...stops, "Gatwick Airport": [NO_ROUTE, 60] });
     expect(cutOff.gatwick(0)).toEqual(NO_TIMES);
-    expect(cutOff.gatwick(1).p90Mins).toBe(60 + 51);
+    expect(cutOff.gatwick(1).p90Mins).toBe(60);
   });
 });
 
@@ -264,7 +238,7 @@ describe("Shoreditch with real data", () => {
   });
 });
 
-describe("Gatwick estimate in the demo", () => {
+describe("Gatwick in the demo", () => {
   const engine = new LondonDemoEngine();
   const explain = (stationId: string, maxAccessMins = 30) =>
     engine.explainHex(
@@ -280,17 +254,13 @@ describe("Gatwick estimate in the demo", () => {
     ).quickTrips!;
 
   it.each([
-    ["victoria", 47, 51],
-    ["london_bridge", 45, 55],
-    ["east_croydon", 23, 27],
-  ])("goes by the nearest direct train from %s", (stationId, usual, badDay) => {
+    ["victoria", 47],
+    ["london_bridge", 45],
+    ["east_croydon", 23],
+  ])("goes by the nearest direct train from %s", (stationId, allowance) => {
     const quickTrips = explain(stationId);
     const gatwick = tripTo({ quickTrips }, "Gatwick");
-    for (const [mins, allowance] of [
-      [gatwick.scheduledMins, usual],
-      [gatwick.p50Mins, usual],
-      [gatwick.p90Mins, badDay],
-    ] as const) {
+    for (const mins of Object.values(gatwick)) {
       expect(mins).toBeGreaterThanOrEqual(allowance);
       expect(mins).toBeLessThan(allowance + 10);
     }
@@ -320,7 +290,7 @@ describe("Gatwick estimate in the demo", () => {
   });
 });
 
-describe("Gatwick estimate text", () => {
+describe("Gatwick text", () => {
   const explanation = (
     gatwick: number | null,
     others: number | null = 24,
@@ -414,7 +384,7 @@ describe("Gatwick estimate text", () => {
     return { root, rows };
   }
 
-  it("marks the estimate in area details", () => {
+  it("shows Gatwick in area details", () => {
     const host = renderCard(explanation(74));
     const value = host.querySelector<HTMLElement>(
       ".inspector-quick-trips__value",
@@ -424,22 +394,18 @@ describe("Gatwick estimate text", () => {
         "Soho 24m",
         "Shoreditch 30m",
         "Heathrow 24m",
-        "Gatwick est. 74m",
+        "Gatwick 74m",
       ),
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
-      `${tripsNote("p90", true)}\n\n${notes.saturdayHome}`,
-    );
-    expect(tripsNote("p90", true)).toContain("the longest usual wait");
-    expect(tripsNote("p90", true)).toContain(
-      "doesn't include delays to the Gatwick train",
+      `${tripsNote("p90")}\n\n${notes.saturdayHome}`,
     );
     expect(
       [...host.querySelectorAll(".inspector-quick-trips__place")].map(
         (row) => row.textContent,
       ),
-    ).toEqual(["Flightest. 74m", "Gatwick Road31m"]);
+    ).toEqual(["Flight74m", "Gatwick Road31m"]);
   });
 
   it("leaves Gatwick out of area details when it has no route", () => {
@@ -450,15 +416,15 @@ describe("Gatwick estimate text", () => {
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
-      `${tripsNote("p90", false)}\n\n${notes.saturdayHome}`,
+      `${tripsNote("p90")}\n\n${notes.saturdayHome}`,
     );
   });
 
-  it("labels the estimate in the comparison table", () => {
+  it("shows Gatwick in the comparison table", () => {
     const { root, rows } = renderTable(explanation(74));
     expect(rows("quick-trips")).toEqual([
       [
-        "Soho / Shoreditch / Heathrow / Gatwick est. (P90)",
+        "Soho / Shoreditch / Heathrow / Gatwick (P90)",
         "24m / 30m / 24m / 74m",
       ],
     ]);
@@ -466,9 +432,9 @@ describe("Gatwick estimate text", () => {
       root
         .querySelector('[data-metric="quick-trips"] .figure-info')!
         .getAttribute("aria-description"),
-    ).toBe(tripsNote("p90", true));
+    ).toBe(tripsNote("p90"));
     expect(rows("quick-trip-place")).toEqual([
-      ["Flight (P90)", "est. 74m"],
+      ["Flight (P90)", "74m"],
       ["Gatwick Road (P90)", "31m"],
     ]);
   });
@@ -485,7 +451,7 @@ describe("Gatwick estimate text", () => {
         `Soho ${soho}m`,
         `Shoreditch ${soho + 6}m`,
         `Heathrow ${soho}m`,
-        `Gatwick est. ${gatwick}m`,
+        `Gatwick ${gatwick}m`,
       );
       const section = renderCard(explanation(74), mode).querySelector(
         '[data-section="quick-trips"]',
@@ -497,37 +463,36 @@ describe("Gatwick estimate text", () => {
         "weekday by 09:00",
       );
       expect(section.querySelector(".fold__line")!.textContent).toBe(
-        `${line}\u00a0\u00b7 Flight est. ${gatwick}m\u00a0\u00b7 Gatwick Road ${road}m`,
+        `${line}\u00a0\u00b7 Flight ${gatwick}m\u00a0\u00b7 Gatwick Road ${road}m`,
       );
       expect(
         section.querySelector(".inspector-quick-trips")!.textContent,
       ).toBe(
-        `${line}Flightest. ${gatwick}mGatwick Road${road}m${saturday.join("")}`,
+        `${line}Flight${gatwick}mGatwick Road${road}m${saturday.join("")}`,
       );
 
       const { root, rows } = renderTable(explanation(74), mode);
       expect([...rows("quick-trips"), ...rows("quick-trip-place")]).toEqual([
         [
-          `Soho / Shoreditch / Heathrow / Gatwick est. (${label})`,
+          `Soho / Shoreditch / Heathrow / Gatwick (${label})`,
           `${soho}m / ${soho + 6}m / ${soho}m / ${gatwick}m`,
         ],
-        [`Flight (${label})`, `est. ${gatwick}m`],
+        [`Flight (${label})`, `${gatwick}m`],
         [`Gatwick Road (${label})`, `${road}m`],
       ]);
       expect(
         root.querySelector<HTMLElement>('[data-metric="quick-trips"] [title]')!
           .title,
       ).toBe(
-        `Soho ${soho}m \u00b7 Shoreditch ${soho + 6}m \u00b7 Heathrow ${soho}m \u00b7 Gatwick est. ${gatwick}m`,
+        `Soho ${soho}m \u00b7 Shoreditch ${soho + 6}m \u00b7 Heathrow ${soho}m \u00b7 Gatwick ${gatwick}m`,
       );
       // Saturday stays on the timetable, whichever view is chosen.
       expect(rows("saturday-home")).toEqual([saturday]);
       const hinted = root.querySelectorAll('[data-hint="weekday by 09:00"]');
       expect(hinted).toHaveLength(1);
       expect(hinted[0]!.textContent).toContain("Soho");
-      const text = tripsNote(mode, true);
+      const text = tripsNote(mode);
       expect(text).toContain(note);
-      expect(text).toContain(`the ${label} journey to Victoria`);
       for (const info of [
         section.querySelector(".figure-info"),
         root.querySelector('[data-metric="quick-trips"] .figure-info'),
