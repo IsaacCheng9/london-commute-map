@@ -666,6 +666,32 @@ describe("area limits in the app", () => {
     ).toBe(totalsFor(1, "1bed").get(hex));
   });
 
+  it("clears the old totals while a slow worker prices new days", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}&overlay=total&maxTotal=1750`);
+    const properties = () => drawn.at(-1)!.features.map((f) => f.properties);
+    expect(properties().some(({ totalGbp }) => totalGbp > 0)).toBe(true);
+    expect(properties().some(({ withinBudget }) => !withinBudget)).toBe(true);
+
+    const late: WorkerResponse[] = [];
+    held = late;
+    const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
+    days.value = "1";
+    days.dispatchEvent(new Event("change"));
+    await settle();
+    expect(late).toHaveLength(1);
+    expect(properties().every(({ totalGbp }) => totalGbp === -1)).toBe(true);
+    expect(properties().every(({ withinBudget }) => withinBudget)).toBe(true);
+    expect(legend()).toContain("Door-to-Door");
+
+    held = null;
+    late.forEach(receive);
+    await settle();
+    expect(
+      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
+    ).toBe(totalsFor(1, "1bed").get(hex));
+  });
+
   it("prices travel again for a new railcard", async () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}&overlay=total`);

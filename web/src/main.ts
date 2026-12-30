@@ -705,7 +705,9 @@ function bootstrap(): void {
   const onTravelChange = (options: Partial<TravelOptions>) => {
     setState(options);
     inspectorCard.setTravelOptions(state);
-    refreshControlPanel();
+    // Do not leave the old totals on the map while the new ones load.
+    if (totalsDrawn) refreshVisualLayers();
+    else refreshControlPanel();
     void refreshTotals();
   };
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
