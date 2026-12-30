@@ -4374,3 +4374,109 @@ def test_build_snapshot_validates_local_neighbourhood_sources_upfront(
             neighbourhood_pm25_source=nb_inputs["pm25"],
             neighbourhood_cache_dir=cache_file,
         )
+
+
+def test_build_snapshot_reuses_postcodes_and_osm_and_overrides_nb_osm(
+    tmp_path: Path,
+) -> None:
+    """Reuse --postcodes and --osm for neighbourhood and override OSM."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+
+    # OSM extract with footways plus nearby supermarket and gym nodes.
+    osm_with_amenities = tmp_path / "amenities.osm"
+    osm_with_amenities.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <node id="3" lat="51.5282" lon="-0.1337"/>\n'
+        '  <node id="4" lat="51.5295" lon="-0.1337"/>\n'
+        '  <node id="101" lat="51.5309" lon="-0.1237">'
+        '<tag k="shop" v="supermarket"/></node>\n'
+        '  <node id="102" lat="51.5310" lon="-0.1236">'
+        '<tag k="leisure" v="fitness_centre"/></node>\n'
+        '  <way id="10"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        '  <way id="11"><nd ref="3"/><nd ref="4"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    # Postcodes CSV carrying both LSOA (for rents) and LAD (for borough).
+    postcodes_csv = tmp_path / "postcodes_with_lad.csv"
+    postcodes_csv.write_text(
+        "postcode,lat,lon,lsoa21cd,lad25cd\n"
+        "N1C 4AG,51.5308,-0.1238,E01000950,E09000007\n",
+        encoding="utf-8",
+    )
+    ons_rents_csv = tmp_path / "ons_rents.csv"
+    ons_rents_csv.write_text(
+        "lsoa21cd,median_rent_gbp\nE01000950,2400\n",
+        encoding="utf-8",
+    )
+
+    reused = build_snapshot(
+        out_dir=tmp_path / "snap_reuse",
+        stop_times_path=stop_times,
+        osm_path=osm_with_amenities,
+        postcodes_path=postcodes_csv,
+        ons_rents_path=ons_rents_csv,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=None,
+        neighbourhood_osm_path=None,
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="nb-reuse",
+    )
+    assert reused.neighbourhood_borough_hexes > 0
+    assert reused.neighbourhood_council_tax_hexes > 0
+    assert reused.neighbourhood_supermarket_hexes > 0
+    assert reused.neighbourhood_gym_hexes > 0
+    assert "ONSPD" in reused.manifest.sources["neighbourhood"]
+    assert "OSM" in reused.manifest.sources["neighbourhood"]
+
+    # Explicit neighbourhood_osm_path overrides osm_path for amenities:
+    # osm_path has a supermarket only, while neighbourhood_osm_path has a gym.
+    osm_super_only = tmp_path / "super_only.osm"
+    osm_super_only.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
+        '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
+        '  <node id="101" lat="51.5309" lon="-0.1237">'
+        '<tag k="shop" v="supermarket"/></node>\n'
+        '  <way id="10"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="footway"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    nb_osm_gym_only = tmp_path / "gym_only.osm"
+    nb_osm_gym_only.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="201" lat="51.5310" lon="-0.1236">'
+        '<tag k="leisure" v="fitness_centre"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    overridden = build_snapshot(
+        out_dir=tmp_path / "snap_nb_osm_override",
+        stop_times_path=stop_times,
+        osm_path=osm_super_only,
+        build_neighbourhood=True,
+        neighbourhood_onspd_path=nb_inputs["onspd"],
+        neighbourhood_osm_path=nb_osm_gym_only,
+        neighbourhood_council_tax_source=nb_inputs["council_tax"],
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        snapshot_id="nb-override",
+    )
+    assert overridden.neighbourhood_gym_hexes > 0
+    assert overridden.neighbourhood_supermarket_hexes == 0
+    assert "OSM" in overridden.manifest.sources["neighbourhood"]

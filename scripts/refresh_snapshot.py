@@ -57,6 +57,7 @@ from commute_etl.neighbourhood import (
     DEFAULT_NO2_URL,
     DEFAULT_PM25_URL,
     NeighbourhoodSourceError,
+    load_onspd_postcodes,
 )
 from commute_etl.r2 import R2Store
 from commute_etl.snapshot import (
@@ -980,6 +981,30 @@ def resolve_neighbourhood_input(
     return None, None
 
 
+def _validate_remote_onspd_file(path: Path, source_label: str) -> None:
+    """Validate an ONSPD file via `load_onspd_postcodes` with non-empty rows.
+
+    Raises:
+        NeighbourhoodSourceError: If parsing fails or yields 0 London rows.
+    """
+    try:
+        rows = load_onspd_postcodes(path)
+    except (
+        ValueError,
+        OSError,
+        RuntimeError,
+        zipfile.BadZipFile,
+        pl.exceptions.PolarsError,
+    ) as exc:
+        raise NeighbourhoodSourceError(
+            f"Invalid ONSPD source {source_label}: {exc}"
+        ) from exc
+    if not rows:
+        raise NeighbourhoodSourceError(
+            f"ONSPD source {source_label} contained 0 Greater London rows"
+        )
+
+
 def _resolve_neighbourhood_onspd(
     *,
     spec: str | None,
@@ -990,9 +1015,10 @@ def _resolve_neighbourhood_onspd(
 ) -> Path | None:
     """Resolve an optional ONSPD source from local path, HTTP(S) URL, or R2.
 
-    Wraps remote HTTP download failures into `NeighbourhoodSourceError` so an
-    ONSPD URL outage triggers the graceful R2 neighbourhood fallback instead
-    of aborting the weekly transit refresh.
+    For HTTP(S) URLs, downloads are staged to a temporary file and validated
+    via `load_onspd_postcodes` before atomic promotion into `cache_dir`.
+    Corrupted cached files are unlinked and retried once. Download, archive,
+    and parse/empty errors are wrapped into `NeighbourhoodSourceError`.
     """
     if spec is None or not spec.strip():
         return None
@@ -1014,37 +1040,63 @@ def _resolve_neighbourhood_onspd(
 
     if _is_http_url(cleaned):
         name = _url_basename(cleaned, "onspd.zip")
-        if cache_dir is not None:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
-            cache_path = cache_dir / f"{digest}_{name}"
-            if cache_path.is_file() and cache_path.stat().st_size > 0:
-                logger.info("Reusing cached ONSPD archive at %s", cache_path)
-                return cache_path
+        suffix = f".tmp{Path(name).suffix}"
+
+        def _fetch_stage_validate(dest_dir: Path, dest_path: Path, prefix: str) -> Path:
+            dest_dir.mkdir(parents=True, exist_ok=True)
             fd, tmp_name = tempfile.mkstemp(
-                dir=cache_dir,
-                prefix=f".{digest}_",
-                suffix=f".tmp{Path(name).suffix}",
+                dir=dest_dir,
+                prefix=prefix,
+                suffix=suffix,
             )
             os.close(fd)
             tmp_path = Path(tmp_name)
             try:
-                download_file(cleaned, tmp_path, client=client)
-                os.replace(tmp_path, cache_path)
-            except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as exc:
+                try:
+                    download_file(cleaned, tmp_path, client=client)
+                except (
+                    httpx.HTTPError,
+                    httpx.InvalidURL,
+                    ValueError,
+                    RuntimeError,
+                    OSError,
+                ) as exc:
+                    raise NeighbourhoodSourceError(
+                        f"Failed to download ONSPD source {cleaned}: {exc}"
+                    ) from exc
+                _validate_remote_onspd_file(tmp_path, cleaned)
+                os.replace(tmp_path, dest_path)
+            except BaseException:
                 tmp_path.unlink(missing_ok=True)
-                raise NeighbourhoodSourceError(
-                    f"Failed to download ONSPD source {cleaned}: {exc}"
-                ) from exc
-            return cache_path
+                raise
+            return dest_path
 
-        target = staging_dir / "neighbourhood_onspd" / name
-        try:
-            return download_file(cleaned, target, client=client)
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as exc:
-            raise NeighbourhoodSourceError(
-                f"Failed to download ONSPD source {cleaned}: {exc}"
-            ) from exc
+        if cache_dir is not None:
+            digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+            cache_path = cache_dir / f"{digest}_{name}"
+            if cache_path.exists():
+                if cache_path.is_dir():
+                    raise NeighbourhoodSourceError(
+                        f"ONSPD cache destination is a directory: {cache_path}"
+                    )
+                try:
+                    _validate_remote_onspd_file(cache_path, str(cache_path))
+                except NeighbourhoodSourceError as exc:
+                    logger.warning(
+                        "Cached ONSPD archive %s is invalid (%s); evicting "
+                        "and re-fetching once from %s.",
+                        cache_path,
+                        exc,
+                        cleaned,
+                    )
+                    cache_path.unlink(missing_ok=True)
+                else:
+                    logger.info("Reusing cached ONSPD archive at %s", cache_path)
+                    return cache_path
+            return _fetch_stage_validate(cache_dir, cache_path, f".{digest}_")
+
+        dest_dir = staging_dir / "neighbourhood_onspd"
+        return _fetch_stage_validate(dest_dir, dest_dir / name, ".onspd_")
 
     local_path = Path(cleaned)
     if not local_path.is_file():
