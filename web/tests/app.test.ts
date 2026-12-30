@@ -1039,6 +1039,18 @@ describe("application routing and map interactions", () => {
     expect(banner.hidden).toBe(true);
     expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
 
+    // Touchscreens have no Escape key, but the Cancel button stays.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(pointer: coarse)",
+    }));
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner__text").textContent).toBe(
+      "Tap anywhere on the map to set your workplace",
+    );
+    el(".map-pick-banner__cancel").click();
+    expect(banner.hidden).toBe(true);
+    vi.stubGlobal("matchMedia", undefined);
+
     // Switch to two workplaces and verify labels and Cancel button.
     el(".couple-toggle input").click();
     await route();

@@ -1641,7 +1641,10 @@ function bootstrap(): void {
       : state.interactionMode === "drop_b"
         ? "Workplace B"
         : "Workplace A";
-    mapPickText.textContent = `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
+    // The banner's own Cancel button is enough on a touchscreen.
+    mapPickText.textContent = window.matchMedia?.("(pointer: coarse)").matches
+      ? `Tap anywhere on the map to set ${target}`
+      : `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
   }
 
   window.addEventListener("keydown", (event) => {
