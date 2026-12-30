@@ -752,16 +752,20 @@ def test_end_to_end_snapshot_and_cli_dispatch(
             str(walks_bin),
             "--output",
             str(tmp_path / "out2.bin"),
+            "--onspd-path",
+            str(onspd_csv),
             "--council-tax-source",
             str(corrupt_ods),
             "--no2-source",
             str(no2_csv),
             "--pm25-source",
             str(pm25_csv),
+            "--broadband-coverage-source",
+            str(cov_csv),
         ]
     )
     assert rc_bad == 2
-    assert "error:" in capsys.readouterr().err
+    assert "Could not parse Council Tax" in capsys.readouterr().err
 
     # Genuine missing local file -> exit 1 (OSError / FileNotFoundError).
     rc_missing = cli.main(
@@ -1265,3 +1269,269 @@ def test_local_corrupt_onspd_osm_and_ofcom_raise_value_error(
     bad_osm.write_text("not xml at all", encoding="utf-8")
     with pytest.raises(ValueError, match="Could not parse OSM"):
         extract_osm_amenities(bad_osm)
+
+
+def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> None:
+    """Ignore _uk/_oa false shards, filter __MACOSX, prefer non-res ZIPs."""
+    # Single UK/OA-suffixed postcode CSV must not be dropped as non-London.
+    uk_zip = tmp_path / "speeds_uk.zip"
+    with zipfile.ZipFile(uk_zip, "w") as zf:
+        zf.writestr(
+            "202607_fixed_postcode_performance_uk.csv",
+            "postcode,Median download speed (Mbit/s)\nSW4 7AB,250.0\n",
+        )
+    assert load_ofcom_broadband_performance(uk_zip) == {"SW47AB": pytest.approx(250.0)}
+
+    oa_zip = tmp_path / "coverage_oa.zip"
+    with zipfile.ZipFile(oa_zip, "w") as zf:
+        zf.writestr(
+            "202607_fixed_postcode_coverage_oa.csv",
+            "postcode,Gigabit availability (% premises)\nSW4 7AB,88.0\n",
+        )
+    assert load_ofcom_broadband_coverage(oa_zip) == {"SW47AB": pytest.approx(88.0)}
+
+    # Outer ZIP with __MACOSX AppleDouble entry and res vs non-res nested ZIPs.
+    res_buf = io.BytesIO()
+    with zipfile.ZipFile(res_buf, "w") as zf:
+        zf.writestr(
+            "postcode_res_files/202607_fixed_pc_coverage_res_SW.csv",
+            "postcode,Gigabit availability (% premises)\nSW4 7AB,12.0\n",
+        )
+    all_buf = io.BytesIO()
+    with zipfile.ZipFile(all_buf, "w") as zf:
+        zf.writestr(
+            "postcode_files/202607_fixed_pc_coverage_SW.csv",
+            "postcode,Gigabit availability (% premises)\nSW4 7AB,94.0\n",
+        )
+
+    outer_zip = tmp_path / "outer_priority.zip"
+    with zipfile.ZipFile(outer_zip, "w") as zf:
+        zf.writestr("__MACOSX/._202607_fixed_postcode_coverage.zip", b"not a zip")
+        zf.writestr("._202607_fixed_postcode_coverage.zip", b"not a zip")
+        # Deliberately put the residential ZIP first in archive order.
+        zf.writestr("202607_a_fixed_postcode_res_coverage.zip", res_buf.getvalue())
+        zf.writestr("202607_z_fixed_postcode_coverage.zip", all_buf.getvalue())
+
+    cov = load_ofcom_broadband_coverage(outer_zip)
+    assert cov == {"SW47AB": pytest.approx(94.0)}
+
+
+def test_council_tax_ods_header_rows_and_row_groups(tmp_path: Path) -> None:
+    """Parse ODS tables with table-header-rows and table-row-group wrappers."""
+    content_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+    xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body>
+    <office:spreadsheet>
+      <table:table table:name="Data_Billing">
+        <table:table-header-rows>
+          <table:table-row>
+            <table:table-cell><text:p>ONS Code</text:p></table:table-cell>
+            <table:table-cell><text:p>Authority</text:p></table:table-cell>
+            <table:table-cell><text:p>Band D</text:p></table:table-cell>
+          </table:table-row>
+        </table:table-header-rows>
+        <table:table-row-group>
+          <table:table-row>
+            <table:table-cell><text:p>E09000032</text:p></table:table-cell>
+            <table:table-cell><text:p>Wandsworth</text:p></table:table-cell>
+            <table:table-cell office:value-type="float" office:value="1028.40">
+              <text:p>1,028.40</text:p>
+            </table:table-cell>
+          </table:table-row>
+        </table:table-row-group>
+      </table:table>
+    </office:spreadsheet>
+  </office:body>
+</office:document-content>
+"""
+    ods_path = tmp_path / "grouped.ods"
+    with zipfile.ZipFile(ods_path, "w") as zf:
+        zf.writestr("content.xml", content_xml)
+    assert load_council_tax(ods_path) == {"Wandsworth": 1028}
+
+
+def test_tiny_positive_speed_and_pollutants_clamp_to_one(tmp_path: Path) -> None:
+    """Clamp tiny positive speeds and pollutants to 1 instead of 0 sentinel."""
+    target = _hex(51.4618, -0.1384)
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n",
+        encoding="utf-8",
+    )
+    perf_csv = tmp_path / "perf_tiny.csv"
+    perf_csv.write_text(
+        "postcode,Median download speed (Mbit/s)\nSW4 7AB,0.4\n",
+        encoding="utf-8",
+    )
+    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    x_coord, y_coord = to_osgb.transform(-0.1384, 51.4618)
+    no2_csv = _make_defra_csv(
+        tmp_path / "no2_tiny.csv", "no22024", [(1, x_coord, y_coord, "0.04")]
+    )
+    pm25_csv = _make_defra_csv(
+        tmp_path / "pm25_tiny.csv", "pm252024g", [(1, x_coord, y_coord, "0.03")]
+    )
+
+    tbl, stats = build_neighbourhood_table(
+        target_hexes=[target],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        osm_path=None,
+        no2_source=no2_csv,
+        pm25_source=pm25_csv,
+        broadband_coverage_source=None,
+        broadband_performance_source=perf_csv,
+    )
+    row = tbl.to_dataframe().row(0, named=True)
+    assert row["median_download_mbps"] == 1
+    assert row["no2_ugm3_x10"] == 1
+    assert row["pm25_ugm3_x10"] == 1
+    assert stats["broadband_hexes"] == 1
+    assert stats["air_quality_hexes"] == 1
+
+
+def test_cli_onspd_omission_rejects_explicit_and_warns_on_defaults(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject explicit ONSPD-dependent flags or warn on defaults."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    walks_bin = _make_walks_bin(tmp_path / "walks.bin", [_hex(51.4618, -0.1384)])
+    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    x_coord, y_coord = to_osgb.transform(-0.1384, 51.4618)
+    no2_csv = _make_defra_csv(
+        tmp_path / "no2.csv", "no22024", [(1, x_coord, y_coord, "20.0")]
+    )
+    pm25_csv = _make_defra_csv(
+        tmp_path / "pm25.csv", "pm252024g", [(1, x_coord, y_coord, "8.0")]
+    )
+
+    for flag in (
+        "--council-tax-source",
+        "--broadband-coverage-source",
+        "--broadband-performance-source",
+    ):
+        rc = cli.main(
+            [
+                "neighbourhood",
+                "build",
+                "--walks-bin",
+                str(walks_bin),
+                "--output",
+                str(tmp_path / "fail.bin"),
+                flag,
+                str(tmp_path / "dummy.csv"),
+                "--no2-source",
+                str(no2_csv),
+                "--pm25-source",
+                str(pm25_csv),
+            ]
+        )
+        assert rc == 2
+        err = capsys.readouterr().err
+        assert "--onspd-path" in err
+        assert flag in err
+
+    out_bin = tmp_path / "no_onspd.bin"
+    rc_ok = cli.main(
+        [
+            "neighbourhood",
+            "build",
+            "--walks-bin",
+            str(walks_bin),
+            "--output",
+            str(out_bin),
+            "--no2-source",
+            str(no2_csv),
+            "--pm25-source",
+            str(pm25_csv),
+        ]
+    )
+    assert rc_ok == 0
+    captured = capsys.readouterr()
+    assert "warning:" in captured.err
+    assert "--onspd-path" in captured.err
+    assert "borough" in captured.err
+    assert "council tax" in captured.err
+    assert "broadband" in captured.err
+    assert read_neighbourhood_bin(out_bin).num_hexes == 1
+
+
+def test_osm_gym_detection_whole_word_regex(tmp_path: Path) -> None:
+    """Exclude gymnastics clubs while matching gym/fitness/weightlifting."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="1" lat="51.5000" lon="-0.1000">
+    <tag k="leisure" v="sports_centre"/>
+    <tag k="sport" v="gymnastics"/>
+    <tag k="name" v="London Gymnastics Club"/>
+  </node>
+  <node id="2" lat="51.5010" lon="-0.1000">
+    <tag k="leisure" v="sports_centre"/>
+    <tag k="name" v="Camden Gym"/>
+  </node>
+  <node id="3" lat="51.5020" lon="-0.1000">
+    <tag k="leisure" v="sports_centre"/>
+    <tag k="sport" v="weightlifting"/>
+  </node>
+</osm>
+"""
+    osm_path = tmp_path / "gyms.osm"
+    osm_path.write_text(xml, encoding="utf-8")
+    amenities = extract_osm_amenities(osm_path)
+    assert len(amenities.gym_points) == 2
+    assert (51.5000, -0.1000) not in amenities.gym_points
+    assert (51.5010, -0.1000) in amenities.gym_points
+    assert (51.5020, -0.1000) in amenities.gym_points
+
+
+def test_archive_runtime_errors_and_source_error_passthrough(tmp_path: Path) -> None:
+    """Translate encrypted/unsupported ZIP RuntimeErrors; keep source err."""
+    # Craft a ZIP whose member header marks bit 0 (encrypted) so ZipFile.open
+    # raises RuntimeError("... is encrypted, password required ...").
+    raw_buf = io.BytesIO()
+    with zipfile.ZipFile(raw_buf, "w") as zf:
+        zf.writestr("coverage.csv", "postcode,Gigabit availability (% premises)\n")
+    raw_bytes = bytearray(raw_buf.getvalue())
+    # Set general purpose bit 0 (encrypted) in local header (offset 6)
+    # and central directory header (signature PK\x01\x02 + offset 8).
+    raw_bytes[6] |= 0x01
+    cd_offset = raw_bytes.index(b"PK\x01\x02")
+    raw_bytes[cd_offset + 8] |= 0x01
+
+    encrypted_zip = tmp_path / "encrypted.zip"
+    encrypted_zip.write_bytes(bytes(raw_bytes))
+
+    with pytest.raises(ValueError, match="Could not parse Ofcom coverage"):
+        load_ofcom_broadband_coverage(encrypted_zip)
+
+    enc_bytes = bytes(raw_bytes)
+    remote_enc = httpx.MockTransport(lambda _r: httpx.Response(200, content=enc_bytes))
+    with (
+        httpx.Client(transport=remote_enc) as client,
+        pytest.raises(NeighbourhoodSourceError, match="Could not parse Ofcom coverage"),
+    ):
+        load_ofcom_broadband_coverage(
+            "https://example.test/encrypted.zip", client=client
+        )
+
+    # NeighbourhoodSourceError from _load_source parser passes through.
+    dummy = tmp_path / "dummy.txt"
+    dummy.write_text("ok", encoding="utf-8")
+
+    def _raise_source_err(_path: Path) -> None:
+        raise NeighbourhoodSourceError("custom upstream error")
+
+    with pytest.raises(NeighbourhoodSourceError, match="^custom upstream error$"):
+        nb_mod._load_source(
+            dummy,
+            _raise_source_err,
+            fallback_name="dummy.txt",
+            label="Test",
+            cache_dir=None,
+            client=None,
+        )
