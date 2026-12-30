@@ -1198,4 +1198,75 @@ describe("ShortlistPanel", () => {
     vi.restoreAllMocks();
     panel.dispose();
   });
+
+  it("restores focus via onRestoreFocus only when swipe-dismissing with focus inside the drawer", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const makePointer = (
+      type: "pointerdown" | "pointermove" | "pointerup",
+      clientY: number,
+    ): PointerEvent =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 180,
+        clientY,
+        pointerId: 1,
+        pointerType: "touch",
+        button: 0,
+      });
+
+    const mobileChip = document.createElement("button");
+    const outsideBtn = document.createElement("button");
+    document.body.append(mobileChip, outsideBtn);
+
+    const onRestoreFocus = vi.fn(() => {
+      mobileChip.focus();
+      return true;
+    });
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onRestoreFocus,
+    });
+    panel.update(makeViewState({ cells: sampleCells() }));
+
+    const handle = host.querySelector<HTMLElement>(".shortlist-drawer__handle")!;
+    const header = host.querySelector<HTMLElement>(".shortlist-drawer__header")!;
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+    handle.style.display = "flex";
+
+    try {
+      // Focus inside drawer -> swipe dismiss restores focus to visible mobile chip.
+      panel.expand();
+      closeBtn.focus();
+      expect(document.activeElement).toBe(closeBtn);
+      header.dispatchEvent(makePointer("pointerdown", 300));
+      now += 40;
+      window.dispatchEvent(makePointer("pointermove", 370));
+      window.dispatchEvent(makePointer("pointerup", 370));
+      expect(panel.isExpanded()).toBe(false);
+      expect(onRestoreFocus).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(mobileChip);
+
+      // Focus outside drawer -> swipe dismiss does not steal focus.
+      onRestoreFocus.mockClear();
+      panel.expand();
+      outsideBtn.focus();
+      now += 100;
+      header.dispatchEvent(makePointer("pointerdown", 300));
+      now += 40;
+      window.dispatchEvent(makePointer("pointermove", 370));
+      window.dispatchEvent(makePointer("pointerup", 370));
+      expect(panel.isExpanded()).toBe(false);
+      expect(onRestoreFocus).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(outsideBtn);
+    } finally {
+      mobileChip.remove();
+      outsideBtn.remove();
+      vi.restoreAllMocks();
+      panel.dispose();
+    }
+  });
 });

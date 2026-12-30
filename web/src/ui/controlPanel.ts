@@ -916,6 +916,11 @@ export class ControlPanel {
       "aria-expanded",
       String(state.mobileSheetExpanded),
     );
+    if (state.mobileSheetExpanded) {
+      this.sheetToggleBtn.setAttribute("aria-label", "Collapse filters");
+    } else {
+      this.sheetToggleBtn.removeAttribute("aria-label");
+    }
     this.mobileSummaryEl.textContent = formatMobileSummary(state);
     const routingFailed = Boolean(state.routingError && !state.cells.length);
     if (state.loading) {

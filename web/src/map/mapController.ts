@@ -735,13 +735,10 @@ export class CommuteMapController {
   private mountBottomRightControls(compact: boolean): void {
     this.compactControls = compact;
     this.disconnectAttributionObserver();
-    if (
-      this.attributionControl &&
-      typeof this.map.removeControl === "function"
-    ) {
+    if (this.attributionControl) {
       this.map.removeControl(this.attributionControl);
     }
-    if (this.scaleControl && typeof this.map.removeControl === "function") {
+    if (this.scaleControl) {
       this.map.removeControl(this.scaleControl);
     }
 
@@ -788,11 +785,6 @@ export class CommuteMapController {
     if (this.collapseCompactAttributionOnce()) {
       return;
     }
-    if (typeof queueMicrotask === "function") {
-      queueMicrotask(() => {
-        this.collapseCompactAttributionOnce();
-      });
-    }
     if (typeof MutationObserver !== "undefined") {
       this.attributionObserver = new MutationObserver(() => {
         this.collapseCompactAttributionOnce();
@@ -804,12 +796,6 @@ export class CommuteMapController {
         attributeFilter: ["class", "open"],
       });
     }
-    this.map.once("style.load", () => {
-      this.collapseCompactAttributionOnce();
-    });
-    this.map.once("load", () => {
-      this.collapseCompactAttributionOnce();
-    });
   }
 
   private setupHexLayers(): void {

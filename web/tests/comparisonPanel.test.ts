@@ -935,4 +935,86 @@ describe("ComparisonPanel", () => {
       panel.dispose();
     }
   });
+
+  it("restores focus via onRestoreFocus only when swipe-dismissing with focus inside the tray", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const makePointer = (
+      type: "pointerdown" | "pointermove" | "pointerup",
+      clientY: number,
+    ): PointerEvent =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 180,
+        clientY,
+        pointerId: 1,
+        pointerType: "touch",
+        button: 0,
+      });
+
+    const root = document.createElement("aside");
+    const mobileChip = document.createElement("button");
+    const outsideBtn = document.createElement("button");
+    document.body.append(root, mobileChip, outsideBtn);
+
+    const onRestoreFocus = vi.fn(() => {
+      mobileChip.focus();
+      return true;
+    });
+    const onToggleOpen = vi.fn((open: boolean) => {
+      panel.update(makeViewState({ open }));
+    });
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen,
+      onRestoreFocus,
+    });
+
+    try {
+      panel.update(makeViewState({ open: true }));
+      const handle = root.querySelector<HTMLElement>(
+        ".comparison-tray__handle",
+      )!;
+      const header = root.querySelector<HTMLElement>(
+        ".comparison-tray__header",
+      )!;
+      const clearBtn = root.querySelector<HTMLButtonElement>(
+        ".comparison-tray__clear",
+      )!;
+      handle.style.display = "flex";
+
+      // Focus inside tray -> swipe dismiss restores focus to visible mobile chip.
+      clearBtn.focus();
+      expect(document.activeElement).toBe(clearBtn);
+      header.dispatchEvent(makePointer("pointerdown", 320));
+      now += 40;
+      window.dispatchEvent(makePointer("pointermove", 390));
+      window.dispatchEvent(makePointer("pointerup", 390));
+      expect(onToggleOpen).toHaveBeenLastCalledWith(false);
+      expect(onRestoreFocus).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(mobileChip);
+
+      // Focus outside tray -> swipe dismiss does not steal focus.
+      onRestoreFocus.mockClear();
+      panel.update(makeViewState({ open: true }));
+      outsideBtn.focus();
+      now += 100;
+      header.dispatchEvent(makePointer("pointerdown", 320));
+      now += 40;
+      window.dispatchEvent(makePointer("pointermove", 390));
+      window.dispatchEvent(makePointer("pointerup", 390));
+      expect(onToggleOpen).toHaveBeenLastCalledWith(false);
+      expect(onRestoreFocus).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(outsideBtn);
+    } finally {
+      root.remove();
+      mobileChip.remove();
+      outsideBtn.remove();
+      vi.restoreAllMocks();
+      panel.dispose();
+    }
+  });
 });

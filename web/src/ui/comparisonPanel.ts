@@ -444,7 +444,15 @@ export class ComparisonPanel {
         !this.root.hidden &&
         !this.trayEl.hidden &&
         window.getComputedStyle(this.handleBar).display !== "none",
-      onDismiss: () => this.handlers.onToggleOpen(false),
+      onDismiss: () => {
+        const active = document.activeElement;
+        const focusInside =
+          active instanceof Node && this.root.contains(active);
+        this.handlers.onToggleOpen(false);
+        if (focusInside && !this.root.hidden) {
+          this.focusToggle();
+        }
+      },
     });
 
     this.onWindowKeyDown = (event: KeyboardEvent) => {

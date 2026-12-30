@@ -369,7 +369,10 @@ export class ShortlistPanel {
         !this.root.hidden &&
         !this.drawerEl.hidden &&
         window.getComputedStyle(this.handleBar).display !== "none",
-      onDismiss: () => this.collapse(false),
+      onDismiss: () => {
+        const active = document.activeElement;
+        this.collapse(active instanceof Node && this.root.contains(active));
+      },
     });
 
     // Close an expanded drawer on Escape without clobbering unrelated window

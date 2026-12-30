@@ -2531,6 +2531,11 @@ select:focus-visible {
   }
 
   .mobile-search-slot .search-feedback {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 24;
     padding: 8px 12px;
     border-radius: 12px;
     background: rgba(255, 245, 243, 0.96);
@@ -3376,6 +3381,11 @@ select:focus-visible {
 
   .coverage-badge__pill {
     max-width: 100%;
+  }
+
+  .control-panel.control-panel--expanded {
+    max-height: calc(100vh - 108px);
+    max-height: calc(100dvh - 108px - env(safe-area-inset-top, 0px));
   }
 
   .shortlist-drawer,

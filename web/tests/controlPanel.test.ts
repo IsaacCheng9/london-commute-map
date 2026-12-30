@@ -758,6 +758,21 @@ describe("ControlPanel mobile bottom sheet", () => {
         /@media\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n\}\n/,
       );
       expect(shortHeightMatch?.[1]).not.toMatch(/padding:\s*8px 10px/);
+      expect(mobileMediaCss).toMatch(
+        /\.mobile-search-slot\s+\.search-feedback\s*\{[^}]*position:\s*absolute;[^}]*top:\s*calc\(100% \+ 6px\);[^}]*z-index:\s*24;/,
+      );
+      expect(stylesCss).toMatch(
+        /@media\s*\(max-width:\s*768px\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\.control-panel\.control-panel--expanded\s*\{[^}]*max-height:\s*calc\(100vh - 108px\);[^}]*max-height:\s*calc\(100dvh - 108px - env\(safe-area-inset-top,\s*0px\)\);/,
+      );
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        ".control-panel__mobile-toggle",
+      )!;
+      expect(toggleBtn.getAttribute("aria-label")).toBe("Collapse filters");
+      panel.update({ ...state, mobileSheetExpanded: false }, EMPTY_SUMMARY);
+      expect(toggleBtn.hasAttribute("aria-label")).toBe(false);
+      panel.update({ ...state, mobileSheetExpanded: true }, EMPTY_SUMMARY);
+      expect(toggleBtn.getAttribute("aria-label")).toBe("Collapse filters");
+
       const closeBtn = container.querySelector<HTMLButtonElement>(
         ".header-action-btn--close",
       )!;
