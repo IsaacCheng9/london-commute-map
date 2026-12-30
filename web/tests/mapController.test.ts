@@ -280,7 +280,9 @@ describe("CommuteMapController attribution and scale controls", () => {
       onPinDropped: vi.fn(),
     });
 
-    expect(queriedMedia).toContain("(max-width: 768px), (pointer: coarse)");
+    expect(queriedMedia).toContain(
+      "(max-width: 768px), (hover: none) and (pointer: coarse)",
+    );
     expect(mockState.attributionCalls).toEqual([{ compact: false }]);
     expect(mockState.scaleCalls).toEqual([{ maxWidth: 110, unit: "metric" }]);
 

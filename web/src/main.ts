@@ -589,7 +589,6 @@ function bootstrap(): void {
 
   const mobileTopChrome = document.createElement("div");
   mobileTopChrome.className = "mobile-top-chrome";
-  mobileTopChrome.setAttribute("aria-label", "Quick controls");
 
   const mobileSearchSlot = document.createElement("div");
   mobileSearchSlot.className = "mobile-search-slot";

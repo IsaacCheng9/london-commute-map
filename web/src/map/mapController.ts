@@ -44,7 +44,8 @@ const ROUTE_STOPS_LAYER_ID = "route-overlay-stops";
 
 const LONDON_CENTER: [number, number] = [-0.118, 51.515];
 const LONDON_ZOOM = 10.1;
-const COMPACT_CONTROLS_MEDIA_QUERY = "(max-width: 768px), (pointer: coarse)";
+const COMPACT_CONTROLS_MEDIA_QUERY =
+  "(max-width: 768px), (hover: none) and (pointer: coarse)";
 
 export type RoutePinSlot = "A" | "B";
 export type RouteLineKind = "transit" | "walk" | "transfer";

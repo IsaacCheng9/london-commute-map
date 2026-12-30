@@ -2415,6 +2415,14 @@ select:focus-visible {
     margin: 0;
   }
 
+  .app-shell:not(.app-shell--mobile-sheet-active):has(
+      .control-panel:not(.control-panel--expanded) .routing-error:not([hidden])
+    )
+    .map-canvas
+    .maplibregl-ctrl-bottom-right {
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
+
   .map-canvas .maplibregl-ctrl-scale {
     font-size: 10px;
     line-height: 1.2;
@@ -2869,6 +2877,10 @@ select:focus-visible {
 
   .control-panel:not(.control-panel--expanded) .routing-error:not([hidden]) {
     padding: 0 14px 10px;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    max-height: 58px;
+    overflow-y: auto;
   }
 
   .control-panel:not(.control-panel--expanded) .control-panel__body {
