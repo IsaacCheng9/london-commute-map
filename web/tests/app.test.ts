@@ -910,6 +910,79 @@ describe("application routing and map interactions", () => {
     expect(replaceSpy).toHaveBeenCalled();
   });
 
+  it("switches between Scheduled, P50 and P90 in area details, in place", async () => {
+    const explain = async () => {
+      const request = next("EXPLAIN_HEX");
+      const { h3Index, mode, trip, pinA, pinB, requestId } = request;
+      const explanation = engine.explainHex(h3Index, mode, trip, pinA, pinB);
+      await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      return mode;
+    };
+    const time = (mode: string) => el(`.horizon-stat[data-mode="${mode}"]`);
+    const pressed = () =>
+      [...document.querySelectorAll<HTMLElement>(".horizon-stat")]
+        .filter((stat) => stat.getAttribute("aria-pressed") === "true")
+        .map((stat) => stat.dataset.mode);
+    clickMap();
+    await explain();
+    expect(pressed()).toEqual(["p90"]);
+    el(".inspector-card__body").scrollTop = 40;
+
+    for (const mode of ["p50", "scheduled"]) {
+      time(mode).focus();
+      time(mode).click();
+      // Show the choice at once, and keep details open while routes load.
+      const check = () => {
+        expect(el("#inspector-card").hidden).toBe(false);
+        expect(pressed()).toEqual([mode]);
+        expect(document.activeElement).toBe(time(mode));
+        expect(el(".inspector-card__body").scrollTop).toBe(40);
+      };
+      check();
+      expect(window.location.search).toContain(`mode=${mode}`);
+      expect(kindsOfDay()).toContain(mode === "p50" ? "P50*" : "Scheduled*");
+      await route();
+      check();
+      expect(await explain()).toBe(mode);
+      check();
+    }
+
+    time("scheduled").click();
+    expect(requests).toHaveLength(0);
+
+    // Press again while the last choice is still loading its route. A redraw
+    // must also leave the boxes in place, or it would lose a click under way.
+    const p90 = time("p90");
+    time("p50").click();
+    await route();
+    p90.click();
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(pressed()).toEqual(["p90"]);
+    requests.length = 0;
+    time("p50").click();
+    await route();
+    await explain();
+    expect(time("p90")).toBe(p90);
+  });
+
+  it("colours the map for the chosen view even if its search fails", async () => {
+    el(".horizon-pill:first-child").click();
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ERROR",
+      requestId: payload.requestId,
+      message: "Routing failed",
+    });
+    const { activeMins, scheduledMins, p90Mins } = features()[0]!.properties;
+    expect(scheduledMins).not.toBe(p90Mins);
+    expect(activeMins).toBe(scheduledMins);
+
+    // Those areas are out of date, so the next change starts with none.
+    el(".horizon-pill:nth-child(2)").click();
+    expect(features()).toHaveLength(0);
+    expect(el("#control-panel").textContent).toContain("Updating");
+  });
+
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
     vi.resetModules();
     requests.length = 0;

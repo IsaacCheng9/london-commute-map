@@ -324,6 +324,30 @@ describe("attachSheetSwipeDismiss", () => {
       }
     });
 
+    it("moves from the time buttons, but not from other buttons", () => {
+      const { bodyEl, isTall } = mountTallSheet();
+      for (const [className, moves] of [
+        ["listing-pill", false],
+        ["horizon-stat", true],
+      ] as const) {
+        const button = document.createElement("button");
+        const onClick = vi.fn();
+        button.addEventListener("click", onClick);
+        button.className = className;
+        bodyEl.replaceChildren(button);
+        drag(button, [400, 340], 200);
+        expect(isTall()).toBe(moves);
+        // A mouse lets go over the same button, as the sheet moved with it.
+        const click = () =>
+          button.dispatchEvent(new MouseEvent("click", { detail: 1 }));
+        click();
+        expect(onClick).toHaveBeenCalledTimes(moves ? 0 : 1);
+        drag(button, [400, 400]);
+        click();
+        expect(onClick).toHaveBeenCalledTimes(moves ? 1 : 2);
+      }
+    });
+
     it("follows the finger between both heights, then slides down", () => {
       const { sheetEl, headerEl, isTall } = mountTallSheet();
       headerEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 400 }));

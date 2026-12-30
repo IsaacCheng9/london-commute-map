@@ -952,9 +952,9 @@ describe("quick trips in the app", () => {
     });
 
     it.each([
-      ["station access", '[data-access-mode="cycle"]'],
-      ["view", ".horizon-pill:not(.is-active)"],
-    ])("drops trips timed before a change of %s", async (_name, change) => {
+      ["station access", '[data-access-mode="cycle"]', true],
+      ["view", ".horizon-pill:not(.is-active)", false],
+    ])("drops trips timed before a change of %s", async (_name, change, hides) => {
       await start();
       press(hexB);
       await answerAll("QUICK_TRIPS");
@@ -963,7 +963,7 @@ describe("quick trips in the app", () => {
       // The worker finishes the old trips before it sees the change.
       requests.unshift(...stale);
       await answerAll("COMPUTE_ISOCHRONE");
-      expect(el("#inspector-card").hidden).toBe(true);
+      expect(el("#inspector-card").hidden).toBe(hides);
       await answerAll("QUICK_TRIPS");
       expect(line()).toBe(timing);
       await answerAll();

@@ -257,6 +257,25 @@ export class HexInspectorCard {
   /** Keep this in the body for good, so redrawing never interrupts typing. */
   private readonly listingRent: ListingRentField;
   private readonly body = document.createElement("div");
+  /** Keep these in the body too, so redrawing never loses a press or focus. */
+  private readonly times = document.createElement("section");
+  private readonly timeButtons = RELIABILITY_MODES.map((mode) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "horizon-stat";
+    button.dataset.mode = mode;
+    const label = document.createElement("span");
+    label.className = "horizon-stat__label";
+    label.textContent = formatReliabilityLabel(mode);
+    label.dataset.hint = hints[mode];
+    const mins = document.createElement("strong");
+    mins.className = "horizon-stat__value";
+    const delta = document.createElement("span");
+    delta.className = "horizon-stat__delta";
+    button.append(label, mins, delta);
+    button.addEventListener("click", () => this.onModeChange?.(mode));
+    return { mode, button, mins, delta };
+  });
   /** What had the focus in the rent field when details were hidden. */
   private rentFocus: HTMLElement | undefined;
   private readonly openFolds = readOpenFolds();
@@ -270,12 +289,18 @@ export class HexInspectorCard {
     private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
     private readonly homeActions?: InspectorHomeActions,
     onListingRent?: (h3Index: string, gbp: number | null) => void,
+    private readonly onModeChange?: (mode: ReliabilityMode) => void,
   ) {
     this.listingRent = new ListingRentField((gbp) =>
       onListingRent?.(this.h3Index, gbp),
     );
     this.body.className = "inspector-card__body";
-    this.body.append(this.listingRent.root);
+    this.times.className = "inspector-section";
+    const grid = document.createElement("div");
+    grid.className = "horizon-grid";
+    grid.append(...this.timeButtons.map(({ button }) => button));
+    this.times.append(document.createElement("h3"), grid);
+    this.body.append(this.times, this.listingRent.root);
     this.schoolTrigger = schoolTrigger;
     this.root = container;
     this.onClose = onClose;
@@ -379,6 +404,19 @@ export class HexInspectorCard {
       next.closest(".fold")!.querySelector(".fold__line")!.textContent;
     current.replaceChildren(...next.children);
     return true;
+  }
+
+  /** Return whether this area's details are on screen. */
+  public shows(h3Index: string | null): boolean {
+    return !this.root.hidden && this.h3Index === h3Index;
+  }
+
+  /** Mark the chosen commute time in place. */
+  public setMode(chosen: ReliabilityMode): void {
+    for (const { mode, button } of this.timeButtons) {
+      button.classList.toggle("is-active", mode === chosen);
+      button.setAttribute("aria-pressed", String(mode === chosen));
+    }
   }
 
   /** Update the school figure in place, keeping the scroll position. */
@@ -590,8 +628,6 @@ export class HexInspectorCard {
     header.append(titleBlock, actions);
 
     // 4-Horizon Badges
-    const horizonSection = document.createElement("section");
-    horizonSection.className = "inspector-section";
     const horizonTitle = document.createElement("h3");
     horizonTitle.className = "inspector-section__title";
     const weekdaySuffix =
@@ -606,28 +642,9 @@ export class HexInspectorCard {
           : "";
     horizonTitle.textContent = `Commute Times (Weekday ${trip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
 
-    const grid = document.createElement("div");
-    grid.className = "horizon-grid";
-
-    for (const mode of RELIABILITY_MODES) {
+    for (const { mode, mins, delta } of this.timeButtons) {
       const value = getExplanationMinutes(explanation, mode);
-      const card = document.createElement("div");
-      card.className = "horizon-stat";
-      if (mode === activeMode) {
-        card.classList.add("is-active");
-      }
-
-      const label = document.createElement("span");
-      label.className = "horizon-stat__label";
-      label.textContent = formatReliabilityLabel(mode);
-      label.dataset.hint = hints[mode];
-
-      const mins = document.createElement("strong");
-      mins.className = "horizon-stat__value";
       mins.textContent = formatMinutes(value);
-
-      const delta = document.createElement("span");
-      delta.className = "horizon-stat__delta";
       if (
         mode !== "scheduled" &&
         value !== null &&
@@ -641,15 +658,13 @@ export class HexInspectorCard {
       } else {
         delta.textContent = mode === "scheduled" ? "Timetable" : "\u2014";
       }
-
-      card.append(label, mins, delta);
-      grid.appendChild(card);
     }
+    this.setMode(activeMode);
 
     if (RELIABILITY_MODES.some((mode) => getExplanationMinutes(explanation, mode) !== null)) {
       explain(horizonTitle, notes.times);
     }
-    horizonSection.append(horizonTitle, grid);
+    this.times.firstElementChild!.replaceWith(horizonTitle);
 
     const homeLine = document.createElement("div");
     homeLine.className = "home-line";
@@ -935,9 +950,9 @@ export class HexInspectorCard {
 
     const rentField = this.listingRent.root;
     for (const old of [...this.body.children]) {
-      if (old !== rentField) old.remove();
+      if (old !== rentField && old !== this.times) old.remove();
     }
-    rentField.before(horizonSection, homeLine, costSection);
+    rentField.before(homeLine, costSection);
     rentField.after(...sections);
 
     for (const old of [...this.root.children]) {
