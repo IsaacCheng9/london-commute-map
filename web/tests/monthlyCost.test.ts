@@ -853,7 +853,15 @@ describe("off-peak fares and railcards", () => {
     const legs = [leg("Victoria", "Brixton")];
     expect(daily(legs, {})).toBe(6.7);
     expect(daily([leg("Brixton", "Victoria")], { homebound: true })).toBe(6.7);
-    // It does not apply to trips that stay in Zone 1.
+    // Homes on the edge count too, but only if the trip goes through Zone 1.
+    const vauxhall = (work: string, via: string[]) => [
+      leg("Vauxhall", work, via),
+    ];
+    expect(daily(vauxhall("Canary Wharf", ["Waterloo"]), {})).toBe(6.7);
+    expect(daily(vauxhall("Stockwell", []), {})).toBe(4.6);
+    // Nor does it apply to trips that start on the edge of Zone 1, or stay in
+    // Zone 1.
+    expect(daily([leg("Green Park", "Vauxhall", ["Victoria"])], {})).toBe(6.2);
     expect(daily([leg("Victoria", "Green Park")], {})).toBe(6.2);
   });
 
@@ -931,6 +939,21 @@ describe("off-peak fares and railcards", () => {
 });
 
 describe("getTravelCost with two workplaces", () => {
+  it("times each trip with the walk at its own workplace", () => {
+    // Leaving at 18:50, only a walk of 10 minutes or more reaches 19:00.
+    const times = { ...DEFAULT_COMMUTE_TIMES, eveningDepartMins: 1130 };
+    const cost = (pinAOfficeWalkMins: number, pinBOfficeWalkMins: number) =>
+      getTravelCost(
+        { ...TWO_WORKPLACES, pinAOfficeWalkMins, pinBOfficeWalkMins },
+        true,
+        { times },
+      ).gbp;
+    // An off-peak trip home saves 0.50 a day for A and 0.10 for B.
+    expect(cost(0, 0)).toBeCloseTo(156 + 99.67);
+    expect(cost(10, 0)).toBeCloseTo(145.17 + 99.67);
+    expect(cost(0, 10)).toBeCloseTo(156 + 97.5);
+  });
+
   it("counts the walk at each workplace and uses the same railcard", () => {
     const times = {
       ...DEFAULT_COMMUTE_TIMES,

@@ -218,9 +218,21 @@ function isPeak(mins: number): boolean {
   return (mins >= 390 && mins < 570) || (mins >= 960 && mins < 1140);
 }
 
-/** Return whether a trip home goes from outside Zone 1 to inside it. */
-function endsInZone1(from: string, to: string): boolean {
-  return !getFareZone(from)!.startsWith("1") && getFareZone(to) === "1";
+/**
+ * Return whether a trip home comes into Zone 1 from outside, so it has no
+ * evening peak. It can end on the edge, such as at Vauxhall, if it goes through
+ * Zone 1 on the way.
+ */
+function comesIntoZone1(
+  rides: readonly RailRide[],
+  work: string,
+  home: string,
+): boolean {
+  return (
+    !getFareZone(work)!.startsWith("1") &&
+    getFareZone(home)!.startsWith("1") &&
+    rides.some((ride) => ride.stops.some((stop) => getFareZone(stop) === "1"))
+  );
 }
 
 export interface RouteCostOptions extends Partial<TravelOptions> {
@@ -357,7 +369,7 @@ export function getRouteTravelCost(
       const { morning, evening } = getStarts(journey);
       for (const offPeak of [
         !isPeak(morning),
-        !isPeak(evening) || endsInZone1(work, home),
+        !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
       ]) {
         const gbp = getRailFareGbp(journey.rides, offPeak);
         if (typeof gbp === "string") return { gbp: null, note: gbp };
