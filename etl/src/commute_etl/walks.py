@@ -8,7 +8,7 @@ import struct
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -104,6 +104,22 @@ CONDITIONAL_CYCLE_HIGHWAYS: frozenset[str] = frozenset(
     }
 )
 
+# Most homes front these streets. Footpaths, tracks and service roads often cross
+# parks and depots, so ignore them in a cell with this many points on streets.
+_STREET_HIGHWAYS: frozenset[str] = frozenset(
+    {
+        "living_street",
+        "pedestrian",
+        "primary",
+        "residential",
+        "secondary",
+        "tertiary",
+        "trunk",
+        "unclassified",
+    }
+)
+_MIN_STREET_NODES = 3
+
 _FORBIDDEN_ACCESS_VALUES: frozenset[str] = frozenset({"no", "private"})
 _PERMITTED_FOOT_VALUES: frozenset[str] = frozenset({"yes", "designated", "permissive"})
 _RESTRICTED_FOOT_ALLOW_VALUES: frozenset[str] = frozenset(
@@ -150,11 +166,13 @@ class WalkGraph:
             (neighbor_node_id, travel_seconds) pairs (symmetric in walk mode;
             directed and reversed from direction of travel in cycle mode).
         ways_parsed: Count of routable OSM ways contributing edges.
+        street_nodes: OSM node IDs on the kinds of street that most homes front.
     """
 
     coords: dict[int, tuple[float, float]]
     adj: dict[int, list[tuple[int, float]]]
     ways_parsed: int
+    street_nodes: Set[int] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,6 +527,7 @@ class _WalkGraphHandler(osmium.SimpleHandler):
         self._seen_way_ids: set[int] | None = set() if deduplicate_ways else None
         self.coords: dict[int, tuple[float, float]] = {}
         self.adj: dict[int, list[tuple[int, float]]] = {}
+        self.street_nodes: set[int] = set()
         self.ways_parsed = 0
 
     def _add_directed_edge(self, u: int, v: int, edge_s: float) -> bool:
@@ -547,6 +566,9 @@ class _WalkGraphHandler(osmium.SimpleHandler):
             multiplier = (
                 self._steps_penalty if w.tags.get("highway") == "steps" else 1.0
             )
+
+        if w.tags.get("highway") in _STREET_HIGHWAYS:
+            self.street_nodes.update(node.ref for node in w.nodes)
 
         has_segment = False
 
@@ -700,6 +722,7 @@ def extract_walk_graph(
         coords=handler.coords,
         adj=handler.adj,
         ways_parsed=handler.ways_parsed,
+        street_nodes=handler.street_nodes,
     )
 
 
@@ -1031,9 +1054,10 @@ def compute_walks_table(
     such node nearby uses the nearest node of any kind. Then runs
     bounded Dijkstra up to max_walk_mins including snap time and any fixed
     access overhead (e.g. bike locking/unlocking), and gives each H3
-    Resolution-9 cell the median access time of its nodes. Nodes past the
-    cutoff count towards the median, so a cell is left out when fewer than
-    half of its nodes are within it. A station's own H3 cell is always
+    Resolution-9 cell the median access time of its nodes, or only of those on
+    streets that homes front when it has at least 3. Nodes past the cutoff
+    count towards the median, so a cell is left out when fewer than half of
+    its nodes are within it. A station's own H3 cell is always
     included and, in 'walk' mode, never further than any other.
 
     Args:
@@ -1102,7 +1126,13 @@ def compute_walks_table(
     # Count the connected streets in each cell once, so that a search can tell
     # how many it did not reach.
     node_cells = {node_id: node_cell(node_id) for node_id in main_nodes}
-    main_counts = Counter(node_cells.values())
+    street_counts = Counter(node_cells[n] for n in main_nodes & graph.street_nodes)
+    street_cells = {c for c, n in street_counts.items() if n >= _MIN_STREET_NODES}
+    main_counts = Counter(
+        cell
+        for node_id, cell in node_cells.items()
+        if cell not in street_cells or node_id in graph.street_nodes
+    )
     per_station_hex_mins: list[dict[int, int]] = []
     all_hexes: set[int] = set()
     snapped_stations = 0
@@ -1132,16 +1162,20 @@ def compute_walks_table(
                 initial_secs,
                 max_walk_secs,
             )
+            # Paths cut off from the main streets never reach them, so those
+            # streets say nothing about how far the walk is.
+            on_main = snap_node in main_nodes
+            counts = main_counts if on_main else Counter()
+            streets_only = street_cells if on_main else set()
             cell_secs: dict[int, list[float]] = {}
             for node_id, secs in reached.items():
                 cell_int = node_cells.get(node_id)
                 if cell_int is None:
                     cell_int = node_cells[node_id] = node_cell(node_id)
+                if cell_int in streets_only and node_id not in graph.street_nodes:
+                    continue
                 cell_secs.setdefault(cell_int, []).append(secs)
 
-            # Paths cut off from the main streets never reach them, so those
-            # streets say nothing about how far the walk is.
-            counts = main_counts if snap_node in main_nodes else Counter()
             for cell_int, times in cell_secs.items():
                 # Use the typical street. The closest corner would make homes
                 # look about three minutes nearer than they are, and a single

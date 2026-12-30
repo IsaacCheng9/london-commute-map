@@ -175,6 +175,37 @@ class TestOsmExtraction:
         assert dict(graph.adj[2])[1] == pytest.approx(adj_1[2])
         assert dict(graph.adj[3])[1] == pytest.approx(adj_1[3])
 
+    @pytest.mark.parametrize("access_mode", ["walk", "cycle"])
+    def test_extract_walk_graph_marks_streets_that_homes_front(
+        self,
+        tmp_path: Path,
+        access_mode: walks.AccessMode,
+    ) -> None:
+        """Mark usable streets, but not tracks, service roads or private ones."""
+        ways = [
+            ("residential", ""),
+            ("primary", ""),
+            ("service", ""),
+            ("track", ""),
+            ("residential", '<tag k="access" v="private"/>'),
+        ]
+        body = "".join(
+            f"""
+            <node id="{i}" lat="51.53" lon="-0.12{i}"/>
+            <node id="{i + 10}" lat="51.54" lon="-0.12{i}"/>
+            <way id="{i}">
+              <nd ref="{i}"/><nd ref="{i + 10}"/>
+              <tag k="highway" v="{highway}"/>{access}
+            </way>"""
+            for i, (highway, access) in enumerate(ways, 1)
+        )
+        osm_path = _write_osm_xml(tmp_path / "streets.osm", body)
+
+        graph = walks.extract_walk_graph(osm_path, access_mode=access_mode)
+
+        assert graph.street_nodes == {1, 11, 2, 12}
+        assert set(graph.coords) == {1, 11, 2, 12, 3, 13, 4, 14}
+
     def test_extract_walk_graph_breaks_chain_on_missing_node(
         self,
         tmp_path: Path,
@@ -407,6 +438,7 @@ class TestDijkstraAndH3Projection:
     def _mins_to_streets(
         street_secs: Sequence[float],
         *,
+        front_homes: int = 0,
         unlinked: int = 0,
         isolated_station: bool = False,
     ) -> int | None:
@@ -414,6 +446,8 @@ class TestDijkstraAndH3Projection:
 
         Args:
             street_secs: Seconds from the station to each street in the cell.
+            front_homes: How many of the last of them are streets that homes
+                front, rather than footpaths.
             unlinked: Paths to add to the cell that no street leads to.
             isolated_station: Whether the station only has a separate path to
                 the first street, as at Heathrow.
@@ -433,7 +467,13 @@ class TestDijkstraAndH3Projection:
             others = range(2, len(street_secs) + 1)
             adj = {0: adj[0][:1], 1: adj[1]}
             adj |= {i: [(j, 1.0) for j in others if j != i] for i in others}
-        graph = walks.WalkGraph(coords=coords, adj=adj, ways_parsed=1)
+        last = len(street_secs) + 1
+        graph = walks.WalkGraph(
+            coords=coords,
+            adj=adj,
+            ways_parsed=1,
+            street_nodes=frozenset(range(last - front_homes, last)),
+        )
         table = walks.compute_walks_table(graph, [walks.Station(0, *station)]).table
         cell = h3.str_to_int(h3.latlng_to_cell(lat, lon, 9))
         assert {h3.latlng_to_cell(*coords[i], 9) for i in coords if i} == {
@@ -445,6 +485,16 @@ class TestDijkstraAndH3Projection:
         """Use the median street, whichever one is closest or in the middle."""
         # The first is nearest the middle, but is a long way round.
         assert self._mins_to_streets([1560, 240, 660, 720, 780]) == 12
+
+    def test_footpaths_do_not_outvote_streets_that_homes_front(self) -> None:
+        """Use only the streets once a cell has three points on them."""
+        park_paths = [1800, 1860, 1920, 1980, 2040]
+        assert self._mins_to_streets([*park_paths, 660, 720], front_homes=2) == 31
+        secs = [*park_paths, 660, 720, 780]
+        assert self._mins_to_streets(secs, front_homes=3) == 12
+        # Homes past the limit are too far, however close the paths are.
+        secs = [600, 600, 600, 600, 2760, 2820, 2880]
+        assert self._mins_to_streets(secs, front_homes=3) is None
 
     def test_streets_past_the_limit_count_towards_the_median(self) -> None:
         """Drop a cell once most of its streets are over 45 minutes away."""
@@ -461,6 +511,9 @@ class TestDijkstraAndH3Projection:
         """Leave out streets that a station's separate paths never join."""
         streets = [600, 0, 0, 0, 0]
         assert self._mins_to_streets(streets, isolated_station=True) == 10
+        assert (
+            self._mins_to_streets(streets, front_homes=4, isolated_station=True) == 10
+        )
 
     def test_station_cell_has_its_own_walk_but_stays_the_closest(self) -> None:
         """Count the walk in a station's cell, below any other when walking."""
