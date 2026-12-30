@@ -179,6 +179,8 @@ export function stationKey(name: string): string {
     key = name
       .toLowerCase()
       .replace(/^london (?=fenchurch|waterloo)/, "")
+      // Two stations further out share these names, so keep their counties.
+      .replace(/^(rainham|st\.? margarets) \((kent|herts)\)/, "$1 $2")
       .replace(/(\s*\([^()]*\))+$/, "")
       .replace(/ dlr$/, "")
       .replaceAll("&", "and")

@@ -243,8 +243,7 @@ describe("getRouteTravelCost with National Rail", () => {
     ["Heathrow Express: Heathrow Terminal 5; Paddington", "Special fares apply on the Heathrow Express"],
     ["Southeastern: Stratford International; King's Cross St Pancras", "Special fares apply on high-speed trains"],
     ["Gatwick Express: Gatwick Airport (Gatwick Express); Victoria", "Special fares apply on the Gatwick Express"],
-    ["Southern: Gatwick Airport (Southern); Victoria", "Gatwick Airport is outside Zones 1-9"],
-    ["Southeastern: Dartford; London Bridge", "Fare not confirmed for Dartford"],
+    ["South Western Railway: Guildford; Waterloo", "Fare not known, as Guildford has no contactless"],
     ["New Railway: Balham; Victoria", "Fares not confirmed for New Railway"],
   ])("gives a plain reason for no price on %s", (route, note) => {
     // Check from London too, because the reason must not depend on direction.

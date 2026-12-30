@@ -27,6 +27,12 @@ import {
   type RailRide,
 } from "./nationalRailFares";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
+import {
+  getHomeZone,
+  getOuterFare,
+  getOuterTravelCost,
+  type OuterFare,
+} from "./outerFares";
 import { applyRailcard, DEFAULT_RAILCARD, type Railcard } from "./railcard";
 import type { TravelOptions } from "./travelMenus";
 
@@ -308,7 +314,15 @@ export function getRouteTravelCost(
 
   // Changing trains keeps one fare going, but a bus or tram ride in between
   // starts another, and so does a walk to a station that TfL does not link.
-  const railJourneys: { rides: RailRide[]; start: number; end: number }[] = [];
+  const railJourneys: {
+    rides: RailRide[];
+    start: number;
+    end: number;
+    /** Why zone fares do not apply, if they do not. */
+    problem?: string;
+    /** Fare that replaces them, if there is one. */
+    outer?: OuterFare;
+  }[] = [];
   let lastRide: RailRide | undefined;
   const busRides: { start: number; end: number }[] = [];
   // Walks have no departure time, so count back from the first timed ride.
@@ -356,21 +370,28 @@ export function getRouteTravelCost(
         const zone = getFareZone(stop);
         // Leave the platform out of a name such as "Woking (Southern)".
         const name = stop.replace(/ \([^()]*\)$/, "");
-        if (zone === undefined) {
-          return { gbp: null, note: `Zone not known for ${name}` };
-        }
-        if (zone === OUTSIDE_ZONES) {
-          return { gbp: null, note: `${name} is outside Zones 1-9` };
-        }
-        const exception = getFareException(leg.mode, name, zone);
-        if (exception) return { gbp: null, note: exception };
+        const problem =
+          zone === undefined
+            ? `Zone not known for ${name}`
+            : zone === OUTSIDE_ZONES
+              ? `${name} is outside Zones 1-9`
+              : getFareException(leg.mode, name, zone);
+        if (problem) journey.problem ??= problem;
       }
     }
+  }
+  for (const journey of railJourneys) {
+    if (!journey.problem) continue;
+    const outer = getOuterFare(journey.rides, homebound) ?? journey.problem;
+    if (typeof outer === "string") return { gbp: null, note: outer };
+    journey.outer = outer;
   }
 
   const railZones = railJourneys
     .flatMap((journey) => journey.rides)
-    .flatMap((ride) => ride.stops.map((stop) => getFareZone(stop)!));
+    .flatMap((ride) =>
+      ride.stops.map((stop) => getHomeZone(stop) ?? OUTSIDE_ZONES),
+    );
   const paidFor: string[] = (["bus", "tram"] as const).filter((mode) =>
     rides.some((leg) => leg.mode === mode),
   );
@@ -404,6 +425,16 @@ export function getRouteTravelCost(
       ] as const;
       const [work, home] = homebound ? ends : [ends[1], ends[0]];
       const { morning, evening } = getStarts(journey);
+      if (journey.outer) {
+        const { peak, offPeak, eveningPeak } = journey.outer;
+        for (const isDear of [
+          isPeak(morning),
+          isPeak(evening) && eveningPeak,
+        ]) {
+          trainFares.push({ gbp: isDear ? peak : offPeak, offPeak: !isDear });
+        }
+        continue;
+      }
       for (const offPeak of [
         !isPeak(morning),
         !isPeak(evening) || comesIntoZone1(journey.rides, work, home),
@@ -412,6 +443,15 @@ export function getRouteTravelCost(
         if (typeof gbp === "string") return { gbp: null, note: gbp };
         trainFares.push({ gbp, offPeak });
       }
+    }
+    if (railZones.includes(OUTSIDE_ZONES)) {
+      return getOuterTravelCost({
+        journeys: railJourneys.map((journey) => journey.rides),
+        trainFares,
+        busFares,
+        officeDays,
+        railcard,
+      });
     }
     // Any Travelcard covers buses, but trams need at least one of Zones 3-6.
     const card = getCheapestRange(
@@ -605,7 +645,7 @@ export function formatHomeZone(exp: HexExplanation): string | null {
       .filter((leg) => leg.mode === undefined)
       .map((leg) => (leg.fromStop === name ? leg.toStop : leg.fromStop)),
   ]
-    .map(getFareZone)
+    .map(getHomeZone)
     .find((found) => found !== undefined);
   if (zone === undefined) return null;
   return zone === OUTSIDE_ZONES ? "Outside Zones 1-9" : `Zone ${zone}`;
