@@ -30,6 +30,7 @@ import { formatHousing } from "./housing";
 import type { Railcard } from "./railcard";
 import {
   attachSheetSwipeDismiss,
+  createSheetHandle,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 
@@ -626,7 +627,7 @@ export class ShortlistPanel {
   private view: ShortlistPanelViewState | null = null;
   private copyMdFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private copyMdFeedbackSeq = 0;
-  private readonly handleBar: HTMLDivElement;
+  private readonly handleBar: HTMLButtonElement;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
@@ -668,12 +669,7 @@ export class ShortlistPanel {
     this.drawerEl.setAttribute("aria-label", "Top areas");
     this.drawerEl.hidden = true;
 
-    this.handleBar = document.createElement("div");
-    this.handleBar.className = "sheet-handle shortlist-drawer__handle";
-    this.handleBar.setAttribute("aria-hidden", "true");
-    const handlePill = document.createElement("span");
-    handlePill.className = "mobile-handle";
-    this.handleBar.append(handlePill);
+    this.handleBar = createSheetHandle("sheet-handle shortlist-drawer__handle");
 
     const header = document.createElement("header");
     header.className = "shortlist-drawer__header";
@@ -958,12 +954,12 @@ export class ShortlistPanel {
 
     this.sheetSwipe = attachSheetSwipeDismiss({
       sheetEl: this.drawerEl,
+      handleEl: this.handleBar,
       headerSelector: ".shortlist-drawer__handle, .shortlist-drawer__header",
       isActive: () =>
         this.expanded &&
         !this.root.hidden &&
-        !this.drawerEl.hidden &&
-        window.getComputedStyle(this.handleBar).display !== "none",
+        !this.drawerEl.hidden,
       onDismiss: () => {
         const active = document.activeElement;
         this.collapse(active instanceof Node && this.root.contains(active));
@@ -1043,7 +1039,7 @@ export class ShortlistPanel {
   }
 
   public collapse(restoreFocus = false): void {
-    this.sheetSwipe.clearDrag();
+    this.sheetSwipe.reset();
     if (!this.expanded) {
       return;
     }

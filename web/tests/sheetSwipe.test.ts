@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { attachSheetSwipeDismiss } from "../src/ui/sheetSwipe";
+import {
+  attachSheetSwipeDismiss,
+  createSheetHandle,
+} from "../src/ui/sheetSwipe";
 
 function pointerEvent(
   type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
@@ -84,25 +87,31 @@ function withNoPointerEvents(fn: () => void): void {
   }
 }
 
-function mountSheet(options?: { readonly isActive?: () => boolean }) {
+/** Mount a sheet whose content limits it to the given heights. */
+function mountSheet({ low, tall } = { low: 0, tall: 0 }) {
   const sheetEl = document.createElement("aside");
+  Object.defineProperty(sheetEl, "offsetHeight", {
+    get: () => (sheetEl.classList.contains("sheet--tall") ? tall : low),
+  });
+  const handleEl = createSheetHandle("sheet__handle");
   const headerEl = document.createElement("div");
   headerEl.className = "sheet__header";
   const bodyEl = document.createElement("div");
   bodyEl.className = "sheet__body";
-  sheetEl.append(headerEl, bodyEl);
+  sheetEl.append(handleEl, headerEl, bodyEl);
   document.body.appendChild(sheetEl);
 
   const onDismiss = vi.fn();
   const handle = attachSheetSwipeDismiss({
     sheetEl,
+    handleEl,
     headerSelector: ".sheet__header",
     bodySelector: ".sheet__body",
-    isActive: options?.isActive ?? (() => true),
+    isActive: () => true,
     onDismiss,
   });
 
-  return { sheetEl, headerEl, bodyEl, onDismiss, handle };
+  return { sheetEl, handleEl, headerEl, bodyEl, onDismiss, handle };
 }
 
 describe("attachSheetSwipeDismiss", () => {
@@ -163,9 +172,9 @@ describe("attachSheetSwipeDismiss", () => {
     const headerDown = dispatchTouch(headerEl, "touchmove", { clientY: 304 });
     expect(headerDown.defaultPrevented).toBe(true);
 
-    // Upward or horizontal-dominant touchmove is not prevented.
+    // Upward drags move the sheet too, but sideways ones are left alone.
     const headerUp = dispatchTouch(headerEl, "touchmove", { clientY: 292 });
-    expect(headerUp.defaultPrevented).toBe(false);
+    expect(headerUp.defaultPrevented).toBe(true);
     const headerHorizontal = dispatchTouch(headerEl, "touchmove", {
       clientX: 190,
       clientY: 304,
@@ -245,5 +254,129 @@ describe("attachSheetSwipeDismiss", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
 
     handle.destroy();
+  });
+
+  describe("with room to grow", () => {
+    let now = 0;
+
+    /** Drag through the given heights on the screen, 200ms apart by default. */
+    function drag(from: Element, ys: number[], stepMs = 200): void {
+      const [first, ...rest] = ys;
+      from.dispatchEvent(pointerEvent("pointerdown", { clientY: first! }));
+      for (const clientY of rest) {
+        now += stepMs;
+        window.dispatchEvent(pointerEvent("pointermove", { clientY }));
+      }
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: ys.at(-1)! }));
+    }
+
+    function mountTallSheet(heights = { low: 500, tall: 700 }) {
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+      const sheet = mountSheet(heights);
+      return {
+        ...sheet,
+        isTall: () => sheet.sheetEl.classList.contains("sheet--tall"),
+      };
+    }
+
+    it("steps up, back down and then away, one drag or flick at a time", () => {
+      for (const [distance, stepMs] of [
+        [60, 200],
+        [30, 50],
+      ] as const) {
+        const { headerEl, handleEl, onDismiss, isTall } = mountTallSheet();
+        drag(headerEl, [400, 400 - distance], stepMs);
+        expect(isTall()).toBe(true);
+        expect(handleEl.getAttribute("aria-pressed")).toBe("true");
+
+        drag(handleEl, [200, 200 + distance], stepMs);
+        expect(isTall()).toBe(false);
+        expect(handleEl.getAttribute("aria-pressed")).toBe("false");
+        expect(onDismiss).not.toHaveBeenCalled();
+
+        drag(headerEl, [400, 400 + distance], stepMs);
+        expect(onDismiss).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it("follows the finger between both heights, then slides down", () => {
+      const { sheetEl, headerEl, isTall } = mountTallSheet();
+      headerEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 400 }));
+      for (const [clientY, maxHeight, transform] of [
+        [350, "550px", ""],
+        [100, "700px", ""],
+        [440, "500px", "translateY(40px)"],
+        [380, "520px", ""],
+      ] as const) {
+        window.dispatchEvent(pointerEvent("pointermove", { clientY }));
+        expect(sheetEl.style.maxHeight).toBe(maxHeight);
+        expect(sheetEl.style.transform).toBe(transform);
+      }
+      // A slow drag that ends near where it began changes nothing.
+      now += 1000;
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: 380 }));
+      expect(sheetEl.style.maxHeight).toBe("");
+      expect(isTall()).toBe(false);
+    });
+
+    it("grows from the content first, then leaves it to scroll", () => {
+      const { bodyEl, sheetEl, onDismiss, isTall, handle } = mountTallSheet();
+      bodyEl.scrollTop = 40;
+      bodyEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 400 }));
+      const grow = dispatchTouch(bodyEl, "touchmove", { clientY: 398 });
+      expect(grow.defaultPrevented).toBe(true);
+      expect(bodyEl.scrollTop).toBe(40);
+      window.dispatchEvent(pointerEvent("pointercancel", { clientY: 398 }));
+
+      drag(bodyEl, [400, 330]);
+      expect(isTall()).toBe(true);
+
+      bodyEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 400 }));
+      const scroll = dispatchTouch(bodyEl, "touchmove", { clientY: 398 });
+      expect(scroll.defaultPrevented).toBe(false);
+      window.dispatchEvent(pointerEvent("pointermove", { clientY: 330 }));
+      expect(sheetEl.classList.contains("is-dragging")).toBe(false);
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: 330 }));
+
+      // Pulling down scrolls back to the top before it shrinks the sheet.
+      drag(bodyEl, [400, 470]);
+      expect(isTall()).toBe(true);
+      bodyEl.scrollTop = 0;
+      drag(bodyEl, [400, 470]);
+      expect(isTall()).toBe(false);
+      expect(onDismiss).not.toHaveBeenCalled();
+
+      drag(bodyEl, [400, 330]);
+      handle.reset();
+      expect(isTall()).toBe(false);
+    });
+
+    it("scrolls and closes as usual when the content already fits", () => {
+      const sheet = mountTallSheet({ low: 300, tall: 310 });
+      sheet.bodyEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 400 }));
+      const scroll = dispatchTouch(sheet.bodyEl, "touchmove", { clientY: 390 });
+      expect(scroll.defaultPrevented).toBe(false);
+      window.dispatchEvent(pointerEvent("pointercancel", { clientY: 390 }));
+
+      drag(sheet.headerEl, [400, 330]);
+      drag(sheet.headerEl, [400, 470]);
+      expect(sheet.onDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it("resizes from the handle by tap or key, but not after a mouse drag", () => {
+      const { handleEl, isTall } = mountTallSheet();
+      const click = (detail: number) =>
+        handleEl.dispatchEvent(new MouseEvent("click", { detail }));
+      click(1);
+      expect(isTall()).toBe(true);
+      click(0);
+      expect(isTall()).toBe(false);
+
+      drag(handleEl, [400, 330]);
+      click(1);
+      expect(isTall()).toBe(true);
+      click(0);
+      expect(isTall()).toBe(false);
+    });
   });
 });

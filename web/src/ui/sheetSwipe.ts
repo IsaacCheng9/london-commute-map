@@ -1,9 +1,10 @@
 const DRAG_LOCK_PX = 6;
 const DRAG_ABORT_X_PX = 10;
-const DRAG_DISMISS_PX = 56;
+const DRAG_STEP_PX = 56;
 const DRAG_FLICK_MIN_PX = 24;
 const DRAG_FLICK_VELOCITY = 0.35;
 const DRAG_MAX_Y = 180;
+const TALL_CLASS = "sheet--tall";
 const NON_DRAG_SELECTOR =
   "button, a, input, select, textarea, .figure-tip, [contenteditable='true']";
 
@@ -13,27 +14,46 @@ interface ActiveSheetDrag {
   readonly startX: number;
   readonly startY: number;
   readonly startTime: number;
+  /** Heights the sheet can take, measured once the finger first moves. */
+  heights?: SheetHeights;
   lockedVertical: boolean;
 }
 
+interface SheetHeights {
+  readonly start: number;
+  readonly low: number;
+  readonly tall: number;
+}
+
 export interface SheetSwipeDismissOptions {
-  /** Sheet element that receives drag listeners and inline transform updates. */
+  /** Sheet element that receives drag listeners and inline style updates. */
   readonly sheetEl: HTMLElement;
+  /** Handle from createSheetHandle, which CSS hides when swipes are off. */
+  readonly handleEl: HTMLButtonElement;
   /** Selector matching handle or header elements where a drag may start. */
   readonly headerSelector: string;
-  /** Optional scrollable body selector allowing downward drags at scrollTop 0. */
+  /**
+   * Optional scrollable body selector. Dragging it down from its top moves
+   * the sheet, and so does dragging it up until the sheet is at full height.
+   */
   readonly bodySelector?: string;
   /** Return true when mobile bottom-sheet swipe-to-dismiss is active. */
   readonly isActive: () => boolean;
-  /** Called when a drag exceeds the distance or flick velocity threshold. */
+  /** Called when a sheet at its lower height is dragged or flicked down. */
   readonly onDismiss: () => void;
 }
 
 export interface SheetSwipeDismissHandle {
   /** Abort any active drag and clean up window listeners and inline styles. */
   clearDrag(): void;
+  /** Abort any active drag and go back to the lower height. */
+  reset(): void;
   /** Abort any active drag and remove all listeners from the sheet element. */
   destroy(): void;
+}
+
+function isShown(element: HTMLElement): boolean {
+  return getComputedStyle(element).display !== "none";
 }
 
 function findTouchById(
@@ -49,25 +69,73 @@ function findTouchById(
   return undefined;
 }
 
+/** Create the handle that shows a sheet can be dragged and also resizes it. */
+export function createSheetHandle(className: string): HTMLButtonElement {
+  const handle = document.createElement("button");
+  handle.type = "button";
+  handle.className = className;
+  handle.setAttribute("aria-label", "Taller panel");
+  handle.setAttribute("aria-pressed", "false");
+  const pill = document.createElement("span");
+  pill.className = "mobile-handle";
+  handle.append(pill);
+  return handle;
+}
+
 /**
- * Attach downward swipe-to-dismiss gestures to a mobile bottom-sheet element.
- * Supports PointerEvent browsers with an overscroll touch guard as well as
- * touch-event fallback environments.
+ * Let a mobile bottom sheet be dragged up to a taller height, back down, and
+ * then away. CSS sets both heights, so this only measures them. Supports
+ * PointerEvent browsers with an overscroll touch guard as well as touch-event
+ * fallback environments.
  */
 export function attachSheetSwipeDismiss(
   options: SheetSwipeDismissOptions,
 ): SheetSwipeDismissHandle {
-  const { sheetEl, headerSelector, bodySelector, isActive, onDismiss } =
-    options;
+  const {
+    sheetEl,
+    handleEl,
+    headerSelector,
+    bodySelector,
+    isActive,
+    onDismiss,
+  } = options;
   const usePointerEvents = "PointerEvent" in window;
   let activeDrag: ActiveSheetDrag | null = null;
+  let dragged = false;
 
-  const getBodyScrollTop = (): number => {
-    if (!bodySelector) {
-      return 0;
-    }
-    const body = sheetEl.querySelector<HTMLElement>(bodySelector);
-    return body ? body.scrollTop : 0;
+  const getBody = (): HTMLElement | null =>
+    bodySelector ? sheetEl.querySelector<HTMLElement>(bodySelector) : null;
+  const getBodyScrollTop = (): number => getBody()?.scrollTop ?? 0;
+
+  const setTall = (tall: boolean): void => {
+    sheetEl.classList.toggle(TALL_CLASS, tall);
+    handleEl.setAttribute("aria-pressed", String(tall));
+  };
+
+  /** Try both heights without showing either, as content can limit them. */
+  const measureHeights = (): SheetHeights => {
+    const body = getBody();
+    const scrollTop = getBodyScrollTop();
+    const wasTall = sheetEl.classList.contains(TALL_CLASS);
+    // Dragging turns off the transition, which would delay each height.
+    sheetEl.classList.add("is-dragging");
+    sheetEl.classList.remove(TALL_CLASS);
+    const low = sheetEl.offsetHeight;
+    sheetEl.classList.add(TALL_CLASS);
+    const tall = sheetEl.offsetHeight;
+    sheetEl.classList.toggle(TALL_CLASS, wasTall);
+    // The taller height can leave less to scroll, which moves the content.
+    if (body) body.scrollTop = scrollTop;
+    sheetEl.classList.remove("is-dragging");
+    return { start: wasTall ? tall : low, low, tall };
+  };
+
+  /** Decide whether a drag moves the sheet instead of scrolling its body. */
+  const movesSheet = (drag: ActiveSheetDrag, dy: number): boolean => {
+    if (drag.source === "header") return true;
+    if (dy > 0) return getBodyScrollTop() <= 0;
+    const { start, tall } = (drag.heights ??= measureHeights());
+    return tall - start >= DRAG_FLICK_MIN_PX;
   };
 
   const resolveDragSource = (
@@ -79,6 +147,9 @@ export function attachSheetSwipeDismiss(
         : target instanceof Node
           ? target.parentElement
           : null;
+    if (el && handleEl.contains(el)) {
+      return "header";
+    }
     if (!el || el.closest(NON_DRAG_SELECTOR) !== null) {
       return null;
     }
@@ -86,7 +157,7 @@ export function attachSheetSwipeDismiss(
       return "header";
     }
     if (bodySelector && el.closest(bodySelector) !== null) {
-      return getBodyScrollTop() <= 0 ? "body" : null;
+      return "body";
     }
     return null;
   };
@@ -105,6 +176,7 @@ export function attachSheetSwipeDismiss(
     detachWindowListeners();
     sheetEl.classList.remove("is-dragging");
     sheetEl.style.transform = "";
+    sheetEl.style.maxHeight = "";
   };
 
   const updateDrag = (
@@ -124,26 +196,28 @@ export function attachSheetSwipeDismiss(
         clearDrag();
         return false;
       }
-      if (drag.source === "body" && (dy < 0 || getBodyScrollTop() > 0)) {
+      if (dy !== 0 && !movesSheet(drag, dy)) {
         clearDrag();
         return false;
       }
-      if (dy >= DRAG_LOCK_PX) {
+      if (Math.abs(dy) >= DRAG_LOCK_PX) {
+        drag.heights ??= measureHeights();
         drag.lockedVertical = true;
+        dragged = true;
         sheetEl.classList.add("is-dragging");
       }
     }
 
-    if (!drag.lockedVertical) {
+    if (!drag.lockedVertical || !drag.heights) {
       return false;
     }
 
-    if (dy <= 0 || (drag.source === "body" && getBodyScrollTop() > 0)) {
-      clearDrag();
-      return false;
-    }
-
-    sheetEl.style.transform = `translateY(${Math.min(DRAG_MAX_Y, dy)}px)`;
+    // Follow the finger between the two heights, then slide off the screen.
+    const { start, low, tall } = drag.heights;
+    const height = start - dy;
+    const slide = Math.min(DRAG_MAX_Y, Math.max(0, low - height));
+    sheetEl.style.maxHeight = `${Math.min(tall, Math.max(low, height))}px`;
+    sheetEl.style.transform = slide > 0 ? `translateY(${slide}px)` : "";
     return true;
   };
 
@@ -159,15 +233,21 @@ export function attachSheetSwipeDismiss(
     const dy = clientY - drag.startY;
     const elapsedMs = performance.now() - drag.startTime;
     const velocity = elapsedMs > 0 ? dy / elapsedMs : 0;
-    const shouldDismiss =
+    const distance = Math.abs(dy);
+    const completed =
       !cancelled &&
-      (dy >= DRAG_DISMISS_PX ||
-        (dy >= DRAG_FLICK_MIN_PX && velocity >= DRAG_FLICK_VELOCITY));
+      drag.lockedVertical &&
+      (distance >= DRAG_STEP_PX ||
+        (distance >= DRAG_FLICK_MIN_PX &&
+          Math.abs(velocity) >= DRAG_FLICK_VELOCITY));
+    const { start, low } = drag.heights ?? { start: 0, low: 0 };
 
     clearDrag();
-    if (shouldDismiss) {
-      onDismiss();
-    }
+    if (!completed) return;
+    if (dy < 0) setTall(true);
+    // Little content can leave nothing to shrink, so go straight to closing.
+    else if (start - low >= DRAG_FLICK_MIN_PX) setTall(false);
+    else onDismiss();
   };
 
   const handleWindowPointerMove = (event: PointerEvent): void => {
@@ -227,7 +307,8 @@ export function attachSheetSwipeDismiss(
     clientX: number,
     clientY: number,
   ): void => {
-    if (!isActive() || activeDrag !== null) {
+    dragged = false;
+    if (activeDrag !== null || !isActive() || !isShown(handleEl)) {
       return;
     }
     const source = resolveDragSource(target);
@@ -285,13 +366,19 @@ export function attachSheetSwipeDismiss(
     const dx = touch.clientX - drag.startX;
     const dy = touch.clientY - drag.startY;
     if (
-      dy > 0 &&
-      Math.abs(dy) >= Math.abs(dx) &&
-      (drag.source === "header" || getBodyScrollTop() <= 0)
+      drag.lockedVertical ||
+      (dy !== 0 && Math.abs(dy) >= Math.abs(dx) && movesSheet(drag, dy))
     ) {
       event.preventDefault();
     }
   };
+
+  const handleClick = (event: MouseEvent): void => {
+    // A mouse also clicks the handle it has just dragged. Keys have no detail.
+    if (dragged && event.detail > 0) return;
+    setTall(!sheetEl.classList.contains(TALL_CLASS));
+  };
+  handleEl.addEventListener("click", handleClick);
 
   if (usePointerEvents) {
     sheetEl.addEventListener("pointerdown", handleSheetPointerDown);
@@ -306,8 +393,13 @@ export function attachSheetSwipeDismiss(
 
   return {
     clearDrag,
+    reset(): void {
+      clearDrag();
+      setTall(false);
+    },
     destroy(): void {
       clearDrag();
+      handleEl.removeEventListener("click", handleClick);
       if (usePointerEvents) {
         sheetEl.removeEventListener("pointerdown", handleSheetPointerDown);
         sheetEl.removeEventListener("touchmove", handleSheetTouchMoveGuard);

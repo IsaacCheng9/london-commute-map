@@ -58,6 +58,7 @@ import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
+  createSheetHandle,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
@@ -237,6 +238,7 @@ export class HexInspectorCard {
   private readonly onClose: () => void;
   private readonly onToggleCompare?: (h3Index: string) => void;
   private readonly schoolTrigger?: SchoolTrigger;
+  private readonly handleBar = createSheetHandle("inspector-card__handle");
   private readonly sheetSwipe: SheetSwipeDismissHandle;
   private schoolKey: SchoolKey = DEFAULT_SCHOOL_KEY;
   private schoolWalks: SchoolWalks | undefined;
@@ -280,9 +282,10 @@ export class HexInspectorCard {
     this.root.hidden = true;
     this.sheetSwipe = attachSheetSwipeDismiss({
       sheetEl: this.root,
+      handleEl: this.handleBar,
       headerSelector: ".inspector-card__handle, .inspector-card__header",
       bodySelector: ".inspector-card__body",
-      isActive: () => !this.root.hidden && this.isMobileSheetActive(),
+      isActive: () => !this.root.hidden,
       onDismiss: () => this.onClose(),
     });
   }
@@ -303,6 +306,11 @@ export class HexInspectorCard {
     this.listingRent.leave();
     this.hide();
     this.rentFocus = undefined;
+  }
+
+  /** Open the next area at the lower height, once this one is closed. */
+  public resetHeight(): void {
+    this.sheetSwipe.reset();
   }
 
   public dispose(): void {
@@ -446,14 +454,6 @@ export class HexInspectorCard {
     // Do this before moving on, as it can still save the last area's rent.
     this.listingRent.update(h3Index, this.listingRents[h3Index]);
     this.h3Index = h3Index;
-
-    // Mobile sheet drag handle (hidden on desktop via CSS).
-    const handleBar = document.createElement("div");
-    handleBar.className = "inspector-card__handle";
-    handleBar.setAttribute("aria-hidden", "true");
-    const handlePill = document.createElement("span");
-    handlePill.className = "mobile-handle";
-    handleBar.append(handlePill);
 
     // Header
     const header = document.createElement("header");
@@ -904,7 +904,7 @@ export class HexInspectorCard {
       if (old !== this.body) old.remove();
     }
     if (!this.body.isConnected) this.root.append(this.body);
-    this.body.before(handleBar, header);
+    this.body.before(this.handleBar, header);
     this.showPlaces();
     this.syncJourneyStatus();
     if (restoreCompareFocus) {
@@ -1624,14 +1624,5 @@ export class HexInspectorCard {
     walkHead.append(walkLabel, walkDur);
     walkItem.appendChild(walkHead);
     return walkItem;
-  }
-
-  private isMobileSheetActive(): boolean {
-    const handle = this.root.querySelector<HTMLElement>(
-      ".inspector-card__handle",
-    );
-    return (
-      handle !== null && window.getComputedStyle(handle).display !== "none"
-    );
   }
 }

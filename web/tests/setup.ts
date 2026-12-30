@@ -7,6 +7,12 @@ beforeEach(() => {
     window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
     // Run tests in a wide window, as jsdom's 1024px one folds the filters.
     window.matchMedia = (query) => matchWidth(query, 1920);
+    // Stand in for the browser's size reports, as jsdom has no layout.
+    window.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
   }
 });
 
