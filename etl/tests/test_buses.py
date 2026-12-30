@@ -6,7 +6,6 @@ import io
 import math
 import struct
 import zipfile
-from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -1145,20 +1144,6 @@ def test_build_buses_timetable_layout_transfers_and_delay_profiles() -> None:
     payload_no_delays, _, _, _ = build_buses_timetable(rail_stop_times, bus_net)
     dec_no_delays = _decode_timetable_full(payload_no_delays)
     assert all(p == NO_DELAY_PROFILE for p in dec_no_delays["trip_delay_profiles"])
-
-    # Put Saturday afternoon last, even for a line that sorts first.
-    afternoon = replace(
-        bus_net.trips[0], line="1", window_mask=WINDOW_SATURDAY_AFTERNOON
-    )
-    payload_afternoon, _, _, _ = build_buses_timetable(
-        rail_stop_times,
-        replace(bus_net, trips=(afternoon, *bus_net.trips), lines=("1", "38", "N38")),
-    )
-    dec_afternoon = _decode_timetable_full(payload_afternoon)
-    assert dec_afternoon["trip_window_masks"] == (
-        *dec["trip_window_masks"],
-        WINDOW_SATURDAY_AFTERNOON,
-    )
 
 
 def test_build_buses_timetable_caps_bus_to_bus_transfers_at_nearest_6() -> None:

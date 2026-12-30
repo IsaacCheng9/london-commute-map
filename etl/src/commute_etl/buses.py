@@ -1316,8 +1316,6 @@ def build_buses_timetable(
     ordered_bus_trips = sorted(
         bus_network.trips,
         key=lambda t: (
-            # Put these last, as the rail timetable does.
-            t.window_mask == WINDOW_SATURDAY_AFTERNOON,
             t.line,
             t.cluster_indices,
             t.window_mask,
