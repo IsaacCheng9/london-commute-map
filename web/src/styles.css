@@ -3922,6 +3922,11 @@ select:focus-visible {
 
 /* Keep the header title row, status meta row, and reachability strip compact without overflow on 360px phones. */
 @media (max-width: 380px) {
+  .comparison-tray__clear,
+  .comparison-tray__full {
+    padding: 0 7px;
+  }
+
   .control-panel__title {
     font-size: 1.02rem;
   }
@@ -5219,7 +5224,7 @@ select:focus-visible {
 
     .comparison-table-wrap {
       /* Keep a focused control clear of the headings. */
-      scroll-padding-top: 44px;
+      scroll-padding-top: 76px;
     }
 
     .comparison-table thead th {

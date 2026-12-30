@@ -427,6 +427,15 @@ it("leaves the map alone until it can be seen again", async () => {
   expect(map.fitBounds).not.toHaveBeenCalled();
   press("Escape");
   expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // Without a resize, leave the map where the user moved it.
+  full().click();
+  press("Escape");
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  full().click();
+  listeners.get("resize")!({});
+  press("Escape");
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
 });
 
 it("lays the comparison over everything, inside a phone's safe areas", async () => {
