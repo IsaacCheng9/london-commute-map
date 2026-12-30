@@ -1,0 +1,286 @@
+import { cellToLatLng, isValidCell } from "h3-js";
+import {
+  MAX_HOUSING_GBP,
+  parseHousingGbp,
+  readPrivate,
+  savePrivate,
+} from "./currentHome";
+
+export type SizeUnit = "sqm" | "sqft";
+
+/**
+ * A flat the user found. Never put any of it in a link, a saved search or an
+ * export.
+ */
+export interface Flat {
+  readonly id: string;
+  readonly name: string;
+  readonly lat: number;
+  readonly lng: number;
+  readonly rentGbp: number;
+  /** 0 for a studio, 4 for four or more, or null when not known. */
+  readonly bedrooms: number | null;
+  readonly link: string | null;
+  /** Size as the listing gives it, so that editing shows the same number. */
+  readonly size: number | null;
+  readonly sizeUnit: SizeUnit;
+  readonly notes: string;
+  /** Whether the flat has a column in the comparison. */
+  readonly compared: boolean;
+  /** When it was last edited, so that the newest copy wins. */
+  readonly savedAt: number;
+}
+
+export const FLATS_STORAGE_KEY = "lcm.flats.v1";
+/** One rent for each area, from before flats could be saved. */
+export const OLD_RENTS_STORAGE_KEY = "lcm.listingRents.v1";
+/** Years of viewings, while the list is still short enough to scan. */
+export const MAX_FLATS = 50;
+/** With three areas, the most columns that fit a full screen. */
+export const MAX_COMPARED_FLATS = 5;
+export const MAX_FLAT_NAME_LENGTH = 40;
+export const MAX_FLAT_NOTES_LENGTH = 500;
+
+/** Low enough for any room, but high enough to catch "1.65" for "1,650". */
+const MIN_RENT_GBP = 100;
+const SQM_PER_SQFT = 0.09290304;
+/** Low enough at the top to catch square feet entered as square metres. */
+const SIZE_SQM = [5, 300] as const;
+
+export const RENT_RULE = `Enter a monthly rent from \u00a3${MIN_RENT_GBP} to \u00a3${MAX_HOUSING_GBP.toLocaleString("en-GB")}, in numbers only, such as 1,650.`;
+export const SIZE_RULE =
+  "Enter a size from 5 to 300 m\u00b2, or 54 to 3,229 sq ft, in numbers only.";
+export const LINK_RULE = "Enter a web address that starts with https://.";
+
+/** Read a typed rent: null when empty, or undefined when it breaks the rule. */
+export function parseRent(text: string): number | null | undefined {
+  const gbp = parseHousingGbp(text);
+  return typeof gbp === "number" && gbp < MIN_RENT_GBP ? undefined : gbp;
+}
+
+export function toSqm(size: number, unit: SizeUnit): number {
+  return unit === "sqft" ? size * SQM_PER_SQFT : size;
+}
+
+/** Read a typed size: null when empty, or undefined when it can't be right. */
+export function parseSize(
+  text: string,
+  unit: SizeUnit,
+): number | null | undefined {
+  const size = parseHousingGbp(text);
+  if (typeof size !== "number") return size;
+  const sqm = toSqm(size, unit);
+  return sqm >= SIZE_SQM[0] && sqm <= SIZE_SQM[1] ? size : undefined;
+}
+
+/** Read a typed link, allowing web pages only: null empty, undefined refused. */
+export function parseLink(text: string): string | null | undefined {
+  const typed = text.trim();
+  if (!typed) return null;
+  // Phones and address bars often leave out the start.
+  const full = /^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(typed)
+    ? `https://${typed}`
+    : typed;
+  try {
+    const { protocol, href } = new URL(full);
+    return /^https?:$/.test(protocol) && href.length <= 2000 ? href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Shorten text, dropping control and text-direction characters. */
+function cleanText(raw: unknown, max: number, lines = false): string {
+  const text = String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, (character) =>
+      character === "\n" && lines ? character : " ",
+    );
+  const spaced = lines ? text : text.replace(/\s+/g, " ");
+  return Array.from(spaced.trim()).slice(0, max).join("").trim();
+}
+
+export const cleanFlatName = (raw: unknown) =>
+  cleanText(raw, MAX_FLAT_NAME_LENGTH);
+export const cleanFlatNotes = (raw: unknown) =>
+  cleanText(raw, MAX_FLAT_NOTES_LENGTH, true);
+
+/** Start a flat at a place, with everything else still to be entered. */
+export function createFlat(
+  { lat, lng, label }: { lat: number; lng: number; label: string },
+  bedrooms: number | null,
+): Omit<Flat, "rentGbp"> {
+  return {
+    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
+    name: cleanFlatName(label),
+    lat,
+    lng,
+    bedrooms,
+    link: null,
+    size: null,
+    sizeUnit: "sqm",
+    notes: "",
+    compared: true,
+    savedAt: 0,
+  };
+}
+
+/** Check a stored flat, dropping any optional part that is malformed. */
+function parseFlat(value: any): Flat | null {
+  const { id, lat, lng, rentGbp, bedrooms, link, size, savedAt } = value ?? {};
+  const name = cleanFlatName(value?.name);
+  const isNumber = (item: unknown) => typeof item === "number";
+  if (
+    typeof id !== "string" ||
+    !id ||
+    !name ||
+    !(isNumber(lat) && Math.abs(lat) <= 90) ||
+    !(isNumber(lng) && Math.abs(lng) <= 180) ||
+    !(isNumber(rentGbp) && parseRent(String(rentGbp)))
+  ) {
+    return null;
+  }
+  const sizeUnit = value.sizeUnit === "sqft" ? "sqft" : "sqm";
+  return {
+    id,
+    name,
+    lat,
+    lng,
+    rentGbp,
+    bedrooms: [0, 1, 2, 3, 4].includes(bedrooms) ? bedrooms : null,
+    link: (typeof link === "string" && parseLink(link)) || null,
+    size: (isNumber(size) && parseSize(String(size), sizeUnit)) || null,
+    sizeUnit,
+    notes: cleanFlatNotes(value.notes),
+    compared: value.compared === true,
+    savedAt: isNumber(savedAt) ? savedAt : 0,
+  };
+}
+
+/** Join two lists, keeping the newest copy of a flat that is in both. */
+function mergeFlats(
+  first: readonly Flat[],
+  second: readonly Flat[],
+): readonly Flat[] {
+  const flats = new Map(first.map((flat) => [flat.id, flat]));
+  for (const flat of second) {
+    const known = flats.get(flat.id);
+    if (!known || flat.savedAt >= known.savedAt) flats.set(flat.id, flat);
+  }
+  return [...flats.values()];
+}
+
+/** Read flats from storage or a file, ignoring anything malformed. */
+function parseFlats(value: any): readonly Flat[] {
+  const list: unknown[] = Array.isArray(value?.flats) ? value.flats : [];
+  return mergeFlats([], list.flatMap((item) => parseFlat(item) ?? []));
+}
+
+/** Turn each area's old rent into a flat in the middle of that area. */
+function readOldRents(): readonly Flat[] {
+  return Object.entries(readPrivate(OLD_RENTS_STORAGE_KEY) ?? {})
+    .filter(([h3Index]) => isValidCell(h3Index))
+    .flatMap(([h3Index, rentGbp], index) => {
+      const [lat, lng] = cellToLatLng(h3Index);
+      const flat = createFlat({ lat, lng, label: `Listing ${index + 1}` }, null);
+      // Give the same rent the same ID, so moving it twice adds it once.
+      return parseFlat({ ...flat, id: `${h3Index}-${rentGbp}`, rentGbp }) ?? [];
+    });
+}
+
+/** Take the oldest flats off the comparison once it is full. */
+function limitCompared(flats: readonly Flat[], keepId = ""): readonly Flat[] {
+  const compared = flats.filter((flat) => flat.compared);
+  const others = compared.filter(({ id }) => id !== keepId);
+  const extra = others.slice(0, Math.max(0, compared.length - MAX_COMPARED_FLATS));
+  return flats.map((flat) =>
+    extra.includes(flat) ? { ...flat, compared: false } : flat,
+  );
+}
+
+/** Saved flats, kept in this browser and followed across its tabs. */
+export class FlatStore {
+  public flats: readonly Flat[] = [];
+  /** False when the browser refused the last save, so a reload loses it. */
+  public saved = true;
+
+  constructor() {
+    this.refresh();
+    const old = readOldRents();
+    // Keep the old rents until the flats that replace them are safely stored.
+    if (old.length > 0 && this.save(limitCompared(mergeFlats(old, this.flats)))) {
+      savePrivate(OLD_RENTS_STORAGE_KEY, null);
+    }
+  }
+
+  public get full(): boolean {
+    return this.flats.length >= MAX_FLATS;
+  }
+
+  public get compared(): readonly Flat[] {
+    return this.flats.filter((flat) => flat.compared);
+  }
+
+  /** Read what other tabs saved, without dropping what this one couldn't. */
+  public refresh(): void {
+    const stored = parseFlats(readPrivate(FLATS_STORAGE_KEY));
+    this.flats = this.saved ? stored : mergeFlats(stored, this.flats);
+  }
+
+  private save(flats: readonly Flat[]): boolean {
+    this.flats = flats;
+    this.saved = savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null);
+    return this.saved;
+  }
+
+  /** Add a flat, or replace the one it was edited from. */
+  public put(edited: Flat): boolean {
+    this.refresh();
+    const flat = { ...edited, savedAt: Date.now() };
+    const known = this.flats.some(({ id }) => id === flat.id);
+    const flats = known
+      ? this.flats.map((old) =>
+          old.id === flat.id ? { ...flat, compared: old.compared } : old,
+        )
+      : [...this.flats, flat];
+    return this.save(limitCompared(flats, flat.id));
+  }
+
+  public remove(flatId: string): void {
+    this.refresh();
+    this.save(this.flats.filter(({ id }) => id !== flatId));
+  }
+
+  /** Give a flat a column in the comparison, or take it away. */
+  public compare(flatIds: readonly string[], compared: boolean): void {
+    if (flatIds.length === 0) return;
+    this.refresh();
+    const flats = this.flats.map((flat) =>
+      flatIds.includes(flat.id) ? { ...flat, compared } : flat,
+    );
+    this.save(limitCompared(flats, flatIds[0]));
+  }
+
+  public toFile(): string {
+    return JSON.stringify({ flats: this.flats }, null, 2);
+  }
+
+  /** Add the flats from a file, and say what happened. */
+  public addFile(text: string): string {
+    let found: readonly Flat[] = [];
+    try {
+      found = parseFlats(JSON.parse(text));
+    } catch {
+      // Say the same for any file that isn't one of these.
+    }
+    if (found.length === 0) return "No saved flats were found in that file.";
+    this.refresh();
+    const flats = mergeFlats(this.flats, found);
+    if (flats.length > MAX_FLATS) {
+      return `Nothing was loaded, because that would make more than ${MAX_FLATS} flats. Remove some first.`;
+    }
+    const added = flats.length - this.flats.length;
+    this.save(limitCompared(flats));
+    return `Loaded ${found.length} ${found.length === 1 ? "flat" : "flats"}, ${added} of them new.`;
+  }
+}

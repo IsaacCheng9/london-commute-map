@@ -15,8 +15,8 @@ export type HomeDetails = HexExplanation | "off-map" | "failed";
 export const CURRENT_HOME_STORAGE_KEY = "lcm.currentHome.v1";
 export const MAX_HOUSING_GBP = 20_000;
 
-/** Find home's area by location, so that it still works if the map grows. */
-export function getHomeHex({ lat, lng }: PinInput): string {
+/** Find a place's area by location, so that it still works if the map grows. */
+export function getHomeHex({ lat, lng }: Pick<PinInput, "lat" | "lng">): string {
   return latLngToCell(lat, lng, 9);
 }
 
@@ -40,13 +40,17 @@ export function readPrivate(key: string): any {
   }
 }
 
-/** Keep a value in this browser only, or forget it when given null. */
-export function savePrivate(key: string, value: object | null): void {
+/**
+ * Keep a value in this browser only, or forget it when given null. Return
+ * false if storage is blocked or full, when the value lasts until a reload.
+ */
+export function savePrivate(key: string, value: object | null): boolean {
   try {
     if (value) window.localStorage.setItem(key, JSON.stringify(value));
     else window.localStorage.removeItem(key);
+    return true;
   } catch {
-    // Ignore blocked or full storage: the value lasts until a reload.
+    return false;
   }
 }
 
