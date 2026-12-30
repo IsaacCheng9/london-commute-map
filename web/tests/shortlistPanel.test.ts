@@ -612,8 +612,8 @@ describe("buildTopAreasShortlist", () => {
     // - Safe Mid     (20m, 2000, 40):  0.45*0.5 + 0.35*0.5 + 0.20*0.0 = 0.400
     // - Slow Cheaper (36m, 1500, 40):  0.45*0.9 + 0.35*0.0 + 0.20*0.0 = 0.405
     // - Risky Cheap  (20m, 1500, 140): 0.45*0.5 + 0.35*0.0 + 0.20*1.0 = 0.425
-    // Dropping WEIGHT_CRIME (0.2 -> 0.05) moves Risky Cheap (0.275) ahead of Safe Mid.
-    // Dropping WEIGHT_COMMUTE_WITH_CRIME (0.45 -> 0.3) or hardcoding cutoffDenom to 60
+    // Dropping the crime weight (0.2 -> 0.05) moves Risky Cheap (0.275) ahead of Safe Mid.
+    // Dropping the commute weight (0.45 -> 0.3) or hardcoding cutoffDenom to 60
     // moves Slow Cheaper (0.270) ahead of Fast Pricier (0.380).
     const bracketedCells: HexCommuteCell[] = [
       makeCell(51.54, 0.01, {
@@ -1138,6 +1138,8 @@ describe("ShortlistPanel", () => {
 
   afterEach(() => {
     host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   function sampleCells(): HexCommuteCell[] {
@@ -2237,17 +2239,17 @@ describe("ShortlistPanel", () => {
 
   it("disables Export CSV and Copy MD when 0 areas match and triggers export and timed Copy MD feedback when populated", async () => {
     vi.useFakeTimers();
-    const onExportCsv = vi.fn<
-      (areas: readonly ShortlistArea[], csv: string) => void
-    >();
-    const onCopyMarkdown = vi.fn<
-      (areas: readonly ShortlistArea[], markdown: string) => Promise<boolean>
-    >(async () => true);
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-      onExportCsv,
-      onCopyMarkdown,
-    });
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:shortlist");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      },
+    );
+    const panel = new ShortlistPanel(host, { onSelectArea: vi.fn() });
 
     panel.update(makeViewState({ cells: [] }));
     panel.expand();
@@ -2276,15 +2278,16 @@ describe("ShortlistPanel", () => {
     expect(mdBtn.disabled).toBe(false);
 
     csvBtn.click();
-    expect(onExportCsv).toHaveBeenCalledTimes(1);
-    expect(onExportCsv.mock.calls[0]![1]).toContain(
+    expect(downloads).toEqual(["london-commute-top-areas-king-s-cross.csv"]);
+    expect(await createObjectURL.mock.calls[0]![0].text()).toContain(
       "Rank,Area,Commute (min),Rent (GBP/mo)",
     );
 
     mdBtn.click();
     await Promise.resolve();
-    expect(onCopyMarkdown).toHaveBeenCalledTimes(1);
-    expect(onCopyMarkdown.mock.calls[0]![1]).toContain(
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0]![0]).toContain(
       "| Rank | Area | Commute (min) | Rent (GBP/mo) |",
     );
     expect(mdBtn.textContent).toBe("Copied");

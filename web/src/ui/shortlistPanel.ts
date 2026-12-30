@@ -108,11 +108,6 @@ export interface ShortlistPanelHandlers {
   readonly onSortChange?: (sortBy: ShortlistSortBy) => void;
   readonly onWeightsChange?: (weights: ShortlistWeights) => void;
   readonly onMaxCrimeChange?: (maxCrimePer1k: number | null) => void;
-  readonly onExportCsv?: (areas: readonly ShortlistArea[], csv: string) => void;
-  readonly onCopyMarkdown?: (
-    areas: readonly ShortlistArea[],
-    markdown: string,
-  ) => Promise<boolean> | boolean;
   readonly onExpandChange?: (expanded: boolean) => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
@@ -145,9 +140,6 @@ interface CandidateArea extends Omit<ShortlistArea, "lat" | "lon"> {
 const DEFAULT_LIMIT = 8;
 const MISSING_RENT_PENALTY = 0.75;
 const MISSING_CRIME_NEUTRAL = 0.5;
-const WEIGHT_COMMUTE_WITH_CRIME = 0.45;
-const WEIGHT_RENT_WITH_CRIME = 0.35;
-const WEIGHT_CRIME = 0.2;
 const WEIGHT_COMMUTE_NO_CRIME = 0.55;
 const WEIGHT_RENT_NO_CRIME = 0.45;
 
@@ -212,49 +204,23 @@ export function resolveEffectiveShortlistWeights(
   weights: ShortlistWeights | undefined,
   hasCrimeValues: boolean,
 ): ShortlistWeights {
+  const sum = (w: ShortlistWeights): number =>
+    w.commute + w.rent + (hasCrimeValues ? w.crime : 0);
   const sanitized = sanitizeShortlistWeights(weights);
-  if (isDefaultShortlistWeights(sanitized)) {
-    return hasCrimeValues
-      ? {
-          commute: WEIGHT_COMMUTE_WITH_CRIME,
-          rent: WEIGHT_RENT_WITH_CRIME,
-          crime: WEIGHT_CRIME,
-        }
-      : {
-          commute: WEIGHT_COMMUTE_NO_CRIME,
-          rent: WEIGHT_RENT_NO_CRIME,
-          crime: 0,
-        };
-  }
-
-  if (hasCrimeValues) {
-    const total = sanitized.commute + sanitized.rent + sanitized.crime;
-    if (total <= 0) {
-      return {
-        commute: WEIGHT_COMMUTE_WITH_CRIME,
-        rent: WEIGHT_RENT_WITH_CRIME,
-        crime: WEIGHT_CRIME,
-      };
-    }
-    return {
-      commute: sanitized.commute / total,
-      rent: sanitized.rent / total,
-      crime: sanitized.crime / total,
-    };
-  }
-
-  const total = sanitized.commute + sanitized.rent;
-  if (total <= 0) {
+  const active = sum(sanitized) > 0 ? sanitized : DEFAULT_SHORTLIST_WEIGHTS;
+  // Keep the original split because 45:35 alone would normalize to 56/44.
+  if (!hasCrimeValues && isDefaultShortlistWeights(active)) {
     return {
       commute: WEIGHT_COMMUTE_NO_CRIME,
       rent: WEIGHT_RENT_NO_CRIME,
       crime: 0,
     };
   }
+  const total = sum(active);
   return {
-    commute: sanitized.commute / total,
-    rent: sanitized.rent / total,
-    crime: 0,
+    commute: active.commute / total,
+    rent: active.rent / total,
+    crime: hasCrimeValues ? active.crime / total : 0,
   };
 }
 
@@ -1087,10 +1053,6 @@ export class ShortlistPanel {
     }
     const context = this.buildExportContext();
     const csv = formatShortlistCsv(this.lastItems, context);
-    if (this.handlers.onExportCsv) {
-      this.handlers.onExportCsv(this.lastItems, csv);
-      return;
-    }
     const filename = buildExportFilename(
       "london-commute-top-areas",
       "csv",
@@ -1107,14 +1069,7 @@ export class ShortlistPanel {
     const seq = ++this.copyMdFeedbackSeq;
     const context = this.buildExportContext();
     const markdown = formatShortlistMarkdown(this.lastItems, context);
-    let copied = false;
-    try {
-      copied = this.handlers.onCopyMarkdown
-        ? Boolean(await this.handlers.onCopyMarkdown(this.lastItems, markdown))
-        : await copyTextToClipboard(markdown);
-    } catch {
-      copied = false;
-    }
+    const copied = await copyTextToClipboard(markdown);
     if (seq !== this.copyMdFeedbackSeq || !this.root.isConnected) {
       return;
     }

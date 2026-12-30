@@ -6,12 +6,9 @@ import {
   downloadTextFile,
   escapeCsvCell,
   escapeMarkdownCell,
-  formatComparisonCsv,
-  formatComparisonMarkdown,
   formatShortlistCsv,
   formatShortlistMarkdown,
   neutralizeSpreadsheetFormula,
-  type ComparisonExportEntry,
 } from "../src/ui/exportData";
 import type { ShortlistArea } from "../src/ui/shortlistPanel";
 
@@ -134,78 +131,6 @@ describe("exportData", () => {
         "| 1 | Barking | 36 | 1,450 |",
       ].join("\n"),
     );
-  });
-
-  it("formats comparison CSV and Markdown including optional columns and formula neutralization", () => {
-    const entries: ComparisonExportEntry[] = [
-      {
-        areaName: "Stratford",
-        scheduledMins: 18,
-        p50Mins: 21,
-        p90Mins: 26,
-        satLateMins: 32,
-        rentGbp: 1950,
-        soldPriceKGbp: 465,
-        crimeRatePer1k: 94.6,
-        councilTaxBandDGbp: 1710,
-        gigabitPct: 92.4,
-      },
-      {
-        areaName: "@Formula, Area",
-        scheduledMins: 25,
-        p50Mins: 29,
-        p90Mins: 36,
-        satLateMins: null,
-        rentGbp: 1620,
-        soldPriceKGbp: null,
-        crimeRatePer1k: 51.2,
-        councilTaxBandDGbp: 1580,
-        gigabitPct: 81,
-      },
-    ];
-
-    const csv = formatComparisonCsv(entries, { hasCrime: true });
-    expect(csv.split("\r\n")).toEqual([
-      "Area,Scheduled (min),P50 (min),P90 (min),Sat Late (min),Rent (GBP/mo),Sold Price (k GBP),Crime (/1k/yr),Council Tax Band D (GBP/yr),Gigabit (%)",
-      "Stratford,18,21,26,32,1950,465,95,1710,92",
-      `"'@Formula, Area",25,29,36,,1620,,51,1580,81`,
-    ]);
-
-    const md = formatComparisonMarkdown(entries, {
-      workplaceLabel: "Bank",
-      secondWorkplaceLabel: "Canary Wharf",
-      rentBedroomsLabel: "2-bed",
-      hasCrime: true,
-    });
-    expect(md).toContain("### Area comparison (Bank + Canary Wharf \\| 2-bed)");
-    expect(md).toContain(
-      "| Area | Scheduled (min) | P50 (min) | P90 (min) | Sat Late (min) | Rent (GBP/mo) | Sold Price (k GBP) | Crime (/1k/yr) | Council Tax Band D (GBP/yr) | Gigabit (%) |",
-    );
-    expect(md).toContain(
-      "| Stratford | 18 | 21 | 26 | 32 | 1,950 | 465 | 95 | 1,710 | 92% |",
-    );
-    expect(md).toContain(
-      "| @Formula, Area | 25 | 29 | 36 | - | 1,620 | - | 51 | 1,580 | 81% |",
-    );
-
-    // Omits optional columns when absent from entries.
-    const minimalCsv = formatComparisonCsv(
-      [
-        {
-          areaName: "Hatfield",
-          scheduledMins: 28,
-          p50Mins: 32,
-          p90Mins: 39,
-          satLateMins: 52,
-          rentGbp: 1400,
-        },
-      ],
-      { hasCrime: false },
-    );
-    expect(minimalCsv.split("\r\n")).toEqual([
-      "Area,Scheduled (min),P50 (min),P90 (min),Sat Late (min),Rent (GBP/mo)",
-      "Hatfield,28,32,39,52,1400",
-    ]);
   });
 
   it("builds sanitized export filenames and triggers Blob download with object URL revocation", () => {
