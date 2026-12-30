@@ -9,10 +9,10 @@
 //! results additionally assume the traveller turns up for the scheduled
 //! departure of their first trip, so a late first trip never shortens the
 //! reported duration. Same-stop transit-to-transit interchanges enforce
-//! minimum transfer buffers ([`SAME_STOP_RAIL_TRANSFER_MINS`] between non-bus
-//! routes, [`SAME_STOP_BUS_TRANSFER_MINS`] when either leg is a bus), whereas
-//! Round 0 target seeding and explicit footpath transfers incur no extra
-//! buffer.
+//! minimum transfer buffers ([`SAME_STOP_RAIL_TRANSFER_MINS`] between
+//! rail/tram routes, [`SAME_STOP_BUS_TRANSFER_MINS`] when either leg is a
+//! surface-boarding mode such as `Bus` or `RiverBus`), whereas Round 0 target
+//! seeding and explicit footpath transfers incur no extra buffer.
 
 use std::fmt;
 
@@ -27,11 +27,25 @@ pub const TRIP_CANCELLED: u16 = u16::MAX;
 /// Default maximum number of transit rounds (legs) explored by RAPTOR.
 pub const DEFAULT_MAX_ROUNDS: u8 = 4;
 /// Minimum same-stop transit-to-transit interchange buffer in minutes between
-/// non-bus routes sharing a stop.
+/// rail-like routes (`Tube`, `Elizabeth`, `Overground`, `Dlr`, `NationalRail`,
+/// and `Tram`) sharing a stop.
 pub const SAME_STOP_RAIL_TRANSFER_MINS: u16 = 1;
 /// Minimum same-stop transit-to-transit interchange buffer in minutes when
-/// either the arriving or connecting route is a bus.
+/// either the arriving or connecting route uses surface/pier boarding (`Bus`
+/// or `RiverBus`).
 pub const SAME_STOP_BUS_TRANSFER_MINS: u16 = 3;
+
+/// Returns whether `mode` uses the longer surface/pier boarding transfer
+/// buffer ([`SAME_STOP_BUS_TRANSFER_MINS`], 3 min) rather than the rail/tram
+/// buffer ([`SAME_STOP_RAIL_TRANSFER_MINS`], 1 min).
+///
+/// Buses and River Bus piers have boarding and queueing overhead at shared
+/// stops, whereas Tube, Elizabeth line, Overground, DLR, National Rail, and
+/// Tram use fixed-platform boarding.
+#[inline]
+const fn uses_surface_boarding_buffer(mode: TransitMode) -> bool {
+    matches!(mode, TransitMode::Bus | TransitMode::RiverBus)
+}
 
 /// Routing query direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -191,9 +205,9 @@ impl TripPerturbation {
 enum ReachChannel {
     /// Round 0 target seed or explicit footpath transfer (0 min extra buffer).
     WalkOrSeed,
-    /// Non-bus transit leg (1 min buffer to rail, 3 min to bus).
+    /// Rail or tram transit leg (1 min buffer to rail/tram, 3 min to bus/river bus).
     RailTransit,
-    /// Bus transit leg (3 min buffer to any mode).
+    /// Surface-boarding transit leg (`Bus` or `RiverBus`: 3 min buffer to any mode).
     BusTransit,
 }
 
@@ -987,8 +1001,8 @@ fn run_raptor_core(
             if route_stops.len() < 2 {
                 continue;
             }
-            let is_bus = timetable.route_transit_mode(r) == TransitMode::Bus;
-            let (prev_limits, prev_sources) = if is_bus {
+            let is_surface_boarding = uses_surface_boarding_buffer(timetable.route_transit_mode(r));
+            let (prev_limits, prev_sources) = if is_surface_boarding {
                 (&scratch.prev_bus_limit, &scratch.prev_bus_source)
             } else {
                 (&scratch.prev_rail_limit, &scratch.prev_rail_source)
@@ -1045,7 +1059,7 @@ fn run_raptor_core(
                                         query.mode,
                                         round,
                                         stop_u16,
-                                        is_bus,
+                                        is_surface_boarding,
                                         sched_dep,
                                         || parent(sched_dep),
                                     );
@@ -1053,7 +1067,7 @@ fn run_raptor_core(
                                         query.mode,
                                         round,
                                         stop_u16,
-                                        is_bus,
+                                        is_surface_boarding,
                                         eff_dep,
                                         || parent(eff_dep),
                                     );
@@ -1117,7 +1131,7 @@ fn run_raptor_core(
                                         query.mode,
                                         round,
                                         stop_u16,
-                                        is_bus,
+                                        is_surface_boarding,
                                         eff_arr,
                                         || TransitParent::Transit {
                                             route_id,

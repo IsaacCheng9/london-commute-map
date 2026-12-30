@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn wasm_router_supports_bus_mode_serialization_and_smaller_cycles_table() {
-        // Confirm serde emits exact enum variant names across all modes, including Bus.
+        // Confirm serde emits exact enum variant names across all modes.
         for (mode, expected_variant) in [
             (TransitMode::Tube, "Tube"),
             (TransitMode::Elizabeth, "Elizabeth"),
@@ -1126,6 +1126,8 @@ mod tests {
             (TransitMode::Dlr, "Dlr"),
             (TransitMode::NationalRail, "NationalRail"),
             (TransitMode::Bus, "Bus"),
+            (TransitMode::Tram, "Tram"),
+            (TransitMode::RiverBus, "RiverBus"),
         ] {
             assert_eq!(SerdeName(mode).to_string(), expected_variant);
         }
@@ -1237,5 +1239,84 @@ mod tests {
         assert_eq!(union_exp.access_mode.as_deref(), Some("walk"));
         assert_eq!(union_exp.legs.len(), 1);
         assert_eq!(union_exp.legs[0].mode, Some(TransitMode::Bus));
+    }
+
+    #[test]
+    fn wasm_router_explains_tram_and_river_bus_routes() {
+        let mut b = TimetableBuilder::new();
+        let hub = b.add_stop("Canary Wharf Pier");
+        let tram_stop = b.add_stop("East Croydon");
+        let river_stop = b.add_stop("Westminster Pier");
+
+        let tram = b.add_route(
+            "Tram to Canary Wharf Pier",
+            TransitMode::Tram,
+            1,
+            vec![tram_stop, hub],
+        );
+        b.add_trip(tram, WINDOW_WEEKDAY_AM, 0, vec![510, 530], vec![510, 530]);
+
+        let river = b.add_route(
+            "RB1 to Canary Wharf Pier",
+            TransitMode::RiverBus,
+            2,
+            vec![river_stop, hub],
+        );
+        b.add_trip(river, WINDOW_WEEKDAY_AM, 0, vec![505, 530], vec![505, 530]);
+
+        let timetable = b.build().expect("valid tram and river bus timetable");
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![150],
+            delay_quantiles_s: vec![0, 0, 60, 120, 180, 240, 300, 420, 540],
+        };
+        let tram_hex = 0x8919_5da0_0000_0010u64;
+        let river_hex = 0x8919_5da0_0000_0020u64;
+        let walks = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![tram_hex, river_hex],
+            station_edge_offsets: vec![0, 0, 1, 2],
+            edge_hex_ids: vec![0, 1],
+            edge_walk_mins: vec![4, 3],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: vec![tram_hex, river_hex],
+            median_rent_gbp: vec![1900, 2400],
+            median_rent_1bed_gbp: vec![1600, 2000],
+            median_rent_2bed_gbp: vec![2200, 2800],
+            median_rent_3bed_gbp: vec![2800, 3400],
+            median_price_k_gbp: vec![480, 700],
+            price_sales_count: vec![12, 9],
+            last_sold_days: vec![20_000, 20_010],
+        };
+
+        let router = WasmRouter::from_snapshot_slices(
+            &timetable.to_bytes().unwrap(),
+            &delays.to_bytes().unwrap(),
+            &walks.to_bytes().unwrap(),
+            &rents.to_bytes().unwrap(),
+        )
+        .expect("construct WasmRouter with Tram and RiverBus");
+
+        let tram_exp = router
+            .compute_hex_explanation(0, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
+            .expect("explain tram hex");
+        assert_eq!(tram_exp.legs.len(), 1);
+        assert_eq!(tram_exp.legs[0].mode, Some(TransitMode::Tram));
+        assert_eq!(
+            tram_exp.dominant_risk.as_ref().map(|r| r.mode),
+            Some(TransitMode::Tram)
+        );
+
+        let river_exp = router
+            .compute_hex_explanation(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
+            .expect("explain river bus hex");
+        assert_eq!(river_exp.legs.len(), 1);
+        assert_eq!(river_exp.legs[0].mode, Some(TransitMode::RiverBus));
+        assert_eq!(
+            river_exp.dominant_risk.as_ref().map(|r| r.mode),
+            Some(TransitMode::RiverBus)
+        );
     }
 }
