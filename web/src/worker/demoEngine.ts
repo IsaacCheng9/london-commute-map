@@ -2604,7 +2604,11 @@ function demoSchoolWalks(stationId: string, nearest: number): SchoolWalks {
     extra("no_match", 3) === 0
       ? null
       : secondary + extra("outstanding_secondary", 20);
+  const expectedPrimary = nearest - extra("expected_primary", 2);
   return {
+    expected_any: expectedPrimary,
+    expected_primary: expectedPrimary,
+    expected_secondary: secondary - extra("expected_secondary", 3),
     good_any: nearest,
     good_primary: nearest,
     good_secondary: secondary,

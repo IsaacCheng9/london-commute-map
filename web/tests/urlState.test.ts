@@ -775,6 +775,9 @@ describe("urlState", () => {
   it("round-trips every school choice, omits the default, and ignores invalid values", () => {
     const base = createInitialAppState();
     expect(base.schoolKey).toBe("good_any");
+    expect(parseUrlState("?school=expected_any", base).schoolKey).toBe(
+      "expected_any",
+    );
     for (const schoolKey of SCHOOL_KEYS) {
       const query = serializeUrlState(withPatch({ schoolKey }));
       expect(query).toBe(

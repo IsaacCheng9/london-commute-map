@@ -239,7 +239,7 @@ def _make_synthetic_osm(path: Path) -> Path:
 def test_lcmn_binary_roundtrip_and_empty() -> None:
     """Round-trip empty and populated LCMN v3 tables with exact byte layout."""
     assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V3 == 3
-    assert NEIGHBOURHOOD_BYTES_PER_HEX == 32
+    assert NEIGHBOURHOOD_BYTES_PER_HEX == 35
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V2 == 27
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V1 == 24
 
@@ -274,6 +274,9 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         school_outstanding_walk_mins=(13, 14),
         school_outstanding_primary_walk_mins=(15, 255),
         school_outstanding_secondary_walk_mins=(21, 22),
+        school_expected_walk_mins=(1, 2),
+        school_expected_primary_walk_mins=(5, 10),
+        school_expected_secondary_walk_mins=(16, 17),
     )
     payload = serialize_neighbourhood_binary(table)
     magic, version, flags, num_hexes, str_bytes = (
@@ -300,15 +303,15 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert struct.unpack_from(f"<{n}B", payload, 16 + 24 * n) == (6, 255)
     assert struct.unpack_from(f"<{n}B", payload, 16 + 25 * n) == (3, 254)
     assert struct.unpack_from(f"<{n}B", payload, 16 + 26 * n) == (18, 255)
-    # The v3 school columns follow, in rating then type order.
-    assert payload[16 + 27 * n : 16 + 32 * n] == bytes(
-        (8, 9, 11, 12, 13, 14, 15, 255, 21, 22)
+    # The v3 school columns follow, grouped by rating and then type.
+    assert payload[16 + 27 * n : 16 + 35 * n] == bytes(
+        (8, 9, 11, 12, 13, 14, 15, 255, 21, 22, 1, 2, 5, 10, 16, 17)
     )
     expected_str_table = struct.pack("<H", len(strings)) + b"".join(
         bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
     )
-    assert struct.unpack_from("<H", payload, 16 + 32 * n) == (len(strings),)
-    assert payload[16 + 32 * n :] == expected_str_table
+    assert struct.unpack_from("<H", payload, 16 + 35 * n) == (len(strings),)
+    assert payload[16 + 35 * n :] == expected_str_table
     assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
@@ -335,8 +338,14 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     for name in _SCHOOL_V3_COLUMNS:
         assert getattr(from_v2, name) == (NO_DATA_U8, NO_DATA_U8)
 
-    # Reject cut-short files and v2 bytes that claim to be v3.
-    for damaged in (payload[:-1], payload + b"\x00", b"LCMN\x03" + v2_payload[5:]):
+    # Reject cut-short files, v2 bytes that claim to be v3, and v3 files from
+    # before the Expected standard columns.
+    for damaged in (
+        payload[:-1],
+        payload + b"\x00",
+        b"LCMN\x03" + v2_payload[5:],
+        payload[: 16 + 32 * n] + expected_str_table,
+    ):
         with pytest.raises(ValueError, match="Invalid LCMN length"):
             parse_neighbourhood_binary(damaged)
     with pytest.raises(ValueError, match="school_outstanding_walk_mins"):
@@ -2530,7 +2539,11 @@ def test_ofsted_2026_govuk_headers_and_precedence(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     pts = load_ofsted_schools(ofsted_2026, postcodes=postcodes)
-    assert {school[:2] for school in pts} == {
+    # Every Good or better school is also Expected standard or better, which
+    # only adds the Expected standard report card (103).
+    assert {school[:2] for school in pts if not school.good} == {(51.4603, -0.1383)}
+    assert all(school.expected for school in pts)
+    assert {school[:2] for school in pts if school.good} == {
         (51.4601, -0.1381),  # 101: Curriculum Strong standard
         (51.4602, -0.1382),  # 102: Curriculum Exceptional
         (51.4605, -0.1385),  # 105: OEIF overall 2
@@ -2630,6 +2643,65 @@ def test_ofsted_school_types(
     assert (school.primary, school.secondary) == (primary, secondary)
 
 
+def test_school_columns_add_expected_standard_without_changing_good(
+    tmp_path: Path,
+) -> None:
+    """Count Expected standard schools only where they are asked for."""
+    path = tmp_path / "schools.csv"
+    header = (
+        "Ofsted phase,Statutory lowest age,Latitude,Longitude,"
+        "Curriculum and teaching,Overall effectiveness\n"
+    )
+    # The nearest school of each type is Expected standard, and the next is
+    # Good. One below both must not count, though it is the closest of all.
+    body = (
+        "Primary,4,51.4618,-0.1384,Needs attention,1\n"
+        "Primary,4,51.4668,-0.1384,Expected standard,1\n"
+        "Secondary,11,51.4718,-0.1384,Expected standard,3\n"
+        "Primary,4,51.4768,-0.1384,NULL,2\n"
+        "Secondary,11,51.4818,-0.1384,Strong standard,3\n"
+    )
+
+    def _build() -> dict[str, int]:
+        table, _stats = build_neighbourhood_table(
+            target_hexes=[_hex(51.4618, -0.1384)],
+            council_tax_source=None,
+            ofsted_source=path,
+            no2_source=None,
+            pm25_source=None,
+            broadband_coverage_source=None,
+        )
+        return table.to_dataframe().row(0, named=True)
+
+    path.write_text(header + body, encoding="utf-8")
+    row = _build()
+    assert (
+        2
+        < row["school_expected_primary_walk_mins"]
+        < row["school_expected_secondary_walk_mins"]
+        < row["school_good_primary_walk_mins"]
+        < row["school_good_secondary_walk_mins"]
+        < NO_DATA_U8
+    )
+    assert row["school_expected_walk_mins"] == row["school_expected_primary_walk_mins"]
+    assert row["school_walk_mins"] == row["school_good_primary_walk_mins"]
+    assert row["school_outstanding_walk_mins"] == NO_DATA_U8
+
+    # A file from before report cards cannot say, so leave the choice blank.
+    path.write_text(
+        header.replace("Curriculum and teaching", "Notes") + body, encoding="utf-8"
+    )
+    older = _build()
+    assert older["school_walk_mins"] < NO_DATA_U8
+    for name in _SCHOOL_V3_COLUMNS:
+        assert "expected" not in name or older[name] == NO_DATA_U8
+
+    # A file with nothing Good or better is still rejected as broken.
+    path.write_text(header + body.splitlines()[1], encoding="utf-8")
+    with pytest.raises(ValueError, match="no Greater London Good/Outstanding"):
+        load_ofsted_schools(path)
+
+
 def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> None:
     """Fill each v3 column from its own schools, and blank it without types."""
     to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
@@ -2679,7 +2751,7 @@ def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> No
         untyped = _build()
         assert untyped.school_walk_mins == (near,)
         assert untyped.school_outstanding_walk_mins == (middle,)
-        for name, (_outstanding_only, school_type) in _SCHOOL_V3_COLUMNS.items():
+        for name, (_rating, school_type) in _SCHOOL_V3_COLUMNS.items():
             if school_type is not None:
                 assert getattr(untyped, name) == (NO_DATA_U8,), missing
 
@@ -2696,7 +2768,7 @@ def test_ofsted_cp1252_unjudged_and_remote_cache_paths(tmp_path: Path) -> None:
         b"400002,Unjudged Academy,51.5084,-0.1210,Not judged,NULL,,\n"
     )
     pts = load_ofsted_schools(cp1252_csv)
-    assert pts == [OfstedSchool(51.4618, -0.1384)]
+    assert pts == [OfstedSchool(51.4618, -0.1384, expected=True)]
 
     # 2. Remote cache_dir hit (calls == 1 across two loads).
     valid_bytes = (

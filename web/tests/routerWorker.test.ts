@@ -7059,8 +7059,14 @@ describe("routerWorker message handler", () => {
       outstanding_any: minutes(14),
       outstanding_primary: minutes(14),
       outstanding_secondary: minutes(255, 30),
+      expected_any: minutes(4),
+      expected_primary: minutes(4),
+      expected_secondary: minutes(9),
     };
     expect(schoolWalks({ schoolOptionWalkMins: v3 })).toEqual({
+      expected_any: 4,
+      expected_primary: 4,
+      expected_secondary: 9,
       good_any: 5,
       good_primary: 5,
       good_secondary: 9,
@@ -7077,9 +7083,30 @@ describe("routerWorker message handler", () => {
           outstanding_any: minutes(14),
           outstanding_primary: blank,
           outstanding_secondary: blank,
+          expected_any: minutes(4),
+          expected_primary: blank,
+          expected_secondary: blank,
         },
       }),
-    ).toEqual({ good_any: 5, outstanding_any: 14 });
+    ).toEqual({ expected_any: 4, good_any: 5, outstanding_any: 14 });
+    // Built from an Ofsted file from before report cards.
+    expect(
+      schoolWalks({
+        schoolOptionWalkMins: {
+          ...v3,
+          expected_any: blank,
+          expected_primary: blank,
+          expected_secondary: blank,
+        },
+      }),
+    ).toEqual({
+      good_any: 5,
+      good_primary: 5,
+      good_secondary: 9,
+      outstanding_any: 14,
+      outstanding_primary: 14,
+      outstanding_secondary: null,
+    });
     // Built without Ofsted data, and version 1.
     expect(schoolWalks({ schoolWalkMins: blank })).toBeUndefined();
     expect(schoolWalks({ schoolWalkMins: undefined })).toBeUndefined();
@@ -7103,11 +7130,17 @@ describe("routerWorker message handler", () => {
     );
     expect(all.length).toBeGreaterThan(100);
     for (const walks of all) {
-      const nearest = (rating: "good" | "outstanding") =>
+      const nearest = (rating: "expected" | "good" | "outstanding") =>
         Math.min(
           walks[`${rating}_primary`] ?? Infinity,
           walks[`${rating}_secondary`] ?? Infinity,
         );
+      expect(walks.expected_any).toBe(nearest("expected"));
+      expect(walks.expected_any).toBeGreaterThanOrEqual(0);
+      expect(walks.expected_primary).toBeLessThanOrEqual(walks.good_primary!);
+      expect(walks.expected_secondary).toBeLessThanOrEqual(
+        walks.good_secondary!,
+      );
       expect(walks.good_any).toBe(nearest("good"));
       expect(walks.outstanding_any).toBe(nearest("outstanding"));
       expect(walks.outstanding_primary).toBeGreaterThanOrEqual(

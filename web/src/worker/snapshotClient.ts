@@ -33,7 +33,7 @@ export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
 export const LCMN_HEADER_BYTES = 16;
 export const LCMN_BYTES_PER_HEX = 24;
 export const LCMN_BYTES_PER_HEX_V2 = 27;
-export const LCMN_BYTES_PER_HEX_V3 = 32;
+export const LCMN_BYTES_PER_HEX_V3 = 35;
 // List the v3 school columns in file order. The v2 `schoolWalkMins` column
 // already covers Good or better schools of any type.
 export const LCMN_V3_SCHOOL_COLUMNS = [
@@ -42,6 +42,9 @@ export const LCMN_V3_SCHOOL_COLUMNS = [
   "outstanding_any",
   "outstanding_primary",
   "outstanding_secondary",
+  "expected_any",
+  "expected_primary",
+  "expected_secondary",
 ] as const;
 export type SchoolColumnV3 = (typeof LCMN_V3_SCHOOL_COLUMNS)[number];
 export const NEIGHBOURHOOD_NO_DATA_U8 = 255;

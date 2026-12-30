@@ -355,6 +355,9 @@ export interface CrimeSummary {
 
 /** Minimum Ofsted rating and school type, as used in links and data. */
 export const SCHOOL_KEYS = [
+  "expected_any",
+  "expected_primary",
+  "expected_secondary",
   "good_any",
   "good_primary",
   "good_secondary",
