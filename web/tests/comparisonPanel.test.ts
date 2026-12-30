@@ -1080,9 +1080,9 @@ describe("ComparisonPanel", () => {
     const totalCells = [
       ...tray.querySelectorAll('tr[data-metric="est-total"] td'),
     ];
-    expect(totalCells[0]?.textContent).toBe("\u00a32,135/mo");
+    expect(totalCells[0]?.textContent).toContain("\u00a32,135/mo");
     expect(totalCells[0]?.classList.contains("is-best")).toBe(true);
-    expect(totalCells[1]?.textContent).toBe("\u00a32,168/mo");
+    expect(totalCells[1]?.textContent).toContain("\u00a32,168/mo");
     expect(totalCells[1]?.classList.contains("is-best")).toBe(false);
 
     // Council tax highlights lowest monthly Band D tax.

@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { getFareZone, OUTSIDE_ZONES } from "../src/ui/fareZones";
+import { HexInspectorCard } from "../src/ui/inspectorCard";
 import {
   formatHomeZone,
   formatMonthlyGbp,
@@ -10,10 +14,12 @@ import {
 } from "../src/ui/monthlyCost";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
+  DEFAULT_COMMUTE_TIMES,
   OFFICE_HUBS,
   getOfficeHub,
   hubToPinInput,
   type HexExplanation,
+  type ResolvedPin,
   type RouteLeg,
   type TransitMode,
 } from "../src/worker/types";
@@ -55,6 +61,16 @@ function explanation(overrides: Partial<HexExplanation> = {}): HexExplanation {
     ...overrides,
   };
 }
+
+const PIN_A: ResolvedPin = {
+  lng: 0,
+  lat: 51.5,
+  label: "Victoria",
+  snappedStationId: "victoria",
+  snappedStationName: "Victoria",
+  snapWalkMins: 0,
+};
+const PIN_B: ResolvedPin = { ...PIN_A, label: "Canary Wharf" };
 
 /** Commute from Brixton to Victoria and Stratford to Canary Wharf. */
 const TWO_WORKPLACES = explanation({
@@ -294,5 +310,122 @@ describe("formatHomeZone", () => {
   it("does not show the workplace's zone for a direct walk", () => {
     const walk = { bestStationName: "Victoria", legs: [], directWalkMins: 5 };
     expect(formatHomeZone(explanation(walk))).toBeNull();
+  });
+});
+
+describe("monthly cost display", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  function renderCard(exp: HexExplanation, pinB: ResolvedPin | null = null) {
+    const root = document.createElement("aside");
+    const card = new HexInspectorCard(root, () => {});
+    card.render(exp, "p90", "morning", PIN_A, pinB, "wasm");
+    return {
+      zone: root.querySelector(".inspector-card__zone")?.textContent,
+      travel: root.querySelector(".tax-metric--travel")?.textContent,
+      total: root.querySelector(".tax-metric--total")?.textContent,
+    };
+  }
+
+  function renderTable(a: HexExplanation, b: HexExplanation, coupleMode = false) {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update({
+      comparedHexIds: ["a", "b"],
+      comparedExplanations: { a, b },
+      cells: [],
+      open: true,
+      activeMode: "p90",
+      trip: "morning",
+      times: DEFAULT_COMMUTE_TIMES,
+      rentBedrooms: "1bed",
+      maxRentGbp: 4000,
+      coupleMode,
+      pinALabel: "Victoria",
+      pinBLabel: "Canary Wharf",
+      selectedHexId: null,
+      inspectorOpen: false,
+      loading: false,
+      engineSource: "wasm",
+    });
+    return (metric: string) => {
+      const row = root.querySelector(`tr[data-metric="${metric}"]`)!;
+      return {
+        label: row.querySelector("th")?.textContent,
+        cells: [...row.querySelectorAll("td")].map((td) => td.textContent),
+        best: [...row.querySelectorAll("td")].map((td) =>
+          td.classList.contains("is-best"),
+        ),
+      };
+    };
+  }
+
+  it("shows the zone, ticket and complete total in the area details", () => {
+    expect(renderCard(explanation())).toEqual({
+      zone: "Zone 2",
+      travel: "Travel (Adult Monthly)\u00a3171.70/moZones 1-2 Travelcard",
+      total: "Est. Monthly Total\u00a32,272/moRent + council tax + travel",
+    });
+  });
+
+  it("never calls a partial total complete in the area details", () => {
+    const noTax = renderCard(explanation({ neighbourhood: undefined }));
+    expect(noTax.total).toBe(
+      "Partial Monthly Total\u00a32,172/moRent + travel, without council tax",
+    );
+    const noTravel = renderCard(
+      explanation({ legs: [leg("Reading", "Paddington")] }),
+    );
+    expect(noTravel.travel).toContain("No priceReading is outside Zones 1-9");
+    expect(noTravel.total).toBe(
+      "Partial Monthly Total\u00a32,100/moRent + council tax, without travel",
+    );
+  });
+
+  it("labels travel to both workplaces in both views", () => {
+    const card = renderCard(TWO_WORKPLACES, PIN_B);
+    expect(card.travel).toContain("Both Workplaces");
+    expect(card.travel).toContain("\u00a3300.40/mo");
+    const row = renderTable(TWO_WORKPLACES, TWO_WORKPLACES, true);
+    expect(row("travel").label).toBe(
+      "Travel to both workplaces (adult monthly)",
+    );
+    expect(row("travel").cells[0]).toContain("\u00a3300.40/mo");
+    expect(row("est-total").cells[0]).toContain("\u00a32,400/mo");
+  });
+
+  it("compares zones, travel and complete totals side by side", () => {
+    const row = renderTable(
+      explanation(),
+      explanation({
+        bestStationName: "Stratford",
+        legs: [leg("Stratford", "Canary Wharf")],
+      }),
+    );
+    expect(row("fare-zone").cells).toEqual(["Zone 2", "Zone 2/3"]);
+    expect(row("travel").best).toEqual([false, true]);
+    expect(row("est-total").cells).toEqual([
+      "\u00a32,272/moRent + council tax + travel",
+      "\u00a32,229/moRent + council tax + travel",
+    ]);
+    expect(row("est-total").best).toEqual([false, true]);
+  });
+
+  it("does not rank a partial total against a complete one", () => {
+    const row = renderTable(
+      explanation(),
+      explanation({ legs: [leg("Reading", "Paddington")] }),
+    );
+    expect(row("est-total").cells[1]).toBe(
+      "\u00a32,100/moRent + council tax, without travel",
+    );
+    expect(row("est-total").best).toEqual([false, false]);
   });
 });

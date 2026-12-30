@@ -26,6 +26,12 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 import { formatHousing, formatSoldPriceSample } from "./housing";
+import {
+  formatHomeZone,
+  formatMonthlyGbp,
+  getMonthlyTotal,
+  getTravelCost,
+} from "./monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import {
   attachSheetSwipeDismiss,
@@ -363,6 +369,13 @@ export class HexInspectorCard {
     h3Tag.textContent = explanation.h3Index;
 
     if (explanation.walkMins !== undefined) meta.append(walkTag);
+    const homeZone = formatHomeZone(explanation);
+    if (homeZone !== null) {
+      const zoneTag = document.createElement("span");
+      zoneTag.className = "inspector-card__zone";
+      zoneTag.textContent = homeZone;
+      meta.append(zoneTag);
+    }
     meta.append(h3Tag);
     titleBlock.append(title, meta);
 
@@ -510,9 +523,11 @@ export class HexInspectorCard {
 
     housingSection.append(rentBox, priceBox);
 
-    const taxSection = explanation.neighbourhood
-      ? this.renderCouncilTaxSection(explanation.neighbourhood, activeRent)
-      : null;
+    const costSection = this.renderMonthlyCostSection(
+      explanation,
+      activeRent,
+      pinB !== null,
+    );
 
     const neighbourhoodSection = explanation.neighbourhood
       ? this.renderNeighbourhoodSection(explanation.neighbourhood, demo)
@@ -594,7 +609,7 @@ export class HexInspectorCard {
     const bodySections: HTMLElement[] = [
       horizonSection,
       housingSection,
-      ...(taxSection ? [taxSection] : []),
+      costSection,
       ...(neighbourhoodSection ? [neighbourhoodSection] : []),
       ...(quickTripsSection ? [quickTripsSection] : []),
       ...(listingsSection ? [listingsSection] : []),
@@ -663,55 +678,64 @@ export class HexInspectorCard {
     }
   }
 
-  private renderCouncilTaxSection(
-    neighbourhood: NeighbourhoodSummary,
+  /** Show council tax, travel and their total with the selected rent. */
+  private renderMonthlyCostSection(
+    explanation: HexExplanation,
     activeRent: number,
-  ): HTMLElement | null {
-    const bandD = neighbourhood.councilTaxBandDGbp;
-    const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
-    if (bandD === undefined || monthlyTax === null) {
-      return null;
-    }
-    const hasRent = Number.isFinite(activeRent) && activeRent > 0;
-
+    twoWorkplaces: boolean,
+  ): HTMLElement {
     const section = document.createElement("section");
-    section.className = hasRent
-      ? "inspector-section inspector-tax"
-      : "inspector-section inspector-tax inspector-tax--single";
+    section.className = "inspector-section inspector-tax";
+    const addBox = (
+      label: string,
+      value: string,
+      details: { readonly sub?: string; readonly meta?: string },
+      modifier = "",
+    ): void => {
+      const box = document.createElement("div");
+      box.className = `tax-metric ${modifier}`.trim();
+      const add = (parent: HTMLElement, tag: string, part: string, text = "") => {
+        const el = document.createElement(tag);
+        el.className = `tax-metric__${part}`;
+        el.textContent = text;
+        parent.append(el);
+        return el;
+      };
+      add(box, "span", "label", label);
+      const row = add(box, "div", "row");
+      add(row, "strong", "value", value);
+      if (details.sub) add(row, "span", "sub", details.sub);
+      if (details.meta) add(box, "span", "meta", details.meta);
+      section.append(box);
+    };
 
-    const taxBox = document.createElement("div");
-    taxBox.className = "tax-metric";
-    const taxLabel = document.createElement("span");
-    taxLabel.className = "tax-metric__label";
-    taxLabel.textContent = "Council Tax (Band D)";
-    const taxValueRow = document.createElement("div");
-    taxValueRow.className = "tax-metric__row";
-    const taxMonthly = document.createElement("strong");
-    taxMonthly.className = "tax-metric__value";
-    taxMonthly.textContent = `\u00a3${monthlyTax.toLocaleString("en-GB")}/mo`;
-    const taxAnnual = document.createElement("span");
-    taxAnnual.className = "tax-metric__sub";
-    taxAnnual.textContent = ` \u00b7 \u00a3${bandD.toLocaleString("en-GB")}/yr`;
-    taxValueRow.append(taxMonthly, taxAnnual);
-    taxBox.append(taxLabel, taxValueRow);
-    section.append(taxBox);
-
-    if (hasRent) {
-      const totalBox = document.createElement("div");
-      totalBox.className = "tax-metric tax-metric--total";
-      const totalLabel = document.createElement("span");
-      totalLabel.className = "tax-metric__label";
-      totalLabel.textContent = "Est. Monthly Total";
-      const totalValue = document.createElement("strong");
-      totalValue.className = "tax-metric__value";
-      totalValue.textContent = `\u00a3${(activeRent + monthlyTax).toLocaleString("en-GB")}/mo`;
-      const totalMeta = document.createElement("span");
-      totalMeta.className = "tax-metric__meta";
-      totalMeta.textContent = "Rent + Band D/12";
-      totalBox.append(totalLabel, totalValue, totalMeta);
-      section.append(totalBox);
+    const bandD = explanation.neighbourhood?.councilTaxBandDGbp;
+    const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
+    if (bandD !== undefined && monthlyTax !== null) {
+      addBox("Council Tax (Band D)", formatMonthlyGbp(monthlyTax), {
+        sub: ` \u00b7 \u00a3${bandD.toLocaleString("en-GB")}/yr`,
+      });
     }
 
+    const travel = getTravelCost(explanation, twoWorkplaces);
+    addBox(
+      twoWorkplaces
+        ? "Travel (Adult Monthly, Both Workplaces)"
+        : "Travel (Adult Monthly)",
+      travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
+      { meta: travel.note },
+      "tax-metric--travel",
+    );
+
+    const total = getMonthlyTotal(activeRent, bandD, travel.gbp);
+    if (total) {
+      addBox(
+        total.complete ? "Est. Monthly Total" : "Partial Monthly Total",
+        formatMonthlyGbp(total.gbp),
+        { meta: total.parts },
+        "tax-metric--total",
+      );
+    }
     return section;
   }
 

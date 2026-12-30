@@ -1322,8 +1322,9 @@ body {
   gap: 8px;
 }
 
-.inspector-tax--single {
-  grid-template-columns: 1fr;
+/* Let a box left alone on its row, such as the total, fill the width. */
+.inspector-tax .tax-metric:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .tax-metric {

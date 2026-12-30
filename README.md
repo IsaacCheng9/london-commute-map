@@ -32,7 +32,7 @@ Most commute maps assume every train runs on time. This one models what happens 
 - **Walk, cycle, buses and transit lines** – pick `Walk`, `Cycle` or `Both` station access (5–45 minutes for Walk, 5–30 for Cycle or Both, default 30), toggle Greater London TfL buses (`Include buses`), and overlay colour-coded `Transport lines` from the active timetable
 - **Four map overlays** – colour neighbourhoods by `Commute`, `Rent` (`1-bed`, `2-bed`, `3-bed` or `All` monthly rents with a max-budget slider), `Fragility` (`P90 - Scheduled` minutes, showing where delays hit hardest), or `Crime` (annualised residential street crime per 1,000 residents, activating once `crime.bin` is included in a published snapshot)
 - **Journey breakdown and quick trips** – click any hexagon to draw its route on the map, inspect every walk, station entry, ride, transfer, exit and reliability driver, check a walk-only alternative (up to 35 minutes by default), and view P90 quick-checks to Soho and Heathrow
-- **Neighbourhood context and property links** – when `neighbourhood.bin` is included in a published snapshot, the card also adds borough, Council Tax Band D, estimated monthly rent plus tax, walk times to parks, supermarkets and gyms (plus schools, GPs and hospitals in `LCMN` v2 files), gigabit broadband, air quality, and pre-filled Rightmove, Zoopla and OpenRent search links
+- **Neighbourhood context and property links** – when `neighbourhood.bin` is included in a published snapshot, the card also adds borough, Council Tax Band D (included in an estimated monthly total with rent and travel), walk times to parks, supermarkets and gyms (plus schools, GPs and hospitals in `LCMN` v2 files), gigabit broadband, air quality, and pre-filled Rightmove, Zoopla and OpenRent search links
 - **`Top areas` shortlist and comparison** – rank matching areas by `Best match`, `Cheapest` or `Fastest`, pin up to 3 neighbourhoods into the `Compare` tray, and filter by `Max crime` (`Any`, `≤50`, `≤80`, `≤110`, activating once `crime.bin` is included in a published snapshot)
 - **Two workplaces and place search** – add a second workplace to colour each area by the longer commute, drop a custom pin, or search presets, stations, UK postcodes/outcodes (`postcodes.io`) and London places (OpenStreetMap Nominatim on submit)
 - **Shareable URLs and mobile layout** – copy a URL synced to your current filters and pins, or browse on phones using the floating search bar, quick-filter chips and swipeable bottom sheets
@@ -234,7 +234,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 
 ## Data Sources
 
-- **Timetables and live status** – powered by TfL Open Data, which contains OS data © Crown copyright and database rights
+- **Timetables, fare zones and live status** – powered by TfL Open Data, which contains OS data © Crown copyright and database rights
 - **Streets, amenities, place search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (including OpenStreetMap Nominatim for submit-only place search)
 - **Postcodes** – [postcodes.io](https://postcodes.io/) and ONS Postcode Directory (ONSPD), under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
 - **Rents and sale prices** – Office for National Statistics (PIPR) and HM Land Registry Price Paid Data, under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)

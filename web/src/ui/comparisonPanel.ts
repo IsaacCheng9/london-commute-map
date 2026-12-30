@@ -26,6 +26,12 @@ import {
   isDirectWalkOnly,
   type TubeLineSlug,
 } from "./inspectorCard";
+import {
+  formatHomeZone,
+  formatMonthlyGbp,
+  getMonthlyTotal,
+  getTravelCost,
+} from "./monthlyCost";
 import { buildPropertyLinks } from "./propertyLinks";
 import {
   attachSheetSwipeDismiss,
@@ -65,6 +71,13 @@ export interface ComparisonModePill {
   readonly key: string;
   readonly label: string;
   readonly className: string;
+}
+
+interface CostCell {
+  readonly text: string;
+  readonly sub?: string;
+  /** Amount to rank, or null when it should not be compared. */
+  readonly rank: number | null;
 }
 
 const MAX_VISIBLE_MODE_PILLS = 3;
@@ -597,6 +610,50 @@ export class ComparisonPanel {
     window.removeEventListener("keydown", this.onWindowKeyDown);
   }
 
+  /** Build a row of values, highlighting the lowest and muting gaps. */
+  private buildCostRow(
+    view: ComparisonPanelViewState,
+    entries: readonly {
+      readonly exp?: HexExplanation;
+      readonly cell?: HexCommuteCell;
+    }[],
+    metric: string,
+    label: string,
+    values: readonly (CostCell | null)[],
+    emptyLabel = "\u2014",
+  ): HTMLTableRowElement {
+    const tr = document.createElement("tr");
+    tr.dataset.metric = metric;
+    const labelTh = document.createElement("th");
+    labelTh.scope = "row";
+    labelTh.className = "comparison-table__label";
+    labelTh.textContent = label;
+    tr.append(labelTh);
+
+    const best = findBestMin(values.map((value) => value?.rank ?? null));
+    entries.forEach(({ exp, cell }, index) => {
+      const value = values[index] ?? null;
+      const pendingLabel =
+        cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+      const td = document.createElement("td");
+      td.className = "comparison-cell";
+      td.classList.toggle("is-best", best !== null && value?.rank === best);
+      const main = document.createElement("span");
+      main.className = "comparison-cell__value";
+      main.classList.toggle("is-muted", value === null);
+      main.textContent = value?.text ?? (exp ? emptyLabel : pendingLabel);
+      td.append(main);
+      if (value?.sub) {
+        const sub = document.createElement("span");
+        sub.className = "comparison-cell__sub";
+        sub.textContent = value.sub;
+        td.append(sub);
+      }
+      tr.append(td);
+    });
+    return tr;
+  }
+
   private renderTable(view: ComparisonPanelViewState): void {
     const cellMap = new Map<string, HexCommuteCell>();
     for (const cell of view.cells) {
@@ -780,7 +837,7 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    // 2. Housing rows: Active bedroom-band Median Rent + Est. total + Council Tax + Median Sold Price.
+    // 2. Housing rows: Active bedroom-band Median Rent + Est. total + Travel + Zone + Council Tax + Median Sold Price.
     const rents = entries.map(({ exp, cell }) => {
       const source = exp ?? cell;
       if (!source) return null;
@@ -828,86 +885,77 @@ export class ComparisonPanel {
     const monthlyTaxes = entries.map(({ exp }) =>
       getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
     );
-    const monthlyTotals = entries.map((_, index) => {
-      const rent = rents[index] ?? null;
-      const tax = monthlyTaxes[index] ?? null;
-      return rent !== null && tax !== null ? rent + tax : null;
-    });
+    const travelCosts = entries.map(({ exp }) =>
+      exp ? getTravelCost(exp, view.coupleMode) : null,
+    );
+    const monthlyTotals = entries.map(({ exp }, index) =>
+      getMonthlyTotal(
+        rents[index] ?? 0,
+        exp?.neighbourhood?.councilTaxBandDGbp,
+        travelCosts[index]?.gbp ?? null,
+      ),
+    );
+    const appendRow = (
+      metric: string,
+      label: string,
+      values: readonly (CostCell | null)[],
+      emptyLabel?: string,
+    ) =>
+      tbody.append(
+        this.buildCostRow(view, entries, metric, label, values, emptyLabel),
+      );
 
     if (monthlyTotals.some((total) => total !== null)) {
-      const tr = document.createElement("tr");
-      tr.dataset.metric = "est-total";
-      const labelTh = document.createElement("th");
-      labelTh.scope = "row";
-      labelTh.className = "comparison-table__label";
-      labelTh.textContent = "Est. total (rent + tax)";
-      tr.append(labelTh);
-
-      const bestTotal = findBestMin(monthlyTotals);
-
-      entries.forEach(({ exp, cell }, index) => {
-        const td = document.createElement("td");
-        td.className = "comparison-cell";
-        const total = monthlyTotals[index] ?? null;
-
-        const main = document.createElement("span");
-        main.className = "comparison-cell__value";
-        if (!exp) {
-          main.textContent =
-            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
-          main.classList.add("is-muted");
-        } else if (total === null) {
-          main.textContent = "\u2014";
-          main.classList.add("is-muted");
-        } else {
-          main.textContent = formatHousing(total, "/mo");
-          if (bestTotal !== null && total === bestTotal) {
-            td.classList.add("is-best");
-          }
-        }
-        td.append(main);
-        tr.append(td);
-      });
-
-      tbody.append(tr);
+      // Totals made of different parts cannot be ranked against each other.
+      const comparable =
+        new Set(monthlyTotals.flatMap((total) => total?.parts ?? [])).size === 1;
+      appendRow(
+        "est-total",
+        "Est. monthly total",
+        monthlyTotals.map(
+          (total) =>
+            total && {
+              text: formatMonthlyGbp(total.gbp),
+              sub: total.parts,
+              rank: comparable ? total.gbp : null,
+            },
+        ),
+      );
     }
-
+    if (travelCosts.some((travel) => travel !== null)) {
+      appendRow(
+        "travel",
+        view.coupleMode
+          ? "Travel to both workplaces (adult monthly)"
+          : "Travel (adult monthly)",
+        travelCosts.map(
+          (travel) =>
+            travel && {
+              text:
+                travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
+              sub: travel.note,
+              rank: travel.gbp,
+            },
+        ),
+      );
+      appendRow(
+        "fare-zone",
+        "Home station zone",
+        entries.map(({ exp }) => {
+          const zone = exp ? formatHomeZone(exp) : null;
+          return zone === null ? null : { text: zone, rank: null };
+        }),
+      );
+    }
     if (monthlyTaxes.some((tax) => tax !== null)) {
-      const tr = document.createElement("tr");
-      tr.dataset.metric = "council-tax";
-      const labelTh = document.createElement("th");
-      labelTh.scope = "row";
-      labelTh.className = "comparison-table__label";
-      labelTh.textContent = "Council tax (Band D)";
-      tr.append(labelTh);
-
-      const bestTax = findBestMin(monthlyTaxes);
-
-      entries.forEach(({ exp, cell }, index) => {
-        const td = document.createElement("td");
-        td.className = "comparison-cell";
-        const tax = monthlyTaxes[index] ?? null;
-
-        const main = document.createElement("span");
-        main.className = "comparison-cell__value";
-        if (!exp) {
-          main.textContent =
-            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
-          main.classList.add("is-muted");
-        } else if (tax === null) {
-          main.textContent = "No data";
-          main.classList.add("is-muted");
-        } else {
-          main.textContent = `\u00a3${tax.toLocaleString("en-GB")}/mo`;
-          if (bestTax !== null && tax === bestTax) {
-            td.classList.add("is-best");
-          }
-        }
-        td.append(main);
-        tr.append(td);
-      });
-
-      tbody.append(tr);
+      appendRow(
+        "council-tax",
+        "Council tax (Band D)",
+        monthlyTaxes.map((tax) =>
+          tax === null ? null : { text: formatMonthlyGbp(tax), rank: tax },
+        ),
+        "No data",
+      );
     }
 
     {
