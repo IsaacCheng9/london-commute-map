@@ -126,6 +126,16 @@ _DEEP_STATION_ACCESS_MINS: dict[str, int] = {
     "warren street": 3,
 }
 
+# Southeastern's trains to and from St Pancras. Searches can avoid them, because
+# they cost more than other trains.
+HIGH_SPEED_LINE = "Southeastern High Speed"
+# Searches that allow high-speed trains look for each window's mask moved up by
+# this many bits, so that websites from before them go on leaving them out.
+_HIGH_SPEED_SHIFT = 4
+# Their platforms are at the far end of St Pancras. TfL's planner allows this
+# long between them and the Tube station, read on 30 December 2026.
+_HIGH_SPEED_ACCESS_MINS = {"king's cross st. pancras": 8}
+
 CHANGE_MINS = 4
 
 # Curated same-station platform-to-platform interchange times (minutes) for
@@ -169,6 +179,9 @@ class Trip:
     arrivals: Sequence[int]
     departures: Sequence[int]
     delay_profile_id: int = NO_DELAY_PROFILE
+    # Set for a train that only runs in searches that allow high-speed trains
+    # (True) or avoid them (False).
+    high_speed: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +235,11 @@ def serialize_timetable(
     Returns:
         Little-endian bytes that router-core can decode.
     """
+    # The engine draws random delays in this order, so put trains that not every
+    # search uses last. Then avoiding them changes no other train's delay.
+    routes = sorted(
+        routes, key=lambda route: any(t.high_speed is not None for t in route.trips)
+    )
     routes_at_stop: list[list[int]] = [[] for _ in stop_names]
     for route_id, route in enumerate(routes):
         # Circle line trips call at Edgware Road twice but list it once.
@@ -261,7 +279,7 @@ def serialize_timetable(
         ("H", [route.line_id for route in routes]),
         ("H", route_stops),
         ("I", _offsets(len(trip.arrivals) for trip in trips)),
-        ("B", [trip.window_mask for trip in trips]),
+        ("B", _search_masks(trips)),
         ("H", [trip.delay_profile_id for trip in trips]),
         ("H", arrivals),
         ("H", departures),
@@ -291,6 +309,26 @@ def serialize_timetable(
     )
 
 
+def _search_masks(trips: Sequence[Trip]) -> list[int]:
+    """Mark which searches can use each trip.
+
+    Args:
+        trips: Every trip in the timetable.
+
+    Returns:
+        Window mask of each trip for searches that avoid high-speed trains, plus
+        the same mask moved up for those that allow them. A timetable without
+        high-speed trains needs no second kind.
+    """
+    if all(trip.high_speed is None for trip in trips):
+        return [trip.window_mask for trip in trips]
+    return [
+        (0 if trip.high_speed else trip.window_mask)
+        | (0 if trip.high_speed is False else trip.window_mask << _HIGH_SPEED_SHIFT)
+        for trip in trips
+    ]
+
+
 def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
     """Keep trips that run in a time window, adding their window mask.
 
@@ -300,7 +338,8 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
     Returns:
         Stop times with a window_mask column.
     """
-    trip = ["service_day", "trip_id"]
+    # A high-speed train and its version within Kent share a trip ID.
+    trip = ["line", "service_day", "trip_id"]
     # Skip calls where nobody can board or leave, or their marker would look
     # like a time after the end of the day.
     first, last = (
@@ -540,7 +579,8 @@ def _lookup_delay_profile_id(
     """
     if not profiles:
         return NO_DELAY_PROFILE
-    canonical = normalize_line_name(line)
+    # Nobody publishes how punctual the high-speed trains are by themselves.
+    canonical = normalize_line_name("Southeastern" if line == HIGH_SPEED_LINE else line)
     exact = profiles.get((canonical, window_mask))
     if exact is not None:
         return exact
@@ -625,13 +665,18 @@ def _build_rail_network(
         if change_mins is not None:
             estimate = math.ceil(change_mins / _RAIL_ACCESS_SHARE)
             access_mins = max(access_mins, estimate, _MIN_RAIL_ACCESS_MINS)
+            if group == HIGH_SPEED_LINE:
+                access_mins = _lookup_station_override(
+                    _HIGH_SPEED_ACCESS_MINS, entrance_names[entrance], access_mins
+                )
             rail_changes.update(dict.fromkeys(stops, change_mins))
         platforms[entrance].extend((stop, access_mins) for stop in stops)
         platform_ids.update(((station_codes[entrance], line), stops) for line in lines)
         name = f"{entrance_names[entrance]} ({', '.join(lines)})"
         platform_names.extend([name] * len(stops))
 
-    routes: dict[tuple[str, tuple[int, ...]], Route] = {}
+    high_speed_ids = set(selected.filter(pl.col("line") == HIGH_SPEED_LINE)["trip_id"])
+    routes: dict[tuple[str, tuple[int, ...], bool | None], Route] = {}
     # Put Saturday afternoon last. The engine draws random delays in this order,
     # so mixing them in would change the weekday figures.
     trips = selected.sort(
@@ -641,8 +686,9 @@ def _build_rail_network(
         "trip_id",
         "stop_sequence",
     ).group_by("line", "service_day", "trip_id", maintain_order=True)
-    for (line, _, _), trip in trips:
+    for (line, _, trip_id), trip in trips:
         line = str(line)
+        high_speed = line == HIGH_SPEED_LINE if trip_id in high_speed_ids else None
         stops = tuple(
             stop for code in trip["station_id"] for stop in platform_ids[code, line]
         )
@@ -651,13 +697,13 @@ def _build_rail_network(
         if line in split_lines:
             arrivals = [t for time in arrivals for t in (time, NOT_SERVED)]
             departures = [t for time in departures for t in (NOT_SERVED, time)]
-        route = routes.get((line, stops))
+        route = routes.get((line, stops, high_speed))
         if route is None:
             mode_code = MODES[trip["mode"][0]]
             name = (
                 line if line == "DLR" or mode_code in {2, 4, 6, 7} else f"{line} line"
             )
-            route = routes[line, stops] = Route(
+            route = routes[line, stops, high_speed] = Route(
                 name=f"{name} to {trip['station_name'][-1]}",
                 mode=mode_code,
                 line_id=line_ids[line],
@@ -672,6 +718,7 @@ def _build_rail_network(
                 delay_profile_id=_lookup_delay_profile_id(
                     line, window_mask, normalized_profiles
                 ),
+                high_speed=high_speed,
             )
         )
 

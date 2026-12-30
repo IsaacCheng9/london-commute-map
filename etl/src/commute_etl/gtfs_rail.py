@@ -11,7 +11,7 @@ import re
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -21,7 +21,12 @@ import polars as pl
 from commute_etl.cif import TOC_NAMES
 from commute_etl.delays import WINDOW_SATURDAY_LATE
 from commute_etl.map_area import MAP_CENTRE, MAP_RADIUS_M, in_london
-from commute_etl.timetable import MAX_STOP_TIME_MINS, NOT_SERVED, WINDOWS
+from commute_etl.timetable import (
+    HIGH_SPEED_LINE,
+    MAX_STOP_TIME_MINS,
+    NOT_SERVED,
+    WINDOWS,
+)
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import haversine_m
 
@@ -32,13 +37,9 @@ _TFL_STATION_NAMES = {
 }
 # The Elizabeth line station is a six-minute walk from the Tube station.
 _SEPARATE_STATIONS = frozenset({"910GCANWHRF"})
-# Only high-speed trains call at Stratford International and Ebbsfleet. They
-# cost more than normal trains, and caps and Travelcards leave them out, so show
-# the normal route instead. The DLR station of the same name stays.
-_HIGH_SPEED_STATIONS = frozenset({"910GEBSFDOM", "910GSTFODOM"})
-# Southeastern reaches St Pancras only on the high-speed line. Leave out that
-# call but keep the rest of the train, which costs the normal fare within Kent.
-_HIGH_SPEED_CALL = ("SE", "910GSTPX")
+# Southeastern reaches these stations only on the high-speed line, where trains
+# cost more than normal ones, and caps and Travelcards leave them out.
+_HIGH_SPEED_STATIONS = frozenset({"910GEBSFDOM", "910GSTFODOM", "910GSTPX"})
 _MAX_MATCH_M = 500.0
 
 _TRAIN_ROUTE_TYPE = "2"
@@ -273,8 +274,6 @@ def _match_stations(
         .select("stop_id", "stop_name", "stop_lat", "stop_lon")
         .iter_rows()
     ):
-        if stop_id in _HIGH_SPEED_STATIONS:
-            continue
         lat, lon = float(raw_lat), float(raw_lon)
         if haversine_m(*MAP_CENTRE, lat, lon) > MAP_RADIUS_M:
             continue
@@ -359,6 +358,31 @@ def _through_calls(
         trip: [*before.get(trip, []), *own, *after.get(trip, [])]
         for trip, own in calls.items()
     }
+
+
+def _split_high_speed(
+    calls: dict[str, list[_Call]], lines: dict[str, tuple[str, str]]
+) -> Iterator[tuple[str, tuple[str, str], list[_Call]]]:
+    """Give each high-speed train a second version that costs a normal fare.
+
+    The whole train goes on its own line, for people who allow high-speed
+    trains. The version for people who avoid them keeps its trip ID and usual
+    line, but only runs within Kent, where the normal fare applies.
+
+    Args:
+        calls: Calls for each trip.
+        lines: Line and mode of each trip.
+
+    Yields:
+        Trip ID, line and mode, and calls for each version of each trip.
+    """
+    for trip, through in calls.items():
+        line, mode = lines[trip]
+        normal = [c for c in through if c.station not in _HIGH_SPEED_STATIONS]
+        if line == TOC_NAMES["SE"] and len(normal) < len(through):
+            yield trip, (HIGH_SPEED_LINE, mode), through
+            through = normal
+        yield trip, (line, mode), through
 
 
 def _trip_rows(
@@ -631,8 +655,6 @@ def build_gtfs_stop_times(
             )
             .iter_rows()
         ):
-            if (operator, station) == _HIGH_SPEED_CALL:
-                continue
             calls[trip].append(
                 _Call(
                     station,
@@ -644,12 +666,14 @@ def build_gtfs_stop_times(
             )
             lines[trip] = _line_and_mode(operator, agency, route)
         suffix = ":next" if offset else ""
-        for trip, through in _through_calls(calls, links).items():
+        for trip, line, through in _split_high_speed(
+            _through_calls(calls, links), lines
+        ):
             rows.extend(
                 (
                     service_day,
                     f"nr:{trip}{suffix}",
-                    *lines[trip],
+                    *line,
                     sequence,
                     station.station_id,
                     station.name,

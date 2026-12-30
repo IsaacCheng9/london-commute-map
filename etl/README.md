@@ -128,7 +128,10 @@ uv run commute-etl rail timetable --gtfs \
 > It is unclear whether the feed's 'Rail Settlement Plan data licence' lets a public website serve files made from it, and Rail Delivery Group hasn't been asked to confirm it. This map publishes them anyway, because it isn't commercial. Decide for yourself before you publish anything built from this feed, and keep the credit to Rail Delivery Group and gb-transit.
 
 - Only stations within 60 km of Charing Cross are kept, which takes in towns such as Reading, Luton, Stevenage, Chelmsford and Southend. Trains that go further are cut at the last station inside that area.
-- Southeastern's high-speed trains can't be used to or from St Pancras, Stratford International or Ebbsfleet International. They cost more than the normal fare, and daily caps and Travelcards don't cover them, so the map shows the normal route instead. Gravesend and Rochester therefore show their slower trains to London Bridge or Victoria, and Ebbsfleet isn't on the map. The same trains still count for trips within Kent, and the DLR station at Stratford stays.
+- Southeastern's high-speed trains to and from St Pancras cost more than normal ones, so the website can search with or without them. The files hold each one twice: the whole train, on a line called `Southeastern High Speed`, and the part within Kent, where it costs the normal fare. For example, people who avoid them can still ride one from Gravesend to Rochester.
+  - `trip_window_mask` says which searches can use each version ([values](../engine/README.md)). Older versions of the website go on leaving the dearer part out.
+  - Their delays are the average for all of Southeastern, because no figures are published for these trains alone. The real ones may differ, as these trains use their own line as far as Ebbsfleet.
+  - The walk between their platforms and the Tube station at King's Cross St Pancras is 8 minutes, as in TfL's planner.
 - With `--merge-with`, a station within 500 m of a TfL station of the same name becomes part of it. Canary Wharf stays separate, because the Elizabeth line station is a six-minute walk from the Tube.
 - Stops that only pick up or only set down keep that rule. Passengers can stay aboard trains that split or join.
 - Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.

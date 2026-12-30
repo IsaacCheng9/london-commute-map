@@ -491,42 +491,73 @@ def test_stations_match_tfl_by_name_and_distance(tmp_path: Path) -> None:
     }
 
 
-def test_high_speed_trains_are_left_out(tmp_path: Path) -> None:
-    """Show the normal route from Stratford, not a train that costs more."""
-    feed = _feed(
-        tmp_path / "feed.zip",
-        {**_FILLER, "FAST": [("STFODOM", "08:00"), ("STPX", "08:07")]},
-    )
-    tfl = _tfl_stations(("T-SI", "Stratford International", 51.5453, -0.0096))
-    assert _build(feed) == {}
-    assert _build(feed, tfl) == {}
-    assert "T-SI" not in read_change_mins(feed, tfl)
-
-
-def test_high_speed_trains_only_run_within_kent(tmp_path: Path) -> None:
-    """Keep the part of a high-speed train that costs the normal fare."""
-    feed = _feed(
-        tmp_path / "feed.zip",
+def _high_speed_feed(path: Path) -> Path:
+    """Write a feed with one high-speed train beside other trains."""
+    return _feed(
+        path,
         {
             **_FILLER,
             "FAST": [
-                ("STPX", "08:00"),
+                ("STPX", "08:00", "up"),
                 ("STFODOM", "08:07"),
                 ("EBSFDOM", "08:18"),
                 ("GRVSEND", "08:24"),
                 ("RCHT", "08:36"),
             ],
+            "SLOW": [("GRVSEND", "08:30"), ("RCHT", "08:45")],
             "THAMES": [("STPX", "08:00"), ("ECROYDN", "08:30")],
         },
-        services={"FAST": "0100000", "THAMES": "0100000"},
+        services=dict.fromkeys(("FAST", "SLOW", "THAMES"), "0100000"),
+        operators={"FAST": "SE", "SLOW": "SE"},
+    )
+
+
+def test_high_speed_trains_also_run_within_kent_at_the_normal_fare(
+    tmp_path: Path,
+) -> None:
+    """Split a high-speed train by whether people allow the dearer part."""
+    table = build_gtfs_stop_times(
+        _high_speed_feed(tmp_path / "feed.zip"), weekday=WEEKDAY, saturday=SATURDAY
+    )
+    trains = {
+        line: trip["station_name"].to_list()
+        for (line, trip_id), trip in table.group_by("line", "trip_id")
+        if trip_id == "nr:FAST"
+    }
+    assert trains == {
+        "Southeastern High Speed": [
+            "London St Pancras International",
+            "Stratford International",
+            "Ebbsfleet International",
+            "Gravesend",
+            "Rochester",
+        ],
+        "Southeastern": ["Gravesend", "Rochester"],
+    }
+    # Trains that other operators run from St Pancras cost the normal fare.
+    thames = table.filter(pl.col("trip_id") == "nr:THAMES")
+    assert set(thames["line"]) == {"Southern"}
+    assert "London St Pancras International" in thames["station_name"]
+
+
+def test_a_high_speed_train_without_a_normal_part_has_one_version(
+    tmp_path: Path,
+) -> None:
+    """Leave nothing behind for people who avoid high-speed trains."""
+    feed = _feed(
+        tmp_path / "feed.zip",
+        {**_FILLER, "FAST": [("STFODOM", "08:00"), ("STPX", "08:07")]},
+        services={"FAST": "0100000"},
         operators={"FAST": "SE"},
     )
-    trains = _build(feed)
-    assert trains["weekday", "nr:FAST"] == [
-        ("Gravesend", 504, 504),
-        ("Rochester", 516, 516),
+    tfl = _tfl_stations(("T-SI", "Stratford International", 51.5453, -0.0096))
+    table = build_gtfs_stop_times(
+        feed, weekday=WEEKDAY, saturday=SATURDAY, tfl_stop_times=tfl
+    ).filter(pl.col("trip_id") == "nr:FAST")
+    assert table.select("line", "station_id").rows() == [
+        ("Southeastern High Speed", "T-SI"),
+        ("Southeastern High Speed", "910GSTPX"),
     ]
-    assert trains["weekday", "nr:THAMES"][0][0] == "London St Pancras International"
 
 
 def test_change_times_use_the_station_ids_of_the_stop_times(tmp_path: Path) -> None:

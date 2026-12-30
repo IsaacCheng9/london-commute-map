@@ -1096,3 +1096,65 @@ def test_build_supports_tram_and_river_bus_modes_access_and_delays(
     assert walks["Westminster Pier", "Westminster Pier (RB1)"] == 1
     assert walks["Wimbledon Tram", "Wimbledon Tram (Tram)"] == 1
     assert walks["East Croydon", "East Croydon (Tram)"] == 1
+
+
+def _high_speed_trips() -> list[pl.DataFrame]:
+    """Build a high-speed train, its version within Kent, and a normal train."""
+    calls = [("S1", 480), ("S3", 487), ("S4", 500)]
+    return [
+        _trip(trip_id, line, stops, mode="National Rail")
+        for trip_id, line, stops in (
+            ("FAST", timetable.HIGH_SPEED_LINE, calls),
+            ("FAST", "Southeastern", calls[1:]),
+            ("SLOW", "Southeastern", [("S3", 490), ("S4", 505)]),
+        )
+    ]
+
+
+def _unpack_window_masks(payload: bytes) -> list[int]:
+    """Read each trip's window mask from a timetable."""
+    stops, routes, trips, route_stops, _, _, stop_routes = struct.unpack_from(
+        "<7I", payload, 8
+    )
+    start = 36 + 4 * (stops + 1) + 2 * stop_routes
+    start += 8 * (routes + 1) + 3 * routes + 2 * route_stops + 4 * (trips + 1)
+    return list(payload[start : start + trips])
+
+
+def test_searches_can_allow_or_avoid_high_speed_trains() -> None:
+    """Put trains that not every search uses last, so that delays match."""
+    payload, _ = build_timetable(pl.concat(_high_speed_trips()))
+    allow = 1 << timetable._HIGH_SPEED_SHIFT
+    assert _unpack_window_masks(payload) == [1 | allow, 1, allow]
+
+
+def test_timetables_without_high_speed_trains_keep_plain_masks() -> None:
+    """Write what older websites and snapshots have."""
+    payload, _ = build_timetable(_high_speed_trips()[-1])
+    assert _unpack_window_masks(payload) == [1]
+
+
+def test_high_speed_trains_use_the_delays_of_southeastern() -> None:
+    """Show the only published figures, which cover all of the operator."""
+    net = timetable._build_rail_network(
+        pl.concat(_high_speed_trips()), delay_profiles={("Southeastern", 0): 3}
+    )
+    assert {t.delay_profile_id for r in net.routes for t in r.trips} == {3}
+
+
+def test_high_speed_platforms_are_a_longer_walk_at_st_pancras(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Allow for the walk to the far end of the station, but only there."""
+    monkeypatch.setitem(_STATIONS, "S1", ("King's Cross St. Pancras", 51.530))
+    _, walks = _rail_walks(
+        *(_with_change_mins(trip, 5) for trip in _high_speed_trips()),
+        _with_change_mins(
+            _trip("T", "Thameslink", [("S1", 480), ("S3", 487)], mode="National Rail"),
+            5,
+        ),
+    )
+    station = "King's Cross St. Pancras"
+    assert walks[station, f"{station} (Southeastern High Speed)"] == {8}
+    assert walks[station, f"{station} (Thameslink)"] == {2}
+    assert walks["C", "C (Southeastern High Speed)"] == {2}
