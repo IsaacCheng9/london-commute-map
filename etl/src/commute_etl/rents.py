@@ -59,6 +59,8 @@ H3_RESOLUTION = 9
 U16_MAX = 65535
 U32_MAX = 0xFFFFFFFF
 U64_MAX = 0xFFFFFFFFFFFFFFFF
+# The weekly refresh reuses the published rents.bin, so rebuild it by hand.
+# Check again by 2027-06-30: rents and sale prices in rents.bin
 DEFAULT_MIN_PPD_SALES = 3
 _UNIX_EPOCH = date(1970, 1, 1)
 _MIN_VALID_TRANSFER_DATE = date(1000, 1, 1)

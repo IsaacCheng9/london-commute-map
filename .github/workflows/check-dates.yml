@@ -1,0 +1,27 @@
+name: Figures Due a Check
+
+# Fail when fares or data links in the code are due a check, because GitHub
+# emails about failed runs. Keep this apart from Snapshot Refresh, so that the
+# email says which one failed and the map still updates.
+on:
+  schedule:
+    # Sunday at 05:30 UTC, after the snapshot refresh.
+    - cron: "30 5 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  check:
+    name: Look for overdue figures
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Look for overdue figures
+        run: python3 scripts/check_dates.py

@@ -161,3 +161,21 @@ The website needs no change, because it describes whichever transport the snapsh
 The refresh uses the last good copy, which GitHub Actions keeps between runs (never R2, whose files are public). If that is missing or out of date too, the refresh fails and the live map stays as it was.
 
 GitHub deletes copies [unused for 7 days](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching) by default, which a weekly refresh only just meets. To keep them longer, raise the cache retention in the repository's **Settings -> Actions -> General**, for example to 30 days. GitHub only offers this to accounts with a payment method on file or a paid plan.
+
+## 6. Figures that need checking
+
+Fares, railcard discounts, council tax and some other figures are typed into the code or read from an address that changes each year. A comment beside each group, next to its sources, says when to look again:
+
+```ts
+ * Check again by 2027-02-20: TfL fares, caps, Travelcards and bus passes
+```
+
+[check-dates.yml](../.github/workflows/check-dates.yml) reads these comments every Sunday and fails once a date has passed. GitHub emails you about it by default, and the run lists each file and line. The map and the weekly refresh carry on as normal.
+
+To clear it, compare the figures with their sources, update any that changed, and move the date on. If TfL has announced new fares that haven't started yet, move the date to the day they start.
+
+To add a group, write the same comment beside it in any `.ts` file under `web/src` or `.py` file under `etl/src`. To see what is due on a given day, run:
+
+```bash
+python3 scripts/check_dates.py 2027-03-01
+```

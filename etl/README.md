@@ -406,6 +406,8 @@ ONS publishes postcodes every three months and Ofsted publishes ratings every mo
 - If the list can't be read or the new file is rejected, the refresh logs a warning and uses the last good file: the one named in the published `manifest.json`, or in [`newest.py`](src/commute_etl/newest.py) if that is newer
 - If that file can't be used either, the published `neighbourhood.bin` stays
 
+Other links and figures only change by hand. See [figures that need checking](../docs/hosting.md#6-figures-that-need-checking).
+
 ### GPs and Hospitals
 
 NHS lists decide what counts, because OpenStreetMap tags private clinics, laboratories and single departments like GPs and hospitals. For example, the nearest 'GP' to Farringdon used to be a private clinic. Each place is put at the centre of its postcode, usually within 100 metres of the building.

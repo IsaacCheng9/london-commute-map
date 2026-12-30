@@ -32,6 +32,7 @@ _X_MIN_KM, _X_MAX_KM, _Y_MIN_KM, _Y_MAX_KM = 495, 565, 146, 206
 _RINGS = 9
 _MIN_POINTS = 25
 
+# Check again by 2027-12-31: noise and flood maps in noise_flood.csv.gz
 _BASE_URL = "https://environment.data.gov.uk/spatialdata"
 _NOISE_LAYERS = (
     (

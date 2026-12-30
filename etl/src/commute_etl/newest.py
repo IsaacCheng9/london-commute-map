@@ -74,6 +74,7 @@ class DataFile:
 
 
 # Use these if the lists cannot be read and nothing newer has been published.
+# Check again by 2027-06-30: the weekly refresh still finds newer files
 KNOWN_OFSTED = DataFile(
     "https://assets.publishing.service.gov.uk/media/6b1824a4c1defdb83a50f5ca/"
     "Management_information_-_state-funded_schools_-_latest_inspections_"

@@ -102,12 +102,21 @@ NO_DATA_U8 = 255
 MAX_WALK_MINS_U8 = 254
 MAX_GIGABIT_PCT = 100
 
+# Published each March, and sometimes corrected in May:
+# https://www.gov.uk/government/collections/council-tax-statistics
+# Check again by 2027-04-10: council tax link
 DEFAULT_COUNCIL_TAX_URL = (
     "https://assets.publishing.service.gov.uk/media/"
     "6a02eeeccd2e0e8b5b20b449/Table_10_2026-27.ods"
 )
+# Defra published 2025 only as map files, from a new model, in October 2026:
+# https://uk-air.defra.gov.uk/data/pcm-data
+# Check again by 2027-10-31: air quality links
 DEFAULT_NO2_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mapno22024.csv"
 DEFAULT_PM25_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mappm252024g.csv"
+# Published each December, with an update each May:
+# https://www.ofcom.org.uk/phones-and-broadband/coverage-and-speeds/infrastructure-research
+# Check again by 2027-05-31: broadband link
 _OFCOM_BASE = (
     "https://www.ofcom.org.uk/siteassets/resources/documents/"
     "research-and-data/multi-sector/infrastructure-research/connected-nations-2026/"
