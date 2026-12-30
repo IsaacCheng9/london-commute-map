@@ -1283,6 +1283,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Soho / Heathrow (P90)";
+      explain(labelTh, notes.trips);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {

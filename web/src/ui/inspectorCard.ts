@@ -263,7 +263,9 @@ export class HexInspectorCard {
     const current = this.root.querySelector(".inspector-quick-trips");
     const next = this.renderQuickTripsSection(quickTrips);
     if (!current || !next) return false;
-    current.replaceWith(next);
+    // Keep the label, so its explanation stays open.
+    [...current.children].slice(1).forEach((child) => child.remove());
+    current.append(...[...next.children].slice(1));
     return true;
   }
 
@@ -927,6 +929,7 @@ export class HexInspectorCard {
     const label = document.createElement("span");
     label.className = "inspector-quick-trips__label";
     label.textContent = "Quick Trips (P90)";
+    explain(label, notes.trips);
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(" \u00b7 ");
