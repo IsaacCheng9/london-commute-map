@@ -6,6 +6,7 @@ import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
   formatClockMins,
+  formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   getMonthlyCouncilTaxGbp,
@@ -255,6 +256,17 @@ export class HexInspectorCard {
       }
       this.syncLegLiveBadge(left, routeName, mode, liveStatuses);
     }
+  }
+
+  /** Redraw only the quick trips, so a click that commits a rename lands. */
+  public updateQuickTrips(quickTrips: QuickCheckTrips): boolean {
+    const current = this.root.querySelector(".inspector-quick-trips");
+    const next = this.renderQuickTripsSection(quickTrips);
+    if (!current || !next) return false;
+    // Keep the label, so its explanation stays open.
+    [...current.children].slice(1).forEach((child) => child.remove());
+    current.append(...[...next.children].slice(1));
+    return true;
   }
 
   public render(
@@ -907,7 +919,8 @@ export class HexInspectorCard {
     ) {
       parts.push(`Heathrow ${quickTrips.heathrowP90Mins}m`);
     }
-    if (parts.length === 0) {
+    const places = quickTrips.places ?? [];
+    if (parts.length === 0 && places.length === 0) {
       return null;
     }
 
@@ -916,10 +929,21 @@ export class HexInspectorCard {
     const label = document.createElement("span");
     label.className = "inspector-quick-trips__label";
     label.textContent = "Quick Trips (P90)";
+    explain(label, notes.trips);
     const value = document.createElement("strong");
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(" \u00b7 ");
     section.append(label, value);
+    for (const place of places) {
+      const row = document.createElement("div");
+      row.className = "inspector-quick-trips__place";
+      const name = document.createElement("span");
+      name.textContent = place.label;
+      const mins = document.createElement("strong");
+      mins.textContent = formatQuickTripMins(place.p90Mins);
+      row.append(name, mins);
+      section.append(row);
+    }
     return section;
   }
 

@@ -16,6 +16,7 @@ import {
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
+  type PinInput,
   type WorkerResponse,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
@@ -2293,6 +2294,24 @@ describe("routerWorker message handler", () => {
         pinBAccessMode: "walk",
       },
     });
+
+    // Switching between walking and cycling times quick trips again.
+    const accessCodes = async (accessMode: "walk" | "cycle") => {
+      router.query_isochrone_with_access.mockClear();
+      await handler({
+        type: "QUICK_TRIPS",
+        requestId: 5,
+        h3Indexes: [second],
+        accessMode,
+        maxAccessMins: 30,
+        includeBuses: false,
+        places: [kingsCrossPin],
+      });
+      return router.query_isochrone_with_access.mock.calls.map((call) => call[6]);
+    };
+    expect(await accessCodes("walk")).toEqual([0]);
+    expect(await accessCodes("walk")).toEqual([]);
+    expect(await accessCodes("cycle")).toEqual([1]);
   });
 
   it("falls back to walk mode when cycles are unavailable and marks direct-walk cells as walk", async () => {
@@ -6792,6 +6811,48 @@ describe("routerWorker message handler", () => {
     // Returning to 30m recomputes rather than keeping an unbounded map of past limits.
     wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 30);
     expect(queryIso).toHaveBeenCalledTimes(12);
+
+    // Each added place costs one query, which other areas and renames reuse.
+    const explainPlaces = (hex: string, ...places: PinInput[]) =>
+      wasmEngine.explainHex(
+        hex,
+        "p90",
+        "morning",
+        pinA,
+        null,
+        undefined,
+        "walk",
+        30,
+        places,
+      ).quickTrips?.places;
+    const mum = { lat: 51.4641, lng: -0.1703, label: "Mum" };
+    const unmapped = { lat: 51.9, lng: 0.6, label: "Farm" };
+    expect(explainPlaces(sohoHex, mum, unmapped)).toEqual([
+      { ...mum, p90Mins: 20 + 4 },
+      { ...unmapped, p90Mins: null },
+    ]);
+    expect(queryIso).toHaveBeenCalledTimes(13);
+    explainPlaces(heathrowHex, { ...mum, label: "Mother" }, unmapped);
+    expect(queryIso).toHaveBeenCalledTimes(13);
+    // Timing an added place alone never repeats the workplace routing.
+    const workplaceCalls = explainHex.mock.calls.length;
+    const quickTrips = wasmEngine.quickCheckTrips(sohoHex, "walk", 30, [mum]);
+    expect(quickTrips.places).toEqual([{ ...mum, p90Mins: 20 + 4 }]);
+    expect(explainHex).toHaveBeenCalledTimes(workplaceCalls);
+    expect(queryIso).toHaveBeenCalledTimes(13);
+    // Dropping a place frees its result, so adding it back queries again.
+    expect(explainPlaces(sohoHex)).toBeUndefined();
+    explainPlaces(sohoHex, mum);
+    expect(queryIso).toHaveBeenCalledTimes(14);
+    // A nearby place with no station of its own is still a walk away.
+    const walkTo = (metresNorth: number, maxAccessMins: number) => {
+      const place = { lat: soho.lat + metresNorth / 111_195, lng: soho.lng, label: "Gym" };
+      const trips = wasmEngine.quickCheckTrips(sohoHex, "walk", maxAccessMins, [place]);
+      return trips.places?.[0]?.p90Mins;
+    };
+    expect(walkTo(1250, 15)).toBe(19);
+    expect(walkTo(2500, 30)).toBeNull();
+    expect(walkTo(2500, 45)).toBe(40);
   });
 
   it("provides deterministic neighbourhood metadata and quickTrips in LondonDemoEngine", () => {

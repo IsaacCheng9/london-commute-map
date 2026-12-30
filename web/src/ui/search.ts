@@ -27,6 +27,7 @@ export interface SearchPlace {
 export interface LocationSearchHandlers {
   readonly onInspectPlace: (place: SearchPlace) => void;
   readonly onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => void;
+  readonly onAddPlace?: (place: SearchPlace) => void;
 }
 
 export interface LocationSearchOptions {
@@ -40,6 +41,9 @@ type RemoteQueryKind = "postcode" | "outcode" | "place";
 
 const FULL_POSTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i;
 const OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/i;
+
+const DEFAULT_PLACEHOLDER = "Search station, postcode, or place...";
+const ADD_PLACE_PLACEHOLDER = "Search for a place to add...";
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 
@@ -198,7 +202,7 @@ function normalizeQuery(text: string): string {
     .trim();
 }
 
-function isWithinLondonBounds(lat: number, lng: number): boolean {
+export function isWithinLondonBounds(lat: number, lng: number): boolean {
   return (
     Number.isFinite(lat) &&
     Number.isFinite(lng) &&
@@ -770,6 +774,7 @@ export class LocationSearch {
   private isOpen = false;
   private searching = false;
   private suppressFocusOpen = false;
+  private addingPlace = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPostcodeRequestAt: number | null = null;
@@ -806,7 +811,7 @@ export class LocationSearch {
     this.inputEl.type = "text";
     this.inputEl.enterKeyHint = "search";
     this.inputEl.className = "search-input";
-    this.inputEl.placeholder = "Search station, postcode, or place...";
+    this.inputEl.placeholder = DEFAULT_PLACEHOLDER;
     this.inputEl.autocomplete = "off";
     this.inputEl.spellcheck = false;
     this.inputEl.setAttribute("aria-label", "Search location");
@@ -822,7 +827,8 @@ export class LocationSearch {
     this.clearBtn.textContent = "\u00d7";
     this.clearBtn.hidden = true;
     this.clearBtn.addEventListener("click", () => {
-      this.clear();
+      if (this.addingPlace) this.startAddingPlace();
+      else this.clear();
       this.inputEl.focus();
     });
 
@@ -865,6 +871,12 @@ export class LocationSearch {
     // Catch Escape across the entire search subtree so focused result buttons
     // close the dropdown without bubbling to the global Escape handler.
     this.onRootKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && this.addingPlace) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.clear();
+        return;
+      }
       if (event.key === "Escape" && this.isOpen) {
         event.preventDefault();
         event.stopPropagation();
@@ -883,11 +895,14 @@ export class LocationSearch {
         return;
       }
       if (
-        this.isOpen &&
         event.target instanceof Node &&
         !this.root.contains(event.target)
       ) {
-        this.closeDropdown();
+        if (this.addingPlace) {
+          this.clear();
+        } else if (this.isOpen) {
+          this.closeDropdown();
+        }
       }
     };
     document.addEventListener("pointerdown", this.onDocumentPointerDown);
@@ -927,7 +942,17 @@ export class LocationSearch {
     this.feedbackEl.hidden = !message;
   }
 
+  /** Focus the search so that the next chosen result becomes a quick trip. */
+  public startAddingPlace(): void {
+    this.clear();
+    this.addingPlace = true;
+    this.inputEl.placeholder = ADD_PLACE_PLACEHOLDER;
+    this.inputEl.focus();
+  }
+
   public clear(): void {
+    this.addingPlace = false;
+    this.inputEl.placeholder = DEFAULT_PLACEHOLDER;
     this.cancelPending();
     this.inputEl.value = "";
     this.clearBtn.hidden = true;
@@ -1441,6 +1466,11 @@ export class LocationSearch {
   }
 
   private chooseInspect(place: SearchPlace): void {
+    if (this.addingPlace) {
+      this.clear();
+      this.handlers.onAddPlace?.(place);
+      return;
+    }
     this.cancelPending();
     this.searching = false;
     this.inputEl.value = place.label;
@@ -1607,7 +1637,9 @@ export class LocationSearch {
       const mainBtn = document.createElement("button");
       mainBtn.type = "button";
       mainBtn.className = "search-result__main";
-      mainBtn.title = `Check commute from ${place.label}`;
+      mainBtn.title = this.addingPlace
+        ? `Add ${place.label} to quick trips`
+        : `Check commute from ${place.label}`;
       mainBtn.addEventListener("click", () => this.chooseInspect(place));
       trackFocusTarget(mainBtn, place.id, "inspect");
 
@@ -1617,7 +1649,7 @@ export class LocationSearch {
 
       const metaEl = document.createElement("span");
       metaEl.className = "search-result__meta";
-      metaEl.textContent = `${place.subtitle} \u00b7 Check commute`;
+      metaEl.textContent = `${place.subtitle} \u00b7 ${this.addingPlace ? "Add to quick trips" : "Check commute"}`;
 
       mainBtn.append(labelEl, metaEl);
 
@@ -1662,7 +1694,7 @@ export class LocationSearch {
         actions.appendChild(setWorkplaceBtn);
       }
 
-      li.append(mainBtn, actions);
+      li.append(mainBtn, ...(this.addingPlace ? [] : [actions]));
       this.listEl.appendChild(li);
     }
 

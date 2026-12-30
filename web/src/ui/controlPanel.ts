@@ -22,6 +22,7 @@ import {
   formatDefaultSavedSearchName,
   type SavedSearch,
 } from "./savedSearches";
+import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import {
   ACCESS_MODES,
@@ -190,7 +191,8 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
     !isDefaultShortlistWeights(state.shortlistWeights) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
-    state.comparedHexIds.length > 0
+    state.comparedHexIds.length > 0 ||
+    state.quickTripPlaces.length > 0
   );
 }
 
@@ -233,6 +235,8 @@ export interface ControlPanelHandlers {
   readonly onApplySavedSearch?: (search: SavedSearch) => void;
   readonly onDeleteSavedSearch?: (id: string) => boolean | void;
   readonly onSavedPopoverOpenChange?: (open: boolean) => void;
+  readonly onStartAddPlace?: () => void;
+  readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
 
 /**
@@ -243,6 +247,7 @@ export class ControlPanel {
   private readonly handlers: ControlPanelHandlers;
 
   public readonly searchContainer: HTMLDivElement;
+  public readonly quickTrips: QuickTripsSection;
 
   private readonly sheetToggleBtn: HTMLButtonElement;
   private readonly headerEl: HTMLElement;
@@ -740,6 +745,11 @@ export class ControlPanel {
       this.pinBSection,
     );
 
+    this.quickTrips = new QuickTripsSection(
+      () => this.handlers.onStartAddPlace?.(),
+      (places) => this.handlers.onQuickTripsChange?.(places),
+    );
+
     // Section 3: Commute & Rent Filters
     const filterSection = document.createElement("section");
     filterSection.className = "panel-section";
@@ -1004,6 +1014,7 @@ export class ControlPanel {
     this.sheetBody.append(
       reliabilitySection,
       hubsSection,
+      this.quickTrips.root,
       filterSection,
       legendSection,
     );
@@ -1234,6 +1245,8 @@ export class ControlPanel {
       !state.loading && routingFailed,
     );
     this.statusRow.hidden = !isDemo && !statusText;
+
+    this.quickTrips.update(state.quickTripPlaces);
 
     const canReset = hasNonDefaultState(state);
     this.resetBtn.disabled = !canReset;

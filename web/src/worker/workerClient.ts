@@ -5,6 +5,7 @@ import type {
   IsochroneRequest,
   IsochroneResponse,
   PinInput,
+  QuickCheckTrips,
   ReliabilityMode,
   TransitNetworkOverlay,
   WeekdayTrip,
@@ -130,6 +131,9 @@ export class RouterWorkerClient {
   >();
   private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
+  private readonly quickTripsSeq = new LatestWinsSequencer<
+    Readonly<Record<string, QuickCheckTrips>>
+  >();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
 
   constructor(worker?: WorkerPortLike) {
@@ -197,6 +201,7 @@ export class RouterWorkerClient {
     readonly accessMode?: AccessMode;
     readonly maxAccessMins?: number;
     readonly includeBuses?: boolean;
+    readonly quickTripPlaces?: readonly PinInput[];
   }): Promise<HexExplanation> {
     const requestId = this.allocateId();
     const promise = this.explainSeq.enqueue(requestId);
@@ -205,6 +210,19 @@ export class RouterWorkerClient {
       requestId,
       ...params,
     });
+    return promise;
+  }
+
+  /** Time quick trips for areas whose workplace routes are already known. */
+  public quickTrips(
+    params: Omit<
+      Extract<WorkerRequest, { type: "QUICK_TRIPS" }>,
+      "type" | "requestId"
+    >,
+  ): Promise<Readonly<Record<string, QuickCheckTrips>>> {
+    const requestId = this.allocateId();
+    const promise = this.quickTripsSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "QUICK_TRIPS", requestId, ...params });
     return promise;
   }
 
@@ -228,6 +246,7 @@ export class RouterWorkerClient {
     this.initPending.clear();
     this.isochroneSeq.clear(err);
     this.explainSeq.clear(err);
+    this.quickTripsSeq.clear(err);
   }
 
   private allocateId(): number {
@@ -279,6 +298,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "QUICK_TRIPS_RESULT": {
+        this.quickTripsSeq.resolve(message.requestId, message.quickTrips);
+        return;
+      }
+
       case "ERROR": {
         const err = new Error(message.message);
         const initEntry = this.initPending.get(message.requestId);
@@ -291,6 +315,7 @@ export class RouterWorkerClient {
           return;
         }
         this.explainSeq.reject(message.requestId, err);
+        this.quickTripsSeq.reject(message.requestId, err);
       }
     }
   }

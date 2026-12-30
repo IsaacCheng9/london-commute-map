@@ -378,9 +378,20 @@ export function getMonthlyCouncilTaxGbp(
     : null;
 }
 
+/** Time to a place the user added, or null when there is no route. */
+export interface QuickTripPlaceTime extends PinInput {
+  readonly p90Mins: number | null;
+}
+
+/** Format a quick trip time, stating plainly when no route exists. */
+export function formatQuickTripMins(mins: number | null): string {
+  return mins === null ? "No route" : `${mins}m`;
+}
+
 export interface QuickCheckTrips {
   readonly heathrowP90Mins: number | null;
   readonly sohoP90Mins: number | null;
+  readonly places?: readonly QuickTripPlaceTime[];
 }
 
 export interface HexCommuteCell {
@@ -522,6 +533,16 @@ export type WorkerRequest =
       readonly accessMode?: AccessMode;
       readonly maxAccessMins?: number;
       readonly includeBuses?: boolean;
+      readonly quickTripPlaces?: readonly PinInput[];
+    }
+  | {
+      readonly type: "QUICK_TRIPS";
+      readonly requestId: number;
+      readonly h3Indexes: readonly string[];
+      readonly places: readonly PinInput[];
+      readonly accessMode: AccessMode;
+      readonly maxAccessMins: number;
+      readonly includeBuses: boolean;
     };
 
 export type WorkerResponse =
@@ -547,6 +568,11 @@ export type WorkerResponse =
       readonly type: "EXPLAIN_RESULT";
       readonly requestId: number;
       readonly explanation: HexExplanation;
+    }
+  | {
+      readonly type: "QUICK_TRIPS_RESULT";
+      readonly requestId: number;
+      readonly quickTrips: Readonly<Record<string, QuickCheckTrips>>;
     }
   | {
       readonly type: "ERROR";

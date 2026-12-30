@@ -14,6 +14,8 @@ import {
 } from "./map/mapController";
 import {
   MAX_COMPARED_HEXES,
+  MAX_QUICK_TRIP_PLACES,
+  cleanQuickTripName,
   createInitialAppState,
   type AppState,
 } from "./state/appState";
@@ -51,6 +53,7 @@ import {
 import {
   LocationSearch,
   buildLocalPlaces,
+  isWithinLondonBounds,
   type SearchPlace,
 } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
@@ -63,6 +66,7 @@ import {
   type HexExplanation,
   type OfficeHub,
   type PinInput,
+  type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
   type WeekdayTrip,
@@ -94,6 +98,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "pinB",
   "selectedHexId",
   "comparedHexIds",
+  "quickTripPlaces",
 ];
 
 const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
@@ -244,6 +249,16 @@ function bootstrap(): void {
 
   function applySavedSearch(search: Pick<SavedSearch, "query">): void {
     const parsed = parseUrlState(search.query, createInitialAppState());
+    const target = serializeUrlState(parsed);
+    if (
+      state.interactionMode === "inspect" &&
+      serializeUrlState(state) !== target &&
+      serializeUrlState({ ...state, quickTripPlaces: parsed.quickTripPlaces }) === target
+    ) {
+      locationSearch.clear();
+      setQuickTripPlaces(parsed.quickTripPlaces);
+      return;
+    }
     const coercedAccessMode: AccessMode =
       !state.hasCycles && parsed.accessMode !== "walk"
         ? "walk"
@@ -296,6 +311,7 @@ function bootstrap(): void {
       interactionMode: "inspect",
       selectedHexId: parsed.selectedHexId,
       comparedHexIds: parsed.comparedHexIds,
+      quickTripPlaces: parsed.quickTripPlaces,
       comparedExplanations: {},
       comparisonOpen,
       explanation: null,
@@ -502,6 +518,9 @@ function bootstrap(): void {
     },
     onReset: () => {
       const defaults = createInitialAppState();
+      const onlyQuickTrips =
+        state.quickTripPlaces.length > 0 &&
+        !serializeUrlState({ ...state, quickTripPlaces: [] });
       comparisonExplainSeq += 1;
       comparedExplanationRevisions.clear();
       setState({
@@ -527,6 +546,7 @@ function bootstrap(): void {
         interactionMode: defaults.interactionMode,
         selectedHexId: defaults.selectedHexId,
         comparedHexIds: defaults.comparedHexIds,
+        quickTripPlaces: defaults.quickTripPlaces,
         comparedExplanations: defaults.comparedExplanations,
         comparisonOpen: defaults.comparisonOpen,
         explanation: null,
@@ -539,6 +559,10 @@ function bootstrap(): void {
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
+      if (onlyQuickTrips) {
+        refreshControlPanel();
+        return;
+      }
       if (!routingReady) {
         refreshVisualLayers();
         return;
@@ -573,6 +597,13 @@ function bootstrap(): void {
         tflStatusControl.closePopover();
       }
     },
+    onStartAddPlace: () => {
+      if (state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
+      locationSearch.startAddingPlace();
+    },
+    onQuickTripsChange: (places) => setQuickTripPlaces(places),
   });
   controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
@@ -1027,7 +1058,109 @@ function bootstrap(): void {
       mapController.flyTo(place.lng, place.lat, 12);
       void recomputeIsochrone();
     },
+    onAddPlace: ({ lng, lat, label }: SearchPlace) => {
+      if (state.quickTripPlaces.length >= MAX_QUICK_TRIP_PLACES) {
+        return;
+      }
+      if (!isWithinLondonBounds(lat, lng)) {
+        locationSearch.setFeedback(`${label} is too far from London to add.`);
+        return;
+      }
+      // Reopen the sheet on phones, where the new name can be edited.
+      if (isMobileViewport() && !state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
+      setQuickTripPlaces([
+        ...state.quickTripPlaces,
+        { lng, lat, label: cleanQuickTripName(label) },
+      ]);
+      controlPanel.quickTrips.focusLastName();
+    },
   });
+
+  /** Show new names and removals at once, then time any added places. */
+  function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
+    setState({ quickTripPlaces });
+    refreshShownQuickTrips();
+    refreshFilterControls();
+    refreshComparisonPanel(true);
+    void refreshQuickTrips();
+  }
+
+  function findPlaceTime(
+    { quickTrips }: HexExplanation,
+    { lat, lng }: PinInput,
+  ): QuickTripPlaceTime | undefined {
+    return quickTrips?.places?.find((p) => p.lat === lat && p.lng === lng);
+  }
+
+  /**
+   * Match held times to the current places by location. Explanations may
+   * predate an edit, so take names and membership from the app state only.
+   */
+  function withCurrentPlaces(explanation: HexExplanation): HexExplanation {
+    if (!explanation.quickTrips) return explanation;
+    const places = state.quickTripPlaces.flatMap((place) => {
+      const time = findPlaceTime(explanation, place);
+      return time ? [{ ...place, p90Mins: time.p90Mins }] : [];
+    });
+    return {
+      ...explanation,
+      quickTrips: { ...explanation.quickTrips, places },
+    };
+  }
+
+  function refreshShownQuickTrips(): void {
+    const shown =
+      state.explanation && withCurrentPlaces(state.explanation).quickTrips;
+    if (shown && !inspectorCard.updateQuickTrips(shown)) {
+      refreshOpenInspector();
+    }
+  }
+
+  /** Time places that held areas lack, keeping their workplace results. */
+  async function refreshQuickTrips(): Promise<void> {
+    // A pending recompute explains these areas again when it finishes.
+    if (state.loading || isochroneRevision !== revision) {
+      return;
+    }
+    const { quickTripPlaces, accessMode, maxAccessMins, includeBuses } = state;
+    const held = Object.values(state.comparedExplanations);
+    if (state.explanation) held.push(state.explanation);
+    const h3Indexes = held
+      .filter((exp) => quickTripPlaces.some((p) => !findPlaceTime(exp, p)))
+      .map(({ h3Index }) => h3Index);
+    if (h3Indexes.length === 0) {
+      return;
+    }
+    const current = revision;
+    try {
+      const results = await workerClient.quickTrips({
+        h3Indexes: [...new Set(h3Indexes)],
+        places: quickTripPlaces,
+        accessMode,
+        maxAccessMins,
+        includeBuses,
+      });
+      if (current !== revision) return;
+      const update = (exp: HexExplanation): HexExplanation => ({
+        ...exp,
+        quickTrips: results[exp.h3Index] ?? exp.quickTrips,
+      });
+      setState({
+        explanation: state.explanation && update(state.explanation),
+        comparedExplanations: Object.fromEntries(
+          Object.entries(state.comparedExplanations).map(
+            ([id, exp]) => [id, update(exp)],
+          ),
+        ),
+      });
+      refreshShownQuickTrips();
+      refreshComparisonPanel(true);
+    } catch {
+      // Keep the commute details, which do not depend on quick trips.
+    }
+  }
 
   function syncSearchPlacement(): void {
     if (isMobileViewport()) {
@@ -1373,6 +1506,7 @@ function bootstrap(): void {
           accessMode,
           maxAccessMins,
           includeBuses,
+          quickTripPlaces: state.quickTripPlaces,
         });
         if (seq !== comparisonExplainSeq || currentRevision !== revision) {
           return;
@@ -1388,6 +1522,8 @@ function bootstrap(): void {
           },
         });
         refreshComparisonPanel();
+        // Catch places added while this reply was on its way.
+        void refreshQuickTrips();
       } catch (error) {
         if (
           seq !== comparisonExplainSeq ||
@@ -1445,7 +1581,7 @@ function bootstrap(): void {
     });
   }
 
-  function refreshComparisonPanel(): void {
+  function refreshComparisonPanel(quickTripsOnly = false): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = state.comparedHexIds.length > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
@@ -1456,7 +1592,7 @@ function bootstrap(): void {
         existing &&
         comparedExplanationRevisions.get(id) === isochroneRevision
       ) {
-        activeComparedExplanations[id] = existing;
+        activeComparedExplanations[id] = withCurrentPlaces(existing);
       }
     }
     comparisonPanel.update({
@@ -1481,10 +1617,11 @@ function bootstrap(): void {
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
+      quickTripsOnly,
     });
   }
 
-  function refreshControlPanel(): void {
+  function refreshFilterControls(): void {
     const summary = computeReachabilitySummary(
       state.cells,
       state.mode,
@@ -1495,6 +1632,10 @@ function bootstrap(): void {
       state.hasCrime,
     );
     controlPanel.update(state, summary);
+  }
+
+  function refreshControlPanel(): void {
+    refreshFilterControls();
     bannerHost.classList.toggle(
       "app-shell--inspector-open",
       state.selectedHexId !== null,
@@ -1526,7 +1667,7 @@ function bootstrap(): void {
       return;
     }
     inspectorCard.render(
-      state.explanation,
+      withCurrentPlaces(state.explanation),
       state.mode,
       state.trip,
       state.resolvedPinA,
@@ -1797,6 +1938,7 @@ function bootstrap(): void {
       pinB,
       coupleMode,
       resolvedPinA,
+      quickTripPlaces,
     } = state;
     if (!resolvedPinA) {
       pendingSelectionFocus = null;
@@ -1866,6 +2008,7 @@ function bootstrap(): void {
         accessMode,
         maxAccessMins,
         includeBuses,
+        quickTripPlaces,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
       pendingSelectionFocus = null;
@@ -1906,6 +2049,8 @@ function bootstrap(): void {
         shortlistFocusEligible,
         comparisonFocusEligible,
       );
+      // Catch places added while this reply was on its way.
+      void refreshQuickTrips();
       if (state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }

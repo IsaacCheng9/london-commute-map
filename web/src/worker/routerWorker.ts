@@ -24,7 +24,7 @@ export interface RouterWorkerDeps {
   readonly postMessage: (message: WorkerResponse) => void;
   readonly demoEngine?: Pick<
     LondonDemoEngine,
-    "computeIsochrone" | "explainHex"
+    "computeIsochrone" | "explainHex" | "quickCheckTrips"
   > &
     Partial<Pick<LondonDemoEngine, "getTransitNetwork">>;
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
@@ -269,12 +269,26 @@ export function createRouterWorkerHandler(
             },
             message.accessMode,
             message.maxAccessMins,
+            message.quickTripPlaces,
           );
           deps.postMessage({
             type: "EXPLAIN_RESULT",
             requestId: message.requestId,
             explanation,
           });
+          return;
+        }
+
+        case "QUICK_TRIPS": {
+          const { requestId, accessMode, maxAccessMins, places } = message;
+          const engine = selectEngine(message.includeBuses);
+          const quickTrips = Object.fromEntries(
+            message.h3Indexes.map((id) => [
+              id,
+              engine.quickCheckTrips(id, accessMode, maxAccessMins, places),
+            ]),
+          );
+          deps.postMessage({ type: "QUICK_TRIPS_RESULT", requestId, quickTrips });
           return;
         }
       }

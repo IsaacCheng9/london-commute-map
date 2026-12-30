@@ -731,6 +731,21 @@ body {
   color: #ffffff;
 }
 
+.pin-drop-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.quick-trips__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.quick-trips__row[hidden] {
+  display: none;
+}
+
 .snap-caption,
 .trip-note {
   margin: 0;
@@ -1468,7 +1483,7 @@ body {
 }
 
 .inspector-quick-trips {
-  flex-direction: row;
+  flex-flow: row wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
@@ -1493,6 +1508,20 @@ body {
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
   text-align: right;
+}
+
+.inspector-quick-trips__place {
+  display: flex;
+  flex-basis: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.inspector-quick-trips__place strong {
+  flex-shrink: 0;
 }
 
 .inspector-listings {
