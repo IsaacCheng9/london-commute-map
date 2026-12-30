@@ -56,18 +56,24 @@ vi.mock("maplibre-gl", () => {
 });
 
 let compact = true;
-let onCompactChange: () => void;
+let phone = false;
+let onLayoutChange: Map<string, () => void>;
 let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const shell = () => document.querySelector("main")!.classList;
 const toggle = () => el(".control-panel__mobile-toggle");
 const settle = () => vi.advanceTimersByTimeAsync(0);
+const filtersOpen = () => toggle().getAttribute("aria-expanded") === "true";
 const press = (key: string) =>
   window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
 
 /** Mirror the stylesheet's rules for hiding panels, which jsdom ignores. */
 function isVisible(this: Element): boolean {
-  if (this.closest("[hidden]")) return false;
+  if (!this.isConnected || this.closest("[hidden]")) return false;
+  if (this.closest(".mobile-top-chrome")) return phone;
+  if (phone && this.closest("#control-panel")) {
+    return el("#control-panel").classList.contains("control-panel--expanded");
+  }
   const folded =
     compact &&
     shell().contains("app-shell--panel-open") &&
@@ -82,6 +88,19 @@ function isVisible(this: Element): boolean {
     return folded && el(".comparison-tray").hidden === true;
   }
   return true;
+}
+
+/** Resize across a threshold, reporting it in the order Chrome does. */
+function resize(to: "phone" | "compact" | "wide"): void {
+  const crossed = [
+    ...((to === "phone") !== phone ? ["(max-width: 768px)"] : []),
+    ...((to === "compact") !== compact ? [COMPACT_QUERY] : []),
+  ];
+  phone = to === "phone";
+  compact = to === "compact";
+  const focused = document.activeElement as HTMLElement;
+  if (!focused.checkVisibility()) focused.blur();
+  for (const query of crossed) onLayoutChange.get(query)!();
 }
 
 async function open(query: string): Promise<void> {
@@ -103,15 +122,20 @@ beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
   compact = true;
+  phone = false;
+  onLayoutChange = new Map();
   map.fitBounds.mockClear();
   map.isMoving.mockReturnValue(false);
   map.project.mockImplementation(() => ({ x: 480, y: 500 }));
   vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError())));
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === COMPACT_QUERY ? compact : query === "(min-width: 769px)",
-    addEventListener: (_: string, listener: () => void) => {
-      if (query === COMPACT_QUERY) onCompactChange = listener;
-    },
+    matches:
+      query === COMPACT_QUERY
+        ? compact
+        : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
+    // Keep the last listener, as the map also has one for its own controls.
+    addEventListener: (_: string, listener: () => void) =>
+      onLayoutChange.set(query, listener),
     removeEventListener: vi.fn(),
   }));
   Element.prototype.checkVisibility = isVisible;
@@ -229,13 +253,11 @@ it("moves focus to the comparison when pinning a second area opens it", async ()
 it("keeps every panel's state when the window is resized", async () => {
   await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
   const link = window.location.search;
-  compact = false;
-  onCompactChange();
+  resize("wide");
   expect(el(".comparison-tray__close").textContent).toBe("\u00d7");
   expect(el(".comparison-tray").hidden).toBe(false);
   expect(el("#inspector-card").hidden).toBe(false);
-  compact = true;
-  onCompactChange();
+  resize("compact");
   expect(el(".comparison-tray__close").textContent).toBe("Back to details");
   expect(window.location.search).toBe(link);
 });
@@ -282,6 +304,24 @@ it("moves the map only when a panel would cover the area or workplace", async ()
   const [[low, high]] = map.fitBounds.mock.calls[1]!;
   expect(low).toEqual(high);
 });
+
+it.each(["compact", "phone"] as const)(
+  "folds filters opened at %s width once a wide window opens the comparison",
+  async (start) => {
+    await open(`?cmp=${stratford}`);
+    resize(start);
+    if (start === "compact") await clickArea(hatfield);
+    (start === "phone" ? el(".mobile-chip--filters") : toggle()).click();
+    expect(filtersOpen()).toBe(true);
+    resize("wide");
+    if (start === "phone") await clickArea(hatfield);
+    el(".inspector-card__compare").click();
+    expect(filtersOpen()).toBe(false);
+    resize("compact");
+    expect(el(".comparison-tray").hidden).toBe(false);
+    expect(filtersOpen()).toBe(false);
+  },
+);
 
 it("keeps the stylesheet and script on the same width range", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");

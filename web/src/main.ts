@@ -1303,7 +1303,10 @@ function bootstrap(): void {
 
   function reconcileMobileSheetsOnResize(): void {
     if (!isMobileViewport()) {
-      syncSearchPlacement();
+      if (state.comparisonOpen && state.mobileSheetExpanded) {
+        setState({ mobileSheetExpanded: false });
+      }
+      refreshControlPanel();
       return;
     }
     const comparisonActive =
@@ -1346,13 +1349,11 @@ function bootstrap(): void {
   }
 
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    const mobileQuery = window.matchMedia("(max-width: 768px)");
-    mobileQuery.addEventListener?.("change", () => {
-      reconcileMobileSheetsOnResize();
-    });
-    window
-      .matchMedia(COMPACT_QUERY)
-      .addEventListener?.("change", () => refreshControlPanel());
+    for (const query of ["(max-width: 768px)", COMPACT_QUERY]) {
+      window
+        .matchMedia(query)
+        .addEventListener?.("change", reconcileMobileSheetsOnResize);
+    }
   }
   syncSearchPlacement();
 
@@ -1499,7 +1500,9 @@ function bootstrap(): void {
     setState({
       comparedHexIds: nextIds,
       comparedExplanations: nextExplanations,
-      ...(shouldAutoOpen ? { comparisonOpen: true } : {}),
+      ...(shouldAutoOpen
+        ? { comparisonOpen: true, mobileSheetExpanded: false }
+        : {}),
     });
     refreshOpenInspector();
     refreshControlPanel();
