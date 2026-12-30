@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -89,8 +90,8 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
         Newest month and percentage changes, as stored in `manifest.json`.
 
     Raises:
-        RentTrendsSourceError: If the table is not recognised or covers too
-            few boroughs.
+        RentTrendsSourceError: If the table is not recognised, covers too few
+            boroughs, or repeats a borough and month.
     """
     columns: list[int] | None = None
     index: dict[str, dict[int, float]] = {}
@@ -110,7 +111,12 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
             month = parse_ons_period(period)
         except ValueError as exc:
             raise RentTrendsSourceError(f"Unreadable ONS month: {exc}") from exc
-        index.setdefault(borough, {})[month.year * 12 + month.month - 1] = value
+        series = index.setdefault(borough, {})
+        month_number = month.year * 12 + month.month - 1
+        # Extra rows, such as one per bedroom count, make the right one unclear.
+        if month_number in series:
+            raise RentTrendsSourceError(f"ONS repeats {borough} in {month:%Y-%m}")
+        series[month_number] = value
 
     latest = max((max(series) for series in index.values()), default=0)
     boroughs = {
@@ -194,6 +200,7 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
             ValueError,
             ET.ParseError,
             zipfile.BadZipFile,
+            zlib.error,
         ) as exc:
             raise RentTrendsSourceError(
                 f"Could not read the ONS rent index: {exc}"

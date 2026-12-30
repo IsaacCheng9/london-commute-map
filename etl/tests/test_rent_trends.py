@@ -12,6 +12,7 @@ from test_housing_prep import (  # pyrefly: ignore[missing-import]
     _write_minimal_xlsx,
 )
 from test_refresh_snapshot import (  # pyrefly: ignore[missing-import]
+    _corrupt_deflate_member,
     _make_store,
     _txc_document,
     _write_sample_osm,
@@ -105,6 +106,13 @@ def test_compute_rent_trends_rejects_an_unrecognised_table() -> None:
         compute_rent_trends([["Month", "Area", "Value"], ["2026-11", "Camden", "4"]])
 
 
+def test_compute_rent_trends_rejects_a_repeated_borough_and_month() -> None:
+    """Fail rather than guess which of several rows covers all homes."""
+    rows = [*_rows(BOROUGHS), ["46327", "E09000007", "Camden", "London", "140"]]
+    with pytest.raises(RentTrendsSourceError, match="repeats Camden in 2026-11"):
+        compute_rent_trends(rows)
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -150,6 +158,31 @@ def test_fetch_rent_trends_follows_the_newest_release(tmp_path: Path) -> None:
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert len(fetch_rent_trends(client)["boroughs"]) == 32
+
+
+def test_fetch_rent_trends_reports_a_damaged_workbook(tmp_path: Path) -> None:
+    """Let the refresh fall back when the workbook cannot be decompressed."""
+    path = tmp_path / "pipr.xlsx"
+    _write_minimal_xlsx(path, [("Table 1", _rows(BOROUGHS))])
+    damaged = _corrupt_deflate_member(path.read_bytes(), "xl/worksheets/sheet1.xml")
+    # Serve one listing that works for both lookups, then the workbook.
+    listing = {
+        "datasets": [{"uri": f"{PIPR_DATASET_URI}/16december2026"}],
+        "downloads": [{"file": "rents.xlsx"}],
+    }
+    transport = httpx.MockTransport(
+        lambda request: (
+            httpx.Response(200, content=damaged)
+            if request.url.path == "/file"
+            else httpx.Response(200, json=listing)
+        )
+    )
+
+    with (
+        httpx.Client(transport=transport) as client,
+        pytest.raises(RentTrendsSourceError, match="while decompressing"),
+    ):
+        fetch_rent_trends(client)
 
 
 @pytest.mark.parametrize(
