@@ -1095,18 +1095,16 @@ export class WasmEngine {
     }
   }
 
-  /** Say whether quick trips from any area need no new search. */
-  private hasQuickTrips(
+  /** List the places that need a new search before quick trips are known. */
+  private findUntimedTrips(
     accessMode: AccessMode,
     maxAccessMins: number,
     places: readonly PinInput[],
-  ): boolean {
+  ): readonly PinInput[] {
     const cache = this.quickTripCache;
-    return (
-      cache?.key === `${accessMode}/${maxAccessMins}` &&
-      [...QUICK_TRIP_PRESETS, ...places].every((place) =>
-        cache.lookups.has(resolveTripPin(place).pinKey),
-      )
+    const isCurrent = cache?.key === `${accessMode}/${maxAccessMins}`;
+    return [...QUICK_TRIP_PRESETS, ...places].filter(
+      (place) => !isCurrent || !cache.lookups.has(resolveTripPin(place).pinKey),
     );
   }
 
@@ -1128,8 +1126,11 @@ export class WasmEngine {
     places: readonly PinInput[],
   ): Generator<void, void> {
     accessMode = this.resolveEffectiveAccessMode(accessMode);
-    if (this.hasQuickTrips(accessMode, maxAccessMins, places)) return;
-    for (const place of [...QUICK_TRIP_PRESETS, ...places]) {
+    for (const place of this.findUntimedTrips(
+      accessMode,
+      maxAccessMins,
+      places,
+    )) {
       let targets: readonly Target[];
       try {
         targets = this.quickTripTargets(resolveTripPin(place).pin);
@@ -1695,7 +1696,7 @@ export class WasmEngine {
       ...(crime ? { crime } : {}),
       ...(neighbourhood ? { neighbourhood } : {}),
       // New searches take most of the wait, so leave them to a later request.
-      ...(this.hasQuickTrips(...tripArgs)
+      ...(this.findUntimedTrips(...tripArgs).length === 0
         ? { quickTrips: this.quickCheckTrips(h3Index, ...tripArgs) }
         : { quickTripsStatus: "timing" as const }),
       homeCoords: [homeLng, homeLat],

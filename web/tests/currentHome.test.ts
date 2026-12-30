@@ -552,6 +552,18 @@ describe("current home in the app", () => {
     );
   });
 
+  it("waits for an area's costs before comparing it with home", async () => {
+    store(homeAt(hexB));
+    await start(`?hex=${hexA}`);
+    expect(line()).toMatch(/than home|as home/);
+    clickArea(engine.getStationHex("victoria")!);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(el("#inspector-card").getAttribute("aria-busy")).toBe("true");
+    expect(line()).toBe("Comparing with home\u2026");
+    await answerAll();
+    expect(line()).toMatch(/than home|as home/);
+  });
+
   it("adds one row to the comparison only while home is set", async () => {
     await start(`?cmp=${hexA},${hexB}`);
     const row = () => el('tr[data-metric="home"]');

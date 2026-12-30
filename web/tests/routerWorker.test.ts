@@ -2698,13 +2698,14 @@ describe("routerWorker message handler", () => {
       config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
     });
     expect(messages[0]).toMatchObject({ engineSource: "wasm" });
-    const time = (requestId: number) =>
+    const time = (requestId: number, ...added: PinInput[]) =>
       handler({
         ...{ type: "QUICK_TRIPS", requestId, h3Indexes: [first] },
         ...{ accessMode: "walk", maxAccessMins: 30, includeBuses: false },
         places: [
           { ...kingsCrossPin, label: "One" },
           { ...canaryWharfPin, label: "Two" },
+          ...added,
         ],
       });
     const map = {
@@ -2728,6 +2729,13 @@ describe("routerWorker message handler", () => {
     expect(messages.slice(2)).toMatchObject([
       { type: "QUICK_TRIPS_RESULT", requestId: 4 },
     ]);
+
+    // Search only for a new place. This router keeps no searches, so the
+    // answer runs that one again.
+    query.mockClear();
+    const [lat, lng] = cellToLatLng(first);
+    await time(5, { lat, lng, label: "Three" });
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   it("passes a limit on changes to every commute query, but not to quick trips", async () => {

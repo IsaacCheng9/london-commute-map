@@ -2249,6 +2249,8 @@ function bootstrap(): void {
     if (!details || !state.resolvedPinA) {
       return;
     }
+    // Look up the details again afterwards, as another area can open first.
+    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.setTravelOptions(state);
     inspectorCard.setHome(state);

@@ -315,6 +315,11 @@ export class HexInspectorCard {
     this.sheetSwipe.reset();
   }
 
+  /** Hold a redraw while a finger drags the card, or return false. */
+  public holdRedraw(redraw: () => void): boolean {
+    return this.sheetSwipe.holdRedraw(redraw);
+  }
+
   public dispose(): void {
     this.sheetSwipe.destroy();
   }
@@ -362,6 +367,8 @@ export class HexInspectorCard {
     explanation: HexExplanation,
     mode: ReliabilityMode,
   ): boolean {
+    // The last area stays up while a finger drags it.
+    if (explanation.h3Index !== this.h3Index) return false;
     const current = this.root.querySelector(".inspector-quick-trips");
     const next = this.renderQuickTripsSection(explanation, mode)?.querySelector(
       ".inspector-quick-trips",
@@ -449,7 +456,6 @@ export class HexInspectorCard {
     const focusedSection = this.root.querySelector<HTMLElement>(
       ".fold:has(> .fold__summary:focus)",
     )?.dataset.section;
-    this.sheetSwipe.clearDrag();
     this.root.hidden = false;
     if (this.h3Index !== explanation.h3Index) {
       this.rentFocus = undefined;

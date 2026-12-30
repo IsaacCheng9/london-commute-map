@@ -934,6 +934,23 @@ describe("quick trips in the app", () => {
       expect(line()).toContain(`Soho\u00a0${trips.presets[0]!.times.p90Mins}m`);
     });
 
+    it("keeps another area's trips out of the one a finger holds", async () => {
+      await start();
+      await openArea(hexA);
+      const shown = el("#inspector-card").textContent;
+      const touch = (type: string) =>
+        el(".inspector-card__title").dispatchEvent(
+          new PointerEvent(type, { bubbles: true }),
+        );
+      touch("pointerdown");
+      press(hexB);
+      await answerAll();
+      expect(el("#inspector-card").textContent).toBe(shown);
+      touch("pointerup");
+      const trips = engine.quickCheckTrips(hexB, "walk", 30, []);
+      expect(line()).toContain(`Soho\u00a0${trips.presets[0]!.times.p90Mins}m`);
+    });
+
     it.each([
       ["station access", '[data-access-mode="cycle"]'],
       ["view", ".horizon-pill:not(.is-active)"],
@@ -1161,6 +1178,84 @@ describe("quick trips in the app", () => {
       const shown = card().textContent;
       await wait(500);
       expect(card().textContent).toBe(shown);
+    });
+
+    it("keeps its scroll place between areas, but opens at the top", async () => {
+      await start();
+      await openArea(hexA);
+      const body = el(".inspector-card__body");
+      card().scrollTop = body.scrollTop = 40;
+      press(hexB);
+      await wait(60);
+      await answerAll();
+      expect([card().scrollTop, body.scrollTop]).toEqual([40, 40]);
+      el(".inspector-card__close").click();
+      await openArea(hexA);
+      expect([card().scrollTop, body.scrollTop]).toEqual([0, 0]);
+    });
+
+    describe.each([
+      ["handle", ".inspector-card__handle"],
+      ["title", ".inspector-card__title"],
+      ["body", '[data-section="reliability"] .fold__line'],
+    ])("while a finger drags the %s", (_name, selector) => {
+      let touched: HTMLElement;
+      const drag = (type: string, clientY: number) =>
+        (touched.isConnected ? touched : window).dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pointerId: 1, clientY }),
+        );
+      const isDragging = () => card().classList.contains("is-dragging");
+
+      beforeEach(async () => {
+        await start();
+        press(hexA);
+        await wait(60);
+        touched = el(selector);
+        drag("pointerdown", 100);
+        drag("pointermove", 110);
+        expect(isDragging()).toBe(true);
+      });
+
+      it.each(["pointerup", "pointercancel"])(
+        "adds the details after its %s",
+        async (end) => {
+          await answerAll();
+          expect(touched.isConnected).toBe(true);
+          drag("pointermove", 115);
+          expect(isDragging()).toBe(true);
+          expect(title()).toBe("Loading\u2026");
+          drag(end, 115);
+          expect(isDragging()).toBe(false);
+          expect(title()).not.toContain("Loading");
+          expect(card().textContent).not.toMatch(/Loading|Timing/);
+        },
+      );
+
+      it("shows only the last area opened meanwhile", async () => {
+        const [a, shown] = [minutes(), card().textContent];
+        await answerAll();
+        press(hexB);
+        await wait(60);
+        await answerAll();
+        expect(card().textContent).toBe(shown);
+        drag("pointerup", 110);
+        expect(minutes()).not.toEqual(a);
+        const b = card().textContent;
+        await openArea(hexC);
+        await openArea(hexB);
+        expect(card().textContent).toBe(b);
+      });
+
+      it("stays closed when the drag closes it", async () => {
+        await answerAll();
+        drag("pointermove", 200);
+        drag("pointerup", 200);
+        expect(card().hidden).toBe(true);
+        await wait(500);
+        expect(card().hidden).toBe(true);
+        await openArea(hexB);
+        expect(card().getAttribute("aria-busy")).toBe("false");
+      });
     });
 
     it("stays closed when closed before the details arrive", async () => {
