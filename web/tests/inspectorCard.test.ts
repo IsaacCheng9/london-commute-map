@@ -1081,6 +1081,15 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
             cancelRatePct: 5.5,
             p90DelayMins: 3,
           },
+          {
+            routeName: "Elizabeth line",
+            mode: "elizabeth",
+            fromStop: "Stratford",
+            toStop: "Whitechapel",
+            durationMins: 7,
+            cancelRatePct: 4.0,
+            p90DelayMins: 4,
+          },
         ],
       }),
       "p90",
@@ -1098,6 +1107,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       expect.stringContaining("bus network"),
       expect.stringContaining("whole line"),
       expect.stringContaining("whole line or the operator's average"),
+      expect.stringContaining("whole line or the operator's average"),
     ]);
     const labels = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
@@ -1107,6 +1117,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "Line profile: 3.5% cancel \u00b7 +5m line P90",
       "Line profile: 1.0% cancel \u00b7 +2m line P90",
       "Line or operator estimate: 5.5% cancel \u00b7 +3m P90",
+      "Line or operator estimate: 4.0% cancel \u00b7 +4m P90",
     ]);
   });
 
