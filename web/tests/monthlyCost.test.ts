@@ -1299,6 +1299,27 @@ describe("monthly cost display", () => {
     }
   });
 
+  it("does not mark a total that leaves travel out", () => {
+    const marked = {
+      ...leg("St Albans City", "St Pancras", [], "national_rail"),
+      routeName: "Thameslink to Brighton",
+    };
+    const unpriced = leg("Guildford", "Waterloo");
+    for (const [legs, pinBLegs] of [
+      [[marked], [unpriced]],
+      [[unpriced], [marked]],
+    ] as const) {
+      const exp = { ...TWO_WORKPLACES, legs, pinBLegs };
+      const card = renderCard(exp, PIN_B);
+      expect(card.travel).toContain("No price");
+      expect(card.total).toContain("Partial monthly cost\u00a32,100/mo");
+      const row = renderTable(exp, exp, true);
+      expect(row("est-total").cells[0]).toBe(
+        "\u00a32,100/moRent + council tax, without travel",
+      );
+    }
+  });
+
   it("does not rank a partial total against a complete one", () => {
     const row = renderTable(
       explanation(),

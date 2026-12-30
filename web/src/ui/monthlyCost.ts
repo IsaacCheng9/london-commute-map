@@ -545,9 +545,11 @@ export function getTravelCost(
     ...options,
     officeWalkMins: exp.pinBOfficeWalkMins,
   });
+  const gbp = addTravelGbp(a.gbp, b.gbp);
   return {
-    gbp: addTravelGbp(a.gbp, b.gbp),
-    upTo: a.upTo || b.upTo,
+    gbp,
+    // Without a sum, travel is left out of the total, so do not mark that.
+    upTo: gbp === null ? undefined : a.upTo || b.upTo,
     note: `A: ${a.note} \u00b7 B: ${b.note}`,
   };
 }
