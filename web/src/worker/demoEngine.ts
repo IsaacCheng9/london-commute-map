@@ -7,6 +7,11 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import {
+  buildTransitNetworkOverlay,
+  type TransitNetworkOverlay,
+  type TransitSegmentInput,
+} from "./transitNetwork";
+import {
   DEFAULT_ACCESS_MODE,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
@@ -2103,6 +2108,36 @@ export class LondonDemoEngine {
 
   public getHexCount(): number {
     return this.hexCells.length;
+  }
+
+  public getTransitNetwork(): TransitNetworkOverlay {
+    const segments: TransitSegmentInput[] = [];
+    for (const edge of EDGES) {
+      const line = LINES[edge.lineId];
+      if (
+        !line ||
+        (line.mode !== "tube" &&
+          line.mode !== "elizabeth" &&
+          line.mode !== "overground" &&
+          line.mode !== "dlr")
+      ) {
+        continue;
+      }
+      const fromStation = this.stationMap.get(edge.from);
+      const toStation = this.stationMap.get(edge.to);
+      if (!fromStation || !toStation) {
+        continue;
+      }
+      segments.push({
+        rawLineName: line.name,
+        mode: line.mode,
+        fromName: fromStation.name,
+        toName: toStation.name,
+        fromCoords: [fromStation.lng, fromStation.lat],
+        toCoords: [toStation.lng, toStation.lat],
+      });
+    }
+    return buildTransitNetworkOverlay(segments);
   }
 
   public getStationHex(stationId: string): string | null {

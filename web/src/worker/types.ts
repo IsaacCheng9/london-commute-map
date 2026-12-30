@@ -1,3 +1,7 @@
+import type { TransitNetworkOverlay } from "./transitNetwork";
+
+export type { TransitNetworkOverlay } from "./transitNetwork";
+
 export type ReliabilityMode = "scheduled" | "p50" | "p90" | "sat_late";
 
 export type EngineSource = "wasm" | "demo";
@@ -470,6 +474,7 @@ export type WorkerResponse =
       readonly hasCycles?: boolean;
       readonly hasBuses?: boolean;
       readonly hasCrime?: boolean;
+      readonly transitNetwork?: TransitNetworkOverlay;
       readonly notice?: string;
     }
   | {

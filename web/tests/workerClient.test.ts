@@ -232,6 +232,10 @@ describe("RouterWorkerClient", () => {
         hasCycles: true,
         hasBuses: true,
         hasCrime: true,
+        transitNetwork: {
+          lines: { type: "FeatureCollection", features: [] },
+          stations: { type: "FeatureCollection", features: [] },
+        },
         notice: "Live snapshot",
       });
     }
@@ -240,6 +244,10 @@ describe("RouterWorkerClient", () => {
       hasCycles: true,
       hasBuses: true,
       hasCrime: true,
+      transitNetwork: {
+        lines: { type: "FeatureCollection", features: [] },
+        stations: { type: "FeatureCollection", features: [] },
+      },
       notice: "Live snapshot",
     });
 

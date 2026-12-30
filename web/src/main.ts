@@ -58,6 +58,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxRentGbp",
   "rentBedrooms",
   "overlayMode",
+  "showTransitLines",
   "coupleMode",
   "pinA",
   "pinB",
@@ -348,6 +349,14 @@ function bootstrap(): void {
         refreshControlPanel();
       }
     },
+    onToggleTransitLines: (showTransitLines: boolean) => {
+      if (showTransitLines === state.showTransitLines) {
+        return;
+      }
+      setState({ showTransitLines });
+      mapController.setTransitLinesVisible(showTransitLines);
+      refreshControlPanel();
+    },
     onMaxRentChange: (maxRentGbp: number) => {
       setState({ maxRentGbp });
       refreshVisualLayers();
@@ -426,6 +435,7 @@ function bootstrap(): void {
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
         overlayMode: defaults.overlayMode,
+        showTransitLines: defaults.showTransitLines,
         coupleMode: defaults.coupleMode,
         pinA: defaults.pinA,
         pinB: defaults.pinB,
@@ -440,6 +450,7 @@ function bootstrap(): void {
       shortlistPanel.reset();
       mapController.setInteractionMode(defaults.interactionMode);
       mapController.setOverlayMode(defaults.overlayMode);
+      mapController.setTransitLinesVisible(defaults.showTransitLines);
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
@@ -662,6 +673,7 @@ function bootstrap(): void {
     ["commute", "Commute"],
     ["rent", "Rent"],
     ["crime", "Crime"],
+    ["fragility", "Fragility"],
   ];
   for (const [overlayMode, label] of overlayChipSpecs) {
     const chip = document.createElement("button");
@@ -682,6 +694,20 @@ function bootstrap(): void {
     });
     mobileOverlayChips.set(overlayMode, chip);
   }
+
+  const mobileTransitLinesChip = document.createElement("button");
+  mobileTransitLinesChip.type = "button";
+  mobileTransitLinesChip.className = "mobile-chip";
+  mobileTransitLinesChip.dataset.mobileChip = "transit-lines";
+  mobileTransitLinesChip.setAttribute("aria-pressed", "false");
+  mobileTransitLinesChip.textContent = "Lines";
+  mobileTransitLinesChip.title = "Toggle Tube & DLR line overlay";
+  mobileTransitLinesChip.addEventListener("click", () => {
+    const nextVisible = !state.showTransitLines;
+    setState({ showTransitLines: nextVisible });
+    mapController.setTransitLinesVisible(nextVisible);
+    refreshControlPanel();
+  });
 
   const mobileShortlistChip = document.createElement("button");
   mobileShortlistChip.type = "button";
@@ -706,6 +732,8 @@ function bootstrap(): void {
     mobileOverlayChips.get("commute")!,
     mobileOverlayChips.get("rent")!,
     mobileOverlayChips.get("crime")!,
+    mobileOverlayChips.get("fragility")!,
+    mobileTransitLinesChip,
     mobileShortlistChip,
   );
   mobileTopChrome.append(mobileSearchSlot, mobileChipRow);
@@ -858,6 +886,12 @@ function bootstrap(): void {
       chip.disabled = disabled;
       chip.title = disabled ? "Crime data unavailable in this snapshot" : "";
     }
+
+    mobileTransitLinesChip.classList.toggle("is-active", state.showTransitLines);
+    mobileTransitLinesChip.setAttribute(
+      "aria-pressed",
+      String(state.showTransitLines),
+    );
 
     const shortlistCount = shortlistPanel.getItemCount();
     mobileShortlistChip.textContent =
@@ -1700,6 +1734,7 @@ function bootstrap(): void {
 
   async function start(): Promise<void> {
     mapController.setOverlayMode(state.overlayMode);
+    mapController.setTransitLinesVisible(state.showTransitLines);
     refreshControlPanel();
     try {
       const ack = await workerClient.init({
@@ -1728,6 +1763,7 @@ function bootstrap(): void {
         accessMode: coercedAccessMode,
         overlayMode: coercedOverlayMode,
       });
+      mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (overlayChanged) {
         mapController.setOverlayMode(coercedOverlayMode);
       }

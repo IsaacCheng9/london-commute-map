@@ -48,6 +48,7 @@ const getSourceSetData = (id: string) => {
 };
 const setFilter = vi.fn();
 const setPaintProperty = vi.fn();
+const setLayoutProperty = vi.fn();
 const addLayer = vi.fn();
 const easeTo = vi.fn();
 
@@ -82,6 +83,7 @@ vi.mock("maplibre-gl", () => ({
       }
       setFilter = setFilter;
       setPaintProperty = setPaintProperty;
+      setLayoutProperty = setLayoutProperty;
       queryRenderedFeatures() {
         return [{ properties: { h3Index: clickedH3Index } }];
       }
@@ -181,6 +183,7 @@ describe("application routing and map interactions", () => {
     sourceSetData.clear();
     setFilter.mockClear();
     setPaintProperty.mockClear();
+    setLayoutProperty.mockClear();
     easeTo.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
@@ -214,10 +217,10 @@ describe("application routing and map interactions", () => {
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {
-    expect(addLayer).toHaveBeenCalledTimes(8);
+    expect(addLayer).toHaveBeenCalledTimes(11);
     expect(features()[0]?.properties.h3Index).toBe(h3Index);
     listeners.get("load")?.({});
-    expect(addLayer).toHaveBeenCalledTimes(8);
+    expect(addLayer).toHaveBeenCalledTimes(11);
   });
 
   it("hovers hexes without filter updates, caches tooltip layout, and keeps click selection", () => {
@@ -2918,6 +2921,7 @@ function createControlPanelHandlers(
     onAccessModeChange: vi.fn(),
     onMaxAccessMinsChange: vi.fn(),
     onToggleIncludeBuses: vi.fn(),
+    onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
     onOverlayModeChange: vi.fn(),
@@ -3074,6 +3078,7 @@ describe("station access mode and max access time app wiring", () => {
     sourceSetData.clear();
     setFilter.mockClear();
     setPaintProperty.mockClear();
+    setLayoutProperty.mockClear();
     easeTo.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
@@ -6586,5 +6591,120 @@ describe("station access mode and max access time app wiring", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(el("#inspector-card").hidden).toBe(true);
     expect(document.activeElement).toBe(shortlistChip);
+  });
+
+  it("wires Tube & DLR line overlay and Fragility overlay end-to-end across URL state, map layers, mobile chips, and Reset", async () => {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    onceListeners.clear();
+    addLayer.mockClear();
+    sourceSetData.clear();
+    setPaintProperty.mockClear();
+    setLayoutProperty.mockClear();
+    window.history.replaceState(null, "", "/?overlay=fragility&lines=1");
+
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+    port = new TestWorker();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return port;
+        }
+      },
+    );
+
+    const demoOverlay = engine.getTransitNetwork();
+    await import("../src/main");
+    const initReq = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId: initReq.requestId,
+      engineSource: "demo",
+      transitNetwork: demoOverlay,
+    });
+    await route();
+    listeners.get("style.load")?.({});
+
+    // Transit network loaded once from INIT_READY and initially visible per ?lines=1.
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "transit-network-lines",
+        layout: expect.objectContaining({
+          visibility: "visible",
+        }),
+      }),
+    );
+    expect(
+      sourceSetData.get("transit-network-lines")?.mock.calls.at(-1)?.[0],
+    ).toEqual(demoOverlay.lines);
+    expect(
+      sourceSetData.get("transit-network-stations")?.mock.calls.at(-1)?.[0],
+    ).toEqual(demoOverlay.stations);
+
+    const linesInput = el(".transit-lines-toggle__input") as HTMLInputElement;
+    const fragilityBtn = el(
+      '.segmented-control--overlay button[data-overlay-mode="fragility"]',
+    ) as HTMLButtonElement;
+    const mobileFragilityChip = el(
+      '[data-mobile-chip="overlay-fragility"]',
+    ) as HTMLButtonElement;
+    const mobileLinesChip = el(
+      '[data-mobile-chip="transit-lines"]',
+    ) as HTMLButtonElement;
+    const filtersDot = el(
+      '[data-mobile-chip="filters"] .mobile-chip__dot',
+    );
+
+    expect(linesInput.checked).toBe(true);
+    expect(fragilityBtn.classList.contains("is-active")).toBe(true);
+    expect(mobileFragilityChip.classList.contains("is-active")).toBe(true);
+    expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
+    expect(filtersDot.hidden).toBe(false);
+    expect(el(".panel-section--legend .panel-section__title").textContent).toBe(
+      "Reliability Fragility (P90 - Scheduled)",
+    );
+
+    // Toggling lines off via mobile chip updates URL, checkbox, and MapLibre visibility.
+    setLayoutProperty.mockClear();
+    mobileLinesChip.click();
+    expect(linesInput.checked).toBe(false);
+    expect(mobileLinesChip.classList.contains("is-active")).toBe(false);
+    expect(window.location.search).toBe("?overlay=fragility");
+    expect(setLayoutProperty).toHaveBeenCalledWith(
+      "transit-network-lines",
+      "visibility",
+      "none",
+    );
+
+    // Toggling lines back on via the desktop checkbox updates URL, mobile chip, and MapLibre visibility.
+    setLayoutProperty.mockClear();
+    linesInput.checked = true;
+    linesInput.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(linesInput.checked).toBe(true);
+    expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
+    expect(window.location.search).toBe("?overlay=fragility&lines=1");
+    expect(setLayoutProperty).toHaveBeenCalledWith(
+      "transit-network-lines",
+      "visibility",
+      "visible",
+    );
+
+    // Reset while showTransitLines is true restores both overlayMode and showTransitLines to defaults.
+    setLayoutProperty.mockClear();
+    el(".header-action-btn--reset").click();
+    await route();
+    expect(window.location.search).toBe("");
+    expect(linesInput.checked).toBe(false);
+    expect(mobileLinesChip.classList.contains("is-active")).toBe(false);
+    expect(fragilityBtn.classList.contains("is-active")).toBe(false);
+    expect(filtersDot.hidden).toBe(true);
+    expect(setLayoutProperty).toHaveBeenCalledWith(
+      "transit-network-lines",
+      "visibility",
+      "none",
+    );
   });
 });

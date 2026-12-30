@@ -34,6 +34,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onAccessModeChange: vi.fn(),
     onMaxAccessMinsChange: vi.fn(),
     onToggleIncludeBuses: vi.fn(),
+    onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
     onOverlayModeChange: vi.fn(),
@@ -1346,7 +1347,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(resetBtn.disabled).toBe(false);
   });
 
-  it("renders 3-way Colour by toggle (Commute | Rent | Crime), Crime legend, and disables Crime when hasCrime is false", async () => {
+  it("renders 4-way Colour by toggle (Commute | Rent | Crime | Fragility), Crime legend, and disables Crime when hasCrime is false", async () => {
     const { container, handlers, panel, state } = createPanel();
     const buttons = [
       ...container.querySelectorAll<HTMLButtonElement>(
@@ -1357,6 +1358,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       "Commute",
       "Rent",
       "Crime",
+      "Fragility",
     ]);
 
     const commuteBtn = buttons[0]!;
@@ -1405,13 +1407,13 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(commuteBtn.disabled).toBe(false);
     expect(rentBtn.disabled).toBe(false);
 
-    // Overlay segmented control stays single-row (3 columns) in CSS.
+    // Overlay segmented control stays single-row (4 columns) in CSS.
     const stylesCss = await readStylesCss();
     const overlayBlock = stylesCss.match(
       /(?:^|\n)\.segmented-control--overlay\s*\{([^}]*)\}/,
     );
     expect(overlayBlock?.[1]).toMatch(
-      /\bgrid-template-columns\s*:\s*repeat\(\s*3\s*,/,
+      /\bgrid-template-columns\s*:\s*(?:repeat\(\s*4\s*,|(?:minmax\([^)]+\)\s*){4})/,
     );
   });
 
@@ -1483,5 +1485,77 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(collapsed.handlers.onToggleMobileSheet).not.toHaveBeenCalled();
 
     expect(headerEl).not.toBeNull();
+  });
+
+  it("renders Fragility legend and compact Tube & DLR lines toggle alongside Include buses", async () => {
+    const { container, handlers, panel, state } = createPanel();
+
+    const fragilityBtn = container.querySelector<HTMLButtonElement>(
+      '.segmented-control--overlay button[data-overlay-mode="fragility"]',
+    )!;
+    expect(fragilityBtn).not.toBeNull();
+    expect(fragilityBtn.textContent).toBe("Fragility");
+    fragilityBtn.click();
+    expect(handlers.onOverlayModeChange).toHaveBeenCalledWith("fragility");
+
+    panel.update({ ...state, overlayMode: "fragility" }, EMPTY_SUMMARY);
+    expect(fragilityBtn.classList.contains("is-active")).toBe(true);
+    expect(fragilityBtn.getAttribute("aria-pressed")).toBe("true");
+    const legendTitle = container.querySelector<HTMLElement>(
+      ".panel-section--legend .panel-section__title",
+    )!;
+    const legendLabels = [
+      ...container.querySelectorAll<HTMLElement>(".legend-labels span"),
+    ].map((el) => el.textContent);
+    const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
+    expect(legendTitle.textContent).toBe(
+      "Reliability Fragility (P90 - Scheduled)",
+    );
+    expect(legendLabels).toEqual(["0m", "+5m", "+10m", "+15m", "+25m+"]);
+    expect(legendKeys.textContent).toBe("UnreachableNo Fragility Data");
+
+    panel.update(
+      { ...state, overlayMode: "fragility", maxRentGbp: 2000 },
+      EMPTY_SUMMARY,
+    );
+    expect(legendKeys.textContent).toBe(
+      "UnreachableNo Fragility DataExcluded by Rent Filter",
+    );
+
+    // Tube & DLR lines checkbox sits alongside Include buses inside one flex row.
+    const togglesRow =
+      container.querySelector<HTMLDivElement>(".panel-toggles-row")!;
+    const busToggle = container.querySelector<HTMLLabelElement>(".bus-toggle")!;
+    const linesToggle = container.querySelector<HTMLLabelElement>(
+      ".transit-lines-toggle",
+    )!;
+    const linesInput = container.querySelector<HTMLInputElement>(
+      ".transit-lines-toggle__input",
+    )!;
+    expect(busToggle.parentElement).toBe(togglesRow);
+    expect(linesToggle.parentElement).toBe(togglesRow);
+    expect(linesToggle.textContent).toContain("Tube & DLR lines");
+    expect(linesInput.checked).toBe(false);
+
+    linesInput.checked = true;
+    linesInput.dispatchEvent(new Event("change"));
+    expect(handlers.onToggleTransitLines).toHaveBeenCalledWith(true);
+
+    const linesOnState: AppState = { ...state, showTransitLines: true };
+    expect(hasNonDefaultFilters(linesOnState)).toBe(true);
+    expect(hasNonDefaultState(linesOnState)).toBe(true);
+    panel.update(linesOnState, EMPTY_SUMMARY);
+    expect(linesInput.checked).toBe(true);
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--reset",
+    )!;
+    expect(resetBtn.disabled).toBe(false);
+
+    const stylesCss = await readStylesCss();
+    const togglesRowBlock = stylesCss.match(
+      /(?:^|\n)\.panel-toggles-row\s*\{([^}]*)\}/,
+    );
+    expect(togglesRowBlock?.[1]).toMatch(/\bdisplay\s*:\s*flex\b/);
+    expect(togglesRowBlock?.[1]).toMatch(/\bflex-wrap\s*:\s*wrap\b/);
   });
 });

@@ -601,6 +601,10 @@ describe("routerWorker message handler", () => {
       hasCycles: true,
       hasBuses: false,
       hasCrime: true,
+      transitNetwork: expect.objectContaining({
+        lines: expect.objectContaining({ type: "FeatureCollection" }),
+        stations: expect.objectContaining({ type: "FeatureCollection" }),
+      }),
       notice:
         "Remote WASM snapshots unavailable (HTTP 503 from R2); running built-in London demo engine.",
     });
@@ -651,6 +655,10 @@ describe("routerWorker message handler", () => {
       hasCycles: true,
       hasBuses: false,
       hasCrime: true,
+      transitNetwork: expect.objectContaining({
+        lines: expect.objectContaining({ type: "FeatureCollection" }),
+        stations: expect.objectContaining({ type: "FeatureCollection" }),
+      }),
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
@@ -6060,6 +6068,252 @@ describe("routerWorker message handler", () => {
           expect(cell?.nearestStationMins).toBe(0);
         }
       }
+    }
+  });
+
+  it("returns transitNetwork once in INIT_READY and omits it from ISOCHRONE_RESULT", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+    });
+
+    await handler({ type: "INIT", requestId: 1, config: {} });
+    const initMsg = messages[0];
+    expect(initMsg?.type).toBe("INIT_READY");
+    if (initMsg?.type === "INIT_READY") {
+      expect(initMsg.transitNetwork?.lines.features.length).toBeGreaterThan(40);
+      expect(initMsg.transitNetwork?.stations.features.length).toBeGreaterThan(
+        25,
+      );
+    }
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: hubToPinInput(getOfficeHub("kings_cross")),
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    const isoMsg = messages[1];
+    expect(isoMsg?.type).toBe("ISOCHRONE_RESULT");
+    if (isoMsg?.type === "ISOCHRONE_RESULT") {
+      expect("transitNetwork" in isoMsg.payload).toBe(false);
+    }
+  });
+
+  it("extracts transitNetwork from LCMT v1 timetableBytes in WASM INIT_READY using canonical entrance coordinates", async () => {
+    const stopNames = [
+      "King's Cross St. Pancras",
+      "Oxford Circus",
+      "King's Cross St. Pancras (Victoria)",
+      "Oxford Circus (Victoria)",
+    ];
+    const routeName = "Victoria line to Brixton";
+    const encoder = new TextEncoder();
+    const stopNameChunks = stopNames.map((name) => encoder.encode(name));
+    const routeNameChunk = encoder.encode(routeName);
+
+    const stopNameOffsets = [0];
+    for (const chunk of stopNameChunks) {
+      stopNameOffsets.push(stopNameOffsets.at(-1)! + chunk.length);
+    }
+    const stopNameBytesLen = stopNameOffsets.at(-1)!;
+    const routeNameBytesLen = routeNameChunk.length;
+
+    // Minimal valid LCMT v1: 4 stops, 1 route (stops [2, 3]), 1 trip, 0 transfers.
+    const totalBytes =
+      36 +
+      4 * 5 + // stop_route_offsets
+      2 * 2 + // stop_routes
+      4 * 2 + // route_stop_offsets
+      4 * 2 + // route_trip_offsets
+      1 + // route_mode
+      2 + // route_line_id
+      2 * 2 + // route_stops
+      4 * 2 + // trip_stop_time_offsets
+      1 + // trip_window_mask
+      2 + // trip_delay_profile_id
+      2 * 2 + // arrivals
+      2 * 2 + // departures
+      4 * 5 + // transfer_offsets
+      4 * 5 + // stop_name_offsets
+      stopNameBytesLen +
+      4 * 2 + // route_name_offsets
+      routeNameBytesLen;
+    const buf = new ArrayBuffer(totalBytes);
+    const view = new DataView(buf);
+    const timetableBytes = new Uint8Array(buf);
+    timetableBytes.set([76, 67, 77, 84], 0); // "LCMT"
+    view.setUint16(4, 1, true);
+    view.setUint16(6, 0, true);
+    view.setUint32(8, 4, true); // numStops
+    view.setUint32(12, 1, true); // numRoutes
+    view.setUint32(16, 1, true); // numTrips
+    view.setUint32(20, 2, true); // numRouteStops
+    view.setUint32(24, 2, true); // numStopTimes
+    view.setUint32(28, 0, true); // numTransfers
+    view.setUint32(32, 2, true); // numStopRoutes
+
+    let offset = 36;
+    const writeU32s = (values: readonly number[]) => {
+      for (const v of values) {
+        view.setUint32(offset, v, true);
+        offset += 4;
+      }
+    };
+    const writeU16s = (values: readonly number[]) => {
+      for (const v of values) {
+        view.setUint16(offset, v, true);
+        offset += 2;
+      }
+    };
+    const writeU8s = (values: readonly number[]) => {
+      for (const v of values) {
+        timetableBytes[offset] = v;
+        offset += 1;
+      }
+    };
+
+    writeU32s([0, 0, 0, 1, 2]); // stop_route_offsets (stops 2 & 3 on route 0)
+    writeU16s([0, 0]); // stop_routes
+    writeU32s([0, 2]); // route_stop_offsets
+    writeU32s([0, 1]); // route_trip_offsets (1 trip)
+    writeU8s([0]); // route_mode (0 = Tube)
+    writeU16s([0]); // route_line_id
+    writeU16s([2, 3]); // route_stops (King's Cross Victoria -> Oxford Circus Victoria)
+    writeU32s([0, 2]); // trip_stop_time_offsets
+    writeU8s([1]); // trip_window_mask
+    writeU16s([0xffff]); // trip_delay_profile_id
+    writeU16s([480, 485]); // arrivals
+    writeU16s([480, 485]); // departures
+    writeU32s([0, 0, 0, 0, 0]); // transfer_offsets
+    writeU32s(stopNameOffsets);
+    for (const chunk of stopNameChunks) {
+      timetableBytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    writeU32s([0, routeNameBytesLen]);
+    timetableBytes.set(routeNameChunk, offset);
+    offset += routeNameBytesLen;
+    expect(offset).toBe(totalBytes);
+
+    const baseBundle = makeMockBundle();
+    const bundle: RemoteSnapshotBundle = {
+      ...baseBundle,
+      timetableBytes,
+      timetable: {
+        magic: "LCMT",
+        version: 1,
+        flags: 0,
+        numStops: 4,
+        numRoutes: 1,
+        numTrips: 1,
+        numRouteStops: 2,
+        numStopTimes: 2,
+        numTransfers: 0,
+        numStopRoutes: 2,
+      },
+      // Entrance 0 ("King's Cross St. Pancras") closest to first (walk 2 vs 9);
+      // Entrance 1 ("Oxford Circus") mapped to second (walk 3).
+      walks: {
+        header: {
+          ...baseBundle.walks.header,
+          numHexes: 2,
+          numStations: 2,
+          numEdges: 3,
+        },
+        hexH3Indices: [first, second],
+        stationEdgeOffsets: new Uint32Array([0, 2, 3]),
+        edgeHexIds: new Uint16Array([0, 1, 1]),
+        edgeWalkMins: new Uint8Array([2, 9, 3]),
+      },
+    };
+
+    const router = {
+      num_stops: () => 4,
+      num_hexes: () => 2,
+      stop_name: (id: number) => stopNames[id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: [15, 20],
+        p50_mins: [18, 23],
+        p90_mins: [25, 30],
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+
+    const [firstLat, firstLng] = cellToLatLng(first);
+    const [secondLat, secondLng] = cellToLatLng(second);
+    const initMsg = messages[0];
+    expect(initMsg?.type).toBe("INIT_READY");
+    if (initMsg?.type === "INIT_READY") {
+      expect(initMsg.engineSource).toBe("wasm");
+      expect(initMsg.transitNetwork?.lines.features).toEqual([
+        {
+          type: "Feature",
+          properties: {
+            lineName: "Victoria",
+            mode: "tube",
+            color: "#0098D4",
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [firstLng, firstLat],
+              [secondLng, secondLat],
+            ],
+          },
+        },
+      ]);
+      expect(initMsg.transitNetwork?.stations.features).toEqual([
+        {
+          type: "Feature",
+          properties: {
+            name: "King's Cross St. Pancras",
+            color: "#0098D4",
+          },
+          geometry: {
+            type: "Point",
+            coordinates: [firstLng, firstLat],
+          },
+        },
+        {
+          type: "Feature",
+          properties: {
+            name: "Oxford Circus",
+            color: "#0098D4",
+          },
+          geometry: {
+            type: "Point",
+            coordinates: [secondLng, secondLat],
+          },
+        },
+      ]);
     }
   });
 });

@@ -5,6 +5,10 @@ import maplibregl, {
 } from "maplibre-gl";
 import { formatHousing } from "../ui/housing";
 import {
+  EMPTY_TRANSIT_NETWORK,
+  type TransitNetworkOverlay,
+} from "../worker/transitNetwork";
+import {
   DEFAULT_RENT_BEDROOM_BAND,
   RENT_BEDROOM_BANDS,
   formatRentBedroomShortLabel,
@@ -32,6 +36,11 @@ export interface MapControllerCallbacks {
 
 const HEX_SOURCE_ID = "commute-hexes";
 const HEX_FILL_LAYER_ID = "commute-hexes-fill";
+const TRANSIT_NETWORK_LINES_SOURCE_ID = "transit-network-lines";
+const TRANSIT_NETWORK_STATIONS_SOURCE_ID = "transit-network-stations";
+const TRANSIT_NETWORK_CASING_LAYER_ID = "transit-network-lines-casing";
+const TRANSIT_NETWORK_LINES_LAYER_ID = "transit-network-lines";
+const TRANSIT_NETWORK_STATIONS_LAYER_ID = "transit-network-stations";
 const HEX_SELECTED_LAYER_ID = "commute-hexes-selected";
 const ROUTE_LINES_SOURCE_ID = "route-overlay-lines";
 const ROUTE_STOPS_SOURCE_ID = "route-overlay-stops";
@@ -479,8 +488,11 @@ export class CommuteMapController {
   private mapReady = false;
   private interactionMode: MapInteractionMode = "inspect";
   private overlayMode: MapOverlayMode = "commute";
+  private transitLinesVisible = false;
   private pendingGeoJson: HexFeatureCollection | null = null;
   private pendingRouteOverlay: HexExplanation | null = null;
+  private pendingTransitNetwork: TransitNetworkOverlay | null | undefined =
+    undefined;
   private selectedHexId: string | null = null;
   private lastTooltipText = "";
   private tooltipWidth = 0;
@@ -552,6 +564,10 @@ export class CommuteMapController {
       if (this.pendingRouteOverlay) {
         this.setRouteOverlay(this.pendingRouteOverlay);
         this.pendingRouteOverlay = null;
+      }
+      if (this.pendingTransitNetwork !== undefined) {
+        this.setTransitNetwork(this.pendingTransitNetwork);
+        this.pendingTransitNetwork = undefined;
       }
       this.applySelectedFilter();
     });
@@ -653,6 +669,45 @@ export class CommuteMapController {
       stopsSource.setData(
         overlay.stops as unknown as Parameters<GeoJSONSource["setData"]>[0],
       );
+    }
+  }
+
+  public setTransitNetwork(overlay: TransitNetworkOverlay | null): void {
+    if (!this.mapReady) {
+      this.pendingTransitNetwork = overlay;
+      return;
+    }
+    const resolved = overlay ?? EMPTY_TRANSIT_NETWORK;
+    const linesSource = this.map.getSource(TRANSIT_NETWORK_LINES_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    if (linesSource) {
+      linesSource.setData(
+        resolved.lines as unknown as Parameters<GeoJSONSource["setData"]>[0],
+      );
+    }
+    const stationsSource = this.map.getSource(
+      TRANSIT_NETWORK_STATIONS_SOURCE_ID,
+    ) as GeoJSONSource | undefined;
+    if (stationsSource) {
+      stationsSource.setData(
+        resolved.stations as unknown as Parameters<GeoJSONSource["setData"]>[0],
+      );
+    }
+  }
+
+  public setTransitLinesVisible(visible: boolean): void {
+    this.transitLinesVisible = visible;
+    if (!this.mapReady) {
+      return;
+    }
+    const visibility = visible ? "visible" : "none";
+    for (const layerId of [
+      TRANSIT_NETWORK_CASING_LAYER_ID,
+      TRANSIT_NETWORK_LINES_LAYER_ID,
+      TRANSIT_NETWORK_STATIONS_LAYER_ID,
+    ]) {
+      this.map.setLayoutProperty(layerId, "visibility", visibility);
     }
   }
 
@@ -817,6 +872,102 @@ export class CommuteMapController {
         "fill-outline-color": getHexOutlineColorExpression(),
         "fill-color-transition": { duration: 280, delay: 0 },
         "fill-opacity-transition": { duration: 240, delay: 0 },
+      },
+    });
+
+    const transitVisibility = this.transitLinesVisible ? "visible" : "none";
+
+    this.map.addSource(TRANSIT_NETWORK_LINES_SOURCE_ID, {
+      type: "geojson",
+      data: {
+        type: "FeatureCollection",
+        features: [],
+      },
+    });
+
+    this.map.addSource(TRANSIT_NETWORK_STATIONS_SOURCE_ID, {
+      type: "geojson",
+      data: {
+        type: "FeatureCollection",
+        features: [],
+      },
+    });
+
+    this.map.addLayer({
+      id: TRANSIT_NETWORK_CASING_LAYER_ID,
+      type: "line",
+      source: TRANSIT_NETWORK_LINES_SOURCE_ID,
+      layout: {
+        "line-cap": "round",
+        "line-join": "round",
+        visibility: transitVisibility,
+      },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          9,
+          2.8,
+          12,
+          4.4,
+          15,
+          5.8,
+        ],
+        "line-opacity": 0.78,
+      },
+    });
+
+    this.map.addLayer({
+      id: TRANSIT_NETWORK_LINES_LAYER_ID,
+      type: "line",
+      source: TRANSIT_NETWORK_LINES_SOURCE_ID,
+      layout: {
+        "line-cap": "round",
+        "line-join": "round",
+        visibility: transitVisibility,
+      },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          9,
+          1.5,
+          12,
+          2.6,
+          15,
+          3.6,
+        ],
+        "line-opacity": 0.9,
+      },
+    });
+
+    this.map.addLayer({
+      id: TRANSIT_NETWORK_STATIONS_LAYER_ID,
+      type: "circle",
+      source: TRANSIT_NETWORK_STATIONS_SOURCE_ID,
+      minzoom: 11,
+      layout: {
+        visibility: transitVisibility,
+      },
+      paint: {
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          11,
+          2.2,
+          14,
+          3.8,
+        ],
+        "circle-color": "#ffffff",
+        "circle-stroke-color": ["get", "color"],
+        "circle-stroke-width": 1.5,
+        "circle-opacity": 0.95,
+        "circle-stroke-opacity": 0.92,
       },
     });
 
@@ -1024,16 +1175,23 @@ export class CommuteMapController {
       station && walkMins >= 0
         ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `
         : "";
-    let crimeSuffix = "";
+    let overlaySuffix = "";
     if (this.overlayMode === "crime") {
       const crimeRate = Number(props.crimeRatePer1k ?? 0);
       const crimeText =
         Number.isFinite(crimeRate) && crimeRate > 0
           ? `${crimeRate.toFixed(1)}/1k`
           : "No data";
-      crimeSuffix = ` \u00b7 Crime ${crimeText}`;
+      overlaySuffix = ` \u00b7 Crime ${crimeText}`;
+    } else if (this.overlayMode === "fragility") {
+      const fragilityMins = Number(props.fragilityMins ?? -1);
+      const fragilityText =
+        Number.isFinite(fragilityMins) && fragilityMins >= 0
+          ? `+${fragilityMins}m (P90 - Sched)`
+          : "No data";
+      overlaySuffix = ` \u00b7 Delay spread: ${fragilityText}`;
     }
-    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${crimeSuffix}`;
+    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}`;
 
     if (nextText !== this.lastTooltipText) {
       this.tooltipEl.textContent = nextText;

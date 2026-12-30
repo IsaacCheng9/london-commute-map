@@ -1315,6 +1315,10 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       hasCycles: false,
       hasBuses: false,
       hasCrime: false,
+      transitNetwork: {
+        lines: { type: "FeatureCollection", features: [] },
+        stations: { type: "FeatureCollection", features: [] },
+      },
       notice: expectedManifestNotice,
     });
     await withManifestHandler({
@@ -1347,6 +1351,10 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       hasCycles: false,
       hasBuses: false,
       hasCrime: false,
+      transitNetwork: {
+        lines: { type: "FeatureCollection", features: [] },
+        stations: { type: "FeatureCollection", features: [] },
+      },
       notice: expectedFallbackNotice,
     });
     await withoutManifestHandler({

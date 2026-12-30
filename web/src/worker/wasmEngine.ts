@@ -15,6 +15,11 @@ import {
   type RentSnapshot,
 } from "./snapshotClient";
 import {
+  extractTransitNetworkFromTimetable,
+  stripPlatformSuffix,
+  type TransitNetworkOverlay,
+} from "./transitNetwork";
+import {
   DEFAULT_ACCESS_MODE,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
@@ -195,14 +200,6 @@ function routeLeg(
     cancelRatePct: leg.p_cancel_bps / 100,
     p90DelayMins: leg.p90_delay_s / 60,
   };
-}
-
-function stripPlatformSuffix(name: string): string | null {
-  const match = /^(.+?)\s+\(([^()]+)\)$/.exec(name);
-  if (!match) return null;
-  // Preserve " (Bus)" qualifiers so bus stops are never collapsed onto rail stations.
-  if (match[2] === "Bus") return null;
-  return match[1]?.trim() ?? null;
 }
 
 function isBusStopName(name: string | undefined): boolean {
@@ -492,6 +489,15 @@ export class WasmEngine {
 
   public stopName(stop: number): string | undefined {
     return this.stopNames.get(stop);
+  }
+
+  public extractTransitNetwork(
+    timetableBytes: Uint8Array,
+  ): TransitNetworkOverlay {
+    return extractTransitNetworkFromTimetable(
+      timetableBytes,
+      this.stopCoordsByName,
+    );
   }
 
   private lookupBaseStopCoords(
