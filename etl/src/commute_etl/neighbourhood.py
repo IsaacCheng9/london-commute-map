@@ -241,7 +241,22 @@ _OFSTED_QUALITY_GOOD_VALUES: frozenset[str] = frozenset(
     {"1", "2", "outstanding", "good", "exceptional", "strong standard"}
 )
 _OFSTED_UNJUDGED_VALUES: frozenset[str] = frozenset(
-    {"", "not judged", "n/a", "na", "null", "none", "-", "8", "9"}
+    {
+        "",
+        "not judged",
+        "not applicable",
+        "n/a",
+        "na",
+        "null",
+        "none",
+        "-",
+        "8",
+        "9",
+    }
+)
+_OFSTED_UNGRADED_GOOD_RE = re.compile(r"\b(?:good|outstanding)\b")
+_OFSTED_UNGRADED_NEGATION_RE = re.compile(
+    r"\b(?:not|no\s+longer|inadequate|requires\s+improvement|below|concerns?)\b"
 )
 
 
@@ -507,18 +522,26 @@ def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
     return encoded_strings
 
 
-def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
-    """Serialise and validate a NeighbourhoodTable into LCMN v2 bytes.
+def serialize_neighbourhood_binary(
+    table: NeighbourhoodTable,
+    *,
+    version: int = NEIGHBOURHOOD_BIN_VERSION,
+) -> bytes:
+    """Serialise and validate a NeighbourhoodTable into LCMN v1 or v2 bytes.
 
     Args:
         table: In-memory NeighbourhoodTable to serialise.
+        version: Target LCMN format version (1 for 24 B/hex legacy v1, or 2
+            for 27 B/hex v2). Defaults to 2.
 
     Returns:
-        Exact little-endian LCMN v2 binary payload.
+        Exact little-endian LCMN binary payload.
 
     Raises:
-        ValueError: If any LCMN v2 invariant is violated.
+        ValueError: If `version` is unsupported or any table invariant fails.
     """
+    if not _is_int(version) or version not in NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS:
+        raise ValueError(f"Unsupported LCMN version: {version}")
     encoded_strings = _validate_neighbourhood_table(table)
     num_hexes = len(table.hex_h3_indices)
     str_buf = bytearray(struct.pack("<H", len(encoded_strings)))
@@ -529,14 +552,14 @@ def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
     out = bytearray(
         NEIGHBOURHOOD_HEADER_STRUCT.pack(
             NEIGHBOURHOOD_BIN_MAGIC,
-            NEIGHBOURHOOD_BIN_VERSION,
+            version,
             NEIGHBOURHOOD_BIN_FLAGS,
             num_hexes,
             len(str_buf),
         )
     )
     if num_hexes:
-        columns: tuple[tuple[int, ...], ...] = (
+        v1_columns: tuple[tuple[int, ...], ...] = (
             table.hex_h3_indices,
             table.borough_name_idx,
             table.outcode_idx,
@@ -548,11 +571,19 @@ def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
             table.median_download_mbps,
             table.no2_ugm3_x10,
             table.pm25_ugm3_x10,
-            table.school_walk_mins,
-            table.gp_walk_mins,
-            table.hospital_walk_mins,
         )
-        for (fmt_code, _item_size), col in zip(_COL_UNPACK_SPECS, columns, strict=True):
+        if version == NEIGHBOURHOOD_BIN_VERSION_V2:
+            specs = _COL_UNPACK_SPECS
+            columns: tuple[tuple[int, ...], ...] = (
+                *v1_columns,
+                table.school_walk_mins,
+                table.gp_walk_mins,
+                table.hospital_walk_mins,
+            )
+        else:
+            specs = _COL_UNPACK_SPECS_V1
+            columns = v1_columns
+        for (fmt_code, _item_size), col in zip(specs, columns, strict=True):
             out.extend(
                 bytes(col)
                 if fmt_code == "B"
@@ -1487,21 +1518,37 @@ def _is_ofsted_good_or_outstanding(
     overall_raw: str | None,
     quality_raw: str | None,
     curriculum_raw: str | None,
+    ungraded_raw: str | None = None,
 ) -> bool:
     """Return True when a school is rated Good or Outstanding by Ofsted.
 
-    Evaluates `Overall effectiveness` first when present and judged. When
-    absent, blank, or unjudged (post-September-2024 schema), falls back to
-    `Quality of education` and then `Curriculum and teaching`, accepting
-    report-card 'Exceptional' and 'Strong standard' ratings.
+    Applies 2026 GOV.UK report-card precedence so newer ratings override older
+    OEIF grades without falling back on judged negative outcomes:
+    1. `Curriculum and teaching` (new report cards) when judged.
+    2. `Overall effectiveness` / `Latest OEIF overall effectiveness`.
+    3. `Quality of education` / `Latest OEIF quality of education`.
+    4. `Ungraded inspection overall outcome` (e.g. 'School remains Good').
+    5. Otherwise False.
     """
+    curriculum = _norm_ofsted_val(curriculum_raw)
+    if curriculum not in _OFSTED_UNJUDGED_VALUES:
+        return curriculum in _OFSTED_QUALITY_GOOD_VALUES
+
     overall = _norm_ofsted_val(overall_raw)
     if overall not in _OFSTED_UNJUDGED_VALUES:
         return overall in _OFSTED_GOOD_VALUES
-    for fallback_raw in (quality_raw, curriculum_raw):
-        fallback = _norm_ofsted_val(fallback_raw)
-        if fallback not in _OFSTED_UNJUDGED_VALUES:
-            return fallback in _OFSTED_QUALITY_GOOD_VALUES
+
+    quality = _norm_ofsted_val(quality_raw)
+    if quality not in _OFSTED_UNJUDGED_VALUES:
+        return quality in _OFSTED_QUALITY_GOOD_VALUES
+
+    ungraded = _norm_ofsted_val(ungraded_raw)
+    if ungraded not in _OFSTED_UNJUDGED_VALUES:
+        return (
+            _OFSTED_UNGRADED_GOOD_RE.search(ungraded) is not None
+            and _OFSTED_UNGRADED_NEGATION_RE.search(ungraded) is None
+        )
+
     return False
 
 
@@ -1536,17 +1583,32 @@ def _parse_ofsted_csv_file(
                 (
                     "overall effectiveness",
                     "overall_effectiveness",
+                    "latest oeif overall effectiveness",
+                    "latest_oeif_overall_effectiveness",
                     "latest overall effectiveness",
                     "ofsted rating",
                     "ofsted_rating",
                 ),
             )
             quality_idx = _find_norm_col(
-                norm_row, ("quality of education", "quality_of_education")
+                norm_row,
+                (
+                    "quality of education",
+                    "quality_of_education",
+                    "latest oeif quality of education",
+                    "latest_oeif_quality_of_education",
+                ),
             )
             curriculum_idx = _find_norm_col(
                 norm_row,
                 ("curriculum and teaching", "curriculum_and_teaching"),
+            )
+            ungraded_idx = _find_norm_col(
+                norm_row,
+                (
+                    "ungraded inspection overall outcome",
+                    "ungraded_inspection_overall_outcome",
+                ),
             )
             lat_idx = _find_norm_col(norm_row, ("latitude", "lat"))
             lon_idx = _find_norm_col(norm_row, ("longitude", "lon", "long", "lng"))
@@ -1555,7 +1617,8 @@ def _parse_ofsted_csv_file(
             postcode_idx = _find_norm_col(norm_row, ("postcode", "pcds", "pcd"))
 
             has_rating = any(
-                idx is not None for idx in (overall_idx, quality_idx, curriculum_idx)
+                idx is not None
+                for idx in (overall_idx, quality_idx, curriculum_idx, ungraded_idx)
             )
             has_latlon = lat_idx is not None and lon_idx is not None
             has_osgb = easting_idx is not None and northing_idx is not None
@@ -1565,6 +1628,7 @@ def _parse_ofsted_csv_file(
                     overall_idx,
                     quality_idx,
                     curriculum_idx,
+                    ungraded_idx,
                     lat_idx if has_latlon else None,
                     lon_idx if has_latlon else None,
                     easting_idx if has_osgb else None,
@@ -1580,6 +1644,7 @@ def _parse_ofsted_csv_file(
             overall_idx,
             quality_idx,
             curriculum_idx,
+            ungraded_idx,
             lat_idx,
             lon_idx,
             easting_idx,
@@ -1606,6 +1671,7 @@ def _parse_ofsted_csv_file(
                 _cell(row, overall_idx),
                 _cell(row, quality_idx),
                 _cell(row, curriculum_idx),
+                _cell(row, ungraded_idx),
             ):
                 continue
 
@@ -1685,12 +1751,12 @@ def load_ofsted_schools(
 ) -> list[tuple[float, float]]:
     """Load Greater London Good/Outstanding state schools from an Ofsted CSV.
 
-    Supports both legacy (`Overall effectiveness` in 1/2/Outstanding/Good)
-    and post-September-2024 schemas (blank/Not judged `Overall effectiveness`
-    falling back to `Quality of education` or `Curriculum and teaching`,
-    including 'Exceptional' and 'Strong standard'). Schools may be located
-    via explicit Latitude/Longitude, OSGB36 Easting/Northing, or Postcode
-    joined against ONSPD London postcodes.
+    Supports 2026 GOV.UK Ofsted Management Information and legacy schemas,
+    prioritising newer report-card `Curriculum and teaching` grades over
+    `Latest OEIF overall effectiveness`, `Latest OEIF quality of education`,
+    and `Ungraded inspection overall outcome`. Schools may be located via
+    explicit Latitude/Longitude, OSGB36 Easting/Northing, or Postcode joined
+    against ONSPD London postcodes.
 
     Args:
         source: Local Ofsted CSV path or HTTP(S) URL.
@@ -2443,9 +2509,14 @@ def build_neighbourhood_snapshot(
     broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
     cache_dir: Path | None = None,
     parquet_out_path: Path | None = None,
+    format_version: int | None = None,
     client: httpx.Client | None = None,
 ) -> NeighbourhoodBuildResult:
-    """Build and atomically write an LCMN v2 `neighbourhood.bin` snapshot.
+    """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
+
+    Defaults to LCMN v1 unless `format_version=2` or `ofsted_source` is
+    supplied so automated snapshot refreshes remain compatible with v1 web
+    clients until the v2 reader deploys.
 
     Args:
         out_path: Destination path for `neighbourhood.bin`.
@@ -2463,6 +2534,8 @@ def build_neighbourhood_snapshot(
         broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
         cache_dir: Optional directory for caching remote downloads.
         parquet_out_path: Optional ZSTD Parquet inspection output path.
+        format_version: Explicit LCMN format version (1 or 2). Defaults to 2
+            when `ofsted_source` is provided, else 1.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
@@ -2471,11 +2544,25 @@ def build_neighbourhood_snapshot(
     Raises:
         FileNotFoundError: If a configured local input file does not exist.
         OSError: If writing the staged binary or Parquet output fails.
-        ValueError: If path arguments conflict, an output would overwrite an
-            input, or any local input is invalid or malformed.
+        ValueError: If path arguments conflict, `format_version` is invalid,
+            an output would overwrite an input, or any local input is invalid.
         NeighbourhoodSourceError: If a remote data source fails to download
             or cannot be parsed.
     """
+    if format_version is None:
+        resolved_version = (
+            NEIGHBOURHOOD_BIN_VERSION_V2
+            if ofsted_source is not None
+            else NEIGHBOURHOOD_BIN_VERSION_V1
+        )
+    elif (
+        not _is_int(format_version)
+        or format_version not in NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS
+    ):
+        raise ValueError(f"Unsupported LCMN version: {format_version}")
+    else:
+        resolved_version = format_version
+
     if (walks_path is None) == (target_hexes is None):
         raise ValueError("Provide exactly one of walks_path or target_hexes")
     if target_hexes is not None and (
@@ -2533,7 +2620,7 @@ def build_neighbourhood_snapshot(
         cache_dir=cache_dir,
         client=client,
     )
-    payload = serialize_neighbourhood_binary(table)
+    payload = serialize_neighbourhood_binary(table, version=resolved_version)
     with _staged_output(out_path) as staged_bin:
         staged_bin.write_bytes(payload)
         if parquet_out_path is not None:
@@ -2610,6 +2697,7 @@ def _run_neighbourhood_build(args: argparse.Namespace) -> int:
             broadband_performance_source=broadband_performance_source,
             cache_dir=args.cache_dir,
             parquet_out_path=args.parquet_output,
+            format_version=args.format_version,
         )
     except (ValueError, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -2646,7 +2734,7 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
     build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
         "build",
-        help="Build neighbourhood.bin (LCMN v2) from public London datasets.",
+        help="Build neighbourhood.bin (LCMN v1/v2) from public London datasets.",
     )
     build_parser.add_argument(
         "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
@@ -2707,5 +2795,15 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     )
     build_parser.add_argument(
         "--cache-dir", type=Path, default=None, help="Optional download cache."
+    )
+    build_parser.add_argument(
+        "--format-version",
+        type=int,
+        choices=(NEIGHBOURHOOD_BIN_VERSION_V1, NEIGHBOURHOOD_BIN_VERSION_V2),
+        default=None,
+        help=(
+            "LCMN binary format version "
+            "(defaults to 2 when --ofsted-csv is set, else 1)."
+        ),
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)
