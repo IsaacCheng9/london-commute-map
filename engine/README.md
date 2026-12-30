@@ -20,7 +20,7 @@ These use built-in sample networks, so they need no data files:
 # Measure speed on 800 stations and 15,000 hexagons.
 cargo run --release -p router-cli -- bench
 
-# Compare the four commute views for 10 sample journeys.
+# Compare the three commute views and the late Saturday trip for 10 sample journeys.
 cargo run -p router-cli -- validate
 
 # Break one of those journeys down step by step.

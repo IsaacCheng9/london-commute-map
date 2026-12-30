@@ -9,7 +9,7 @@ const gigabit =
 
 export const notes = {
   times:
-    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. Sat is the timetabled trip home, leaving work late on Saturday night at the time shown.",
+    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. Sat is the trip home late on Saturday, from the timetable only, leaving work at the time shown.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:

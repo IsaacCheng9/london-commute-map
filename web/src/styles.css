@@ -597,7 +597,7 @@ body {
 
 .horizon-pills {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
 }
 
@@ -613,7 +613,12 @@ body {
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.horizon-pill:hover {
+.horizon-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.horizon-pill:hover:not(:disabled) {
   border-color: var(--border-strong);
   color: var(--ink-primary);
 }
@@ -3352,6 +3357,7 @@ select:focus-visible {
     flex-shrink: 0;
   }
 
+  .mobile-chip__cycle[hidden],
   .mobile-chip__dot[hidden] {
     display: none;
   }

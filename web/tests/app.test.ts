@@ -151,6 +151,21 @@ async function route(
 }
 
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+const chooseTrip = (trip: "morning" | "evening" | "sat_late") => {
+  const select = el('select[aria-label="Trip"]') as HTMLSelectElement;
+  select.value = trip;
+  select.dispatchEvent(new Event("change"));
+};
+/** Read each kind of day as its name, with '*' if selected or '-' if off. */
+const kindsOfDay = () =>
+  [...document.querySelectorAll<HTMLButtonElement>(".horizon-pill")].map(
+    (pill) =>
+      pill.textContent +
+      (pill.getAttribute("aria-pressed") === "true" ? "*" : "") +
+      (pill.disabled ? "-" : ""),
+  );
+const SATURDAY_NOTE =
+  "Saturday is timetable only, so P50 and P90 are unavailable.";
 const clickMap = () =>
   listeners.get("click")!({
     point: { x: 10, y: 10 },
@@ -472,9 +487,9 @@ describe("application routing and map interactions", () => {
     expect(el(".snap-caption").textContent).toContain("via Liverpool Street");
   });
 
-  it("shows weekday trips home and locks the switch on Saturday", async () => {
+  it("shows weekday trips home and keeps the trip menu open to change on Saturday", async () => {
     const tripSelect = () =>
-      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
+      el('select[aria-label="Trip"]') as HTMLSelectElement;
     expect(tripSelect().value).toBe("morning");
     expect(tripSelect().disabled).toBe(false);
     expect(el(".trip-note").hidden).toBe(true);
@@ -497,29 +512,60 @@ describe("application routing and map interactions", () => {
       "Walk home from Hatfield",
     );
 
-    el(".horizon-pill:last-child").click();
+    chooseTrip("sat_late");
     await route();
-    expect(tripSelect().disabled).toBe(true);
-    expect(el(".trip-note").textContent).toContain("Saturday");
+    expect(tripSelect().value).toBe("sat_late");
+    expect(tripSelect().disabled).toBe(false);
+    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
+    expect(
+      el(`#${el(".time-row__trip-select").getAttribute("aria-describedby")}`)
+        .textContent,
+    ).toBe(SATURDAY_NOTE);
+  });
+
+  it("shows Saturday as Scheduled only and restores the earlier kind of day", async () => {
+    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    for (const [index, kinds, search] of [
+      [0, ["Scheduled*", "P50", "P90"], "?mode=scheduled"],
+      [1, ["Scheduled", "P50*", "P90"], "?mode=p50"],
+      [2, ["Scheduled", "P50", "P90*"], ""],
+    ] as const) {
+      document
+        .querySelectorAll<HTMLButtonElement>(".horizon-pill")
+        [index]!.click();
+      await route();
+
+      chooseTrip("sat_late");
+      expect(window.location.search).toBe("?mode=sat_late");
+      await route();
+      expect(kindsOfDay()).toEqual(["Scheduled*", "P50-", "P90-"]);
+      expect(el(".trip-note").hidden).toBe(false);
+      expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
+
+      // Clicking the selected button must not leave the Saturday trip.
+      el(".horizon-pill:first-child").click();
+      expect(requests).toHaveLength(0);
+      expect(window.location.search).toBe("?mode=sat_late");
+
+      // The trip was already morning, so only the kind of day changes.
+      chooseTrip("morning");
+      expect(window.location.search).toBe(search);
+      await route();
+      expect(kindsOfDay()).toEqual(kinds);
+      expect(el(".trip-note").hidden).toBe(true);
+    }
   });
 
   it("labels Saturday against the morning scheduled baseline and restores evening trip on P90", async () => {
     const tripSelect = () =>
-      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
-    const pills = [
-      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
-    ];
-    const p90Pill = pills[2]!;
-    const satPill = pills[3]!;
-
+      el('select[aria-label="Trip"]') as HTMLSelectElement;
     tripSelect().value = "evening";
     tripSelect().dispatchEvent(new Event("change"));
     await route();
     expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
 
-    satPill.click();
+    chooseTrip("sat_late");
     await route();
-    expect(tripSelect().disabled).toBe(true);
     expect(el(".reach-delta").textContent).toMatch(/% vs Morning Sched$/);
 
     clickMap();
@@ -539,13 +585,12 @@ describe("application routing and map interactions", () => {
       "Commute Times (Weekday Morning)",
     );
 
-    p90Pill.click();
+    chooseTrip("evening");
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
       payload: { mode: "p90", trip: "evening" },
     });
     await route();
-    expect(tripSelect().disabled).toBe(false);
     expect(tripSelect().value).toBe("evening");
     expect(el(".reach-delta").textContent).toMatch(/% vs Scheduled$/);
 
@@ -569,7 +614,7 @@ describe("application routing and map interactions", () => {
 
   it("hides the evening trip note for the WASM engine and still shows the Saturday note", async () => {
     const tripSelect = () =>
-      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
+      el('select[aria-label="Trip"]') as HTMLSelectElement;
     el(".hub-chip:first-child").click();
     await route("wasm");
     expect(el(".trip-note").hidden).toBe(true);
@@ -582,14 +627,14 @@ describe("application routing and map interactions", () => {
     expect(el(".trip-note").hidden).toBe(true);
     expect(el(".trip-note").textContent).toBe("");
 
-    el(".horizon-pill:last-child").click();
+    chooseTrip("sat_late");
     await route("wasm");
     expect(el(".trip-note").hidden).toBe(false);
-    expect(el(".trip-note").textContent).toContain("Saturday");
+    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
   });
 
   it("places Saturday office and home walks on the correct ends of the timeline", async () => {
-    el(".horizon-pill:last-child").click();
+    chooseTrip("sat_late");
     await route();
     clickMap();
     const q = next("EXPLAIN_HEX");
@@ -877,7 +922,7 @@ describe("application routing and map interactions", () => {
       "true",
     );
     expect(
-      (el('select[aria-label="Weekday Trip"]') as HTMLSelectElement).value,
+      (el('select[aria-label="Trip"]') as HTMLSelectElement).value,
     ).toBe("evening");
     expect(el(".pin-b-section").hidden).toBe(false);
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
@@ -1260,14 +1305,11 @@ describe("application routing and map interactions", () => {
 
   it("switches the inline time selector across morning, evening, and Saturday modes, syncs URL, and refreshes open inspector", async () => {
     const tripSelect = () =>
-      el('select[aria-label="Weekday Trip"]') as HTMLSelectElement;
+      el('select[aria-label="Trip"]') as HTMLSelectElement;
     const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
     const timeLabel = () => timeSelect().getAttribute("aria-label");
     const optionLabels = () =>
       [...timeSelect().options].map((opt) => opt.textContent);
-    const satPill = [
-      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
-    ][3]!;
 
     // Default morning state: Arrive by 09:00, 11 options from 07:30 to 10:00.
     expect(timeLabel()).toBe("Arrive by");
@@ -1276,7 +1318,6 @@ describe("application routing and map interactions", () => {
     expect(optionLabels()[0]).toBe("07:30");
     expect(optionLabels().at(-1)).toBe("10:00");
     expect(optionLabels()).toHaveLength(11);
-    expect(satPill.textContent).toBe("Sat 23:30");
     expect(el(".trip-note").hidden).toBe(true);
 
     // Open inspector card on Hatfield first so we verify time changes refresh it.
@@ -1393,7 +1434,7 @@ describe("application routing and map interactions", () => {
     );
 
     // Switch to Saturday late: Leave at 23:30, 5 options from 22:30 to 00:30.
-    satPill.click();
+    chooseTrip("sat_late");
     await route("wasm");
     const satExplain1 = next("EXPLAIN_HEX");
     await reply({
@@ -1408,11 +1449,9 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(timeLabel()).toBe("Leave at");
-    expect(tripSelect().disabled).toBe(true);
+    expect(timeSelect().value).toBe("1410");
     expect(optionLabels()).toEqual(["22:30", "23:00", "23:30", "00:00", "00:30"]);
-    expect(el(".trip-note").textContent).toBe(
-      "Saturday shows the trip home, leaving the office at 23:30.",
-    );
+    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
 
     // Change Saturday late departure to 00:00 (1440).
     timeSelect().value = "1440";
@@ -1421,11 +1460,8 @@ describe("application routing and map interactions", () => {
       `?mode=sat_late&trip=evening&am=0830&pm=1800&sat=0000&hex=${h3Index}`,
     );
     await route("wasm");
-    expect(satPill.textContent).toBe("Sat 00:00");
-    expect(el(".trip-note").textContent).toBe(
-      "Saturday shows the trip home, leaving the office at 00:00.",
-    );
-    expect(el(".trip-note").textContent).not.toContain("23:30");
+    expect(timeSelect().value).toBe("1440");
+    expect(el(".trip-note").textContent).toBe(SATURDAY_NOTE);
 
     const satExplain2 = next("EXPLAIN_HEX");
     expect(satExplain2.satLateDepartMins).toBe(1440);
@@ -1484,17 +1520,20 @@ describe("application routing and map interactions", () => {
     });
 
     const tripSelect = el(
-      'select[aria-label="Weekday Trip"]',
+      'select[aria-label="Trip"]',
     ) as HTMLSelectElement;
-    const satPill = [
-      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
-    ][3]!;
-    expect(tripSelect.disabled).toBe(true);
-    expect(tripSelect.options[0]?.textContent).toBe("Home (Sat leave)");
-    expect(satPill.textContent).toBe("Sat 00:00");
+    expect(tripSelect.value).toBe("sat_late");
+    expect(kindsOfDay()).toEqual(["Scheduled*", "P50-", "P90-"]);
     expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("1440");
-    expect(el(".trip-note").textContent).toContain("leaving the office at 00:00.");
+    expect(el(".trip-note").textContent).toContain(SATURDAY_NOTE);
     expect(el(".trip-note").textContent).toContain("fixed synthetic times");
+    expect(window.location.search).toBe("?mode=sat_late&am=0830&pm=1800&sat=0000");
+
+    // A link has no earlier kind of day, so use the default and keep the times.
+    chooseTrip("morning");
+    expect(window.location.search).toBe("?am=0830&pm=1800&sat=0000");
+    await route();
+    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
   });
 
   it("switches bedroom rent bands instantly without worker recompute and updates map, legend, tooltip, inspector, and URL", async () => {
@@ -3524,10 +3563,7 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
 
     // Switch to Saturday late mode and lower maxAccessMins to 15.
-    const satPill = [
-      ...document.querySelectorAll<HTMLButtonElement>(".horizon-pill"),
-    ][3]!;
-    satPill.click();
+    chooseTrip("sat_late");
     const satIso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -7037,6 +7073,42 @@ describe("station access mode and max access time app wiring", () => {
     });
     expect(horizonChip.textContent).toContain("P50");
 
+    // The chip cycles only the three kinds of day.
+    for (const label of ["Scheduled", "P90", "P50"]) {
+      horizonChip.click();
+      await route("wasm", [h3Index, secondH3Index]);
+      expect(horizonChip.textContent).toBe(label);
+    }
+
+    // On Saturday it opens Filters, where the trip menu is.
+    const cycleIcon = horizonChip.querySelector<HTMLElement>(
+      ".mobile-chip__cycle",
+    )!;
+    expect(cycleIcon.hidden).toBe(false);
+    chooseTrip("sat_late");
+    await route("wasm", [h3Index, secondH3Index]);
+    expect(horizonChip.textContent).toBe("Sat 23:30");
+    expect(cycleIcon.hidden).toBe(true);
+    expect(horizonChip.getAttribute("aria-label")).toBe(
+      "Trip: Home late on Saturday, Sat 23:30. Tap to change it in Filters",
+    );
+    horizonChip.click();
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toContain("mode=sat_late");
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    // Another tap keeps Filters open.
+    horizonChip.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    chooseTrip("morning");
+    await route("wasm", [h3Index, secondH3Index]);
+    expect(horizonChip.textContent).toBe("P50");
+    expect(cycleIcon.hidden).toBe(false);
+    filtersChip.click();
+
     // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
     const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
       ".search-input",
@@ -9241,6 +9313,44 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", hexes);
     await answer();
     expect(shown()).toEqual(costs("2 days a week", "62.40", "2,162"));
+  });
+
+  it("applies a saved Saturday search, then restores the kind of day before it", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+
+    chooseTrip("sat_late");
+    await route();
+    const time = el("#commute-time-select") as HTMLSelectElement;
+    time.value = "1440";
+    time.dispatchEvent(new Event("change"));
+    await route();
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    el(".header-action-btn--reset").click();
+    await route();
+    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    await route();
+
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-item__apply").click();
+    expect(window.location.search).toBe("?mode=sat_late&sat=0000");
+    await route();
+    expect((el('select[aria-label="Trip"]') as HTMLSelectElement).value).toBe(
+      "sat_late",
+    );
+    expect(time.value).toBe("1440");
+    expect(kindsOfDay()).toEqual(["Scheduled*", "P50-", "P90-"]);
+
+    chooseTrip("evening");
+    expect(window.location.search).toBe("?mode=p50&trip=evening&sat=0000");
+    await route();
+    expect(kindsOfDay()).toEqual(["Scheduled", "P50*", "P90"]);
   });
 
   it("keeps session-only searches through later saves and deletes when storage is full", async () => {

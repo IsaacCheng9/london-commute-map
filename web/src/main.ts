@@ -116,7 +116,6 @@ const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
   "p90",
   "p50",
   "scheduled",
-  "sat_late",
 ];
 
 function nextHorizonMode(current: ReliabilityMode): ReliabilityMode {
@@ -181,6 +180,9 @@ function bootstrap(): void {
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
+  // Remember the last weekday view, to go back to it after the Saturday trip.
+  let weekdayMode =
+    state.mode === "sat_late" ? createInitialAppState().mode : state.mode;
   let allowedAreas: ReadonlySet<string> | null = null;
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
@@ -432,10 +434,10 @@ function bootstrap(): void {
       void recomputeIsochrone();
     },
     onTripChange: (trip: WeekdayTrip) => {
-      if (trip === state.trip) {
+      if (trip === state.trip && state.mode !== "sat_late") {
         return;
       }
-      setState({ trip });
+      setState({ trip, mode: weekdayMode });
       void recomputeIsochrone();
     },
     onMorningArriveChange: (morningArriveMins: number) => {
@@ -973,6 +975,13 @@ function bootstrap(): void {
     '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.5M3.5 9.5a4.75 4.75 0 0 0 8.2 2"/><path d="M12.8 3.6v3h-3M3.2 12.4v-3h3"/></svg>';
   mobileHorizonChip.append(mobileHorizonLabel, mobileHorizonIcon);
   mobileHorizonChip.addEventListener("click", () => {
+    // Saturday has one view, so open Filters, where the trip menu is.
+    if (state.mode === "sat_late") {
+      if (!state.mobileSheetExpanded) {
+        toggleMobileFiltersSheet();
+      }
+      return;
+    }
     const nextMode = nextHorizonMode(state.mode);
     setState({ mode: nextMode });
     void recomputeIsochrone();
@@ -1288,11 +1297,17 @@ function bootstrap(): void {
 
     const horizonText = formatReliabilityLabel(state.mode, state);
     mobileHorizonLabel.textContent = horizonText;
+    const saturday = state.mode === "sat_late";
+    mobileHorizonIcon.hidden = saturday;
     mobileHorizonChip.setAttribute(
       "aria-label",
-      `Reliability horizon: ${horizonText}. Tap to switch`,
+      saturday
+        ? `Trip: Home late on Saturday, ${horizonText}. Tap to change it in Filters`
+        : `Reliability horizon: ${horizonText}. Tap to switch`,
     );
-    mobileHorizonChip.title = "Switch reliability horizon";
+    mobileHorizonChip.title = saturday
+      ? "Change trip in Filters"
+      : "Switch reliability horizon";
 
     for (const [overlayMode, chip] of mobileOverlayChips.entries()) {
       const active = state.overlayMode === overlayMode;
@@ -1657,6 +1672,9 @@ function bootstrap(): void {
       selectedExplanationRevision = null;
     }
     state = { ...state, ...patch };
+    if (state.mode !== "sat_late") {
+      weekdayMode = state.mode;
+    }
     // Work this out only when it can change, to keep dragging smooth.
     if ("areaLimits" in patch || "schoolKey" in patch || "areaFigures" in patch) {
       allowedAreas = findAllowedAreas(
