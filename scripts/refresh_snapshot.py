@@ -1149,6 +1149,20 @@ def refresh_snapshot(
             the resolved OSM file (incompatible with `walks_bin`).
         build_buses: Build optional `timetable_buses.bin` and
             `h3_walks_buses.bin` from the resolved TfL timetable archive.
+        build_crime: Build optional `crime.bin` from `data.police.uk` and ONS
+            TS001 (mutually exclusive with `crime_bin`).
+        crime_bin: Optional local path or `r2`/`r2://<key>` for `crime.bin`.
+        reuse_r2_crime: Preserve `<prefix>/latest/crime.bin` from R2 when
+            neither `build_crime` nor `crime_bin` is provided, or as fallback
+            on remote crime source failures.
+        police_source: Optional Police UK URL, `.zip`, `.csv`, or directory
+            for `build_crime`.
+        population_source: Optional ONS TS001 URL or `.zip`/`.csv`/`.parquet`
+            for `build_crime`.
+        crime_cache_dir: Optional local cache directory for `build_crime`
+            remote downloads.
+        crime_months: Calendar months to aggregate for `build_crime`
+            (default `DEFAULT_CRIME_MONTHS`).
         rents_bin: Optional local path or `r2`/`r2://<key>` for `rents.bin`.
         reuse_r2_rents: Preserve `<prefix>/latest/rents.bin` from R2 when
             `rents_bin` is omitted.
@@ -1496,7 +1510,6 @@ def refresh_snapshot(
                     crime_months=(
                         crime_months if active_build_crime else DEFAULT_CRIME_MONTHS
                     ),
-                    crime_client=client if active_build_crime else None,
                     crime_inputs=(
                         preloaded_crime_inputs if active_build_crime else None
                     ),
@@ -1905,7 +1918,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         Exit status code (0 on success, 2 on input/validation error, 1 on
-        network or runtime failure).
+        network, corrupt ZIP, or runtime failure).
     """
     logging.basicConfig(
         level=logging.INFO,

@@ -3764,6 +3764,28 @@ def test_cli_snapshot_build_catches_crime_http_and_runtime_errors(
     assert code3 == 1
     assert "error: Corrupt deflate stream" in capsys.readouterr().err
 
+    # Corrupt local --tfl-archive also exits consistently with code 1.
+    corrupt_tfl = tmp_path / "corrupt_tfl.zip"
+    corrupt_tfl.write_bytes(b"not-a-valid-zip-archive")
+    code4 = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--tfl-archive",
+            str(corrupt_tfl),
+            "--weekday",
+            "2026-12-28",
+            "--saturday",
+            "2027-01-02",
+            "--osm",
+            str(osm),
+            "--out-dir",
+            str(tmp_path / "out_corrupt_tfl"),
+        ]
+    )
+    assert code4 == 1
+    assert "error:" in capsys.readouterr().err
+
 
 def test_build_snapshot_validates_local_crime_sources_upfront(
     tmp_path: Path,

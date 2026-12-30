@@ -1236,7 +1236,6 @@ def build_snapshot(
     population_source: str | Path | None = None,
     crime_cache_dir: Path | None = None,
     crime_months: int = DEFAULT_CRIME_MONTHS,
-    crime_client: httpx.Client | None = None,
     crime_inputs: CrimeSourceData | None = None,
     snapshot_id: str | None = None,
     modes: Sequence[str] | None = None,
@@ -1248,10 +1247,10 @@ def build_snapshot(
 
     Stages all intermediate files and final artefacts (`timetable.bin`,
     `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional
-    `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin`, and
-    `manifest.json`) in a temporary directory inside `out_dir`, validates the
-    complete bundle, and atomically replaces the output files so partial builds
-    never corrupt `out_dir`.
+    `timetable_buses.bin` and `h3_walks_buses.bin`, `rents.bin`, optional
+    `crime.bin`, and `manifest.json`) in a temporary directory inside
+    `out_dir`, validates the complete bundle, and atomically replaces the
+    output files so partial builds never corrupt `out_dir`.
 
     Manifest count semantics:
       - `stations`: distinct physical stations parsed from `h3_walks.bin`
@@ -1263,6 +1262,7 @@ def build_snapshot(
       - `hasCycles`: present and true only when `h3_cycles.bin` is included.
       - `hasBuses`: present and true only when `timetable_buses.bin` and
         `h3_walks_buses.bin` are included.
+      - `hasCrime`: present and true only when `crime.bin` is included.
 
     Args:
         out_dir: Destination directory for the snapshot artefacts.
@@ -1312,6 +1312,22 @@ def build_snapshot(
         ppd_path: Optional Land Registry PPD table for `rents.bin`.
         rents_bin_path: Pre-built `rents.bin` to copy and validate (mutually
             exclusive with `postcodes_path`/`ons_rents_path`/`ppd_path`).
+        crime_bin_path: Optional pre-built `crime.bin` (LCMC v1) to copy and
+            validate (mutually exclusive with `build_crime`).
+        build_crime: Build optional `crime.bin` from `data.police.uk` and ONS
+            TS001 over the union of walk, cycle, and bus H3 hexes.
+        police_source: Optional Police UK URL, `.zip`, `.csv`, or directory
+            used when `build_crime` is True (defaults to `DEFAULT_POLICE_URL`).
+        population_source: Optional ONS TS001 URL or `.zip`/`.csv`/`.parquet`
+            used when `build_crime` is True (defaults to
+            `DEFAULT_POPULATION_URL`).
+        crime_cache_dir: Optional local cache directory for remote crime
+            downloads when `build_crime` is True.
+        crime_months: Number of latest calendar months to aggregate when
+            `build_crime` is True (default `DEFAULT_CRIME_MONTHS`).
+        crime_inputs: Optional pre-validated `CrimeSourceData` from
+            `load_crime_inputs` to avoid reloading sources during
+            `build_crime`.
         snapshot_id: Optional safe version slug; defaults to UTC `YYYY-MM-DD`.
         modes: Optional transit mode labels; derived from built routes if None.
         coverage_note: Optional human-readable manifest coverage summary.
@@ -1324,6 +1340,7 @@ def build_snapshot(
     Raises:
         TypeError: If `osm_path` is a string/bytes or contains non-Path items.
         FileNotFoundError: If an OSM file path does not exist.
+        CrimeSourceError: If a remote crime or population source fails.
         ValueError: If options are invalid, conflicting, or any artefact fails
             validation.
     """
@@ -1751,7 +1768,6 @@ def build_snapshot(
                 ),
                 months=crime_months,
                 cache_dir=crime_cache_dir,
-                client=crime_client,
                 preloaded_inputs=crime_inputs,
             )
             crime_table = crime_result.table
@@ -1934,10 +1950,10 @@ def publish_snapshot(
     Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
-    When publishing a snapshot without cycles or without buses, deletes any
-    stale `h3_cycles.bin`, `timetable_buses.bin`, and `h3_walks_buses.bin`
-    objects under the target prefix(es) after all uploads and size checks
-    complete.
+    When publishing a snapshot without cycles, buses, or crime, deletes any
+    stale `h3_cycles.bin`, `timetable_buses.bin`, `h3_walks_buses.bin`, and
+    `crime.bin` objects under the target prefix(es) after all uploads and size
+    checks complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -2032,7 +2048,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
 
     Returns:
         Exit status code (0 on success, 2 on input or validation error, 1 on
-        HTTP or runtime failure).
+        HTTP, corrupt ZIP, or runtime failure).
     """
     try:
         parsed_sources = _parse_source_pairs(args.source)

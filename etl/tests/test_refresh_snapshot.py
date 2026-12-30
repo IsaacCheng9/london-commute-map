@@ -24,7 +24,13 @@ import httpx
 import polars as pl
 import pytest
 
-from commute_etl.crime import CrimeTable, encode_year_month, serialize_crime_binary
+from commute_etl.crime import (
+    CrimeSourceError,
+    CrimeTable,
+    encode_year_month,
+    load_crime_inputs,
+    serialize_crime_binary,
+)
 from commute_etl.housing_prep import DownloadResult
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, write_rents_bin
@@ -2825,7 +2831,6 @@ def test_resolve_and_refresh_explicit_r2_crime_bin_cases(
 
 def test_refresh_snapshot_build_crime_503_outage_falls_back_to_r2_or_omits(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Fall back to R2 crime.bin (or omit) on remote 503 outage."""
@@ -2864,12 +2869,8 @@ def test_refresh_snapshot_build_crime_503_outage_falls_back_to_r2_or_omits(
         )
     )
 
-    # Skip backoff sleeps in http retries so the 503 outage test stays fast.
-    monkeypatch.setattr("commute_etl.http.time.sleep", lambda _s: None)
-    monkeypatch.setattr("commute_etl.housing_prep.time.sleep", lambda _s: None)
-
     def outage_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503, request=request)
+        return httpx.Response(503, request=request, headers={"Retry-After": "0"})
 
     # Case 1: Existing snapshots/latest/crime.bin in R2 is reused.
     store_with_crime, s3_client = _make_store(
@@ -2995,10 +2996,17 @@ def test_refresh_snapshot_crime_outage_variants_and_local_error_propagation(
         "2021,Camden 021A,E01000950,1500\n",
         encoding="utf-8",
     )
-    valid_row = (
+    met_valid_row = (
         b"Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
         b"Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
-        b"c1,2026-10,Met,Met,-0.1238,51.5308,St,E01000950,Camden 021A,Burglary,,\n"
+        b"c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        b"-0.1238,51.5308,St,E01000950,Camden 021A,Burglary,,\n"
+    )
+    col_valid_row = (
+        b"Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
+        b"Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
+        b"c2,2026-10,City of London Police,City of London Police,"
+        b"-0.0900,51.5150,St,E01000950,City of London 001A,Robbery,,\n"
     )
 
     # (a) HTTP 200 HTML maintenance page.
@@ -3007,14 +3015,14 @@ def test_refresh_snapshot_crime_outage_variants_and_local_error_propagation(
     # (b) Remote archive missing Met CSV (City of London only).
     missing_met_buf = io.BytesIO()
     with zipfile.ZipFile(missing_met_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("2026-10/2026-10-city-of-london-street.csv", valid_row)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", col_valid_row)
     missing_met_zip = missing_met_buf.getvalue()
 
     # (c) Remote archive with corrupt DEFLATE stream.
     good_buf = io.BytesIO()
     with zipfile.ZipFile(good_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("2026-10/2026-10-metropolitan-street.csv", valid_row)
-        zf.writestr("2026-10/2026-10-city-of-london-street.csv", valid_row)
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", met_valid_row)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", col_valid_row)
     corrupt_deflate_zip = _corrupt_deflate_member(
         good_buf.getvalue(), "2026-10/2026-10-metropolitan-street.csv"
     )
@@ -3104,7 +3112,7 @@ def test_refresh_snapshot_crime_outage_variants_and_local_error_propagation(
 
     # (d) Unreadable local police CSV must fail, never publish without crime.
     unreadable_csv = tmp_path / "2026-10-metropolitan-street.csv"
-    unreadable_csv.write_bytes(valid_row)
+    unreadable_csv.write_bytes(met_valid_row)
     store_local_err, s3_local_err = _make_store()
 
     if hasattr(os, "geteuid") and os.geteuid() != 0:
@@ -3153,3 +3161,195 @@ def test_refresh_snapshot_crime_outage_variants_and_local_error_propagation(
             )
 
     assert s3_local_err.upload_log == []
+
+
+def test_refresh_snapshot_preserves_r2_crime_on_unprojectable_and_unmatched_force(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Preserve R2 crime.bin on all-blank coords or zero-matched named force."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(
+                    code="1-VIC",
+                    line="Victoria",
+                    stops=_VICTORIA_STOPS,
+                    start="2026-12-01",
+                    end="2027-03-31",
+                    departure="08:00:00",
+                    journey_code="VJ_VIC",
+                ),
+            ),
+        ],
+    )
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    kx_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    existing_crime_bytes = serialize_crime_binary(
+        CrimeTable(
+            months_covered=12,
+            latest_year_month=encode_year_month(2026, 9),
+            hex_h3_indices=(kx_hex,),
+            residential_rate_x10=(420,),
+            total_rate_x10=(580,),
+            violence_rate_x10=(180,),
+            asb_order_rate_x10=(140,),
+            burglary_robbery_rate_x10=(50,),
+            vehicle_rate_x10=(50,),
+            percentile_rank=(100,),
+            hex_flags=(0,),
+        )
+    )
+    pop_csv = tmp_path / "ts001.csv"
+    pop_csv.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        "2021,Camden 021A,E01000950,1500\n",
+        encoding="utf-8",
+    )
+
+    header = (
+        b"Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
+        b"Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
+    )
+
+    # (a) Unprojectable archive: all matched rows have blank coordinates.
+    blank_met = (
+        header + b"c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        b",,St,E01000950,Camden 021A,Burglary,,\n"
+    )
+    blank_col = (
+        header + b"c2,2026-10,City of London Police,City of London Police,"
+        b",,St,E01000950,City of London 001A,Robbery,,\n"
+    )
+    unproj_buf = io.BytesIO()
+    with zipfile.ZipFile(unproj_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", blank_met)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", blank_col)
+
+    # (b) Named force contributing zero matched rows (City LSOA not in pop).
+    valid_met = (
+        header + b"c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        b"-0.1238,51.5308,St,E01000950,Camden 021A,Burglary,,\n"
+    )
+    unmatched_col = (
+        header + b"c2,2026-10,City of London Police,City of London Police,"
+        b"-0.0900,51.5150,St,E01099999,City of London 001A,Robbery,,\n"
+    )
+    unmatched_buf = io.BytesIO()
+    with zipfile.ZipFile(unmatched_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2026-10/2026-10-metropolitan-street.csv", valid_met)
+        zf.writestr("2026-10/2026-10-city-of-london-street.csv", unmatched_col)
+
+    range_re = re.compile(r"^bytes=(\d+)-(\d+)$")
+    police_url = "https://data.police.uk/data/archive/latest.zip"
+
+    for label, zip_bytes, expected_msg in (
+        ("unprojectable_blank_coords", unproj_buf.getvalue(), "no valid coordinates"),
+        (
+            "city_zero_matched_rows",
+            unmatched_buf.getvalue(),
+            "contributed no usable rows for 2026-10",
+        ),
+    ):
+
+        def handler(
+            request: httpx.Request, *, _body: bytes = zip_bytes
+        ) -> httpx.Response:
+            if request.method == "HEAD":
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Accept-Ranges": "bytes",
+                        "Content-Length": str(len(_body)),
+                    },
+                )
+            match = range_re.fullmatch(request.headers["Range"])
+            assert match is not None
+            start = int(match.group(1))
+            end = min(int(match.group(2)), len(_body) - 1)
+            chunk = _body[start : end + 1]
+            return httpx.Response(
+                206,
+                content=chunk,
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{len(_body)}",
+                    "Content-Length": str(len(chunk)),
+                },
+            )
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(handler)) as client,
+            pytest.raises(CrimeSourceError, match=expected_msg),
+        ):
+            load_crime_inputs(
+                police_source=police_url,
+                population_source=pop_csv,
+                months=12,
+                client=client,
+            )
+
+        store, s3_client = _make_store(
+            {"snapshots/latest/crime.bin": existing_crime_bytes}
+        )
+        out_dir = tmp_path / f"out_{label}"
+        caplog.clear()
+        with (
+            caplog.at_level("WARNING"),
+            httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        ):
+            res = rs.refresh_snapshot(
+                out_dir=out_dir,
+                tfl_archive_path=archive_path,
+                osm_path=osm_path,
+                build_crime=True,
+                police_source=police_url,
+                population_source=str(pop_csv),
+                lookback_days=0,
+                prefix="snapshots",
+                update_latest=True,
+                dry_run=False,
+                today=date(2026, 12, 27),
+                built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+                store=store,
+                client=client,
+            )
+
+        assert "Building fresh crime.bin failed" in caplog.text
+        assert res.publish_result.snapshot.manifest.has_crime is True
+        assert res.publish_result.snapshot.crime_served_hexes == 1
+        assert res.crime_source == "r2:snapshots/latest/crime.bin"
+        assert (out_dir / SNAPSHOT_CRIME_FILE).read_bytes() == existing_crime_bytes
+        assert any(
+            key == f"snapshots/2026-12-27/{SNAPSHOT_CRIME_FILE}"
+            for key, _ in s3_client.upload_log
+        )
+
+
+def test_main_returns_exit_code_1_on_corrupt_local_tfl_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return CLI exit code 1 when local --tfl-archive is a corrupt ZIP."""
+    corrupt_tfl = tmp_path / "corrupt_tfl.zip"
+    corrupt_tfl.write_bytes(b"not-a-valid-zip-archive")
+    osm_path = _write_sample_osm(tmp_path / "london.osm")
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+
+    exit_code = rs.main(
+        [
+            "--out-dir",
+            str(tmp_path / "out_corrupt"),
+            "--tfl-archive",
+            str(corrupt_tfl),
+            "--osm",
+            str(osm_path),
+            "--lookback-days",
+            "0",
+            "--dry-run",
+        ]
+    )
+    assert exit_code == 1
+    assert "error:" in capsys.readouterr().err
