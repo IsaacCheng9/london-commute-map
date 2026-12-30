@@ -1,3 +1,4 @@
+import type { RentTrend } from "./rentTrends";
 import type { TransitNetworkOverlay } from "./transitNetwork";
 
 export type { TransitNetworkOverlay } from "./transitNetwork";
@@ -388,6 +389,8 @@ export interface NeighbourhoodSummary {
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;
   readonly pm25Ugm3?: number;
+  /** Null when ONS has no figure here; omitted when the snapshot has none. */
+  readonly boroughRentTrend?: RentTrend | null;
 }
 
 /**

@@ -31,7 +31,11 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
-import { formatHousing, formatSoldPriceSample } from "./housing";
+import {
+  formatHousing,
+  formatRentTrend,
+  formatSoldPriceSample,
+} from "./housing";
 import {
   formatHomeZone,
   formatMonthlyGbp,
@@ -808,6 +812,20 @@ export class HexInspectorCard {
       readonly value: string;
       readonly note: string;
     }[] = [];
+
+    const rentTrend = neighbourhood.boroughRentTrend;
+    if (rentTrend !== undefined) {
+      const change = rentTrend && formatRentTrend(rentTrend);
+      rows.push({
+        key: "rent-trend",
+        label: "Borough rents",
+        // Keep the month together when the figures fill the first line.
+        value: change
+          ? `${change.oneYear} \u00b7 ${change.fiveYear} ${`(to ${change.month})`.replaceAll(" ", "\u00a0")}`
+          : "Not available",
+        note: notes.rentTrend,
+      });
+    }
 
     const amenityParts: string[] = [];
     if (

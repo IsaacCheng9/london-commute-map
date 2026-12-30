@@ -23,7 +23,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
-import { formatHousing } from "./housing";
+import { formatHousing, formatRentTrend } from "./housing";
 import {
   formatOrdinal,
   getTubeLineSlug,
@@ -1001,6 +1001,24 @@ export class ComparisonPanel {
         ),
         notes.tax,
         "No data",
+      );
+    }
+
+    const rentTrends = entries.map(({ exp }) => {
+      const trend = exp?.neighbourhood?.boroughRentTrend;
+      return trend ? formatRentTrend(trend) : null;
+    });
+    if (entries.some(({ exp }) => exp?.neighbourhood?.boroughRentTrend !== undefined)) {
+      const month = rentTrends.find((trend) => trend !== null)?.month;
+      appendRow(
+        "rent-trend",
+        `Borough rents${month ? ` (to ${month})` : ""}`,
+        rentTrends.map(
+          (trend) =>
+            trend && { text: trend.oneYear, sub: trend.fiveYear, rank: null },
+        ),
+        notes.rentTrend,
+        "Not available",
       );
     }
 

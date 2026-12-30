@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatHousing,
   formatLastSoldDate,
+  formatRentTrend,
   formatSoldPriceSample,
 } from "../src/ui/housing";
 
@@ -97,5 +98,20 @@ describe("formatSoldPriceSample", () => {
     expect(formatSoldPriceSample(0, 0)).toBeNull();
     expect(formatSoldPriceSample(-3, 65536)).toBeNull();
     expect(formatSoldPriceSample(2.5, Number.NaN)).toBeNull();
+  });
+});
+
+describe("formatRentTrend", () => {
+  it("rounds rises, falls and flat rents to whole percentages", () => {
+    const format = (oneYearPct: number) =>
+      formatRentTrend({ month: "2026-11", oneYearPct, fiveYearPct: 39.1 });
+
+    expect(format(3.9)).toEqual({
+      oneYear: "+4% in a year",
+      fiveYear: "+39% in 5 years",
+      month: "Nov 2026",
+    });
+    expect(format(-1.5).oneYear).toBe("\u22122% in a year");
+    expect(format(-0.4).oneYear).toBe("About the same in a year");
   });
 });

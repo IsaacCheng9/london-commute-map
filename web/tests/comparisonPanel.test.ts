@@ -1149,6 +1149,39 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
+  it("compares borough rent changes without ranking them", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            neighbourhood: {
+              boroughRentTrend: { month: "2026-11", oneYearPct: -1.6, fiveYearPct: 35.7 },
+            },
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            neighbourhood: { boroughRentTrend: null },
+          }),
+        },
+      }),
+    );
+
+    const row = root.querySelector('tr[data-metric="rent-trend"]')!;
+    expect(row.querySelector("th")?.textContent).toBe("Borough rents (to Nov 2026)");
+    expect([...row.querySelectorAll("td")].map((td) => td.textContent)).toEqual([
+      "\u22122% in a year+36% in 5 years",
+      "Not available",
+    ]);
+    expect(row.querySelector(".is-best")).toBeNull();
+    panel.dispose();
+  });
+
   it("omits neighbourhood, quick-trip, and listing rows when no pinned area has data", () => {
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {
@@ -1163,6 +1196,7 @@ describe("ComparisonPanel", () => {
     expect(tray.querySelector('tr[data-metric="est-total"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="council-tax"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="amenities"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="rent-trend"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="school-health"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="broadband-air"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="quick-trips"]')).toBeNull();

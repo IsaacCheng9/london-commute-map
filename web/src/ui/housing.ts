@@ -1,3 +1,5 @@
+import type { RentTrend } from "../worker/rentTrends";
+
 const MS_PER_DAY = 86_400_000;
 const MAX_UINT16_DAYS = 65535;
 const LAST_SOLD_DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
@@ -57,4 +59,30 @@ export function formatSoldPriceSample(
   }
 
   return null;
+}
+
+const TREND_MONTH_FORMAT = new Intl.DateTimeFormat("en-GB", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** Round to whole percentages, because ONS warns that local figures wobble. */
+function formatRentChange(pct: number): string {
+  const rounded = Math.round(Math.abs(pct));
+  if (rounded === 0) return "About the same";
+  return `${pct > 0 ? "+" : "\u2212"}${rounded}%`;
+}
+
+/** Describe a borough's rent changes and the month they run to. */
+export function formatRentTrend(trend: RentTrend): {
+  readonly oneYear: string;
+  readonly fiveYear: string;
+  readonly month: string;
+} {
+  return {
+    oneYear: `${formatRentChange(trend.oneYearPct)} in a year`,
+    fiveYear: `${formatRentChange(trend.fiveYearPct)} in 5 years`,
+    month: TREND_MONTH_FORMAT.format(new Date(`${trend.month}-01T00:00:00Z`)),
+  };
 }

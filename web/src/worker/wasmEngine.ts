@@ -8,6 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { GATWICK_GATEWAYS, GATWICK_PIN, isAtGatwick } from "./gatwick";
+import type { RentTrend } from "./rentTrends";
 import { findViaStops, readRouteStops, type RouteStops } from "./routeStops";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
@@ -348,6 +349,7 @@ export class WasmEngine {
   private readonly rents: RentSnapshot;
   private readonly crime?: CrimeSnapshot;
   private readonly neighbourhood?: NeighbourhoodSnapshot;
+  private readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   private readonly schoolColumns: readonly (readonly [
     SchoolKey,
     Uint8Array,
@@ -366,6 +368,11 @@ export class WasmEngine {
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
     this.neighbourhood = snapshots.neighbourhood;
+    // Without borough names every area would read "Not available", so skip it.
+    const areas = snapshots.neighbourhood;
+    if (areas?.boroughNameIdx.some((idx) => areas.stringTable[idx])) {
+      this.rentTrends = snapshots.manifest?.rentTrends;
+    }
     this.schoolColumns = answerableSchoolColumns(snapshots.neighbourhood);
     this.hasCrime = Boolean(
       snapshots.crime && snapshots.crime.header.numHexes > 0,
@@ -859,6 +866,9 @@ export class WasmEngine {
       ...(mbpsRaw > 0 ? { medianDownloadMbps: mbpsRaw } : {}),
       ...(no2Raw > 0 ? { no2Ugm3: no2Raw / 10 } : {}),
       ...(pm25Raw > 0 ? { pm25Ugm3: pm25Raw / 10 } : {}),
+      ...(this.rentTrends
+        ? { boroughRentTrend: this.rentTrends.get(boroughRaw ?? "") ?? null }
+        : {}),
     };
     return Object.keys(summary).length > 0 ? summary : undefined;
   }

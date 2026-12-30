@@ -2637,6 +2637,27 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(/version/i);
   });
 
+  it("reads borough rent trends and ignores malformed ones without rejecting the manifest", () => {
+    const camden = { oneYearPct: 3.9, fiveYearPct: 39.1 };
+    const parse = (rentTrends: unknown) =>
+      parseSnapshotManifest({ ...validManifestInput, rentTrends }).rentTrends;
+
+    expect(
+      parse({ month: "2026-11", boroughs: { Camden: camden, Brent: {} } }),
+    ).toEqual(new Map([["Camden", { month: "2026-11", ...camden }]]));
+    expect("rentTrends" in parseSnapshotManifest(validManifestInput)).toBe(false);
+    for (const bad of [
+      null,
+      "text",
+      { month: "2026-13", boroughs: { Camden: camden } },
+      { month: "2026-11" },
+      { month: "2026-11", boroughs: { Camden: null } },
+      { month: "2026-11", boroughs: { Camden: { ...camden, oneYearPct: "4" } } },
+    ]) {
+      expect(parse(bad)).toBeUndefined();
+    }
+  });
+
   it("validates optional hasNeighbourhood on manifest.json and loads neighbourhood.bin gracefully", async () => {
     expect(
       parseSnapshotManifest({
