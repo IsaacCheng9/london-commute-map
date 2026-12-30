@@ -1,5 +1,9 @@
 import { cellToLatLng } from "h3-js";
 import {
+  MAX_CRIME_FILTER_OPTIONS,
+  isWithinCrimeLimit,
+} from "../map/hexLayer";
+import {
   DEFAULT_RENT_BEDROOM_BAND,
   formatRentBedroomShortLabel,
   getModeMinutes,
@@ -15,7 +19,7 @@ import {
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 
-export type ShortlistSortBy = "rent" | "commute";
+export type ShortlistSortBy = "best" | "rent" | "commute";
 
 export interface ShortlistArea {
   readonly hexId: string;
@@ -26,6 +30,7 @@ export interface ShortlistArea {
   readonly walkMins: number | null;
   readonly accessMode: ResolvedAccessMode | null;
   readonly rentGbp: number;
+  readonly crimeRatePer1k: number;
   readonly lat: number;
   readonly lon: number;
 }
@@ -35,12 +40,16 @@ export interface BuildTopAreasShortlistOptions {
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number | null;
   readonly rentBedrooms?: RentBedroomBand;
+  readonly maxCrimePer1k?: number | null;
+  readonly hasCrime?: boolean;
   readonly sortBy?: ShortlistSortBy;
   readonly limit?: number;
 }
 
 export interface ShortlistPanelHandlers {
   readonly onSelectArea: (area: ShortlistArea) => void;
+  readonly onSortChange?: (sortBy: ShortlistSortBy) => void;
+  readonly onMaxCrimeChange?: (maxCrimePer1k: number | null) => void;
   readonly onExpandChange?: (expanded: boolean) => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
@@ -52,6 +61,9 @@ export interface ShortlistPanelViewState {
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number | null;
   readonly rentBedrooms: RentBedroomBand;
+  readonly maxCrimePer1k?: number | null;
+  readonly hasCrime?: boolean;
+  readonly sortBy?: ShortlistSortBy;
   readonly coupleMode: boolean;
   readonly loading: boolean;
   readonly selectedHexId: string | null;
@@ -61,12 +73,24 @@ export interface ShortlistPanelViewState {
 
 interface CandidateArea extends Omit<ShortlistArea, "lat" | "lon"> {
   readonly walkSort: number;
+  bestScore: number;
 }
 
 const DEFAULT_LIMIT = 8;
+const MISSING_RENT_PENALTY = 0.75;
+const MISSING_CRIME_NEUTRAL = 0.5;
+const WEIGHT_COMMUTE_WITH_CRIME = 0.45;
+const WEIGHT_RENT_WITH_CRIME = 0.35;
+const WEIGHT_CRIME = 0.2;
+const WEIGHT_COMMUTE_NO_CRIME = 0.55;
+const WEIGHT_RENT_NO_CRIME = 0.45;
 
 function effectiveRent(rentGbp: number): number {
   return rentGbp > 0 ? rentGbp : Number.POSITIVE_INFINITY;
+}
+
+function effectiveCrime(crimeRatePer1k: number): number {
+  return crimeRatePer1k > 0 ? crimeRatePer1k : Number.POSITIVE_INFINITY;
 }
 
 function compareNumberAsc(a: number, b: number): number {
@@ -78,11 +102,36 @@ function compareEffectiveRent(aRentGbp: number, bRentGbp: number): number {
   return compareNumberAsc(effectiveRent(aRentGbp), effectiveRent(bRentGbp));
 }
 
+function compareEffectiveCrime(
+  aCrimeRatePer1k: number,
+  bCrimeRatePer1k: number,
+): number {
+  return compareNumberAsc(
+    effectiveCrime(aCrimeRatePer1k),
+    effectiveCrime(bCrimeRatePer1k),
+  );
+}
+
+function compareBestMatch(a: CandidateArea, b: CandidateArea): number {
+  return (
+    compareNumberAsc(a.bestScore, b.bestScore) ||
+    a.activeMins - b.activeMins ||
+    compareEffectiveRent(a.rentGbp, b.rentGbp) ||
+    compareEffectiveCrime(a.crimeRatePer1k, b.crimeRatePer1k) ||
+    a.stationName.localeCompare(b.stationName) ||
+    compareNumberAsc(a.walkSort, b.walkSort) ||
+    a.hexId.localeCompare(b.hexId)
+  );
+}
+
 function compareWithinStation(
   a: CandidateArea,
   b: CandidateArea,
   sortBy: ShortlistSortBy,
 ): number {
+  if (sortBy === "best") {
+    return compareBestMatch(a, b);
+  }
   if (sortBy === "commute") {
     return (
       a.activeMins - b.activeMins ||
@@ -104,6 +153,9 @@ function compareAcrossStations(
   b: CandidateArea,
   sortBy: ShortlistSortBy,
 ): number {
+  if (sortBy === "best") {
+    return compareBestMatch(a, b);
+  }
   if (sortBy === "commute") {
     return (
       a.activeMins - b.activeMins ||
@@ -120,6 +172,70 @@ function compareAcrossStations(
     compareNumberAsc(a.walkSort, b.walkSort) ||
     a.stationId.localeCompare(b.stationId)
   );
+}
+
+/**
+ * Score eligible candidates for Best match ranking using normalized commute,
+ * rent, and (when present) residential crime rate. Lower score is better.
+ */
+function assignBestMatchScores(
+  candidates: CandidateArea[],
+  maxCutoffMins: number,
+): void {
+  let minRent = Number.POSITIVE_INFINITY;
+  let maxRent = Number.NEGATIVE_INFINITY;
+  let minCrime = Number.POSITIVE_INFINITY;
+  let maxCrime = Number.NEGATIVE_INFINITY;
+
+  for (const candidate of candidates) {
+    if (candidate.rentGbp > 0) {
+      if (candidate.rentGbp < minRent) minRent = candidate.rentGbp;
+      if (candidate.rentGbp > maxRent) maxRent = candidate.rentGbp;
+    }
+    if (candidate.crimeRatePer1k > 0) {
+      if (candidate.crimeRatePer1k < minCrime) {
+        minCrime = candidate.crimeRatePer1k;
+      }
+      if (candidate.crimeRatePer1k > maxCrime) {
+        maxCrime = candidate.crimeRatePer1k;
+      }
+    }
+  }
+
+  const hasCrimeValues = minCrime <= maxCrime;
+  const cutoffDenom = Math.max(1, maxCutoffMins);
+  const rentSpan = maxRent - minRent;
+  const crimeSpan = maxCrime - minCrime;
+
+  for (const candidate of candidates) {
+    const commuteNorm = Math.min(
+      1,
+      Math.max(0, candidate.activeMins / cutoffDenom),
+    );
+    const rentNorm =
+      candidate.rentGbp > 0
+        ? rentSpan === 0
+          ? 0
+          : (candidate.rentGbp - minRent) / rentSpan
+        : MISSING_RENT_PENALTY;
+
+    if (hasCrimeValues) {
+      const crimeNorm =
+        candidate.crimeRatePer1k > 0
+          ? crimeSpan === 0
+            ? 0
+            : (candidate.crimeRatePer1k - minCrime) / crimeSpan
+          : MISSING_CRIME_NEUTRAL;
+      candidate.bestScore =
+        WEIGHT_COMMUTE_WITH_CRIME * commuteNorm +
+        WEIGHT_RENT_WITH_CRIME * rentNorm +
+        WEIGHT_CRIME * crimeNorm;
+    } else {
+      candidate.bestScore =
+        WEIGHT_COMMUTE_NO_CRIME * commuteNorm +
+        WEIGHT_RENT_NO_CRIME * rentNorm;
+    }
+  }
 }
 
 /**
@@ -141,8 +257,10 @@ export function buildTopAreasShortlist(
   const rentBedrooms = options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND;
   const sortBy = options.sortBy ?? "rent";
   const maxRentGbp = options.maxRentGbp;
+  const maxCrimePer1k = options.maxCrimePer1k ?? null;
+  const hasCrime = options.hasCrime ?? true;
 
-  const bestByStation = new Map<string, CandidateArea>();
+  const eligible: CandidateArea[] = [];
 
   for (const cell of cells) {
     const activeMins = getModeMinutes(cell, options.mode);
@@ -171,6 +289,14 @@ export function buildTopAreasShortlist(
       continue;
     }
 
+    if (!isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime)) {
+      continue;
+    }
+
+    const rawCrime = hasCrime ? (cell.crimeRatePer1k ?? 0) : 0;
+    const crimeRatePer1k =
+      Number.isFinite(rawCrime) && rawCrime > 0 ? rawCrime : 0;
+
     const walkMins =
       !isApproximateStation &&
       cell.walkMins !== undefined &&
@@ -184,7 +310,7 @@ export function buildTopAreasShortlist(
           ? "cycle"
           : "walk";
 
-    const candidate: CandidateArea = {
+    eligible.push({
       hexId: cell.h3Index,
       stationId,
       stationName,
@@ -194,11 +320,24 @@ export function buildTopAreasShortlist(
       accessMode,
       walkSort: walkMins ?? Number.POSITIVE_INFINITY,
       rentGbp,
-    };
+      crimeRatePer1k,
+      bestScore: 0,
+    });
+  }
 
-    const existing = bestByStation.get(stationId);
+  if (eligible.length === 0) {
+    return [];
+  }
+
+  if (sortBy === "best") {
+    assignBestMatchScores(eligible, options.maxCutoffMins);
+  }
+
+  const bestByStation = new Map<string, CandidateArea>();
+  for (const candidate of eligible) {
+    const existing = bestByStation.get(candidate.stationId);
     if (!existing || compareWithinStation(candidate, existing, sortBy) < 0) {
-      bestByStation.set(stationId, candidate);
+      bestByStation.set(candidate.stationId, candidate);
     }
   }
 
@@ -217,6 +356,7 @@ export function buildTopAreasShortlist(
       walkMins: item.walkMins,
       accessMode: item.accessMode,
       rentGbp: item.rentGbp,
+      crimeRatePer1k: item.crimeRatePer1k,
       lat,
       lon,
     };
@@ -224,8 +364,9 @@ export function buildTopAreasShortlist(
 }
 
 /**
- * Collapsible floating shortlist drawer highlighting the cheapest or fastest
- * reachable station neighbourhoods under the active filters.
+ * Collapsible floating shortlist drawer highlighting the best-matching,
+ * cheapest, or fastest reachable station neighbourhoods under the active
+ * filters.
  */
 export class ShortlistPanel {
   private readonly root: HTMLElement;
@@ -236,14 +377,21 @@ export class ShortlistPanel {
   private readonly drawerEl: HTMLElement;
   private readonly subtitleEl: HTMLParagraphElement;
   private readonly closeBtn: HTMLButtonElement;
+  private readonly sortBestBtn: HTMLButtonElement;
   private readonly sortCheapestBtn: HTMLButtonElement;
   private readonly sortFastestBtn: HTMLButtonElement;
+  private readonly crimeFilterRow: HTMLDivElement;
+  private readonly crimeFilterButtons = new Map<
+    number | null,
+    HTMLButtonElement
+  >();
   private readonly listEl: HTMLOListElement;
   private readonly emptyEl: HTMLParagraphElement;
 
   private expanded = false;
   private itemCount = 0;
   private sortBy: ShortlistSortBy = "rent";
+  private maxCrimePer1k: number | null = null;
   private view: ShortlistPanelViewState | null = null;
   private readonly handleBar: HTMLDivElement;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
@@ -325,9 +473,18 @@ export class ShortlistPanel {
     sortGroup.setAttribute("role", "group");
     sortGroup.setAttribute("aria-label", "Sort top areas by");
 
+    this.sortBestBtn = document.createElement("button");
+    this.sortBestBtn.type = "button";
+    this.sortBestBtn.className = "shortlist-sort__btn";
+    this.sortBestBtn.dataset.shortlistSort = "best";
+    this.sortBestBtn.textContent = "Best match";
+    this.sortBestBtn.setAttribute("aria-pressed", "false");
+    this.sortBestBtn.addEventListener("click", () => this.setSortBy("best"));
+
     this.sortCheapestBtn = document.createElement("button");
     this.sortCheapestBtn.type = "button";
     this.sortCheapestBtn.className = "shortlist-sort__btn is-active";
+    this.sortCheapestBtn.dataset.shortlistSort = "rent";
     this.sortCheapestBtn.textContent = "Cheapest";
     this.sortCheapestBtn.setAttribute("aria-pressed", "true");
     this.sortCheapestBtn.addEventListener("click", () =>
@@ -337,13 +494,57 @@ export class ShortlistPanel {
     this.sortFastestBtn = document.createElement("button");
     this.sortFastestBtn.type = "button";
     this.sortFastestBtn.className = "shortlist-sort__btn";
+    this.sortFastestBtn.dataset.shortlistSort = "commute";
     this.sortFastestBtn.textContent = "Fastest";
     this.sortFastestBtn.setAttribute("aria-pressed", "false");
     this.sortFastestBtn.addEventListener("click", () =>
       this.setSortBy("commute"),
     );
 
-    sortGroup.append(this.sortCheapestBtn, this.sortFastestBtn);
+    sortGroup.append(
+      this.sortBestBtn,
+      this.sortCheapestBtn,
+      this.sortFastestBtn,
+    );
+
+    // Compact 1-line Max crime segmented filter row inside the drawer.
+    this.crimeFilterRow = document.createElement("div");
+    this.crimeFilterRow.className = "shortlist-crime-filter";
+
+    const crimeFilterLabel = document.createElement("span");
+    crimeFilterLabel.className = "shortlist-crime-filter__label";
+    crimeFilterLabel.textContent = "Max crime";
+
+    const crimeFilterGroup = document.createElement("div");
+    crimeFilterGroup.className = "shortlist-crime-filter__group";
+    crimeFilterGroup.setAttribute("role", "group");
+    crimeFilterGroup.setAttribute(
+      "aria-label",
+      "Max residential crime rate per 1,000 residents",
+    );
+
+    const crimeChoices: ReadonlyArray<readonly [number | null, string]> = [
+      [null, "Any"],
+      ...MAX_CRIME_FILTER_OPTIONS.map(
+        (cap) => [cap, `\u2264${cap}`] as const,
+      ),
+    ];
+    for (const [cap, label] of crimeChoices) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        cap === null
+          ? "shortlist-crime-filter__btn is-active"
+          : "shortlist-crime-filter__btn";
+      btn.dataset.maxCrime = cap === null ? "any" : String(cap);
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", String(cap === null));
+      btn.addEventListener("click", () => this.setMaxCrimePer1k(cap));
+      this.crimeFilterButtons.set(cap, btn);
+      crimeFilterGroup.appendChild(btn);
+    }
+
+    this.crimeFilterRow.append(crimeFilterLabel, crimeFilterGroup);
 
     this.listEl = document.createElement("ol");
     this.listEl.className = "shortlist-list";
@@ -356,6 +557,7 @@ export class ShortlistPanel {
       this.handleBar,
       header,
       sortGroup,
+      this.crimeFilterRow,
       this.listEl,
       this.emptyEl,
     );
@@ -400,6 +602,17 @@ export class ShortlistPanel {
 
   public update(view: ShortlistPanelViewState): void {
     this.view = view;
+    if (view.sortBy !== undefined) {
+      this.sortBy = view.sortBy;
+      this.syncSortButtons();
+    }
+    if (view.maxCrimePer1k !== undefined) {
+      this.maxCrimePer1k = view.maxCrimePer1k;
+      this.syncCrimeFilterButtons();
+    }
+    const hasCrime = view.hasCrime ?? true;
+    this.crimeFilterRow.hidden = !hasCrime;
+
     const mapPickActive = Boolean(view.mapPickActive);
     if (mapPickActive && this.expanded) {
       this.collapse(false);
@@ -446,7 +659,9 @@ export class ShortlistPanel {
 
   public reset(): void {
     this.sortBy = "rent";
+    this.maxCrimePer1k = null;
     this.syncSortButtons();
+    this.syncCrimeFilterButtons();
     this.collapse(false);
     if (this.view) {
       this.recomputeAndRender();
@@ -462,17 +677,46 @@ export class ShortlistPanel {
     if (this.sortBy === next) {
       return;
     }
+    if (this.handlers.onSortChange) {
+      this.handlers.onSortChange(next);
+      return;
+    }
     this.sortBy = next;
     this.syncSortButtons();
     this.recomputeAndRender();
   }
 
+  private setMaxCrimePer1k(next: number | null): void {
+    if (this.maxCrimePer1k === next) {
+      return;
+    }
+    if (this.handlers.onMaxCrimeChange) {
+      this.handlers.onMaxCrimeChange(next);
+      return;
+    }
+    this.maxCrimePer1k = next;
+    this.syncCrimeFilterButtons();
+    this.recomputeAndRender();
+  }
+
   private syncSortButtons(): void {
-    const cheapest = this.sortBy === "rent";
-    this.sortCheapestBtn.classList.toggle("is-active", cheapest);
-    this.sortCheapestBtn.setAttribute("aria-pressed", String(cheapest));
-    this.sortFastestBtn.classList.toggle("is-active", !cheapest);
-    this.sortFastestBtn.setAttribute("aria-pressed", String(!cheapest));
+    const isBest = this.sortBy === "best";
+    const isCheapest = this.sortBy === "rent";
+    const isFastest = this.sortBy === "commute";
+    this.sortBestBtn.classList.toggle("is-active", isBest);
+    this.sortBestBtn.setAttribute("aria-pressed", String(isBest));
+    this.sortCheapestBtn.classList.toggle("is-active", isCheapest);
+    this.sortCheapestBtn.setAttribute("aria-pressed", String(isCheapest));
+    this.sortFastestBtn.classList.toggle("is-active", isFastest);
+    this.sortFastestBtn.setAttribute("aria-pressed", String(isFastest));
+  }
+
+  private syncCrimeFilterButtons(): void {
+    for (const [cap, btn] of this.crimeFilterButtons.entries()) {
+      const active = this.maxCrimePer1k === cap;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
   }
 
   private syncExpandedState(): void {
@@ -487,11 +731,16 @@ export class ShortlistPanel {
       return;
     }
 
+    const hasCrime = this.view.hasCrime ?? true;
+    const activeMaxCrime = hasCrime ? this.maxCrimePer1k : null;
+
     const items = buildTopAreasShortlist(this.view.cells, {
       mode: this.view.mode,
       maxCutoffMins: this.view.maxCutoffMins,
       maxRentGbp: this.view.maxRentGbp,
       rentBedrooms: this.view.rentBedrooms,
+      maxCrimePer1k: activeMaxCrime,
+      hasCrime,
       sortBy: this.sortBy,
     });
     this.itemCount = items.length;
@@ -508,6 +757,9 @@ export class ShortlistPanel {
     if (this.view.maxRentGbp !== null) {
       parts.push(`\u2264\u00a3${this.view.maxRentGbp.toLocaleString("en-GB")}/mo`);
     }
+    if (activeMaxCrime !== null) {
+      parts.push(`\u2264${activeMaxCrime}/1k`);
+    }
     if (this.view.coupleMode) {
       parts.push("Both pins");
     }
@@ -520,7 +772,9 @@ export class ShortlistPanel {
       this.emptyEl.hidden = false;
       this.emptyEl.textContent = this.view.loading
         ? "Updating reachable areas..."
-        : "No station areas match your current commute and rent filters.";
+        : activeMaxCrime !== null
+          ? "No areas match the active commute, rent, and crime filters."
+          : "No station areas match your current commute and rent filters.";
       return;
     }
 
@@ -573,6 +827,17 @@ export class ShortlistPanel {
         walkEl.textContent = `${area.walkMins}m ${accessUnit}`;
 
         metaEl.append(sepEl, walkEl);
+      }
+      if (area.crimeRatePer1k > 0) {
+        const crimeSepEl = document.createElement("span");
+        crimeSepEl.textContent = " \u00b7 ";
+
+        const crimeEl = document.createElement("span");
+        crimeEl.className = "shortlist-row__crime";
+        crimeEl.textContent = `${Math.max(1, Math.round(area.crimeRatePer1k))}/1k`;
+        crimeEl.title = "Residential crime rate per 1,000 residents/yr";
+
+        metaEl.append(crimeSepEl, crimeEl);
       }
       mainEl.append(nameEl, metaEl);
 

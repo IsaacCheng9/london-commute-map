@@ -554,6 +554,575 @@ describe("buildTopAreasShortlist", () => {
     expect(shortlist.length).toBeGreaterThan(0);
     expect(shortlist.every((area) => area.activeMins <= 15)).toBe(true);
   });
+
+  it("ranks Best match by weighted commute, rent, and crime, and exposes crimeRatePer1k", () => {
+    const cells: HexCommuteCell[] = [
+      // Balanced: good commute, good rent, low crime -> should win Best match.
+      makeCell(51.564, -0.106, {
+        bestStationId: "balanced",
+        bestStationName: "Balanced Town",
+        p90Mins: 27,
+        medianRent1BedGbp: 1650,
+        crimeRatePer1k: 45,
+      }),
+      // Fastest but expensive and high crime.
+      makeCell(51.515, -0.13, {
+        bestStationId: "fast_expensive",
+        bestStationName: "Central Soho",
+        p90Mins: 15,
+        medianRent1BedGbp: 2600,
+        crimeRatePer1k: 145,
+      }),
+      // Cheapest but slow and high crime.
+      makeCell(51.539, 0.081, {
+        bestStationId: "cheap_slow",
+        bestStationName: "Far East",
+        p90Mins: 57,
+        medianRent1BedGbp: 1400,
+        crimeRatePer1k: 125,
+      }),
+    ];
+
+    const result = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+    });
+
+    // Scores (maxCutoff=60, rent [1400..2600], crime [45..145]):
+    // Balanced: 0.45*(27/60) + 0.35*(250/1200) + 0.20*0 = 0.2025 + 0.0729 + 0 = 0.2754
+    // Central:  0.45*(15/60) + 0.35*1 + 0.20*1 = 0.1125 + 0.35 + 0.20 = 0.6625
+    // Far East: 0.45*(57/60) + 0.35*0 + 0.20*(80/100) = 0.4275 + 0 + 0.16 = 0.5875
+    expect(result.map((a) => a.stationName)).toEqual([
+      "Balanced Town",
+      "Far East",
+      "Central Soho",
+    ]);
+    expect(result.map((a) => a.crimeRatePer1k)).toEqual([45, 125, 145]);
+
+    // Closely bracketed with-crime ranking at maxCutoffMins=40 (rent [1500..2500],
+    // crime [40..140]):
+    // - Mid Risky    (16m, 1500, 140): 0.45*0.4 + 0.35*0.0 + 0.20*1.0 = 0.380
+    // - Fast Pricier (4m,  2500, 40):  0.45*0.1 + 0.35*1.0 + 0.20*0.0 = 0.395
+    // - Safe Mid     (20m, 2000, 40):  0.45*0.5 + 0.35*0.5 + 0.20*0.0 = 0.400
+    // - Slow Cheaper (36m, 1500, 40):  0.45*0.9 + 0.35*0.0 + 0.20*0.0 = 0.405
+    // - Risky Cheap  (20m, 1500, 140): 0.45*0.5 + 0.35*0.0 + 0.20*1.0 = 0.425
+    // Dropping WEIGHT_CRIME (0.2 -> 0.05) moves Risky Cheap (0.275) ahead of Safe Mid.
+    // Dropping WEIGHT_COMMUTE_WITH_CRIME (0.45 -> 0.3) or hardcoding cutoffDenom to 60
+    // moves Slow Cheaper (0.270) ahead of Fast Pricier (0.380).
+    const bracketedCells: HexCommuteCell[] = [
+      makeCell(51.54, 0.01, {
+        bestStationId: "risky_cheap",
+        bestStationName: "Risky Cheap",
+        p90Mins: 20,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 140,
+      }),
+      makeCell(51.55, 0.02, {
+        bestStationId: "slow_cheaper",
+        bestStationName: "Slow Cheaper",
+        p90Mins: 36,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.56, 0.03, {
+        bestStationId: "safe_mid",
+        bestStationName: "Safe Mid",
+        p90Mins: 20,
+        medianRent1BedGbp: 2000,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.57, 0.04, {
+        bestStationId: "fast_pricier",
+        bestStationName: "Fast Pricier",
+        p90Mins: 4,
+        medianRent1BedGbp: 2500,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.58, 0.05, {
+        bestStationId: "mid_risky",
+        bestStationName: "Mid Risky",
+        p90Mins: 16,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 140,
+      }),
+    ];
+
+    const bracketedResult = buildTopAreasShortlist(bracketedCells, {
+      mode: "p90",
+      maxCutoffMins: 40,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+    });
+    expect(bracketedResult.map((a) => a.stationName)).toEqual([
+      "Mid Risky",
+      "Fast Pricier",
+      "Safe Mid",
+      "Slow Cheaper",
+      "Risky Cheap",
+    ]);
+  });
+
+  it("re-weights Best match cleanly when crime is absent, penalizes missing rent, and handles missing crime neutrally", () => {
+    // 1. No crime data on any cell -> 0.55 commute + 0.45 rent; missing rent gets 0.75 penalty.
+    // The three priced cells pin the exact 0.55/0.45 ratio:
+    // - SlowCheap (54m, 1500):   0.55*0.9 + 0.45*0.0 = 0.495
+    // - FastExpensive (6m, 2500): 0.55*0.1 + 0.45*1.0 = 0.505
+    // - VerySlowCheap (60m, 1500): 0.55*1.0 + 0.45*0.0 = 0.550
+    // - Unpriced (24m, 0):       0.55*0.4 + 0.45*0.75 = 0.5575
+    // - PricyMid (30m, 2500):    0.55*0.5 + 0.45*1.0 = 0.725
+    // Flipping if (hasCrimeValues) to if (true) uses 0.45/0.35 (+0.10), making
+    // FastExpensive (0.495) beat SlowCheap (0.505). Changing WEIGHT_COMMUTE_NO_CRIME
+    // from 0.55 to 0.45 makes VerySlowCheap (0.450) beat FastExpensive (0.495).
+    const noCrimeCells: HexCommuteCell[] = [
+      makeCell(51.54, 0.01, {
+        bestStationId: "missing_rent",
+        bestStationName: "Unpriced Fast",
+        p90Mins: 24,
+        medianRent1BedGbp: 0,
+      }),
+      makeCell(51.55, 0.02, {
+        bestStationId: "slow_cheap",
+        bestStationName: "Slow Cheap",
+        p90Mins: 54,
+        medianRent1BedGbp: 1500,
+      }),
+      makeCell(51.555, 0.025, {
+        bestStationId: "fast_expensive",
+        bestStationName: "Fast Expensive",
+        p90Mins: 6,
+        medianRent1BedGbp: 2500,
+      }),
+      makeCell(51.558, 0.028, {
+        bestStationId: "very_slow_cheap",
+        bestStationName: "Very Slow Cheap",
+        p90Mins: 60,
+        medianRent1BedGbp: 1500,
+      }),
+      makeCell(51.56, 0.03, {
+        bestStationId: "pricy",
+        bestStationName: "Pricy Mid",
+        p90Mins: 30,
+        medianRent1BedGbp: 2500,
+      }),
+    ];
+
+    const noCrimeRanked = buildTopAreasShortlist(noCrimeCells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+    });
+
+    expect(noCrimeRanked.map((a) => a.stationName)).toEqual([
+      "Slow Cheap",
+      "Fast Expensive",
+      "Very Slow Cheap",
+      "Unpriced Fast",
+      "Pricy Mid",
+    ]);
+    expect(noCrimeRanked.every((a) => a.crimeRatePer1k === 0)).toBe(true);
+
+    // 2. Partial crime data: missing crime gets neutral 0.5, bracketed tightly
+    // between crimeNorm 0.4 (80/1k) and 0.6 (100/1k) so shifting MISSING_CRIME_NEUTRAL
+    // (e.g. from 0.5 to 0.9 or 0.3) flips the order.
+    const partialCrimeCells: HexCommuteCell[] = [
+      makeCell(51.54, 0.01, {
+        bestStationId: "low_crime",
+        bestStationName: "Low Crime",
+        p90Mins: 30,
+        medianRent1BedGbp: 1800,
+        crimeRatePer1k: 40,
+      }),
+      makeCell(51.545, 0.015, {
+        bestStationId: "below_mid_crime",
+        bestStationName: "Below Mid Crime",
+        p90Mins: 30,
+        medianRent1BedGbp: 1800,
+        crimeRatePer1k: 80,
+      }),
+      makeCell(51.55, 0.02, {
+        bestStationId: "no_crime",
+        bestStationName: "Missing Crime",
+        p90Mins: 30,
+        medianRent1BedGbp: 1800,
+        crimeRatePer1k: 0,
+      }),
+      makeCell(51.555, 0.025, {
+        bestStationId: "above_mid_crime",
+        bestStationName: "Above Mid Crime",
+        p90Mins: 30,
+        medianRent1BedGbp: 1800,
+        crimeRatePer1k: 100,
+      }),
+      makeCell(51.56, 0.03, {
+        bestStationId: "high_crime",
+        bestStationName: "High Crime",
+        p90Mins: 30,
+        medianRent1BedGbp: 1800,
+        crimeRatePer1k: 140,
+      }),
+    ];
+
+    const partialRanked = buildTopAreasShortlist(partialCrimeCells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy: "best",
+    });
+    expect(partialRanked.map((a) => a.stationName)).toEqual([
+      "Low Crime",
+      "Below Mid Crime",
+      "Missing Crime",
+      "Above Mid Crime",
+      "High Crime",
+    ]);
+  });
+
+  it("tie-breaks Best match deterministically by activeMins, effectiveRent, crimeRatePer1k (missing last), stationName, walkSort, hexId", () => {
+    // 1. activeMins tie-break on exact equal bestScore (no crime, cutoff=60, rent [1000..2000]):
+    // Faster (6m, 1550) -> 0.55*(6/60) + 0.45*(550/1000) = 0.3025
+    // Slower (33m, 1000) -> 0.55*(33/60) + 0.45*0 = 0.3025
+    // Faster has higher rent and later stationName ("Zeta" > "Alpha"), so only activeMins breaks the tie.
+    const activeMinsTie = buildTopAreasShortlist(
+      [
+        makeCell(51.54, 0.01, {
+          bestStationId: "st_slower",
+          bestStationName: "Alpha Slower",
+          p90Mins: 33,
+          medianRent1BedGbp: 1000,
+        }),
+        makeCell(51.55, 0.02, {
+          bestStationId: "st_faster",
+          bestStationName: "Zeta Faster",
+          p90Mins: 6,
+          medianRent1BedGbp: 1550,
+        }),
+        makeCell(51.56, 0.03, {
+          bestStationId: "st_anchor",
+          bestStationName: "Max Rent Anchor",
+          p90Mins: 60,
+          medianRent1BedGbp: 2000,
+        }),
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "best",
+      },
+    );
+    expect(activeMinsTie.map((a) => a.stationName)).toEqual([
+      "Zeta Faster",
+      "Alpha Slower",
+      "Max Rent Anchor",
+    ]);
+
+    // 2a. effectiveRent tie-break (known rent vs missing rent 0) on exact equal bestScore and activeMins:
+    // rent [1000..2000] -> 1750 has rentNorm = 0.75 = MISSING_RENT_PENALTY.
+    // Known rent ("Zeta") beats missing rent ("Alpha") despite later stationName.
+    const missingRentTie = buildTopAreasShortlist(
+      [
+        makeCell(51.54, 0.01, {
+          bestStationId: "st_unpriced",
+          bestStationName: "Alpha Unpriced",
+          p90Mins: 30,
+          medianRent1BedGbp: 0,
+        }),
+        makeCell(51.55, 0.02, {
+          bestStationId: "st_priced",
+          bestStationName: "Zeta Priced",
+          p90Mins: 30,
+          medianRent1BedGbp: 1750,
+        }),
+        makeCell(51.56, 0.03, {
+          bestStationId: "st_min_rent",
+          bestStationName: "Min Rent Anchor",
+          p90Mins: 60,
+          medianRent1BedGbp: 1000,
+        }),
+        makeCell(51.57, 0.04, {
+          bestStationId: "st_max_rent",
+          bestStationName: "Max Rent Anchor",
+          p90Mins: 60,
+          medianRent1BedGbp: 2000,
+        }),
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "best",
+      },
+    );
+    expect(missingRentTie.map((a) => a.stationName)).toEqual([
+      "Min Rent Anchor",
+      "Zeta Priced",
+      "Alpha Unpriced",
+      "Max Rent Anchor",
+    ]);
+
+    // 2b. effectiveRent tie-break (two positive rents) on exact equal bestScore and activeMins:
+    // rent [1000..2000], crime [40..140], activeMins = 30:
+    // Cheaper (1000, crime 75) -> 0.45*0.5 + 0.35*0 + 0.2*0.35 = 0.295
+    // Pricier (1200, crime 40) -> 0.45*0.5 + 0.35*0.2 + 0.2*0 = 0.295
+    // Cheaper has worse crime and later stationName ("Zeta" > "Alpha"), so only effectiveRent decides.
+    const positiveRentTie = buildTopAreasShortlist(
+      [
+        makeCell(51.54, 0.01, {
+          bestStationId: "st_pricier",
+          bestStationName: "Alpha Pricier",
+          p90Mins: 30,
+          medianRent1BedGbp: 1200,
+          crimeRatePer1k: 40,
+        }),
+        makeCell(51.55, 0.02, {
+          bestStationId: "st_cheaper",
+          bestStationName: "Zeta Cheaper",
+          p90Mins: 30,
+          medianRent1BedGbp: 1000,
+          crimeRatePer1k: 75,
+        }),
+        makeCell(51.56, 0.03, {
+          bestStationId: "st_max_anchor",
+          bestStationName: "Upper Anchor",
+          p90Mins: 60,
+          medianRent1BedGbp: 2000,
+          crimeRatePer1k: 140,
+        }),
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "best",
+      },
+    );
+    expect(positiveRentTie.slice(0, 2).map((a) => a.stationName)).toEqual([
+      "Zeta Cheaper",
+      "Alpha Pricier",
+    ]);
+
+    // 3. crimeRatePer1k tie-break on exact equal bestScore, activeMins, and rentGbp:
+    // minCrime = 40, maxCrime = 120 -> known midpoint 80 has crimeNorm = 0.5,
+    // matching MISSING_CRIME_NEUTRAL = 0.5 for missing crime (0).
+    // Known 80 ("Zeta") beats missing 0 ("Alpha") despite later stationName.
+    const crimeTie = buildTopAreasShortlist(
+      [
+        makeCell(51.54, 0.01, {
+          bestStationId: "st_missing",
+          bestStationName: "Alpha Missing Crime",
+          p90Mins: 30,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 0,
+        }),
+        makeCell(51.55, 0.02, {
+          bestStationId: "st_known_mid",
+          bestStationName: "Zeta Known Mid",
+          p90Mins: 30,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 80,
+        }),
+        makeCell(51.56, 0.03, {
+          bestStationId: "st_min_crime",
+          bestStationName: "Min Crime Anchor",
+          p90Mins: 60,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 40,
+        }),
+        makeCell(51.57, 0.04, {
+          bestStationId: "st_max_crime",
+          bestStationName: "Max Crime Anchor",
+          p90Mins: 60,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 120,
+        }),
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "best",
+      },
+    );
+    expect(crimeTie.slice(0, 2).map((a) => a.stationName)).toEqual([
+      "Zeta Known Mid",
+      "Alpha Missing Crime",
+    ]);
+
+    // 4 & 5. stationName and walkSort tie-breaks when bestScore, activeMins, rent, and crime match:
+    // Assign the shorter walk to the lexicographically larger h3Index so hexId cannot mask walkSort.
+    const walkHexA = latLngToCell(51.55, 0.02, 9);
+    const walkHexB = latLngToCell(51.551, 0.021, 9);
+    const [smallerWalkHex, largerWalkHex] = [walkHexA, walkHexB].sort((a, b) =>
+      a.localeCompare(b),
+    ) as [string, string];
+
+    const stationAndWalkTie = buildTopAreasShortlist(
+      [
+        makeCell(51.54, 0.01, {
+          bestStationId: "st_b",
+          bestStationName: "Beta Station",
+          p90Mins: 30,
+          walkMins: 2,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 60,
+        }),
+        makeCell(51.55, 0.02, {
+          h3Index: smallerWalkHex,
+          bestStationId: "st_a",
+          bestStationName: "Alpha Station",
+          p90Mins: 30,
+          walkMins: 8,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 60,
+        }),
+        makeCell(51.551, 0.021, {
+          h3Index: largerWalkHex,
+          bestStationId: "st_a",
+          bestStationName: "Alpha Station",
+          p90Mins: 30,
+          walkMins: 3,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 60,
+        }),
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "best",
+      },
+    );
+    expect(stationAndWalkTie.map((a) => a.stationName)).toEqual([
+      "Alpha Station",
+      "Beta Station",
+    ]);
+    expect(stationAndWalkTie[0]!.hexId).toBe(largerWalkHex);
+
+    // 6. hexId tie-break when bestScore, activeMins, rent, crime, stationName, and walkSort all match:
+    const hexTieA = latLngToCell(51.58, -0.04, 9);
+    const hexTieB = latLngToCell(51.585, -0.045, 9);
+    const [smallerHexId, largerHexId] = [hexTieA, hexTieB].sort((a, b) =>
+      a.localeCompare(b),
+    ) as [string, string];
+    expect(smallerHexId).not.toBe(largerHexId);
+
+    const hexIdTie = buildTopAreasShortlist(
+      [
+        makeCell(51.58, -0.04, {
+          h3Index: largerHexId,
+          bestStationId: "st_gamma",
+          bestStationName: "Gamma Station",
+          p90Mins: 30,
+          walkMins: 5,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 60,
+        }),
+        makeCell(51.585, -0.045, {
+          h3Index: smallerHexId,
+          bestStationId: "st_gamma",
+          bestStationName: "Gamma Station",
+          p90Mins: 30,
+          walkMins: 5,
+          medianRent1BedGbp: 1600,
+          crimeRatePer1k: 60,
+        }),
+      ],
+      {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        rentBedrooms: "1bed",
+        sortBy: "best",
+      },
+    );
+    expect(hexIdTie).toHaveLength(1);
+    expect(hexIdTie[0]!.hexId).toBe(smallerHexId);
+  });
+
+  it("filters by maxCrimePer1k and ignores maxCrimePer1k cleanly when hasCrime is false", () => {
+    const cells: HexCommuteCell[] = [
+      makeCell(51.539, 0.081, {
+        bestStationId: "low",
+        bestStationName: "Safe Suburb",
+        p90Mins: 32,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 45,
+      }),
+      makeCell(51.559, 0.07, {
+        bestStationId: "mid",
+        bestStationName: "Mid Town",
+        p90Mins: 28,
+        medianRent1BedGbp: 1600,
+        crimeRatePer1k: 80,
+      }),
+      makeCell(51.564, -0.106, {
+        bestStationId: "high",
+        bestStationName: "Busy Hub",
+        p90Mins: 20,
+        medianRent1BedGbp: 1700,
+        crimeRatePer1k: 115,
+      }),
+      makeCell(51.588, -0.02, {
+        bestStationId: "missing",
+        bestStationName: "Unknown Crime",
+        p90Mins: 25,
+        medianRent1BedGbp: 1400,
+        crimeRatePer1k: 0,
+      }),
+    ];
+
+    const capped80 = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      maxCrimePer1k: 80,
+      hasCrime: true,
+      sortBy: "rent",
+    });
+    expect(capped80.map((a) => a.stationName)).toEqual([
+      "Safe Suburb",
+      "Mid Town",
+    ]);
+
+    const capped50 = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      maxCrimePer1k: 50,
+      hasCrime: true,
+      sortBy: "rent",
+    });
+    expect(capped50.map((a) => a.stationName)).toEqual(["Safe Suburb"]);
+
+    // When hasCrime is false, maxCrimePer1k is ignored so hexes are not wiped out.
+    const noCrimeSnapshot = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      maxCrimePer1k: 50,
+      hasCrime: false,
+      sortBy: "rent",
+    });
+    expect(noCrimeSnapshot.map((a) => a.stationName)).toEqual([
+      "Unknown Crime",
+      "Safe Suburb",
+      "Mid Town",
+      "Busy Hub",
+    ]);
+    expect(noCrimeSnapshot.every((a) => a.crimeRatePer1k === 0)).toBe(true);
+  });
 });
 
 describe("ShortlistPanel", () => {
@@ -675,11 +1244,18 @@ describe("ShortlistPanel", () => {
     const sortButtons = [
       ...host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
     ];
-    const [cheapestBtn, fastestBtn] = sortButtons;
+    expect(sortButtons.map((b) => b.textContent)).toEqual([
+      "Best match",
+      "Cheapest",
+      "Fastest",
+    ]);
+    const [bestBtn, cheapestBtn, fastestBtn] = sortButtons;
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
 
     fastestBtn!.click();
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(readRows().map((r) => r.station)).toEqual([
@@ -687,6 +1263,11 @@ describe("ShortlistPanel", () => {
       "Ilford",
       "Barking",
     ]);
+
+    bestBtn!.click();
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
+    expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
 
     // Switching to 2-bed updates displayed rent and re-ranks under Cheapest.
     cheapestBtn!.click();
@@ -936,15 +1517,17 @@ describe("ShortlistPanel", () => {
     panel.update(makeViewState({ cells: sampleCells(), inspectorOpen: false }));
     panel.expand();
     const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
-    const [cheapestBtn, fastestBtn] = [
+    const [bestBtn, cheapestBtn, fastestBtn] = [
       ...host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
     ];
     fastestBtn!.click();
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
     panel.reset();
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -1268,5 +1851,160 @@ describe("ShortlistPanel", () => {
       vi.restoreAllMocks();
       panel.dispose();
     }
+  });
+
+  it("renders compact crime metric on rows, Max crime segmented filter, empty message, callbacks, and hides row when !hasCrime", () => {
+    const onSortChange = vi.fn();
+    const onMaxCrimeChange = vi.fn();
+    const panel = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+      onSortChange,
+      onMaxCrimeChange,
+    });
+
+    const cells: HexCommuteCell[] = [
+      makeCell(51.539, 0.081, {
+        bestStationId: "safe",
+        bestStationName: "Safe Suburb",
+        p90Mins: 34,
+        walkMins: 5,
+        medianRent1BedGbp: 1550,
+        crimeRatePer1k: 47.6,
+      }),
+      makeCell(51.564, -0.106, {
+        bestStationId: "central",
+        bestStationName: "Central Hub",
+        p90Mins: 22,
+        walkMins: 4,
+        medianRent1BedGbp: 2200,
+        crimeRatePer1k: 105.2,
+      }),
+    ];
+
+    panel.update(
+      makeViewState({
+        cells,
+        hasCrime: true,
+        maxCrimePer1k: null,
+        sortBy: "best",
+      }),
+    );
+    panel.expand();
+
+    // Sort buttons reflect controlled view.sortBy="best" and rows show XX/1k crime metric.
+    const bestBtn = host.querySelector<HTMLButtonElement>(
+      '[data-shortlist-sort="best"]',
+    )!;
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+    const crimeMetrics = [
+      ...host.querySelectorAll(".shortlist-row__crime"),
+    ].map((el) => el.textContent);
+    expect(crimeMetrics).toEqual(["48/1k", "105/1k"]);
+
+    // Max crime filter row renders Any, <=50, <=80, <=110.
+    const crimeRow = host.querySelector<HTMLElement>(".shortlist-crime-filter")!;
+    expect(crimeRow.hidden).toBe(false);
+    const crimeButtons = [
+      ...host.querySelectorAll<HTMLButtonElement>(".shortlist-crime-filter__btn"),
+    ];
+    expect(crimeButtons.map((b) => b.textContent)).toEqual([
+      "Any",
+      "\u226450",
+      "\u226480",
+      "\u2264110",
+    ]);
+    expect(crimeButtons[0]!.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking <=50 in controlled mode notifies parent without double-rendering locally
+    // until the parent calls panel.update().
+    crimeButtons[1]!.click();
+    expect(onMaxCrimeChange).toHaveBeenCalledWith(50);
+    expect(host.querySelectorAll(".shortlist-row")).toHaveLength(2);
+
+    panel.update(
+      makeViewState({
+        cells,
+        hasCrime: true,
+        maxCrimePer1k: 50,
+        sortBy: "best",
+      }),
+    );
+    expect(crimeButtons[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".shortlist-drawer__subtitle")!.textContent).toContain(
+      "\u226450/1k",
+    );
+    expect(
+      [...host.querySelectorAll(".shortlist-row__station")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["Safe Suburb"]);
+
+    // Filtering out all areas with an active crime cap shows the crime-aware empty message.
+    panel.update(
+      makeViewState({
+        cells: [cells[1]!],
+        hasCrime: true,
+        maxCrimePer1k: 50,
+        sortBy: "best",
+      }),
+    );
+    expect(host.querySelector<HTMLElement>(".shortlist-empty")!.hidden).toBe(
+      false,
+    );
+    expect(host.querySelector(".shortlist-empty")!.textContent).toBe(
+      "No areas match the active commute, rent, and crime filters.",
+    );
+
+    // Clicking Cheapest in controlled mode fires onSortChange("rent") and lets parent update once.
+    const cheapestBtn = host.querySelector<HTMLButtonElement>(
+      '[data-shortlist-sort="rent"]',
+    )!;
+    cheapestBtn.click();
+    expect(onSortChange).toHaveBeenCalledWith("rent");
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+    panel.update(
+      makeViewState({
+        cells,
+        hasCrime: true,
+        maxCrimePer1k: null,
+        sortBy: "rent",
+      }),
+    );
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // When hasCrime is false, the Max crime row hides and maxCrimePer1k is ignored.
+    panel.update(
+      makeViewState({
+        cells,
+        hasCrime: false,
+        maxCrimePer1k: 50,
+      }),
+    );
+    expect(crimeRow.hidden).toBe(true);
+    expect(host.querySelectorAll(".shortlist-row")).toHaveLength(2);
+    expect(host.querySelectorAll(".shortlist-row__crime")).toHaveLength(0);
+
+    panel.dispose();
+
+    // Standalone (uncontrolled) mode without onSortChange / onMaxCrimeChange still updates locally.
+    const standalone = new ShortlistPanel(host, {
+      onSelectArea: vi.fn(),
+    });
+    standalone.update(makeViewState({ cells, hasCrime: true }));
+    standalone.expand();
+    const standaloneCap50 = host.querySelector<HTMLButtonElement>(
+      '[data-max-crime="50"]',
+    )!;
+    standaloneCap50.click();
+    expect(standaloneCap50.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".shortlist-drawer__subtitle")!.textContent).toContain(
+      "\u226450/1k",
+    );
+    expect(
+      [...host.querySelectorAll(".shortlist-row__station")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["Safe Suburb"]);
+    standalone.dispose();
   });
 });

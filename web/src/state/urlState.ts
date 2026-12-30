@@ -1,5 +1,6 @@
 import { getResolution, isValidCell } from "h3-js";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
+import type { ShortlistSortBy } from "../ui/shortlistPanel";
 import {
   ACCESS_MODES,
   EVENING_DEPART_OPTIONS,
@@ -29,6 +30,8 @@ const MIN_CUTOFF_MINS = 15;
 const MAX_CUTOFF_MINS = 90;
 const MIN_RENT_GBP = 1000;
 const MAX_RENT_GBP = MAX_RENT_UNCAPPED_GBP;
+const MIN_CRIME_PER_1K = 10;
+const MAX_CRIME_PER_1K = 300;
 
 const MIN_UK_LAT = 49;
 const MAX_UK_LAT = 61;
@@ -48,6 +51,11 @@ const OVERLAY_MODES: readonly MapOverlayMode[] = [
   "rent",
   "crime",
   "fragility",
+];
+const SHORTLIST_SORTS: readonly ShortlistSortBy[] = [
+  "best",
+  "rent",
+  "commute",
 ];
 const DEFAULT_STATE = createInitialAppState();
 
@@ -139,6 +147,31 @@ function parseOverlayMode(raw: string | null): MapOverlayMode | null {
   const trimmed = raw.trim();
   return OVERLAY_MODES.includes(trimmed as MapOverlayMode)
     ? (trimmed as MapOverlayMode)
+    : null;
+}
+
+function parseMaxCrimePer1k(raw: string | null): number | null {
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!STRICT_INT_RE.test(trimmed)) {
+    return null;
+  }
+  const value = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    return null;
+  }
+  return clamp(value, MIN_CRIME_PER_1K, MAX_CRIME_PER_1K);
+}
+
+function parseShortlistSort(raw: string | null): ShortlistSortBy | null {
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return SHORTLIST_SORTS.includes(trimmed as ShortlistSortBy)
+    ? (trimmed as ShortlistSortBy)
     : null;
 }
 
@@ -444,6 +477,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MAX_RENT_GBP,
   );
   const rentBedrooms = parseRentBedroomBand(params.get("beds"));
+  const maxCrimePer1k = parseMaxCrimePer1k(params.get("maxCrime"));
+  const shortlistSort = parseShortlistSort(params.get("sort"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
   const showTransitLines = parseBooleanFlag(params.get("lines"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
@@ -465,6 +500,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     includeBuses: includeBuses ?? base.includeBuses,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
+    maxCrimePer1k: maxCrimePer1k ?? base.maxCrimePer1k,
+    shortlistSort: shortlistSort ?? base.shortlistSort,
     overlayMode: overlayMode ?? base.overlayMode,
     showTransitLines: showTransitLines ?? base.showTransitLines,
     coupleMode: coupleMode ?? base.coupleMode,
@@ -543,6 +580,26 @@ export function serializeUrlState(state: AppState): string {
   const rent = clamp(Math.round(state.maxRentGbp), MIN_RENT_GBP, MAX_RENT_GBP);
   if (rent !== DEFAULT_STATE.maxRentGbp) {
     parts.push(`rent=${rent}`);
+  }
+
+  if (
+    state.maxCrimePer1k !== null &&
+    Number.isFinite(state.maxCrimePer1k) &&
+    state.maxCrimePer1k > 0
+  ) {
+    const maxCrime = clamp(
+      Math.round(state.maxCrimePer1k),
+      MIN_CRIME_PER_1K,
+      MAX_CRIME_PER_1K,
+    );
+    parts.push(`maxCrime=${maxCrime}`);
+  }
+
+  if (
+    state.shortlistSort !== DEFAULT_STATE.shortlistSort &&
+    SHORTLIST_SORTS.includes(state.shortlistSort)
+  ) {
+    parts.push(`sort=${state.shortlistSort}`);
   }
 
   if (state.overlayMode !== DEFAULT_STATE.overlayMode) {

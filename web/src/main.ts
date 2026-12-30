@@ -22,7 +22,11 @@ import { ComparisonPanel } from "./ui/comparisonPanel";
 import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { HexInspectorCard } from "./ui/inspectorCard";
-import { ShortlistPanel, type ShortlistArea } from "./ui/shortlistPanel";
+import {
+  ShortlistPanel,
+  type ShortlistArea,
+  type ShortlistSortBy,
+} from "./ui/shortlistPanel";
 import {
   LocationSearch,
   buildLocalPlaces,
@@ -57,6 +61,8 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "includeBuses",
   "maxRentGbp",
   "rentBedrooms",
+  "maxCrimePer1k",
+  "shortlistSort",
   "overlayMode",
   "showTransitLines",
   "coupleMode",
@@ -435,6 +441,8 @@ function bootstrap(): void {
         includeBuses: defaults.includeBuses,
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
+        maxCrimePer1k: defaults.maxCrimePer1k,
+        shortlistSort: defaults.shortlistSort,
         overlayMode: defaults.overlayMode,
         showTransitLines: defaults.showTransitLines,
         coupleMode: defaults.coupleMode,
@@ -480,6 +488,21 @@ function bootstrap(): void {
       mapController.setInteractionMode("inspect");
       mapController.flyTo(area.lon, area.lat, 12);
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
+    },
+    onSortChange: (shortlistSort: ShortlistSortBy) => {
+      if (shortlistSort === state.shortlistSort) {
+        return;
+      }
+      setState({ shortlistSort });
+      refreshControlPanel();
+    },
+    onMaxCrimeChange: (maxCrimePer1k: number | null) => {
+      const effectiveCap = state.hasCrime ? maxCrimePer1k : null;
+      if (effectiveCap === state.maxCrimePer1k) {
+        return;
+      }
+      setState({ maxCrimePer1k: effectiveCap });
+      refreshVisualLayers();
     },
     onExpandChange: (expanded: boolean) => {
       if (expanded) {
@@ -1221,6 +1244,9 @@ function bootstrap(): void {
       maxRentGbp:
         state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
       rentBedrooms: state.rentBedrooms,
+      maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
+      hasCrime: state.hasCrime,
+      sortBy: state.shortlistSort,
       coupleMode: state.coupleMode,
       loading: state.loading,
       selectedHexId: state.selectedHexId,
@@ -1275,6 +1301,8 @@ function bootstrap(): void {
       state.maxCutoffMins,
       state.maxRentGbp,
       state.rentBedrooms,
+      state.maxCrimePer1k,
+      state.hasCrime,
     );
     controlPanel.update(state, summary);
     refreshCoverageBadge();
@@ -1291,6 +1319,8 @@ function bootstrap(): void {
       maxCutoffMins: state.maxCutoffMins,
       maxRentGbp: state.maxRentGbp,
       rentBedrooms: state.rentBedrooms,
+      maxCrimePer1k: state.maxCrimePer1k,
+      hasCrime: state.hasCrime,
     });
     mapController.setHexData(geojson);
     refreshControlPanel();
@@ -1754,6 +1784,9 @@ function bootstrap(): void {
         !hasCrime && state.overlayMode === "crime"
           ? "commute"
           : state.overlayMode;
+      const coercedMaxCrimePer1k: number | null = !hasCrime
+        ? null
+        : state.maxCrimePer1k;
       const overlayChanged = coercedOverlayMode !== state.overlayMode;
       setState({
         engineSource: ack.engineSource,
@@ -1765,6 +1798,7 @@ function bootstrap(): void {
         busesReady: false,
         accessMode: coercedAccessMode,
         overlayMode: coercedOverlayMode,
+        maxCrimePer1k: coercedMaxCrimePer1k,
       });
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (overlayChanged) {

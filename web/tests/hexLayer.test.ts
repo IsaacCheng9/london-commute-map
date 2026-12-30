@@ -9,6 +9,8 @@ import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
+  isWithinCrimeLimit,
+  MAX_CRIME_FILTER_OPTIONS,
   NO_CRIME_FILL,
   NO_FRAGILITY_FILL,
   NO_RENT_FILL,
@@ -726,5 +728,156 @@ describe("hexLayer", () => {
     expect(dist(noDataVivid, unreachable)).toBeGreaterThan(25);
     expect(dist(noDataVivid, excluded)).toBeGreaterThan(25);
     expect(dist(noDataVivid, noDataBeyond)).toBeGreaterThan(35);
+  });
+
+  it("applies maxCrimePer1k across GeoJSON, map styling, and reachability summary, and no-ops when hasCrime is false", () => {
+    expect(MAX_CRIME_FILTER_OPTIONS).toEqual([50, 80, 110]);
+    expect(isWithinCrimeLimit(45, 50, true)).toBe(true);
+    expect(isWithinCrimeLimit(50, 50, true)).toBe(true);
+    expect(isWithinCrimeLimit(51, 50, true)).toBe(false);
+    expect(isWithinCrimeLimit(0, 50, true)).toBe(false);
+    expect(isWithinCrimeLimit(undefined, 50, true)).toBe(false);
+    expect(isWithinCrimeLimit(0, 50, false)).toBe(true);
+    expect(isWithinCrimeLimit(200, 50, false)).toBe(true);
+    expect(isWithinCrimeLimit(200, null, true)).toBe(true);
+
+    const base = isochrone.cells[0]!;
+    const cells = [
+      {
+        ...base,
+        h3Index: isochrone.cells[0]!.h3Index,
+        scheduledMins: 25,
+        p50Mins: 28,
+        p90Mins: 32,
+        medianRentGbp: 1800,
+        medianRent1BedGbp: 1600,
+        crimeRatePer1k: 45,
+      },
+      {
+        ...base,
+        h3Index: isochrone.cells[1]!.h3Index,
+        scheduledMins: 25,
+        p50Mins: 28,
+        p90Mins: 32,
+        medianRentGbp: 1800,
+        medianRent1BedGbp: 1600,
+        crimeRatePer1k: 95,
+      },
+      {
+        ...base,
+        h3Index: isochrone.cells[2]!.h3Index,
+        scheduledMins: 25,
+        p50Mins: 28,
+        p90Mins: 32,
+        medianRentGbp: 1800,
+        medianRent1BedGbp: 1600,
+        crimeRatePer1k: 0,
+      },
+    ];
+
+    const filteredGeo = buildHexGeoJson(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+      maxCrimePer1k: 80,
+      hasCrime: true,
+    });
+    expect(filteredGeo.features.map((f) => f.properties.withinBudget)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+
+    // Crime-excluded cells render with the same muted excluded fill as rent-excluded hexes.
+    for (const overlay of ["commute", "rent", "crime", "fragility"] as const) {
+      const highCrimeProps = filteredGeo.features[1]!.properties;
+      expect({
+        color: evaluate(getHexFillColorExpression(overlay), highCrimeProps),
+        opacity: evaluate(getHexFillOpacityExpression(overlay), highCrimeProps),
+        outline: evaluate(getHexOutlineColorExpression(), highCrimeProps),
+      }).toEqual(RENT_EXCLUDED_FILL);
+    }
+
+    const filteredSummary = computeReachabilitySummary(
+      cells,
+      "p90",
+      60,
+      4000,
+      "1bed",
+      80,
+      true,
+    );
+    expect(filteredSummary.totalHexes).toBe(3);
+    expect(filteredSummary.reachableHexes).toBe(1);
+    expect(filteredSummary.scheduledReachableHexes).toBe(1);
+    expect(filteredSummary.affordableHexes).toBe(1);
+
+    // When hasCrime is false, maxCrimePer1k is ignored across GeoJSON and summary.
+    const noCrimeGeo = buildHexGeoJson(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+      maxCrimePer1k: 50,
+      hasCrime: false,
+    });
+    expect(noCrimeGeo.features.every((f) => f.properties.withinBudget)).toBe(
+      true,
+    );
+
+    const noCrimeSummary = computeReachabilitySummary(
+      cells,
+      "p90",
+      60,
+      4000,
+      "1bed",
+      50,
+      false,
+    );
+    expect(noCrimeSummary.reachableHexes).toBe(3);
+    expect(noCrimeSummary.affordableHexes).toBe(3);
+  });
+
+  it("mutes crime-excluded missing-rent cells on the rent overlay while keeping within-limit missing-rent cells in NO_RENT_FILL", () => {
+    const base = isochrone.cells[0]!;
+    const missingRentCells = [
+      {
+        ...base,
+        h3Index: isochrone.cells[0]!.h3Index,
+        p90Mins: 30,
+        medianRentGbp: 0,
+        medianRent1BedGbp: 0,
+        crimeRatePer1k: 140,
+      },
+      {
+        ...base,
+        h3Index: isochrone.cells[1]!.h3Index,
+        p90Mins: 30,
+        medianRentGbp: 0,
+        medianRent1BedGbp: 0,
+        crimeRatePer1k: 50,
+      },
+    ];
+
+    const geo = buildHexGeoJson(missingRentCells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+      maxCrimePer1k: 80,
+      hasCrime: true,
+    });
+
+    const excludedMissingRent = geo.features[0]!.properties;
+    const allowedMissingRent = geo.features[1]!.properties;
+    expect(excludedMissingRent.withinCrimeLimit).toBe(false);
+    expect(allowedMissingRent.withinCrimeLimit).toBe(true);
+
+    const paintRent = (props: HexFeatureProperties) => ({
+      color: evaluate(getHexFillColorExpression("rent"), props),
+      opacity: evaluate(getHexFillOpacityExpression("rent"), props),
+      outline: evaluate(getHexOutlineColorExpression(), props),
+    });
+
+    expect(paintRent(excludedMissingRent)).toEqual(RENT_EXCLUDED_FILL);
+    expect(paintRent(allowedMissingRent)).toEqual(NO_RENT_FILL);
   });
 });
