@@ -19,16 +19,15 @@ Most commute maps assume every train runs on time. This one models what happens 
 
 ## Features
 
-- **Four views of the same commute** – compare scheduled, typical, bad-day and late-night reach:
+- **Three views of the same commute** – compare scheduled, typical and bad-day reach:
 
   | View | What it shows |
   | --- | --- |
   | Scheduled | On a weekday, if every service runs on time |
   | P50 | A typical day – half of journeys take this long or less |
   | P90 | A bad day – 9 in 10 journeys take this long or less |
-  | Sat 23:30 | Getting home late on a Saturday (default departure 23:30) |
 
-- **Flexible commute times** – switch weekday views between arriving at work (`Arrive by` 07:30–10:00, default 09:00) and leaving the office (`Leave at` 16:30–19:30, default 17:30), or adjust late-Saturday departures (22:30–00:30, default 23:30)
+- **Flexible commute times** – switch weekday views between arriving at work (`Arrive by` 07:30–10:00, default 09:00) and leaving the office (`Leave at` 16:30–19:30, default 17:30), or choose `Home late on Saturday` (leave 22:30–00:30, default 23:30, scheduled times only)
 - **Walk, cycle, buses and transit lines** – pick `Walk`, `Cycle` or `Both` station access (5–45 minutes for Walk, 5–30 for Cycle or Both, default 30), toggle Greater London TfL buses (`Include buses`), and overlay colour-coded `Transport lines` from the active timetable
 - **Four map overlays** – colour neighbourhoods by `Commute`, `Rent` (`1-bed`, `2-bed`, `3-bed` or `All` monthly rents with a max-budget slider), `Fragility` (`P90 - Scheduled` minutes, showing where delays hit hardest), or `Crime` (annualised residential street crime per 1,000 residents, activating once `crime.bin` is included in a published snapshot)
 - **Journey breakdown and quick trips** – click any hexagon to draw its route on the map, inspect every walk, station entry, ride, transfer, exit and the biggest delay risk, check a walk-only alternative (up to 35 minutes by default), and view P90 quick-checks to Soho, Heathrow, Gatwick (an estimate) and up to three places you choose
@@ -222,7 +221,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 
 | Part | Status |
 | --- | --- |
-| Map | Live at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/) on Cloudflare Pages and R2, with four commute views, `Commute`, `Rent` and `Fragility` overlays, `Transport lines`, `Top areas` shortlist (`Best match`), side-by-side comparison tray, dual workplaces, postcode/place search, Soho/Heathrow/Gatwick quick-checks, mobile bottom sheets and shareable URLs (`Crime` overlay and `Max crime` filter activate once `crime.bin` is included in a published snapshot; neighbourhood metrics and outcode-gated property links activate once `neighbourhood.bin` is included) |
+| Map | Live at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/) on Cloudflare Pages and R2, with three commute views, a late Saturday trip home, `Commute`, `Rent` and `Fragility` overlays, `Transport lines`, `Top areas` shortlist (`Best match`), side-by-side comparison tray, dual workplaces, postcode/place search, Soho/Heathrow/Gatwick quick-checks, mobile bottom sheets and shareable URLs (`Crime` overlay and `Max crime` filter activate once `crime.bin` is included in a published snapshot; neighbourhood metrics and outcode-gated property links activate once `neighbourhood.bin` is included) |
 | Routing engine | Rust/WASM engine bundled with the Pages deploy and checked against a 150 KiB gzip size budget in CI; core formats (`LCMT`, `LCMD`, `LCMW`, `LCMR`) have shared cross-language golden tests |
 | Tube, DLR, Tram, River Bus and bus timetables | Built from TfL TransXChange data (Tram and River Bus from the next published snapshot) for weekday mornings, weekday evenings and late Saturdays, with realistic 1–5 minute station entry/exit times and H3-clustered Greater London bus routing; automated via [`snapshot-refresh.yml`](.github/workflows/snapshot-refresh.yml) |
 | Walking and cycling sheds | Built from OpenStreetMap footpaths and cycleways onto H3 resolution-9 cells (`h3_walks.bin`, `h3_cycles.bin`, `h3_walks_buses.bin`) |
