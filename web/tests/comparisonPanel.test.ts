@@ -298,6 +298,12 @@ describe("ComparisonPanel", () => {
     const selectBtns = [
       ...tray.querySelectorAll<HTMLButtonElement>(".comparison-col__select"),
     ];
+    // Print hides these buttons and shows the names from their headings instead.
+    expect(
+      selectBtns.map(
+        (btn) => btn.closest<HTMLElement>(".comparison-col__head")?.dataset.name,
+      ),
+    ).toEqual(selectBtns.map((btn) => btn.textContent));
     expect(selectBtns[0]?.classList.contains("is-selected")).toBe(true);
     selectBtns[1]?.click();
     expect(onSelectHex).toHaveBeenCalledWith(HEX_B);

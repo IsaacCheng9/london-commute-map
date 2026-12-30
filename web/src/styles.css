@@ -2734,7 +2734,8 @@ body {
 .comparison-table-wrap {
   overflow-x: auto;
   overflow-y: auto;
-  /* Chrome would come back from printing further down the table. */
+  /* Chrome would come back from printing further down the table. On screen,
+     rows may then move slightly when something above them changes height. */
   overflow-anchor: none;
   min-height: 0;
   border-radius: var(--radius-sm);

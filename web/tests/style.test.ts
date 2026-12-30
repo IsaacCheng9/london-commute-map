@@ -87,6 +87,12 @@ it("leaves controls that do nothing on paper off the printed page", async () => 
   );
 });
 
+it("keeps the comparison where it was after printing", async () => {
+  expect(await readStylesCss()).toMatch(
+    /\.comparison-table-wrap \{[^}]*overflow-anchor: none;/,
+  );
+});
+
 it("keeps the current home's name and cost off the printed page", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.current-home \{\s*display: none !important;/);
