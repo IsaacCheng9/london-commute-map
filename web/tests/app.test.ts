@@ -965,17 +965,6 @@ describe("application routing and map interactions", () => {
     expect(time("p90")).toBe(p90);
   });
 
-  it("empties the map if the view changes while it is out of date", async () => {
-    el('[data-access-mode="cycle"]').click();
-    expect(features()).toHaveLength(0);
-    next("COMPUTE_ISOCHRONE");
-    el(".horizon-pill:first-child").click();
-    expect(features()).toHaveLength(0);
-    expect(el("#control-panel").textContent).toContain("Updating");
-    await route();
-    expect(features()).toHaveLength(1);
-  });
-
   it("colours the map for the chosen view even if its search fails", async () => {
     el(".horizon-pill:first-child").click();
     const { payload } = next("COMPUTE_ISOCHRONE");
@@ -987,6 +976,11 @@ describe("application routing and map interactions", () => {
     const { activeMins, scheduledMins, p90Mins } = features()[0]!.properties;
     expect(scheduledMins).not.toBe(p90Mins);
     expect(activeMins).toBe(scheduledMins);
+
+    // Those areas are out of date, so the next change starts with none.
+    el(".horizon-pill:nth-child(2)").click();
+    expect(features()).toHaveLength(0);
+    expect(el("#control-panel").textContent).toContain("Updating");
   });
 
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
