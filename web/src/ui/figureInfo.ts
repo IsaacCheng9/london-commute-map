@@ -6,7 +6,7 @@ import type { ReliabilityMode } from "../worker/types";
 // Expected+ adds Expected standard.
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
 const school =
-  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of London state school unless the label names one, so check it suits your child's age. Special schools and pupil referral units aren't counted.";
+  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of state school unless the label names one, so check it suits your child's age. Special schools and pupil referral units aren't counted.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 
@@ -21,7 +21,7 @@ export const notes = {
     "Fragility is how many minutes a bad day (P90) adds to the timetable.",
   rent: "Rent is estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
   rentTrend:
-    "Borough rents show how private rents have changed across the whole borough, not just this area. They cover existing tenancies as well as new ones, so advertised rents can move faster. Some boroughs have few homes in the sample, so the one-year figure can jump around and the five-year one is a better guide. From the Office for National Statistics. Not available for the City of London or outside Greater London.",
+    "Borough rents show how private rents have changed across the whole borough, or district outside London, not just this area. They cover existing tenancies as well as new ones, so advertised rents can move faster. Some boroughs have few homes in the sample, so the one-year figure can jump around and the five-year one is a better guide. From the Office for National Statistics. Not available for the City of London.",
   price:
     "The sold price is the middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
   tax: "Council tax is the yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",

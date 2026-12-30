@@ -311,11 +311,13 @@ class BBox:
     max_lon: float
 
 
+# Cover London and commuter towns up to about 60 km from Charing Cross, such as
+# Southend and Reading.
 DEFAULT_LONDON_BBOX = BBox(
-    min_lat=51.0,
-    max_lat=52.0,
-    min_lon=-1.0,
-    max_lon=0.7,
+    min_lat=50.9,
+    max_lat=52.1,
+    min_lon=-1.1,
+    max_lon=0.8,
 )
 
 
@@ -391,7 +393,7 @@ def parse_bbox(value: str) -> BBox:
     Expects four finite floats in `MIN_LAT,MIN_LON,MAX_LAT,MAX_LON` order.
 
     Args:
-        value: Raw bounding box string (e.g. '51.0,-1.0,52.0,0.7').
+        value: Raw bounding box string (e.g. '50.9,-1.1,52.1,0.8').
 
     Returns:
         Validated BBox instance.

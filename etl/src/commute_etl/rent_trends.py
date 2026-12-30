@@ -1,4 +1,4 @@
-"""Borough rent changes from the ONS Price Index of Private Rents (PIPR)."""
+"""Council area rent changes from the ONS Price Index of Private Rents (PIPR)."""
 
 import json
 import re
@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 
 import httpx
 
+from commute_etl.crime import GREATER_LONDON_LOCAL_AUTHORITIES
 from commute_etl.housing_prep import (
     _parse_ons_rent_value,
     _read_xlsx_shared_strings,
@@ -21,7 +22,7 @@ from commute_etl.housing_prep import (
     download_file,
     parse_ons_period,
 )
-from commute_etl.neighbourhood import _canonicalize_borough_name
+from commute_etl.neighbourhood import _COUNCIL_CODE_RE, _canonicalize_borough_name
 
 ONS_BASE_URL = "https://www.ons.gov.uk"
 PIPR_DATASET_URI = (
@@ -78,13 +79,14 @@ def parse_rent_trends(raw: Any) -> dict[str, Any]:
 
 
 def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
-    """Work out one-year and five-year rent changes for each London borough.
+    """Work out one-year and five-year rent changes for each English council.
 
-    Match each area by its ONS code, then by name, so a renamed borough or a
-    replaced code still resolves. Leave out boroughs without an index for all
-    three months rather than showing an older figure as current. Keep three
-    decimal places, because the website rounds to whole percentages and
-    rounding 2.468 to 2.5 first would show 3% instead of 2%.
+    Match each London borough by its ONS code, then by name, so a renamed one
+    or a replaced code still resolves. Take other councils by code, under the
+    name ONS gives them, which matches the council tax table. Leave out any
+    without an index for all three months rather than showing an older figure
+    as current. Keep three decimal places, because the website rounds to whole
+    percentages and rounding 2.468 to 2.5 first would show 3% instead of 2%.
 
     Args:
         rows: Rows of the PIPR table, including any title rows above it.
@@ -109,7 +111,9 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
         period, code, name, raw_value = (row[column] for column in columns)
         borough = _canonicalize_borough_name(code) or _canonicalize_borough_name(name)
         value = _parse_ons_rent_value(raw_value)
-        if borough is None or value is None:
+        if borough is None and _COUNCIL_CODE_RE.fullmatch(code):
+            borough = name.strip()
+        if not borough or value is None:
             continue
         try:
             month = parse_ons_period(period)
@@ -131,9 +135,10 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
         for borough, series in sorted(index.items())
         if {latest, latest - 12, latest - 60} <= series.keys()
     }
-    if len(boroughs) < _MIN_BOROUGHS:
+    in_london = len(GREATER_LONDON_LOCAL_AUTHORITIES & boroughs.keys())
+    if in_london < _MIN_BOROUGHS:
         raise RentTrendsSourceError(
-            f"ONS rent index covers {len(boroughs)} London boroughs, "
+            f"ONS rent index covers {in_london} London boroughs, "
             f"expected at least {_MIN_BOROUGHS}"
         )
     return parse_rent_trends(

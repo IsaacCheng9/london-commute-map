@@ -1,4 +1,4 @@
-"""Road and rail noise and flood risk for each H3 Res-9 cell around London.
+"""Road and rail noise and flood risk for H3 Res-9 cells around London.
 
 The official maps rarely change, so the weekly build reads the small
 summary stored beside this module. Recreate it from the `etl` directory with:
@@ -13,7 +13,6 @@ import math
 import statistics
 from array import array
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +25,10 @@ from commute_etl.http import request_with_retry
 NOISE_FLOOD_PATH = Path(__file__).with_name("noise_flood.csv.gz")
 NO_DATA = 255
 
-# Cover London and its edges, in British National Grid kilometres. Areas
-# outside this rectangle read as unknown.
-_X_MIN_KM, _X_MAX_KM, _Y_MIN_KM, _Y_MAX_KM = 495, 565, 146, 206
+# Cover commuter towns up to 62 km from Charing Cross, in British National Grid
+# kilometres. Areas outside the circle read as unknown.
+_X_MIN_KM, _X_MAX_KM, _Y_MIN_KM, _Y_MAX_KM = 465, 595, 115, 245
+_CENTRE_KM, _RADIUS_KM = (530, 180.4), 62
 _RINGS = 9
 _MIN_POINTS = 25
 
@@ -229,16 +229,20 @@ def _load_layer(
         (x, y)
         for x in range(_X_MIN_KM, _X_MAX_KM, tile_km)
         for y in range(_Y_MIN_KM, _Y_MAX_KM, tile_km)
-    ]
-    # Keep to a few requests at a time out of courtesy to the free service.
-    with ThreadPoolExecutor(5) as pool:
-        tiles = dict(
-            zip(
-                corners,
-                pool.map(lambda c: fetch_tile(client, *c), corners),
-                strict=True,
-            )
+        # Skip tiles that no cell reaches, allowing 1 km for cells that
+        # straddle the edge of the circle.
+        if math.dist(
+            _CENTRE_KM,
+            [
+                min(max(centre, low), low + tile_km)
+                for centre, low in zip(_CENTRE_KM, (x, y), strict=True)
+            ],
         )
+        <= _RADIUS_KM + 1
+    ]
+    # Fetch one tile at a time, because the free service refuses several at once
+    # when there are this many.
+    tiles = {corner: fetch_tile(client, *corner) for corner in corners}
     tile_m, width = tile_km * 1000, tile_km * 1000 // pixel_m
 
     def lookup(x: float, y: float) -> float:
@@ -286,13 +290,21 @@ def _flood_layer(client: httpx.Client, service: str, layer: str, pixel_m: int) -
 
 
 def _cells() -> list[int]:
-    """Return every cell well inside the downloaded rectangle."""
+    """Return every cell well inside the downloaded rectangle and circle."""
     to_lonlat = Transformer.from_crs(27700, 4326, always_xy=True)
     west, east = _X_MIN_KM * 1000 + 500, _X_MAX_KM * 1000 - 500
     south, north = _Y_MIN_KM * 1000 + 500, _Y_MAX_KM * 1000 - 500
     corners = [(west, south), (east, south), (east, north), (west, north)]
     outline = [to_lonlat.transform(x, y)[::-1] for x, y in corners]
-    return sorted(h3_int.polygon_to_cells(h3_int.LatLngPoly(outline), 9))
+    cells = sorted(h3_int.polygon_to_cells(h3_int.LatLngPoly(outline), 9))
+    lats, lons = zip(*map(h3_int.cell_to_latlng, cells), strict=True)
+    xs, ys = to_lonlat.transform(lons, lats, direction="INVERSE")
+    centre = [km * 1000 for km in _CENTRE_KM]
+    return [
+        cell
+        for cell, x, y in zip(cells, xs, ys, strict=True)
+        if math.dist(centre, (x, y)) <= _RADIUS_KM * 1000
+    ]
 
 
 def prepare_noise_flood(path: Path = NOISE_FLOOD_PATH) -> int:
