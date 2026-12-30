@@ -297,6 +297,159 @@ it("keeps every panel's state when the window is resized", async () => {
   expect(window.location.search).toBe(link);
 });
 
+const full = () => el(".comparison-tray__full");
+const isFull = () =>
+  el("#comparison-panel").classList.contains("comparison-panel--full");
+const covered = () =>
+  [...document.querySelectorAll("[inert]")].map(({ id }) => id);
+
+it("fills the window with the comparison and goes back in steps", async () => {
+  await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
+  const link = window.location.search;
+  const others = [...el("main").children]
+    .filter((panel) => panel.id !== "comparison-panel")
+    .map(({ id }) => id);
+  expect(others).toContain("control-panel");
+  expect(full().textContent).toBe("Full screen");
+
+  full().click();
+  expect(isFull()).toBe(true);
+  expect(full().textContent).toBe("Exit full screen");
+  expect(covered()).toEqual(others);
+  expect(window.location.search).toBe(link);
+
+  // A refresh of the figures doesn't leave it.
+  const days = el(".comparison-panel .office-days select") as HTMLSelectElement;
+  days.value = "2";
+  days.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+  expect(isFull()).toBe(true);
+
+  // The first Escape only leaves full screen, and the second closes it.
+  el(".comparison-col__select").focus();
+  press("Escape");
+  expect(isFull()).toBe(false);
+  expect(covered()).toEqual([]);
+  expect(full().textContent).toBe("Full screen");
+  expect(el(".comparison-tray").hidden).toBe(false);
+  expect(document.activeElement).toBe(full());
+  press("Escape");
+  expect(el(".comparison-tray").hidden).toBe(true);
+
+  // Opening the comparison again starts at its normal size.
+  el(".comparison-toggle").click();
+  expect(isFull()).toBe(false);
+  full().click();
+  full().click();
+  expect(isFull()).toBe(false);
+  expect(document.activeElement).toBe(full());
+});
+
+it("closes a note before leaving full screen", async () => {
+  await open(`?cmp=${hatfield},${stratford}`);
+  full().click();
+  const note = el('.comparison-panel [data-metric="times"] .figure-info');
+  note.focus();
+  const tip = el(".figure-tip");
+  expect(tip.closest("[inert]")).toBeNull();
+  note.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  expect(tip.isConnected).toBe(false);
+  expect(isFull()).toBe(true);
+});
+
+it("leaves full screen to show the details of a chosen area", async () => {
+  await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
+  full().click();
+  el(`.comparison-col__select[data-hex-id="${stratford}"]`).click();
+  expect(isFull()).toBe(false);
+  expect(covered()).toEqual([]);
+  await settle();
+  expect(el("#inspector-card").checkVisibility()).toBe(true);
+  expect(window.location.search).toContain(`hex=${stratford}`);
+
+  // A wide window keeps the comparison open beside them.
+  resize("wide");
+  el(".comparison-toggle").click();
+  full().click();
+  el(`.comparison-col__select[data-hex-id="${hatfield}"]`).click();
+  await settle();
+  expect(isFull()).toBe(false);
+  expect(covered()).toEqual([]);
+  expect(el(".comparison-tray").hidden).toBe(false);
+});
+
+it.each([
+  ["Clear all", ".comparison-tray__clear", 1],
+  ["closing", ".comparison-tray__close", 1],
+  ["removing the last area", ".comparison-col__remove", 2],
+])("leaves full screen on %s", async (_, selector, clicks) => {
+  await open(`?cmp=${hatfield},${stratford}`);
+  full().click();
+  for (let click = 0; click < clicks; click++) {
+    expect(isFull()).toBe(true);
+    el(selector).click();
+    await settle();
+  }
+  expect(isFull()).toBe(false);
+  expect(covered()).toEqual([]);
+});
+
+it.each([
+  { layouts: ["wide", "compact", "wide"], details: true },
+  // Phones show one panel at a time, so the comparison replaces the details.
+  { layouts: ["phone", "compact", "phone", "wide"], details: false },
+] as const)("stays full screen through $layouts", async ({ layouts, details }) => {
+  await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
+  full().click();
+  for (const to of layouts) {
+    resize(to);
+    expect(isFull()).toBe(true);
+    expect(el(".comparison-tray").hidden).toBe(false);
+    expect(covered()).toContain("control-panel");
+  }
+  press("Escape");
+  expect(covered()).toEqual([]);
+  expect(el(".comparison-tray").checkVisibility()).toBe(true);
+  expect(el("#inspector-card").checkVisibility()).toBe(details);
+  expect(el(".control-panel__body").checkVisibility()).toBe(true);
+});
+
+it("leaves the map alone until it can be seen again", async () => {
+  await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
+  placePanels();
+  full().click();
+  map.fitBounds.mockClear();
+  map.project.mockImplementation(() => ({ x: 480, y: window.innerHeight - 50 }));
+  resize("wide");
+  resize("compact");
+  expect(map.fitBounds).not.toHaveBeenCalled();
+  press("Escape");
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // Without a resize, leave the map where the user moved it.
+  full().click();
+  press("Escape");
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  full().click();
+  listeners.get("resize")!({});
+  press("Escape");
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+});
+
+it("lays the comparison over everything, inside a phone's safe areas", async () => {
+  const css = await readStylesCss();
+  const start = css.indexOf(".comparison-panel.comparison-panel--full {");
+  const rules = css.slice(start, css.indexOf("@media print", start));
+  expect(css.slice(0, start)).toMatch(/@media screen \{\s*$/);
+  expect(rules).toMatch(/\.comparison-tray \{\s*position: fixed;\s*inset: 0;/);
+  for (const side of ["top", "right", "bottom", "left"]) {
+    expect(rules).toContain(`env(safe-area-inset-${side}, 0px)`);
+  }
+  expect(rules).toMatch(/thead th \{\s*position: sticky;\s*top: 0;/);
+});
+
 it("leaves the comparison open beside area details in a wide window", async () => {
   compact = false;
   await open(`?cmp=${hatfield},${stratford}`);

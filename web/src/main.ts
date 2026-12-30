@@ -798,6 +798,7 @@ function bootstrap(): void {
     onToggleOpen: (open: boolean) => {
       setComparisonOpen(open);
     },
+    onExitFullScreen: () => keepPlacesInView(),
     schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
     officeDaysControl: createOfficeDaysControl(onOfficeDaysChange),
     onRestoreFocus: () => {
@@ -902,6 +903,7 @@ function bootstrap(): void {
     window.removeEventListener("pagehide", handlePageHide);
     controlPanel.dispose();
     shortlistPanel.dispose();
+    comparisonPanel.dispose();
     tflStatusPoller.dispose();
   };
   window.addEventListener("pagehide", handlePageHide);
@@ -1784,6 +1786,8 @@ function bootstrap(): void {
     }
   }
 
+  let resizedInFullScreen = false;
+
   /** Keep the chosen place and workplaces clear of a panel that opens. */
   function keepPlacesInView(resized = false): void {
     const { selectedHexId, pinA, pinB, coupleMode } = state;
@@ -1791,6 +1795,14 @@ function bootstrap(): void {
       state.comparisonOpen && state.interactionMode === "inspect";
     // Wait for the panel's figures, which set its final size.
     if (state.loading || (selectedHexId !== null && !state.explanation)) return;
+    // Leave the map alone while a full-screen comparison covers all of it, and
+    // catch up with any resize afterwards.
+    if (comparisonEl.classList.contains("comparison-panel--full")) {
+      resizedInFullScreen ||= resized;
+      return;
+    }
+    resized ||= resizedInFullScreen;
+    resizedInFullScreen = false;
     const front = comparing
       ? "comparison"
       : state.mobileSheetExpanded

@@ -54,6 +54,8 @@ export interface ComparisonPanelHandlers {
   readonly onRemoveHex: (h3Index: string) => void;
   readonly onClearAll: () => void;
   readonly onToggleOpen: (open: boolean) => void;
+  /** Called after returning to the map, which may have changed size. */
+  readonly onExitFullScreen?: () => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
   readonly schoolTrigger?: SchoolTrigger;
@@ -379,12 +381,14 @@ export class ComparisonPanel {
   private readonly toggleChevronEl: HTMLSpanElement;
   private readonly trayEl: HTMLElement;
   private readonly subtitleEl: HTMLParagraphElement;
+  private readonly fullBtn: HTMLButtonElement;
   private readonly clearBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly tableWrapEl: HTMLDivElement;
   private readonly handleBar: HTMLDivElement;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
+  private fullScreen = false;
   private view: ComparisonPanelViewState | null = null;
   private infoFocus: { metric?: string; open?: boolean; top: number } | undefined;
   private readonly forgetInfoFocus = () => { this.infoFocus = undefined; };
@@ -452,6 +456,15 @@ export class ComparisonPanel {
     const actions = document.createElement("div");
     actions.className = "comparison-tray__actions";
 
+    this.fullBtn = document.createElement("button");
+    this.fullBtn.type = "button";
+    this.fullBtn.className = "comparison-tray__full";
+    this.fullBtn.textContent = "Full screen";
+    this.fullBtn.addEventListener("click", () => {
+      if (this.fullScreen) this.exitFullScreen();
+      else this.setFullScreen(true);
+    });
+
     this.clearBtn = document.createElement("button");
     this.clearBtn.type = "button";
     this.clearBtn.className = "comparison-tray__clear";
@@ -470,7 +483,7 @@ export class ComparisonPanel {
       }
     });
 
-    actions.append(this.clearBtn, this.closeBtn);
+    actions.append(this.fullBtn, this.clearBtn, this.closeBtn);
     header.append(heading, actions);
 
     this.tableWrapEl = document.createElement("div");
@@ -509,6 +522,10 @@ export class ComparisonPanel {
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (this.fullScreen) {
+          this.exitFullScreen();
+          return;
+        }
         const focusInside =
           document.activeElement instanceof Node &&
           this.root.contains(document.activeElement);
@@ -537,7 +554,10 @@ export class ComparisonPanel {
     const count = view.comparedHexIds.length;
     const mapPickActive = Boolean(view.mapPickActive);
     const hidden = count === 0 || mapPickActive;
-    if (hidden || !view.open) this.forgetInfoFocus();
+    if (hidden || !view.open) {
+      this.forgetInfoFocus();
+      this.setFullScreen(false);
+    }
 
     this.root.hidden = hidden;
     this.root.classList.toggle("comparison-panel--expanded", !hidden && view.open);
@@ -596,6 +616,28 @@ export class ComparisonPanel {
     }
   }
 
+  /**
+   * Fill the window, or go back. This is a layout, because iPhones don't let
+   * a page use the browser's own full screen.
+   */
+  private setFullScreen(on: boolean): void {
+    if (on === this.fullScreen) return;
+    this.fullScreen = on;
+    this.root.classList.toggle("comparison-panel--full", on);
+    this.fullBtn.textContent = on ? "Exit full screen" : "Full screen";
+    // Keep focus and screen readers off everything this now covers. Notes and
+    // menus still work, as they open outside the app's own element.
+    for (const other of this.root.parentElement?.children ?? []) {
+      if (other !== this.root) other.toggleAttribute("inert", on);
+    }
+  }
+
+  private exitFullScreen(): void {
+    this.setFullScreen(false);
+    this.fullBtn.focus({ preventScroll: true });
+    this.handlers.onExitFullScreen?.();
+  }
+
   private restoreTableFocus(
     focusAction:
       | { readonly kind: "remove"; readonly index: number }
@@ -635,6 +677,7 @@ export class ComparisonPanel {
   }
 
   public dispose(): void {
+    this.setFullScreen(false);
     this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
     window.removeEventListener("pointerdown", this.forgetInfoFocus, true);
@@ -743,6 +786,7 @@ export class ComparisonPanel {
         if (document.activeElement === selectBtn) {
           this.pendingFocus = { kind: "select", hexId: entry.hexId };
         }
+        this.setFullScreen(false);
         this.handlers.onSelectHex(entry.hexId);
       });
 
