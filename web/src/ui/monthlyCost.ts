@@ -204,9 +204,10 @@ export function getRailFareGbp(
 
 /**
  * Price a day return with a railcard for a trip on one National Rail train, or
- * return null when no such ticket could beat pay as you go. Tickets are always
- * valid on a direct train, but not on every route with a change, such as from
- * Bickley to London Bridge via Petts Wood.
+ * return null when there is none to trust or none could beat pay as you go. The
+ * trip can end in Zone 1 or cross it. Tickets are always valid on a direct
+ * train, but not on every route with a change, such as from Bickley to London
+ * Bridge via Petts Wood.
  */
 function getRailcardReturnGbp(
   journeys: readonly { readonly rides: readonly RailRide[] }[],
@@ -221,6 +222,8 @@ function getRailcardReturnGbp(
     found.stops.map((stop) => getFareZone(stop)!),
     found.fares.peak,
   );
+  // The table covers only trips that use Zone 1. Pay as you go beats the
+  // minimum on all the others today, so this matters only if fares change.
   return low === 1 ? (RAILCARD_RETURNS_GBP[high] ?? null) : null;
 }
 

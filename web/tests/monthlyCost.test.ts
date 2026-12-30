@@ -953,6 +953,11 @@ describe("off-peak fares and railcards", () => {
     expect(price(withBus, 1).note).toBe(
       "Anytime Day Return, Zones 1-6 + bus with railcard",
     );
+    // With the bus, five days cost less on a Travelcard.
+    expect(price(withBus, 5).gbp).toBe(313.4);
+    // Direct trains across London cost the same as those into it.
+    const acrossLondon = [train("Mill Hill Broadway", "East Croydon", ["Farringdon"])];
+    expect(price(acrossLondon, 3).gbp).toBe(156);
   });
 
   it("keeps pay as you go where a day return costs more or is not allowed", () => {
