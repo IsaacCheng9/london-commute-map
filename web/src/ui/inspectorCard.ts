@@ -1,4 +1,5 @@
 import { explain, notes, airReading, lineNote } from "./figureInfo";
+import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
 import {
@@ -927,6 +928,28 @@ export class HexInspectorCard {
         label: "Air Quality",
         note: notes.air,
         value: [no2 && "NO\u2082 " + no2, pm25 && "PM2.5 " + pm25].filter(Boolean).join(" \u00b7 "),
+      });
+    }
+
+    // Older data files leave these out. Say so when only this area is unknown.
+    if (neighbourhood.noiseDb !== undefined) {
+      const noise = noiseReading(neighbourhood.noiseDb);
+      rows.push({
+        key: "noise",
+        label: "Road & Rail Noise",
+        note: noiseNote,
+        value: noise
+          ? `${noise.band} (${noise.text}) \u00b7 excludes aircraft`
+          : "Unavailable",
+      });
+    }
+    if (neighbourhood.floodPct !== undefined) {
+      const flood = floodReading(neighbourhood.floodPct);
+      rows.push({
+        key: "flood",
+        label: "Flood Risk",
+        note: floodNote,
+        value: flood ? `${flood.band} (${flood.text})` : "Unavailable",
       });
     }
 

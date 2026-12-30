@@ -391,6 +391,10 @@ export interface NeighbourhoodSummary {
   readonly pm25Ugm3?: number;
   /** Null when ONS has no figure here; omitted when the snapshot has none. */
   readonly boroughRentTrend?: RentTrend | null;
+  /** Typical road and rail noise. Null means unknown for this area. */
+  readonly noiseDb?: number | null;
+  /** Share of land at risk of flooding. Null means unknown for this area. */
+  readonly floodPct?: number | null;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { explain, notes, airReading } from "./figureInfo";
+import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import { GATWICK_ESTIMATE_NOTE, isAtGatwick } from "../worker/gatwick";
 import {
@@ -1329,6 +1330,40 @@ export class ComparisonPanel {
               : (giga ?? mbps ?? "\u2014");
           main.textContent = `${broadbandPart} \u00b7 ${no2 ?? "\u2014"}`;
         }
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
+    if (entries.some(({ exp }) => exp?.neighbourhood?.noiseDb !== undefined)) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "noise-flood";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "Road & rail noise / Flood risk";
+      explain(labelTh, `${noiseNote} Flood risk: ${floodNote}`);
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        const noise = noiseReading(exp?.neighbourhood?.noiseDb);
+        const flood = floodReading(exp?.neighbourhood?.floodPct);
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+        } else {
+          main.textContent =
+            noise || flood
+              ? `${noise?.band ?? "\u2014"} / ${flood?.band ?? "\u2014"}`
+              : "Unavailable";
+        }
+        main.classList.toggle("is-muted", !noise && !flood);
         td.append(main);
         tr.append(td);
       }

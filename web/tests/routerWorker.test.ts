@@ -7183,6 +7183,24 @@ describe("routerWorker message handler", () => {
         schoolWalkMins: blank,
       }).getAreaFigures(),
     ).toBeUndefined();
+
+    // Tell an unknown area apart from a file without noise and flood risk.
+    const explain = (h3: string, patch: Partial<NeighbourhoodSnapshot>) =>
+      new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        { ...bundle, neighbourhood: { ...bundle.neighbourhood!, ...patch } },
+      ).explainHex(h3, "p90", "morning", pinA, null).neighbourhood;
+    const v4 = { noiseDb: minutes(57), floodPct: minutes(0) };
+    expect(explain(homeHex, v4)).toMatchObject({ noiseDb: 57, floodPct: 0 });
+    expect(explain(otherHex, v4)).toMatchObject({
+      noiseDb: null,
+      floodPct: null,
+    });
+    expect(explain(homeHex, {})).not.toHaveProperty("noiseDb");
+    expect(explain(homeHex, {})).not.toHaveProperty("floodPct");
   });
 
   it("gives demo areas consistent school choices, some without a match", () => {
