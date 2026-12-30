@@ -595,9 +595,10 @@ export class WasmEngine {
         }
       }
     }
-    // Choose one canonical entrance hex per rail station independent of active
-    // access mode by minimising (walkMins, cycleMins, h3Index), using cycle
-    // times solely to break ties between walk hexes.
+    // Place each rail station in the hex that the snapshot gives, if there is a
+    // walk to it. Older snapshots give none, but made that hex the closest, so
+    // choose one by minimising (walkMins, cycleMins, h3Index), using cycle times
+    // solely to break ties between walk hexes.
     for (let stop = 0; stop < walks.header.numStations; stop++) {
       const rawName = this.stopNames.get(stop);
       const stopName = rawName?.trim();
@@ -612,10 +613,12 @@ export class WasmEngine {
         const h3 = walks.hexH3Indices[walks.edgeHexIds[i]!];
         if (!h3) continue;
         const walk = walks.edgeWalkMins[i]!;
-        if (walk < minWalk) {
+        const isOwn = h3 === snapshots.manifest?.stationAreas?.[stop];
+        if (isOwn || walk < minWalk) {
           minWalk = walk;
           tiedH3.length = 0;
           tiedH3.push(h3);
+          if (isOwn) break;
         } else if (walk === minWalk) {
           tiedH3.push(h3);
         }

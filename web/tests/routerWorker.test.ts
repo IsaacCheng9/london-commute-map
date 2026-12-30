@@ -6115,6 +6115,74 @@ describe("routerWorker message handler", () => {
     }
   });
 
+  it("places a rail station in the area the snapshot gives, even when a neighbour is closer", () => {
+    const base = makeMockBundle();
+    const [lat, lng] = cellToLatLng(first);
+    const place = (stationAreas?: string[], walkMins = [3, 15]) => {
+      const router = {
+        num_stops: () => 1,
+        num_hexes: () => 2,
+        stop_name: () => "Whyteleafe",
+        load_cycles: vi.fn(),
+        has_cycles: () => false,
+        hex_h3_indices_for_access: () =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        query_isochrone_with_access: () => ({
+          num_hexes: 2,
+          scheduled_mins: [20, 24],
+          p50_mins: [22, 26],
+          p90_mins: [26, 30],
+        }),
+        explain_hex_with_access: vi.fn(),
+      };
+      const engine = new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        {
+          ...base,
+          manifest: {
+            schemaVersion: 1,
+            snapshotId: "2026-12-30",
+            builtAtUtc: "2026-12-30T00:00:00Z",
+            modes: ["National Rail"],
+            coverageNote: "Test",
+            stations: 1,
+            hexes: 2,
+            delayProfiles: 0,
+            ...(stationAreas ? { stationAreas } : {}),
+          },
+          walks: {
+            header: { ...base.walks.header, numHexes: 2, numStations: 1, numEdges: 2 },
+            hexH3Indices: [first, second],
+            stationEdgeOffsets: new Uint32Array([0, 2]),
+            edgeHexIds: new Uint16Array([0, 1]),
+            edgeWalkMins: new Uint8Array(walkMins),
+          },
+        },
+      );
+      const { cells } = engine.computeIsochrone({
+        requestId: 1,
+        mode: "p90",
+        trip: "morning",
+        pinA: { lat, lng, label: "Workplace" },
+        pinB: null,
+        maxCutoffMins: 60,
+      });
+      expect(cells.map((cell) => cell.nearestStationMins)).toEqual(walkMins);
+      return cells.map((cell) => cell.coLocatedStations);
+    };
+    const station = (mins: number) => [{ id: "0", name: "Whyteleafe", mins }];
+
+    expect(place([second])).toEqual([undefined, station(15)]);
+    expect(place([first], [15, 3])).toEqual([station(15), undefined]);
+    // Use the shortest walk for an older snapshot, or an area out of reach.
+    expect(place()).toEqual([station(3), undefined]);
+    expect(place(["89194e699d7ffff"])).toEqual([station(3), undefined]);
+    expect(place([])).toEqual([station(3), undefined]);
+  });
+
   it("resolves a rail station with tied 0-min walk hexes to its canonical 0-min cycle hex across walk, cycle, and both", () => {
     const base = makeMockBundle();
     // Station 0 ("Brixton") has walk [0, 0] and cycle [2, 0] across [first, second].

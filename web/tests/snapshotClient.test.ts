@@ -2669,6 +2669,17 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     ).toThrow(/flood_pct/);
   });
 
+  it("reads station areas and ignores malformed ones without rejecting the manifest", () => {
+    const parse = (stationAreas: unknown) =>
+      parseSnapshotManifest({ ...validManifestInput, stationAreas });
+    const areas = ["89194ad32abffff", "89194ad30cfffff"];
+
+    expect(parse(areas).stationAreas).toEqual(areas);
+    for (const bad of [undefined, null, "89194ad32abffff", {}]) {
+      expect("stationAreas" in parse(bad)).toBe(false);
+    }
+  });
+
   it("reads borough rent trends and ignores malformed ones without rejecting the manifest", () => {
     const camden = { oneYearPct: 3.9, fiveYearPct: 39.1 };
     const parse = (rentTrends: unknown) =>
