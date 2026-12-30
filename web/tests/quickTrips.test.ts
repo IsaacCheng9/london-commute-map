@@ -920,12 +920,13 @@ describe("quick trips in the app", () => {
       press(hexA);
       await answerAll("QUICK_TRIPS");
       const waiting = requests.splice(0);
+      const first = el("#inspector-card").textContent;
       press(hexB);
-      expect(el("#inspector-card").hidden).toBe(true);
       // The worker finishes timing the first area before it sees the second.
       requests.unshift(...waiting);
       await answerAll("EXPLAIN_HEX");
-      expect(el("#inspector-card").hidden).toBe(true);
+      // Until then, the first area keeps its own name and figures.
+      expect(el("#inspector-card").textContent).toBe(first);
       await answerAll("QUICK_TRIPS");
       expect(line()).toBe(timing);
       await answerAll();
@@ -1073,6 +1074,153 @@ describe("quick trips in the app", () => {
       expect(await openArea(hexB)).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
       expect(cells("saturday-home")).toEqual([minutes]);
       expect(line()).toMatch(/^Soho/);
+    });
+  });
+
+  describe("while the worker is busy", () => {
+    const card = () => el("#inspector-card");
+    const title = () => el(".inspector-card__title").textContent;
+    const minutes = () =>
+      all(".horizon-stat__value").map((stat) => stat.textContent);
+    const rent = () => el(".housing-metric__value").textContent;
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const press = (h3Index: string) => {
+      clickedHex = h3Index;
+      mapListeners.get("click")!({
+        point: { x: 1, y: 1 },
+        lngLat: { lat: 51.5, lng: -0.1 },
+      });
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("opens an area with the map's figures, then adds the rest", async () => {
+      await start();
+      press(hexA);
+      await wait(60);
+      expect(card().hidden).toBe(false);
+      expect(card().getAttribute("aria-busy")).toBe("true");
+      expect(title()).toBe("Loading\u2026");
+      // Say nothing about what is not known, rather than that it is missing.
+      expect(card().textContent).not.toMatch(/No |not available|Unavailable/);
+      const early = [minutes(), rent()];
+      const lineOf = (key: string) =>
+        el(`[data-section="${key}"] .fold__line`).textContent!;
+      const known = lineOf("cost").replace("Loading\u2026", "");
+      expect(known).toMatch(/^Rent \u00a3[\d,]+ \u00b7 $/);
+      const reliability = lineOf("reliability");
+      const sections = () => all("[data-section]").map((s) => s.dataset.section);
+      const order = sections();
+      el(".inspector-card__close").focus();
+
+      await answerAll();
+      expect(card().getAttribute("aria-busy")).toBe("false");
+      expect(card().textContent).not.toContain("Loading");
+      expect([minutes(), rent()]).toEqual(early);
+      expect(lineOf("cost").startsWith(known)).toBe(true);
+      expect(lineOf("reliability")).toBe(reliability);
+      expect(sections()).toEqual(order);
+      expect(document.activeElement).toBe(el(".inspector-card__close"));
+    });
+
+    it("draws an area once when its details arrive quickly", async () => {
+      await start();
+      press(hexA);
+      await wait(40);
+      expect(card().hidden).toBe(true);
+      await answerAll();
+      const drawn = el(".inspector-card__title");
+      expect(card().getAttribute("aria-busy")).toBe("false");
+      await wait(500);
+      expect(el(".inspector-card__title")).toBe(drawn);
+    });
+
+    it("never mixes areas after quick clicks", async () => {
+      await start();
+      await openArea(hexA);
+      const [a, aTitle] = [minutes(), title()];
+      press(hexB);
+      const [late] = requests.splice(0);
+      expect([minutes(), title()]).toEqual([a, aTitle]);
+      await wait(60);
+      const b = minutes();
+      expect(b).not.toEqual(a);
+      expect(title()).toBe("Loading\u2026");
+      press(hexC);
+      const last = requests.splice(0);
+      // The area before last answers after the last one was pressed.
+      requests.push(late!);
+      await answerAll();
+      expect(minutes()).toEqual(b);
+      requests.push(...last);
+      await answerAll();
+      expect(minutes()).not.toEqual(b);
+      const shown = card().textContent;
+      await wait(500);
+      expect(card().textContent).toBe(shown);
+    });
+
+    it("stays closed when closed before the details arrive", async () => {
+      await start();
+      press(hexA);
+      await wait(60);
+      el(".inspector-card__close").click();
+      await answerAll();
+      await wait(500);
+      expect(card().hidden).toBe(true);
+      press(hexA);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await wait(500);
+      expect(card().hidden).toBe(true);
+    });
+
+    it("follows a change of bedrooms and pins while loading", async () => {
+      await start();
+      press(hexA);
+      await wait(60);
+      const before = rent();
+      all(".control-panel button")
+        .find((button) => button.textContent === "3-bed")!
+        .click();
+      expect(rent()).not.toBe(before);
+      expect(title()).toBe("Loading\u2026");
+      const early = rent();
+      el(".inspector-card__compare").click();
+      expect(el(".inspector-card__compare").textContent).toContain("Pinned");
+      await answerAll();
+      expect(rent()).toBe(early);
+      expect(el(".inspector-card__compare").textContent).toContain("Pinned");
+    });
+
+    it("hides an unfinished area when buses change the map", async () => {
+      await start(`?hex=${hexA}`);
+      const first = title();
+      press(hexB);
+      await reply({ type: "BUSES_READY", available: true });
+      // The first area must not stay up while the second is selected.
+      expect(card().hidden).toBe(true);
+      await wait(500);
+      expect(card().hidden).toBe(true);
+      await answerAll();
+      expect(title()).not.toBe(first);
+      expect(card().getAttribute("aria-busy")).toBe("false");
+
+      // Keep the selected area, so that keys pressed in it are not lost.
+      press(hexC);
+      await wait(60);
+      const [late] = requests.splice(0);
+      const field = el("#listing-rent");
+      await reply({ type: "BUSES_READY", available: true });
+      requests.unshift(late!);
+      await answerAll("EXPLAIN_HEX");
+      expect(card().hidden).toBe(false);
+      await answerAll();
+      expect(card().hidden).toBe(false);
+      expect(title()).not.toBe("Loading\u2026");
+      expect(el("#listing-rent")).toBe(field);
     });
   });
 

@@ -959,6 +959,17 @@ body {
   display: none;
 }
 
+/* Say so only when loading takes long enough to notice. */
+.loading-mark {
+  animation: loading-mark 0.1s 0.1s both;
+}
+
+@keyframes loading-mark {
+  from {
+    opacity: 0;
+  }
+}
+
 .fold__body {
   display: grid;
   gap: 8px;
@@ -1406,6 +1417,10 @@ body {
   margin-top: 3px;
   font-size: 0.72rem;
   color: var(--ink-secondary);
+}
+
+.inspector-card__meta > .is-line {
+  flex-basis: 100%;
 }
 
 .inspector-card__area {

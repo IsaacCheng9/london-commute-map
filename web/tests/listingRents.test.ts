@@ -400,17 +400,22 @@ describe("a listing's rent in the app", () => {
     await start(`?hex=${hexA}`);
     addButton().click();
     input().value = "165";
-    let hidden = false;
+    // Keys pressed while the field is off the page would be lost.
     const card = el("#inspector-card");
-    const watch = new MutationObserver(() => {
-      if (card.hidden) hidden = true;
+    let kept = true;
+    const watch = new MutationObserver((changes) => {
+      const gone = changes.flatMap((change) => [...change.removedNodes]);
+      if (card.hidden || gone.some((node) => node.contains(input()))) {
+        kept = false;
+      }
     });
-    watch.observe(card, { attributes: true });
+    watch.observe(card, { attributes: true, childList: true, subtree: true });
+    const title = el(".inspector-card__title");
     const data = { type: "BUSES_READY", available: true };
     port.dispatchEvent(new MessageEvent("message", { data }));
     await answerAll();
-    expect(hidden).toBe(true);
-    expect(card.hidden).toBe(false);
+    expect(title.isConnected).toBe(false);
+    expect(kept).toBe(true);
     expect(readListingRents()).toEqual({});
     expect(input().value).toBe("165");
     expect(document.activeElement).toBe(input());

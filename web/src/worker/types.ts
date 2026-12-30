@@ -612,6 +612,8 @@ export interface HexExplanation {
   readonly medianRent3BedGbp?: number;
   /** Rent the user entered for a listing here. The worker never sets it. */
   readonly listingRentGbp?: number;
+  /** Set while only the map's own figures are known. The worker never does. */
+  readonly loading?: boolean;
   readonly medianPriceKGbp: number;
   readonly priceSalesCount?: number;
   readonly lastSoldDays?: number;

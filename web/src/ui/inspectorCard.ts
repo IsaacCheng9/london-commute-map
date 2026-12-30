@@ -199,6 +199,8 @@ function describeRoute(legs: readonly RouteLeg[], walkMins?: number): string {
   return rides.join(", then ") || "Walk all the way";
 }
 
+const LOADING = "Loading\u2026";
+
 function formatMinutes(value: number | null): string {
   return value === null ? "Unreachable" : `${value} min`;
 }
@@ -437,10 +439,13 @@ export class HexInspectorCard {
     const homebound = isHomebound(trip);
     const demo = engine === "demo";
     const activeEl = document.activeElement;
-    const restoreCompareFocus =
-      activeEl instanceof HTMLElement &&
-      this.root.contains(activeEl) &&
-      activeEl.classList.contains("inspector-card__compare");
+    const loading = explanation.loading === true;
+    const opening = this.root.hidden;
+    const focusedControl = [
+      ".inspector-card__compare",
+      ".inspector-card__close",
+      ".home-line > .home-link",
+    ].find((selector) => this.root.querySelector(selector) === activeEl);
     const focusedSection = this.root.querySelector<HTMLElement>(
       ".fold:has(> .fold__summary:focus)",
     )?.dataset.section;
@@ -448,7 +453,6 @@ export class HexInspectorCard {
     this.root.hidden = false;
     if (this.h3Index !== explanation.h3Index) {
       this.rentFocus = undefined;
-      this.body.scrollTop = 0;
     }
     const { h3Index } = explanation;
     // Do this before moving on, as it can still save the last area's rent.
@@ -463,7 +467,9 @@ export class HexInspectorCard {
     titleBlock.className = "inspector-card__heading";
     const title = document.createElement("h2");
     title.className = "inspector-card__title";
-    title.textContent = explanation.bestStationName ?? "No route available";
+    title.textContent = loading
+      ? LOADING
+      : (explanation.bestStationName ?? "No route available");
 
     const meta = document.createElement("div");
     meta.className = "inspector-card__meta";
@@ -530,6 +536,11 @@ export class HexInspectorCard {
     setHomeBtn.textContent = "Set as home";
     setHomeBtn.title =
       "Compare other areas with this one. Kept only in this browser.";
+    if (loading) {
+      title.classList.add("loading-mark");
+      // Hold the space of the two lines that most areas have here.
+      meta.innerHTML = '<span class="is-line">\u00a0</span>'.repeat(2);
+    }
     titleBlock.append(title, meta);
 
     const actions = document.createElement("div");
@@ -650,13 +661,15 @@ export class HexInspectorCard {
     });
     this.redrawHome = () => {
       const area = withListingRent(explanation, this.listingRents);
-      const result = describeHome(area, this.homeView, {
+      const { home, homeDetails } = this.homeView;
+      const homeView = loading ? { home } : { home, homeDetails };
+      const result = describeHome(area, homeView, {
         mode: activeMode,
         rentBedrooms,
         twoWorkplaces: pinB !== null,
         travel: { ...this.travelOptions, times: resolvedTimes, homebound },
       });
-      setHomeBtn.hidden = result !== null || !this.homeActions;
+      setHomeBtn.hidden = result !== null || !this.homeActions || loading;
       homeLine.hidden = result === null;
       homeText!.textContent = result?.line ?? "";
       homeNote!.textContent = result?.typical ?? "";
@@ -722,12 +735,14 @@ export class HexInspectorCard {
 
     const costTrip = { times: resolvedTimes, homebound };
     const drawCosts = () =>
-      this.renderMonthlyCostSection(
-        explanation,
-        pinB !== null,
-        costTrip,
-        housingSection,
-      );
+      loading
+        ? this.loadingFold("cost", "Monthly cost", "", housingSection)
+        : this.renderMonthlyCostSection(
+            explanation,
+            pinB !== null,
+            costTrip,
+            housingSection,
+          );
     let costSection = drawCosts();
     // Change only the words, so a click that commits a rent lands.
     this.redrawRent = () => {
@@ -873,32 +888,51 @@ export class HexInspectorCard {
     const hasCrowding = !demo && modes.length > 0;
     const journeyTitle = `Journey ${homebound ? "from" : "to"} ${pinA.label}`;
 
+    const reliabilityLine =
+      p90Mins === null || scheduledMins === null
+        ? "No delay estimate"
+        : `A bad day (P90) adds ${Math.max(0, p90Mins - scheduledMins)} min`;
+    const journeysTitle = pinB ? "Journeys" : journeyTitle;
+    const sections = loading
+      ? [
+          this.loadingListings(),
+          this.loadingFold("journey", journeysTitle),
+          this.loadingFold("reliability", "Reliability", reliabilityLine),
+          this.loadingFold("neighbourhood", "Neighbourhood"),
+          this.loadingFold("crime", "Crime"),
+          this.loadingFold(
+            "quick-trips",
+            formatQuickTripLabel("Quick Trips", activeMode),
+          ),
+        ]
+      : [
+          listingsSection ?? "",
+          this.fold("journey", journeysTitle, {
+            line: journeyLine,
+            note: [lineNote(modes), hasCrowding ? crowdingNote : ""]
+              .filter(Boolean)
+              .join("\n\n"),
+            content: [
+              hasCrowding ? buildCrowdingLine(explanation) : "",
+              ...journeys,
+            ],
+          }),
+          this.fold("reliability", "Reliability", {
+            line: reliabilityLine,
+            value: demo ? "Illustrative" : "",
+            content: [driverSection],
+          }),
+          neighbourhoodSection ?? "",
+          crimeSection ?? "",
+          quickTripsSection ?? "",
+        ];
+
     const rentField = this.listingRent.root;
     for (const old of [...this.body.children]) {
       if (old !== rentField) old.remove();
     }
     rentField.before(horizonSection, homeLine, costSection);
-    rentField.after(
-      listingsSection ?? "",
-      this.fold("journey", pinB ? "Journeys" : journeyTitle, {
-        line: journeyLine,
-        note: [lineNote(modes), hasCrowding ? crowdingNote : ""]
-          .filter(Boolean)
-          .join("\n\n"),
-        content: [hasCrowding ? buildCrowdingLine(explanation) : "", ...journeys],
-      }),
-      this.fold("reliability", "Reliability", {
-        line:
-          p90Mins === null || scheduledMins === null
-            ? "No delay estimate"
-            : `A bad day (P90) adds ${Math.max(0, p90Mins - scheduledMins)} min`,
-        value: demo ? "Illustrative" : "",
-        content: [driverSection],
-      }),
-      neighbourhoodSection ?? "",
-      crimeSection ?? "",
-      quickTripsSection ?? "",
-    );
+    rentField.after(...sections);
 
     for (const old of [...this.root.children]) {
       // Moving the handle would take keyboard focus off it.
@@ -906,17 +940,15 @@ export class HexInspectorCard {
     }
     if (!this.body.isConnected) this.root.append(this.handleBar, this.body);
     this.body.before(header);
+    this.root.setAttribute("aria-busy", String(loading));
+    // Start at the top, but stay put when moving from one area to another.
+    if (opening) this.root.scrollTop = this.body.scrollTop = 0;
     this.showPlaces();
     this.syncJourneyStatus();
-    if (restoreCompareFocus) {
-      const nextCompareBtn = this.root.querySelector<HTMLButtonElement>(
-        ".inspector-card__compare",
-      );
-      if (nextCompareBtn && !nextCompareBtn.disabled) {
-        nextCompareBtn.focus();
-      } else {
-        closeBtn.focus();
-      }
+    if (focusedControl) {
+      const next = this.root.querySelector<HTMLButtonElement>(focusedControl);
+      const usable = next && !next.disabled && !next.closest("[hidden]");
+      (usable ? next : closeBtn).focus({ preventScroll: true });
     } else if (this.rentFocus && document.activeElement === document.body) {
       // Buses can arrive and draw the area again while someone is typing.
       this.rentFocus.focus({ preventScroll: true });
@@ -928,6 +960,41 @@ export class HexInspectorCard {
         ?.focus({ preventScroll: true });
     }
     this.rentFocus = undefined;
+  }
+
+  /** Name a section that is still loading, open or closed as it will be. */
+  private loadingFold(
+    key: string,
+    title: string,
+    line = LOADING,
+    ...known: readonly HTMLElement[]
+  ): HTMLDetailsElement {
+    const text = document.createElement("p");
+    text.className = "snap-caption loading-mark";
+    text.textContent = LOADING;
+    const fold = this.fold(key, title, {
+      line,
+      content: [...known, text],
+    });
+    if (line === LOADING) {
+      fold.querySelector(".fold__line")!.classList.add("loading-mark");
+    }
+    // Hold the space the last area took, so the sections below stay still.
+    const body = `[data-section="${key}"] > .fold__body`;
+    const last = this.root.querySelector<HTMLElement>(body)?.offsetHeight;
+    if (last) {
+      fold.querySelector<HTMLElement>(".fold__body")!.style.minHeight =
+        `${last}px`;
+    }
+    return fold;
+  }
+
+  /** Hold the space of the listing links, which need the postcode area. */
+  private loadingListings(): HTMLElement {
+    const section = document.createElement("section");
+    section.className = "inspector-section inspector-listings";
+    section.innerHTML = `<span class="inspector-listings__label">Listings</span><span class="listing-pill" style="visibility: hidden">\u00a0</span>`;
+    return section;
   }
 
   /** List the council tax and travel, with the rent, under Monthly cost. */
@@ -1027,6 +1094,10 @@ export class HexInspectorCard {
         ? `no ${label.toLowerCase()} figure`
         : `${label} ${formatMonthlyGbp(gbp).replace("/mo", "")}`,
     );
+    if (explanation.loading) {
+      // Only the rent is known yet. Hold the space of the total beside it.
+      return ["Monthly cost", "\u00a0", `${parts[0]} \u00b7 ${LOADING}`];
+    }
     return [
       total?.complete === false ? "Partial monthly cost" : "Monthly cost",
       total ? formatMonthlyGbp(total.gbp) : "No total",
