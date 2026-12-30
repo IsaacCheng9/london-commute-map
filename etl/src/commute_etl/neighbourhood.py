@@ -42,6 +42,14 @@ from commute_etl.housing_prep import (
     download_file,
 )
 from commute_etl.noise_flood import load_noise_flood
+from commute_etl.places import (
+    PLACE_COLUMNS,
+    SCHOOL_PHASES,
+    Place,
+    clean_name,
+    osm_place,
+    serialize_places,
+)
 from commute_etl.rents import (
     H3_RESOLUTION,
     U16_MAX,
@@ -428,18 +436,19 @@ class ParkPolygon:
     max_lon: float
     outer_ring: tuple[tuple[float, float], ...]
     inner_rings: tuple[tuple[tuple[float, float], ...], ...]
+    place: Place
 
 
 @dataclass(frozen=True, slots=True)
 class OsmAmenities:
-    """Extracted OSM amenity point sets and major park polygons."""
+    """Extracted OSM amenities and major parks, with park edge points."""
 
-    park_points: tuple[tuple[float, float], ...]
+    park_points: tuple[tuple[float, float, Place], ...]
     park_polygons: tuple[ParkPolygon, ...]
-    supermarket_points: tuple[tuple[float, float], ...]
-    gym_points: tuple[tuple[float, float], ...]
-    gp_points: tuple[tuple[float, float], ...] = ()
-    hospital_points: tuple[tuple[float, float], ...] = ()
+    supermarkets: tuple[Place, ...]
+    gyms: tuple[Place, ...]
+    gps: tuple[Place, ...] = ()
+    hospitals: tuple[Place, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1366,6 +1375,31 @@ def _point_in_ring(lat: float, lon: float, ring: Sequence[tuple[float, float]]) 
     return inside
 
 
+def _park_pin(
+    ring: Sequence[tuple[float, float]], holes: Iterable[Sequence[tuple[float, float]]]
+) -> tuple[float, float]:
+    """Return a point inside a park, near the middle of its height.
+
+    Cross the park from west to east halfway up, and take the middle of the
+    widest stretch, because the centre of a curved park, or of one with
+    holes, can be outside it.
+    """
+    lats = [point[0] for point in ring]
+    lat = (min(lats) + max(lats)) / 2
+    crossings = sorted(
+        x1 + (lat - y1) * (x2 - x1) / (y2 - y1)
+        for edge in (ring, *holes)
+        for (y1, x1), (y2, x2) in zip(edge, (*edge[1:], edge[0]), strict=True)
+        if (y2 > lat) != (y1 > lat)
+    )
+    # Each pair of crossings enters the park and then leaves it.
+    west, east = max(
+        zip(crossings[::2], crossings[1::2], strict=True),
+        key=lambda pair: pair[1] - pair[0],
+    )
+    return lat, (west + east) / 2
+
+
 def _is_gym_tags(tags: Any) -> bool:
     """Return True when OSM tags describe a gym or fitness centre."""
     leisure = tags.get("leisure")
@@ -1414,26 +1448,34 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
 
     def __init__(self) -> None:
         super().__init__()
-        self.park_points: list[tuple[float, float]] = []
+        self.park_points: list[tuple[float, float, Place]] = []
         self.park_polygons: list[ParkPolygon] = []
-        self.supermarket_points: list[tuple[float, float]] = []
-        self.gym_points: list[tuple[float, float]] = []
-        self.gp_points: list[tuple[float, float]] = []
-        self.hospital_points: list[tuple[float, float]] = []
+        self.supermarkets: list[Place] = []
+        self.gyms: list[Place] = []
+        self.gps: list[Place] = []
+        self.hospitals: list[Place] = []
 
     def node(self, osm_node: Any) -> None:
         """Collect supermarket, gym, GP surgery/clinic, and hospital nodes."""
         if not osm_node.location.valid():
             return
-        point = (float(osm_node.location.lat), float(osm_node.location.lon))
-        if osm_node.tags.get("shop") == "supermarket":
-            self.supermarket_points.append(point)
-        if _is_gym_tags(osm_node.tags):
-            self.gym_points.append(point)
-        if _is_gp_tags(osm_node.tags):
-            self.gp_points.append(point)
-        if _is_hospital_tags(osm_node.tags):
-            self.hospital_points.append(point)
+        is_super = osm_node.tags.get("shop") == "supermarket"
+        is_gym = _is_gym_tags(osm_node.tags)
+        is_gp = _is_gp_tags(osm_node.tags)
+        is_hospital = _is_hospital_tags(osm_node.tags)
+        # Skip the slower name tidying for almost every node on the map.
+        if not (is_super or is_gym or is_gp or is_hospital):
+            return
+        location = osm_node.location
+        place = osm_place(float(location.lat), float(location.lon), osm_node.tags)
+        if is_super:
+            self.supermarkets.append(place)
+        if is_gym:
+            self.gyms.append(place)
+        if is_gp:
+            self.gps.append(place)
+        if is_hospital:
+            self.hospitals.append(place)
 
     def area(self, osm_area: Any) -> None:
         """Collect park polygons and supermarket, gym, GP, hospital areas."""
@@ -1477,11 +1519,14 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
             return
         if is_park and net_area >= PARK_MIN_AREA_M2:
             for ring, inner_rings in ring_groups:
-                self.park_points.extend(_sample_ring_points(ring))
-                for hole in inner_rings:
-                    self.park_points.extend(_sample_ring_points(hole))
                 lats = [point[0] for point in ring]
                 lons = [point[1] for point in ring]
+                pin = _park_pin(ring, inner_rings)
+                place = osm_place(*pin, osm_area.tags, is_park=True)
+                for edge in (ring, *inner_rings):
+                    self.park_points.extend(
+                        (*point, place) for point in _sample_ring_points(edge)
+                    )
                 self.park_polygons.append(
                     ParkPolygon(
                         min_lat=min(lats),
@@ -1490,6 +1535,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                         max_lon=max(lons),
                         outer_ring=tuple(ring),
                         inner_rings=tuple(tuple(hole) for hole in inner_rings),
+                        place=place,
                     )
                 )
         if is_super or is_gym or is_gp or is_hospital:
@@ -1499,18 +1545,19 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                 if len(first_outer) > 1 and first_outer[0] == first_outer[-1]
                 else first_outer
             )
-            centroid = (
+            centroid = osm_place(
                 sum(point[0] for point in core) / len(core),
                 sum(point[1] for point in core) / len(core),
+                osm_area.tags,
             )
             if is_super:
-                self.supermarket_points.append(centroid)
+                self.supermarkets.append(centroid)
             if is_gym:
-                self.gym_points.append(centroid)
+                self.gyms.append(centroid)
             if is_gp:
-                self.gp_points.append(centroid)
+                self.gps.append(centroid)
             if is_hospital:
-                self.hospital_points.append(centroid)
+                self.hospitals.append(centroid)
 
 
 def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
@@ -1540,10 +1587,10 @@ def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
     return OsmAmenities(
         tuple(handler.park_points),
         tuple(handler.park_polygons),
-        tuple(handler.supermarket_points),
-        tuple(handler.gym_points),
-        tuple(dict.fromkeys(handler.gp_points)),
-        tuple(dict.fromkeys(handler.hospital_points)),
+        tuple(handler.supermarkets),
+        tuple(handler.gyms),
+        tuple(dict.fromkeys(handler.gps)),
+        tuple(dict.fromkeys(handler.hospitals)),
     )
 
 
@@ -1624,7 +1671,7 @@ def _is_ofsted_outstanding(
 
 
 class OfstedSchool(NamedTuple):
-    """Location, minimum ratings met, and type of a state school."""
+    """Location, minimum ratings met, type, and name of a state school."""
 
     lat: float
     lon: float
@@ -1633,6 +1680,14 @@ class OfstedSchool(NamedTuple):
     expected: bool = False
     primary: bool = False
     secondary: bool = False
+    name: str = ""
+    phase: str = ""
+
+    def to_place(self) -> Place:
+        """Name the school with its phase and the minimum rating it meets."""
+        rating = 3 if self.outstanding else 2 if self.good else 1
+        phase = SCHOOL_PHASES.index(self.phase)
+        return Place(self.lat, self.lon, self.name, rating + 4 * phase)
 
 
 def _find_norm_col(norm_header: Sequence[str], candidates: Sequence[str]) -> int | None:
@@ -1709,6 +1764,7 @@ def _parse_ofsted_csv_file(
             min_age_idx = _find_norm_col(
                 norm_row, ("statutory lowest age", "statutory_lowest_age")
             )
+            name_idx = _find_norm_col(norm_row, ("school name", "school_name"))
             # Ignore the phase without ages, because Secondary alone cannot
             # tell all-through schools and sixth forms from the rest.
             if min_age_idx is None:
@@ -1734,6 +1790,7 @@ def _parse_ofsted_csv_file(
                     postcode_idx,
                     phase_idx,
                     min_age_idx,
+                    name_idx,
                 )
                 break
 
@@ -1752,6 +1809,7 @@ def _parse_ofsted_csv_file(
             postcode_idx,
             phase_idx,
             min_age_idx,
+            name_idx,
         ) = header_cols
 
         if (
@@ -1792,6 +1850,11 @@ def _parse_ofsted_csv_file(
                 int(raw_age) if raw_age.isdecimal() else _USUAL_SECONDARY_START_AGE
             )
             secondary = phase == "secondary"
+            phase_label = phase.capitalize()
+            if secondary and min_age <= _MAX_PRIMARY_START_AGE:
+                phase_label = "All-through"
+            elif secondary and min_age >= _SIXTH_FORM_START_AGE:
+                phase_label = "Sixth form"
             school = OfstedSchool(
                 math.nan,
                 math.nan,
@@ -1801,6 +1864,8 @@ def _parse_ofsted_csv_file(
                 primary=phase == "primary"
                 or (secondary and min_age <= _MAX_PRIMARY_START_AGE),
                 secondary=secondary and min_age < _SIXTH_FORM_START_AGE,
+                name=clean_name(_cell(row, name_idx)),
+                phase=phase_label if phase_label in SCHOOL_PHASES else "",
             )
 
             resolved_latlon: tuple[float, float] | None = None
@@ -2373,6 +2438,13 @@ def _build_point_grid[T](
     return grid
 
 
+def _build_place_grid(places: Iterable[Place]) -> _SpatialPointGrid[Place]:
+    """Index places by location, each carrying its own identity."""
+    return _build_point_grid(
+        ((place.lat, place.lon, place) for place in places), OSM_MAX_DIST_M
+    )
+
+
 def build_neighbourhood_table(
     *,
     target_hexes: Iterable[int],
@@ -2386,7 +2458,7 @@ def build_neighbourhood_table(
     broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
-) -> tuple[NeighbourhoodTable, dict[str, int]]:
+) -> tuple[NeighbourhoodTable, dict[str, int], dict[str, list[Place | None]]]:
     """Build an LCMN NeighbourhoodTable for target H3 Res-9 hexes.
 
     Args:
@@ -2403,7 +2475,8 @@ def build_neighbourhood_table(
         client: Optional httpx.Client for dependency injection.
 
     Returns:
-        Tuple of `(NeighbourhoodTable, coverage_stats)`.
+        Tuple of `(NeighbourhoodTable, coverage_stats, places)`, where
+        `places` gives the place behind each walking time in the table.
 
     Raises:
         FileNotFoundError: If a configured local input file does not exist.
@@ -2434,8 +2507,9 @@ def build_neighbourhood_table(
             "hospital_hexes",
         )
     }
+    nearest_places: dict[str, list[Place | None]] = {name: [] for name in PLACE_COLUMNS}
     if not sorted_hexes:
-        return NeighbourhoodTable.empty(), stats
+        return NeighbourhoodTable.empty(), stats, nearest_places
 
     postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else []
     pc_grid = _build_point_grid(
@@ -2452,28 +2526,12 @@ def build_neighbourhood_table(
     )
     amenities = extract_osm_amenities(osm_path) if osm_path is not None else None
     park_grid = _build_point_grid(
-        ((p[0], p[1], None) for p in (amenities.park_points if amenities else ())),
-        OSM_MAX_DIST_M,
+        amenities.park_points if amenities else (), OSM_MAX_DIST_M
     )
-    super_grid = _build_point_grid(
-        (
-            (p[0], p[1], None)
-            for p in (amenities.supermarket_points if amenities else ())
-        ),
-        OSM_MAX_DIST_M,
-    )
-    gym_grid = _build_point_grid(
-        ((p[0], p[1], None) for p in (amenities.gym_points if amenities else ())),
-        OSM_MAX_DIST_M,
-    )
-    gp_grid = _build_point_grid(
-        ((p[0], p[1], None) for p in (amenities.gp_points if amenities else ())),
-        OSM_MAX_DIST_M,
-    )
-    hospital_grid = _build_point_grid(
-        ((p[0], p[1], None) for p in (amenities.hospital_points if amenities else ())),
-        OSM_MAX_DIST_M,
-    )
+    super_grid = _build_place_grid(amenities.supermarkets if amenities else ())
+    gym_grid = _build_place_grid(amenities.gyms if amenities else ())
+    gp_grid = _build_place_grid(amenities.gps if amenities else ())
+    hospital_grid = _build_place_grid(amenities.hospitals if amenities else ())
     park_polys = amenities.park_polygons if amenities else ()
 
     schools = (
@@ -2483,19 +2541,15 @@ def build_neighbourhood_table(
         if ofsted_source is not None
         else []
     )
-    school_grid = _build_point_grid(
-        ((school.lat, school.lon, None) for school in schools if school.good),
-        OSM_MAX_DIST_M,
+    school_grid = _build_place_grid(
+        school.to_place() for school in schools if school.good
     )
     school_v3_grids = {
-        name: _build_point_grid(
-            (
-                (school.lat, school.lon, None)
-                for school in schools
-                if getattr(school, rating)
-                and (school_type is None or getattr(school, school_type))
-            ),
-            OSM_MAX_DIST_M,
+        name: _build_place_grid(
+            school.to_place()
+            for school in schools
+            if getattr(school, rating)
+            and (school_type is None or getattr(school, school_type))
         )
         for name, (rating, school_type) in _SCHOOL_V3_COLUMNS.items()
     }
@@ -2549,6 +2603,18 @@ def build_neighbourhood_table(
     gp_mins: list[int] = []
     hospital_mins: list[int] = []
 
+    place_layers: list[tuple[str, _SpatialPointGrid[Place], list[int], str | None]] = [
+        ("park_walk_mins", park_grid, park_mins, "park_hexes"),
+        ("supermarket_walk_mins", super_grid, supermarket_mins, "supermarket_hexes"),
+        ("gym_walk_mins", gym_grid, gym_mins, "gym_hexes"),
+        ("school_walk_mins", school_grid, school_mins, "school_hexes"),
+        ("gp_walk_mins", gp_grid, gp_mins, "gp_hexes"),
+        ("hospital_walk_mins", hospital_grid, hospital_mins, "hospital_hexes"),
+        *(
+            (name, grid, school_v3_mins[name], None)
+            for name, grid in school_v3_grids.items()
+        ),
+    ]
     for cell in sorted_hexes:
         lat, lon = h3_int.cell_to_latlng(cell)
         borough = ""
@@ -2565,41 +2631,29 @@ def build_neighbourhood_table(
         outcodes.append(outcode)
         council_tax_values.append(council_tax_gbp)
 
-        in_park = any(
-            poly.min_lat <= lat <= poly.max_lat
+        parks_here = [
+            poly.place
+            for poly in park_polys
+            if poly.min_lat <= lat <= poly.max_lat
             and poly.min_lon <= lon <= poly.max_lon
             and _point_in_ring(lat, lon, poly.outer_ring)
             and not any(_point_in_ring(lat, lon, hole) for hole in poly.inner_rings)
-            for poly in park_polys
-        )
-        if in_park:
-            park_mins.append(0)
-            stats["park_hexes"] += 1
-        elif (nearest_park := park_grid.nearest(lat, lon)) is not None:
-            park_mins.append(_distance_to_walk_mins(nearest_park[0]))
-            stats["park_hexes"] += 1
-        else:
-            park_mins.append(NO_DATA_U8)
-
-        for amenity_grid, dest_mins, stat_key in (
-            (super_grid, supermarket_mins, "supermarket_hexes"),
-            (gym_grid, gym_mins, "gym_hexes"),
-            (school_grid, school_mins, "school_hexes"),
-            (gp_grid, gp_mins, "gp_hexes"),
-            (hospital_grid, hospital_mins, "hospital_hexes"),
-        ):
-            if (nearest_amenity := amenity_grid.nearest(lat, lon)) is not None:
-                dest_mins.append(_distance_to_walk_mins(nearest_amenity[0]))
-                stats[stat_key] += 1
-            else:
-                dest_mins.append(NO_DATA_U8)
-        for name, grid in school_v3_grids.items():
-            nearest_school = grid.nearest(lat, lon)
-            school_v3_mins[name].append(
-                _distance_to_walk_mins(nearest_school[0])
-                if nearest_school is not None
+        ]
+        for column, grid, dest_mins, stat_key in place_layers:
+            nearest_place = grid.nearest(lat, lon)
+            if parks_here and column == "park_walk_mins":
+                # Prefer a name when parks overlap, such as a wood in a common.
+                named_first = max(parks_here, key=lambda place: bool(place.name))
+                nearest_place = (0.0, named_first)
+            # Take the name and the minutes from one result, so they agree.
+            nearest_places[column].append(nearest_place and nearest_place[1])
+            dest_mins.append(
+                _distance_to_walk_mins(nearest_place[0])
+                if nearest_place is not None
                 else NO_DATA_U8
             )
+            if nearest_place is not None and stat_key is not None:
+                stats[stat_key] += 1
 
         encoded_gigabit, encoded_speed = _resolve_hex_broadband(
             cell, lat, lon, broadband_index
@@ -2650,6 +2704,7 @@ def build_neighbourhood_table(
             flood_pct=tuple(flood for _, flood in noise_flood),
         ),
         stats,
+        nearest_places,
     )
 
 
@@ -2670,6 +2725,7 @@ def build_neighbourhood_snapshot(
     broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
     cache_dir: Path | None = None,
     parquet_out_path: Path | None = None,
+    places_out_path: Path | None = None,
     format_version: int | None = None,
     client: httpx.Client | None = None,
 ) -> NeighbourhoodBuildResult:
@@ -2694,6 +2750,8 @@ def build_neighbourhood_snapshot(
         broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
         cache_dir: Optional directory for caching remote downloads.
         parquet_out_path: Optional ZSTD Parquet inspection output path.
+        places_out_path: Optional path for `places.bin`, which names the place
+            behind each walking time in this exact `neighbourhood.bin`.
         format_version: Explicit LCMN format version (1-4). Defaults to 4.
         client: Optional httpx.Client for dependency injection.
 
@@ -2728,6 +2786,11 @@ def build_neighbourhood_snapshot(
         )
     if parquet_out_path is not None and _is_same_file(out_path, parquet_out_path):
         raise ValueError("Binary and Parquet output paths must be different")
+    if places_out_path is not None and any(
+        path is not None and _is_same_file(places_out_path, path)
+        for path in (out_path, parquet_out_path)
+    ):
+        raise ValueError("The places output path must differ from the others")
 
     local_inputs = [
         p
@@ -2745,7 +2808,7 @@ def build_neighbourhood_snapshot(
         )
         if s is not None and not _is_http_url(s)
     ]
-    for output in (out_path, parquet_out_path):
+    for output in (out_path, parquet_out_path, places_out_path):
         if output is None:
             continue
         if output.is_dir():
@@ -2762,7 +2825,7 @@ def build_neighbourhood_snapshot(
             if extra is not None:
                 hex_union.update(read_hex_filter(extra))
 
-    table, stats = build_neighbourhood_table(
+    table, stats, places = build_neighbourhood_table(
         target_hexes=hex_union,
         council_tax_source=council_tax_source,
         onspd_path=onspd_path,
@@ -2786,6 +2849,8 @@ def build_neighbourhood_snapshot(
     if dropped:
         masked: dict[str, Any] = dict.fromkeys(dropped, (NO_DATA_U8,) * table.num_hexes)
         table = replace(table, **masked)
+        for name in places.keys() & set(dropped):
+            places[name] = [None] * table.num_hexes
     if resolved_version == NEIGHBOURHOOD_BIN_VERSION_V1:
         stats["school_hexes"] = 0
         stats["gp_hexes"] = 0
@@ -2796,6 +2861,9 @@ def build_neighbourhood_snapshot(
         staged_bin.write_bytes(payload)
         if parquet_out_path is not None:
             _write_parquet_atomic(table.to_dataframe(), parquet_out_path)
+        if places_out_path is not None:
+            with _staged_output(places_out_path) as staged_places:
+                staged_places.write_bytes(serialize_places(places, payload))
 
     return NeighbourhoodBuildResult(
         table=table,
@@ -2868,6 +2936,7 @@ def _run_neighbourhood_build(args: argparse.Namespace) -> int:
             broadband_performance_source=broadband_performance_source,
             cache_dir=args.cache_dir,
             parquet_out_path=args.parquet_output,
+            places_out_path=args.places_output,
             format_version=args.format_version,
         )
     except (ValueError, pl.exceptions.PolarsError) as exc:
@@ -2888,6 +2957,8 @@ def _run_neighbourhood_build(args: argparse.Namespace) -> int:
     )
     if result.parquet_path is not None:
         msg += f", parquet -> {result.parquet_path}"
+    if args.places_output is not None:
+        msg += f", places -> {args.places_output}"
     print(msg)
     return 0
 
@@ -2921,6 +2992,12 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     )
     build_parser.add_argument(
         "--parquet-output", type=Path, default=None, help="Optional Parquet path."
+    )
+    build_parser.add_argument(
+        "--places-output",
+        type=Path,
+        default=None,
+        help="Optional places.bin naming the place behind each walking time.",
     )
     build_parser.add_argument(
         "--council-tax-source",

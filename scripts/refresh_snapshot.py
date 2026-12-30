@@ -83,6 +83,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_MANIFEST_FILE,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
+    SNAPSHOT_PLACES_FILE,
     SnapshotPublishResult,
     ValidatedSnapshot,
     _normalize_prefix,
@@ -1451,6 +1452,23 @@ def resolve_crime_input(
     return None, None
 
 
+def _download_neighbourhood(store: R2Store, key: str, staging_dir: Path) -> Path:
+    """Download `neighbourhood.bin` and the `places.bin` beside it, if any.
+
+    Fetch the manifest beside them too, so that `build_snapshot` can check
+    that the files belong together.
+    """
+    staged = staging_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
+    store.download_file(key, staged)
+    # Keep the slash with the folder, because a root-level file has neither.
+    folder = key[: key.rfind("/") + 1]
+    if _r2_key_exists(store, folder + SNAPSHOT_PLACES_FILE):
+        for filename in (SNAPSHOT_PLACES_FILE, SNAPSHOT_MANIFEST_FILE):
+            if _r2_key_exists(store, folder + filename):
+                store.download_file(folder + filename, staging_dir / filename)
+    return staged
+
+
 def resolve_neighbourhood_input(
     *,
     build_neighbourhood: bool,
@@ -1465,7 +1483,8 @@ def resolve_neighbourhood_input(
     When `build_neighbourhood` is True, returns `(None, None)` so
     `build_snapshot` builds a fresh `neighbourhood.bin`. Otherwise, when
     `neighbourhood_bin` is omitted and `reuse_r2_neighbourhood` is True,
-    preserves `<prefix>/latest/neighbourhood.bin` from R2 if present.
+    preserves `<prefix>/latest/neighbourhood.bin` from R2 if present. A
+    `places.bin` beside either file comes with it.
 
     Args:
         build_neighbourhood: Whether `build_snapshot` builds a fresh
@@ -1502,8 +1521,7 @@ def resolve_neighbourhood_input(
                 )
             if not _r2_key_exists(store, r2_key):
                 raise ValueError(f"Neighbourhood binary not found in R2: {r2_key}")
-            staged = staging_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
-            store.download_file(r2_key, staged)
+            staged = _download_neighbourhood(store, r2_key, staging_dir)
             return staged, f"r2:{r2_key}"
 
         local_nb = Path(neighbourhood_bin)
@@ -1513,8 +1531,7 @@ def resolve_neighbourhood_input(
 
     if reuse_r2_neighbourhood and store is not None:
         if _r2_key_exists(store, latest_nb_key):
-            staged = staging_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
-            store.download_file(latest_nb_key, staged)
+            staged = _download_neighbourhood(store, latest_nb_key, staging_dir)
             logger.info("Preserving existing R2 neighbourhood binary %s", latest_nb_key)
             return staged, f"r2:{latest_nb_key}"
         logger.info("No existing %s in R2; omitting neighbourhood.bin.", latest_nb_key)
@@ -2974,6 +2991,7 @@ def refresh_snapshot(
                         )
                     except NeighbourhoodSourceError:
                         (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).unlink(missing_ok=True)
+                        (out_dir / SNAPSHOT_PLACES_FILE).unlink(missing_ok=True)
                         raise
                 break
             except NeighbourhoodSourceError as exc:
@@ -3233,6 +3251,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in snapshot.files,
         include_crime=SNAPSHOT_CRIME_FILE in snapshot.files,
         include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in snapshot.files,
+        include_places=SNAPSHOT_PLACES_FILE in snapshot.files,
     ):
         info = snapshot.files[filename]
         lines.append(
@@ -3495,7 +3514,8 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=False,
         help=(
-            "Build optional neighbourhood.bin from public London datasets "
+            "Build optional neighbourhood.bin and places.bin from public "
+            "London datasets "
             "(mutually exclusive with --neighbourhood-bin)."
         ),
     )
