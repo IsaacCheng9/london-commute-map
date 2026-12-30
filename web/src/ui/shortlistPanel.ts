@@ -94,7 +94,7 @@ export interface ShortlistArea {
   readonly rentGbp: number;
   /** Rent, council tax and travel, left out unless all are known. */
   readonly totalGbp?: number;
-  /** Whether the total leaves out a weekly cap that may cost less. */
+  /** Whether a season ticket or weekly cap may make the total less. */
   readonly upTo?: boolean;
   readonly crimeRatePer1k: number;
   readonly lat: number;

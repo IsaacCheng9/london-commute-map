@@ -44,7 +44,7 @@ export interface HomeSettings {
 export interface HomeGaps {
   readonly mins: number | string;
   readonly gbp: number | string;
-  /** Side whose travel leaves out a weekly cap, so it may cost less. */
+  /** Side whose travel may cost less, such as with a season ticket. */
   readonly upTo?: "area" | "home";
 }
 
@@ -105,7 +105,7 @@ export function getHomeGaps(
   );
   // Two costs that may both be lower say nothing about the gap between them.
   if (areaTravel.upTo && homeTravel.upTo && typeof gbp === "number") {
-    return { mins, gbp: "no weekly cap known for this area or home" };
+    return { mins, gbp: "both may cost less than shown" };
   }
   const upTo = areaTravel.upTo ? "area" : homeTravel.upTo ? "home" : undefined;
   return { mins, gbp, upTo };

@@ -1272,7 +1272,7 @@ describe("monthly cost display", () => {
     expect(row("est-total").best).toEqual([false, true]);
   });
 
-  it("marks prices and totals that leave out a weekly cap in both views", () => {
+  it("marks prices and totals that may be less in both views", () => {
     const outer = {
       ...leg("St Albans City", "St Pancras", [], "national_rail"),
       routeName: "Thameslink to Brighton",

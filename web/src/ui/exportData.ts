@@ -117,7 +117,7 @@ function formatShortlistHeaders(
   ];
 }
 
-/** Mark a total that leaves out a weekly cap, as it is on screen. */
+/** Mark a total that may well be less, as it is on screen. */
 function formatTotal(
   { totalGbp, upTo }: ShortlistArea,
   format: (gbp: number) => string,

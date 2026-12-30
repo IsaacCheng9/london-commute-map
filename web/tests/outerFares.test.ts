@@ -96,19 +96,37 @@ describe("fares beyond the zones", () => {
     );
   });
 
-  it("marks prices that leave out a weekly cap", () => {
+  it("marks every price from four days, as a season ticket may cost less", () => {
+    const slough = "Elizabeth: Slough; Paddington";
+    expect(price(slough)).toEqual({
+      gbp: 468,
+      upTo: true,
+      note: "Contactless, \u00a310.80 each way. A season ticket may cost less",
+    });
+    for (const [route, options] of [
+      [slough, {}],
+      [ST_ALBANS, {}],
+      ["Thameslink: Luton; St Albans City", {}],
+      [HATFIELD, { railcard: "anytime" }],
+      ["Overground: Watford Junction; Euston + Tube: Euston; Bank", {}],
+    ] as const) {
+      expect(price(route, { ...options, officeDays: 4 }).upTo).toBe(true);
+      expect(price(route, { ...options, officeDays: 3 }).upTo).toBe(false);
+    }
+    // Trips inside the zones have Travelcards for the same journeys.
+    expect(price("Tube: Brixton; Victoria").upTo).toBeUndefined();
+  });
+
+  it("says when a price leaves out a weekly cap", () => {
     // Weekly caps can matter from four days, on trips to London.
-    const isMarked = (route: string, options: RouteCostOptions = {}) => {
-      const { upTo, note } = price(route, options);
-      expect(note.startsWith("Weekly cap not included")).toBe(upTo);
-      return upTo;
-    };
-    expect(isMarked(ST_ALBANS, { officeDays: 4 })).toBe(true);
-    expect(isMarked(ST_ALBANS, { officeDays: 3 })).toBe(false);
-    expect(isMarked("Thameslink: Luton; St Albans City")).toBe(false);
+    const missesCap = (route: string, options: RouteCostOptions = {}) =>
+      price(route, options).note.startsWith("Weekly cap not included");
+    expect(missesCap(ST_ALBANS, { officeDays: 4 })).toBe(true);
+    expect(missesCap(ST_ALBANS, { officeDays: 3 })).toBe(false);
+    expect(missesCap("Thameslink: Luton; St Albans City")).toBe(false);
     // This cap is known, and a day return costs less than one.
-    expect(isMarked("Elizabeth: Slough; Paddington")).toBe(false);
-    expect(isMarked(HATFIELD, { railcard: "anytime" })).toBe(false);
+    expect(missesCap("Elizabeth: Slough; Paddington")).toBe(false);
+    expect(missesCap(HATFIELD, { railcard: "anytime" })).toBe(false);
   });
 
   it("charges a morning peak only where TfL does", () => {
@@ -169,7 +187,7 @@ describe("fares beyond the zones", () => {
     expect(price(route)).toEqual({
       // The weekly cap of 113.40 is less than five days at 27.40.
       gbp: 491.4,
-      upTo: false,
+      upTo: true,
       note: "Contactless, \u00a313.70 each way, up to the weekly cap. A season ticket may cost less",
     });
     expect(price(route, { officeDays: 4 }).gbp).toBe(474.93);
@@ -177,7 +195,7 @@ describe("fares beyond the zones", () => {
       price("Overground: Watford Junction; Euston + Tube: Euston; Bank"),
     ).toEqual({
       gbp: 449.3,
-      upTo: false,
+      upTo: true,
       note: "Monthly Travelcard to Zones 1-8. A season ticket may cost less",
     });
   });
@@ -326,7 +344,7 @@ describe("railcards beyond the zones", () => {
     for (const railcard of ["anytime", "disabled"] as const) {
       expect(price(HATFIELD, { railcard })).toEqual({
         gbp: 321.75,
-        upTo: false,
+        upTo: true,
         note: "Anytime Day Return with railcard, \u00a314.85 a day. A season ticket may cost less",
       });
     }

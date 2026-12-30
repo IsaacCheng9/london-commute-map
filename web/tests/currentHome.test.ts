@@ -161,7 +161,7 @@ describe("describeHomeGaps", () => {
   });
 });
 
-describe("describeHomeGaps with a weekly cap left out", () => {
+describe("describeHomeGaps with a price that may be less", () => {
   // The marked side may cost less than its figure, which moves the gap.
   it.each([
     [900, "area", "Up to \u00a3900 a month more"],
@@ -251,7 +251,7 @@ describe("getHomeGaps", () => {
     });
   });
 
-  it("marks the side that leaves out a weekly cap, and compares no two", () => {
+  it("marks the side that may cost less, and compares no two", () => {
     const outer = {
       ...area,
       legs: [
@@ -270,7 +270,7 @@ describe("getHomeGaps", () => {
     expect(getHomeGaps(outer, home, null, settings).upTo).toBe("area");
     expect(getHomeGaps(home, outer, null, settings).upTo).toBe("home");
     expect(getHomeGaps(outer, outer, null, settings).gbp).toBe(
-      "no weekly cap known for this area or home",
+      "both may cost less than shown",
     );
   });
 

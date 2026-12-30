@@ -434,10 +434,12 @@ export function getOuterTravelCost({
       note: `Anytime Day Return with railcard, \u00a3${returnGbp!.toFixed(2)} a day${plusBus}`,
     };
   }
-  // Weekly caps start to matter at four days, and only on trips to London. They
-  // cost more than a week of day returns with a railcard.
-  const upTo =
-    !found && !usesReturn && officeDays >= 4 && journeys.some(reachesZones);
+  // Season tickets, which have no free list of prices, and weekly caps start to
+  // matter at four days. Caps are only for trips to London, and cost more than a
+  // week of day returns with a railcard.
+  const upTo = officeDays >= 4;
+  const missesCap =
+    upTo && !found && !usesReturn && journeys.some(reachesZones);
   const others =
     railcard === "none" || returnGbp !== null
       ? "season ticket"
@@ -445,6 +447,6 @@ export function getOuterTravelCost({
   return {
     gbp: cheapest.gbp,
     upTo,
-    note: `${upTo ? "Weekly cap not included, so you will often pay less. " : ""}${cheapest.note}. A ${others} may cost less`,
+    note: `${missesCap ? "Weekly cap not included, so you will often pay less. " : ""}${cheapest.note}. A ${others} may cost less`,
   };
 }

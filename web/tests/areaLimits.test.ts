@@ -581,7 +581,7 @@ describe("area limits in the app", () => {
     el<HTMLButtonElement>(`[data-overlay-mode="${mode}"]`);
   const legend = () => el(".panel-section--legend").textContent!;
 
-  it("marks totals that leave out a weekly cap on the map and in the list", async () => {
+  it("marks totals that may be less on the map and in the list", async () => {
     await start("?maxTotal=3500&sort=rent");
     const { features } = drawn.at(-1)!;
     const marked = features.filter(({ properties: p }) => p.totalUpTo);

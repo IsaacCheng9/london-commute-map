@@ -140,7 +140,7 @@ const OFF_PEAK_CAP_GBP = 16.3;
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
   readonly gbp: number | null;
-  /** Whether a weekly cap that is not known may well make it cost less. */
+  /** Whether a season ticket or weekly cap may well make it cost less. */
   readonly upTo?: boolean;
   /** Ticket the price is for, or the reason there is no price. */
   readonly note: string;
@@ -640,7 +640,7 @@ export function getAreaTotals(
 
 /**
  * Format a monthly price, keeping pence only when there are any. Say "Up to" if
- * it includes travel that a weekly cap may make cheaper.
+ * it includes travel that a season ticket or weekly cap may make cheaper.
  */
 export function formatMonthlyGbp(gbp: number, upTo = false): string {
   const text = gbp.toLocaleString("en-GB", { minimumFractionDigits: 2 });

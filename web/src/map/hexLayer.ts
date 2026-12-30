@@ -118,7 +118,7 @@ export interface BuildHexGeoJsonOptions {
   readonly allowedAreas?: ReadonlySet<string> | null;
   /** Monthly total by area where known, or null until worked out. */
   readonly areaTotals?: ReadonlyMap<string, number> | null;
-  /** Areas whose total leaves out a weekly cap that may cost less. */
+  /** Areas where a season ticket or weekly cap may make the total less. */
   readonly upTo?: ReadonlySet<string>;
 }
 

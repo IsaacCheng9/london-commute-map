@@ -336,7 +336,7 @@ describe("getAreaTotals", () => {
     expect(prices[0]).toBeLessThan(prices[1]!);
   });
 
-  it("marks an area when either commute leaves out a weekly cap", () => {
+  it("marks an area when either commute may cost less", () => {
     const trip = (fromStop: string, toStop: string) => ({
       legs: [
         {
