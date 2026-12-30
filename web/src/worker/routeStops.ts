@@ -23,7 +23,9 @@ export interface PassedStop {
 }
 
 const BUS_MODE_CODE = 5;
-const LATE_SATURDAY_MASK = 2;
+/** Masks of the two Saturday windows, matching router-core. */
+export const SATURDAY_LATE_MASK = 2;
+export const SATURDAY_AFTERNOON_MASK = 8;
 /** Mark a time at which a trip doesn't pick up or set down. */
 const NOT_SERVED = 65535;
 
@@ -90,8 +92,8 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
   return routes;
 }
 
-/** Return whether a valid LCMT timetable has any late Saturday trips. */
-export function hasSaturdayTrips(bytes: Uint8Array): boolean {
+/** Return whether a valid LCMT timetable has any trips in a time window. */
+export function hasTripsInWindow(bytes: Uint8Array, window: number): boolean {
   const header = parseTimetableHeader(bytes);
   // Skip the columns before trip_window_mask, listed in engine/README.md.
   const start =
@@ -104,7 +106,7 @@ export function hasSaturdayTrips(bytes: Uint8Array): boolean {
     4 * (header.numTrips + 1);
   return bytes
     .subarray(start, start + header.numTrips)
-    .some((mask) => (mask & LATE_SATURDAY_MASK) !== 0);
+    .some((mask) => (mask & window) !== 0);
 }
 
 /**

@@ -8,7 +8,7 @@ import {
   serializeUrlState,
   writeUrlState,
 } from "../src/state/urlState";
-import { tripsNote } from "../src/ui/figureInfo";
+import { describeTrips } from "../src/ui/figureInfo";
 import { LocationSearch } from "../src/ui/search";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
@@ -663,13 +663,13 @@ describe("quick trips in the app", () => {
     // Renaming and removing need no worker at all.
     const compare = el(".inspector-card__compare");
     const info = el('[data-section="quick-trips"] .figure-info');
-    expect(info.getAttribute("aria-description")).toContain(tripsNote("p90"));
+    expect(info.getAttribute("aria-description")).toContain(describeTrips("p90", true).note);
     rename(1, "Office");
     expect(el('[data-section="quick-trips"] .figure-info')).toBe(info);
     expect(all('[data-section="quick-trips"] .figure-info')).toHaveLength(1);
     expect(
       el('tr[data-metric="quick-trips"] .figure-info').getAttribute("aria-description"),
-    ).toContain(tripsNote("p90"));
+    ).toContain(describeTrips("p90", true).note);
     // Keep the button in place, as pressing it can be what commits the name.
     expect(el(".inspector-card__compare")).toBe(compare);
     rows()[0]!.querySelector("button")!.click();

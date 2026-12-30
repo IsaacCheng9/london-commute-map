@@ -1055,6 +1055,7 @@ describe("ComparisonPanel", () => {
               gigabitPct: 92,
               no2Ugm3: 22.4,
             },
+            weekdayQuickTrips: true,
             quickTrips: {
               presets: presetTimes({
                 Soho: 24,

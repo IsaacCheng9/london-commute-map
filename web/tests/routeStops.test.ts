@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   findTripStops,
   findViaStops,
-  hasSaturdayTrips,
+  hasTripsInWindow,
   readRouteStops,
   type RoutePattern,
   type RouteStops,
@@ -10,7 +10,7 @@ import {
 import { readGoldenTimetable } from "./goldenTimetable";
 
 const NONE = 65535;
-const [MORNING, SATURDAY, EVENING] = [1, 2, 4];
+const [MORNING, SATURDAY, EVENING, AFTERNOON] = [1, 2, 4, 8];
 
 /** Build a pattern from its stops and each trip's arrivals and departures. */
 function pattern(
@@ -49,11 +49,18 @@ describe("route stops", () => {
     expect(findViaStops(routes, "R", 0, 2)).toEqual([1]);
   });
 
-  it("finds late Saturday trips by their window alone", async () => {
+  it("finds trips by their window alone", async () => {
     // The two trips run on a weekday morning (1) and a weekday evening (4).
-    expect(hasSaturdayTrips(await readGoldenTimetable())).toBe(false);
-    expect(hasSaturdayTrips(await readGoldenTimetable([1, 2]))).toBe(true);
-    expect(hasSaturdayTrips(await readGoldenTimetable([3, 4]))).toBe(true);
+    for (const [windows, late, afternoon] of [
+      [undefined, false, false],
+      [[1, 2], true, false],
+      [[3, 4], true, false],
+      [[1, 8], false, true],
+    ] as const) {
+      const bytes = await readGoldenTimetable(windows);
+      expect(hasTripsInWindow(bytes, SATURDAY)).toBe(late);
+      expect(hasTripsInWindow(bytes, AFTERNOON)).toBe(afternoon);
+    }
   });
 
   it("picks the pattern with the fewest stops in the travel direction", () => {
