@@ -4286,6 +4286,16 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
         for key in batch
     )
 
+    # places.bin is a gzip file itself, so it must not be packed or unpacked.
+    for name in (SNAPSHOT_NEIGHBOURHOOD_FILE, SNAPSHOT_PLACES_FILE):
+        copy = tmp_path / "copy" / name
+        store.download_file(f"snapshots/latest/{name}", copy)
+        assert copy.read_bytes() == (built_dir / name).read_bytes()
+    assert (
+        client.objects[(bucket, f"snapshots/latest/{SNAPSHOT_PLACES_FILE}")]
+        == (built_dir / SNAPSHOT_PLACES_FILE).read_bytes()
+    )
+
     # Rebuild without neighbourhood removes local file and stale R2 keys.
     rebuilt = build_snapshot(
         out_dir=built_dir,

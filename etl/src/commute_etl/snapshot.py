@@ -2698,7 +2698,8 @@ def publish_snapshot(
             )
         # R2 does not compress binary files, and browsers unpack gzip as they
         # download, so compress here to cut the wait for the first map.
-        compress = item.filename.endswith(".bin")
+        # places.bin is a gzip file already.
+        compress = item.filename not in (SNAPSHOT_PLACES_FILE, SNAPSHOT_MANIFEST_FILE)
         with tempfile.TemporaryDirectory() as temp_dir:
             upload_path = item.local_path
             if compress:
