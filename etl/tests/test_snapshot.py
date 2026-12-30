@@ -11,11 +11,19 @@ from pathlib import Path
 from typing import Any
 
 import h3
+import httpx
 import polars as pl
 import pytest
 
 from commute_etl import cli, hsp, r2, snapshot
 from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
+from commute_etl.crime import (
+    CrimeSourceData,
+    CrimeTable,
+    encode_year_month,
+    read_crime_bin,
+    serialize_crime_binary,
+)
 from commute_etl.delays import parse_delays_binary
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
@@ -29,6 +37,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_BUSES_FILES,
     SNAPSHOT_BUSES_TIMETABLE_FILE,
     SNAPSHOT_BUSES_WALKS_FILE,
+    SNAPSHOT_CRIME_FILE,
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     _derive_modes,
@@ -2655,13 +2664,15 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
     )
     versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
     latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
-    expected_bus_deletes = [
+    expected_optional_deletes = [
         f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
         f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
         f"snapshots/latest/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
         f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
+        f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
+        f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
     ]
-    assert client.delete_log == [expected_bus_deletes]
+    assert client.delete_log == [expected_optional_deletes]
     assert (bucket, versioned_cycles) in client.objects
     assert (bucket, latest_cycles) in client.objects
 
@@ -2675,7 +2686,7 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
     )
 
     assert client.delete_log == [
-        [versioned_cycles, latest_cycles, *expected_bus_deletes]
+        [versioned_cycles, latest_cycles, *expected_optional_deletes]
     ]
     assert (bucket, versioned_cycles) not in client.objects
     assert (bucket, latest_cycles) not in client.objects
@@ -2747,6 +2758,7 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
             versioned_cycles,
             f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
+            f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
         ]
     ]
     assert (bucket, versioned_cycles) not in client.objects
@@ -3333,8 +3345,14 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         update_latest=True,
         store=store,
     )
-    # With both cycles and buses present, zero objects should be deleted.
-    assert client.delete_log == []
+    # With both cycles and buses present, only absent optional crime.bin is deleted.
+    assert client.delete_log == [
+        [
+            f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
+            f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+        ]
+    ]
+    client.delete_log.clear()
     expected_order = (
         *SNAPSHOT_BINARY_FILES,
         SNAPSHOT_CYCLES_FILE,
@@ -3360,7 +3378,13 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         f"snapshots/latest/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
         f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
     ]
-    assert client.delete_log == [stale_bus_keys]
+    assert client.delete_log == [
+        [
+            *stale_bus_keys,
+            f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
+            f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+        ]
+    ]
     for key in stale_bus_keys:
         assert (bucket, key) not in client.objects
 
@@ -3371,3 +3395,498 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         idx for idx, (kind, _) in enumerate(client.events) if kind == "delete"
     )
     assert first_delete_idx > latest_manifest_head
+
+
+def _write_sample_crime_inputs(tmp_path: Path) -> tuple[Path, Path]:
+    """Write minimal Police UK street CSV and ONS TS001 CSV around King's Cross."""
+    pop_csv = tmp_path / "ts001.csv"
+    pop_csv.write_text(
+        "geography code,Residence type: Total; measures: Value\nE01000950,1500\n",
+        encoding="utf-8",
+    )
+    police_csv = tmp_path / "2026-10-metropolitan-street.csv"
+    police_csv.write_text(
+        "Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
+        "Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
+        "c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        "-0.1238,51.5308,On or near Euston Rd,E01000950,Camden 021A,Burglary,,\n"
+        "c2,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        "-0.1238,51.5308,On or near Euston Rd,E01000950,Camden 021A,Shoplifting,,\n",
+        encoding="utf-8",
+    )
+    return police_csv, pop_csv
+
+
+def test_build_snapshot_with_crime_build_prebuilt_and_publish(
+    tmp_path: Path,
+) -> None:
+    """Bundle crime.bin via --build-crime or --crime-bin, validate, and publish."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    police_csv, pop_csv = _write_sample_crime_inputs(tmp_path)
+
+    built_dir = tmp_path / "snap_crime"
+    result = build_snapshot(
+        out_dir=built_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_crime=True,
+        police_source=police_csv,
+        population_source=pop_csv,
+        snapshot_id="2026-12-28",
+        built_at_utc=datetime(2026, 12, 28, 8, 0, tzinfo=UTC),
+    )
+
+    assert sorted(p.name for p in built_dir.iterdir()) == sorted(
+        (*SNAPSHOT_FILES, SNAPSHOT_CRIME_FILE)
+    )
+    assert result.manifest.has_crime is True
+    assert result.crime_num_hexes == result.walks_num_hexes
+    assert result.crime_served_hexes > 0
+    assert result.crime_months_covered == 1
+    assert result.crime_latest_year_month == encode_year_month(2026, 10)
+    assert "data.police.uk" in result.manifest.sources["crime"]
+    assert "2026-10" in result.manifest.sources["crime"]
+
+    raw_manifest = json.loads((built_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert raw_manifest["hasCrime"] is True
+    assert "crime" in raw_manifest["sources"]
+
+    # Pre-built crime.bin round-trips cleanly and preserves custom source note.
+    prebuilt_dir = tmp_path / "snap_prebuilt_crime"
+    copied = build_snapshot(
+        out_dir=prebuilt_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        crime_bin_path=built_dir / SNAPSHOT_CRIME_FILE,
+        sources={"crime": "custom:crime.bin"},
+        snapshot_id="2026-12-28",
+    )
+    assert copied.manifest.has_crime is True
+    assert copied.manifest.sources["crime"] == "custom:crime.bin"
+    assert (prebuilt_dir / SNAPSHOT_CRIME_FILE).read_bytes() == (
+        (built_dir / SNAPSHOT_CRIME_FILE).read_bytes()
+    )
+
+    # Publish uploads crime.bin before manifest.json and deletes stale crime.bin
+    # when a subsequent publish omits it.
+    bucket = "commute-bucket"
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", bucket, "id", "secret"),
+        client=client,
+    )
+    publish_snapshot(
+        snapshot_dir=built_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    expected_order = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CRIME_FILE, "manifest.json")
+    assert [key for key, _ in client.upload_log] == [
+        *(f"snapshots/2026-12-28/{f}" for f in expected_order),
+        *(f"snapshots/latest/{f}" for f in expected_order),
+    ]
+    assert all(
+        SNAPSHOT_CRIME_FILE not in key for batch in client.delete_log for key in batch
+    )
+
+    # Rebuild in-place without crime removes local crime.bin and R2 stale keys.
+    rebuilt = build_snapshot(
+        out_dir=built_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        snapshot_id="2026-12-28",
+    )
+    assert rebuilt.manifest.has_crime is False
+    assert not (built_dir / SNAPSHOT_CRIME_FILE).exists()
+
+    client.delete_log.clear()
+    publish_snapshot(
+        snapshot_dir=built_dir,
+        prefix="snapshots",
+        update_latest=True,
+        store=store,
+    )
+    assert (bucket, f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}") not in client.objects
+    assert (bucket, f"snapshots/latest/{SNAPSHOT_CRIME_FILE}") not in client.objects
+
+
+def test_validate_snapshot_dir_crime_invariants_and_guards(tmp_path: Path) -> None:
+    """Reject hasCrime mismatches, non-overlapping crime.bin, and bad flag combos."""
+    base_manifest = {
+        "schemaVersion": 1,
+        "snapshotId": "2026-12-28",
+        "builtAtUtc": "2026-12-28T08:00:00Z",
+        "modes": ["Tube"],
+        "coverageNote": "Tube",
+        "stations": 2,
+        "hexes": 4,
+        "delayProfiles": 0,
+    }
+    assert parse_snapshot_manifest(base_manifest).has_crime is False
+    assert (
+        parse_snapshot_manifest({**base_manifest, "hasCrime": True}).has_crime is True
+    )
+    for bad_val in (1, "true", None, []):
+        with pytest.raises(ValueError, match="'hasCrime' must be a boolean"):
+            parse_snapshot_manifest({**base_manifest, "hasCrime": bad_val})
+
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    police_csv, pop_csv = _write_sample_crime_inputs(tmp_path)
+
+    snap_dir = tmp_path / "snap_crime_val"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_crime=True,
+        police_source=police_csv,
+        population_source=pop_csv,
+        snapshot_id="crime-val",
+    )
+    orig_crime = (snap_dir / SNAPSHOT_CRIME_FILE).read_bytes()
+    orig_manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    # Missing crime.bin when hasCrime is True.
+    (snap_dir / SNAPSHOT_CRIME_FILE).unlink()
+    with pytest.raises(ValueError, match="Missing required snapshot file"):
+        validate_snapshot_dir(snap_dir)
+
+    # Unexpected crime.bin when hasCrime is False.
+    (snap_dir / SNAPSHOT_CRIME_FILE).write_bytes(orig_crime)
+    no_crime_manifest = {k: v for k, v in orig_manifest.items() if k != "hasCrime"}
+    (snap_dir / "manifest.json").write_text(
+        json.dumps(no_crime_manifest), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Unexpected snapshot file crime.bin"):
+        validate_snapshot_dir(snap_dir)
+
+    # 0-hex crime.bin rejected when hasCrime is True.
+    (snap_dir / "manifest.json").write_text(json.dumps(orig_manifest), encoding="utf-8")
+    (snap_dir / SNAPSHOT_CRIME_FILE).write_bytes(
+        serialize_crime_binary(CrimeTable.empty())
+    )
+    with pytest.raises(ValueError, match="contains 0 hexes"):
+        validate_snapshot_dir(snap_dir)
+
+    # Reject all-no-data crime.bin (served_hexes == 0) even with overlap.
+    overlap_hex = read_walks_bin(snap_dir / "h3_walks.bin").hex_h3_indices[0]
+    (snap_dir / SNAPSHOT_CRIME_FILE).write_bytes(
+        serialize_crime_binary(
+            CrimeTable(
+                months_covered=12,
+                latest_year_month=encode_year_month(2026, 10),
+                hex_h3_indices=(overlap_hex,),
+                residential_rate_x10=(0,),
+                total_rate_x10=(0,),
+                violence_rate_x10=(0,),
+                asb_order_rate_x10=(0,),
+                burglary_robbery_rate_x10=(0,),
+                vehicle_rate_x10=(0,),
+                percentile_rank=(0,),
+                hex_flags=(0,),
+            )
+        )
+    )
+    with pytest.raises(ValueError, match="contains 0 served hexes"):
+        validate_snapshot_dir(snap_dir)
+
+    # Disjoint H3 hexes (e.g. Edinburgh) rejected.
+    edinburgh_hex = h3.str_to_int(h3.latlng_to_cell(55.9533, -3.1883, 9))
+    (snap_dir / SNAPSHOT_CRIME_FILE).write_bytes(
+        serialize_crime_binary(
+            CrimeTable(
+                months_covered=12,
+                latest_year_month=encode_year_month(2026, 10),
+                hex_h3_indices=(edinburgh_hex,),
+                residential_rate_x10=(100,),
+                total_rate_x10=(100,),
+                violence_rate_x10=(100,),
+                asb_order_rate_x10=(0,),
+                burglary_robbery_rate_x10=(0,),
+                vehicle_rate_x10=(0,),
+                percentile_rank=(100,),
+                hex_flags=(0,),
+            )
+        )
+    )
+    with pytest.raises(ValueError, match="no overlapping H3 cells"):
+        validate_snapshot_dir(snap_dir)
+
+    # CLI/build_snapshot guards.
+    dummy_crime = tmp_path / "dummy_crime.bin"
+    dummy_crime.write_bytes(orig_crime)
+    with pytest.raises(ValueError, match="--build-crime cannot be combined"):
+        build_snapshot(
+            out_dir=tmp_path / "err1",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_crime=True,
+            crime_bin_path=dummy_crime,
+        )
+    with pytest.raises(ValueError, match="require --build-crime"):
+        build_snapshot(
+            out_dir=tmp_path / "err2",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            police_source=police_csv,
+        )
+    dummy_crime_inputs = CrimeSourceData(
+        months_covered=1,
+        latest_year_month=encode_year_month(2026, 10),
+        lsoa_population={"E01000950": 1500},
+        lsoa_counts={"E01000950": (1, 1, 0, 1, 0)},
+        spatial_grid={},
+        unique_points=(),
+    )
+    with pytest.raises(ValueError, match=r"crime_inputs.*require --build-crime"):
+        build_snapshot(
+            out_dir=tmp_path / "err3",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            crime_inputs=dummy_crime_inputs,
+        )
+    assert read_crime_bin(dummy_crime).served_hexes > 0
+
+
+def test_build_snapshot_crime_covers_walk_cycle_and_bus_union(
+    tmp_path: Path,
+) -> None:
+    """Verify --build-crime covers walk-only, cycle-only, and bus-only cells."""
+    tfl_archive = _write_sample_tfl_archive_with_buses(tmp_path / "tfl_all.zip")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+
+    walk_only_pt = (51.5345, -0.1238)
+    cycle_only_pt = (51.5390, -0.1238)
+    bus_only_pt = (51.5462, -0.0754)
+    walk_only_hex = h3.str_to_int(h3.latlng_to_cell(*walk_only_pt, 9))
+    cycle_only_hex = h3.str_to_int(h3.latlng_to_cell(*cycle_only_pt, 9))
+    bus_only_hex = h3.str_to_int(h3.latlng_to_cell(*bus_only_pt, 9))
+    assert len({walk_only_hex, cycle_only_hex, bus_only_hex}) == 3
+
+    pop_csv = tmp_path / "ts001.csv"
+    pop_csv.write_text(
+        "date,geography,geography code,Residence type: Total; measures: Value\n"
+        "2021,Camden 021A,E01000950,1500\n"
+        "2021,Camden 021B,E01000951,1600\n"
+        "2021,Hackney 010A,E01001750,1700\n",
+        encoding="utf-8",
+    )
+    police_csv = tmp_path / "2026-10-metropolitan-street.csv"
+    police_csv.write_text(
+        "Crime ID,Month,Reported by,Falls within,Longitude,Latitude,"
+        "Location,LSOA code,LSOA name,Crime type,Last outcome category,Context\n"
+        "c1,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        f"{walk_only_pt[1]},{walk_only_pt[0]},St,E01000950,Camden 021A,Burglary,,\n"
+        "c2,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        f"{cycle_only_pt[1]},{cycle_only_pt[0]},St,E01000951,Camden 021B,Robbery,,\n"
+        "c3,2026-10,Metropolitan Police Service,Metropolitan Police Service,"
+        f"{bus_only_pt[1]},{bus_only_pt[0]},St,"
+        "E01001750,Hackney 010A,Vehicle crime,,\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "snap_all_modes_crime"
+    result = build_snapshot(
+        out_dir=out_dir,
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        osm_path=osm,
+        build_cycles=True,
+        build_buses=True,
+        build_crime=True,
+        police_source=police_csv,
+        population_source=pop_csv,
+        snapshot_id="2027-01-19-all",
+        built_at_utc=datetime(2027, 1, 19, 8, 0, tzinfo=UTC),
+    )
+
+    walks_hexes = set(read_walks_bin(out_dir / "h3_walks.bin").hex_h3_indices)
+    cycles_hexes = set(read_walks_bin(out_dir / SNAPSHOT_CYCLES_FILE).hex_h3_indices)
+    buses_hexes = set(
+        read_walks_bin(out_dir / SNAPSHOT_BUSES_WALKS_FILE).hex_h3_indices
+    )
+
+    # Confirm fixture exercises walk-only, cycle-only, and bus-only cells.
+    assert walk_only_hex in walks_hexes and walk_only_hex not in cycles_hexes
+    assert cycle_only_hex in cycles_hexes and cycle_only_hex not in walks_hexes
+    assert cycle_only_hex not in buses_hexes
+    assert bus_only_hex in buses_hexes
+    assert bus_only_hex not in walks_hexes and bus_only_hex not in cycles_hexes
+
+    crime_table = read_crime_bin(out_dir / SNAPSHOT_CRIME_FILE)
+    crime_hexes = set(crime_table.hex_h3_indices)
+    expected_union = walks_hexes | cycles_hexes | buses_hexes
+    assert crime_hexes == expected_union
+    assert walk_only_hex in crime_hexes
+    assert cycle_only_hex in crime_hexes
+    assert bus_only_hex in crime_hexes
+    by_hex = {cell: idx for idx, cell in enumerate(crime_table.hex_h3_indices)}
+    assert crime_table.residential_rate_x10[by_hex[walk_only_hex]] > 0
+    assert crime_table.residential_rate_x10[by_hex[cycle_only_hex]] > 0
+    assert crime_table.residential_rate_x10[by_hex[bus_only_hex]] > 0
+    assert result.crime_num_hexes == len(expected_union)
+
+
+def test_cli_snapshot_build_catches_crime_http_and_runtime_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return exit code 1 on httpx.ReadTimeout or RuntimeError."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+
+    def raise_timeout(**_kwargs: Any) -> Any:
+        raise httpx.ReadTimeout("timed out fetching police archive")
+
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(snapshot, "build_crime_snapshot", raise_timeout)
+
+    code = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(stop_times),
+            "--osm",
+            str(osm),
+            "--build-crime",
+            "--out-dir",
+            str(tmp_path / "out_timeout"),
+        ]
+    )
+    assert code == 1
+    assert "error: timed out fetching police archive" in capsys.readouterr().err
+
+    def raise_runtime(**_kwargs: Any) -> Any:
+        raise RuntimeError("unexpected HTTP 503 reading ZIP tail")
+
+    monkeypatch.setattr(snapshot, "build_crime_snapshot", raise_runtime)
+    code2 = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(stop_times),
+            "--osm",
+            str(osm),
+            "--build-crime",
+            "--out-dir",
+            str(tmp_path / "out_runtime"),
+        ]
+    )
+    assert code2 == 1
+    assert "error: unexpected HTTP 503 reading ZIP tail" in capsys.readouterr().err
+
+    def raise_bad_zip(**_kwargs: Any) -> Any:
+        raise zipfile.BadZipFile("Corrupt deflate stream")
+
+    monkeypatch.setattr(snapshot, "build_crime_snapshot", raise_bad_zip)
+    code3 = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(stop_times),
+            "--osm",
+            str(osm),
+            "--build-crime",
+            "--out-dir",
+            str(tmp_path / "out_badzip"),
+        ]
+    )
+    assert code3 == 1
+    assert "error: Corrupt deflate stream" in capsys.readouterr().err
+
+    # Corrupt local --tfl-archive also exits consistently with code 1.
+    corrupt_tfl = tmp_path / "corrupt_tfl.zip"
+    corrupt_tfl.write_bytes(b"not-a-valid-zip-archive")
+    code4 = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--tfl-archive",
+            str(corrupt_tfl),
+            "--weekday",
+            "2026-12-28",
+            "--saturday",
+            "2027-01-02",
+            "--osm",
+            str(osm),
+            "--out-dir",
+            str(tmp_path / "out_corrupt_tfl"),
+        ]
+    )
+    assert code4 == 1
+    assert "error:" in capsys.readouterr().err
+
+
+def test_build_snapshot_validates_local_crime_sources_upfront(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject missing local crime sources before running expensive stages."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    police_csv, pop_csv = _write_sample_crime_inputs(tmp_path)
+
+    def fail_if_called(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("expensive stage should not execute")
+
+    monkeypatch.setattr(snapshot, "build_timetable", fail_if_called)
+    monkeypatch.setattr(snapshot, "build_walks", fail_if_called)
+
+    # Missing local police source fails up front.
+    with pytest.raises(ValueError, match="--police-source does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "out_missing_police",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_crime=True,
+            police_source=tmp_path / "missing_police.zip",
+            population_source=pop_csv,
+        )
+
+    # Missing local population source fails up front.
+    with pytest.raises(ValueError, match="--population-source does not exist"):
+        build_snapshot(
+            out_dir=tmp_path / "out_missing_pop",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_crime=True,
+            police_source=police_csv,
+            population_source=tmp_path / "missing_pop.zip",
+        )
+
+    # Directory passed as local population source fails up front.
+    pop_dir = tmp_path / "pop_dir"
+    pop_dir.mkdir()
+    with pytest.raises(ValueError, match="--population-source is a directory"):
+        build_snapshot(
+            out_dir=tmp_path / "out_dir_pop",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_crime=True,
+            police_source=police_csv,
+            population_source=pop_dir,
+        )
+
+    # Regular file passed as crime_cache_dir fails up front.
+    cache_file = tmp_path / "crime_cache_file"
+    cache_file.write_text("not-a-dir", encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="--crime-cache-dir must be a directory, got file"
+    ):
+        build_snapshot(
+            out_dir=tmp_path / "out_file_cache",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            build_crime=True,
+            police_source=police_csv,
+            population_source=pop_csv,
+            crime_cache_dir=cache_file,
+        )

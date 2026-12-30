@@ -1080,6 +1080,12 @@ def test_main_snapshot_build_dispatches_and_prints_summary(
         "ons_rents_path": ons,
         "ppd_path": None,
         "rents_bin_path": None,
+        "crime_bin_path": None,
+        "build_crime": False,
+        "police_source": None,
+        "population_source": None,
+        "crime_cache_dir": None,
+        "crime_months": 12,
         "snapshot_id": "2026-12-28",
         "modes": ["Tube", "DLR"],
         "coverage_note": "Custom note",
@@ -1199,6 +1205,12 @@ def test_main_snapshot_build_dispatches_cif_hsp_and_repeatable_osm(
         "ons_rents_path": None,
         "ppd_path": None,
         "rents_bin_path": None,
+        "crime_bin_path": None,
+        "build_crime": False,
+        "police_source": None,
+        "population_source": None,
+        "crime_cache_dir": None,
+        "crime_months": 12,
         "snapshot_id": "2027-01-19",
         "modes": None,
         "coverage_note": None,
@@ -1549,6 +1561,145 @@ def test_main_snapshot_build_dispatches_buses_flags(
     )
     assert code_conflict == 2
     assert "--build-buses cannot be combined" in capsys.readouterr().err
+
+
+def test_main_snapshot_build_dispatches_crime_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch --build-crime and --crime-bin flags and print crime summary."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    recorded_calls: list[dict[str, Any]] = []
+    out_dir = tmp_path / "snap_crime"
+
+    def fake_build_snapshot(**kwargs: Any) -> snapshot.ValidatedSnapshot:
+        recorded_calls.append(kwargs)
+        file_names = (
+            *snapshot.SNAPSHOT_BINARY_FILES,
+            snapshot.SNAPSHOT_CRIME_FILE,
+            "manifest.json",
+        )
+        files = {
+            name: snapshot.SnapshotFileInfo(
+                filename=name,
+                path=out_dir / name,
+                size_bytes=48 if name == snapshot.SNAPSHOT_CRIME_FILE else 32,
+                sha256="d" * 64,
+            )
+            for name in file_names
+        }
+        return snapshot.ValidatedSnapshot(
+            snapshot_dir=out_dir,
+            manifest=snapshot.SnapshotManifest(
+                schema_version=1,
+                snapshot_id="2026-12-28",
+                built_at_utc="2026-12-28T23:00:00Z",
+                modes=("Tube", "DLR"),
+                coverage_note="Tube & DLR",
+                stations=4,
+                hexes=10,
+                delay_profiles=0,
+                has_crime=True,
+            ),
+            timetable=snapshot.TimetableHeader(8, 2, 2, 4, 4, 4, 4, (0, 3)),
+            walks_num_stations=4,
+            walks_num_hexes=10,
+            walks_num_edges=12,
+            delays_num_profiles=0,
+            rents_num_hexes=0,
+            files=files,
+            crime_num_hexes=10,
+            crime_served_hexes=8,
+            crime_months_covered=6,
+            crime_latest_year_month=2026 * 12 + 10,
+        )
+
+    monkeypatch.setattr(snapshot, "build_snapshot", fake_build_snapshot)
+
+    st = tmp_path / "st.parquet"
+    osm = tmp_path / "london.osm"
+    walks_bin = tmp_path / "h3_walks.bin"
+    crime_bin = tmp_path / "crime.bin"
+    crime_cache_dir = tmp_path / "crime_cache"
+    police_src = "https://custom.police.test/latest.zip"
+    pop_src = "https://custom.ons.test/ts001.zip"
+
+    code_build = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--build-crime",
+            "--police-source",
+            police_src,
+            "--population-source",
+            pop_src,
+            "--crime-cache-dir",
+            str(crime_cache_dir),
+            "--crime-months",
+            "6",
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_build == 0
+    assert recorded_calls[0]["build_crime"] is True
+    assert recorded_calls[0]["crime_bin_path"] is None
+    assert recorded_calls[0]["police_source"] == police_src
+    assert recorded_calls[0]["population_source"] == pop_src
+    assert recorded_calls[0]["crime_cache_dir"] == crime_cache_dir
+    assert recorded_calls[0]["crime_months"] == 6
+    out_build = capsys.readouterr().out
+    assert "8/10 crime hexes" in out_build
+    assert f"crime.bin: 48 bytes sha256={'d' * 64}" in out_build
+
+    code_prebuilt = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--walks-bin",
+            str(walks_bin),
+            "--crime-bin",
+            str(crime_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_prebuilt == 0
+    assert recorded_calls[1]["build_crime"] is False
+    assert recorded_calls[1]["crime_bin_path"] == crime_bin
+    assert recorded_calls[1]["police_source"] is None
+    assert recorded_calls[1]["population_source"] is None
+    assert recorded_calls[1]["crime_cache_dir"] is None
+    assert recorded_calls[1]["crime_months"] == snapshot.DEFAULT_CRIME_MONTHS
+    capsys.readouterr()
+
+    # Conflicting --build-crime + --crime-bin returns exit code 2.
+    monkeypatch.undo()
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    code_conflict = cli.main(
+        [
+            "snapshot",
+            "build",
+            "--stop-times",
+            str(st),
+            "--osm",
+            str(osm),
+            "--build-crime",
+            "--crime-bin",
+            str(crime_bin),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code_conflict == 2
+    assert "--build-crime cannot be combined" in capsys.readouterr().err
 
 
 def test_main_snapshot_publish_dispatches_and_reports_errors(
