@@ -32,6 +32,9 @@ _COLUMNS = ("Time period", "Area code", "Area name", "Index")
 _MONTH_RE = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 # ONS covers 32 boroughs, so far fewer means the layout or codes changed.
 _MIN_BOROUGHS = 25
+# The workbook is about 19 MB and normally arrives within seconds.
+_MAX_DOWNLOAD_BYTES = 100_000_000
+_DOWNLOAD_DEADLINE_S = 120.0
 
 
 class RentTrendsSourceError(RuntimeError):
@@ -43,7 +46,7 @@ def parse_rent_trends(raw: Any) -> dict[str, Any]:
 
     Args:
         raw: Decoded JSON value, such as `{"month": "2026-11", "boroughs":
-            {"Camden": {"oneYearPct": 3.9, "fiveYearPct": 39.1}}}`.
+            {"Camden": {"oneYearPct": 3.871, "fiveYearPct": 39.089}}}`.
 
     Returns:
         The same object, once checked.
@@ -75,7 +78,9 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
 
     Match each area by its ONS code, then by name, so a renamed borough or a
     replaced code still resolves. Leave out boroughs without an index for all
-    three months rather than showing an older figure as current.
+    three months rather than showing an older figure as current. Keep three
+    decimal places, because the website rounds to whole percentages and
+    rounding 2.468 to 2.5 first would show 3% instead of 2%.
 
     Args:
         rows: Rows of the PIPR table, including any title rows above it.
@@ -110,8 +115,8 @@ def compute_rent_trends(rows: Iterable[Sequence[str]]) -> dict[str, Any]:
     latest = max((max(series) for series in index.values()), default=0)
     boroughs = {
         borough: {
-            "oneYearPct": round((series[latest] / series[latest - 12] - 1) * 100, 1),
-            "fiveYearPct": round((series[latest] / series[latest - 60] - 1) * 100, 1),
+            "oneYearPct": round((series[latest] / series[latest - 12] - 1) * 100, 3),
+            "fiveYearPct": round((series[latest] / series[latest - 60] - 1) * 100, 3),
         }
         for borough, series in sorted(index.items())
         if {latest, latest - 12, latest - 60} <= series.keys()
@@ -157,7 +162,14 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
             url = f"{ONS_BASE_URL}{address}"
             # Give up quickly, because callers can reuse published figures.
             download_file(
-                url, path, force=True, timeout_s=60, max_retries=1, client=client
+                url,
+                path,
+                force=True,
+                timeout_s=60,
+                max_retries=1,
+                client=client,
+                max_bytes=_MAX_DOWNLOAD_BYTES,
+                deadline_s=_DOWNLOAD_DEADLINE_S,
             )
             return path
 
@@ -171,10 +183,13 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
             return compute_rent_trends(
                 _read_pipr_rows(download(f"/file?uri={quote(workbook)}"))
             )
+        except RentTrendsSourceError:
+            raise
         except (
             httpx.HTTPError,
             LookupError,
             OSError,
+            RuntimeError,
             TypeError,
             ValueError,
             ET.ParseError,

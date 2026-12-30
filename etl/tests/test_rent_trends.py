@@ -1,6 +1,7 @@
 """Tests for borough rent changes and their place in a snapshot refresh."""
 
 import json
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,19 @@ def test_compute_rent_trends_covers_london_boroughs_only() -> None:
     assert set(trends["boroughs"]) == set(BOROUGHS.values())
     assert trends["boroughs"]["Camden"] == {"oneYearPct": 4.0, "fiveYearPct": 30.0}
     assert parse_rent_trends(trends) == trends
+
+
+def test_compute_rent_trends_leaves_whole_number_rounding_to_the_website() -> None:
+    """Keep 2.468% below 2.5, or the website would show 3% instead of 2%."""
+    rows = _rows(BOROUGHS)
+    for row in rows:
+        if row[2:3] == ["Lewisham"] and row[0] == "46327":
+            row[4] = "102.468"
+
+    assert compute_rent_trends(rows)["boroughs"]["Lewisham"] == {
+        "oneYearPct": 2.468,
+        "fiveYearPct": 28.085,
+    }
 
 
 def test_compute_rent_trends_survives_new_names_codes_and_gaps() -> None:
@@ -170,6 +184,42 @@ def test_refresh_reuses_published_trends_when_ons_fails(
         assert resolve(old_store) is None
         assert resolve(_make_store()[0]) is None
         assert resolve(None) is None
+
+
+@pytest.mark.parametrize(
+    ("seconds_per_byte", "message"),
+    [(3.0, "took longer than 120 s"), (0.0, "is larger than 100 bytes")],
+)
+def test_refresh_reuses_published_trends_when_ons_is_slow_or_too_large(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    seconds_per_byte: float,
+    message: str,
+) -> None:
+    """Stop a download that never stalls long enough to hit the read timeout."""
+    manifest = json.dumps({"rentTrends": PUBLISHED}).encode()
+    store, _ = _make_store({"snapshots/latest/manifest.json": manifest})
+    # Advance a fake clock so that the slow case does not really wait.
+    clock = 0.0
+    monkeypatch.setattr("time.monotonic", lambda: clock)
+    monkeypatch.setattr(rent_trends, "_MAX_DOWNLOAD_BYTES", 100)
+
+    class _ByteStream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            nonlocal clock
+            for _ in range(1000):
+                clock += seconds_per_byte
+                yield b"x"
+
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, stream=_ByteStream()))
+    with httpx.Client(transport=transport) as client:
+        trends = rs.resolve_rent_trends(
+            prefix="snapshots", staging_dir=tmp_path, store=store, client=client
+        )
+
+    assert trends == PUBLISHED
+    assert message in caplog.text
 
 
 def test_whole_refresh_republishes_trends_when_ons_is_down(tmp_path: Path) -> None:

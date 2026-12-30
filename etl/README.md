@@ -270,7 +270,7 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 ```json
 "rentTrends": {
   "month": "2026-11",
-  "boroughs": { "Camden": { "oneYearPct": 3.9, "fiveYearPct": 39.1 } }
+  "boroughs": { "Camden": { "oneYearPct": 3.871, "fiveYearPct": 39.089 } }
 }
 ```
 
