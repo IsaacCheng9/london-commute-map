@@ -25,6 +25,8 @@ import {
   clampMaxAccessMins,
   describeAllowedRoute,
   formatReliabilityLabel,
+  getOfficeHub,
+  hubToPinInput,
   isHomebound,
   SCHOOL_KEYS,
   type AccessMode,
@@ -3391,6 +3393,27 @@ export class LondonDemoEngine {
     };
   }
 
+  /** Time the trip home from Soho, assuming late Saturday services. */
+  private saturdayHomeMins(
+    hex: HexGeometryMeta,
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): number | null {
+    const soho = this.resolvePin(hubToPinInput(getOfficeHub("soho")));
+    const { total } = this.extractLegs(
+      hex,
+      soho,
+      this.getModeTable(soho.snappedStationId, "sat_late", "evening", null),
+      accessMode,
+      maxAccessMins,
+    );
+    return capWithDirectWalk(
+      total,
+      estimateDirectWalkMins(hex.lat, hex.lng, soho.lat, soho.lng),
+      directWalkCapMins(maxAccessMins),
+    );
+  }
+
   /** Time quick trips from an area without routing to the workplaces. */
   public quickCheckTrips(
     h3Index: string,
@@ -3483,6 +3506,7 @@ export class LondonDemoEngine {
 
     return {
       presets: QUICK_TRIP_PRESETS.map(addTimes),
+      saturdayHomeMins: this.saturdayHomeMins(hex, accessMode, maxAccessMins),
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };
   }
@@ -3838,24 +3862,21 @@ export class LondonDemoEngine {
     const sched = this.extractLegs(
       hex,
       pin,
-      tables,
-      "scheduled",
+      tables.scheduled,
       accessMode,
       maxAccessMins,
     );
     const p50 = this.extractLegs(
       hex,
       pin,
-      tables,
-      "p50",
+      tables.p50,
       accessMode,
       maxAccessMins,
     );
     const p90 = this.extractLegs(
       hex,
       pin,
-      tables,
-      "p90",
+      tables.p90,
       accessMode,
       maxAccessMins,
     );
@@ -3924,8 +3945,7 @@ export class LondonDemoEngine {
   private extractLegs(
     hex: HexGeometryMeta,
     pin: ResolvedPin,
-    tables: Record<ReliabilityMode, ModeRouteTable>,
-    mode: ReliabilityMode,
+    table: ModeRouteTable,
     accessMode: AccessMode,
     maxAccessMins: number,
   ): {
@@ -3936,7 +3956,6 @@ export class LondonDemoEngine {
     accessMode?: ResolvedAccessMode;
     legs: readonly RouteLeg[];
   } {
-    const table = tables[mode];
     let bestTotal = Number.POSITIVE_INFINITY;
     let bestStationId: string | undefined;
     let bestAccessMins: number | undefined;

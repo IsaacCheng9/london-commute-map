@@ -8,11 +8,13 @@ import {
   DEFAULT_RENT_BEDROOM_BAND,
   DEFAULT_SCHOOL_KEY,
   RELIABILITY_MODES,
+  SATURDAY_HOME_LABEL,
   formatClockMins,
   formatQuickTripLabel,
   formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
+  formatSaturdayHome,
   getMonthlyCouncilTaxGbp,
   getQuickTripMins,
   getRentForBand,
@@ -1083,7 +1085,12 @@ export class HexInspectorCard {
       `${place.label} ${format(place)}`.replaceAll(" ", "\u00a0"),
     );
     const places = quickTrips.places ?? [];
-    if (parts.length === 0 && places.length === 0) {
+    const { saturdayHomeMins } = quickTrips;
+    if (
+      parts.length === 0 &&
+      places.length === 0 &&
+      saturdayHomeMins === undefined
+    ) {
       return null;
     }
 
@@ -1093,21 +1100,30 @@ export class HexInspectorCard {
     value.className = "inspector-quick-trips__value";
     value.textContent = parts.join(separator);
     section.append(value);
-    for (const place of places) {
+    const addRow = (kind: string, label: string, time: string) => {
       const row = document.createElement("div");
-      row.className = "inspector-quick-trips__place";
+      row.className = `inspector-quick-trips__${kind}`;
       const name = document.createElement("span");
-      name.textContent = place.label;
+      name.textContent = label;
       const mins = document.createElement("strong");
-      mins.textContent = format(place);
+      mins.textContent = time;
       row.append(name, mins);
       section.append(row);
-      parts.push(`${place.label} ${mins.textContent}`);
+      return `${label} ${time}`;
+    };
+    for (const place of places) {
+      parts.push(addRow("place", place.label, format(place)));
     }
+    const saturdayHome = addRow(
+      "saturday",
+      SATURDAY_HOME_LABEL,
+      formatSaturdayHome(saturdayHomeMins),
+    );
     return this.fold("quick-trips", formatQuickTripLabel("Quick Trips", mode), {
-      line: parts.join(separator),
+      // Save the short closed line for the places, unless there are none.
+      line: parts.join(separator) || saturdayHome,
       value: TRIPS_HINT,
-      note: tripsNote(mode, reached.some(isAtGatwick)),
+      note: `${tripsNote(mode, reached.some(isAtGatwick))}\n\n${notes.saturdayHome}`,
       content: [section],
     });
   }

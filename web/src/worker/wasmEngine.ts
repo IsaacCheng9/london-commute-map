@@ -10,7 +10,12 @@ import {
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
-import { findViaStops, readRouteStops, type RouteStops } from "./routeStops";
+import {
+  findViaStops,
+  hasSaturdayTrips,
+  readRouteStops,
+  type RouteStops,
+} from "./routeStops";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
   NEIGHBOURHOOD_NO_DATA_U8,
@@ -31,9 +36,12 @@ import {
   DEFAULT_MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  SATURDAY_HOME_DEPART_MINS,
   SCHOOL_KEYS,
   clampMaxAccessMins,
   describeAllowedRoute,
+  getOfficeHub,
+  hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
   type AccessMode,
@@ -206,7 +214,8 @@ function queryArgs(
     case "evening":
       return [1, targetTimeMins + walk, 4, numDraws, 42n];
     case "saturday":
-      return [1, targetTimeMins + walk, 2, numDraws, 42n];
+      // Skip the simulated delays, as only the timetabled time is shown.
+      return [1, targetTimeMins + walk, 2, 0, 42n];
   }
 }
 
@@ -904,6 +913,27 @@ export class WasmEngine {
     };
   }
 
+  /** Time trips home from Soho late on Saturday, if the timetable has any. */
+  private searchSaturdayHome(
+    accessMode: AccessMode,
+    maxAccessMins: number,
+  ): TripLookup | undefined {
+    try {
+      if (!hasSaturdayTrips(this.timetableBytes)) return undefined;
+      return this.queryPin(
+        this.resolveTargets(hubToPinInput(getOfficeHub("soho"))),
+        "saturday",
+        SATURDAY_HOME_DEPART_MINS,
+        accessMode,
+        maxAccessMins,
+        null,
+      );
+    } catch {
+      // Leave this one time unknown, so the rest of the area still opens.
+      return undefined;
+    }
+  }
+
   /** Time quick trips from an area without routing to the workplaces. */
   public quickCheckTrips(
     h3Index: string,
@@ -955,9 +985,14 @@ export class WasmEngine {
     const addTimes = (pin: PinInput) => ({ ...pin, times: timesTo(pin) });
     const presets = QUICK_TRIP_PRESETS.map(addTimes);
     const placeTimes = places.map(addTimes);
+    const saturdayHome =
+      cached?.get("saturday") ??
+      this.searchSaturdayHome(accessMode, maxAccessMins);
+    if (saturdayHome) lookups.set("saturday", saturdayHome);
     this.quickTripCache = { key, lookups };
     return {
       presets,
+      saturdayHomeMins: saturdayHome?.(hexId).scheduledMins,
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
     };
   }

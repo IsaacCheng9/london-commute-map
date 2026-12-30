@@ -450,9 +450,26 @@ export function formatQuickTripMins(
   return mins === null ? "No route" : `${isEstimate ? "est. " : ""}${mins}m`;
 }
 
+/** Leave Soho at 23:30 for the quick trip home late on a Saturday. */
+export const SATURDAY_HOME_DEPART_MINS = 1410;
+
+export const SATURDAY_HOME_LABEL = "Home from Soho, Saturday 23:30";
+
+/** Format the trip home, stating plainly when the data cannot time it. */
+export function formatSaturdayHome(mins: number | null | undefined): string {
+  return mins === undefined
+    ? "No Saturday timetable"
+    : formatQuickTripMins(mins);
+}
+
 export interface QuickCheckTrips {
   /** Times to each of `QUICK_TRIP_PRESETS`, in the same order. */
   readonly presets: readonly QuickTripPlaceTime[];
+  /**
+   * Timetabled minutes home from Soho late on a Saturday, null when there is
+   * no way home, or undefined when the data has no Saturday timetable.
+   */
+  readonly saturdayHomeMins?: number | null;
   readonly places?: readonly QuickTripPlaceTime[];
 }
 

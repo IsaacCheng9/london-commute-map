@@ -1,30 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
   findViaStops,
+  hasSaturdayTrips,
   readRouteStops,
   type RouteStops,
 } from "../src/worker/routeStops";
-
-async function readGoldenTimetable(): Promise<Uint8Array> {
-  const nodeFsModule = "node:fs";
-  const { readFileSync } = (await import(nodeFsModule)) as {
-    readFileSync(path: URL): Uint8Array;
-  };
-  return new Uint8Array(
-    readFileSync(
-      new URL(
-        "../../engine/router-core/tests/golden/timetable.bin",
-        import.meta.url,
-      ),
-    ),
-  );
-}
+import { readGoldenTimetable } from "./goldenTimetable";
 
 describe("route stops", () => {
   it("reads the golden timetable shared with the engine", async () => {
     const routes = readRouteStops(await readGoldenTimetable());
     expect([...routes]).toEqual([["R", [Uint16Array.of(0, 1, 2)]]]);
     expect(findViaStops(routes, "R", 0, 2)).toEqual([1]);
+  });
+
+  it("finds late Saturday trips by their window alone", async () => {
+    // The two trips run on a weekday morning (1) and a weekday evening (4).
+    expect(hasSaturdayTrips(await readGoldenTimetable())).toBe(false);
+    expect(hasSaturdayTrips(await readGoldenTimetable([1, 2]))).toBe(true);
+    expect(hasSaturdayTrips(await readGoldenTimetable([3, 4]))).toBe(true);
   });
 
   it("picks the pattern with the fewest stops in the travel direction", () => {

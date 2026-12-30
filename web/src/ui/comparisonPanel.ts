@@ -4,11 +4,13 @@ import { MAX_COMPARED_HEXES } from "../state/appState";
 import { isAtGatwick } from "../worker/gatwick";
 import {
   RELIABILITY_MODES,
+  SATURDAY_HOME_LABEL,
   formatQuickTripLabel,
   formatQuickTripMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
+  formatSaturdayHome,
   getModeMinutes,
   getMonthlyCouncilTaxGbp,
   getQuickTripMins,
@@ -1561,6 +1563,35 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    if (entries.some(({ exp }) => exp?.quickTrips)) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "saturday-home";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = SATURDAY_HOME_LABEL;
+      explain(labelTh, notes.saturdayHome);
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        const mins = exp?.quickTrips?.saturdayHomeMins;
+        main.textContent = exp?.quickTrips
+          ? formatSaturdayHome(mins)
+          : exp || cell !== undefined || view.loading
+            ? "\u2026"
+            : "Unavailable";
+        main.classList.toggle("is-muted", mins == null);
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
     // 4. Access & Modes row.
     {
       const tr = document.createElement("tr");
@@ -1680,7 +1711,10 @@ export class ComparisonPanel {
       // Keep the buttons in place, so a click that commits a rename lands.
       const rows = '[data-metric="quick-trip-place"]';
       this.tableWrapEl.querySelectorAll(rows).forEach((row) => row.remove());
-      access.before(...tbody.querySelectorAll(rows));
+      const next =
+        this.tableWrapEl.querySelector('[data-metric="saturday-home"]') ??
+        access;
+      next.before(...tbody.querySelectorAll(rows));
       return;
     }
     // Refocus this row's explanation once it is back, open only if it was before.

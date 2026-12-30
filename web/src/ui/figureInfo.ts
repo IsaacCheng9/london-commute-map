@@ -47,6 +47,8 @@ export const notes = {
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
+  saturdayHome:
+    "Home from Soho is the door-to-door time leaving at 23:30 on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
 
 /** Say when quick trips are for, as the commute times can differ. */
