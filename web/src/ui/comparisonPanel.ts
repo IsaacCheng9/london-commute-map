@@ -33,6 +33,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
+import { describeHome, type HomeView } from "./homeComparison";
 import { formatHousing, formatRentTrend } from "./housing";
 import {
   formatCrimeRank,
@@ -95,11 +96,13 @@ export interface ComparisonPanelViewState {
   readonly mapPickActive?: boolean;
   readonly loading: boolean;
   readonly engineSource: EngineSource;
-  readonly quickTripsOnly?: boolean;
+  /** The only rows that changed, so that the rest can stay in place. */
+  readonly only?: "home" | "quickTrips";
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
+  readonly homeView?: HomeView;
 }
 
 export interface ComparisonModePill {
@@ -751,10 +754,15 @@ export class ComparisonPanel {
   }
 
   private renderTable(view: ComparisonPanelViewState): void {
-    // Keep the current rows, buttons included, when only quick trips change.
-    const access = view.quickTripsOnly
+    // Keep the current rows, buttons included, when only quick trips or home
+    // change. New quick trips go before `access`, and `home` is swapped.
+    const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
+    const oldHome = view.only === "home" && view.homeView?.home
+      ? this.tableWrapEl.querySelector('[data-metric="home"]')
+      : null;
+    const keepRows = access !== null || oldHome !== null;
     let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
     for (const cell of view.cells) {
@@ -975,6 +983,40 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    const travelOptions: TravelOptions = {
+      officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,
+      railcard: view.railcard ?? DEFAULT_RAILCARD,
+    };
+    const routeOptions = {
+      ...travelOptions,
+      times: view.times,
+      homebound: isHomebound(view.trip),
+    };
+    const { homeView } = view;
+    if (homeView?.home) {
+      const values = entries.map(({ exp }) => {
+        const result =
+          exp &&
+          describeHome(exp, homeView, {
+            mode: view.activeMode,
+            rentBedrooms: view.rentBedrooms,
+            twoWorkplaces: view.coupleMode,
+            travel: routeOptions,
+          });
+        return result ? { ...result, rank: null } : null;
+      });
+      const typical = values.some((value) => value?.typical);
+      tbody.append(
+        this.buildCostRow(
+          view,
+          entries,
+          "home",
+          `Compared with home${typical ? " (typical costs)" : ""}`,
+          values,
+        ),
+      );
+    }
+
     // 2. Housing rows: Active bedroom-band Median Rent + Est. total + Travel + Zone + Council Tax + Median Sold Price.
     const hasRentTrend = entries.some(
       ({ exp }) => exp?.neighbourhood?.boroughRentTrend !== undefined,
@@ -1029,18 +1071,8 @@ export class ComparisonPanel {
     const monthlyTaxes = entries.map(({ exp }) =>
       getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
     );
-    const travelOptions: TravelOptions = {
-      officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,
-      railcard: view.railcard ?? DEFAULT_RAILCARD,
-    };
     const travelCosts = entries.map(({ exp }) =>
-      exp
-        ? getTravelCost(exp, view.coupleMode, {
-            ...travelOptions,
-            times: view.times,
-            homebound: isHomebound(view.trip),
-          })
-        : null,
+      exp ? getTravelCost(exp, view.coupleMode, routeOptions) : null,
     );
     const monthlyTotals = entries.map(({ exp }, index) =>
       getMonthlyTotal(
@@ -1108,7 +1140,7 @@ export class ComparisonPanel {
         ),
       );
       // Leave the menus in the live table when this one will be thrown away.
-      if (!access) {
+      if (!keepRows) {
         const active = document.activeElement;
         const labelTh = tbody.lastElementChild!.querySelector("th")!;
         // Name the row without reading out every choice in the menus.
@@ -1363,7 +1395,7 @@ export class ComparisonPanel {
       const school = document.createElement("span");
       school.textContent = schoolLabel;
       const button =
-        schoolWalks && !access
+        schoolWalks && !keepRows
           ? this.handlers.schoolTrigger?.(schoolWalks)
           : undefined;
       // Moving the button to the new table drops its focus.
@@ -1758,6 +1790,10 @@ export class ComparisonPanel {
       costBody.append(tr);
     }
 
+    if (oldHome) {
+      oldHome.replaceWith(table.querySelector('[data-metric="home"]')!);
+      return;
+    }
     if (access) {
       // Keep the buttons in place, so a click that commits a rename lands.
       const rows = '[data-metric="quick-trip-place"]';

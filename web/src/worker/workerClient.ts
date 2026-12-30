@@ -140,6 +140,7 @@ export class RouterWorkerClient {
   private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
   private readonly areaTravelSeq = new LatestWinsSequencer<AreaTravel>();
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
+  private readonly homeSeq = new LatestWinsSequencer<HexExplanation>();
   private readonly quickTripsSeq = new LatestWinsSequencer<
     Readonly<Record<string, QuickCheckTrips>>
   >();
@@ -241,6 +242,26 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Return whether the worker still owes an answer. */
+  public isBusy(): boolean {
+    return [
+      this.isochroneSeq,
+      this.explainSeq,
+      this.quickTripsSeq,
+      this.areaTravelSeq,
+    ].some((sequencer) => sequencer.pendingCount() > 0);
+  }
+
+  /** Explain home without cancelling an area that is being opened. */
+  public explainHome(
+    params: Parameters<RouterWorkerClient["explainHex"]>[0],
+  ): Promise<HexExplanation> {
+    const requestId = this.allocateId();
+    const promise = this.homeSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "EXPLAIN_HEX", requestId, ...params });
+    return promise;
+  }
+
   /** Time quick trips for areas whose workplace routes are already known. */
   public quickTrips(
     params: Omit<
@@ -285,6 +306,7 @@ export class RouterWorkerClient {
     this.isochroneSeq.clear(err);
     this.areaTravelSeq.clear(err);
     this.explainSeq.clear(err);
+    this.homeSeq.clear(err);
     this.quickTripsSeq.clear(err);
     this.placesSeq.clear(err);
   }
@@ -344,6 +366,7 @@ export class RouterWorkerClient {
 
       case "EXPLAIN_RESULT": {
         this.explainSeq.resolve(message.requestId, message.explanation);
+        this.homeSeq.resolve(message.requestId, message.explanation);
         return;
       }
 
@@ -370,6 +393,7 @@ export class RouterWorkerClient {
         }
         this.areaTravelSeq.reject(message.requestId, err);
         this.explainSeq.reject(message.requestId, err);
+        this.homeSeq.reject(message.requestId, err);
         this.quickTripsSeq.reject(message.requestId, err);
         this.placesSeq.reject(message.requestId, err);
       }

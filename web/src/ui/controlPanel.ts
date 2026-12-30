@@ -33,6 +33,8 @@ import {
   formatDefaultSavedSearchName,
   type SavedSearch,
 } from "./savedSearches";
+import type { CurrentHome } from "../state/currentHome";
+import { CurrentHomeSection } from "./currentHomeSection";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import {
@@ -264,6 +266,8 @@ export interface ControlPanelHandlers {
   readonly onDeleteSavedSearch?: (id: string) => boolean | void;
   readonly onSavedPopoverOpenChange?: (open: boolean) => void;
   readonly onStartAddPlace?: () => void;
+  readonly onStartSetHome?: () => void;
+  readonly onHomeChange?: (home: CurrentHome | null) => void;
   readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
@@ -277,6 +281,7 @@ export class ControlPanel {
 
   public readonly searchContainer: HTMLDivElement;
   public readonly quickTrips: QuickTripsSection;
+  public readonly currentHome: CurrentHomeSection;
 
   private readonly sheetToggleBtn: HTMLButtonElement;
   private readonly headerEl: HTMLElement;
@@ -801,6 +806,10 @@ export class ControlPanel {
       () => this.handlers.onStartAddPlace?.(),
       (places) => this.handlers.onQuickTripsChange?.(places),
     );
+    this.currentHome = new CurrentHomeSection(
+      () => this.handlers.onStartSetHome?.(),
+      (home) => this.handlers.onHomeChange?.(home),
+    );
 
     // Section 3: Commute & Rent Filters
     const filterSection = document.createElement("section");
@@ -1078,6 +1087,7 @@ export class ControlPanel {
           coupleRow,
           this.pinBSection,
           this.quickTrips.root,
+          this.currentHome.root,
           accessRow,
           maxAccessField,
           changesRow,
@@ -1379,6 +1389,7 @@ export class ControlPanel {
     this.statusRow.hidden = !isDemo && !statusText;
 
     this.quickTrips.update(state.quickTripPlaces);
+    this.currentHome.update(state);
     const changed = countMoreOptions(state);
     this.moreOptions.querySelector(".fold__value")!.textContent =
       changed > 0 ? `${changed} changed` : "";

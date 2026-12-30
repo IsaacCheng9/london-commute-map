@@ -1279,7 +1279,8 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
-  it("keeps the office days menu when only quick trips change", () => {
+  it.each(["quickTrips", "home"] as const)("keeps shared controls when only %s changes", (only) => {
+    const schoolButton = document.createElement("button");
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {
       onSelectHex: vi.fn(),
@@ -1287,13 +1288,23 @@ describe("ComparisonPanel", () => {
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
       travelMenus: createTravelMenus(vi.fn()),
+      schoolTrigger: () => schoolButton,
     });
+    const neighbourhood = {
+      parkWalkMins: 3,
+      supermarketWalkMins: 2,
+      schoolWalks: { good_any: 6 },
+    };
     const view = makeViewState({
-      comparedExplanations: { [HEX_A]: makeExplanation(HEX_A) },
+      comparedExplanations: { [HEX_A]: makeExplanation(HEX_A, { neighbourhood }) },
       officeDays: 1,
+      homeView: {
+        home: { lat: 51.5, lng: -0.1, label: "Home", housingGbp: null },
+      },
     });
     panel.update(view);
-    panel.update({ ...view, quickTripsOnly: true });
+    panel.update({ ...view, only });
+    expect(root.contains(schoolButton)).toBe(true);
     const menu = root.querySelector<HTMLSelectElement>(
       '[data-metric="travel"] .label-menu select',
     )!;
@@ -1400,7 +1411,7 @@ describe("ComparisonPanel", () => {
 
     // Keep the button when only quick trips change, and its focus otherwise.
     document.body.append(root);
-    panel.update({ ...view, quickTripsOnly: true });
+    panel.update({ ...view, only: "quickTrips" });
     expect(row().contains(button)).toBe(true);
     button.focus();
     panel.update(view);

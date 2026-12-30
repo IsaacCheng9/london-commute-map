@@ -28,6 +28,7 @@ export interface LocationSearchHandlers {
   readonly onInspectPlace: (place: SearchPlace) => void;
   readonly onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => void;
   readonly onAddPlace?: (place: SearchPlace) => void;
+  readonly onSetHome?: (place: SearchPlace) => void;
 }
 
 export interface LocationSearchOptions {
@@ -44,6 +45,7 @@ const OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/i;
 
 const DEFAULT_PLACEHOLDER = "Search station, postcode, or place...";
 const ADD_PLACE_PLACEHOLDER = "Search for a place to add...";
+const SET_HOME_PLACEHOLDER = "Search for your current home...";
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 
@@ -775,6 +777,7 @@ export class LocationSearch {
   private searching = false;
   private suppressFocusOpen = false;
   private addingPlace = false;
+  private settingHome = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPostcodeRequestAt: number | null = null;
@@ -827,7 +830,7 @@ export class LocationSearch {
     this.clearBtn.textContent = "\u00d7";
     this.clearBtn.hidden = true;
     this.clearBtn.addEventListener("click", () => {
-      if (this.addingPlace) this.startAddingPlace();
+      if (this.addingPlace) this.startAddingPlace(this.settingHome);
       else this.clear();
       this.inputEl.focus();
     });
@@ -942,11 +945,14 @@ export class LocationSearch {
     this.feedbackEl.hidden = !message;
   }
 
-  /** Focus the search so that the next chosen result becomes a quick trip. */
-  public startAddingPlace(): void {
+  /** Make the next chosen result a quick trip, or the current home. */
+  public startAddingPlace(asHome = false): void {
     this.clear();
     this.addingPlace = true;
-    this.inputEl.placeholder = ADD_PLACE_PLACEHOLDER;
+    this.settingHome = asHome;
+    this.inputEl.placeholder = asHome
+      ? SET_HOME_PLACEHOLDER
+      : ADD_PLACE_PLACEHOLDER;
     this.inputEl.focus();
   }
 
@@ -1468,7 +1474,8 @@ export class LocationSearch {
   private chooseInspect(place: SearchPlace): void {
     if (this.addingPlace) {
       this.clear();
-      this.handlers.onAddPlace?.(place);
+      if (this.settingHome) this.handlers.onSetHome?.(place);
+      else this.handlers.onAddPlace?.(place);
       return;
     }
     this.cancelPending();
@@ -1637,8 +1644,13 @@ export class LocationSearch {
       const mainBtn = document.createElement("button");
       mainBtn.type = "button";
       mainBtn.className = "search-result__main";
+      const action = !this.addingPlace
+        ? "Check commute"
+        : this.settingHome
+          ? "Set as current home"
+          : "Add to quick trips";
       mainBtn.title = this.addingPlace
-        ? `Add ${place.label} to quick trips`
+        ? `${action}: ${place.label}`
         : `Check commute from ${place.label}`;
       mainBtn.addEventListener("click", () => this.chooseInspect(place));
       trackFocusTarget(mainBtn, place.id, "inspect");
@@ -1649,7 +1661,7 @@ export class LocationSearch {
 
       const metaEl = document.createElement("span");
       metaEl.className = "search-result__meta";
-      metaEl.textContent = `${place.subtitle} \u00b7 ${this.addingPlace ? "Add to quick trips" : "Check commute"}`;
+      metaEl.textContent = `${place.subtitle} \u00b7 ${action}`;
 
       mainBtn.append(labelEl, metaEl);
 
