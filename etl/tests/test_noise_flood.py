@@ -1,15 +1,22 @@
 """Unit tests for the prepared road and rail noise and flood risk summary."""
 
+import io
+import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from h3.api import basic_int as h3_int
+from PIL import Image
+from pyproj import Transformer
 
 from commute_etl import noise_flood
 from commute_etl.noise_flood import (
     NO_DATA,
     load_noise_flood,
+    prepare_noise_flood,
     summarise_cell,
 )
 
@@ -85,6 +92,183 @@ def test_flood_tiles_read_north_up_and_reject_unknown_colours(
         pixels[:3] = b"\x6e\x6e\x6e"
         with pytest.raises(KeyError):
             noise_flood._flood_layer(client, "service", "layer")
+
+
+# Split a 4 km square into quarters so that each layer decides one of them.
+_SPLIT_X, _SPLIT_Y = 531_500, 181_500
+_ROAD, _RAIL = "road-noise", "Rail_Noise"
+_NOISE_DB = {
+    _ROAD: {"NW": 70, "NE": 60, "SW": 50, "SE": 60},
+    _RAIL: {"SW": 50},
+}
+_SURFACE = "rofsw"
+_FLOOD_BAND = {
+    "rofrs_4band": {"NE": "High"},
+    _SURFACE: {"SW": "Medium"},
+    "rofrs_4band_1_2m_depth": {"SE": "High"},
+}
+_EXPECTED = {
+    "NW": (70, 0),
+    "NE": (60, 100),
+    "SW": (53, 100),
+    "SE": (NO_DATA, NO_DATA),
+}
+
+
+def _paint(
+    mode: str, bbox: list[int], width: int, value: Callable[[str], Any]
+) -> Image.Image:
+    """Draw the quarters that fall inside one tile, with north at the top."""
+    west, south, east, north = bbox
+    column = (_SPLIT_X - west) * width // (east - west)
+    row = (north - _SPLIT_Y) * width // (north - south)
+    image = Image.new(mode, (width, width))
+    for name in _EXPECTED:
+        x0, x1 = (-width, column) if name[1] == "W" else (column, 2 * width)
+        y0, y1 = (-width, row) if name[0] == "N" else (row, 2 * width)
+        if x0 < x1 and y0 < y1:
+            image.paste(value(name), (x0, y0, x1, y1))
+    return image
+
+
+def _map_server(request: httpx.Request) -> httpx.Response:
+    """Draw the map a request describes, as the official services would."""
+    params = request.url.params
+    if "coverageId" in params:
+        (west, east), (south, north) = (
+            [int(edge) for edge in re.findall(r"\d+", subset)]
+            for subset in params.get_list("subset")
+        )
+        # The noise maps have 10 m pixels unless the request scales them.
+        width = int((east - west) / 10 * float(params.get("scaleFactor", 1)))
+        levels = next(v for k, v in _NOISE_DB.items() if k in str(request.url))
+        image = _paint(
+            "F", [west, south, east, north], width, lambda name: levels.get(name, 0)
+        )
+        kind = "tiff"
+    else:
+        rules = params["sld_body"]
+        colours = dict(
+            re.findall(r"<ogc:Literal>([^<]+)</ogc:Literal>.*?>(#\w{6})<", rules)
+        )
+        other = re.search(r"<ElseFilter/>.*?>(#\w{6})<", rules)
+        bands = _FLOOD_BAND[params["layers"]]
+        image = _paint(
+            "RGB",
+            [int(edge) for edge in params["bbox"].split(",")],
+            int(params["width"]),
+            lambda name: colours.get(
+                bands.get(name, "Very low"), other[1] if other else "#ffffff"
+            ),
+        )
+        kind = "png"
+    return _image_response(image, kind)
+
+
+def _image_response(image: Image.Image, kind: str) -> httpx.Response:
+    """Encode an image as the server would send it."""
+    body = io.BytesIO()
+    image.save(body, kind)
+    return httpx.Response(
+        200, content=body.getvalue(), headers={"content-type": f"image/{kind}"}
+    )
+
+
+@pytest.fixture
+def serve(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Shrink the map to a 4 km square of four tiles from a fake server."""
+    for name, value in {
+        "_X_MIN_KM": 530,
+        "_X_MAX_KM": 534,
+        "_Y_MIN_KM": 180,
+        "_Y_MAX_KM": 184,
+        "_NOISE_TILE_KM": 2,
+        "_FLOOD_TILE_KM": 2,
+    }.items():
+        monkeypatch.setattr(noise_flood, name, value)
+    real_client = httpx.Client
+
+    def install(handler: Callable[[httpx.Request], httpx.Response]) -> None:
+        monkeypatch.setattr(
+            httpx,
+            "Client",
+            lambda **options: real_client(
+                transport=httpx.MockTransport(handler), **options
+            ),
+        )
+
+    return install
+
+
+def test_prepare_writes_each_layer_in_the_right_place(
+    serve: Callable[..., None], tmp_path: Path
+) -> None:
+    """Turn downloaded tiles into the noise and flood risk of each cell."""
+    serve(_map_server)
+    path = tmp_path / "summary.csv.gz"
+    count = prepare_noise_flood(path)
+    summary = load_noise_flood(path)
+    assert len(summary) == count > 60
+    assert list(tmp_path.iterdir()) == [path]
+
+    to_grid = Transformer.from_crs(4326, 27700, always_xy=True)
+    checked = dict.fromkeys(_EXPECTED, 0)
+    for cell, reading in summary.items():
+        lat, lon = h3_int.cell_to_latlng(cell)
+        x, y = to_grid.transform(lon, lat)
+        # Skip the cells that straddle two quarters.
+        if min(abs(x - _SPLIT_X), abs(y - _SPLIT_Y)) < 250:
+            continue
+        name = ("N" if y > _SPLIT_Y else "S") + ("W" if x < _SPLIT_X else "E")
+        assert reading == _EXPECTED[name], (name, x, y)
+        checked[name] += 1
+    assert min(checked.values()) >= 3
+
+
+@pytest.mark.parametrize("layer", [_ROAD, _SURFACE])
+@pytest.mark.parametrize(
+    ("defect", "error", "message"),
+    [
+        ("missing", httpx.HTTPStatusError, "404"),
+        ("error page", ValueError, "Expected an image"),
+        ("cut off", OSError, "truncated"),
+        ("wrong size", ValueError, "Unexpected tile size"),
+    ],
+)
+def test_bad_download_raises_and_keeps_the_old_file(
+    serve: Callable[..., None],
+    tmp_path: Path,
+    layer: str,
+    defect: str,
+    error: type[Exception],
+    message: str,
+) -> None:
+    """Never replace a good summary after an outage or a bad tile."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        good = _map_server(request)
+        if layer not in str(request.url):
+            return good
+        if defect == "missing":
+            return httpx.Response(404)
+        if defect == "error page":
+            return httpx.Response(
+                200, text="<ServiceException/>", headers={"content-type": "text/xml"}
+            )
+        if defect == "cut off":
+            half = good.content[: len(good.content) // 2]
+            return httpx.Response(200, content=half, headers=good.headers)
+        image = Image.open(io.BytesIO(good.content))
+        bigger = image.resize((image.width * 2, image.height * 2))
+        return _image_response(bigger, good.headers["content-type"].split("/")[1])
+
+    serve(handler)
+    path = tmp_path / "summary.csv.gz"
+    path.write_bytes(b"old")
+    with pytest.raises(error, match=message):
+        prepare_noise_flood(path)
+    assert path.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_stored_summary_matches_known_places(tmp_path: Path) -> None:

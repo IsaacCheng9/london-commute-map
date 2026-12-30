@@ -162,19 +162,22 @@ def summarise_cell(
 
 
 def _fetch_image(
-    client: httpx.Client, url: str, params: dict[str, str] | None = None
+    client: httpx.Client, url: str, width: int, params: dict[str, str] | None = None
 ) -> Any:
-    """Fetch one image, rejecting the error pages the server sends as 200."""
+    """Fetch one square image, rejecting error pages sent as 200 and bad sizes."""
     # Import lazily because only preparing the file needs Pillow.
-    from PIL import Image  # pyrefly: ignore[missing-import]
+    from PIL import Image
 
     response = request_with_retry(client, "GET", url, params=params)
     if not response.headers.get("content-type", "").startswith("image/"):
         raise ValueError(f"Expected an image from {url}: {response.text[:300]}")
-    return Image.open(io.BytesIO(response.content))
+    image = Image.open(io.BytesIO(response.content))
+    if image.size != (width, width):
+        raise ValueError(f"Unexpected tile size from {url}: {image.size}")
+    return image
 
 
-def _tile_params(x_km: int, y_km: int, layer: str) -> dict[str, str]:
+def _tile_params(x_km: int, y_km: int, layer: str, width: int) -> dict[str, str]:
     """Return the map request for one flood tile without blurred edges."""
     rules = "".join(
         "<Rule><ogc:Filter><ogc:PropertyIsEqualTo><ogc:PropertyName>risk_band"
@@ -184,7 +187,6 @@ def _tile_params(x_km: int, y_km: int, layer: str) -> dict[str, str]:
         "</Fill></PolygonSymbolizer></Rule>"
         for band, colour in _FLOOD_BANDS.items()
     )
-    size = str(_FLOOD_TILE_KM * 1000 // _FLOOD_PIXEL_M)
     return {
         "service": "WMS",
         "version": "1.3.0",
@@ -192,8 +194,8 @@ def _tile_params(x_km: int, y_km: int, layer: str) -> dict[str, str]:
         "crs": "EPSG:27700",
         "bbox": f"{x_km}000,{y_km}000,"
         f"{x_km + _FLOOD_TILE_KM}000,{y_km + _FLOOD_TILE_KM}000",
-        "width": size,
-        "height": size,
+        "width": str(width),
+        "height": str(width),
         "format": "image/tiff8",
         "format_options": "antialias:none",
         "layers": layer,
@@ -247,9 +249,7 @@ def _noise_layer(client: httpx.Client, service: str, coverage: str) -> Layer:
             f"&subset=E({x_km}000,{x_km + _NOISE_TILE_KM}000)"
             f"&subset=N({y_km}000,{y_km + _NOISE_TILE_KM}000)&scaleFactor=0.5"
         )
-        image = _fetch_image(client, url)
-        if image.size != (_NOISE_TILE_KM * 1000 // _NOISE_PIXEL_M,) * 2:
-            raise ValueError(f"Unexpected noise tile size: {image.size}")
+        image = _fetch_image(client, url, _NOISE_TILE_KM * 1000 // _NOISE_PIXEL_M)
         return array("f", image.convert("F").tobytes())
 
     return _load_layer(client, _NOISE_TILE_KM, _NOISE_PIXEL_M, fetch_tile)
@@ -258,9 +258,12 @@ def _noise_layer(client: httpx.Client, service: str, coverage: str) -> Layer:
 def _flood_layer(client: httpx.Client, service: str, layer: str) -> Layer:
     """Load one Environment Agency flood layer as numbered bands."""
 
+    width = _FLOOD_TILE_KM * 1000 // _FLOOD_PIXEL_M
+
     def fetch_tile(client: httpx.Client, x_km: int, y_km: int) -> bytes:
         url = f"{_BASE_URL}/{service}/wms"
-        image = _fetch_image(client, url, _tile_params(x_km, y_km, layer))
+        params = _tile_params(x_km, y_km, layer, width)
+        image = _fetch_image(client, url, width, params)
         rgb = image.convert("RGB").tobytes()
         # Fail on an unknown colour rather than guess that it means no risk.
         return bytes(
