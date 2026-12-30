@@ -489,6 +489,18 @@ function appendPinParams(
   }
 }
 
+/** Every parameter that parseUrlState reads. */
+export const URL_STATE_PARAMS: readonly string[] =
+  "mode trip am pm sat cutoff access walk buses rent beds maxCrime sort w overlay lines couple a al b bl hex cmp".split(
+    " ",
+  );
+
+/** Return whether a URL query carries any shared map state. */
+export function hasUrlState(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return URL_STATE_PARAMS.some((name) => params.has(name));
+}
+
 /**
  * Parse URL query parameters and merge valid values onto the base state.
  * Unknown or malformed values are ignored without throwing.

@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   base: "./",
@@ -22,5 +22,8 @@ export default defineConfig({
   },
   worker: {
     format: "es",
+  },
+  test: {
+    setupFiles: ["./tests/setup.ts"],
   },
 });

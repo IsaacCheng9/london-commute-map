@@ -8738,7 +8738,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     easeTo.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
-    window.localStorage.clear();
+    window.localStorage.removeItem("lcm.savedSearches.v1");
     document.body.innerHTML =
       '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
     vi.stubGlobal(
