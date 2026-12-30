@@ -1,3 +1,4 @@
+import { explain, notes } from "./figureInfo";
 import { cellToLatLng } from "h3-js";
 import {
   MAX_CRIME_FILTER_OPTIONS,
@@ -618,6 +619,7 @@ export class ShortlistPanel {
     const title = document.createElement("h2");
     title.className = "shortlist-drawer__title";
     title.textContent = "Top areas";
+    explain(title, notes.best);
 
     this.subtitleEl = document.createElement("p");
     this.subtitleEl.className = "shortlist-drawer__subtitle";
@@ -794,6 +796,7 @@ export class ShortlistPanel {
     const crimeFilterLabel = document.createElement("span");
     crimeFilterLabel.className = "shortlist-crime-filter__label";
     crimeFilterLabel.textContent = "Max crime";
+    explain(crimeFilterLabel, notes.crime);
 
     const crimeFilterGroup = document.createElement("div");
     crimeFilterGroup.className = "shortlist-crime-filter__group";
@@ -1296,7 +1299,6 @@ export class ShortlistPanel {
         const crimeEl = document.createElement("span");
         crimeEl.className = "shortlist-row__crime";
         crimeEl.textContent = `${Math.max(1, Math.round(area.crimeRatePer1k))}/1k`;
-        crimeEl.title = "Residential crime rate per 1,000 residents/yr";
 
         metaEl.append(crimeSepEl, crimeEl);
       }

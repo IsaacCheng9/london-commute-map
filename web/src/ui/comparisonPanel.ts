@@ -1,3 +1,4 @@
+import { explain, notes, airReading } from "./figureInfo";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import {
   RELIABILITY_MODES,
@@ -620,6 +621,7 @@ export class ComparisonPanel {
     metric: string,
     label: string,
     values: readonly (CostCell | null)[],
+    note?: string,
     emptyLabel = "\u2014",
   ): HTMLTableRowElement {
     const tr = document.createElement("tr");
@@ -628,6 +630,7 @@ export class ComparisonPanel {
     labelTh.scope = "row";
     labelTh.className = "comparison-table__label";
     labelTh.textContent = label;
+    if (note) explain(labelTh, note);
     tr.append(labelTh);
 
     const best = findBestMin(values.map((value) => value?.rank ?? null));
@@ -754,6 +757,7 @@ export class ComparisonPanel {
         return source ? getModeMinutes(source, mode) : null;
       });
       const bestMin = findBestMin(values);
+      if (values.some((value) => value !== null)) explain(labelTh, notes[mode]);
 
       entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
@@ -854,6 +858,7 @@ export class ComparisonPanel {
       tr.append(labelTh);
 
       const bestRent = findBestMin(rents);
+      if (rents.some((value) => value !== null)) explain(labelTh, notes.rent);
 
       entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
@@ -899,10 +904,11 @@ export class ComparisonPanel {
       metric: string,
       label: string,
       values: readonly (CostCell | null)[],
+      note?: string,
       emptyLabel?: string,
     ) =>
       tbody.append(
-        this.buildCostRow(view, entries, metric, label, values, emptyLabel),
+        this.buildCostRow(view, entries, metric, label, values, note, emptyLabel),
       );
 
     if (monthlyTotals.some((total) => total !== null)) {
@@ -920,6 +926,7 @@ export class ComparisonPanel {
               rank: comparable ? total.gbp : null,
             },
         ),
+        notes.total,
       );
     }
     if (travelCosts.some((travel) => travel !== null)) {
@@ -954,6 +961,7 @@ export class ComparisonPanel {
         monthlyTaxes.map((tax) =>
           tax === null ? null : { text: formatMonthlyGbp(tax), rank: tax },
         ),
+        notes.tax,
         "No data",
       );
     }
@@ -976,6 +984,7 @@ export class ComparisonPanel {
           : null;
       });
       const bestPrice = findBestMin(prices);
+      if (prices.some((value) => value !== null)) explain(labelTh, notes.price);
 
       entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
@@ -1031,6 +1040,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Crime / 1k";
+      explain(labelTh, notes.crime);
       tr.append(labelTh);
 
       const crimeRates = entries.map(({ exp }) =>
@@ -1072,8 +1082,6 @@ export class ComparisonPanel {
             const badge = document.createElement("span");
             badge.className = "comparison-footfall-tag";
             badge.textContent = "Commercial";
-            badge.title =
-              "High-footfall area - resident-based rate may appear elevated";
             metaRow.append(badge);
           }
           if (metaRow.childElementCount > 0) {
@@ -1105,6 +1113,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Park / Shop / Gym";
+      explain(labelTh, notes.amenities);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1130,7 +1139,6 @@ export class ComparisonPanel {
           const shop = formatAmenitySlot(nb.supermarketWalkMins);
           const gym = formatAmenitySlot(nb.gymWalkMins);
           main.textContent = `${park} / ${shop} / ${gym}`;
-          main.title = `Park ${park} \u00b7 Shop ${shop} \u00b7 Gym ${gym}`;
         }
         td.append(main);
         tr.append(td);
@@ -1155,6 +1163,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "School / GP / Hospital";
+      explain(labelTh, notes.services);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1180,7 +1189,6 @@ export class ComparisonPanel {
           const gp = formatAmenitySlot(nb.gpWalkMins);
           const hospital = formatAmenitySlot(nb.hospitalWalkMins);
           main.textContent = `${school} / ${gp} / ${hospital}`;
-          main.title = `School (Good+) ${school} \u00b7 GP ${gp} \u00b7 Hospital ${hospital}`;
         }
         td.append(main);
         tr.append(td);
@@ -1207,6 +1215,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Gigabit / Air (NO\u2082)";
+      explain(labelTh, notes.connection);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1225,12 +1234,7 @@ export class ComparisonPanel {
           nb.medianDownloadMbps > 0
             ? `${nb.medianDownloadMbps.toLocaleString("en-GB")} Mbps`
             : null;
-        const no2 =
-          nb?.no2Ugm3 !== undefined &&
-          Number.isFinite(nb.no2Ugm3) &&
-          nb.no2Ugm3 > 0
-            ? nb.no2Ugm3.toFixed(1)
-            : null;
+        const no2 = airReading("no2", nb?.no2Ugm3);
         if (!exp) {
           main.textContent =
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
@@ -1244,7 +1248,6 @@ export class ComparisonPanel {
               ? `${giga} (${mbps})`
               : (giga ?? mbps ?? "\u2014");
           main.textContent = `${broadbandPart} \u00b7 ${no2 ?? "\u2014"}`;
-          main.title = `Gigabit ${giga ?? "No data"}${mbps ? ` (${mbps} median)` : ""} \u00b7 NO\u2082 ${no2 ? `${no2} \u00b5g/m\u00b3` : "No data"}`;
         }
         td.append(main);
         tr.append(td);

@@ -1029,8 +1029,8 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(metrics.textContent).toBe(
       "Line profile: 4.5% cancel \u00b7 +15m line P90",
     );
-    expect(metrics.title).toBe(
-      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+    expect(metrics.querySelector("button")?.getAttribute("aria-description")).toContain(
+      "whole line",
     );
   });
 
@@ -1082,11 +1082,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
 
     const tooltips = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
-    ).map((node) => node.title);
+    ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
     expect(tooltips).toEqual([
-      "Service-level single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
-      "Network-level bus delay profile; journey P90 can be lower when backup lines or routes exist",
-      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+      expect.stringContaining("rail service"),
+      expect.stringContaining("bus network"),
+      expect.stringContaining("whole line"),
     ]);
   });
 
@@ -1507,6 +1507,21 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     document.body.innerHTML = "";
   });
 
+  it("omits explanations for missing housing and air readings", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    card.render(makeExplanation({
+      medianRent1BedGbp: 0,
+      medianPriceKGbp: 0,
+      neighbourhood: { parkWalkMins: 2, no2Ugm3: 0 },
+    }), "p90", "morning", PIN_A, null, "wasm", undefined, "1bed");
+    expect(container.querySelector(".inspector-housing")).not.toBeNull();
+    expect(container.querySelector(".inspector-housing button")).toBeNull();
+    expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
+    expect(container.querySelector('[data-neighbourhood-row="amenities"] button')).not.toBeNull();
+    card.dispose();
+  });
+
   it("renders borough/outcode, council tax, est. monthly total, neighbourhood, quick trips, and listing links", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -1569,7 +1584,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     expect(
       container.querySelector('[data-neighbourhood-row="air"]')?.textContent,
-    ).toContain("NO\u2082 22.4 \u00b7 PM2.5 9.8 \u00b5g/m\u00b3");
+    ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
       "Soho 24m \u00b7 Heathrow 52m",
@@ -1783,10 +1798,10 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     const tooltips = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
-    ).map((node) => node.title);
+    ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
     expect(tooltips).toEqual([
-      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
-      "River Bus service delay profile; journey P90 can be lower when backup lines or routes exist",
+      expect.stringContaining("whole line"),
+      expect.stringContaining("River Bus service"),
     ]);
 
     const nodeFsModule = "node:fs";

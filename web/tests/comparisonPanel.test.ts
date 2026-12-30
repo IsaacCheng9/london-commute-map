@@ -461,6 +461,7 @@ describe("ComparisonPanel", () => {
         },
       }),
     );
+    expect(root.querySelector('tr[data-metric="price"] th button')).not.toBeNull();
     expect(
       [...root.querySelectorAll('tr[data-metric="price"] td')].some((td) =>
         td.classList.contains("is-best"),
@@ -802,6 +803,13 @@ describe("ComparisonPanel", () => {
 
     try {
       panel.update(makeViewState({ open: true }));
+      const button = root.querySelector<HTMLButtonElement>('[data-metric="p90"] button')!;
+      button.focus();
+      expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+      expect(document.activeElement).toBe(button);
+      expect(onToggleOpen).not.toHaveBeenCalled();
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
@@ -1103,8 +1111,8 @@ describe("ComparisonPanel", () => {
     const broadbandCells = [
       ...tray.querySelectorAll('tr[data-metric="broadband-air"] td'),
     ];
-    expect(broadbandCells[0]?.textContent).toBe("92% \u00b7 22.4");
-    expect(broadbandCells[1]?.textContent).toBe("91% (145 Mbps) \u00b7 24.5");
+    expect(broadbandCells[0]?.textContent).toBe("92% \u00b7 22.4 \u00b5g/m\u00b3 (Above WHO guideline)");
+    expect(broadbandCells[1]?.textContent).toBe("91% (145 Mbps) \u00b7 24.5 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     const quickRow = tray.querySelector('tr[data-metric="quick-trips"]')!;
     expect(quickRow.querySelector("th")?.textContent).toBe(
@@ -1227,9 +1235,8 @@ describe("ComparisonPanel", () => {
     );
     const cells = [...row.querySelectorAll("td")];
     expect(cells[0]?.textContent).toBe("6m / 4m / 15m");
-    expect(cells[0]?.querySelector("span")?.title).toBe(
-      "School (Good+) 6m \u00b7 GP 4m \u00b7 Hospital 15m",
-    );
+    expect(row.querySelector("th button")?.getAttribute("aria-description")).toContain("Good+");
+    expect(row.querySelector("td [title]")).toBeNull();
     expect(cells[1]?.textContent).toBe("\u2014 / <1m / \u2014");
 
     panel.dispose();
