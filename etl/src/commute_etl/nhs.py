@@ -43,12 +43,30 @@ _RESTRICTED_GP_RE = re.compile(
     r"|ROYAL HOSPITAL CHELSEA|HOMELESS|FEDERAT\w+|PCN|COVID|DERMATOLOGY"
     r"|GYNAECOLOGY|BRIDGING)\b"
 )
+# These take only some patients too, but their names do not say so. Add one only
+# when its own, NHS, council, or CQC page says who it is for.
+_RESTRICTED_GP_CODES = frozenset(
+    {
+        "E87768",  # King's College London students and staff.
+        "E87772",  # Homeless people, at Great Chapel Street.
+        "F84632",  # Homeless people, at the Greenhouse.
+        "F84733",  # Homeless people, at Health E1.
+        "H85691",  # Residents of the Nightingale House care home.
+        "Y00182",  # Homeless people and asylum seekers, at Rainbow.
+        "Y01253",  # Slough's drug and alcohol service.
+        "Y02674",  # Homeless people, at Camden Health Improvement.
+        "Y03434",  # Specialist clinics inside Stratford Village Surgery.
+    }
+)
 # Rank the site types to name a postcode shared by several hospitals.
 _ACUTE_TYPES = ("General acute hospital", "Specialist hospital (acute only)")
 _COMMUNITY_TYPES = (
     "Mixed service hospital",
     "Community hospital (with inpatient beds)",
     "Community hospital / clinic (no inpatient beds)",
+    # Covers some community hospitals, such as Potters Bar, but also hospices
+    # and care homes, which the name check leaves out.
+    "Other inpatient",
 )
 # Correct misspelt, outdated or unclear names near London, by site code.
 _HOSPITAL_NAMES = {
@@ -72,6 +90,7 @@ _SMALL_WORDS = frozenset(
 _CAPITALS = frozenset({"GP", "II", "III", "NHS", "UCL", "UK", "VII"})
 _SHORT_FORMS = {
     "CTR": "Centre",
+    "CTRE": "Centre",
     "DR": "Dr",
     "DRS": "Drs",
     "GRP": "Group",
@@ -161,6 +180,7 @@ def parse_gp_practices(path: Path) -> dict[str, tuple[str, str]]:
         for row in _read_rows(path, "utf-8-sig", 26)
         if row[12] == "ACTIVE"
         and _GP_PRACTICE_ROLE in row[25].split("|")
+        and row[0] not in _RESTRICTED_GP_CODES
         and not _RESTRICTED_GP_RE.search(row[1])
     }
     _require(len(practices), MIN_GP_PRACTICES, "GP practice list")

@@ -72,6 +72,19 @@ def test_only_open_gp_practices_anyone_can_join_count(
     assert _nearest(tmp_path)["gp"] == Place(51.4718, -0.1384, "Open Surgery")
 
 
+def test_a_practice_known_to_take_only_some_people_does_not_count(
+    tmp_path: Path, nhs_files: NhsFiles
+) -> None:
+    """Pass over a closer practice that only its code shows to be restricted."""
+    nhs_files.write(
+        practice_row("E87772", "GREAT CHAPEL STREET MEDICAL CENTRE", _NEAR)
+        + practice_row("A2", "OPEN SURGERY", _FAR),
+        branch_row("X", _FAR, "A2"),
+        hospital_row("R1", "A Hospital", _FAR, _ACUTE),
+    )
+    assert _nearest(tmp_path)["gp"] == Place(51.4718, -0.1384, "Open Surgery")
+
+
 _CLINIC = '<node id="1" lat="51.4620" lon="-0.1384"><tag k="{}" v="{}"/></node>'
 
 
@@ -133,6 +146,8 @@ def test_osm_alone_never_adds_a_gp_or_hospital(tmp_path: Path) -> None:
             ["Non inpatient", f"{_COMMUNITY} (no inpatient beds)"],
             True,
         ),
+        ("Cottage Hospital", ["Other inpatient"], True),
+        ("Cottage Hospice", ["Other inpatient"], False),
         ("Cottage Clinic", ["Community hospital (with inpatient beds)"], False),
         ("Park Hospital", ["Mental Health (including Specialist services)"], False),
         ("Hospital Laundry", ["Support facility"], False),
@@ -174,6 +189,7 @@ def test_a_shared_postcode_takes_the_main_hospital_name(nhs_files: NhsFiles) -> 
         ("DENSHAM SURGERY", "Densham Surgery"),
         ("THE SURGERY AT THE GREEN", "Surgery at the Green"),
         ("KING'S CROSS MED.CTR.", "King's Cross Medical Centre"),
+        ("ABBEY HEALTH CTRE", "Abbey Health Centre"),
         ("DR AJ SKINNER", "Dr AJ Skinner"),
         ("ST JOHN'S GP PRACTICE", "St John's GP Practice"),
         ("O'BRIEN & MCDONALD", "O'Brien & McDonald"),
