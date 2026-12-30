@@ -127,7 +127,9 @@ const GREAT_NORTHERN_CHANGES = stations("Finsbury Park; Highbury & Islington");
  * Changes here never pass through gates. On a trip from one of the outer
  * stations above, TfL may charge its own lower fare instead.
  */
-const UNSEEN_CHANGES = stations("Farringdon; Greenwich; Kentish Town");
+const UNSEEN_CHANGES = stations(
+  "Abbey Wood; Farringdon; Greenwich; Kentish Town",
+);
 
 /** The only stations where a mixed trip outside Zone 1 has a reliable fare. */
 const DOCKLANDS = stations("Canary Wharf; Heron Quays");

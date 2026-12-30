@@ -130,6 +130,9 @@ describe("getRailFareGbp", () => {
     ["Southeastern: Belvedere; Abbey Wood + Elizabeth: Abbey Wood; Farringdon", 6.6],
     ["Southeastern: Plumstead; Abbey Wood + Elizabeth: Abbey Wood; Liverpool Street", 5.3],
     ["Southeastern: Erith; Abbey Wood + Elizabeth: Abbey Wood; Liverpool Street + Tube: Liverpool Street; Moorgate", 8.5],
+    // Changing at Farringdon has a price without Blackfriars or within Zone 1.
+    ["Thameslink: Mill Hill Broadway; Farringdon + Elizabeth: Farringdon; Stratford", 7.3],
+    ["Thameslink: Denmark Hill; Blackfriars; Farringdon + Elizabeth: Farringdon; Bond Street", 5.9],
     // Canary Wharf without Zone 1.
     ["Southeastern: Bexleyheath; Lewisham + DLR: Lewisham; Canary Wharf", 4.8],
     ["Southeastern: Erith; Abbey Wood + Elizabeth: Abbey Wood; Canary Wharf", 5.5],
@@ -150,6 +153,7 @@ describe("getRailFareGbp", () => {
     "Thameslink: Wimbledon; Blackfriars; Farringdon + Tube: Farringdon; Liverpool Street",
     "Thameslink: Wimbledon; Blackfriars; Kentish Town + Tube: Kentish Town; Archway",
     "Southeastern: Woolwich Arsenal; Greenwich + DLR: Greenwich; Canary Wharf",
+    "Southeastern: Woolwich Arsenal; Abbey Wood + Elizabeth: Abbey Wood; Bond Street",
   ])("gives no price for %s", (route) => {
     expect(getRailFareGbp(rides(route))).toBe(UNCONFIRMED);
     expect(getRailFareGbp(reverse(route))).toBe(UNCONFIRMED);
