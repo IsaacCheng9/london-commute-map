@@ -450,6 +450,8 @@ class TestDijkstraAndH3Projection:
         """Drop a cell once most of its streets are over 45 minutes away."""
         assert self._mins_to_streets([2400, 2460, 2640, 2760, 2820]) == 44
         assert self._mins_to_streets([2400, 2460, 2760, 2820, 2880]) is None
+        # Take the lower of two middle streets, so half in reach is enough.
+        assert self._mins_to_streets([2400, 2460, 2760, 2820]) == 41
 
     def test_paths_without_a_street_do_not_count_towards_the_median(self) -> None:
         """Ignore paths that no walk could reach, such as private gardens."""

@@ -37,8 +37,11 @@ _STATIONS = {
 }
 
 _CHANGE_SECONDS = {
-    **{"VICTRIC": 900, "KNGX": 900, "STPX": 840},
-    **{"PURLEY": 240, "CANWHRF": 660},
+    "VICTRIC": 900,
+    "KNGX": 900,
+    "STPX": 840,
+    "PURLEY": 240,
+    "CANWHRF": 660,
 }
 
 type Call = tuple[str, str] | tuple[str, str, str]
