@@ -77,10 +77,7 @@ _SURFACE_ACCESS_MINS = 1
 _DEEP_ACCESS_MINS = 2
 
 # Curated entrance-to-platform times (minutes) for deep-level lines, grouped
-# into three tiers above the 2-minute baseline:
-# - 5 min: Hampstead (deepest station on the network, 58.5 m, lift-only).
-# - 4 min: major multi-level hubs and deep lift/long-escalator stations.
-# - 3 min: smaller single-concourse deep stations.
+# into three tiers above the 2-minute baseline.
 _DEEP_STATION_ACCESS_MINS: dict[str, int] = {
     # 5 min: deepest station on the network (58.5 m, lift-only access).
     "hampstead": 5,

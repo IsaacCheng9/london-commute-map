@@ -351,42 +351,46 @@ def test_platform_access_handles_london_terminus_prefix() -> None:
 
 def test_deep_station_access_tiers_cover_all_curated_stations() -> None:
     """Verify 5/4/3-min deep tiers plus 2-min deep and 1-min surface."""
-    assert set(timetable._DEEP_STATION_ACCESS_MINS.values()) == {3, 4, 5}
-    for station, expected in (
-        ("Hampstead", 5),
-        ("Angel", 4),
-        ("Bank", 4),
-        ("Bond Street", 4),
-        ("Canary Wharf", 4),
-        ("Covent Garden", 4),
-        ("Euston", 4),
-        ("Green Park", 4),
-        ("Holborn", 4),
-        ("King's Cross St. Pancras", 4),
-        ("Liverpool Street", 4),
-        ("London Bridge", 4),
-        ("Oxford Circus", 4),
-        ("Paddington", 4),
-        ("Russell Square", 4),
-        ("Tottenham Court Road", 4),
-        ("Victoria", 4),
-        ("Waterloo", 4),
-        ("Westminster", 4),
-        ("Archway", 3),
-        ("Belsize Park", 3),
-        ("Camden Town", 3),
-        ("Chalk Farm", 3),
-        ("Charing Cross", 3),
-        ("Elephant & Castle", 3),
-        ("Goodge Street", 3),
-        ("Leicester Square", 3),
-        ("Moorgate", 3),
-        ("Old Street", 3),
-        ("Piccadilly Circus", 3),
-        ("Warren Street", 3),
-        ("Highgate", 2),
-    ):
+    expected_curated = {
+        "Hampstead": 5,
+        "Angel": 4,
+        "Bank": 4,
+        "Bond Street": 4,
+        "Canary Wharf": 4,
+        "Covent Garden": 4,
+        "Euston": 4,
+        "Green Park": 4,
+        "Holborn": 4,
+        "King's Cross St. Pancras": 4,
+        "Liverpool Street": 4,
+        "London Bridge": 4,
+        "Oxford Circus": 4,
+        "Paddington": 4,
+        "Russell Square": 4,
+        "Tottenham Court Road": 4,
+        "Victoria": 4,
+        "Waterloo": 4,
+        "Westminster": 4,
+        "Archway": 3,
+        "Belsize Park": 3,
+        "Camden Town": 3,
+        "Chalk Farm": 3,
+        "Charing Cross": 3,
+        "Elephant & Castle": 3,
+        "Goodge Street": 3,
+        "Leicester Square": 3,
+        "Moorgate": 3,
+        "Old Street": 3,
+        "Piccadilly Circus": 3,
+        "Warren Street": 3,
+    }
+    expected_table = {
+        station.lower(): mins for station, mins in expected_curated.items()
+    }
+    assert expected_table == timetable._DEEP_STATION_ACCESS_MINS
+    for station, expected in expected_curated.items():
         assert timetable._platform_access_mins(station, "Northern") == expected
+    assert timetable._platform_access_mins("Highgate", "Northern") == 2
 
     # Surface/sub-surface lines stay at 1 min even at major deep hubs.
     for line in ("shared", "Circle", "District", "DLR", "Overground", "Thameslink"):
