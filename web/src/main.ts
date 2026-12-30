@@ -175,8 +175,32 @@ function bootstrap(): void {
     inspectorCard.hide();
   }
 
+  function closeInspector(): void {
+    const focusInInspector =
+      document.activeElement instanceof Node &&
+      inspectorEl.contains(document.activeElement);
+    setState({ selectedHexId: null, explanation: null });
+    mapController.setSelectedHex(null);
+    mapController.setRouteOverlay(null);
+    inspectorCard.hide();
+    refreshControlPanel();
+    if (focusInInspector && isMobileViewport() && !mobileTopChrome.hidden) {
+      if (!mobileShortlistChip.hidden) {
+        mobileShortlistChip.focus();
+      } else {
+        mobileFiltersChip.focus();
+      }
+    }
+  }
+
   function toggleMobileFiltersSheet(): void {
     const nextExpanded = !state.mobileSheetExpanded;
+    const activeEl = document.activeElement;
+    const focusInFiltersContent =
+      !nextExpanded &&
+      activeEl instanceof Element &&
+      panelEl.contains(activeEl) &&
+      activeEl.closest(".control-panel__mobile-toggle") === null;
     if (nextExpanded) {
       shortlistPanel.collapse();
       coverageBadge.closePopover();
@@ -189,6 +213,13 @@ function bootstrap(): void {
         : {}),
     });
     refreshControlPanel();
+    if (
+      focusInFiltersContent &&
+      isMobileViewport() &&
+      !mobileTopChrome.hidden
+    ) {
+      mobileFiltersChip.focus();
+    }
   }
 
   function setComparisonOpen(open: boolean): void {
@@ -423,11 +454,7 @@ function bootstrap(): void {
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
-      setState({ selectedHexId: null, explanation: null });
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      refreshControlPanel();
+      closeInspector();
     },
     (h3Index: string) => {
       toggleComparedHex(h3Index);
@@ -846,9 +873,7 @@ function bootstrap(): void {
       return;
     }
     const comparisonActive =
-      state.comparisonOpen &&
-      state.comparedHexIds.length > 0 &&
-      state.interactionMode === "inspect";
+      state.comparisonOpen && state.comparedHexIds.length > 0;
     const shortlistActive = shortlistPanel.isExpanded();
     const inspectorActive =
       state.selectedHexId !== null || state.explanation !== null;
@@ -865,13 +890,19 @@ function bootstrap(): void {
     } else if (shortlistActive) {
       coverageBadge.closePopover();
       dismissInspectorForMobileSheet();
-      if (state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
+      if (state.mobileSheetExpanded || state.comparisonOpen) {
+        setState({
+          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+        });
       }
     } else if (inspectorActive) {
       coverageBadge.closePopover();
-      if (state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
+      if (state.mobileSheetExpanded || state.comparisonOpen) {
+        setState({
+          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
+          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+        });
       }
     }
     refreshControlPanel();
@@ -916,11 +947,7 @@ function bootstrap(): void {
         return;
       }
       if (state.selectedHexId !== null) {
-        setState({ selectedHexId: null, explanation: null });
-        mapController.setSelectedHex(null);
-        mapController.setRouteOverlay(null);
-        inspectorCard.hide();
-        refreshControlPanel();
+        closeInspector();
       }
     }
   });

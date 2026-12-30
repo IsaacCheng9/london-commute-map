@@ -6392,6 +6392,34 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".mobile-search-slot").contains(el(".control-panel__search"))).toBe(
       true,
     );
+
+    // Resize back to desktop, reopen Inspector alongside Comparison, enter map-pick mode,
+    // resize to mobile, and cancel map-pick: still only ONE sheet remains open.
+    isMobile = false;
+    changeListeners.forEach((cb) => cb());
+
+    clickedH3Index = h3Index;
+    clickMap();
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#comparison-tray").hidden).toBe(false);
+
+    el(".pin-drop-btn").click();
+    expect(el(".map-pick-banner").hidden).toBe(false);
+
+    isMobile = true;
+    changeListeners.forEach((cb) => cb());
+
+    el(".map-pick-banner__cancel").click();
+    expect(el(".map-pick-banner").hidden).toBe(true);
+    const openSheets = [
+      !el("#comparison-tray").hidden,
+      !el("#inspector-card").hidden,
+      !el("#shortlist-drawer").hidden,
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ].filter(Boolean);
+    expect(openSheets).toHaveLength(1);
+    expect(el("#comparison-tray").hidden).toBe(false);
+    expect(el("#inspector-card").hidden).toBe(true);
   });
 
   it("restores keyboard focus to mobile quick chips and inspector close across mobile sheet actions", async () => {
@@ -6493,5 +6521,70 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#comparison-panel").hidden).toBe(true);
     expect(compareChip.hidden).toBe(true);
     expect(document.activeElement).toBe(filtersChip);
+
+    // 5. Closing Filters via header close button returns focus to Filters quick chip.
+    filtersChip.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    const filtersClose = el(
+      "#control-panel .header-action-btn--close",
+    ) as HTMLButtonElement;
+    filtersClose.focus();
+    filtersClose.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(document.activeElement).toBe(filtersChip);
+
+    // 6. Closing Inspector via header close button returns focus to Top areas quick chip.
+    shortlistChip.click();
+    const firstRow = el(".shortlist-row") as HTMLButtonElement;
+    firstRow.focus();
+    firstRow.click();
+    const inspectorCloseExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: inspectorCloseExplain.requestId,
+      explanation: engine.explainHex(
+        inspectorCloseExplain.h3Index,
+        inspectorCloseExplain.mode,
+        inspectorCloseExplain.trip,
+        inspectorCloseExplain.pinA,
+        inspectorCloseExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    const inspectorClose = el(".inspector-card__close") as HTMLButtonElement;
+    inspectorClose.focus();
+    inspectorClose.click();
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(document.activeElement).toBe(shortlistChip);
+
+    // 7. Closing Inspector via Escape while focused inside returns focus to Top areas quick chip.
+    shortlistChip.click();
+    const secondRow = el(".shortlist-row") as HTMLButtonElement;
+    secondRow.focus();
+    secondRow.click();
+    const inspectorEscapeExplain = next("EXPLAIN_HEX");
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: inspectorEscapeExplain.requestId,
+      explanation: engine.explainHex(
+        inspectorEscapeExplain.h3Index,
+        inspectorEscapeExplain.mode,
+        inspectorEscapeExplain.trip,
+        inspectorEscapeExplain.pinA,
+        inspectorEscapeExplain.pinB,
+      ),
+    });
+    expect(el("#inspector-card").hidden).toBe(false);
+    const inspectorEscapeFocus = el(
+      ".inspector-card__close",
+    ) as HTMLButtonElement;
+    inspectorEscapeFocus.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(el("#inspector-card").hidden).toBe(true);
+    expect(document.activeElement).toBe(shortlistChip);
   });
 });
