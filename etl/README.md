@@ -216,7 +216,7 @@ uv run commute-etl rents prep \
 
 - Pass local files via `--ons-raw`, `--onspd-raw` and `--ppd-raw`, or download them with `--ons-url`, `--onspd-url` and `--ppd-url` (cached in `--raw-dir`, re-downloaded with `--force`).
 - `--out-dir` writes `postcodes.parquet`, `ons_rents.parquet` and `ppd.parquet` (or override individual paths with `--onspd-out`, `--ons-out` and `--ppd-out`).
-- `--ons-sheet` and `--rent-column` override workbook detection when needed; `--bbox` sets the ONSPD WGS84 bounding box (default `51.0,-1.0,52.0,0.7`); `--since-date`, `--postcodes` and `--postcode-prefix` filter PPD rows.
+- `--ons-sheet` and `--rent-column` override workbook detection when needed; `--bbox` sets the ONSPD WGS84 bounding box (default `50.9,-1.1,52.1,0.8`, about 60 km around Charing Cross); `--since-date`, `--postcodes` and `--postcode-prefix` filter PPD rows.
 
 Then aggregate them onto H3 resolution-9 hexagons (`LCMR` v3 with `1-bed`, `2-bed`, `3-bed` and all-property rents plus sold-price sample counts and latest sale dates):
 
