@@ -191,7 +191,7 @@ You can also enable cycling (`--build-cycles`), buses (`--build-buses`), street 
 
 ### 4. Tests and Checks
 
-Pull requests always run the data pipeline checks, and run the others when those parts change:
+Pull requests run the checks for the parts they change:
 
 | Part | Folder | Commands |
 | --- | --- | --- |
