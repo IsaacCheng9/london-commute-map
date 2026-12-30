@@ -566,8 +566,8 @@ def read_change_mins(
         .iter_rows()
     )
     result: dict[str, int] = {}
-    # The time at a separate station covers the walk to its Tube station, which
-    # the timetable builder adds itself.
+    # The long time at a separate station probably covers the walk to its Tube
+    # station, which the timetable builder adds itself.
     for stop in _SEPARATE_STATIONS & seconds.keys():
         del seconds[stop]
     for stop, station in _match_stations(stops, tfl_stop_times).items():
