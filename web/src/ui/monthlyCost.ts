@@ -170,10 +170,10 @@ export function getRouteTravelCost(
   if (walkMins === undefined) return { gbp: null, note: "No route available" };
   const rides = legs.filter((leg) => leg.mode !== undefined);
   if (rides.length === 0) {
-    return { gbp: 0, note: "No ticket needed, you can walk" };
+    return { gbp: 0, note: "No ticket needed" };
   }
   if (rides.some((leg) => leg.mode === "river_bus")) {
-    return { gbp: null, note: "Travelcards do not cover River Bus" };
+    return { gbp: null, note: "River Bus fares are not included" };
   }
 
   // Changing trains keeps one fare going, but a bus or tram ride in between

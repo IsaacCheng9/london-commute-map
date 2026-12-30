@@ -457,8 +457,11 @@ describe("getRouteTravelCost", () => {
     expect(price("Romford", "Liverpool Street", "elizabeth").gbp).toBe(255.67);
   });
 
-  it("charges nothing for a walk", () => {
-    expect(getRouteTravelCost([], 12).gbp).toBe(0);
+  it("charges nothing for a route that is all walking or cycling", () => {
+    expect(getRouteTravelCost([], 12)).toEqual({
+      gbp: 0,
+      note: "No ticket needed",
+    });
   });
 
   it("gives a reason instead of a price when it cannot be sure", () => {
@@ -472,7 +475,7 @@ describe("getRouteTravelCost", () => {
       [
         [leg("Putney Pier", "Bank", [], "river_bus")],
         5,
-        "Travelcards do not cover River Bus",
+        "River Bus fares are not included",
       ],
     ];
     for (const [legs, walkMins, note] of cases) {
