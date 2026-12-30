@@ -1342,9 +1342,10 @@ def _resolve_neighbourhood_ofsted(
 ) -> str | Path:
     """Resolve an Ofsted schools CSV from disk, HTTP(S) URL, or R2.
 
-    Validate remote files here so a bad one triggers the neighbourhood.bin
-    fallback before expensive OSM and bus builds. HTTP(S) downloads land in
-    `cache_dir`, which `build_snapshot` reuses.
+    Parse every file here so a bad one is caught before expensive OSM and bus
+    builds: a remote one triggers the neighbourhood.bin fallback, while a
+    local one stops the refresh. HTTP(S) downloads land in `cache_dir`, which
+    `build_snapshot` reuses.
 
     Args:
         spec: Local path, HTTP(S) URL, or `r2://<key>` specifier.
@@ -1362,14 +1363,14 @@ def _resolve_neighbourhood_ofsted(
     Raises:
         NeighbourhoodSourceError: If a remote file cannot be downloaded or
             parsed.
+        ValueError: If a local file cannot be parsed.
     """
-    source: str | Path = spec
+    is_local = r2_key is None and not _is_http_url(spec)
+    source: str | Path = Path(spec) if is_local else spec
     if r2_key is not None:
         assert store is not None
         source = staging_dir / "neighbourhood_ofsted" / Path(r2_key).name
         store.download_file(r2_key, source)
-    elif not _is_http_url(spec):
-        return Path(spec)
 
     postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else None
     try:
@@ -1377,6 +1378,10 @@ def _resolve_neighbourhood_ofsted(
             source, postcodes=postcodes, cache_dir=cache_dir, client=client
         )
     except ValueError as exc:
+        # Surface operator mistakes in local files instead of publishing
+        # without them.
+        if is_local:
+            raise
         raise NeighbourhoodSourceError(f"Invalid Ofsted source {spec}: {exc}") from exc
     return source
 

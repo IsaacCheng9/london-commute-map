@@ -4465,6 +4465,45 @@ def test_refresh_snapshot_bad_remote_ofsted_falls_back_before_builds(
     assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
 
 
+def test_refresh_snapshot_malformed_local_ofsted_fails_before_builds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject a malformed local Ofsted CSV without starting a build."""
+    malformed = tmp_path / "ofsted.csv"
+    malformed.write_text("not,an,ofsted,file\n1,2,3,4\n", encoding="utf-8")
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    build_calls: list[dict[str, Any]] = []
+
+    def recording_build(**kwargs: Any) -> None:
+        build_calls.append(kwargs)
+        raise AssertionError("build_snapshot must not run")
+
+    monkeypatch.setattr(rs, "build_snapshot", recording_build)
+
+    with pytest.raises(ValueError, match="Ofsted"):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            tfl_archive_path=_write_tfl_archive(
+                tmp_path / "timetables.zip",
+                [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
+            ),
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            build_neighbourhood=True,
+            neighbourhood_onspd=str(nb_csvs["onspd"]),
+            neighbourhood_ofsted_csv=str(malformed),
+            neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+            neighbourhood_no2_source=str(nb_csvs["no2"]),
+            neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+            neighbourhood_broadband_coverage_source=str(nb_csvs["bb_cov"]),
+            lookback_days=0,
+            dry_run=True,
+            today=date(2026, 12, 27),
+        )
+
+    assert build_calls == []
+
+
 def test_refresh_snapshot_neighbourhood_outage_falls_back_to_r2_or_omits(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
