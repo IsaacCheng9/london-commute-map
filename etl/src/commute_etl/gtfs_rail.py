@@ -6,6 +6,7 @@ rules on service days, pick-up restrictions, and splitting trains.
 """
 
 import io
+import math
 import re
 import zipfile
 import zlib
@@ -55,6 +56,9 @@ _MAX_MATCH_M = 500.0
 
 _TRAIN_ROUTE_TYPE = "2"
 _SPLIT_OR_JOIN = "4"
+_MINIMUM_TIME = "2"
+# Most stations have this change time, so use it for any left out.
+_DEFAULT_CHANGE_SECONDS = 300
 _NOT_ALLOWED = "1"
 _ADDED, _REMOVED = "1", "2"
 _DAY_MINS = 24 * 60
@@ -91,7 +95,14 @@ _REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
         "location_type",
         "parent_station",
     ),
-    "transfers": ("from_stop_id", "from_trip_id", "to_trip_id", "transfer_type"),
+    "transfers": (
+        "from_stop_id",
+        "to_stop_id",
+        "from_trip_id",
+        "to_trip_id",
+        "transfer_type",
+        "min_transfer_time",
+    ),
     "trips": ("route_id", "service_id", "trip_id"),
 }
 # The real feed unpacks to about 254 MB. Refuse to fill memory with far more.
@@ -166,6 +177,10 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
                 )
         tables["feed_info"] = tables["feed_info"].select(
             pl.col("feed_start_date", "feed_end_date").str.to_date("%Y%m%d")
+        )
+        # Fail here if a time cannot be read, while an older feed can be tried.
+        tables["transfers"] = tables["transfers"].with_columns(
+            pl.col("min_transfer_time").cast(pl.Int32)
         )
     except (
         KeyError,
@@ -515,6 +530,39 @@ def count_london_trains(archive: Path, days: Collection[date]) -> dict[date, int
         .height
         for day, services in running.items()
     }
+
+
+def read_change_mins(
+    archive: Path, tfl_stop_times: pl.DataFrame | None = None
+) -> dict[str, int]:
+    """Read the rail industry's minimum change time for each London station.
+
+    Args:
+        archive: Feed that `build_gtfs_stop_times` has already checked.
+        tfl_stop_times: Optional TfL stop times whose stations are shared.
+
+    Returns:
+        Minutes for each station ID that `build_gtfs_stop_times` uses.
+    """
+    with zipfile.ZipFile(archive) as feed:
+        stops, transfers = (
+            pl.read_csv(io.BytesIO(feed.read(name)), infer_schema=False)
+            for name in ("stops.txt", "transfers.txt")
+        )
+    seconds = dict(
+        transfers.filter(
+            pl.col("transfer_type") == _MINIMUM_TIME,
+            pl.col("from_stop_id") == pl.col("to_stop_id"),
+        )
+        .select("from_stop_id", pl.col("min_transfer_time").cast(pl.Int32))
+        .drop_nulls()
+        .iter_rows()
+    )
+    result: dict[str, int] = {}
+    for stop, station in _match_stations(stops, tfl_stop_times).items():
+        mins = math.ceil(seconds.get(stop, _DEFAULT_CHANGE_SECONDS) / 60)
+        result[station.station_id] = max(mins, result.get(station.station_id, 0))
+    return result
 
 
 def build_gtfs_stop_times(

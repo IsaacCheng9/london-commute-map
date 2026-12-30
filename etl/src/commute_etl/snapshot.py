@@ -52,7 +52,7 @@ from commute_etl.delays import (
     parse_delays_binary,
     serialize_delays,
 )
-from commute_etl.gtfs_rail import build_gtfs_stop_times
+from commute_etl.gtfs_rail import build_gtfs_stop_times, read_change_mins
 from commute_etl.hsp_delays import _resolve_hsp_parquet_files
 from commute_etl.neighbourhood import (
     DEFAULT_BROADBAND_COVERAGE_URL,
@@ -2042,6 +2042,13 @@ def build_snapshot(
             else:
                 assert rail_stop_times is not None
                 stop_times = rail_stop_times
+            if rail_gtfs_path is not None:
+                change_mins = read_change_mins(rail_gtfs_path, tfl_stop_times)
+                stop_times = stop_times.with_columns(
+                    change_mins=pl.when(pl.col("line").is_in(gtfs_lines)).then(
+                        pl.col("station_id").replace_strict(change_mins, default=None)
+                    )
+                )
 
         # Let build_timetable report a missing mode column.
         stop_time_modes = (

@@ -84,6 +84,7 @@ TfL's timetables don't say how long it takes to reach platforms or change trains
 
 - Moving between a station entrance and platform takes 1 minute for sub-surface, DLR, Overground and National Rail platforms, 2 minutes for platforms on deep-level Tube lines and the Elizabeth line (including their surface stations), and 3–5 minutes at deep-level stations with long escalators, lifts or large concourses (3 minutes at smaller deep stations such as Old Street, 4 minutes at major hubs such as King's Cross St. Pancras and Angel, and 5 minutes at Hampstead).
 - Changing lines at a station takes 4 minutes by default, or 5–6 minutes at major interchanges (such as Bank, King's Cross St. Pancras and Waterloo).
+- Snapshots built with the [gb-transit feed](#national-rail-timetables) use longer times for trains, based on each station's [official change time](#change-times-for-trains).
 - The Circle, District, Hammersmith & City and Metropolitan lines share platforms, so changing between them takes no extra time.
 - Stations up to 500 m apart are linked on foot. The walk assumes 4.8 km/h over 1.3 times the straight-line distance, plus the platform access time when entering or leaving or 4 minutes when changing trains.
 
@@ -138,6 +139,16 @@ Before the first snapshot with rail goes live:
 1. Settle the timetable licence with Rail Delivery Group.
 2. Deploy the website, so that it describes rail reliability as operator-level estimates. The routing engine and file formats have not changed, so an older website still loads the data, but its reliability note is wrong.
 3. Rebuild rents, crime and neighbourhood data with the snapshot. Copies reused from R2 do not cover areas that only rail makes reachable.
+
+### Change Times for Trains
+
+The feed's `transfers.txt` gives the rail industry's minimum change time for each station, such as 4 minutes at Bromley South, 10 at Clapham Junction and 15 at Victoria. `snapshot build --rail-gtfs` uses it as follows; the first and last rules are estimates:
+
+- Walking between the street and a train takes a third of the change time, from 2 minutes at most stations to 4 at the main termini, or the usual platform time above if that is longer. That is close to the times in TfL's planner.
+- Changing between two trains takes the official time, from 4 minutes up to 10. The 15 minutes at the main termini includes slack that commuters do not need.
+- Changing between a train and the Tube takes at least the walk out of one plus the walk into the other. So does changing between nearby stations where either end is a train, with the street walk added.
+
+The routing engine allows only 1 minute between trains at one stop, so each National Rail operator has two stops at a station: trains arrive at one and leave from the other. Changing means walking between them, and staying on board costs nothing. The Elizabeth line and each Overground line keep one stop, so changing between two trains on the same line still takes 1 minute.
 
 ## Walking Times
 
