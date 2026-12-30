@@ -24,7 +24,9 @@ import {
   hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
+  SCHOOL_KEYS,
   type AccessMode,
+  type AreaFigures,
   type CommuteTimes,
   type CrimeSummary,
   type HexCommuteCell,
@@ -2990,6 +2992,23 @@ export class LondonDemoEngine {
 
   public getHexCount(): number {
     return this.hexCells.length;
+  }
+
+  /** Collect the made-up figures behind the school, park and air limits. */
+  public getAreaFigures(): AreaFigures {
+    const walkMins = (
+      read: (nb?: NeighbourhoodSummary) => number | null | undefined,
+    ) => Uint8Array.from(this.hexCells, (hex) => read(hex.neighbourhood) ?? 255);
+    return {
+      h3Indexes: this.hexCells.map((hex) => hex.h3Index),
+      parkWalkMins: walkMins((nb) => nb?.parkWalkMins),
+      schoolWalkMins: Object.fromEntries(
+        SCHOOL_KEYS.map((key) => [key, walkMins((nb) => nb?.schoolWalks?.[key])]),
+      ),
+      no2Ugm3X10: Uint16Array.from(this.hexCells, (hex) =>
+        Math.round((hex.neighbourhood?.no2Ugm3 ?? 0) * 10),
+      ),
+    };
   }
 
   public getTransitNetwork(): TransitNetworkOverlay {

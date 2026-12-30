@@ -840,6 +840,53 @@ body {
   text-overflow: ellipsis;
 }
 
+.area-limits > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 8px;
+  padding: 5px 9px;
+  background: var(--bg-muted);
+  border-radius: var(--radius-sm);
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+  list-style: none;
+  cursor: pointer;
+}
+
+.area-limits > summary::-webkit-details-marker {
+  display: none;
+}
+
+.area-limits > summary[aria-disabled="true"] {
+  cursor: default;
+}
+
+.area-limits__title {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.area-limits__title::before {
+  content: "\25b8";
+  display: inline-block;
+  width: 13px;
+}
+
+.area-limits[open] .area-limits__title::before {
+  content: "\25be";
+}
+
+.area-limits .slider-pair {
+  gap: 7px 10px;
+  margin: 7px 0 5px;
+}
+
+/* Line up the choices when only one label has an explanation button. */
+.area-limits .slider-field {
+  justify-content: flex-end;
+}
+
 .slider-value {
   font-variant-numeric: tabular-nums;
   color: var(--accent-primary);

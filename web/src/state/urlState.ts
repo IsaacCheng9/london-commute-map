@@ -1,4 +1,9 @@
 import { getResolution, isValidCell } from "h3-js";
+import {
+  AREA_LIMIT_CHOICES,
+  AREA_LIMIT_KEYS,
+  type AreaLimits,
+} from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import {
   SHORTLIST_WEIGHT_PRESETS,
@@ -175,6 +180,17 @@ function parseMaxCrimePer1k(raw: string | null): number | null {
     return null;
   }
   return clamp(value, MIN_CRIME_PER_1K, MAX_CRIME_PER_1K);
+}
+
+/** Read the limits, ignoring any value the controls do not offer. */
+function parseAreaLimits(params: URLSearchParams): AreaLimits {
+  return Object.fromEntries(
+    AREA_LIMIT_KEYS.flatMap((key) => {
+      const raw = params.get(key);
+      const limit = AREA_LIMIT_CHOICES[key].find((c) => String(c) === raw);
+      return limit === undefined ? [] : [[key, limit]];
+    }),
+  );
 }
 
 function parseShortlistSort(raw: string | null): ShortlistSortBy | null {
@@ -512,10 +528,12 @@ function appendPinParams(
 }
 
 /** Every parameter that parseUrlState reads. */
-export const URL_STATE_PARAMS: readonly string[] =
-  "mode trip am pm sat cutoff access walk buses rent beds maxCrime school sort w overlay lines couple a al b bl hex cmp qt".split(
+export const URL_STATE_PARAMS: readonly string[] = [
+  ...AREA_LIMIT_KEYS,
+  ..."mode trip am pm sat cutoff access walk buses rent beds maxCrime school sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
-  );
+  ),
+];
 
 /** Return whether a URL query carries any shared map state. */
 export function hasUrlState(search: string): boolean {
@@ -591,6 +609,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     maxCrimePer1k: maxCrimePer1k ?? base.maxCrimePer1k,
+    areaLimits: { ...base.areaLimits, ...parseAreaLimits(params) },
     schoolKey: schoolKey ?? base.schoolKey,
     shortlistSort: shortlistSort ?? base.shortlistSort,
     shortlistWeights: shortlistWeights ?? base.shortlistWeights,
@@ -687,6 +706,13 @@ export function serializeUrlState(state: AppState): string {
       MAX_CRIME_PER_1K,
     );
     parts.push(`maxCrime=${maxCrime}`);
+  }
+
+  for (const key of AREA_LIMIT_KEYS) {
+    const limit = state.areaLimits[key];
+    if (limit !== undefined) {
+      parts.push(`${key}=${limit}`);
+    }
   }
 
   if (state.schoolKey !== DEFAULT_STATE.schoolKey) {

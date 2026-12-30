@@ -3,6 +3,11 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
 import {
+  describeAreaLimits,
+  findAllowedAreas,
+  type AreaLimits,
+} from "./map/areaLimits";
+import {
   MAX_RENT_UNCAPPED_GBP,
   buildHexGeoJson,
   computeReachabilitySummary,
@@ -91,6 +96,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxRentGbp",
   "rentBedrooms",
   "maxCrimePer1k",
+  "areaLimits",
   "schoolKey",
   "shortlistSort",
   "shortlistWeights",
@@ -150,6 +156,7 @@ function bootstrap(): void {
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
+  let allowedAreas: ReadonlySet<string> | null = null;
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
     readonly focusInspectorClose?: boolean;
@@ -304,6 +311,7 @@ function bootstrap(): void {
       maxRentGbp: parsed.maxRentGbp,
       rentBedrooms: parsed.rentBedrooms,
       maxCrimePer1k: coercedMaxCrimePer1k,
+      areaLimits: parsed.areaLimits,
       schoolKey: parsed.schoolKey,
       shortlistSort: parsed.shortlistSort,
       shortlistWeights: coercedShortlistWeights,
@@ -540,6 +548,7 @@ function bootstrap(): void {
         maxRentGbp: defaults.maxRentGbp,
         rentBedrooms: defaults.rentBedrooms,
         maxCrimePer1k: defaults.maxCrimePer1k,
+        areaLimits: defaults.areaLimits,
         schoolKey: defaults.schoolKey,
         shortlistSort: defaults.shortlistSort,
         shortlistWeights: defaults.shortlistWeights,
@@ -608,6 +617,10 @@ function bootstrap(): void {
       }
       locationSearch.startAddingPlace();
     },
+    onAreaLimitsChange: (areaLimits: AreaLimits) => {
+      setState({ areaLimits });
+      refreshVisualLayers();
+    },
     onQuickTripsChange: (places) => setQuickTripPlaces(places),
   });
   controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
@@ -617,7 +630,9 @@ function bootstrap(): void {
   const onSchoolChange = (schoolKey: SchoolKey) => {
     setState({ schoolKey });
     inspectorCard.setSchoolKey(schoolKey);
-    refreshControlPanel();
+    // School limits use the minimum rating, so the map may change too.
+    if (allowedAreas) refreshVisualLayers();
+    else refreshControlPanel();
   };
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
@@ -1557,6 +1572,14 @@ function bootstrap(): void {
       selectedExplanationRevision = null;
     }
     state = { ...state, ...patch };
+    // Work this out only when it can change, to keep dragging smooth.
+    if ("areaLimits" in patch || "schoolKey" in patch || "areaFigures" in patch) {
+      allowedAreas = findAllowedAreas(
+        state.areaFigures,
+        state.areaLimits,
+        state.schoolKey,
+      );
+    }
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
       writeUrlState(state);
     }
@@ -1583,6 +1606,14 @@ function bootstrap(): void {
       rentBedrooms: state.rentBedrooms,
       maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
       hasCrime: state.hasCrime,
+      allowedAreas,
+      areaLimitsLabel: allowedAreas
+        ? describeAreaLimits(
+            state.areaFigures,
+            state.areaLimits,
+            state.schoolKey,
+          )
+        : undefined,
       sortBy: state.shortlistSort,
       weights: state.shortlistWeights,
       coupleMode: state.coupleMode,
@@ -1645,6 +1676,7 @@ function bootstrap(): void {
       state.rentBedrooms,
       state.maxCrimePer1k,
       state.hasCrime,
+      allowedAreas,
     );
     controlPanel.update(state, summary);
   }
@@ -1672,6 +1704,7 @@ function bootstrap(): void {
       rentBedrooms: state.rentBedrooms,
       maxCrimePer1k: state.maxCrimePer1k,
       hasCrime: state.hasCrime,
+      allowedAreas,
     });
     mapController.setHexData(geojson);
     refreshControlPanel();
@@ -2164,6 +2197,7 @@ function bootstrap(): void {
         hasCycles,
         hasBuses,
         hasCrime,
+        areaFigures: ack.areaFigures ?? null,
         busesLoading: hasBuses,
         busesReady: false,
         accessMode: coercedAccessMode,

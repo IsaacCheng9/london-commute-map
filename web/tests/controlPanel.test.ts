@@ -1760,6 +1760,7 @@ describe("ControlPanel explanations", () => {
   it.each([
     ["Reliability Horizon", "commute", notes.times],
     ["hexes", "commute", notes.reach],
+    ["Air quality (NO\u2082)", "commute", notes.no2.trim()],
     ["Colour by", "commute", notes.fragility],
     ["Door-to-Door Commute Scale", "commute", notes.commute],
     ["Residential Crime Rate (per 1k / yr)", "crime", notes.crime],
@@ -1768,7 +1769,7 @@ describe("ControlPanel explanations", () => {
   ] as const)("explains %s", (label, overlayMode, note) => {
     const { container, panel } = mountPanel({ overlayMode, rentBedrooms: "1bed" });
     expect(noteFor(container, label)).toBe(note);
-    expect(container.querySelectorAll(".figure-info")).toHaveLength(4);
+    expect(container.querySelectorAll(".figure-info")).toHaveLength(5);
     panel.dispose();
   });
 

@@ -16,7 +16,7 @@ export const notes = {
   sat_late:
     "The timetabled trip home, leaving work late on Saturday night at the time shown.",
   reach:
-    "How many map hexagons meet your time, rent and crime filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
+    "How many map hexagons meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
     "Estimated door-to-door time. With two workplaces, it is the longer of the two commutes.",
   fragility:

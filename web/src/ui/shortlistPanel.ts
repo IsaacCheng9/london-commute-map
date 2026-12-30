@@ -102,6 +102,7 @@ export interface BuildTopAreasShortlistOptions {
   readonly sortBy?: ShortlistSortBy;
   readonly weights?: ShortlistWeights;
   readonly limit?: number;
+  readonly allowedAreas?: ReadonlySet<string> | null;
 }
 
 export interface ShortlistPanelHandlers {
@@ -122,6 +123,9 @@ export interface ShortlistPanelViewState {
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
+  readonly allowedAreas?: ReadonlySet<string> | null;
+  /** Describe the school, park and air limits when any apply. */
+  readonly areaLimitsLabel?: string;
   readonly sortBy?: ShortlistSortBy;
   readonly weights?: ShortlistWeights;
   readonly coupleMode: boolean;
@@ -435,6 +439,10 @@ export function buildTopAreasShortlist(
     }
 
     if (!isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime)) {
+      continue;
+    }
+
+    if (options.allowedAreas?.has(cell.h3Index) === false) {
       continue;
     }
 
@@ -1047,6 +1055,7 @@ export class ShortlistPanel {
       maxRentGbp: view.maxRentGbp,
       maxCrimePer1k: hasCrime ? this.maxCrimePer1k : null,
       hasCrime,
+      areaLimitsLabel: view.areaLimitsLabel,
     };
   }
 
@@ -1200,6 +1209,7 @@ export class ShortlistPanel {
       rentBedrooms: this.view.rentBedrooms,
       maxCrimePer1k: activeMaxCrime,
       hasCrime,
+      allowedAreas: this.view.allowedAreas,
       sortBy: this.sortBy,
       weights: this.weights,
     });
@@ -1227,6 +1237,9 @@ export class ShortlistPanel {
     if (this.view.coupleMode) {
       parts.push("Both pins");
     }
+    if (this.view.areaLimitsLabel) {
+      parts.push(this.view.areaLimitsLabel);
+    }
     this.subtitleEl.textContent = parts.join(" \u00b7 ");
 
     this.listEl.replaceChildren();
@@ -1236,9 +1249,11 @@ export class ShortlistPanel {
       this.emptyEl.hidden = false;
       this.emptyEl.textContent = this.view.loading
         ? "Updating reachable areas..."
-        : activeMaxCrime !== null
-          ? "No areas match the active commute, rent, and crime filters."
-          : "No station areas match your current commute and rent filters.";
+        : this.view.areaLimitsLabel
+          ? "No areas match all your filters. Try relaxing one."
+          : activeMaxCrime !== null
+            ? "No areas match the active commute, rent, and crime filters."
+            : "No station areas match your current commute and rent filters.";
       return;
     }
 
