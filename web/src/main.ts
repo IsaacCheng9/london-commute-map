@@ -35,7 +35,6 @@ import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
-import { createOfficeDaysControl } from "./ui/officeDays";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
@@ -47,6 +46,7 @@ import {
 } from "./ui/savedSearches";
 import { TflStatusPoller, type TflStatusSnapshot } from "./ui/tflStatus";
 import { TflStatusControl } from "./ui/tflStatusControl";
+import { createTravelMenus, type TravelOptions } from "./ui/travelMenus";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   ShortlistPanel,
@@ -100,6 +100,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "areaLimits",
   "schoolKey",
   "officeDays",
+  "railcard",
   "shortlistSort",
   "shortlistWeights",
   "overlayMode",
@@ -352,6 +353,7 @@ function bootstrap(): void {
       areaLimits: parsed.areaLimits,
       schoolKey: parsed.schoolKey,
       officeDays: parsed.officeDays,
+      railcard: parsed.railcard,
       shortlistSort: parsed.shortlistSort,
       shortlistWeights: coercedShortlistWeights,
       overlayMode: coercedOverlayMode,
@@ -592,6 +594,7 @@ function bootstrap(): void {
         areaLimits: defaults.areaLimits,
         schoolKey: defaults.schoolKey,
         officeDays: defaults.officeDays,
+        railcard: defaults.railcard,
         shortlistSort: defaults.shortlistSort,
         shortlistWeights: defaults.shortlistWeights,
         overlayMode: defaults.overlayMode,
@@ -676,9 +679,9 @@ function bootstrap(): void {
     if (allowedAreas) refreshVisualLayers();
     else refreshControlPanel();
   };
-  const onOfficeDaysChange = (officeDays: number) => {
-    setState({ officeDays });
-    inspectorCard.setOfficeDays(officeDays);
+  const onTravelChange = (options: Partial<TravelOptions>) => {
+    setState(options);
+    inspectorCard.setTravelOptions(state);
     refreshControlPanel();
   };
   const inspectorCard = new HexInspectorCard(
@@ -690,7 +693,7 @@ function bootstrap(): void {
       toggleComparedHex(h3Index);
     },
     createSchoolOptions(getSchoolKey, onSchoolChange),
-    createOfficeDaysControl(onOfficeDaysChange),
+    createTravelMenus(onTravelChange),
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -802,7 +805,7 @@ function bootstrap(): void {
     },
     onExitFullScreen: () => keepPlacesInView(),
     schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
-    officeDaysControl: createOfficeDaysControl(onOfficeDaysChange),
+    travelMenus: createTravelMenus(onTravelChange),
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -1771,6 +1774,7 @@ function bootstrap(): void {
       quickTripsOnly,
       schoolKey: state.schoolKey,
       officeDays: state.officeDays,
+      railcard: state.railcard,
     });
   }
 
@@ -1908,7 +1912,7 @@ function bootstrap(): void {
       return;
     }
     inspectorCard.setSchoolKey(state.schoolKey);
-    inspectorCard.setOfficeDays(state.officeDays);
+    inspectorCard.setTravelOptions(state);
     inspectorCard.render(
       withCurrentPlaces(state.explanation),
       state.mode,

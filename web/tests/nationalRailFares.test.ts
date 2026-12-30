@@ -11,8 +11,8 @@ import {
   getRouteTravelCost,
 } from "../src/ui/monthlyCost";
 import {
-  NATIONAL_RAIL_FARE_GBP,
-  THROUGH_FARE_GBP,
+  NATIONAL_RAIL_FARES,
+  THROUGH_FARES,
   type RailRide,
 } from "../src/ui/nationalRailFares";
 import type { RouteLeg, TransitMode } from "../src/worker/types";
@@ -67,11 +67,41 @@ describe("National Rail fare tables", () => {
   ])("match TfL's table from Zone %i", (low, nationalRail, through) => {
     nationalRail.forEach((gbp, index) => {
       const zones = [String(low), String(low + index)];
-      expect(getCheapestRange(zones, NATIONAL_RAIL_FARE_GBP).gbp).toBe(gbp);
-      expect(getCheapestRange(zones, THROUGH_FARE_GBP).gbp).toBe(
+      expect(getCheapestRange(zones, NATIONAL_RAIL_FARES.peak).gbp).toBe(gbp);
+      expect(getCheapestRange(zones, THROUGH_FARES.peak).gbp).toBe(
         through[index],
       );
     });
+  });
+});
+
+describe("off-peak fares", () => {
+  // Copy of the March 2026 "TOC" and "Through" off-peak columns of Table A1.
+  it.each([
+    [1, [3, 3.2, 3.7, 4, 4.4, 5.2], [4.8, 5.1, 5.4, 5.9, 6.3, 7]],
+    [2, [2.7, 3, 3.2, 3.7, 3.9], [2.7, 3, 3.2, 3.7, 3.9]],
+    [3, [2.7, 3, 3.2, 3.7], [2.7, 3, 3.2, 3.7]],
+    [4, [2.7, 3, 3.2], [2.7, 3, 3.2]],
+    [5, [2.7, 3], [2.7, 3]],
+    [6, [2.7], [2.7]],
+  ])("match TfL's table from Zone %i", (low, nationalRail, through) => {
+    expect(Object.values(NATIONAL_RAIL_FARES.offPeak[low]!)).toEqual(
+      nationalRail,
+    );
+    expect(Object.values(THROUGH_FARES.offPeak[low]!)).toEqual(through);
+  });
+
+  // From TfL's fare finder, read on 30 December 2026.
+  it.each([
+    ["South Western Railway: Surbiton; Waterloo", 5.2],
+    ["South Western Railway: Surbiton; Waterloo + Tube: Waterloo; Bank", 7],
+    ["c2c: Upminster; Barking; Fenchurch Street", 4],
+    // Changes on the edge of Zone 1, from Zones 3, 5 and 6.
+    ["Southern: Balham; Vauxhall + Tube: Vauxhall; Oxford Circus", 5.4],
+    ["Southern: East Croydon; Vauxhall + Tube: Vauxhall; Oxford Circus", 6.3],
+    ["South Western Railway: Surbiton; Vauxhall + Tube: Vauxhall; Bank", 6.7],
+  ])("prices %s at %d", (route, gbp) => {
+    expect(getRailFareGbp(rides(route), true)).toBe(gbp);
   });
 });
 
@@ -190,7 +220,7 @@ describe("getRouteTravelCost with National Rail", () => {
     ["London Northwestern: Harrow & Wealdstone; Euston", 45.93, 137.8, 229.67, "Pay as you go, Zones 1-5"],
   ])("prices %s for 1, 3 and 5 days", (route, one, three, five, note) => {
     const price = (days: number) =>
-      getRouteTravelCost(legs(route), 5, days as 1 | 3 | 5);
+      getRouteTravelCost(legs(route), 5, { officeDays: days });
     expect(price(1).gbp).toBe(one);
     expect(price(3).gbp).toBe(three);
     expect(price(5)).toEqual({ gbp: five, note });
@@ -203,7 +233,7 @@ describe("getRouteTravelCost with National Rail", () => {
     const bus: RouteLeg = { ...first, mode: "bus", routeName: "77" };
     // 2 x (3.60 + 1.85 + 3.70) is 18.30, but the Zones 1-2 cap is 8.90. Balham
     // is in Zone 3, so the 10.50 cap applies.
-    expect(getRouteTravelCost([first, bus, last], 5, 1)).toEqual({
+    expect(getRouteTravelCost([first, bus, last], 5, { officeDays: 1 })).toEqual({
       gbp: 45.5,
       note: "Pay as you go, Zones 1-3 + bus",
     });

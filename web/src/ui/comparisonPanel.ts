@@ -12,6 +12,7 @@ import {
   getModeMinutes,
   getMonthlyCouncilTaxGbp,
   getRentForBand,
+  isHomebound,
   type CommuteTimes,
   type EngineSource,
   type HexCommuteCell,
@@ -38,16 +39,18 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks } from "./propertyLinks";
-import {
-  DEFAULT_OFFICE_DAYS,
-  formatOfficeDays,
-  type OfficeDaysControl,
-} from "./officeDays";
+import { DEFAULT_OFFICE_DAYS } from "./officeDays";
+import { DEFAULT_RAILCARD, type Railcard } from "./railcard";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
+import {
+  formatTravelOptions,
+  type TravelMenus,
+  type TravelOptions,
+} from "./travelMenus";
 
 export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
@@ -59,7 +62,7 @@ export interface ComparisonPanelHandlers {
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
   readonly schoolTrigger?: SchoolTrigger;
-  readonly officeDaysControl?: OfficeDaysControl;
+  readonly travelMenus?: TravelMenus;
 }
 
 export interface ComparisonPanelViewState {
@@ -85,6 +88,7 @@ export interface ComparisonPanelViewState {
   readonly quickTripsOnly?: boolean;
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
+  readonly railcard?: Railcard;
 }
 
 export interface ComparisonModePill {
@@ -938,7 +942,10 @@ export class ComparisonPanel {
     const hasRentTrend = entries.some(
       ({ exp }) => exp?.neighbourhood?.boroughRentTrend !== undefined,
     );
-    startGroup("Monthly cost", costNote(hasRentTrend));
+    startGroup("Monthly cost", costNote(
+        hasRentTrend,
+        (view.railcard ?? DEFAULT_RAILCARD) !== DEFAULT_RAILCARD,
+      ));
     const costBody = tbody;
     const rents = entries.map(({ exp, cell }) => {
       const source = exp ?? cell;
@@ -987,9 +994,18 @@ export class ComparisonPanel {
     const monthlyTaxes = entries.map(({ exp }) =>
       getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
     );
-    const officeDays = view.officeDays ?? DEFAULT_OFFICE_DAYS;
+    const travelOptions: TravelOptions = {
+      officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,
+      railcard: view.railcard ?? DEFAULT_RAILCARD,
+    };
     const travelCosts = entries.map(({ exp }) =>
-      exp ? getTravelCost(exp, view.coupleMode, officeDays) : null,
+      exp
+        ? getTravelCost(exp, view.coupleMode, {
+            ...travelOptions,
+            times: view.times,
+            homebound: isHomebound(view.activeMode, view.trip),
+          })
+        : null,
     );
     const monthlyTotals = entries.map(({ exp }, index) =>
       getMonthlyTotal(
@@ -1045,7 +1061,7 @@ export class ComparisonPanel {
     if (travelCosts.some((travel) => travel !== null)) {
       appendRow(
         "travel",
-        `Travel${view.coupleMode ? " to both workplaces" : ""} (adult), ${formatOfficeDays(officeDays)}`,
+        `Travel${view.coupleMode ? " to both workplaces" : ""} (adult), ${formatTravelOptions(travelOptions)}`,
         travelCosts.map(
           (travel) =>
             travel && {
@@ -1056,14 +1072,14 @@ export class ComparisonPanel {
             },
         ),
       );
-      // Leave the menu in the live table when this one will be thrown away.
+      // Leave the menus in the live table when this one will be thrown away.
       if (!access) {
         const active = document.activeElement;
         const labelTh = tbody.lastElementChild!.querySelector("th")!;
-        // Name the row without reading out every choice in the menu.
+        // Name the row without reading out every choice in the menus.
         labelTh.setAttribute("aria-label", labelTh.textContent);
-        this.handlers.officeDaysControl?.(labelTh, officeDays);
-        // Moving the menu to the new table drops its focus.
+        this.handlers.travelMenus?.(labelTh, travelOptions);
+        // Moving the menus to the new table drops its focus.
         if (active instanceof HTMLElement && tbody.contains(active)) {
           focusedButton = active;
         }

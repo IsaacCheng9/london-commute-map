@@ -9231,7 +9231,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
   });
 
-  it("shares one office days setting between area details, comparison, Copy MD, link, saved searches, and Reset", async () => {
+  it("shares the office days and railcard between area details, comparison, Copy MD, link, saved searches, and Reset", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(
       null,
@@ -9257,18 +9257,20 @@ describe("Best match weights, export, and saved searches integration", () => {
         await new Promise((resolve) => setTimeout(resolve));
       }
     };
-    const menu = (panel: string) =>
-      el(`${panel} .office-days select`) as HTMLSelectElement;
-    const choose = (panel: string, days: string) => {
-      menu(panel).focus();
-      menu(panel).value = days;
-      menu(panel).dispatchEvent(new Event("change"));
+    const menu = (panel: string, name = "Days in the office") =>
+      el(
+        `${panel} .label-menu select[aria-label="${name}"]`,
+      ) as HTMLSelectElement;
+    const choose = (panel: string, value: string, name?: string) => {
+      menu(panel, name).focus();
+      menu(panel, name).value = value;
+      menu(panel, name).dispatchEvent(new Event("change"));
     };
     const shown = () => [
-      el(".tax-metric--travel .office-days > span").textContent,
+      el(".tax-metric--travel .label-menu > span").textContent,
       el(".tax-metric--travel .tax-metric__value").textContent,
       el('[data-section="cost"] .fold__value').textContent,
-      el('[data-metric="travel"] .office-days > span').textContent,
+      el('[data-metric="travel"] .label-menu > span').textContent,
       el('[data-metric="travel"] .comparison-cell__value').textContent,
       el('[data-metric="est-total"] .comparison-cell__value').textContent,
     ];
@@ -9302,7 +9304,24 @@ describe("Best match weights, export, and saved searches integration", () => {
     // Describe the row without reading out every choice in the menu.
     expect(
       el('[data-metric="travel"] th').getAttribute("aria-label"),
-    ).toBe("Travel (adult), 2 days a week");
+    ).toBe("Travel (adult), 2 days a week, no railcard");
+
+    // A railcard works the same way. The trip is at peak times, so only the
+    // Disabled Persons Railcard cuts it: 3.60 becomes 2.35 each way.
+    choose("#comparison-panel", "standard", "Railcard");
+    expect(shown()).toEqual(costs("2 days a week", "62.40", "2,162"));
+    expect(el(".tax-metric--travel .tax-metric__meta").textContent).toBe(
+      "Pay as you go, Zones 1-2 (no railcard saving)",
+    );
+    choose("#inspector-card", "disabled", "Railcard");
+    expect(requests).toHaveLength(0);
+    expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
+    expect(menu("#comparison-panel", "Railcard").value).toBe("disabled");
+    expect(document.activeElement).toBe(menu("#inspector-card", "Railcard"));
+    expect(el('[data-section="cost"] .fold__line').textContent).toMatch(
+      /, 2 days a week, with Disabled Persons Railcard$/,
+    );
+    expect(window.location.search).toContain("railcard=disabled");
 
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, "clipboard", {
@@ -9325,9 +9344,10 @@ describe("Best match weights, export, and saved searches integration", () => {
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
     expect(window.location.search).toContain("days=2");
+    expect(window.location.search).toContain("railcard=disabled");
     await route("demo", hexes);
     await answer();
-    expect(shown()).toEqual(costs("2 days a week", "62.40", "2,162"));
+    expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
 
   it("applies a saved Saturday search, then restores the kind of day before it", async () => {

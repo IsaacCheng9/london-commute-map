@@ -6,22 +6,38 @@ export type PricesByZone = Readonly<
   Record<number, Readonly<Record<number, number>>>
 >;
 
+/** Prices for one kind of journey, by when it starts. */
+export interface Fares {
+  readonly peak: PricesByZone;
+  readonly offPeak: PricesByZone;
+}
+
 /**
- * Adult peak pay as you go fares in GBP for one journey that uses only
- * National Rail, or National Rail and the Overground.
+ * Adult pay as you go fares in GBP for one journey that uses only National
+ * Rail, or National Rail and the Overground.
  *
  * Source: "TOC fares" in Table A1 of TfL's advice for Mayor's decision MD3464,
  * in force from 1 March 2026 and read on 30 December 2026:
  * https://www.london.gov.uk/media/111831/download
  * Update them with the TfL prices in monthlyCost.ts, usually each March.
  */
-export const NATIONAL_RAIL_FARE_GBP: PricesByZone = {
-  1: { 1: 3.7, 2: 3.9, 3: 4.6, 4: 5.3, 5: 6.6, 6: 8.5 },
-  2: { 2: 3, 3: 3.6, 4: 4, 5: 4.8, 6: 5.5 },
-  3: { 3: 3, 4: 3.6, 5: 4, 6: 4.8 },
-  4: { 4: 3, 5: 3.6, 6: 4 },
-  5: { 5: 3, 6: 3.6 },
-  6: { 6: 3 },
+export const NATIONAL_RAIL_FARES: Fares = {
+  peak: {
+    1: { 1: 3.7, 2: 3.9, 3: 4.6, 4: 5.3, 5: 6.6, 6: 8.5 },
+    2: { 2: 3, 3: 3.6, 4: 4, 5: 4.8, 6: 5.5 },
+    3: { 3: 3, 4: 3.6, 5: 4, 6: 4.8 },
+    4: { 4: 3, 5: 3.6, 6: 4 },
+    5: { 5: 3, 6: 3.6 },
+    6: { 6: 3 },
+  },
+  offPeak: {
+    1: { 1: 3, 2: 3.2, 3: 3.7, 4: 4, 5: 4.4, 6: 5.2 },
+    2: { 2: 2.7, 3: 3, 4: 3.2, 5: 3.7, 6: 3.9 },
+    3: { 3: 2.7, 4: 3, 5: 3.2, 6: 3.7 },
+    4: { 4: 2.7, 5: 3, 6: 3.2 },
+    5: { 5: 2.7, 6: 3 },
+    6: { 6: 2.7 },
+  },
 };
 
 /**
@@ -30,18 +46,27 @@ export const NATIONAL_RAIL_FARE_GBP: PricesByZone = {
  *
  * Source: "Through fares" in the same table.
  */
-export const THROUGH_FARE_GBP: PricesByZone = {
-  ...NATIONAL_RAIL_FARE_GBP,
-  1: { 1: 5.5, 2: 5.9, 3: 6.6, 4: 7.3, 5: 8.8, 6: 10.4 },
+export const THROUGH_FARES: Fares = {
+  peak: {
+    ...NATIONAL_RAIL_FARES.peak,
+    1: { 1: 5.5, 2: 5.9, 3: 6.6, 4: 7.3, 5: 8.8, 6: 10.4 },
+  },
+  offPeak: {
+    ...NATIONAL_RAIL_FARES.offPeak,
+    1: { 1: 4.8, 2: 5.1, 3: 5.4, 4: 5.9, 5: 6.3, 6: 7 },
+  },
 };
 
 /**
- * Amount added to the National Rail fare when the change to the Tube is on the
- * edge of Zone 1 and the rest of the trip stays in Zone 1. TfL's table leaves
- * this out, but its fare finder gave it for every pair checked on 30 December
+ * Whole fares by the train's zones when the change to the Tube is on the edge
+ * of Zone 1 and the rest of the trip stays in Zone 1. TfL's table leaves these
+ * out, but its fare finder gave them for every pair checked on 30 December
  * 2026, such as 7.70 from East Croydon to Oxford Circus via Vauxhall.
  */
-export const ZONE_1_EDGE_FARE_GBP = 2.9;
+const ZONE_1_EDGE_FARES: Fares = {
+  peak: { 2: { 2: 5.9, 3: 6.5, 4: 6.9, 5: 7.7, 6: 8.4 } },
+  offPeak: { 2: { 2: 5.1, 3: 5.4, 4: 5.9, 5: 6.3, 6: 6.7 } },
+};
 
 const stations = (names: string) => new Set(names.split(";").map(stationKey));
 
@@ -194,11 +219,10 @@ function getChargedStops(rides: readonly RailRide[]): string[] {
   return stops.filter((stop) => zones(stop)[0]! <= outermost);
 }
 
-/** Fares to look up for a journey, plus any amount to add. */
+/** Fares for a journey, and the stops whose zones to look up in them. */
 export interface NationalRailFares {
-  readonly prices: PricesByZone;
+  readonly fares: Fares;
   readonly stops: readonly string[];
-  readonly extraGbp: number;
 }
 
 /**
@@ -214,7 +238,7 @@ export function getNationalRailFares(
   const ends = [stops[0]!, stops.at(-1)!].map(stationKey);
   const endsIn = (names: ReadonlySet<string>) =>
     ends.some((end) => names.has(end));
-  const nationalRail = { prices: NATIONAL_RAIL_FARE_GBP, stops, extraGbp: 0 };
+  const nationalRail = { fares: NATIONAL_RAIL_FARES, stops };
   if (!rides.some(usesTflNetwork)) {
     return endsIn(SHARED_OUTER) && endsIn(SHARED_CENTRAL) ? null : nationalRail;
   }
@@ -268,11 +292,7 @@ export function getNationalRailFares(
     trainStops.every((stop) => getFareZone(stop) !== "1") &&
     tubeZones.every((zone) => zone.startsWith("1"))
   ) {
-    return {
-      prices: NATIONAL_RAIL_FARE_GBP,
-      stops: trainStops,
-      extraGbp: ZONE_1_EDGE_FARE_GBP,
-    };
+    return { fares: ZONE_1_EDGE_FARES, stops: trainStops };
   }
-  return { prices: THROUGH_FARE_GBP, stops, extraGbp: 0 };
+  return { fares: THROUGH_FARES, stops };
 }

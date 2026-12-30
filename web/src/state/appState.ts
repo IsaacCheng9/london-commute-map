@@ -2,6 +2,7 @@ import type { AreaLimits } from "../map/areaLimits";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import { DEFAULT_OFFICE_DAYS } from "../ui/officeDays";
+import { DEFAULT_RAILCARD, type Railcard } from "../ui/railcard";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   type ShortlistSortBy,
@@ -66,6 +67,7 @@ export interface AppState {
   readonly areaFigures?: AreaFigures | null;
   readonly schoolKey: SchoolKey;
   readonly officeDays: number;
+  readonly railcard: Railcard;
   readonly shortlistSort: ShortlistSortBy;
   readonly shortlistWeights: ShortlistWeights;
   readonly overlayMode: MapOverlayMode;
@@ -114,6 +116,7 @@ export function createInitialAppState(): AppState {
     areaLimits: {},
     schoolKey: DEFAULT_SCHOOL_KEY,
     officeDays: DEFAULT_OFFICE_DAYS,
+    railcard: DEFAULT_RAILCARD,
     shortlistSort: "rent",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
     overlayMode: "commute",

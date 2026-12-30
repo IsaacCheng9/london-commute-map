@@ -25,7 +25,9 @@ export const notes = {
   total:
     "The total is typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
   travel:
-    "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go at peak fares, or a monthly Travelcard or bus pass. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs for the same number of days each.",
+    "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go, or a monthly Travelcard or bus pass. Pay as you go trains cost more if you set off from 06:30 to 09:29 or 16:00 to 18:59, so your arrival and leaving times matter. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs with the same days and railcard.",
+  railcard:
+    "Most railcards take a third off pay as you go train fares outside those peak times only, so they often save nothing on a normal commute. The Disabled Persons Railcard covers peak times too. Add the railcard to an Oyster card first, as the discount doesn't work with contactless. Network, Two Together and Family & Friends railcards don't work on Oyster, and none of them cut bus fares or Travelcards.",
   zone: "The zone is the Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. The rate is also compared with other parts of London. Places with many visitors can look worse. Likely ones are marked as a busy area.",
@@ -55,12 +57,14 @@ export const hints = {
 };
 
 /** Explain every figure under Monthly cost, with a paragraph for each. */
-export const costNote = (hasRentTrend: boolean) =>
+export const costNote = (hasRentTrend: boolean, hasRailcard: boolean) =>
   [
     notes.total,
     notes.rent,
     ...(hasRentTrend ? [notes.rentTrend] : []),
-    ...[notes.tax, notes.travel, notes.zone, notes.price],
+    ...[notes.tax, notes.travel],
+    ...(hasRailcard ? [notes.railcard] : []),
+    ...[notes.zone, notes.price],
   ].join("\n\n");
 
 /** Explain the delay figures for every mode in a journey, naming each source once. */

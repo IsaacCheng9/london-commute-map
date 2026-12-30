@@ -2902,15 +2902,16 @@ span:has(+ .school-options-btn) {
 }
 
 /* Days in the office, chosen from the travel cost label */
-.office-days {
+.label-menu {
   position: relative;
-  white-space: nowrap;
+  /* Move to a new line as one piece, and wrap only if it still doesn't fit. */
+  display: inline-block;
   color: var(--accent-primary);
   text-decoration: underline dotted;
   text-underline-offset: 2px;
 }
 
-.office-days::after {
+.label-menu::after {
   content: "\25be";
   content: "\25be" / "";
   display: inline-block;
@@ -2919,21 +2920,29 @@ span:has(+ .school-options-btn) {
   line-height: 0.8;
 }
 
-/* Lay the menu over the words, and make it taller for fingers. */
-.office-days select {
+/*
+ * Lay the menu over the words, and make it taller for fingers. Stretch the
+ * first one up and the second one down, so they don't overlap when stacked.
+ */
+.label-menu select {
   position: absolute;
-  inset: -8px 0;
+  inset: -10px 0 0;
   width: 100%;
+  height: calc(100% + 10px);
   font-size: 1rem;
   opacity: 0;
   cursor: pointer;
 }
 
-.office-days:hover {
+.label-menu + .label-menu select {
+  top: 0;
+}
+
+.label-menu:hover {
   background: var(--accent-primary-soft);
 }
 
-.office-days:has(:focus-visible) {
+.label-menu:has(:focus-visible) {
   outline: 2px solid currentColor;
   outline-offset: 1px;
 }

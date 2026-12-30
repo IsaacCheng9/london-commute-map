@@ -206,6 +206,7 @@ export function hasNonDefaultState(state: AppState): boolean {
     hasNonDefaultFilters(state) ||
     state.schoolKey !== DEFAULT_APP_STATE.schoolKey ||
     state.officeDays !== DEFAULT_APP_STATE.officeDays ||
+    state.railcard !== DEFAULT_APP_STATE.railcard ||
     state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
     !isDefaultShortlistWeights(state.shortlistWeights) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
