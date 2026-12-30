@@ -96,7 +96,8 @@ export interface ComparisonPanelViewState {
   readonly mapPickActive?: boolean;
   readonly loading: boolean;
   readonly engineSource: EngineSource;
-  readonly quickTripsOnly?: boolean;
+  /** The only rows that changed, so that the rest can stay in place. */
+  readonly only?: "home" | "quickTrips";
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
@@ -754,7 +755,7 @@ export class ComparisonPanel {
 
   private renderTable(view: ComparisonPanelViewState): void {
     // Keep the current rows, buttons included, when only quick trips change.
-    const access = view.quickTripsOnly
+    const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
     let focusedButton: HTMLElement | undefined;
@@ -1784,6 +1785,15 @@ export class ComparisonPanel {
       costBody.append(tr);
     }
 
+    if (view.only === "home") {
+      // Keep the other rows, as replacing a focused button loses the focus.
+      const old = this.tableWrapEl.querySelector('[data-metric="home"]');
+      const row = table.querySelector('[data-metric="home"]');
+      if (old && row) {
+        old.replaceWith(row);
+        return;
+      }
+    }
     if (access) {
       // Keep the buttons in place, so a click that commits a rename lands.
       const rows = '[data-metric="quick-trip-place"]';

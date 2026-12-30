@@ -1293,7 +1293,7 @@ describe("ComparisonPanel", () => {
       officeDays: 1,
     });
     panel.update(view);
-    panel.update({ ...view, quickTripsOnly: true });
+    panel.update({ ...view, only: "quickTrips" });
     const menu = root.querySelector<HTMLSelectElement>(
       '[data-metric="travel"] .label-menu select',
     )!;
@@ -1400,7 +1400,7 @@ describe("ComparisonPanel", () => {
 
     // Keep the button when only quick trips change, and its focus otherwise.
     document.body.append(root);
-    panel.update({ ...view, quickTripsOnly: true });
+    panel.update({ ...view, only: "quickTrips" });
     expect(row().contains(button)).toBe(true);
     button.focus();
     panel.update(view);

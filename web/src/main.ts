@@ -531,8 +531,12 @@ function bootstrap(): void {
         if (!includeBuses) {
           clearUnmatchedSelectedHex();
           pruneUnmatchedComparedHexes();
-          void refreshHome();
+        } else if (state.homeDetails === "off-map") {
+          // Buses may still reach home once they have loaded.
+          setState({ homeDetails: undefined });
+          showHome();
         }
+        void refreshHome();
         refreshControlPanel();
       }
     },
@@ -1273,7 +1277,7 @@ function bootstrap(): void {
   function showHome(): void {
     controlPanel.currentHome.update(state);
     inspectorCard.setHome(state);
-    refreshComparisonPanel();
+    refreshComparisonPanel("home");
   }
 
   /**
@@ -1327,7 +1331,7 @@ function bootstrap(): void {
     setState({ quickTripPlaces });
     refreshShownQuickTrips();
     refreshFilterControls();
-    refreshComparisonPanel(true);
+    refreshComparisonPanel("quickTrips");
     void refreshQuickTrips();
   }
 
@@ -1417,7 +1421,7 @@ function bootstrap(): void {
       ),
     });
     refreshShownQuickTrips();
-    refreshComparisonPanel(true);
+    refreshComparisonPanel("quickTrips");
   }
 
   function syncSearchPlacement(): void {
@@ -1988,7 +1992,7 @@ function bootstrap(): void {
     });
   }
 
-  function refreshComparisonPanel(quickTripsOnly = false): void {
+  function refreshComparisonPanel(only?: "home" | "quickTrips"): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = state.comparedHexIds.length > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
@@ -2024,7 +2028,7 @@ function bootstrap(): void {
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
-      quickTripsOnly,
+      only,
       quickTripPlaces: state.quickTripPlaces,
       schoolKey: state.schoolKey,
       officeDays: state.officeDays,
@@ -2342,6 +2346,7 @@ function bootstrap(): void {
         loading: false,
         ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
+        homeDetails: state.homeDetails ?? "failed",
         // Their old request is out of date, so stop them waiting for it.
         comparedExplanations: Object.fromEntries(
           Object.entries(state.comparedExplanations).map(([id, exp]) => [

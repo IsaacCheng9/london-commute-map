@@ -23,8 +23,8 @@ import {
  * minute or two, and typical rents are modelled, so neither is exact enough for
  * a smaller gap to mean much.
  */
-export const MIN_SHOWN_MINS = 3;
-export const MIN_SHOWN_GBP = 50;
+const MIN_SHOWN_MINS = 3;
+const MIN_SHOWN_GBP = 50;
 
 /** Current home, with its details once the worker has answered. */
 export interface HomeView {

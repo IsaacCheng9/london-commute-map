@@ -723,6 +723,51 @@ describe("current home in the app", () => {
     expect(note()?.includes("no station")).toBe(!ok);
   });
 
+  it("keeps the focus in the comparison when home's details arrive", async () => {
+    store(homeAt(hexB));
+    await start(`?cmp=${hexA},${engine.getStationHex("victoria")!}`);
+    setAccess(20);
+    await answerAll(false);
+    const row = () => el('tr[data-metric="home"]').textContent;
+    expect(row()).toContain("\u2026");
+    const button = el(".comparison-col__select");
+    button.focus();
+    await vi.advanceTimersByTimeAsync(300);
+    await answerAll();
+    expect(row()).toMatch(/commute|min/);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("waits again when buses are turned back on while they load", async () => {
+    store({ ...hatfield, lat: 51.72, lng: -0.33, label: "Farm" });
+    editReply = (data) =>
+      data.type === "INIT_READY" ? { ...data, hasBuses: true } : data;
+    await start(`?hex=${hexA}`);
+    const buses = el<HTMLInputElement>(".bus-toggle input");
+    for (const expected of [/no station near it/, /Comparing with home/]) {
+      buses.click();
+      expect(line()).toMatch(expected);
+    }
+  });
+
+  it("stops waiting for home when the map fails after buses load", async () => {
+    store(homeAt(hexB));
+    editReply = (data) =>
+      data.type === "INIT_READY" ? { ...data, hasBuses: true } : data;
+    await start(`?cmp=${hexA},${engine.getStationHex("victoria")!}`);
+    setAccess(20);
+    await answerAll(false);
+    const row = () => el('tr[data-metric="home"]').textContent;
+    expect(row()).toContain("\u2026");
+    editReply = (data) =>
+      data.type === "ISOCHRONE_RESULT"
+        ? { type: "ERROR", requestId: data.payload.requestId, message: "Broken" }
+        : data;
+    reply({ type: "BUSES_READY", available: true });
+    await answerAll();
+    expect(row()).not.toContain("\u2026");
+  });
+
   it("follows new office days and railcards at once", async () => {
     store(homeAt(hexB, 0));
     await start(`?hex=${hexA}`);
