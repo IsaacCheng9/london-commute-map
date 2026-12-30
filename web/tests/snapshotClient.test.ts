@@ -2602,10 +2602,13 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         [11, 12],
         [13, NEIGHBOURHOOD_NO_DATA_U8],
         [20, 21],
+        [1, 2],
+        [3, 4],
+        [15, 16],
       ],
       stringTable: [""],
     });
-    expect(v3.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 32 + 3);
+    expect(v3.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 35 + 3);
     const parsed = parseNeighbourhoodBinary(v3);
     expect(parsed.header.version).toBe(3);
     expect([...parsed.schoolWalkMins!]).toEqual([5, 6]);
@@ -2616,6 +2619,9 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       outstanding_any: new Uint8Array([11, 12]),
       outstanding_primary: new Uint8Array([13, NEIGHBOURHOOD_NO_DATA_U8]),
       outstanding_secondary: new Uint8Array([20, 21]),
+      expected_any: new Uint8Array([1, 2]),
+      expected_primary: new Uint8Array([3, 4]),
+      expected_secondary: new Uint8Array([15, 16]),
     });
 
     const bytes = new Uint8Array(v3);

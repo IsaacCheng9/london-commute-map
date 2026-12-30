@@ -7059,6 +7059,9 @@ describe("routerWorker message handler", () => {
       outstanding_any: minutes(14),
       outstanding_primary: minutes(14),
       outstanding_secondary: minutes(255, 30),
+      expected_any: minutes(4),
+      expected_primary: minutes(4),
+      expected_secondary: minutes(9),
     };
     expect(schoolWalks({ schoolOptionWalkMins: v3 })).toEqual({
       good_any: 5,
@@ -7077,6 +7080,9 @@ describe("routerWorker message handler", () => {
           outstanding_any: minutes(14),
           outstanding_primary: blank,
           outstanding_secondary: blank,
+          expected_any: minutes(4),
+          expected_primary: blank,
+          expected_secondary: blank,
         },
       }),
     ).toEqual({ good_any: 5, outstanding_any: 14 });

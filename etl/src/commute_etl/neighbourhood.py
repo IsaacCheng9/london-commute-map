@@ -66,7 +66,7 @@ NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
 NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
 NEIGHBOURHOOD_BYTES_PER_HEX_V1 = 24
 NEIGHBOURHOOD_BYTES_PER_HEX_V2 = 27
-NEIGHBOURHOOD_BYTES_PER_HEX_V3 = 32
+NEIGHBOURHOOD_BYTES_PER_HEX_V3 = 35
 NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V3
 _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: NEIGHBOURHOOD_BYTES_PER_HEX_V1,
@@ -198,15 +198,21 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
     "school_outstanding_walk_mins": pl.UInt8(),
     "school_outstanding_primary_walk_mins": pl.UInt8(),
     "school_outstanding_secondary_walk_mins": pl.UInt8(),
+    "school_expected_walk_mins": pl.UInt8(),
+    "school_expected_primary_walk_mins": pl.UInt8(),
+    "school_expected_secondary_walk_mins": pl.UInt8(),
 }
-# Map each v3 column, in file order, to (Outstanding only, school type). The
+# Map each v3 column, in file order, to its (minimum rating, school type). The
 # v2 `school_walk_mins` column already covers Good or better of any type.
-_SCHOOL_V3_COLUMNS: dict[str, tuple[bool, str | None]] = {
-    "school_good_primary_walk_mins": (False, "primary"),
-    "school_good_secondary_walk_mins": (False, "secondary"),
-    "school_outstanding_walk_mins": (True, None),
-    "school_outstanding_primary_walk_mins": (True, "primary"),
-    "school_outstanding_secondary_walk_mins": (True, "secondary"),
+_SCHOOL_V3_COLUMNS: dict[str, tuple[str, str | None]] = {
+    "school_good_primary_walk_mins": ("good", "primary"),
+    "school_good_secondary_walk_mins": ("good", "secondary"),
+    "school_outstanding_walk_mins": ("outstanding", None),
+    "school_outstanding_primary_walk_mins": ("outstanding", "primary"),
+    "school_outstanding_secondary_walk_mins": ("outstanding", "secondary"),
+    "school_expected_walk_mins": ("expected", None),
+    "school_expected_primary_walk_mins": ("expected", "primary"),
+    "school_expected_secondary_walk_mins": ("expected", "secondary"),
 }
 _V2_WALK_COLUMNS = ("school_walk_mins", "gp_walk_mins", "hospital_walk_mins")
 
@@ -331,6 +337,9 @@ class NeighbourhoodTable:
     school_outstanding_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
     school_outstanding_primary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
     school_outstanding_secondary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    school_expected_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    school_expected_primary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    school_expected_secondary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
 
     def __post_init__(self) -> None:
         """Fill omitted v2 and v3 walk columns with NO_DATA_U8 (255)."""
@@ -550,7 +559,7 @@ def serialize_neighbourhood_binary(
     Args:
         table: In-memory NeighbourhoodTable to serialise.
         version: Target LCMN format version (1 for 24 B/hex, 2 for 27 B/hex,
-            or 3 for 32 B/hex). Defaults to 3.
+            or 3 for 35 B/hex). Defaults to 3.
 
     Returns:
         Exact little-endian LCMN binary payload.
@@ -1601,11 +1610,13 @@ def _is_ofsted_outstanding(
 
 
 class OfstedSchool(NamedTuple):
-    """Location and type of a state school rated Good or better."""
+    """Location, minimum ratings met, and type of a state school."""
 
     lat: float
     lon: float
+    good: bool = True
     outstanding: bool = False
+    expected: bool = False
     primary: bool = False
     secondary: bool = False
 
@@ -1629,7 +1640,7 @@ def _parse_ofsted_csv_file(
     encoding: str,
     postcode_coords: Mapping[str, tuple[float, float]],
 ) -> list[OfstedSchool]:
-    """Parse Good/Outstanding London schools from an Ofsted CSV."""
+    """Parse London schools rated Expected standard or better."""
     bbox = DEFAULT_LONDON_BBOX
     schools: list[OfstedSchool] = []
     osgb_schools: list[OfstedSchool] = []
@@ -1750,7 +1761,16 @@ def _parse_ofsted_csv_file(
                 _cell(row, curriculum_idx),
                 _cell(row, ungraded_idx),
             )
-            if not _is_ofsted_good_or_outstanding(*judgements):
+            good = _is_ofsted_good_or_outstanding(*judgements)
+            # Count only Good or better among older judgements. The grade below
+            # was Requires improvement, and 'Some aspects not as strong' means
+            # a judgement would now be that or lower. Files from before report
+            # cards cannot answer, so leave their schools unmarked.
+            expected = curriculum_idx is not None and (
+                good
+                or _norm_ofsted_val(_cell(row, curriculum_idx)) == "expected standard"
+            )
+            if not (good or expected):
                 continue
             phase = _norm_ofsted_val(_cell(row, phase_idx))
             raw_age = _norm_ofsted_val(_cell(row, min_age_idx))
@@ -1761,7 +1781,9 @@ def _parse_ofsted_csv_file(
             school = OfstedSchool(
                 math.nan,
                 math.nan,
+                good=good,
                 outstanding=_is_ofsted_outstanding(*judgements),
+                expected=expected,
                 primary=phase == "primary"
                 or (secondary and min_age <= _MAX_PRIMARY_START_AGE),
                 secondary=secondary and min_age < _SIXTH_FORM_START_AGE,
@@ -1831,7 +1853,7 @@ def _parse_ofsted_csv_file(
                 schools.append(school._replace(lat=lat_val, lon=lon_val))
 
     deduped = list(dict.fromkeys(schools))
-    if not deduped:
+    if not any(school.good for school in deduped):
         raise ValueError(
             "Ofsted CSV contained no Greater London Good/Outstanding schools"
         )
@@ -1845,7 +1867,7 @@ def load_ofsted_schools(
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
 ) -> list[OfstedSchool]:
-    """Load Greater London Good/Outstanding state schools from an Ofsted CSV.
+    """Load Greater London state schools rated Expected standard or better.
 
     Supports 2026 GOV.UK Ofsted Management Information and legacy schemas,
     prioritising newer report-card `Curriculum and teaching` grades over
@@ -1856,7 +1878,8 @@ def load_ofsted_schools(
     schools follow the phase Ofsted gives them, all-through schools count as
     both primary and secondary, and nursery, special, 16-plus, and alternative
     provision count as neither. Files without both the phase and `Statutory
-    lowest age` columns set neither.
+    lowest age` columns set neither. Files without `Curriculum and teaching`
+    mark no school as `expected`.
 
     Args:
         source: Local Ofsted CSV path or HTTP(S) URL.
@@ -1871,8 +1894,8 @@ def load_ofsted_schools(
     Raises:
         FileNotFoundError: If a local `source` path does not exist.
         ValueError: If a local `source` is malformed, missing required
-            columns, contains no qualifying London schools, or requires ONSPD
-            postcodes that were not supplied.
+            columns, contains no Good or better London schools, or requires
+            ONSPD postcodes that were not supplied.
         NeighbourhoodSourceError: If a remote `source` fails to download or
             cannot be parsed.
     """
@@ -2447,19 +2470,20 @@ def build_neighbourhood_table(
         else []
     )
     school_grid = _build_point_grid(
-        ((school.lat, school.lon, None) for school in schools), OSM_MAX_DIST_M
+        ((school.lat, school.lon, None) for school in schools if school.good),
+        OSM_MAX_DIST_M,
     )
     school_v3_grids = {
         name: _build_point_grid(
             (
                 (school.lat, school.lon, None)
                 for school in schools
-                if (school.outstanding or not outstanding_only)
+                if getattr(school, rating)
                 and (school_type is None or getattr(school, school_type))
             ),
             OSM_MAX_DIST_M,
         )
-        for name, (outstanding_only, school_type) in _SCHOOL_V3_COLUMNS.items()
+        for name, (rating, school_type) in _SCHOOL_V3_COLUMNS.items()
     }
 
     no2_grid = _build_point_grid(
@@ -2631,7 +2655,7 @@ def build_neighbourhood_snapshot(
 ) -> NeighbourhoodBuildResult:
     """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
 
-    Defaults to LCMN v3 (32 bytes/hex, including Ofsted school walk minutes by
+    Defaults to LCMN v3 (35 bytes/hex, including Ofsted school walk minutes by
     rating and type) unless `format_version` requests v1 or v2.
 
     Args:

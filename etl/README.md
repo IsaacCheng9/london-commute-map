@@ -244,7 +244,7 @@ uv run commute-etl crime build \
 
 ## Neighbourhood Data
 
-Build `neighbourhood.bin` (`LCMN` v3, 32 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms/GPs/hospitals, Ofsted Good/Outstanding state schools, Ofcom Connected Nations broadband and Defra PCM air quality (NO2 and PM2.5):
+Build `neighbourhood.bin` (`LCMN` v3, 35 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms/GPs/hospitals, Ofsted-rated state schools, Ofcom Connected Nations broadband and Defra PCM air quality (NO2 and PM2.5):
 
 ```bash
 uv run commute-etl neighbourhood build \
@@ -259,9 +259,9 @@ uv run commute-etl neighbourhood build \
 ```
 
 - `--onspd-path` enables borough, outcode, council tax (`--council-tax-source`, defaulting to MHCLG Table 10) and broadband (`--broadband-coverage-source`, defaulting to Ofcom Connected Nations, plus optional `--broadband-performance-source`). When omitted, those layers are skipped and only OSM amenities (`--osm-path`), optional Ofsted schools (`--ofsted-csv`, if coordinates are embedded) and Defra PCM air quality (`--no2-source` / `--pm25-source`) are populated.
-- `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest school for two minimum ratings (Good or better, and Outstanding only) and three types (any, primary and secondary). See [school ratings and types](#school-ratings-and-types).
+- `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest school for three minimum ratings (Expected standard or better, Good or better, and Outstanding only) and three types (any, primary and secondary). See [school ratings and types](#school-ratings-and-types).
 - `--format-version` defaults to `3` (`LCMN` v3); pass `2` or `1` to emit an older 27-byte/hex or 24-byte/hex file. A website deployed before v3 support can't read v3 files, so deploy the website first.
-- `LCMN` v3 stores a 16-byte header (`<4sHHII`), 32 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 5 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary and Outstanding secondary) and a UTF-8 string table. In the school columns, `255` means none within 5 km, unless the whole column is `255`, which means the source could not answer.
+- `LCMN` v3 stores a 16-byte header (`<4sHHII`), 35 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 8 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary and Expected or better secondary) and a UTF-8 string table. In the school columns, `255` means none within 5 km, unless the whole column is `255`, which means the source could not answer.
 
 ### School Ratings and Types
 
@@ -279,6 +279,12 @@ Ofsted only lists an ungraded inspection beside a grade when the inspection came
 - `Standards maintained` keeps an existing Outstanding grade
 - `Some aspects not as strong` cancels it
 - `Standards maintained` with no grade in the file doesn't count, because it could describe a Good school. This leaves out some schools whose Outstanding grade is from before September 2019
+
+Expected standard or better counts every Good or better school, plus schools whose `Curriculum and teaching` grade is `Expected standard`. Ofsted says [old and new grades can't be compared](https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades), so this is the map's own rule for older judgements:
+
+- `Requires improvement` and `Inadequate` don't count, because they were the grades for schools that fell short of Good
+- `Some aspects not as strong` with no grade in the file doesn't count, because it means [a judgement would now be Requires improvement or Inadequate](https://www.gov.uk/government/publications/school-inspection-handbook-eif/school-inspection-handbook-for-september-2023)
+- Files from before report cards, with no `Curriculum and teaching` column, leave these three columns blank
 
 Types follow the `Ofsted phase` column:
 
