@@ -98,4 +98,14 @@ it("prints the phone layout without its floating search bar", async () => {
   const [, phone] = print!.split("@media (max-width: 768px)");
   expect(phone).toMatch(/\.mobile-top-chrome,[^{}]*\{\s*display: none !important;/);
   expect(phone).toMatch(/\.comparison-tray \{\s*position: static;/);
+  // Safari stretches grid boxes down the page.
+  expect(print).toMatch(/\.horizon-grid \{\s*display: flex;/);
+});
+
+it("scrolls all of the Top areas drawer on a sideways phone", async () => {
+  const css = await readStylesCss();
+  const [, short] = css.split("(min-width: 769px) and (max-height: 500px)");
+  const [rules] = short!.split("@media");
+  expect(rules).toMatch(/\.shortlist-drawer \{[^}]*overflow-y: auto;/);
+  expect(rules).toMatch(/\.shortlist-list \{\s*flex-shrink: 0;/);
 });

@@ -4792,13 +4792,7 @@ select:focus-visible {
       360px,
       calc(100dvh - 142px - env(safe-area-inset-bottom, 0px))
     );
-  }
-}
-
-/* Scroll the whole drawer on a sideways phone, where its controls fill it and
-   leave the list no height. */
-@media (min-width: 769px) and (max-height: 400px) {
-  .shortlist-drawer {
+    /* Scroll everything, as the controls can leave the list no height. */
     overflow-y: auto;
   }
 
@@ -5576,8 +5570,8 @@ select:focus-visible {
     flex: 1;
   }
 
-  /* Safari on iPhone prints the phone layout, where these float over the
-     details and the comparison hangs above the page. */
+  /* iPhones and portrait paper print the phone layout, where these float over
+     the details and the comparison hangs above the page. */
   @media (max-width: 768px) {
     .mobile-top-chrome,
     .map-top-pills,
