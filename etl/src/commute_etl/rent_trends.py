@@ -157,7 +157,9 @@ def _read_pipr_rows(path: Path) -> list[list[str]]:
     raise ValueError(f"no sheet has the columns {', '.join(_COLUMNS)}")
 
 
-def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
+def fetch_rent_trends(
+    client: httpx.Client | None = None, *, workbook_path: Path | None = None
+) -> dict[str, Any]:
     """Download the newest PIPR workbook and work out the rent changes.
 
     ONS puts each release at a new address, so follow its dataset listing
@@ -165,6 +167,8 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
 
     Args:
         client: Optional httpx.Client for dependency injection.
+        workbook_path: Where to keep the workbook, which holds typical rents
+            too. It stays there even if the changes cannot be worked out.
 
     Returns:
         Newest month and percentage changes, as stored in `manifest.json`.
@@ -175,7 +179,7 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "download"
 
-        def download(address: str) -> Path:
+        def download(address: str, path: Path = path) -> Path:
             url = f"{ONS_BASE_URL}{address}"
             # Give up quickly, because callers can reuse published figures.
             download_file(
@@ -198,7 +202,9 @@ def fetch_rent_trends(client: httpx.Client | None = None) -> dict[str, Any]:
             details = json.loads(download(f"{quote(release)}/data").read_bytes())
             workbook = f"{release}/{details['downloads'][0]['file']}"
             return compute_rent_trends(
-                _read_pipr_rows(download(f"/file?uri={quote(workbook)}"))
+                _read_pipr_rows(
+                    download(f"/file?uri={quote(workbook)}", workbook_path or path)
+                )
             )
         except RentTrendsSourceError:
             raise

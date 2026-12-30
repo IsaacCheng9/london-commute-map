@@ -148,11 +148,9 @@ Confirm:
 
 [snapshot-refresh.yml](../.github/workflows/snapshot-refresh.yml) adds Elizabeth line, Overground and National Rail trains to each scheduled snapshot. [Permission to republish the timetable](../README.md#data-sources) hasn't been confirmed.
 
-Before the first scheduled run with trains, publish one snapshot by hand with a [`rents.bin` that covers the new areas](../etl/README.md#national-rail-timetables). Later runs reuse it. Without it, a few hundred newly reachable areas have no rent.
-
 ### Turn trains off
 
-Change `build_rail="true"` to `build_rail="false"` in the `else` branch for scheduled runs, and push to `main`. Trains leave the live map at the next scheduled refresh. To remove them straight away, also run **Snapshot Refresh** from the **Actions** tab with `build_rail` and `dry_run` off. Areas that only trains reach then lose their routes. Rents don't need rebuilding.
+Change `build_rail="true"` to `build_rail="false"` in the `else` branch for scheduled runs, and push to `main`. Trains leave the live map at the next scheduled refresh. To remove them straight away, also run **Snapshot Refresh** from the **Actions** tab with `build_rail` and `dry_run` off. Areas that only trains reach then lose their routes.
 
 The website needs no change, because it describes whichever transport the snapshot contains. Older dated snapshots in R2 (`snapshots/<id>/`) still contain trains, so delete those too if the data has to come down.
 
@@ -173,6 +171,12 @@ The copy only changes when you publish from a machine that can reach TfL, with `
 Ofcom also refuses downloads from GitHub. The refresh then keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas without a published figure stay blank, and the run summary says that the figures were kept. If there is no published file, the new map has no neighbourhood figures. If the file is damaged, the refresh fails and the live map stays as it was.
 
 Ofcom updates its figures twice a year. To use new ones, change the link in [`neighbourhood.py`](../etl/src/commute_etl/neighbourhood.py) and publish from a machine that can reach Ofcom. Later refreshes keep them.
+
+### If new rents or sold prices can't be built
+
+The refresh builds both each week from the newest ONS and HM Land Registry files. If one can't be downloaded, looks damaged or incomplete, or is older than the published one, it keeps all the published rents and sold prices and updates the rest of the map. Newly reachable areas then have no rent until a later refresh works. The run summary says that they were kept, and the log gives the reason.
+
+If this happens for more than a few weeks, publish from a machine that can reach both sites, with `--build-rents`, `--build-neighbourhood` and `--neighbourhood-onspd latest` in your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command, or [build them by hand](../etl/README.md#by-hand).
 
 ## 6. Figures that need checking
 

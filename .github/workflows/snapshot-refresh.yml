@@ -41,6 +41,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_rents:
+        description: "Build rents.bin from the newest ONS rents and HM Land Registry sales (if off, or if build_neighbourhood is off, the published rents stay)"
+        required: false
+        type: boolean
+        default: true
       neighbourhood_onspd:
         description: "Optional ONSPD postcode archive/CSV/Parquet for neighbourhood.bin (URL or r2://<key>; defaults to the newest from ONS)"
         required: false
@@ -168,6 +173,7 @@ jobs:
           INPUT_BUILD_RAIL: ${{ inputs.build_rail }}
           INPUT_BUILD_CRIME: ${{ inputs.build_crime }}
           INPUT_BUILD_NEIGHBOURHOOD: ${{ inputs.build_neighbourhood }}
+          INPUT_BUILD_RENTS: ${{ inputs.build_rents }}
           NEIGHBOURHOOD_ONSPD_SOURCE: ${{ inputs.neighbourhood_onspd || vars.NEIGHBOURHOOD_ONSPD_SOURCE || 'latest' }}
           NEIGHBOURHOOD_OFSTED_CSV: ${{ inputs.neighbourhood_ofsted_csv || vars.NEIGHBOURHOOD_OFSTED_CSV || 'latest' }}
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
@@ -211,6 +217,7 @@ jobs:
             build_rail="$INPUT_BUILD_RAIL"
             build_crime="$INPUT_BUILD_CRIME"
             build_neighbourhood="$INPUT_BUILD_NEIGHBOURHOOD"
+            build_rents="$INPUT_BUILD_RENTS"
           else
             dry_run="false"
             update_latest="true"
@@ -219,6 +226,7 @@ jobs:
             build_rail="true"
             build_crime="true"
             build_neighbourhood="true"
+            build_rents="true"
           fi
 
           if [ "$dry_run" = "true" ]; then
@@ -257,6 +265,10 @@ jobs:
             fi
           else
             args+=(--no-reuse-r2-neighbourhood)
+          fi
+
+          if [ "$build_rents" = "true" ]; then
+            args+=(--build-rents)
           fi
 
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
