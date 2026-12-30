@@ -105,8 +105,9 @@ function makeWasmEngine(
     },
     bundle,
   );
-  const tripsIn = (mode: ReliabilityMode, hex: number, ...places: PinInput[]) =>
-    engine.explainHex(
+  const tripsIn = (mode: ReliabilityMode, hex: number, ...places: PinInput[]) => {
+    engine.quickCheckTrips(hexes[hex]!, "walk", 30, places);
+    return engine.explainHex(
       hexes[hex]!,
       mode,
       "morning",
@@ -117,6 +118,7 @@ function makeWasmEngine(
       30,
       places,
     ).quickTrips!;
+  };
   const trips = (hex: number, ...places: PinInput[]) =>
     tripsIn("p90", hex, ...places);
   const gatwick = (hex: number) =>
@@ -403,6 +405,7 @@ describe("Gatwick estimate text", () => {
       mapPickActive: false,
       loading: false,
       engineSource: "wasm",
+      quickTripPlaces: value.quickTrips?.places,
     });
     const rows = (metric: string) =>
       [...root.querySelectorAll(`tr[data-metric="${metric}"]`)].map((row) =>

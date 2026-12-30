@@ -1,8 +1,9 @@
 import { crowdingNote, fillCrowdingCell } from "./crowding";
-import { TRIPS_HINT, explain, hints, notes, costNote, airReading, tripsNote } from "./figureInfo";
+import { TRIPS_HINT, explain, hints, notes, costNote, airReading, tripsNote, tripsStatusText } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import { isAtGatwick } from "../worker/gatwick";
+import { QUICK_TRIP_PRESETS } from "../worker/quickTripPresets";
 import {
   RELIABILITY_MODES,
   SATURDAY_HOME_LABEL,
@@ -22,6 +23,7 @@ import {
   type HexCommuteCell,
   type HexExplanation,
   type NearestPlaces,
+  type PinInput,
   type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
@@ -94,6 +96,7 @@ export interface ComparisonPanelViewState {
   readonly loading: boolean;
   readonly engineSource: EngineSource;
   readonly quickTripsOnly?: boolean;
+  readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
@@ -1522,11 +1525,19 @@ export class ComparisonPanel {
         ? presets
         : null;
     });
-    const presetNames = presetTrips
-      .find((presets) => presets !== null)
-      ?.map((place) => place.label + (isAtGatwick(place) ? " est." : ""));
-    const quickTripPlaces =
-      entries.find(({ exp }) => exp)?.exp?.quickTrips?.places ?? [];
+    // Show every row while timing, so that the ones below stay where they are.
+    const awaitsTrips = entries.some(({ exp }) => exp?.quickTripsStatus);
+    const hasTrips = awaitsTrips || entries.some(({ exp }) => exp?.quickTrips);
+    const presetNames = (
+      presetTrips.find((presets) => presets !== null) ??
+      (awaitsTrips ? QUICK_TRIP_PRESETS : undefined)
+    )?.map((place) => place.label + (isAtGatwick(place) ? " est." : ""));
+    const untimedText = ({ exp, cell }: (typeof entries)[number]) =>
+      exp?.quickTripsStatus === "failed"
+        ? "Not timed"
+        : exp || cell !== undefined || view.loading
+          ? "\u2026"
+          : "Unavailable";
     if (presetNames) {
       const tr = document.createElement("tr");
       tr.dataset.metric = "quick-trips";
@@ -1552,7 +1563,9 @@ export class ComparisonPanel {
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
           main.classList.add("is-muted");
         } else if (!presets) {
-          main.textContent = "\u2014";
+          main.textContent = exp.quickTripsStatus
+            ? tripsStatusText[exp.quickTripsStatus]
+            : "\u2014";
           main.classList.add("is-muted");
         } else {
           main.textContent = presets
@@ -1571,7 +1584,7 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    for (const place of quickTripPlaces) {
+    for (const place of (hasTrips && view.quickTripPlaces) || []) {
       const tr = document.createElement("tr");
       tr.dataset.metric = "quick-trip-place";
       const labelTh = document.createElement("th");
@@ -1582,21 +1595,17 @@ export class ComparisonPanel {
       if (!presetNames) labelTh.dataset.hint = TRIPS_HINT;
       tr.append(labelTh);
 
-      for (const { exp, cell } of entries) {
+      for (const entry of entries) {
         const td = document.createElement("td");
         td.className = "comparison-cell";
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
         // Match by place, as columns refresh one at a time after an edit.
-        const time = exp?.quickTrips?.places?.find(
+        const time = entry.exp?.quickTrips?.places?.find(
           ({ label, lat, lng }) =>
             label === place.label && lat === place.lat && lng === place.lng,
         );
-        main.textContent = time
-          ? formatTrip(time)
-          : exp || cell !== undefined || view.loading
-            ? "\u2026"
-            : "Unavailable";
+        main.textContent = time ? formatTrip(time) : untimedText(entry);
         main.classList.toggle(
           "is-muted",
           !time || getQuickTripMins(time.times, view.activeMode) === null,
@@ -1608,7 +1617,7 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    if (entries.some(({ exp }) => exp?.quickTrips)) {
+    if (hasTrips) {
       const tr = document.createElement("tr");
       tr.dataset.metric = "saturday-home";
       const labelTh = document.createElement("th");
@@ -1618,17 +1627,15 @@ export class ComparisonPanel {
       explain(labelTh, notes.saturdayHome);
       tr.append(labelTh);
 
-      for (const { exp, cell } of entries) {
+      for (const entry of entries) {
         const td = document.createElement("td");
         td.className = "comparison-cell";
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
-        const mins = exp?.quickTrips?.saturdayHomeMins;
-        main.textContent = exp?.quickTrips
+        const mins = entry.exp?.quickTrips?.saturdayHomeMins;
+        main.textContent = entry.exp?.quickTrips
           ? formatSaturdayHome(mins)
-          : exp || cell !== undefined || view.loading
-            ? "\u2026"
-            : "Unavailable";
+          : untimedText(entry);
         main.classList.toggle("is-muted", mins == null);
         td.append(main);
         tr.append(td);
@@ -1760,6 +1767,15 @@ export class ComparisonPanel {
         this.tableWrapEl.querySelector('[data-metric="saturday-home"]') ??
         access;
       next.before(...tbody.querySelectorAll(rows));
+      // Swap only the times of the fixed rows, as their labels hold buttons.
+      for (const metric of ["quick-trips", "saturday-home"]) {
+        const row = `[data-metric="${metric}"]`;
+        const times = tbody.querySelectorAll(`${row} > td`);
+        const old = this.tableWrapEl.querySelector(row);
+        if (times.length === 0) old?.remove();
+        old?.querySelectorAll("td").forEach((td) => td.remove());
+        old?.append(...times);
+      }
       return;
     }
     // Refocus this row's explanation once it is back, open only if it was before.

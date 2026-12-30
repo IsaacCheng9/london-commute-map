@@ -56,6 +56,12 @@ export const notes = {
 /** Say when quick trips are for, as the commute times can differ. */
 export const TRIPS_HINT = "weekday by 09:00";
 
+/** Say why an area has no quick trip times. */
+export const tripsStatusText = {
+  timing: "Timing trips\u2026",
+  failed: "Could not time trips",
+} as const;
+
 /** Say what each commute time means beside its label. */
 export const hints = {
   scheduled: "no delays",

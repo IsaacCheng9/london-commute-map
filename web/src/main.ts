@@ -81,6 +81,7 @@ import {
   type NearestPlaces,
   type OfficeHub,
   type PinInput,
+  type QuickCheckTrips,
   type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
@@ -1233,14 +1234,13 @@ function bootstrap(): void {
   }
 
   function refreshShownQuickTrips(): void {
-    const shown =
-      state.explanation && withCurrentPlaces(state.explanation).quickTrips;
+    const shown = state.explanation && withCurrentPlaces(state.explanation);
     if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
       refreshOpenInspector();
     }
   }
 
-  /** Time places that held areas lack, keeping their workplace results. */
+  /** Time quick trips that held areas lack, keeping their commute details. */
   async function refreshQuickTrips(): Promise<void> {
     // A pending recompute explains these areas again when it finishes.
     if (state.loading || isochroneRevision !== revision) {
@@ -1250,38 +1250,49 @@ function bootstrap(): void {
     const held = Object.values(state.comparedExplanations);
     if (state.explanation) held.push(state.explanation);
     const h3Indexes = held
-      .filter((exp) => quickTripPlaces.some((p) => !findPlaceTime(exp, p)))
+      .filter(
+        (exp) =>
+          exp.quickTripsStatus ||
+          quickTripPlaces.some((p) => !findPlaceTime(exp, p)),
+      )
       .map(({ h3Index }) => h3Index);
     if (h3Indexes.length === 0) {
       return;
     }
     const current = revision;
+    let results: Readonly<Record<string, QuickCheckTrips>> | undefined;
     try {
-      const results = await workerClient.quickTrips({
+      results = await workerClient.quickTrips({
         h3Indexes: [...new Set(h3Indexes)],
         places: quickTripPlaces,
         accessMode,
         maxAccessMins,
         includeBuses,
       });
-      if (current !== revision) return;
-      const update = (exp: HexExplanation): HexExplanation => ({
-        ...exp,
-        quickTrips: results[exp.h3Index] ?? exp.quickTrips,
-      });
-      setState({
-        explanation: state.explanation && update(state.explanation),
-        comparedExplanations: Object.fromEntries(
-          Object.entries(state.comparedExplanations).map(
-            ([id, exp]) => [id, update(exp)],
-          ),
-        ),
-      });
-      refreshShownQuickTrips();
-      refreshComparisonPanel(true);
-    } catch {
-      // Keep the commute details, which do not depend on quick trips.
+    } catch (error) {
+      // A newer request covers the same areas.
+      if (error instanceof SupersededRequestError) return;
     }
+    if (current !== revision) return;
+    // Say when timing failed, rather than leave an area waiting for ever.
+    const update = (exp: HexExplanation): HexExplanation =>
+      h3Indexes.includes(exp.h3Index)
+        ? {
+            ...exp,
+            quickTrips: results?.[exp.h3Index],
+            quickTripsStatus: results ? undefined : "failed",
+          }
+        : exp;
+    setState({
+      explanation: state.explanation && update(state.explanation),
+      comparedExplanations: Object.fromEntries(
+        Object.entries(state.comparedExplanations).map(
+          ([id, exp]) => [id, update(exp)],
+        ),
+      ),
+    });
+    refreshShownQuickTrips();
+    refreshComparisonPanel(true);
   }
 
   function syncSearchPlacement(): void {
@@ -1592,7 +1603,13 @@ function bootstrap(): void {
     }
   }
 
+  /** Explain every compared area before the slower quick trip searches. */
   async function refreshComparedExplanations(): Promise<void> {
+    await explainComparedAreas();
+    void refreshQuickTrips();
+  }
+
+  async function explainComparedAreas(): Promise<void> {
     if (
       state.loading ||
       isochroneRevision !== revision ||
@@ -1659,8 +1676,6 @@ function bootstrap(): void {
           },
         });
         refreshComparisonPanel();
-        // Catch places added while this reply was on its way.
-        void refreshQuickTrips();
       } catch (error) {
         if (
           seq !== comparisonExplainSeq ||
@@ -1878,6 +1893,7 @@ function bootstrap(): void {
       loading: state.loading,
       engineSource: state.engineSource,
       quickTripsOnly,
+      quickTripPlaces: state.quickTripPlaces,
       schoolKey: state.schoolKey,
       officeDays: state.officeDays,
       railcard: state.railcard,
@@ -2405,11 +2421,7 @@ function bootstrap(): void {
         shortlistFocusEligible,
         comparisonFocusEligible,
       );
-      // Catch places added while this reply was on its way.
-      void refreshQuickTrips();
-      if (state.comparedHexIds.length > 0) {
-        void refreshComparedExplanations();
-      }
+      void refreshComparedExplanations();
     } catch (error) {
       if (
         current !== revision ||
