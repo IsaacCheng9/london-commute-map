@@ -127,6 +127,8 @@ export function attachSheetSwipeDismiss(
     sheetEl.classList.toggle(TALL_CLASS, wasTall);
     // The taller height can leave less to scroll, which moves the content.
     for (const [el, scrollTop] of scrolled) el.scrollTop = scrollTop;
+    // Settle on the first height, or it would animate back from the other.
+    void sheetEl.offsetHeight;
     sheetEl.classList.remove("is-dragging");
     return { start: wasTall ? tall : low, low, tall };
   };

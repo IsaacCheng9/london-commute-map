@@ -334,6 +334,17 @@ describe("attachSheetSwipeDismiss", () => {
       expect(isTall()).toBe(false);
     });
 
+    it("settles on the height it had before letting it animate again", () => {
+      const { sheetEl, headerEl } = mountTallSheet();
+      const reads: string[] = [];
+      vi.spyOn(sheetEl, "offsetHeight", "get").mockImplementation(() => {
+        reads.push(sheetEl.className);
+        return 500;
+      });
+      drag(headerEl, [400, 420]);
+      expect(reads.at(-1)).toBe("is-dragging");
+    });
+
     it("keeps a list's place when a small pull changes nothing", () => {
       const { sheetEl, headerEl } = mountTallSheet();
       const list = document.createElement("div");
