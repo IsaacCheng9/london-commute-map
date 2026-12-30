@@ -25,7 +25,10 @@ export const notes = {
     "The middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
   tax: "The yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
   total:
-    "Rent plus council tax for a Band D home. It does not include household bills.",
+    "Typical rent, council tax (Band D) and travel for a month. If one isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
+  travel:
+    "An adult monthly ticket for every zone on this route, or a bus pass if it uses no trains. With two workplaces, it adds both people's tickets.",
+  zone: "The Transport for London fare zone of your home station. It is blank if the route starts by bus or you can walk all the way.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse. Likely ones are marked Commercial or High-footfall.",
   best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",

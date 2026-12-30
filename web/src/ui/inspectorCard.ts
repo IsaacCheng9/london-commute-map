@@ -717,7 +717,7 @@ export class HexInspectorCard {
         ? "Travel (Adult Monthly, Both Workplaces)"
         : "Travel (Adult Monthly)",
       travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
-      { meta: travel.note },
+      { note: notes.travel, meta: travel.note },
       "tax-metric--travel",
     );
 

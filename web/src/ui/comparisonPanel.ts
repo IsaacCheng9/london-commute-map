@@ -950,6 +950,7 @@ export class ComparisonPanel {
               rank: travel.gbp,
             },
         ),
+        notes.travel,
       );
       appendRow(
         "fare-zone",
@@ -958,6 +959,7 @@ export class ComparisonPanel {
           const zone = exp ? formatHomeZone(exp) : null;
           return zone === null ? null : { text: zone, rank: null };
         }),
+        notes.zone,
       );
     }
     if (monthlyTaxes.some((tax) => tax !== null)) {

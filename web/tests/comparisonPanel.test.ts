@@ -1328,6 +1328,8 @@ describe("ComparisonPanel explanations", () => {
     ["sat_late", notes.sat_late],
     ["rent", notes.rent],
     ["est-total", notes.total],
+    ["travel", notes.travel],
+    ["fare-zone", notes.zone],
     ["council-tax", notes.tax],
     ["price", notes.price],
     ["crime", notes.crime],
@@ -1339,7 +1341,7 @@ describe("ComparisonPanel explanations", () => {
     expect(button(metric)?.getAttribute("aria-description")).toBe(note);
     const header = button(metric)!.closest("th")!;
     expect(header.getAttribute("aria-label")).toBe(header.textContent);
-    expect(root.querySelectorAll(".figure-info")).toHaveLength(12);
+    expect(root.querySelectorAll(".figure-info")).toHaveLength(14);
     panel.dispose();
   });
 
