@@ -354,6 +354,7 @@ describe("a listing's rent in the app", () => {
   });
 
   it("marks and ranks the rent in the comparison", async () => {
+    setHome(hexB, null);
     await start(`?cmp=${hexA},${hexB}&hex=${hexA}`);
     const best = () =>
       ["rent", "est-total"].map((metric) =>
@@ -366,8 +367,18 @@ describe("a listing's rent in the app", () => {
       expect.not.stringContaining("Listing"),
     ]);
     expect(row("est-total")[0]!.textContent).toContain("Listing's rent + ");
+    expect(row("home").map((cell) => cell.textContent)).toEqual([
+      expect.stringMatching(/\u00a3[\d,]+ a month less \u00b7 Listing's rent$/),
+      "Your home",
+    ]);
+    // Only home's own costs are typical here.
+    expect(text('[data-metric="home"] th')).toBe(
+      "Compared with home (its typical costs)",
+    );
     typeRent("20,000");
     expect(best()).toEqual([[false, true], [false, true]]);
+    useTypical().click();
+    expect(text("#comparison-panel")).not.toContain("Listing's");
   });
 
   it("leaves the map, Top areas and links on typical rents", async () => {

@@ -170,8 +170,14 @@ export function describeHome(
     settings.rentBedrooms === "all"
       ? "typical"
       : `typical ${formatRentBedroomShortLabel(settings.rentBedrooms)}`;
+  const words = describeHomeGaps(gaps);
+  const usesListing =
+    area.listingRentGbp !== undefined && typeof gaps.gbp === "number";
   return {
-    ...describeHomeGaps(gaps),
+    ...words,
+    ...(usesListing && {
+      sub: [words.sub, "Listing's rent"].filter(Boolean).join(" \u00b7 "),
+    }),
     ...(home.housingGbp === null && typeof gaps.gbp === "number"
       ? { typical: `Home uses ${beds} costs for its area` }
       : {}),

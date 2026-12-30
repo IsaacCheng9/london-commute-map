@@ -1012,7 +1012,7 @@ export class ComparisonPanel {
           view,
           entries,
           "home",
-          `Compared with home${typical ? " (typical costs)" : ""}`,
+          `Compared with home${typical ? " (its typical costs)" : ""}`,
           values,
         ),
       );
