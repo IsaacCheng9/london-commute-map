@@ -43,7 +43,7 @@ describe("describeSchool", () => {
     [
       "outstanding_secondary",
       "School (Outstanding, secondary)",
-      "none within 5 km",
+      "none within 5\u00a0km",
     ],
   ] as const)("names the choice shown for %s", (key, label, value) => {
     expect(describeSchool(ALL, key)).toEqual({ key, label, value });

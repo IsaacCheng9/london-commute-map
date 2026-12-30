@@ -23,6 +23,12 @@ function describePlace(key: PlaceKey, { phase, rating }: NearbyPlace): string {
     .join(" \u00b7 ");
 }
 
+/** Write a walking time, where null means the 5 km search found nothing. */
+export function formatPlaceMins(mins: number | null): string {
+  if (mins === null) return "none within 5\u00a0km";
+  return mins === 0 ? "<1m" : `${mins}m`;
+}
+
 /** Show a walking time as plain text until showPlaces knows where it leads. */
 export function placeFigure(
   key: PlaceKey | undefined,

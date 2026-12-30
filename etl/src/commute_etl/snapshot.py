@@ -431,6 +431,7 @@ def _format_neighbourhood_source_attribution(counts: Mapping[str, int]) -> str:
     ):
         parts.append("OSM")
     if counts["gp_hexes"] > 0 or counts["hospital_hexes"] > 0:
+        # The website needs this name before it says no hospital is nearby.
         parts.append("NHS")
     if counts["school_hexes"] > 0:
         parts.append("Ofsted")

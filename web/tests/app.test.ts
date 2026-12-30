@@ -9132,10 +9132,10 @@ describe("Best match weights, export, and saved searches integration", () => {
       el("#inspector-card .school-options-btn").click();
       choose("Secondary");
       expect(requests).toHaveLength(0);
-      expect(details()).toBe("School (Outstanding, secondary) none within 5 km");
+      expect(details()).toBe("School (Outstanding, secondary) none within 5\u00a0km");
       expect(comparison()).toEqual([
         "School (Outstanding, secondary) / GP / Hospital",
-        "none within 5 km / \u2014 / \u2014",
+        "none within 5\u00a0km / \u2014 / \u2014",
         "14m / \u2014 / \u2014",
       ]);
       expect(window.location.search).toContain("school=outstanding_secondary");

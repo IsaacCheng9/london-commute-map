@@ -382,7 +382,8 @@ export interface NeighbourhoodSummary {
   readonly gymWalkMins?: number;
   readonly schoolWalks?: SchoolWalks;
   readonly gpWalkMins?: number;
-  readonly hospitalWalkMins?: number;
+  /** Null when none is within 5 km; omitted when the data can't say so. */
+  readonly hospitalWalkMins?: number | null;
   readonly gigabitPct?: number;
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;

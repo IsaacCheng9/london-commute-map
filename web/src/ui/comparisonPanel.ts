@@ -50,7 +50,7 @@ import {
 import { buildPropertyLinks } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "./railcard";
-import { placeFigure, showPlaces } from "./placeFigure";
+import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
@@ -153,11 +153,8 @@ function formatCompactMinutes(value: number | null): string {
   return value === null ? "\u2014" : `${value}m`;
 }
 
-function formatAmenitySlot(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value) || value < 0) {
-    return "\u2014";
-  }
-  return value === 0 ? "<1m" : `${value}m`;
+function formatAmenitySlot(value: number | null | undefined): string {
+  return value === undefined ? "\u2014" : formatPlaceMins(value);
 }
 
 /**
