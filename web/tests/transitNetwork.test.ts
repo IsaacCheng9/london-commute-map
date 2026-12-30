@@ -163,6 +163,14 @@ function buildLcmtV1(
   return bytes;
 }
 
+function makeTrips(count: number, stopCount: number) {
+  return Array.from({ length: count }, (_, idx) => ({
+    windowMask: 1,
+    arrivals: Array.from({ length: stopCount }, (_, s) => 480 + idx + s * 2),
+    departures: Array.from({ length: stopCount }, (_, s) => 480 + idx + s * 2),
+  }));
+}
+
 describe("transitNetwork", () => {
   it("parses LCMT v1 timetable bytes, deduplicates bidirectional segments, maps platform names, and filters out National Rail and Bus", () => {
     const stopNames = [
@@ -460,14 +468,7 @@ describe("transitNetwork", () => {
     ).toEqual(EMPTY_TRANSIT_NETWORK);
   });
 
-  it("drops rare positioning-trip segments (< 3% of line max) and their orphan stations while keeping real branches", () => {
-    const makeTrips = (count: number, stopCount: number) =>
-      Array.from({ length: count }, (_, idx) => ({
-        windowMask: 1,
-        arrivals: Array.from({ length: stopCount }, (_, s) => 480 + idx + s * 2),
-        departures: Array.from({ length: stopCount }, (_, s) => 480 + idx + s * 2),
-      }));
-
+  it("drops rare positioning-trip segments (< 5% on shared pairs, < 1% unshared) and their orphan stations while keeping real branches", () => {
     const stopNames = [
       "Earl's Court",
       "High Street Kensington",
@@ -475,6 +476,9 @@ describe("transitNetwork", () => {
       "Aldgate",
       "Barking",
       "Upminster",
+      "Hammersmith",
+      "Aldgate East",
+      "Upminster Depot",
     ];
     const coords = new Map<string, readonly [number, number]>([
       ["Earl's Court", [-0.1933, 51.492]],
@@ -483,9 +487,37 @@ describe("transitNetwork", () => {
       ["Aldgate", [-0.0755, 51.5143]],
       ["Barking", [0.0809, 51.5396]],
       ["Upminster", [0.251, 51.559]],
+      ["Hammersmith", [-0.2244, 51.4936]],
+      ["Aldgate East", [-0.0726, 51.5154]],
+      ["Upminster Depot", [0.26, 51.56]],
     ]);
 
     const lcmt = buildLcmtV1(stopNames, [
+      // Hammersmith & City trunk: 165 trips.
+      {
+        name: "Hammersmith & City line to Aldgate East",
+        mode: 0,
+        lineId: 2,
+        stops: [6, 7],
+        trips: makeTrips(165, 2),
+      },
+      // H&C on Barking-Upminster: 6 / 165 = 3.64% (< 5% on a pair dominated by District with 150 trips) -> dropped.
+      // Listed before District so Upminster would inherit H&C pink if this segment were kept.
+      {
+        name: "Hammersmith & City line to Upminster",
+        mode: 0,
+        lineId: 2,
+        stops: [4, 5],
+        trips: makeTrips(6, 2),
+      },
+      // H&C unshared 1-trip stray: 1 / 165 = 0.61% (< 1%) -> dropped with its orphan station.
+      {
+        name: "Hammersmith & City line to Upminster Depot",
+        mode: 0,
+        lineId: 2,
+        stops: [5, 8],
+        trips: makeTrips(1, 2),
+      },
       // District trunk: 270 eastbound + 269 westbound = 539 trips total.
       {
         name: "District line to High Street Kensington",
@@ -501,7 +533,15 @@ describe("transitNetwork", () => {
         stops: [1, 0],
         trips: makeTrips(269, 2),
       },
-      // District Olympia branch: 17 / 539 = 3.15% (>= 3%) -> must be retained.
+      // District dominant branch on Barking-Upminster: 150 / 539 = 27.8% -> retained.
+      {
+        name: "District line to Upminster",
+        mode: 0,
+        lineId: 0,
+        stops: [4, 5],
+        trips: makeTrips(150, 2),
+      },
+      // District unshared Olympia branch: 17 / 539 = 3.15% (>= 1%) -> retained.
       {
         name: "District line to Kensington (Olympia)",
         mode: 0,
@@ -517,13 +557,13 @@ describe("transitNetwork", () => {
         stops: [1, 3],
         trips: makeTrips(173, 2),
       },
-      // Rare Circle positioning trips to Barking and Upminster: 5 / 173 = 2.89% (< 3%) -> dropped with orphan stations.
+      // Circle unshared positioning trip to Barking: 1 / 173 = 0.58% (< 1%) -> dropped.
       {
-        name: "Circle line to Upminster",
+        name: "Circle line to Barking",
         mode: 0,
         lineId: 1,
-        stops: [3, 4, 5],
-        trips: makeTrips(5, 3),
+        stops: [3, 4],
+        trips: makeTrips(1, 2),
       },
     ]);
 
@@ -536,11 +576,19 @@ describe("transitNetwork", () => {
       })),
     ).toEqual([
       {
+        lineName: "Hammersmith & City",
+        coordinates: [coords.get("Hammersmith"), coords.get("Aldgate East")],
+      },
+      {
         lineName: "District",
         coordinates: [
           coords.get("Earl's Court"),
           coords.get("High Street Kensington"),
         ],
+      },
+      {
+        lineName: "District",
+        coordinates: [coords.get("Barking"), coords.get("Upminster")],
       },
       {
         lineName: "District",
@@ -558,15 +606,25 @@ describe("transitNetwork", () => {
       },
     ]);
 
-    // Barking and Upminster were only reached by dropped positioning trips so they must not appear.
+    // Upminster Depot was only reached by a dropped stray trip so it must not appear.
     expect(
       overlay.stations.features.map((s) => s.properties.name).sort(),
     ).toEqual([
       "Aldgate",
+      "Aldgate East",
+      "Barking",
       "Earl's Court",
+      "Hammersmith",
       "High Street Kensington",
       "Kensington (Olympia)",
+      "Upminster",
     ]);
+
+    // Barking and Upminster carry District green, not dropped H&C pink.
+    const upminsterStation = overlay.stations.features.find(
+      (s) => s.properties.name === "Upminster",
+    );
+    expect(upminsterStation?.properties.color).toBe(TFL_LINE_COLORS.district);
   });
 
   it("provides a realistic TfL Tube, DLR, Elizabeth, and Overground overlay in LondonDemoEngine", () => {

@@ -88,7 +88,8 @@ export const TFL_LINE_COLORS = {
 
 const LCMT_HEADER_BYTES = 36;
 const LCMT_VERSION = 1;
-const MIN_SEGMENT_TRIP_SHARE = 0.03;
+const MIN_SHARED_PAIR_TRIP_SHARE = 0.05;
+const MIN_UNSHARED_PAIR_TRIP_SHARE = 0.01;
 
 interface LineMatcher {
   readonly pattern: RegExp;
@@ -231,6 +232,7 @@ function coordsEqual(
 }
 
 interface DeduplicatedSegment {
+  readonly pairKey: string;
   readonly lineName: string;
   readonly mode: TransitNetworkMode;
   readonly color: string;
@@ -243,9 +245,10 @@ interface DeduplicatedSegment {
 
 /**
  * Deduplicate consecutive station pairs per canonical line, filter out rare
- * positioning-trip segments (< 3% of that line's busiest segment when trip
- * counts are present), and build a compact GeoJSON overlay of kept line
- * segments and unique station points.
+ * positioning-trip segments (< 5% of that line's busiest segment when another
+ * line runs strictly more trips on the same station pair, or < 1% otherwise,
+ * when trip counts are present), and build a compact GeoJSON overlay of kept
+ * line segments and unique station points.
  */
 export function buildTransitNetworkOverlay(
   segments: readonly TransitSegmentInput[],
@@ -271,21 +274,21 @@ export function buildTransitNetworkOverlay(
       segment.mode,
     );
     const pairKey =
-      fromName < toName
-        ? `${lineName}\0${fromName}\0${toName}`
-        : `${lineName}\0${toName}\0${fromName}`;
+      fromName < toName ? `${fromName}\0${toName}` : `${toName}\0${fromName}`;
+    const segmentKey = `${lineName}\0${pairKey}`;
     const tripCount =
       segment.tripCount !== undefined && segment.tripCount > 0
         ? segment.tripCount
         : 0;
 
-    const existing = segmentByKey.get(pairKey);
+    const existing = segmentByKey.get(segmentKey);
     if (existing) {
       existing.tripCount += tripCount;
       continue;
     }
 
-    segmentByKey.set(pairKey, {
+    segmentByKey.set(segmentKey, {
+      pairKey,
       lineName,
       mode: segment.mode,
       color,
@@ -298,10 +301,15 @@ export function buildTransitNetworkOverlay(
   }
 
   const maxTripsByLine = new Map<string, number>();
+  const maxTripsByPair = new Map<string, number>();
   for (const segment of segmentByKey.values()) {
-    const prevMax = maxTripsByLine.get(segment.lineName) ?? 0;
-    if (segment.tripCount > prevMax) {
+    const prevLineMax = maxTripsByLine.get(segment.lineName) ?? 0;
+    if (segment.tripCount > prevLineMax) {
       maxTripsByLine.set(segment.lineName, segment.tripCount);
+    }
+    const prevPairMax = maxTripsByPair.get(segment.pairKey) ?? 0;
+    if (segment.tripCount > prevPairMax) {
+      maxTripsByPair.set(segment.pairKey, segment.tripCount);
     }
   }
 
@@ -317,11 +325,15 @@ export function buildTransitNetworkOverlay(
 
   for (const segment of segmentByKey.values()) {
     const maxSegmentTrips = maxTripsByLine.get(segment.lineName) ?? 0;
-    if (
-      maxSegmentTrips > 0 &&
-      segment.tripCount < maxSegmentTrips * MIN_SEGMENT_TRIP_SHARE
-    ) {
-      continue;
+    if (maxSegmentTrips > 0) {
+      const isSecondaryOnSharedPair =
+        (maxTripsByPair.get(segment.pairKey) ?? 0) > segment.tripCount;
+      const minTripShare = isSecondaryOnSharedPair
+        ? MIN_SHARED_PAIR_TRIP_SHARE
+        : MIN_UNSHARED_PAIR_TRIP_SHARE;
+      if (segment.tripCount < maxSegmentTrips * minTripShare) {
+        continue;
+      }
     }
 
     lineFeatures.push({
