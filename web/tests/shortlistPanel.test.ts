@@ -1961,6 +1961,21 @@ describe("ShortlistPanel", () => {
       "No areas match the active commute, rent, and crime filters.",
     );
 
+    // Name every filter once school, park or air limits could be the cause.
+    panel.update(
+      makeViewState({
+        cells,
+        hasCrime: true,
+        maxCrimePer1k: 50,
+        sortBy: "best",
+        allowedAreas: new Set(),
+        areaLimitsLabel: "park within 5 min",
+      }),
+    );
+    expect(host.querySelector(".shortlist-empty")!.textContent).toBe(
+      "No areas match all your filters. Try relaxing one.",
+    );
+
     // Clicking Cheapest in controlled mode fires onSortChange("rent") and lets parent update once.
     const cheapestBtn = host.querySelector<HTMLButtonElement>(
       '[data-shortlist-sort="rent"]',

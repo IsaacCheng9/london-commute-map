@@ -403,6 +403,15 @@ describe("area limits in the app", () => {
     );
   });
 
+  it("leaves out the park warning when no park limit is available", async () => {
+    const { parkWalkMins: _, ...withoutParks } = figures;
+    await start("", withoutParks);
+    expect(select("maxPark").disabled).toBe(true);
+    const note = el(".area-limits .snap-caption").textContent;
+    expect(note).toContain("Areas without a figure are hidden.");
+    expect(note).not.toContain("parks");
+  });
+
   it("cannot be opened, and says why, without the data", async () => {
     await start("?maxPark=10", null);
     const summaryEl = el(".area-limits > summary");
