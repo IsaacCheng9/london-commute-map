@@ -350,6 +350,48 @@ it("leaves unfolded filters alone when adding a place", async () => {
   expect(filtersOpen()).toBe(false);
 });
 
+const COMPARING = `&cmp=${hatfield},${stratford}`;
+it.each([
+  ["wide", "compact", "", "#cutoff-slider", ".control-panel__mobile-toggle"],
+  ["wide", "compact", COMPARING, ".inspector-card__compare", ".comparison-tray__close"],
+  ["wide", "compact", COMPARING, "#cutoff-slider", ".control-panel__mobile-toggle"],
+  ["compact", "wide", COMPARING, ".control-panel__mobile-toggle", ".header-action-btn--saved"],
+  ["compact", "phone", "", ".control-panel__mobile-toggle", ".mobile-chip--filters"],
+  ["phone", "compact", "", ".mobile-chip--filters", ".control-panel__mobile-toggle"],
+  // These stay on screen, though the search box moves in the page.
+  ["wide", "compact", "", ".inspector-card__close", ".inspector-card__close"],
+  ["compact", "phone", "", ".search-input", ".search-input"],
+] as const)("moves focus from %s to %s%s: %s", async (from, to, query, before, after) => {
+  await open(`?hex=${hatfield}${query}`);
+  resize(from);
+  el(before).focus();
+  resize(to);
+  expect(document.activeElement).toBe(el(after));
+});
+
+it("does not take focus on a resize when the user had none", async () => {
+  await open(`?hex=${hatfield}`);
+  resize("wide");
+  expect(document.activeElement).toBe(document.body);
+
+  // Click away from a setting that the next resize hides.
+  el("#cutoff-slider").focus();
+  el("#cutoff-slider").blur();
+  resize("compact");
+  expect(document.activeElement).toBe(document.body);
+
+  // Click away from a popover, which hides it before it loses focus.
+  resize("wide");
+  el(".header-action-btn--saved").click();
+  const name = el(".saved-searches-form input");
+  name.focus();
+  await clickArea(hatfield);
+  expect(name.checkVisibility()).toBe(false);
+  name.blur();
+  resize("phone");
+  expect(document.activeElement).toBe(document.body);
+});
+
 it("keeps the stylesheet and script on the same width range", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
   const start = css.indexOf(`@media ${COMPACT_QUERY} {`);

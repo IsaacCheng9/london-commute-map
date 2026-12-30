@@ -202,6 +202,7 @@ function bootstrap(): void {
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   let frontPanel: string | null = null;
+  let lastFocused: HTMLElement | null = null;
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
@@ -1350,12 +1351,34 @@ function bootstrap(): void {
     refreshControlPanel();
   }
 
+  function handleLayoutChange(): void {
+    // Skip controls that were already hidden or removed before the resize.
+    const lost = lastFocused;
+    const wasShown = lost?.isConnected && !lost.closest("[hidden]");
+    reconcileMobileSheetsOnResize();
+    const active = document.activeElement;
+    if (!lost || !wasShown) return;
+    if (active !== document.body && active !== lost) return;
+    // Moving the search box drops its focus, though it stays on screen.
+    if (isShown(lost)) lost.focus({ preventScroll: true });
+    else focusShownPanel(lost);
+  }
+
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     for (const query of ["(max-width: 768px)", COMPACT_QUERY]) {
       window
         .matchMedia(query)
-        .addEventListener?.("change", reconcileMobileSheetsOnResize);
+        .addEventListener?.("change", handleLayoutChange);
     }
+    // Browsers drop focus from a control that a resize hides before reporting
+    // the resize, so remember it unless the user moved focus away themselves.
+    document.addEventListener("focusin", ({ target }) => {
+      lastFocused = target as HTMLElement;
+    });
+    document.addEventListener("focusout", () => {
+      const dropped = document.activeElement === document.body;
+      if (dropped && lastFocused && isShown(lastFocused)) lastFocused = null;
+    });
   }
   syncSearchPlacement();
 
@@ -1735,10 +1758,12 @@ function bootstrap(): void {
   }
 
   /** Move focus to a panel on screen after hiding the one that held it. */
-  function focusShownPanel(): void {
+  function focusShownPanel(lost?: Element): void {
+    const inFilters = lost?.closest(".control-panel, .mobile-chip--filters");
     for (const selector of [
-      ".comparison-tray__close",
+      ...(inFilters ? [] : [".comparison-tray__close"]),
       ".control-panel__mobile-toggle",
+      ".mobile-chip--filters",
       ".header-action-btn--saved",
     ]) {
       const button = bannerHost.querySelector<HTMLElement>(selector);
@@ -1810,7 +1835,7 @@ function bootstrap(): void {
       !isShown(focused) &&
       (active === document.body || active === focused)
     ) {
-      focusShownPanel();
+      focusShownPanel(focused);
     }
   }
 
