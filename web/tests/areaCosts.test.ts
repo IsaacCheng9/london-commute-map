@@ -1,7 +1,9 @@
 import { cellToLatLng } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import {
+  getAreaTotals,
   getAreaTravel,
+  getMonthlyTotal,
   getTravelCost,
 } from "../src/ui/monthlyCost";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
@@ -9,11 +11,14 @@ import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
   getOfficeHub,
+  getRentForBand,
   hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
+  type AreaFigures,
   type AreaRoutesRequest,
   type AreaTravel,
+  type HexCommuteCell,
   type RouteLeg,
   type WorkerResponse,
 } from "../src/worker/types";
@@ -70,7 +75,7 @@ function priceDetails(
     times: resolveCommuteTimes(request),
     homebound: isHomebound(request.trip),
   });
-  return cost.gbp;
+  return { explanation, travelGbp: cost.gbp };
 }
 
 function priceAreas(
@@ -88,11 +93,30 @@ describe("travel for every area", () => {
   it.each(REQUESTS)("matches area details in demo mode (%#)", (request) => {
     const engine = new LondonDemoEngine();
     const travel = priceAreas(engine, request);
+    const { cells } = engine.computeIsochrone({
+      ...request,
+      requestId: 1,
+      maxCutoffMins: 60,
+    });
+    const totals = getAreaTotals(cells, travel, engine.getAreaFigures(), "2bed");
     let known = 0;
-    for (const [i, h3Index] of travel.h3Indexes.entries()) {
-      const travelGbp = priceDetails(engine, h3Index, request);
+    for (const [i, cell] of cells.entries()) {
+      const { explanation, travelGbp } = priceDetails(
+        engine,
+        cell.h3Index,
+        request,
+      );
+      expect(travel.h3Indexes[i]).toBe(cell.h3Index);
       expect(travel.travelGbp[i]).toBe(travelGbp ?? NaN);
-      known += travelGbp === null ? 0 : 1;
+      const shown = getMonthlyTotal(
+        getRentForBand(explanation, "2bed"),
+        explanation.neighbourhood?.councilTaxBandDGbp,
+        travelGbp,
+      );
+      expect(totals.get(cell.h3Index)).toBe(
+        shown?.complete ? shown.gbp : undefined,
+      );
+      known += shown?.complete ? 1 : 0;
     }
     expect(known).toBeGreaterThan(20);
   });
@@ -106,7 +130,7 @@ describe("travel for every area", () => {
       const moved = { ...request, pinA };
       const travel = priceAreas(engine, moved);
       const prices = hexes.map(
-        (hex) => priceDetails(engine, hex, moved) ?? NaN,
+        (hex) => priceDetails(engine, hex, moved).travelGbp ?? NaN,
       );
       expect([...travel.travelGbp]).toEqual(prices);
       expect(prices.some(Number.isNaN)).toBe(true);
@@ -246,7 +270,36 @@ describe("AREA_TRAVEL", () => {
   });
 });
 
-describe("getAreaTravel", () => {
+describe("getAreaTotals", () => {
+  const h3Indexes = ["all", "noRent", "noTax", "noTravel", "walk"];
+  const cells = h3Indexes.map(
+    (h3Index) =>
+      ({
+        h3Index,
+        medianRentGbp: h3Index === "noRent" ? 0 : 1500,
+        medianRent1BedGbp: h3Index === "noRent" ? 0 : 1200,
+      }) as HexCommuteCell,
+  );
+  const travel: AreaTravel = {
+    h3Indexes,
+    travelGbp: Float64Array.of(156.25, 100, 100, NaN, 0),
+  };
+  const figures: AreaFigures = {
+    h3Indexes: [...h3Indexes].reverse(),
+    schoolWalkMins: {},
+    councilTaxBandDGbp: Uint16Array.of(1200, 1200, 0, 1200, 1200),
+  };
+
+  it("adds up the parts, and leaves out areas where one is not known", () => {
+    expect([...getAreaTotals(cells, travel, figures, "all")]).toEqual([
+      ["all", 1756],
+      ["walk", 1600],
+    ]);
+    expect(getAreaTotals(cells, travel, figures, "1bed").get("all")).toBe(1456);
+    const { councilTaxBandDGbp: _, ...noTax } = figures;
+    expect(getAreaTotals(cells, travel, noTax, "all").size).toBe(0);
+  });
+
   it("uses the walk to work when it decides between peak and off-peak", () => {
     const legs: readonly RouteLeg[] = [
       {

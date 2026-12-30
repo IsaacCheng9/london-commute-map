@@ -68,6 +68,7 @@ const CLOCK_TIME_RE = /^(\d{2}):?(\d{2})$/;
 const OVERLAY_MODES: readonly MapOverlayMode[] = [
   "commute",
   "rent",
+  "total",
   "crime",
   "fragility",
 ];

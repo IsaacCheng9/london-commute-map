@@ -10,7 +10,12 @@ import {
   type ResolvedAccessMode,
 } from "../worker/types";
 
-export type MapOverlayMode = "commute" | "rent" | "crime" | "fragility";
+export type MapOverlayMode =
+  | "commute"
+  | "rent"
+  | "total"
+  | "crime"
+  | "fragility";
 
 /**
  * Average area of an H3 Resolution-9 hexagon in square kilometres.
@@ -65,6 +70,8 @@ export interface HexFeatureProperties {
   readonly fragilityMins: number;
   readonly medianRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
+  /** Zero when a part is not known, or -1 until totals are worked out. */
+  readonly totalGbp: number;
   readonly medianPriceKGbp: number;
   readonly crimeRatePer1k: number;
   readonly bestStationName?: string;
@@ -106,8 +113,10 @@ export interface BuildHexGeoJsonOptions {
   readonly rentBedrooms?: RentBedroomBand;
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
-  /** Areas that meet the school, park and air limits, or null for no limit. */
+  /** Areas that meet the area limits, or null for no limit. */
   readonly allowedAreas?: ReadonlySet<string> | null;
+  /** Monthly total by area where known, or null until worked out. */
+  readonly areaTotals?: ReadonlyMap<string, number> | null;
 }
 
 const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
@@ -178,6 +187,9 @@ export function buildHexGeoJson(
         fragilityMins,
         medianRentGbp: activeRentGbp,
         rentBedrooms,
+        totalGbp: options.areaTotals
+          ? (options.areaTotals.get(cell.h3Index) ?? 0)
+          : -1,
         medianPriceKGbp: cell.medianPriceKGbp,
         crimeRatePer1k: cell.crimeRatePer1k ?? 0,
         bestStationName: cell.bestStationName,
@@ -295,6 +307,7 @@ const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
 const REACHABLE_OPACITY = {
   commute: 0.74,
   rent: 0.8,
+  total: 0.8,
   crime: 0.78,
   fragility: 0.78,
 } as const;
@@ -306,6 +319,7 @@ const REACHABLE_OPACITY = {
 export const BEYOND_CUTOFF_OPACITY = {
   commute: 0.42,
   rent: 0.44,
+  total: 0.44,
   crime: 0.44,
   fragility: 0.44,
 } as const;
@@ -334,6 +348,13 @@ export const NO_RENT_FILL: HexFillStyle = {
   outline: LIGHT_OUTLINE,
 };
 
+/** Style routable cells in the total cost overlay when a part is not known. */
+export const NO_TOTAL_FILL: HexFillStyle = {
+  color: "#796590",
+  opacity: REACHABLE_OPACITY.total,
+  outline: LIGHT_OUTLINE,
+};
+
 /** Style routable cells without crime data in the crime overlay. */
 export const NO_CRIME_FILL: HexFillStyle = {
   color: "#796590",
@@ -358,6 +379,23 @@ export const RENT_LEGEND_STOPS: readonly {
   { label: "\u00a32.8k", color: "#df6b4c" },
   { label: "\u00a33.3k+", color: "#8c2345" },
 ];
+
+/**
+ * Spread the colours over typical totals, from about the cheapest twentieth of
+ * one-bedroom areas to the dearest twentieth of three-bedroom ones.
+ */
+const TOTAL_RAMP_STOPS = [
+  { gbp: 1700, color: "#1d7874", label: "\u00a31.7k" },
+  { gbp: 2000, color: "#679e89", label: "\u00a32k" },
+  { gbp: 2400, color: "#e9be6c", label: "\u00a32.4k" },
+  { gbp: 2900, color: "#df6b4c", label: "\u00a32.9k" },
+  { gbp: 3500, color: "#8c2345", label: "\u00a33.5k+" },
+] as const;
+
+export const TOTAL_LEGEND_STOPS: readonly {
+  readonly label: string;
+  readonly color: string;
+}[] = TOTAL_RAMP_STOPS;
 
 interface CrimeRampStop {
   readonly ratePer1k: number;
@@ -450,6 +488,18 @@ function matchHexState(
       values.routable,
     ] as ExpressionSpecification;
   }
+  if (overlayMode === "total") {
+    return [
+      "case",
+      IS_UNREACHABLE,
+      values.unreachable,
+      ["!", ["get", "withinBudget"]],
+      values.rentExcluded,
+      ["==", ["get", "totalGbp"], 0],
+      values.noData,
+      values.routable,
+    ] as ExpressionSpecification;
+  }
   if (overlayMode === "fragility") {
     return [
       "case",
@@ -473,12 +523,18 @@ function matchHexState(
 }
 
 /**
- * Build the MapLibre fill-color expression for Commute Time, Rent Band,
- * Residential Crime Rate, or Reliability Fragility.
+ * Build the MapLibre fill-color expression for Commute Time, Rent Band, Total
+ * Cost, Residential Crime Rate, or Reliability Fragility.
  */
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
+  const commuteRamp = [
+    "interpolate",
+    ["linear"],
+    ["get", "activeMins"],
+    ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
+  ] as ExpressionSpecification;
   const ramp: ExpressionSpecification =
     overlayMode === "rent"
       ? [
@@ -513,15 +569,20 @@ export function getHexFillColorExpression(
                 stop.color,
               ]),
             ] as ExpressionSpecification)
-          : ([
-              "interpolate",
-              ["linear"],
-              ["get", "activeMins"],
-              ...COMMUTE_RAMP_STOPS.flatMap((stop) => [
-                stop.minutes,
-                stop.color,
-              ]),
-            ] as ExpressionSpecification);
+          : overlayMode === "total"
+            ? ([
+                "case",
+                // Keep showing commutes until the totals are worked out.
+                ["<", ["get", "totalGbp"], 0],
+                commuteRamp,
+                [
+                  "interpolate",
+                  ["linear"],
+                  ["get", "totalGbp"],
+                  ...TOTAL_RAMP_STOPS.flatMap((stop) => [stop.gbp, stop.color]),
+                ],
+              ] as ExpressionSpecification)
+            : commuteRamp;
   return matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
     noData:
@@ -529,7 +590,9 @@ export function getHexFillColorExpression(
         ? NO_CRIME_FILL.color
         : overlayMode === "fragility"
           ? NO_FRAGILITY_FILL.color
-          : NO_RENT_FILL.color,
+          : overlayMode === "total"
+            ? NO_TOTAL_FILL.color
+            : NO_RENT_FILL.color,
     rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });

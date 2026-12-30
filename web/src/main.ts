@@ -3,8 +3,10 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
 import {
+  NO_TOTALS_TITLE,
   describeAreaLimits,
   findAllowedAreas,
+  lacksTotals,
   type AreaLimits,
 } from "./map/areaLimits";
 import {
@@ -35,6 +37,7 @@ import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
+import { getAreaTotals } from "./ui/monthlyCost";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
@@ -71,6 +74,8 @@ import {
   formatReliabilityLabel,
   hubToPinInput,
   type AccessMode,
+  type AreaRoutesRequest,
+  type AreaTravel,
   type HexExplanation,
   type MaxChanges,
   type NearestPlaces,
@@ -125,6 +130,13 @@ const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
 function nextHorizonMode(current: ReliabilityMode): ReliabilityMode {
   const index = MOBILE_HORIZON_CYCLE.indexOf(current);
   return MOBILE_HORIZON_CYCLE[(index + 1) % MOBILE_HORIZON_CYCLE.length]!;
+}
+
+/** Swap choices that need total costs for the usual ones. */
+function withoutTotals({
+  overlayMode,
+}: AppState): Pick<AppState, "overlayMode"> {
+  return { overlayMode: overlayMode === "total" ? "commute" : overlayMode };
 }
 
 function isMobileViewport(): boolean {
@@ -185,6 +197,10 @@ function bootstrap(): void {
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
   let allowedAreas: ReadonlySet<string> | null = null;
+  // Areas with a known monthly total, or null until something needs them.
+  let areaTotals: ReadonlyMap<string, number> | null = null;
+  let totalsDrawn = false;
+  let travelSeq = 0;
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
     readonly focusInspectorClose?: boolean;
@@ -315,10 +331,11 @@ function bootstrap(): void {
       !state.hasCycles && parsed.accessMode !== "walk"
         ? "walk"
         : parsed.accessMode;
+    const { overlayMode } = lacksTotals(state.areaFigures)
+      ? withoutTotals(parsed)
+      : parsed;
     const coercedOverlayMode: MapOverlayMode =
-      !state.hasCrime && parsed.overlayMode === "crime"
-        ? "commute"
-        : parsed.overlayMode;
+      !state.hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
     const coercedMaxCrimePer1k: number | null = !state.hasCrime
       ? null
       : parsed.maxCrimePer1k;
@@ -526,6 +543,7 @@ function bootstrap(): void {
       setState({ overlayMode });
       mapController.setOverlayMode(overlayMode);
       refreshControlPanel();
+      void refreshTotals();
     },
     onSelectHubA: (hub: OfficeHub) => {
       setState({
@@ -665,6 +683,7 @@ function bootstrap(): void {
     onAreaLimitsChange: (areaLimits: AreaLimits) => {
       setState({ areaLimits });
       refreshVisualLayers();
+      void refreshTotals();
     },
     onQuickTripsChange: (places) => setQuickTripPlaces(places),
   });
@@ -683,6 +702,7 @@ function bootstrap(): void {
     setState(options);
     inspectorCard.setTravelOptions(state);
     refreshControlPanel();
+    void refreshTotals();
   };
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   const inspectorCard = new HexInspectorCard(
@@ -991,6 +1011,7 @@ function bootstrap(): void {
   const overlayChipSpecs: ReadonlyArray<readonly [MapOverlayMode, string]> = [
     ["commute", "Commute"],
     ["rent", "Rent"],
+    ["total", "Total cost"],
     ["crime", "Crime"],
     ["fragility", "Fragility"],
   ];
@@ -1010,6 +1031,7 @@ function bootstrap(): void {
       setState({ overlayMode });
       mapController.setOverlayMode(overlayMode);
       refreshControlPanel();
+      void refreshTotals();
     });
     mobileOverlayChips.set(overlayMode, chip);
   }
@@ -1050,6 +1072,7 @@ function bootstrap(): void {
     mobileHorizonChip,
     mobileOverlayChips.get("commute")!,
     mobileOverlayChips.get("rent")!,
+    mobileOverlayChips.get("total")!,
     mobileOverlayChips.get("crime")!,
     mobileOverlayChips.get("fragility")!,
     mobileTransitLinesChip,
@@ -1305,11 +1328,16 @@ function bootstrap(): void {
 
     for (const [overlayMode, chip] of mobileOverlayChips.entries()) {
       const active = state.overlayMode === overlayMode;
-      const disabled = overlayMode === "crime" && !state.hasCrime;
+      const noCrime = overlayMode === "crime" && !state.hasCrime;
+      const noTotals = overlayMode === "total" && lacksTotals(state.areaFigures);
       chip.classList.toggle("is-active", active);
       chip.setAttribute("aria-pressed", String(active));
-      chip.disabled = disabled;
-      chip.title = disabled ? "Crime data unavailable in this snapshot" : "";
+      chip.disabled = noCrime || noTotals;
+      chip.title = noCrime
+        ? "Crime data unavailable in this snapshot"
+        : noTotals
+          ? NO_TOTALS_TITLE
+          : "";
     }
 
     mobileTransitLinesChip.classList.toggle("is-active", state.showTransitLines);
@@ -1569,19 +1597,7 @@ function bootstrap(): void {
     }
     const seq = ++comparisonExplainSeq;
     const currentRevision = revision;
-    const {
-      mode,
-      trip,
-      morningArriveMins,
-      eveningDepartMins,
-      accessMode,
-      maxAccessMins,
-      maxChanges,
-      includeBuses,
-      pinA,
-      pinB,
-      coupleMode,
-    } = state;
+    const routeRequest = getRouteRequest();
 
     const hexIds = [...state.comparedHexIds];
     for (const h3Index of hexIds) {
@@ -1619,16 +1635,7 @@ function bootstrap(): void {
       try {
         const explanation = await workerClient.explainHex({
           h3Index,
-          mode,
-          trip,
-          pinA,
-          pinB: coupleMode ? pinB : null,
-          morningArriveMins,
-          eveningDepartMins,
-          accessMode,
-          maxAccessMins,
-          maxChanges,
-          includeBuses,
+          ...routeRequest,
           quickTripPlaces: state.quickTripPlaces,
         });
         if (seq !== comparisonExplainSeq || currentRevision !== revision) {
@@ -1666,17 +1673,110 @@ function bootstrap(): void {
       selectedExplanationRevision = null;
     }
     state = { ...state, ...patch };
-    // Work this out only when it can change, to keep dragging smooth.
-    if ("areaLimits" in patch || "schoolKey" in patch || "areaFigures" in patch) {
+    // Never show a price for settings or a map that have since changed.
+    if ("cells" in patch || "officeDays" in patch || "railcard" in patch) {
+      travelSeq += 1;
+      state = { ...state, areaTravel: patch.areaTravel };
+    }
+    // Work these out only when they can change, to keep dragging smooth.
+    const { areaFigures, areaTravel } = state;
+    const oldTotals = areaTotals;
+    if (!areaTravel || !areaFigures) {
+      areaTotals = null;
+    } else if ("areaTravel" in patch || "rentBedrooms" in patch) {
+      areaTotals = getAreaTotals(
+        state.cells,
+        areaTravel,
+        areaFigures,
+        state.rentBedrooms,
+      );
+    }
+    if (
+      areaTotals !== oldTotals ||
+      "areaLimits" in patch ||
+      "schoolKey" in patch ||
+      "areaFigures" in patch
+    ) {
       allowedAreas = findAllowedAreas(
-        state.areaFigures,
+        areaFigures,
         state.areaLimits,
         state.schoolKey,
+        areaTotals,
       );
     }
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
       writeUrlState(state);
     }
+  }
+
+  /** Return whether a limit still waits for the totals. */
+  function areasPending(): boolean {
+    return (
+      areaTotals === null &&
+      state.cells.length > 0 &&
+      !lacksTotals(state.areaFigures) &&
+      state.areaLimits.maxTotal !== undefined
+    );
+  }
+
+  /**
+   * Read what decides each area's route, so that its time, details and price
+   * all use the same one.
+   */
+  function getRouteRequest(): Required<AreaRoutesRequest> {
+    return {
+      mode: state.mode,
+      trip: state.trip,
+      pinA: state.pinA,
+      pinB: state.coupleMode ? state.pinB : null,
+      morningArriveMins: state.morningArriveMins,
+      eveningDepartMins: state.eveningDepartMins,
+      accessMode: state.accessMode,
+      maxAccessMins: state.maxAccessMins,
+      maxChanges: state.maxChanges,
+      includeBuses: state.includeBuses,
+    };
+  }
+
+  /**
+   * Price travel for every area, but only while a limit or the map colours need
+   * it. Return undefined if they do not, or if the settings change before the
+   * answer arrives.
+   */
+  async function loadAreaTravel(): Promise<AreaTravel | undefined> {
+    const needed =
+      state.areaLimits.maxTotal !== undefined ||
+      state.overlayMode === "total";
+    if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
+    const { officeDays, railcard } = state;
+    const seq = ++travelSeq;
+    try {
+      const areaTravel = await workerClient.areaTravel(getRouteRequest(), {
+        officeDays,
+        railcard,
+      });
+      return seq === travelSeq ? areaTravel : undefined;
+    } catch (error) {
+      if (seq !== travelSeq || error instanceof SupersededRequestError) {
+        return undefined;
+      }
+      // Turn total costs off, as when the data has no council tax, because an
+      // engine cached before they were added cannot price every area.
+      const { councilTaxBandDGbp: _, ...areaFigures } = state.areaFigures;
+      setState({ areaFigures, ...withoutTotals(state) });
+      mapController.setOverlayMode(state.overlayMode);
+      refreshVisualLayers();
+      return undefined;
+    }
+  }
+
+  /** Add the total costs to the map once they are ready. */
+  async function refreshTotals(): Promise<void> {
+    if (state.areaTravel || state.cells.length === 0) return;
+    const areaTravel = await loadAreaTravel();
+    if (!areaTravel) return;
+    setState({ areaTravel });
+    refreshVisualLayers();
   }
 
   function refreshCoverageBadge(): void {
@@ -1691,8 +1791,9 @@ function bootstrap(): void {
   }
 
   function refreshShortlistPanel(): void {
+    const pending = areasPending();
     shortlistPanel.update({
-      cells: state.cells,
+      cells: pending ? [] : state.cells,
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
       maxChanges: state.maxChanges,
@@ -1715,7 +1816,7 @@ function bootstrap(): void {
       coupleMode: state.coupleMode,
       workplaceLabel: state.pinA.label,
       secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
-      loading: state.loading,
+      loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
       inspectorOpen: state.explanation !== null,
       mapPickActive: state.interactionMode !== "inspect",
@@ -1777,7 +1878,8 @@ function bootstrap(): void {
       state.hasCrime,
       allowedAreas,
     );
-    controlPanel.update(state, summary);
+    const loading = state.loading || areasPending();
+    controlPanel.update({ ...state, loading }, summary, totalsDrawn);
   }
 
   /** Move focus to a panel on screen after hiding the one that held it. */
@@ -1890,7 +1992,9 @@ function bootstrap(): void {
       maxCrimePer1k: state.maxCrimePer1k,
       hasCrime: state.hasCrime,
       allowedAreas,
+      areaTotals,
     });
+    totalsDrawn = areaTotals !== null;
     mapController.setHexData(geojson);
     refreshControlPanel();
   }
@@ -1987,18 +2091,13 @@ function bootstrap(): void {
 
     try {
       const result = await workerClient.computeIsochrone({
-        mode: state.mode,
-        trip: state.trip,
-        pinA: state.pinA,
-        pinB: state.coupleMode ? state.pinB : null,
+        ...getRouteRequest(),
         maxCutoffMins: state.maxCutoffMins,
-        morningArriveMins: state.morningArriveMins,
-        eveningDepartMins: state.eveningDepartMins,
-        accessMode: state.accessMode,
-        maxAccessMins: state.maxAccessMins,
-        maxChanges: state.maxChanges,
-        includeBuses: state.includeBuses,
       });
+      // Finish the prices before a quiet refresh replaces the map, so limits
+      // and colours do not flicker. A new map is drawn first instead.
+      const areaTravel =
+        silent && current === revision ? await loadAreaTravel() : undefined;
 
       if (current !== revision) return;
       isochroneInFlight = false;
@@ -2009,6 +2108,7 @@ function bootstrap(): void {
         state.explanation !== null && selectedExplanationRevision !== current;
       setState({
         cells: result.cells,
+        areaTravel,
         computeMs: result.computeMs,
         engineSource: result.engineSource,
         resolvedPinA: result.pinA,
@@ -2059,6 +2159,8 @@ function bootstrap(): void {
       if (!explainingSelected && state.comparedHexIds.length > 0) {
         void refreshComparedExplanations();
       }
+      // Ask last, so an open area's details do not wait for every price.
+      void refreshTotals();
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
@@ -2183,21 +2285,8 @@ function bootstrap(): void {
       return;
     }
     const current = revision;
-    const {
-      mode,
-      trip,
-      morningArriveMins,
-      eveningDepartMins,
-      accessMode,
-      maxAccessMins,
-      maxChanges,
-      includeBuses,
-      pinA,
-      pinB,
-      coupleMode,
-      resolvedPinA,
-      quickTripPlaces,
-    } = state;
+    const { resolvedPinA, quickTripPlaces } = state;
+    const routeRequest = getRouteRequest();
     if (!resolvedPinA) {
       pendingSelectionFocus = null;
       return;
@@ -2256,16 +2345,7 @@ function bootstrap(): void {
     try {
       const explanation = await workerClient.explainHex({
         h3Index,
-        mode,
-        trip,
-        pinA,
-        pinB: coupleMode ? pinB : null,
-        morningArriveMins,
-        eveningDepartMins,
-        accessMode,
-        maxAccessMins,
-        maxChanges,
-        includeBuses,
+        ...routeRequest,
         quickTripPlaces,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
@@ -2388,10 +2468,12 @@ function bootstrap(): void {
       const hasCrime = ack.hasCrime ?? state.hasCrime;
       const coercedAccessMode: AccessMode =
         !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
+      const areaFigures = ack.areaFigures ?? null;
+      const { overlayMode } = lacksTotals(areaFigures)
+        ? withoutTotals(state)
+        : state;
       const coercedOverlayMode: MapOverlayMode =
-        !hasCrime && state.overlayMode === "crime"
-          ? "commute"
-          : state.overlayMode;
+        !hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
       const coercedMaxCrimePer1k: number | null = !hasCrime
         ? null
         : state.maxCrimePer1k;
@@ -2407,7 +2489,7 @@ function bootstrap(): void {
         hasCycles,
         hasBuses,
         hasCrime,
-        areaFigures: ack.areaFigures ?? null,
+        areaFigures,
         busesLoading: hasBuses,
         busesReady: false,
         accessMode: coercedAccessMode,

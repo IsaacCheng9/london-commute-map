@@ -18,6 +18,7 @@ import {
   hubToPinInput,
   type AccessMode,
   type AreaFigures,
+  type AreaTravel,
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
@@ -66,6 +67,8 @@ export interface AppState {
   readonly areaLimits: AreaLimits;
   /** Undefined while loading, or null if the data has no such figures. */
   readonly areaFigures?: AreaFigures | null;
+  /** Undefined unless a total cost is needed and has been worked out. */
+  readonly areaTravel?: AreaTravel;
   readonly schoolKey: SchoolKey;
   readonly officeDays: number;
   readonly railcard: Railcard;

@@ -4,6 +4,9 @@ const WALK_CHOICES = [5, 10, 15, 20, 30];
 
 /** List the choices for each limit under the name used in links. */
 export const AREA_LIMIT_CHOICES = {
+  // Within an hour of King's Cross in December 2026, half of areas cost under
+  // about 2,000 with one bedroom, 2,350 with two and 2,700 with three.
+  maxTotal: [1750, 2000, 2250, 2500, 2750, 3000, 3500],
   maxPrimary: WALK_CHOICES,
   maxSecondary: WALK_CHOICES,
   maxPark: WALK_CHOICES,
@@ -36,6 +39,8 @@ export function findLimitColumn(
   key: AreaLimitKey,
   schoolKey: SchoolKey,
 ): Uint8Array | Uint16Array | undefined {
+  // Totals need council tax. The rent and travel come from the map itself.
+  if (key === "maxTotal") return figures.councilTaxBandDGbp;
   if (key === "maxPark") return figures.parkWalkMins;
   if (key === "maxNo2") return figures.no2Ugm3X10;
   const type = key === "maxPrimary" ? "primary" : "secondary";
@@ -43,17 +48,29 @@ export function findLimitColumn(
   return figures.schoolWalkMins[`${rating}_${type}` as SchoolKey];
 }
 
+/** Explain why a total cost choice is off in a map without council tax. */
+export const NO_TOTALS_TITLE = "Total cost unavailable in this snapshot";
+
+/** Return true once the data has loaded without what a total cost needs. */
+export function lacksTotals(figures: AreaFigures | null | undefined): boolean {
+  return figures !== undefined && !figures?.councilTaxBandDGbp;
+}
+
 /**
  * Find the areas that meet every limit, or null when no limit applies. An area
- * without a figure is left out, as one without a rent is by the rent limit.
+ * without a figure is left out, as one without a rent is by the rent limit. The
+ * total cost limit waits until the totals are worked out.
  */
 export function findAllowedAreas(
   figures: AreaFigures | null | undefined,
   limits: AreaLimits,
   schoolKey: SchoolKey,
+  totals: ReadonlyMap<string, number> | null = null,
 ): ReadonlySet<string> | null {
   if (!figures) return null;
+  const maxTotal = totals ? limits.maxTotal : undefined;
   const checks = AREA_LIMIT_KEYS.flatMap((key) => {
+    if (key === "maxTotal") return [];
     const column = findLimitColumn(figures, key, schoolKey);
     const limit = limits[key];
     if (!column || limit === undefined) return [];
@@ -63,17 +80,21 @@ export function findAllowedAreas(
       ? [{ column, min: 1, max: limit * 10 }]
       : [{ column, min: 0, max: limit }];
   });
-  if (checks.length === 0) return null;
+  if (checks.length === 0 && maxTotal === undefined) return null;
   return new Set(
-    figures.h3Indexes.filter((_, i) =>
-      checks.every(
-        ({ column, min, max }) => column[i]! >= min && column[i]! <= max,
-      ),
+    figures.h3Indexes.filter(
+      (h3Index, i) =>
+        (maxTotal === undefined ||
+          (totals!.get(h3Index) ?? Infinity) <= maxTotal) &&
+        checks.every(
+          ({ column, min, max }) => column[i]! >= min && column[i]! <= max,
+        ),
     ),
   );
 }
 
 const LIMIT_NAMES: Readonly<Record<AreaLimitKey, string>> = {
+  maxTotal: "total cost",
   maxPrimary: "primary school",
   maxSecondary: "secondary school",
   maxPark: "park",
@@ -93,9 +114,11 @@ export function describeAreaLimits(
     if (figures && !findLimitColumn(figures, key, schoolKey)) {
       return [`${name} limit not available`];
     }
-    return key === "maxNo2"
-      ? [`${name} up to ${limit} \u00b5g/m\u00b3`]
-      : [`${name} within ${limit} min`];
+    return key === "maxTotal"
+      ? [`${name} up to \u00a3${limit.toLocaleString("en-GB")}/mo`]
+      : key === "maxNo2"
+        ? [`${name} up to ${limit} \u00b5g/m\u00b3`]
+        : [`${name} within ${limit} min`];
   }).join(", ");
   return text ? text[0]!.toUpperCase() + text.slice(1) : "No limits";
 }

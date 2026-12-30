@@ -2983,7 +2983,7 @@ export class LondonDemoEngine {
     return this.hexCells.length;
   }
 
-  /** Collect the made-up figures behind the school, park and air limits. */
+  /** Collect the made-up figures behind the area limits. */
   public getAreaFigures(): AreaFigures {
     const walkMins = (
       read: (nb?: NeighbourhoodSummary) => number | null | undefined,
@@ -2996,6 +2996,10 @@ export class LondonDemoEngine {
       ),
       no2Ugm3X10: Uint16Array.from(this.hexCells, (hex) =>
         Math.round((hex.neighbourhood?.no2Ugm3 ?? 0) * 10),
+      ),
+      councilTaxBandDGbp: Uint16Array.from(
+        this.hexCells,
+        (hex) => hex.neighbourhood?.councilTaxBandDGbp ?? 0,
       ),
     };
   }

@@ -27,6 +27,8 @@ export const notes = {
   tax: "Council tax is the yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
   total:
     "The total is typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
+  areaTotal:
+    "Total cost is typical rent for the chosen bedrooms, council tax (Band D) and travel for a month. Travel uses the office days and railcard chosen under Monthly cost in an area's details. Bills and other costs aren't included. An area has no total if any part isn't known.",
   travel:
     "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go, a monthly Travelcard or bus pass, or a day return with some railcards. Pay as you go trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, so your arrival and leaving times matter. Evening trips from further out that end in Zone 1 don't cost more. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs with the same days and railcard.",
   railcard:

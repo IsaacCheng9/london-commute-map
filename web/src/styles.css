@@ -1018,6 +1018,14 @@ body {
   justify-content: flex-end;
 }
 
+/* Give the total cost its own row, as the other limits come in pairs. */
+.area-limits .slider-field[data-area-limit="maxTotal"] {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .slider-value {
   font-variant-numeric: tabular-nums;
   color: var(--accent-primary);
@@ -1208,14 +1216,14 @@ body {
 }
 
 .segmented-control--overlay {
-  grid-template-columns:
-    minmax(0, 1.16fr) minmax(0, 0.84fr) minmax(0, 0.9fr) minmax(0, 1.1fr);
+  /* Size each choice to its words, as five only just fit the panel. */
+  grid-template-columns: repeat(5, minmax(0, auto));
   gap: 2px;
   border: 1px solid var(--border-hairline);
 }
 
 .segmented-control--overlay .segmented-control__btn {
-  padding: 4px 2px;
+  padding: 4px 1px;
   font-size: 0.69rem;
   white-space: nowrap;
   overflow: hidden;
