@@ -26,6 +26,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_crime:
+        description: "Build crime.bin from data.police.uk and ONS Census 2021 TS001 (if off, non-dry-run publish removes any existing copy under the target prefixes)"
+        required: false
+        type: boolean
+        default: true
       snapshot_id:
         description: "Optional snapshot ID (defaults to today UTC YYYY-MM-DD)"
         required: false
@@ -95,6 +100,12 @@ jobs:
           path: .cache/greater-london-latest.osm.pbf
           key: osm-greater-london-${{ steps.osm_cache.outputs.month }}
 
+      - name: Cache London crime source archives
+        uses: actions/cache@v4
+        with:
+          path: .cache/crime
+          key: crime-london-${{ steps.osm_cache.outputs.month }}
+
       - name: Build and publish routing snapshot
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -102,6 +113,7 @@ jobs:
           INPUT_UPDATE_LATEST: ${{ inputs.update_latest }}
           INPUT_BUILD_CYCLES: ${{ inputs.build_cycles }}
           INPUT_BUILD_BUSES: ${{ inputs.build_buses }}
+          INPUT_BUILD_CRIME: ${{ inputs.build_crime }}
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days || '28' }}
           SNAPSHOT_PREFIX: ${{ inputs.prefix || 'snapshots' }}
@@ -138,11 +150,13 @@ jobs:
             update_latest="$INPUT_UPDATE_LATEST"
             build_cycles="$INPUT_BUILD_CYCLES"
             build_buses="$INPUT_BUILD_BUSES"
+            build_crime="$INPUT_BUILD_CRIME"
           else
             dry_run="false"
             update_latest="true"
             build_cycles="true"
             build_buses="true"
+            build_crime="true"
           fi
 
           if [ "$dry_run" = "true" ]; then
@@ -159,6 +173,12 @@ jobs:
 
           if [ "$build_buses" = "true" ]; then
             args+=(--build-buses)
+          fi
+
+          if [ "$build_crime" = "true" ]; then
+            args+=(--build-crime --crime-cache-dir ../.cache/crime)
+          else
+            args+=(--no-reuse-r2-crime)
           fi
 
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

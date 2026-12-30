@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -28,6 +29,15 @@ import httpx
 import polars as pl
 
 from commute_etl.cli import _parse_iso_date
+from commute_etl.crime import (
+    DEFAULT_CRIME_MONTHS,
+    DEFAULT_POLICE_URL,
+    DEFAULT_POPULATION_URL,
+    CrimeSourceData,
+    CrimeSourceError,
+    format_year_month,
+    load_crime_inputs,
+)
 from commute_etl.delays import _TABULAR_SUFFIXES, _resolve_tabular_files
 from commute_etl.env import load_dotenv
 from commute_etl.housing_prep import (
@@ -42,6 +52,7 @@ from commute_etl.r2 import R2Store
 from commute_etl.snapshot import (
     DEFAULT_SNAPSHOT_PREFIX,
     SNAPSHOT_BUSES_TIMETABLE_FILE,
+    SNAPSHOT_CRIME_FILE,
     SNAPSHOT_CYCLES_FILE,
     SnapshotPublishResult,
     _normalize_prefix,
@@ -103,6 +114,7 @@ __all__ = [
     "main",
     "pull_tfl_daily_parquets",
     "refresh_snapshot",
+    "resolve_crime_input",
     "resolve_delay_source",
     "resolve_rents_input",
     "resolve_tfl_archive",
@@ -148,6 +160,7 @@ class RefreshResult:
     rents_source: str | None
     tfl_service_status_source: str | None = None
     tfl_operated_source: str | None = None
+    crime_source: str | None = None
 
 
 def _parse_non_negative_int(value: str) -> int:
@@ -812,6 +825,71 @@ def resolve_rents_input(
     return None, None
 
 
+def resolve_crime_input(
+    *,
+    build_crime: bool,
+    crime_bin: str | None,
+    reuse_r2_crime: bool,
+    prefix: str,
+    staging_dir: Path,
+    store: R2Store | None,
+) -> tuple[Path | None, str | None]:
+    """Resolve an optional pre-built `crime.bin` from local disk or R2.
+
+    When `build_crime` is True, returns `(None, None)` so `build_snapshot`
+    builds a fresh `crime.bin` from Police UK + ONS TS001. Otherwise, when
+    `crime_bin` is omitted and `reuse_r2_crime` is True, preserves
+    `<prefix>/latest/crime.bin` from R2 if present.
+
+    Args:
+        build_crime: Whether `build_snapshot` will build `crime.bin` fresh.
+        crime_bin: Optional local path or `r2`/`r2://<key>` specifier.
+        reuse_r2_crime: Whether to preserve `<prefix>/latest/crime.bin` from
+            R2 when neither `build_crime` nor `crime_bin` is provided.
+        prefix: Normalised R2 snapshot prefix.
+        staging_dir: Local staging directory for downloaded files.
+        store: Optional R2Store instance.
+
+    Returns:
+        Tuple of `(resolved_crime_bin_path, source_label)`.
+
+    Raises:
+        ValueError: On conflicting options or missing local/R2 artefacts.
+    """
+    if build_crime and crime_bin is not None:
+        raise ValueError("Cannot specify both --build-crime and --crime-bin")
+    if build_crime:
+        return None, None
+
+    latest_crime_key = f"{prefix}/latest/{SNAPSHOT_CRIME_FILE}"
+
+    if crime_bin is not None:
+        r2_key = _parse_r2_spec(crime_bin, default_key=latest_crime_key)
+        if r2_key is not None:
+            if store is None:
+                raise ValueError(f"--crime-bin {crime_bin!r} requires R2 credentials")
+            if not _r2_key_exists(store, r2_key):
+                raise ValueError(f"Crime binary not found in R2: {r2_key}")
+            staged = staging_dir / SNAPSHOT_CRIME_FILE
+            store.download_file(r2_key, staged)
+            return staged, f"r2:{r2_key}"
+
+        local_crime = Path(crime_bin)
+        if not local_crime.is_file():
+            raise ValueError(f"Crime binary does not exist: {local_crime}")
+        return local_crime, f"local:{local_crime.name}"
+
+    if reuse_r2_crime and store is not None:
+        if _r2_key_exists(store, latest_crime_key):
+            staged = staging_dir / SNAPSHOT_CRIME_FILE
+            store.download_file(latest_crime_key, staged)
+            logger.info("Preserving existing R2 crime binary %s", latest_crime_key)
+            return staged, f"r2:{latest_crime_key}"
+        logger.info("No existing %s in R2; omitting crime.bin.", latest_crime_key)
+
+    return None, None
+
+
 def _parse_explicit_r2_spec(spec: str, *, label: str) -> str | None:
     """Parse an explicit `r2://<key>` specifier without a bare `'r2'` alias.
 
@@ -974,6 +1052,7 @@ def _build_manifest_sources(
     resolved_osm: Path | None,
     walks_source: str,
     rents_source: str | None,
+    crime_source: str | None = None,
 ) -> dict[str, str]:
     """Assemble the `manifest.json` sources provenance map."""
     sources: dict[str, str] = {
@@ -1004,6 +1083,8 @@ def _build_manifest_sources(
         sources["walks"] = walks_source
     if rents_source is not None:
         sources["rents"] = rents_source
+    if crime_source is not None:
+        sources["crime"] = crime_source
     return sources
 
 
@@ -1026,6 +1107,13 @@ def refresh_snapshot(
     walks_bin: str | None = None,
     build_cycles: bool = False,
     build_buses: bool = False,
+    build_crime: bool = False,
+    crime_bin: str | None = None,
+    reuse_r2_crime: bool = True,
+    police_source: str | None = None,
+    population_source: str | None = None,
+    crime_cache_dir: Path | None = None,
+    crime_months: int = DEFAULT_CRIME_MONTHS,
     rents_bin: str | None = None,
     reuse_r2_rents: bool = True,
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
@@ -1160,11 +1248,43 @@ def refresh_snapshot(
         if not local_rents.is_file():
             raise ValueError(f"Rents binary does not exist: {local_rents}")
 
+    if build_crime and crime_bin is not None:
+        raise ValueError("Cannot specify both --build-crime and --crime-bin")
+    if (
+        isinstance(crime_months, bool)
+        or not isinstance(crime_months, int)
+        or crime_months < 1
+    ):
+        raise ValueError(f"crime_months must be an integer >= 1, got {crime_months!r}")
+    if not build_crime and (
+        police_source is not None
+        or population_source is not None
+        or crime_cache_dir is not None
+        or crime_months != DEFAULT_CRIME_MONTHS
+    ):
+        raise ValueError(
+            "--police-source, --population-source, --crime-cache-dir, and "
+            "--crime-months require --build-crime"
+        )
+
+    crime_r2_key = (
+        _parse_r2_spec(
+            crime_bin, default_key=f"{clean_prefix}/latest/{SNAPSHOT_CRIME_FILE}"
+        )
+        if crime_bin is not None
+        else None
+    )
+    if crime_bin is not None and crime_r2_key is None:
+        local_crime = Path(crime_bin)
+        if not local_crime.is_file():
+            raise ValueError(f"Crime binary does not exist: {local_crime}")
+
     active_store = _resolve_optional_r2_store(
         store=store,
         dry_run=dry_run,
         require_r2=(
             rents_r2_key is not None
+            or crime_r2_key is not None
             or service_status_r2_key is not None
             or operated_r2_key is not None
         ),
@@ -1175,6 +1295,12 @@ def refresh_snapshot(
         and not _r2_key_exists(active_store, rents_r2_key)
     ):
         raise ValueError(f"Rents binary not found in R2: {rents_r2_key}")
+    if (
+        crime_r2_key is not None
+        and active_store is not None
+        and not _r2_key_exists(active_store, crime_r2_key)
+    ):
+        raise ValueError(f"Crime binary not found in R2: {crime_r2_key}")
     if (
         service_status_r2_key is not None
         and active_store is not None
@@ -1266,6 +1392,15 @@ def refresh_snapshot(
             store=active_store,
         )
 
+        resolved_crime_bin, crime_source = resolve_crime_input(
+            build_crime=build_crime,
+            crime_bin=crime_bin,
+            reuse_r2_crime=reuse_r2_crime,
+            prefix=clean_prefix,
+            staging_dir=staging_dir,
+            store=active_store,
+        )
+
         has_live_inputs = (
             live_delays.statuses_path is not None
             or live_delays.arrivals_path is not None
@@ -1274,89 +1409,129 @@ def refresh_snapshot(
             p is not None
             for p in (ejt_path, resolved_service_status, resolved_operated)
         )
-        sources = _build_manifest_sources(
-            tfl_archive_source=tfl_archive_source,
-            chosen_weekday=chosen_weekday,
-            chosen_saturday=chosen_saturday,
-            live_delays=live_delays,
-            live_below_threshold=False,
-            ejt_path=ejt_path,
-            tfl_service_status_source=service_status_source,
-            tfl_operated_source=operated_source,
-            resolved_osm=resolved_osm,
-            walks_source=walks_source,
-            rents_source=rents_source,
-        )
 
-        try:
-            build_snapshot(
-                out_dir=out_dir,
-                tfl_archive_path=resolved_tfl_archive,
-                weekday=chosen_weekday,
-                saturday=chosen_saturday,
-                ejt_path=ejt_path,
-                tfl_service_status_path=resolved_service_status,
-                tfl_operated_path=resolved_operated,
-                tfl_statuses_path=live_delays.statuses_path,
-                tfl_arrivals_path=live_delays.arrivals_path,
-                osm_path=resolved_osm,
-                walks_bin_path=resolved_walks_bin,
-                build_cycles=build_cycles,
-                build_buses=build_buses,
-                rents_bin_path=resolved_rents_bin,
-                snapshot_id=resolved_snapshot_id,
-                sources=sources,
-                built_at_utc=now_utc,
-            )
-        except ValueError as exc:
-            if (
-                has_historical_delays
-                or not has_live_inputs
-                or "No delay profiles produced" not in str(exc)
-            ):
-                raise
-            fallback_desc = (
-                "calibrated bus-only delays.bin"
-                if build_buses
-                else "0-profile delays.bin"
-            )
-            logger.warning(
-                "Live TfL Parquet files have not yet reached minimum sample "
-                "thresholds for any (line, window); falling back to %s.",
-                fallback_desc,
-            )
-            fallback_sources = _build_manifest_sources(
+        active_build_crime = build_crime
+        active_crime_bin = resolved_crime_bin
+        active_crime_source = crime_source
+        preloaded_crime_inputs: CrimeSourceData | None = None
+        if active_build_crime:
+            try:
+                preloaded_crime_inputs = load_crime_inputs(
+                    police_source=(
+                        police_source
+                        if police_source is not None
+                        else DEFAULT_POLICE_URL
+                    ),
+                    population_source=(
+                        population_source
+                        if population_source is not None
+                        else DEFAULT_POPULATION_URL
+                    ),
+                    months=crime_months,
+                    cache_dir=crime_cache_dir,
+                    client=client,
+                )
+            except CrimeSourceError as exc:
+                logger.warning(
+                    "Building fresh crime.bin failed (%s); falling back to "
+                    "existing R2 crime.bin if available.",
+                    exc,
+                )
+                active_build_crime = False
+                active_crime_bin, active_crime_source = resolve_crime_input(
+                    build_crime=False,
+                    crime_bin=None,
+                    reuse_r2_crime=reuse_r2_crime,
+                    prefix=clean_prefix,
+                    staging_dir=staging_dir,
+                    store=active_store,
+                )
+
+        active_ejt = ejt_path
+        active_service_status = resolved_service_status
+        active_operated = resolved_operated
+        active_live_statuses = live_delays.statuses_path
+        active_live_arrivals = live_delays.arrivals_path
+        active_service_status_source = service_status_source
+        active_operated_source = operated_source
+        live_below_threshold = False
+
+        while True:
+            sources = _build_manifest_sources(
                 tfl_archive_source=tfl_archive_source,
                 chosen_weekday=chosen_weekday,
                 chosen_saturday=chosen_saturday,
                 live_delays=live_delays,
-                live_below_threshold=True,
-                ejt_path=None,
-                tfl_service_status_source=None,
-                tfl_operated_source=None,
+                live_below_threshold=live_below_threshold,
+                ejt_path=active_ejt,
+                tfl_service_status_source=active_service_status_source,
+                tfl_operated_source=active_operated_source,
                 resolved_osm=resolved_osm,
                 walks_source=walks_source,
                 rents_source=rents_source,
+                crime_source=active_crime_source,
             )
-            build_snapshot(
-                out_dir=out_dir,
-                tfl_archive_path=resolved_tfl_archive,
-                weekday=chosen_weekday,
-                saturday=chosen_saturday,
-                ejt_path=None,
-                tfl_service_status_path=None,
-                tfl_operated_path=None,
-                tfl_statuses_path=None,
-                tfl_arrivals_path=None,
-                osm_path=resolved_osm,
-                walks_bin_path=resolved_walks_bin,
-                build_cycles=build_cycles,
-                build_buses=build_buses,
-                rents_bin_path=resolved_rents_bin,
-                snapshot_id=resolved_snapshot_id,
-                sources=fallback_sources,
-                built_at_utc=now_utc,
-            )
+            try:
+                build_snapshot(
+                    out_dir=out_dir,
+                    tfl_archive_path=resolved_tfl_archive,
+                    weekday=chosen_weekday,
+                    saturday=chosen_saturday,
+                    ejt_path=active_ejt,
+                    tfl_service_status_path=active_service_status,
+                    tfl_operated_path=active_operated,
+                    tfl_statuses_path=active_live_statuses,
+                    tfl_arrivals_path=active_live_arrivals,
+                    osm_path=resolved_osm,
+                    walks_bin_path=resolved_walks_bin,
+                    build_cycles=build_cycles,
+                    build_buses=build_buses,
+                    build_crime=active_build_crime,
+                    crime_bin_path=active_crime_bin,
+                    police_source=police_source if active_build_crime else None,
+                    population_source=(
+                        population_source if active_build_crime else None
+                    ),
+                    crime_cache_dir=crime_cache_dir if active_build_crime else None,
+                    crime_months=(
+                        crime_months if active_build_crime else DEFAULT_CRIME_MONTHS
+                    ),
+                    crime_client=client if active_build_crime else None,
+                    crime_inputs=(
+                        preloaded_crime_inputs if active_build_crime else None
+                    ),
+                    rents_bin_path=resolved_rents_bin,
+                    snapshot_id=resolved_snapshot_id,
+                    sources=sources,
+                    built_at_utc=now_utc,
+                )
+                break
+            except ValueError as exc:
+                if (
+                    live_below_threshold
+                    or has_historical_delays
+                    or not has_live_inputs
+                    or "No delay profiles produced" not in str(exc)
+                ):
+                    raise
+                fallback_desc = (
+                    "calibrated bus-only delays.bin"
+                    if build_buses
+                    else "0-profile delays.bin"
+                )
+                logger.warning(
+                    "Live TfL Parquet files have not yet reached minimum sample "
+                    "thresholds for any (line, window); falling back to %s.",
+                    fallback_desc,
+                )
+                live_below_threshold = True
+                active_ejt = None
+                active_service_status = None
+                active_operated = None
+                active_live_statuses = None
+                active_live_arrivals = None
+                active_service_status_source = None
+                active_operated_source = None
 
         publish_result = publish_snapshot(
             snapshot_dir=out_dir,
@@ -1366,6 +1541,11 @@ def refresh_snapshot(
             store=active_store,
         )
 
+    final_crime_source = (
+        active_crime_source
+        if active_crime_source is not None
+        else publish_result.snapshot.manifest.sources.get("crime")
+    )
     return RefreshResult(
         publish_result=publish_result,
         weekday=chosen_weekday,
@@ -1376,6 +1556,7 @@ def refresh_snapshot(
         rents_source=rents_source,
         tfl_service_status_source=service_status_source,
         tfl_operated_source=operated_source,
+        crime_source=final_crime_source,
     )
 
 
@@ -1441,6 +1622,16 @@ def format_markdown_summary(result: RefreshResult) -> str:
         ),
         f"| Delay profiles | {manifest.delay_profiles:,} |",
         f"| Rent hexes | {snapshot.rents_num_hexes:,} |",
+        *(
+            (
+                f"| Crime H3 hexes | {snapshot.crime_served_hexes:,}/"
+                f"{snapshot.crime_num_hexes:,} "
+                f"({snapshot.crime_months_covered}m ending "
+                f"{format_year_month(snapshot.crime_latest_year_month)}) |",
+            )
+            if manifest.has_crime
+            else ()
+        ),
         (
             f"| Total size | {snapshot.total_bytes:,} bytes "
             f"({snapshot.total_bytes / 1024:.1f} KiB) |"
@@ -1454,6 +1645,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
     for filename in _ordered_snapshot_files(
         SNAPSHOT_CYCLES_FILE in snapshot.files,
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in snapshot.files,
+        include_crime=SNAPSHOT_CRIME_FILE in snapshot.files,
     ):
         info = snapshot.files[filename]
         lines.append(
@@ -1610,6 +1802,58 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--build-crime",
+        action="store_true",
+        help=(
+            "Build optional crime.bin from data.police.uk and ONS Census 2021 "
+            "TS001 (mutually exclusive with --crime-bin)."
+        ),
+    )
+    parser.add_argument(
+        "--crime-bin",
+        type=str,
+        default=None,
+        help=(
+            "Pre-built crime.bin: local path, 'r2' "
+            "(<prefix>/latest/crime.bin), or 'r2://<key>'."
+        ),
+    )
+    parser.add_argument(
+        "--no-reuse-r2-crime",
+        action="store_true",
+        help=(
+            "Do not download <prefix>/latest/crime.bin from R2 when "
+            "--build-crime and --crime-bin are omitted."
+        ),
+    )
+    parser.add_argument(
+        "--police-source",
+        type=str,
+        default=None,
+        help="Optional Police UK URL, .zip, .csv, or dir for --build-crime.",
+    )
+    parser.add_argument(
+        "--population-source",
+        type=str,
+        default=None,
+        help="Optional ONS TS001 URL or .zip/.csv/.parquet for --build-crime.",
+    )
+    parser.add_argument(
+        "--crime-cache-dir",
+        type=Path,
+        default=None,
+        help="Optional cache directory for --build-crime remote downloads.",
+    )
+    parser.add_argument(
+        "--crime-months",
+        type=int,
+        default=DEFAULT_CRIME_MONTHS,
+        help=(
+            "Calendar months to aggregate for --build-crime "
+            f"(default: {DEFAULT_CRIME_MONTHS})."
+        ),
+    )
+    parser.add_argument(
         "--rents-bin",
         type=str,
         default=None,
@@ -1696,16 +1940,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             walks_bin=args.walks_bin,
             build_cycles=args.build_cycles,
             build_buses=args.build_buses,
+            build_crime=args.build_crime,
+            crime_bin=args.crime_bin,
+            reuse_r2_crime=not args.no_reuse_r2_crime,
+            police_source=args.police_source,
+            population_source=args.population_source,
+            crime_cache_dir=args.crime_cache_dir,
+            crime_months=args.crime_months,
             rents_bin=args.rents_bin,
             reuse_r2_rents=not args.no_reuse_r2_rents,
             prefix=args.prefix,
             update_latest=args.update_latest,
             dry_run=args.dry_run,
         )
-    except (ValueError, OSError, zipfile.BadZipFile, pl.exceptions.PolarsError) as exc:
+    except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except (RuntimeError, httpx.HTTPError) as exc:
+    except (
+        CrimeSourceError,
+        httpx.HTTPError,
+        zipfile.BadZipFile,
+        zlib.error,
+        RuntimeError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

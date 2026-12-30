@@ -171,6 +171,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 | Tube and DLR timetables | Built from TfL data for weekday mornings, weekday evenings and late Saturdays, with weekly automated snapshot refreshes via [`snapshot-refresh.yml`](.github/workflows/snapshot-refresh.yml) |
 | Walking times | Built from OpenStreetMap footpaths onto H3 resolution-9 cells |
 | Rents and sale prices | Automated via `rents prep` and `rents build`, writing `LCMR` v3 bedroom-band rents (`1-bed`, `2-bed`, `3-bed` and all), sold prices, sales counts and latest sold dates from ONS private rents (PIPR), ONS postcodes (ONSPD) and HM Land Registry Price Paid Data |
+| Street crime | Automated via `crime build` and `snapshot build --build-crime`, writing `crime.bin` (`LCMC` v1) with LSOA-normalised annualised residential and total crime rates per 1,000 residents, category breakdowns, London percentiles and high-footfall warnings from `data.police.uk` and ONS Census 2021 TS001 |
 | Delays and cancellations | `delays build` supports TfL Excess Journey Time (EJT) priors and live TfL recordings polled every 15 minutes and compacted nightly; empirical delay profiles are not yet enabled in the published snapshot |
 | Overground, Elizabeth line and National Rail | National Rail ATOC CIF parser (`rail timetable`) is ready and awaiting Rail Data Marketplace credentials; Overground and Elizabeth line timetables are not yet integrated |
 
@@ -179,3 +180,4 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 - **Timetables and live status** – powered by TfL Open Data, which contains OS data © Crown copyright and database rights
 - **Streets and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 - **Rents and sale prices** – Office for National Statistics and HM Land Registry, under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
+- **Street crime** – Metropolitan Police Service and City of London Police via [data.police.uk](https://data.police.uk/), normalised by ONS Census 2021 usual-resident populations (TS001), under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)

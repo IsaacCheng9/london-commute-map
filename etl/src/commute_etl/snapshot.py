@@ -10,12 +10,14 @@ import struct
 import sys
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import polars as pl
 
 from commute_etl.buses import build_buses_snapshot
@@ -25,6 +27,19 @@ from commute_etl.cif import (
 from commute_etl.cif import (
     build_rail_stop_times,
     merge_stop_times,
+)
+from commute_etl.crime import (
+    DEFAULT_CRIME_MONTHS,
+    DEFAULT_POLICE_URL,
+    DEFAULT_POPULATION_URL,
+    CrimeSourceData,
+    CrimeSourceError,
+    CrimeTable,
+    _is_http_url,
+    build_crime_snapshot,
+    format_year_month,
+    parse_crime_binary,
+    read_crime_bin,
 )
 from commute_etl.delays import (
     DEFAULT_MIN_HSP_SERVICES,
@@ -82,6 +97,7 @@ SNAPSHOT_BUSES_FILES: tuple[str, ...] = (
     SNAPSHOT_BUSES_TIMETABLE_FILE,
     SNAPSHOT_BUSES_WALKS_FILE,
 )
+SNAPSHOT_CRIME_FILE = "crime.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
 
@@ -148,6 +164,8 @@ class SnapshotManifest:
             JSON when False).
         has_buses: Whether optional `timetable_buses.bin` and
             `h3_walks_buses.bin` are bundled (omitted from JSON when False).
+        has_crime: Whether optional `crime.bin` is bundled (omitted from JSON
+            when False).
     """
 
     schema_version: int
@@ -161,6 +179,7 @@ class SnapshotManifest:
     sources: dict[str, str] = field(default_factory=dict)
     has_cycles: bool = False
     has_buses: bool = False
+    has_crime: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the manifest to its camelCase Schema v1 JSON dict."""
@@ -180,6 +199,8 @@ class SnapshotManifest:
             payload["hasCycles"] = True
         if self.has_buses:
             payload["hasBuses"] = True
+        if self.has_crime:
+            payload["hasCrime"] = True
         return payload
 
 
@@ -212,6 +233,10 @@ class ValidatedSnapshot:
     buses_num_stations: int = 0
     buses_num_hexes: int = 0
     buses_num_edges: int = 0
+    crime_num_hexes: int = 0
+    crime_served_hexes: int = 0
+    crime_months_covered: int = 0
+    crime_latest_year_month: int = 0
 
     @property
     def total_bytes(self) -> int:
@@ -245,6 +270,7 @@ def _ordered_snapshot_files(
     include_cycles: bool = False,
     *,
     include_buses: bool = False,
+    include_crime: bool = False,
 ) -> tuple[str, ...]:
     """Return snapshot filenames ordered with binaries before manifest.json."""
     files = list(SNAPSHOT_BINARY_FILES)
@@ -252,6 +278,8 @@ def _ordered_snapshot_files(
         files.append(SNAPSHOT_CYCLES_FILE)
     if include_buses:
         files.extend(SNAPSHOT_BUSES_FILES)
+    if include_crime:
+        files.append(SNAPSHOT_CRIME_FILE)
     files.append(SNAPSHOT_MANIFEST_FILE)
     return tuple(files)
 
@@ -785,6 +813,13 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             raise ValueError("Invalid snapshot manifest: 'hasBuses' must be a boolean")
         has_buses = raw_has_buses
 
+    has_crime = False
+    if "hasCrime" in raw:
+        raw_has_crime = raw["hasCrime"]
+        if not isinstance(raw_has_crime, bool):
+            raise ValueError("Invalid snapshot manifest: 'hasCrime' must be a boolean")
+        has_crime = raw_has_crime
+
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
         snapshot_id=snapshot_id,
@@ -797,6 +832,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         sources=sources,
         has_cycles=has_cycles,
         has_buses=has_buses,
+        has_crime=has_crime,
     )
 
 
@@ -995,6 +1031,50 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         buses_num_hexes = len(buses_walks_table.hex_h3_indices)
         buses_num_edges = buses_walks_table.num_edges
 
+    crime_path = snapshot_dir / SNAPSHOT_CRIME_FILE
+    crime_present = crime_path.exists() or crime_path.is_symlink()
+    if manifest.has_crime and not crime_present:
+        raise ValueError(
+            f"Missing required snapshot file when manifest hasCrime is true: "
+            f"{crime_path}"
+        )
+    if not manifest.has_crime and crime_present:
+        raise ValueError(
+            f"Unexpected snapshot file {SNAPSHOT_CRIME_FILE} present while "
+            f"manifest hasCrime is false: {crime_path}"
+        )
+
+    crime_num_hexes = 0
+    crime_served_hexes = 0
+    crime_months_covered = 0
+    crime_latest_year_month = 0
+    if crime_present:
+        if not crime_path.is_file():
+            raise ValueError(f"Snapshot artefact is not a regular file: {crime_path}")
+        crime_payload = crime_path.read_bytes()
+        crime_table = parse_crime_binary(crime_payload)
+        if crime_table.num_hexes == 0:
+            raise ValueError(
+                f"{SNAPSHOT_CRIME_FILE} contains 0 hexes while manifest "
+                "hasCrime is true"
+            )
+        if walks_table.num_hexes > 0 and not (
+            set(crime_table.hex_h3_indices) & set(walks_table.hex_h3_indices)
+        ):
+            raise ValueError(
+                f"{SNAPSHOT_CRIME_FILE} has no overlapping H3 cells with h3_walks.bin"
+            )
+        files[SNAPSHOT_CRIME_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_CRIME_FILE,
+            path=crime_path,
+            size_bytes=len(crime_payload),
+            sha256=hashlib.sha256(crime_payload).hexdigest(),
+        )
+        crime_num_hexes = crime_table.num_hexes
+        crime_served_hexes = crime_table.served_hexes
+        crime_months_covered = crime_table.months_covered
+        crime_latest_year_month = crime_table.latest_year_month
+
     return ValidatedSnapshot(
         snapshot_dir=snapshot_dir,
         manifest=manifest,
@@ -1011,6 +1091,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         buses_num_stations=buses_num_stations,
         buses_num_hexes=buses_num_hexes,
         buses_num_edges=buses_num_edges,
+        crime_num_hexes=crime_num_hexes,
+        crime_served_hexes=crime_served_hexes,
+        crime_months_covered=crime_months_covered,
+        crime_latest_year_month=crime_latest_year_month,
     )
 
 
@@ -1146,6 +1230,14 @@ def build_snapshot(
     ons_rents_path: Path | None = None,
     ppd_path: Path | None = None,
     rents_bin_path: Path | None = None,
+    crime_bin_path: Path | None = None,
+    build_crime: bool = False,
+    police_source: str | Path | None = None,
+    population_source: str | Path | None = None,
+    crime_cache_dir: Path | None = None,
+    crime_months: int = DEFAULT_CRIME_MONTHS,
+    crime_client: httpx.Client | None = None,
+    crime_inputs: CrimeSourceData | None = None,
     snapshot_id: str | None = None,
     modes: Sequence[str] | None = None,
     coverage_note: str | None = None,
@@ -1314,6 +1406,26 @@ def build_snapshot(
                 "--postcodes requires at least one of --ons-rents or --ppd"
             )
 
+    # Validate optional crime inputs.
+    if build_crime and crime_bin_path is not None:
+        raise ValueError("--build-crime cannot be combined with --crime-bin")
+    if (
+        isinstance(crime_months, bool)
+        or not isinstance(crime_months, int)
+        or crime_months < 1
+    ):
+        raise ValueError(f"crime_months must be an integer >= 1, got {crime_months!r}")
+    if not build_crime and (
+        police_source is not None
+        or population_source is not None
+        or crime_cache_dir is not None
+        or crime_months != DEFAULT_CRIME_MONTHS
+    ):
+        raise ValueError(
+            "--police-source, --population-source, --crime-cache-dir, and "
+            "--crime-months require --build-crime"
+        )
+
     timestamp = (
         datetime.now(UTC) if built_at_utc is None else built_at_utc.astimezone(UTC)
     )
@@ -1331,7 +1443,12 @@ def build_snapshot(
 
     target_outputs = [
         out_dir / filename
-        for filename in (*SNAPSHOT_FILES, SNAPSHOT_CYCLES_FILE, *SNAPSHOT_BUSES_FILES)
+        for filename in (
+            *SNAPSHOT_FILES,
+            SNAPSHOT_CYCLES_FILE,
+            *SNAPSHOT_BUSES_FILES,
+            SNAPSHOT_CRIME_FILE,
+        )
     ]
     for target in target_outputs:
         if target.is_dir():
@@ -1353,6 +1470,7 @@ def build_snapshot(
         ("--ons-rents", ons_rents_path),
         ("--ppd", ppd_path),
         ("--rents-bin", rents_bin_path),
+        ("--crime-bin", crime_bin_path),
     ):
         if path is not None:
             _require_input_file(path, label)
@@ -1375,6 +1493,28 @@ def build_snapshot(
         resolved_hsp_files = _resolve_hsp_parquet_files(hsp_path)
         single_file_inputs.extend(("--hsp", path) for path in resolved_hsp_files)
 
+    if build_crime:
+        if police_source is not None and not _is_http_url(police_source):
+            police_path = Path(police_source)
+            if not police_path.exists():
+                raise ValueError(f"--police-source does not exist: {police_path}")
+            if police_path.is_dir():
+                single_file_inputs.extend(
+                    ("--police-source", path)
+                    for path in sorted(police_path.rglob("*"))
+                    if path.is_file() and path.suffix.lower() == ".csv"
+                )
+            elif police_path.is_file():
+                single_file_inputs.append(("--police-source", police_path))
+            else:
+                raise ValueError(
+                    f"--police-source is not a regular file or directory: {police_path}"
+                )
+        if population_source is not None and not _is_http_url(population_source):
+            pop_path = Path(population_source)
+            _require_input_file(pop_path, "--population-source")
+            single_file_inputs.append(("--population-source", pop_path))
+
     for target in target_outputs:
         for _, input_path in single_file_inputs:
             if _is_same_file(target, input_path):
@@ -1395,6 +1535,7 @@ def build_snapshot(
         staged_buses_timetable = stage_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
         staged_buses_walks = stage_dir / SNAPSHOT_BUSES_WALKS_FILE
         staged_rents = stage_dir / "rents.bin"
+        staged_crime = stage_dir / SNAPSHOT_CRIME_FILE
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
         # 1. Build or emit delays.bin (appending calibrated bus profiles when
@@ -1589,9 +1730,50 @@ def build_snapshot(
             write_rents_bin(pl.DataFrame(schema=RENTS_SCHEMA), staged_rents)
             rent_hexes = 0
 
+        # 4b. Build or copy and validate optional crime.bin.
+        crime_table: CrimeTable | None = None
+        if build_crime:
+            crime_hex_union = set(walks_table.hex_h3_indices)
+            if cycles_table is not None:
+                crime_hex_union.update(cycles_table.hex_h3_indices)
+            if buses_walks_table is not None:
+                crime_hex_union.update(buses_walks_table.hex_h3_indices)
+            crime_result = build_crime_snapshot(
+                out_path=staged_crime,
+                target_hexes=crime_hex_union,
+                police_source=(
+                    police_source if police_source is not None else DEFAULT_POLICE_URL
+                ),
+                population_source=(
+                    population_source
+                    if population_source is not None
+                    else DEFAULT_POPULATION_URL
+                ),
+                months=crime_months,
+                cache_dir=crime_cache_dir,
+                client=crime_client,
+                preloaded_inputs=crime_inputs,
+            )
+            crime_table = crime_result.table
+        elif crime_bin_path is not None:
+            shutil.copyfile(crime_bin_path, staged_crime)
+            crime_table = read_crime_bin(staged_crime)
+
         # 5. Build manifest.json from counts parsed from written binaries.
         include_cycles = cycles_table is not None
         include_buses = buses_timetable_header is not None
+        include_crime = crime_table is not None
+        manifest_sources = dict(cleaned_sources)
+        if crime_table is not None and "crime" not in manifest_sources:
+            latest_crime_ym = (
+                format_year_month(crime_table.latest_year_month)
+                if crime_table.latest_year_month > 0
+                else "none"
+            )
+            manifest_sources["crime"] = (
+                f"data.police.uk + ONS Census 2021 TS001 "
+                f"({crime_table.months_covered}m ending {latest_crime_ym})"
+            )
         all_route_modes = set(timetable_header.route_modes)
         if buses_timetable_header is not None:
             all_route_modes.update(buses_timetable_header.route_modes)
@@ -1614,9 +1796,10 @@ def build_snapshot(
             stations=walks_table.num_stations,
             hexes=len(walks_table.hex_h3_indices),
             delay_profiles=parsed_delays.num_profiles,
-            sources=cleaned_sources,
+            sources=manifest_sources,
             has_cycles=include_cycles,
             has_buses=include_buses,
+            has_crime=include_crime,
         )
         staged_manifest.write_text(
             json.dumps(manifest.to_dict(), indent=2) + "\n",
@@ -1629,7 +1812,9 @@ def build_snapshot(
         # Replace binary assets before manifest.json, then remove any stale
         # optional files when the new bundle omits them.
         for filename in _ordered_snapshot_files(
-            include_cycles, include_buses=include_buses
+            include_cycles,
+            include_buses=include_buses,
+            include_crime=include_crime,
         ):
             os.replace(stage_dir / filename, out_dir / filename)
         if not include_cycles:
@@ -1637,6 +1822,8 @@ def build_snapshot(
         if not include_buses:
             for bus_filename in SNAPSHOT_BUSES_FILES:
                 (out_dir / bus_filename).unlink(missing_ok=True)
+        if not include_crime:
+            (out_dir / SNAPSHOT_CRIME_FILE).unlink(missing_ok=True)
 
     final_files = {
         filename: SnapshotFileInfo(
@@ -1663,6 +1850,10 @@ def build_snapshot(
         buses_num_stations=staged_validated.buses_num_stations,
         buses_num_hexes=staged_validated.buses_num_hexes,
         buses_num_edges=staged_validated.buses_num_edges,
+        crime_num_hexes=staged_validated.crime_num_hexes,
+        crime_served_hexes=staged_validated.crime_served_hexes,
+        crime_months_covered=staged_validated.crime_months_covered,
+        crime_latest_year_month=staged_validated.crime_latest_year_month,
     )
 
 
@@ -1710,6 +1901,7 @@ def _build_upload_plan(
     ordered_files = _ordered_snapshot_files(
         SNAPSHOT_CYCLES_FILE in validated.files,
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in validated.files,
+        include_crime=SNAPSHOT_CRIME_FILE in validated.files,
     )
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
@@ -1812,6 +2004,10 @@ def publish_snapshot(
         for base_key, _ in targets:
             for bus_filename in SNAPSHOT_BUSES_FILES:
                 stale_keys.append(f"{base_key}/{bus_filename}")
+    if not validated.manifest.has_crime:
+        stale_keys.extend(
+            f"{base_key}/{SNAPSHOT_CRIME_FILE}" for base_key, _ in targets
+        )
     if stale_keys:
         active_store.delete_keys(stale_keys)
 
@@ -1835,7 +2031,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         args: Parsed argparse namespace for `snapshot build`.
 
     Returns:
-        Exit status code (0 on success, 2 on input or validation error).
+        Exit status code (0 on success, 2 on input or validation error, 1 on
+        HTTP or runtime failure).
     """
     try:
         parsed_sources = _parse_source_pairs(args.source)
@@ -1866,14 +2063,29 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             ons_rents_path=args.ons_rents,
             ppd_path=args.ppd,
             rents_bin_path=args.rents_bin,
+            crime_bin_path=args.crime_bin,
+            build_crime=args.build_crime,
+            police_source=args.police_source,
+            population_source=args.population_source,
+            crime_cache_dir=args.crime_cache_dir,
+            crime_months=args.crime_months,
             snapshot_id=args.snapshot_id,
             modes=args.modes,
             coverage_note=args.coverage_note,
             sources=parsed_sources,
         )
-    except (ValueError, OSError, zipfile.BadZipFile, pl.exceptions.PolarsError) as exc:
+    except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except (
+        CrimeSourceError,
+        httpx.HTTPError,
+        zipfile.BadZipFile,
+        zlib.error,
+        RuntimeError,
+    ) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     cycles_summary = (
         f", {result.cycles_num_hexes} cycle hexes" if result.manifest.has_cycles else ""
@@ -1884,16 +2096,22 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         if result.manifest.has_buses
         else ""
     )
+    crime_summary = (
+        f", {result.crime_served_hexes}/{result.crime_num_hexes} crime hexes"
+        if result.manifest.has_crime
+        else ""
+    )
     print(
         f"Built snapshot {result.manifest.snapshot_id} -> {result.snapshot_dir}: "
         f"{result.manifest.stations} stations, {result.manifest.hexes} hexes, "
         f"{result.manifest.delay_profiles} delay profiles, "
-        f"{result.rents_num_hexes} rent hexes{cycles_summary}{buses_summary} "
-        f"({result.total_bytes} bytes total)"
+        f"{result.rents_num_hexes} rent hexes{cycles_summary}{buses_summary}"
+        f"{crime_summary} ({result.total_bytes} bytes total)"
     )
     for filename in _ordered_snapshot_files(
         SNAPSHOT_CYCLES_FILE in result.files,
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in result.files,
+        include_crime=SNAPSHOT_CRIME_FILE in result.files,
     ):
         info = result.files[filename]
         print(f"  {filename}: {info.size_bytes} bytes sha256={info.sha256}")
@@ -2167,6 +2385,47 @@ def register_snapshot_commands(subparsers: Any) -> None:
         type=Path,
         default=None,
         help="Pre-built rents.bin (LCMR v1/v2/v3) to copy and validate.",
+    )
+    build_parser.add_argument(
+        "--crime-bin",
+        type=Path,
+        default=None,
+        help="Optional pre-built crime.bin (LCMC v1) to copy and validate.",
+    )
+    build_parser.add_argument(
+        "--build-crime",
+        action="store_true",
+        help=(
+            "Build optional crime.bin from data.police.uk and ONS TS001 "
+            "(mutually exclusive with --crime-bin)."
+        ),
+    )
+    build_parser.add_argument(
+        "--police-source",
+        type=str,
+        default=None,
+        help="Optional Police UK URL, .zip, .csv, or dir for --build-crime.",
+    )
+    build_parser.add_argument(
+        "--population-source",
+        type=str,
+        default=None,
+        help="Optional ONS TS001 URL or .zip/.csv/.parquet for --build-crime.",
+    )
+    build_parser.add_argument(
+        "--crime-cache-dir",
+        type=Path,
+        default=None,
+        help="Optional cache dir for remote downloads during --build-crime.",
+    )
+    build_parser.add_argument(
+        "--crime-months",
+        type=int,
+        default=DEFAULT_CRIME_MONTHS,
+        help=(
+            "Calendar months to aggregate for --build-crime "
+            f"(default: {DEFAULT_CRIME_MONTHS})."
+        ),
     )
 
     build_parser.add_argument(
