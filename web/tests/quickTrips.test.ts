@@ -1018,6 +1018,12 @@ describe("quick trips in the app", () => {
       await answerAll();
       expect(cells("quick-trips")).toEqual(["No route"]);
       expect(document.activeElement).toBe(info);
+
+      // It is still known after timing only an added place fails.
+      addPlace("Victoria");
+      await failNext();
+      expect(cells("quick-trips")).toEqual(["No route"]);
+      expect(cells("quick-trip-place")).toEqual(["Not timed"]);
     });
 
     it("keeps waiting, then finishes, when places change meanwhile", async () => {

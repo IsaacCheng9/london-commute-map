@@ -1563,9 +1563,10 @@ export class ComparisonPanel {
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
           main.classList.add("is-muted");
         } else if (!presets) {
-          main.textContent = exp.quickTripsStatus
-            ? tripsStatusText[exp.quickTripsStatus]
-            : "No route";
+          main.textContent =
+            !exp.quickTrips && exp.quickTripsStatus
+              ? tripsStatusText[exp.quickTripsStatus]
+              : "No route";
           main.classList.add("is-muted");
         } else {
           main.textContent = presets
