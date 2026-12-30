@@ -9028,4 +9028,81 @@ describe("Best match weights, export, and saved searches integration", () => {
     el('[aria-label="Delete Second"]').click();
     expect(names()).toEqual(["First"]);
   });
+
+  const storeSearch = (query: string) =>
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([{ id: "s1", name: "Stored", query, savedAt: 1 }]),
+    );
+  const applyStoredSearch = () => {
+    el(".header-action-btn--saved").click();
+    const applyBtn = el(".saved-searches-item__apply");
+    applyBtn.focus();
+    applyBtn.click();
+  };
+
+  it("collapses Top areas when an applied search opens the comparison", async () => {
+    storeSearch(`?cmp=${h3Index},${secondH3Index}`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", [h3Index, secondH3Index]);
+    el(".shortlist-toggle").click();
+    expect(el("#shortlist-drawer").hidden).toBe(false);
+
+    applyStoredSearch();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(el("#comparison-panel").hidden).toBe(false);
+    expect(el("#shortlist-drawer").hidden).toBe(true);
+    expect(document.activeElement).toBe(el(".header-action-btn--saved"));
+  });
+
+  it("falls back when an applied search needs crime or cycling data that is missing", async () => {
+    storeSearch("?access=cycle&overlay=crime&maxCrime=50&sort=best&w=safety");
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId,
+      engineSource: "demo",
+      hasCrime: false,
+      hasCycles: false,
+    });
+    await route("demo", [h3Index, secondH3Index]);
+
+    applyStoredSearch();
+    expect(window.location.search).toBe("?sort=best");
+    expect(requests[0]).toMatchObject({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { accessMode: "walk" },
+    });
+    await route("demo", [h3Index, secondH3Index]);
+    expect(
+      el('[data-weight-preset="balanced"]').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(2);
+  });
+
+  it("moves focus to the Filters chip when a search is applied on mobile", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    storeSearch("?cutoff=45");
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route();
+    const filtersChip = el('[data-mobile-chip="filters"]');
+    filtersChip.click();
+    expect(filtersChip.getAttribute("aria-expanded")).toBe("true");
+
+    applyStoredSearch();
+    await route();
+    expect(window.location.search).toBe("?cutoff=45");
+    expect(filtersChip.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(filtersChip);
+  });
 });

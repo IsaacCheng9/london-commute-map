@@ -4305,12 +4305,11 @@ select:focus-visible {
 
 @media (min-width: 769px) {
   .header-title-row {
-    gap: 6px;
-    min-height: 21px;
+    gap: 4px;
   }
 
   .control-panel__title {
-    font-size: 1.02rem;
+    font-size: 1rem;
   }
 
   .header-actions {
@@ -4318,7 +4317,7 @@ select:focus-visible {
   }
 
   .header-action-btn {
-    padding: 2px 6px;
+    padding: 2px 5px;
     font-size: 0.66rem;
   }
 }
@@ -4394,6 +4393,13 @@ select:focus-visible {
   font-family: var(--font-sans);
   font-size: 0.74rem;
   line-height: 1.25;
+}
+
+/* Keep the text at 16px because iOS zooms the page when a smaller field is focused. */
+@media (max-width: 768px) {
+  .saved-searches-form__input {
+    font-size: 1rem;
+  }
 }
 
 .saved-searches-form__input::placeholder {

@@ -1716,8 +1716,10 @@ describe("ControlPanel mobile bottom sheet", () => {
         ".saved-searches-item__apply",
       ),
     ];
+    applyBtns[1]!.focus();
     applyBtns[1]!.click();
     expect(onApplySavedSearch).toHaveBeenCalledWith(sampleSaved[1]);
     expect(popover.hidden).toBe(true);
+    expect(document.activeElement).toBe(savedBtn);
   });
 });

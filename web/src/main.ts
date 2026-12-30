@@ -258,7 +258,17 @@ function bootstrap(): void {
       getShortlistWeightPresetId(parsed.shortlistWeights) === "safety"
         ? DEFAULT_SHORTLIST_WEIGHTS
         : parsed.shortlistWeights;
+    const comparisonOpen =
+      parsed.comparedHexIds.length >= 2 && !isMobileViewport();
 
+    // Close the sheet through its toggle so mobile focus lands on the chip.
+    if (state.mobileSheetExpanded) {
+      toggleMobileFiltersSheet();
+    }
+    // Collapse Top areas because both panels share the same desktop space.
+    if (comparisonOpen) {
+      shortlistPanel.collapse();
+    }
     comparisonExplainSeq += 1;
     comparedExplanationRevisions.clear();
     setState({
@@ -285,9 +295,8 @@ function bootstrap(): void {
       selectedHexId: parsed.selectedHexId,
       comparedHexIds: parsed.comparedHexIds,
       comparedExplanations: {},
-      comparisonOpen: parsed.comparedHexIds.length >= 2 && !isMobileViewport(),
+      comparisonOpen,
       explanation: null,
-      mobileSheetExpanded: false,
     });
     locationSearch.clear();
     mapController.setInteractionMode("inspect");

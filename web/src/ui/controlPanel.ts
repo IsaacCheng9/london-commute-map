@@ -1149,7 +1149,8 @@ export class ControlPanel {
       applyBtn.textContent = search.name;
       applyBtn.title = search.name;
       applyBtn.addEventListener("click", () => {
-        this.closeSavedPopover(false);
+        // Move focus first because hiding the popover would drop it on BODY.
+        this.closeSavedPopover(true);
         this.handlers.onApplySavedSearch?.(search);
       });
 
