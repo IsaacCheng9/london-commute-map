@@ -2,13 +2,19 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use router_core::monte_carlo::{
     AccessMode, AccessUnionIndex, HexExplanation, HexRoutes, MonteCarloHexResult,
-    collect_hex_routes, combine_dual_hex_results, explain_hex, explain_hex_with_max_walk,
-    explain_union_hex, project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk,
+    MonteCarloStationResult, collect_hex_routes, combine_dual_hex_results, explain_hex,
+    explain_hex_from_results_with_max_walk, explain_union_hex_from_results,
+    project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk,
     project_monte_carlo_to_union_hexes, run_monte_carlo_sequential,
 };
-use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryMode, RaptorQuery};
+use router_core::raptor::{
+    DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, run_raptor,
+};
 use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
 use wasm_bindgen::prelude::*;
 
@@ -27,6 +33,64 @@ enum ResolvedAccess<'a> {
         cycles: &'a WalkTable,
         union_index: &'a AccessUnionIndex,
     },
+}
+
+/// Everything the time from each station depends on. Leave out how people reach
+/// a station, so changing that needs no new search.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SearchKey {
+    target_stop_id: u16,
+    mode: u8,
+    time_mins: u16,
+    window_mask: u8,
+    num_draws: u16,
+    seed: u64,
+    max_changes: Option<u8>,
+}
+
+impl SearchKey {
+    fn query<'a>(&self, target_stops: &'a [u16; 1]) -> Result<RaptorQuery<'a>, String> {
+        build_query(
+            target_stops,
+            self.mode,
+            self.time_mins,
+            self.window_mask,
+            self.max_changes,
+        )
+    }
+}
+
+/// Keep enough searches for two workplaces and every quick trip at once.
+const MAX_KEPT_SEARCHES: usize = 24;
+
+/// Keep routes only for the stations near two workplaces, as each search's
+/// routes take a few megabytes with buses.
+const MAX_KEPT_ROUTES: usize = 8;
+
+/// Recent results by search, with the latest used last.
+struct Recent<T, const MAX: usize>(RefCell<Vec<(SearchKey, Rc<T>)>>);
+
+impl<T, const MAX: usize> Recent<T, MAX> {
+    /// Return a kept result, or find and keep it, dropping the least recent.
+    fn get(
+        &self,
+        key: SearchKey,
+        find: impl FnOnce() -> Result<T, String>,
+    ) -> Result<Rc<T>, String> {
+        let mut kept = self.0.borrow_mut();
+        let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
+            kept.remove(found)
+        } else {
+            let result = Rc::new(find()?);
+            if kept.len() == MAX {
+                kept.remove(0);
+            }
+            (key, result)
+        };
+        let result = Rc::clone(&entry.1);
+        kept.push(entry);
+        Ok(result)
+    }
 }
 
 /// Convert an optional limit on changes into RAPTOR rounds, one per ride.
@@ -69,6 +133,8 @@ pub struct WasmRouter {
     walks: WalkTable,
     rents: RentTable,
     cycles: Option<CycleAccess>,
+    searches: Recent<MonteCarloStationResult, MAX_KEPT_SEARCHES>,
+    routes: Recent<RaptorResult, MAX_KEPT_ROUTES>,
 }
 
 impl WasmRouter {
@@ -97,6 +163,24 @@ impl WasmRouter {
             walks,
             rents,
             cycles: None,
+            searches: Recent(RefCell::default()),
+            routes: Recent(RefCell::default()),
+        })
+    }
+
+    /// Find the time from every station, unless a recent search did.
+    fn search(&self, key: SearchKey) -> Result<Rc<MonteCarloStationResult>, String> {
+        self.searches.get(key, || {
+            let target_stops = [key.target_stop_id];
+            let query = key.query(&target_stops)?;
+            run_monte_carlo_sequential(
+                &self.timetable,
+                &self.delays,
+                &query,
+                key.num_draws,
+                key.seed,
+            )
+            .map_err(|e| e.to_string())
         })
     }
 
@@ -192,15 +276,19 @@ impl WasmRouter {
         max_changes: Option<u8>,
     ) -> Result<MonteCarloHexResult, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let target_stops = [target_stop_id];
-        let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
-        let station_res =
-            run_monte_carlo_sequential(&self.timetable, &self.delays, &query, num_draws, seed)
-                .map_err(|e| e.to_string())?;
+        let times = self.search(SearchKey {
+            target_stop_id,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            max_changes,
+        })?;
 
         match access {
             ResolvedAccess::Single { table, .. } => Ok(project_monte_carlo_to_hexes_with_max_walk(
-                &station_res,
+                &times,
                 table,
                 max_access_mins,
             )),
@@ -209,7 +297,7 @@ impl WasmRouter {
                 cycles,
                 union_index,
             } => Ok(project_monte_carlo_to_union_hexes(
-                &station_res,
+                &times,
                 walks,
                 cycles,
                 union_index,
@@ -277,48 +365,65 @@ impl WasmRouter {
         max_changes: Option<u8>,
     ) -> Result<HexExplanation, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let target_stops = [target_stop_id];
-        let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
+        let hex_index = hex_index as usize;
+        let num_hexes = self.compute_num_hexes_for_access(access_mode)?;
+        if hex_index >= num_hexes {
+            return Err(QueryError::HexOutOfBounds {
+                hex_index,
+                num_hexes,
+            }
+            .to_string());
+        }
+        let key = SearchKey {
+            target_stop_id,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            max_changes,
+        };
+        let times = self.search(key)?;
+        let scheduled_run = self.routes.get(key, || {
+            let target_stops = [target_stop_id];
+            run_raptor(&self.timetable, &key.query(&target_stops)?, None).map_err(|e| e.to_string())
+        })?;
 
-        match access {
+        Ok(match access {
             ResolvedAccess::Single { mode, table } => {
-                let mut exp = explain_hex_with_max_walk(
-                    hex_index as usize,
+                let mut exp = explain_hex_from_results_with_max_walk(
+                    hex_index,
                     &self.timetable,
                     &self.delays,
                     table,
                     Some(&self.rents),
-                    &query,
-                    num_draws,
-                    seed,
+                    &scheduled_run,
+                    &times,
                     max_access_mins,
-                )
-                .map_err(|e| e.to_string())?;
+                );
                 if exp.best_station_id.is_some() {
                     exp.access_mode = Some(mode.as_str().to_owned());
                 }
-                Ok(exp)
+                exp
             }
             ResolvedAccess::Union {
                 walks,
                 cycles,
                 union_index,
-            } => explain_union_hex(
-                hex_index as usize,
+            } => explain_union_hex_from_results(
+                hex_index,
                 &self.timetable,
                 &self.delays,
                 walks,
                 cycles,
                 union_index,
                 Some(&self.rents),
-                &query,
-                num_draws,
-                seed,
+                &scheduled_run,
+                &times,
                 max_access_mins,
                 max_access_mins,
-            )
-            .map_err(|e| e.to_string()),
-        }
+            ),
+        })
     }
 
     /// Collect the scheduled legs behind every hex in one run, matching what
@@ -712,7 +817,89 @@ mod tests {
     use router_core::raptor::UNREACHABLE;
     use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
 
-    use super::WasmRouter;
+    use super::{MAX_KEPT_ROUTES, MAX_KEPT_SEARCHES, WasmRouter};
+
+    #[test]
+    fn kept_searches_match_fresh_ones() {
+        let fx = build_london_validation_fixture();
+        let load = || {
+            WasmRouter::from_snapshot_slices(
+                &fx.timetable.to_bytes().unwrap(),
+                &fx.delays.to_bytes().unwrap(),
+                &fx.walks.to_bytes().unwrap(),
+                &fx.rents.to_bytes().unwrap(),
+            )
+            .unwrap()
+        };
+        let router = load();
+        let [kgx, pad] = [0, 8].map(|i| fx.journeys[i].destination_stop);
+        let map = |router: &WasmRouter, stop, time, walk| {
+            router
+                .compute_isochrone_with_access(
+                    stop,
+                    0,
+                    time,
+                    WINDOW_WEEKDAY_AM,
+                    20,
+                    42,
+                    0,
+                    walk,
+                    None,
+                )
+                .unwrap()
+        };
+        let explain = |router: &WasmRouter, hex, stop, changes| {
+            router.compute_hex_explanation_with_access(
+                hex,
+                stop,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                0,
+                30,
+                changes,
+            )
+        };
+
+        // Change one setting at a time, going back to each after the others.
+        for _ in 0..2 {
+            for (stop, time, walk) in [
+                (kgx, 540, 30),
+                (kgx, 540, 4),
+                (pad, 540, 30),
+                (kgx, 510, 30),
+            ] {
+                assert_eq!(
+                    map(&router, stop, time, walk),
+                    map(&load(), stop, time, walk)
+                );
+            }
+            for hex in 0..fx.walks.num_hexes() as u32 {
+                for (stop, changes) in [(kgx, None), (pad, None), (kgx, Some(0))] {
+                    assert_eq!(
+                        explain(&router, hex, stop, changes),
+                        explain(&load(), hex, stop, changes)
+                    );
+                }
+            }
+        }
+        // A new walking limit needs no search, so only these four are kept.
+        assert_eq!(router.searches.0.borrow().len(), 4);
+
+        for time in 541..541 + MAX_KEPT_SEARCHES as u16 {
+            map(&router, kgx, time, 30);
+        }
+        assert_eq!(router.searches.0.borrow().len(), MAX_KEPT_SEARCHES);
+        for changes in [None, Some(0), Some(1), Some(2), Some(3)] {
+            for stop in [kgx, pad] {
+                explain(&router, 0, stop, changes).unwrap();
+            }
+        }
+        assert_eq!(router.routes.0.borrow().len(), MAX_KEPT_ROUTES);
+        assert!(explain(&router, fx.walks.num_hexes() as u32, kgx, None).is_err());
+    }
 
     #[test]
     fn wasm_router_loads_snapshots_and_queries() {
