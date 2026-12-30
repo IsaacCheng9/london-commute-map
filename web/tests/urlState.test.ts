@@ -71,7 +71,7 @@ describe("urlState", () => {
       createInitialAppState(),
     );
     expect(parsed.pinA).toEqual(hubToPinInput(getOfficeHub("bank_monument")));
-    expect(parsed.pinB).toEqual(hubToPinInput(getOfficeHub("soho_mayfair")));
+    expect(parsed.pinB).toEqual(hubToPinInput(getOfficeHub("mayfair")));
     expect(parsed.coupleMode).toBe(true);
   });
 
@@ -129,19 +129,20 @@ describe("urlState", () => {
     expect(serializeUrlState(dropped)).toBe("?a=51.47,-0.454");
 
     const parsedPreset = parseUrlState(
-      "?a=soho_mayfair&al=Ignored+Label",
+      "?a=soho&al=Ignored+Label",
       createInitialAppState(),
     );
     expect(parsedPreset.pinA).toEqual(
-      hubToPinInput(getOfficeHub("soho_mayfair")),
+      hubToPinInput(getOfficeHub("soho")),
     );
   });
 
-  it("exposes exactly the 6 core office hub presets and rejects retired IDs in getOfficeHub", () => {
+  it("exposes exactly the 7 core office hub presets and rejects retired IDs in getOfficeHub", () => {
     expect(OFFICE_HUBS.map((hub) => hub.id)).toEqual([
       "bank_monument",
       "liverpool_street",
-      "soho_mayfair",
+      "soho",
+      "mayfair",
       "canary_wharf",
       "kings_cross",
       "victoria",
@@ -152,6 +153,7 @@ describe("urlState", () => {
       "london_bridge",
       "old_street",
       "paddington",
+      "soho_mayfair",
       "stratford",
     ]) {
       expect(() => getOfficeHub(retired)).toThrow(/Unknown office hub/);
@@ -223,6 +225,33 @@ describe("urlState", () => {
 
     // Prototype keys must not resolve as legacy hubs.
     expect(parseUrlState("?a=toString&b=constructor", base)).toEqual(base);
+  });
+
+  it("opens links to the old Soho / Mayfair preset as Mayfair", () => {
+    const base = createInitialAppState();
+    const mayfair = hubToPinInput(getOfficeHub("mayfair"));
+
+    for (const query of [
+      "?a=soho_mayfair",
+      "?a=soho_mayfair&al=Soho%20%2F%20Mayfair",
+    ]) {
+      const parsed = parseUrlState(query, base);
+      expect(parsed.pinA).toEqual(mayfair);
+      expect(serializeUrlState(parsed)).toBe("?a=mayfair");
+    }
+    const couple = parseUrlState("?couple=1&b=soho_mayfair", base);
+    expect(couple.pinB).toEqual(mayfair);
+    expect(serializeUrlState(couple)).toBe("?couple=1&b=mayfair");
+
+    // Coordinates are a pin the user placed, so keep the spot and its label.
+    const coords = "?a=51.5152,-0.1415&al=Soho%20%2F%20Mayfair";
+    const pinned = parseUrlState(coords, base);
+    expect(pinned.pinA).toEqual({
+      lat: 51.5152,
+      lng: -0.1415,
+      label: "Soho / Mayfair",
+    });
+    expect(serializeUrlState(pinned)).toBe(coords);
   });
 
   it("omits Pin B when couple mode is disabled or Pin B matches default", () => {

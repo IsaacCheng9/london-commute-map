@@ -40,8 +40,8 @@ describe("search helpers", () => {
   it("matches preset office hubs synchronously without network calls", () => {
     const soho = matchLocalPlaces("Soho", localPlaces);
     expect(soho[0]).toMatchObject({
-      label: "Soho / Mayfair",
-      hubId: "soho_mayfair",
+      label: "Soho",
+      hubId: "soho",
       source: "hub",
     });
 
@@ -58,7 +58,7 @@ describe("search helpers", () => {
       hubId: "kings_cross",
     });
 
-    // Only the 6 core employment hubs are built as hub presets; local station
+    // Only the 7 core employment hubs are built as hub presets; local station
     // search matches stations from cells carrying bestStationId/bestStationName
     // (demo engine) or nearestStationId/nearestStationName (live WASM engine).
     const hubIds = localPlaces
@@ -67,7 +67,8 @@ describe("search helpers", () => {
     expect(hubIds).toEqual([
       "bank_monument",
       "liverpool_street",
-      "soho_mayfair",
+      "soho",
+      "mayfair",
       "canary_wharf",
       "kings_cross",
       "victoria",
@@ -1216,7 +1217,7 @@ describe("LocationSearch UI", () => {
       .click();
     expect(onSetWorkplace).toHaveBeenCalledWith(
       "B",
-      expect.objectContaining({ label: "Soho / Mayfair" }),
+      expect.objectContaining({ label: "Soho" }),
     );
 
     search.dispose();

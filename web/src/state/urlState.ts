@@ -19,6 +19,7 @@ import {
   SAT_LATE_DEPART_OPTIONS,
   WEEKDAY_TRIPS,
   formatClockMins,
+  getOfficeHub,
   hubToPinInput,
   type AccessMode,
   type OfficeHub,
@@ -271,10 +272,14 @@ function parseBooleanFlag(raw: string | null): boolean | null {
 }
 
 /**
- * Retired workplace preset slugs preserved so legacy shared URLs (e.g.
- * ?a=farringdon or ?b=stratford) still resolve cleanly as custom pins.
+ * Retired workplace preset slugs preserved so old shared links and saved
+ * searches (e.g. ?a=farringdon or ?b=stratford) still resolve, as custom pins
+ * unless a current preset replaced them.
  */
 const LEGACY_OFFICE_HUBS: ReadonlyMap<string, PinInput> = new Map([
+  // Open the old combined preset as Mayfair, not Soho, because Mayfair keeps
+  // its Oxford Circus station and so the same train times.
+  ["soho_mayfair", hubToPinInput(getOfficeHub("mayfair"))],
   [
     "farringdon",
     {
