@@ -8,11 +8,13 @@ import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   parseCrimeBinary,
   parseH3WalksBinary,
+  type NeighbourhoodSnapshot,
   type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import {
   DEFAULT_COMMUTE_TIMES,
+  SCHOOL_KEYS,
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
@@ -6873,7 +6875,9 @@ describe("routerWorker message handler", () => {
     expect(exp1.neighbourhood?.parkWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.supermarketWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.gymWalkMins).toBeGreaterThan(0);
-    expect(exp1.neighbourhood?.schoolWalkMins).toBeGreaterThan(0);
+    expect(Object.keys(exp1.neighbourhood!.schoolWalks!)).toEqual([
+      ...SCHOOL_KEYS,
+    ]);
     expect(exp1.neighbourhood?.gpWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.hospitalWalkMins).toBeGreaterThan(0);
     expect(exp1.neighbourhood?.gigabitPct).toBeGreaterThanOrEqual(50);
@@ -7019,12 +7023,12 @@ describe("routerWorker message handler", () => {
     );
     const pinA = hubToPinInput(getOfficeHub("kings_cross"));
     const expHome = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
-    expect(expHome.neighbourhood?.schoolWalkMins).toBe(5);
+    expect(expHome.neighbourhood?.schoolWalks).toEqual({ good_any: 5 });
     expect(expHome.neighbourhood?.gpWalkMins).toBe(3);
     expect(expHome.neighbourhood?.hospitalWalkMins).toBe(17);
     expect(expHome.legs.map((leg) => leg.mode)).toEqual(["tram", "river_bus"]);
 
-    // 255 sentinel decodes to undefined.
+    // 255 means no match in range for a school, and no data for the others.
     const expOther = wasmEngine.explainHex(
       otherHex,
       "p90",
@@ -7032,8 +7036,89 @@ describe("routerWorker message handler", () => {
       pinA,
       null,
     );
-    expect(expOther.neighbourhood?.schoolWalkMins).toBeUndefined();
+    expect(expOther.neighbourhood?.schoolWalks).toEqual({ good_any: null });
     expect(expOther.neighbourhood?.gpWalkMins).toBeUndefined();
     expect(expOther.neighbourhood?.hospitalWalkMins).toBeUndefined();
+
+    // Offer only the choices each kind of file can answer.
+    const schoolWalks = (patch: Partial<NeighbourhoodSnapshot>) =>
+      new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        { ...bundle, neighbourhood: { ...bundle.neighbourhood!, ...patch } },
+      ).explainHex(homeHex, "p90", "morning", pinA, null).neighbourhood
+        ?.schoolWalks;
+    const minutes = (home: number, other = 255) =>
+      new Uint8Array(ordered.map((h) => (h === homeHex ? home : other)));
+    const blank = minutes(255);
+    const v3 = {
+      good_primary: minutes(5),
+      good_secondary: minutes(9),
+      outstanding_any: minutes(14),
+      outstanding_primary: minutes(14),
+      outstanding_secondary: minutes(255, 30),
+    };
+    expect(schoolWalks({ schoolOptionWalkMins: v3 })).toEqual({
+      good_any: 5,
+      good_primary: 5,
+      good_secondary: 9,
+      outstanding_any: 14,
+      outstanding_primary: 14,
+      outstanding_secondary: null,
+    });
+    // Built from a file without school types.
+    expect(
+      schoolWalks({
+        schoolOptionWalkMins: {
+          good_primary: blank,
+          good_secondary: blank,
+          outstanding_any: minutes(14),
+          outstanding_primary: blank,
+          outstanding_secondary: blank,
+        },
+      }),
+    ).toEqual({ good_any: 5, outstanding_any: 14 });
+    // Built without Ofsted data, and version 1.
+    expect(schoolWalks({ schoolWalkMins: blank })).toBeUndefined();
+    expect(schoolWalks({ schoolWalkMins: undefined })).toBeUndefined();
+  });
+
+  it("gives demo areas consistent school choices, some without a match", () => {
+    const demo = new LondonDemoEngine();
+    const pinA = hubToPinInput(getOfficeHub("kings_cross"));
+    const { cells } = demo.computeIsochrone({
+      requestId: 1,
+      maxCutoffMins: 60,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+    });
+    const all = cells.flatMap(
+      ({ h3Index }) =>
+        demo.explainHex(h3Index, "p90", "morning", pinA, null).neighbourhood
+          ?.schoolWalks ?? [],
+    );
+    expect(all.length).toBeGreaterThan(100);
+    for (const walks of all) {
+      const nearest = (rating: "good" | "outstanding") =>
+        Math.min(
+          walks[`${rating}_primary`] ?? Infinity,
+          walks[`${rating}_secondary`] ?? Infinity,
+        );
+      expect(walks.good_any).toBe(nearest("good"));
+      expect(walks.outstanding_any).toBe(nearest("outstanding"));
+      expect(walks.outstanding_primary).toBeGreaterThanOrEqual(
+        walks.good_primary!,
+      );
+      expect(walks.outstanding_secondary ?? Infinity).toBeGreaterThanOrEqual(
+        walks.good_secondary!,
+      );
+    }
+    const unmatched = all.filter((w) => w.outstanding_secondary === null);
+    expect(unmatched.length).toBeGreaterThan(0);
+    expect(unmatched.length).toBeLessThan(all.length / 2);
   });
 });

@@ -188,6 +188,7 @@ export function hasNonDefaultFilters(state: AppState): boolean {
 export function hasNonDefaultState(state: AppState): boolean {
   return (
     hasNonDefaultFilters(state) ||
+    state.schoolKey !== DEFAULT_APP_STATE.schoolKey ||
     state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
     !isDefaultShortlistWeights(state.shortlistWeights) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||

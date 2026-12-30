@@ -17,6 +17,7 @@ import {
   OFFICE_HUBS,
   RELIABILITY_MODES,
   SAT_LATE_DEPART_OPTIONS,
+  SCHOOL_KEYS,
   WEEKDAY_TRIPS,
   formatClockMins,
   getOfficeHub,
@@ -512,7 +513,7 @@ function appendPinParams(
 
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] =
-  "mode trip am pm sat cutoff access walk buses rent beds maxCrime sort w overlay lines couple a al b bl hex cmp qt".split(
+  "mode trip am pm sat cutoff access walk buses rent beds maxCrime school sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
   );
 
@@ -563,6 +564,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
   );
   const rentBedrooms = parseRentBedroomBand(params.get("beds"));
   const maxCrimePer1k = parseMaxCrimePer1k(params.get("maxCrime"));
+  const school = params.get("school");
+  const schoolKey = SCHOOL_KEYS.find((key) => key === school);
   const shortlistSort = parseShortlistSort(params.get("sort"));
   const shortlistWeights = parseShortlistWeights(params.get("w"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
@@ -588,6 +591,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     maxCrimePer1k: maxCrimePer1k ?? base.maxCrimePer1k,
+    schoolKey: schoolKey ?? base.schoolKey,
     shortlistSort: shortlistSort ?? base.shortlistSort,
     shortlistWeights: shortlistWeights ?? base.shortlistWeights,
     overlayMode: overlayMode ?? base.overlayMode,
@@ -683,6 +687,10 @@ export function serializeUrlState(state: AppState): string {
       MAX_CRIME_PER_1K,
     );
     parts.push(`maxCrime=${maxCrime}`);
+  }
+
+  if (state.schoolKey !== DEFAULT_STATE.schoolKey) {
+    parts.push(`school=${state.schoolKey}`);
   }
 
   if (

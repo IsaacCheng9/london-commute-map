@@ -29,6 +29,7 @@ import {
   DEFAULT_MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  SCHOOL_KEYS,
   clampMaxAccessMins,
   effectiveWeekdayTrip,
   getOfficeHub,
@@ -49,6 +50,7 @@ import {
   type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
+  type SchoolKey,
   type WeekdayTrip,
 } from "./types";
 
@@ -65,6 +67,30 @@ interface Times {
   p50_mins: number[];
   p90_mins: number[];
   num_hexes: number;
+}
+
+/**
+ * List the school columns the file can answer. Older files lack some, and a
+ * file built without ratings or school types leaves whole columns blank. That
+ * must not read as "no school nearby", so skip any choice blank everywhere.
+ */
+function answerableSchoolColumns(
+  nb: NeighbourhoodSnapshot | undefined,
+): (readonly [SchoolKey, Uint8Array])[] {
+  const columns = {
+    good_any: nb?.schoolWalkMins,
+    ...nb?.schoolOptionWalkMins,
+  };
+  const known = (key: SchoolKey) =>
+    columns[key]?.some((mins) => mins < NEIGHBOURHOOD_NO_DATA_U8) ?? false;
+  const hasTypes = known("good_primary") || known("good_secondary");
+  return SCHOOL_KEYS.flatMap((key) => {
+    const column = columns[key];
+    const [rating, type] = key.split("_");
+    const answerable =
+      known(`${rating}_any` as SchoolKey) && (type === "any" || hasTypes);
+    return column && answerable ? [[key, column] as const] : [];
+  });
 }
 
 export const DEFAULT_WASM_NUM_DRAWS = 50;
@@ -319,6 +345,10 @@ export class WasmEngine {
   private readonly rents: RentSnapshot;
   private readonly crime?: CrimeSnapshot;
   private readonly neighbourhood?: NeighbourhoodSnapshot;
+  private readonly schoolColumns: readonly (readonly [
+    SchoolKey,
+    Uint8Array,
+  ])[];
   private readonly numDraws: number;
   private readonly timetableBytes: Uint8Array;
   private routeStops?: RouteStops;
@@ -333,6 +363,7 @@ export class WasmEngine {
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
     this.neighbourhood = snapshots.neighbourhood;
+    this.schoolColumns = answerableSchoolColumns(snapshots.neighbourhood);
     this.hasCrime = Boolean(
       snapshots.crime && snapshots.crime.header.numHexes > 0,
     );
@@ -789,7 +820,6 @@ export class WasmEngine {
     const parkRaw = nb.parkWalkMins[id]!;
     const shopRaw = nb.supermarketWalkMins[id]!;
     const gymRaw = nb.gymWalkMins[id]!;
-    const schoolRaw = nb.schoolWalkMins?.[id];
     const gpRaw = nb.gpWalkMins?.[id];
     const hospitalRaw = nb.hospitalWalkMins?.[id];
     const gigabitRaw = nb.gigabitPct[id]!;
@@ -806,8 +836,15 @@ export class WasmEngine {
         ? { supermarketWalkMins: shopRaw }
         : {}),
       ...(gymRaw < NEIGHBOURHOOD_NO_DATA_U8 ? { gymWalkMins: gymRaw } : {}),
-      ...(schoolRaw !== undefined && schoolRaw < NEIGHBOURHOOD_NO_DATA_U8
-        ? { schoolWalkMins: schoolRaw }
+      ...(this.schoolColumns.length > 0
+        ? {
+            schoolWalks: Object.fromEntries(
+              this.schoolColumns.map(([key, column]) => [
+                key,
+                column[id]! < NEIGHBOURHOOD_NO_DATA_U8 ? column[id]! : null,
+              ]),
+            ),
+          }
         : {}),
       ...(gpRaw !== undefined && gpRaw < NEIGHBOURHOOD_NO_DATA_U8
         ? { gpWalkMins: gpRaw }

@@ -38,6 +38,7 @@ import {
   type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
+  type SchoolWalks,
   type TransitMode,
   type WeekdayTrip,
 } from "./types";
@@ -2592,6 +2593,30 @@ function deterministicUnitNoise(key: string): number {
   return ((hash >>> 0) % 1000) / 1000 - 0.5;
 }
 
+/** Spread one illustrative school walk across every rating and type. */
+function demoSchoolWalks(stationId: string, nearest: number): SchoolWalks {
+  const extra = (choice: string, max: number) =>
+    Math.round((deterministicUnitNoise(`${stationId}:${choice}`) + 0.5) * max);
+  const secondary = nearest + 3 + extra("secondary", 8);
+  const outstandingPrimary = nearest + extra("outstanding_primary", 12);
+  // Leave some areas without a match, as in the real data.
+  const outstandingSecondary =
+    extra("no_match", 3) === 0
+      ? null
+      : secondary + extra("outstanding_secondary", 20);
+  return {
+    good_any: nearest,
+    good_primary: nearest,
+    good_secondary: secondary,
+    outstanding_any: Math.min(
+      outstandingPrimary,
+      outstandingSecondary ?? outstandingPrimary,
+    ),
+    outstanding_primary: outstandingPrimary,
+    outstanding_secondary: outstandingSecondary,
+  };
+}
+
 /**
  * Combine two commute times for Couple Overlap mode, propagating unreachable
  * (null) if either partner cannot reach the hex.
@@ -2863,7 +2888,7 @@ export class LondonDemoEngine {
           parkWalkMins,
           supermarketWalkMins,
           gymWalkMins,
-          schoolWalkMins,
+          schoolWalks: demoSchoolWalks(primary.station.id, schoolWalkMins),
           gpWalkMins,
           hospitalWalkMins,
           gigabitPct,

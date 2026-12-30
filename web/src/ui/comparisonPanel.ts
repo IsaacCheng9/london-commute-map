@@ -19,6 +19,7 @@ import {
   type RentBedroomBand,
   type ResolvedAccessMode,
   type RouteLeg,
+  type SchoolKey,
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
@@ -36,6 +37,7 @@ import {
   getTravelCost,
 } from "./monthlyCost";
 import { buildPropertyLinks } from "./propertyLinks";
+import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
   type SheetSwipeDismissHandle,
@@ -48,6 +50,7 @@ export interface ComparisonPanelHandlers {
   readonly onToggleOpen: (open: boolean) => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
+  readonly schoolTrigger?: SchoolTrigger;
 }
 
 export interface ComparisonPanelViewState {
@@ -69,6 +72,7 @@ export interface ComparisonPanelViewState {
   readonly loading: boolean;
   readonly engineSource: EngineSource;
   readonly quickTripsOnly?: boolean;
+  readonly schoolKey?: SchoolKey;
 }
 
 export interface ComparisonModePill {
@@ -667,6 +671,11 @@ export class ComparisonPanel {
   }
 
   private renderTable(view: ComparisonPanelViewState): void {
+    // Keep the current rows, buttons included, when only quick trips change.
+    const access = view.quickTripsOnly
+      ? this.tableWrapEl.querySelector('[data-metric="access"]')
+      : null;
+    let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
     for (const cell of view.cells) {
       cellMap.set(cell.h3Index, cell);
@@ -1162,7 +1171,7 @@ export class ComparisonPanel {
       const nb = exp?.neighbourhood;
       return (
         nb !== undefined &&
-        (nb.schoolWalkMins !== undefined ||
+        (nb.schoolWalks !== undefined ||
           nb.gpWalkMins !== undefined ||
           nb.hospitalWalkMins !== undefined)
       );
@@ -1173,7 +1182,21 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = "School / GP / Hospital";
+      const schoolWalks = entries
+        .map(({ exp }) => exp?.neighbourhood?.schoolWalks)
+        .find(Boolean);
+      const schoolLabel =
+        describeSchool(schoolWalks, view.schoolKey)?.label ?? "School";
+      const school = document.createElement("span");
+      school.textContent = schoolLabel;
+      const button =
+        schoolWalks && !access
+          ? this.handlers.schoolTrigger?.(schoolWalks)
+          : undefined;
+      // Moving the button to the new table drops its focus.
+      if (button && button === document.activeElement) focusedButton = button;
+      labelTh.append(school, button ?? "", " / GP / Hospital");
+      // Name the row without its buttons' names.
       explain(labelTh, notes.services);
       tr.append(labelTh);
 
@@ -1185,7 +1208,7 @@ export class ComparisonPanel {
         const nb = exp?.neighbourhood;
         const hasData =
           nb !== undefined &&
-          (nb.schoolWalkMins !== undefined ||
+          (nb.schoolWalks !== undefined ||
             nb.gpWalkMins !== undefined ||
             nb.hospitalWalkMins !== undefined);
         if (!exp) {
@@ -1196,7 +1219,8 @@ export class ComparisonPanel {
           main.textContent = "\u2014";
           main.classList.add("is-muted");
         } else {
-          const school = formatAmenitySlot(nb.schoolWalkMins);
+          const school =
+            describeSchool(nb.schoolWalks, view.schoolKey)?.value ?? "\u2014";
           const gp = formatAmenitySlot(nb.gpWalkMins);
           const hospital = formatAmenitySlot(nb.hospitalWalkMins);
           main.textContent = `${school} / ${gp} / ${hospital}`;
@@ -1469,8 +1493,7 @@ export class ComparisonPanel {
     }
 
     table.append(tbody);
-    const access = this.tableWrapEl.querySelector('[data-metric="access"]');
-    if (view.quickTripsOnly && access) {
+    if (access) {
       // Keep the buttons in place, so a click that commits a rename lands.
       const rows = '[data-metric="quick-trip-place"]';
       this.tableWrapEl.querySelectorAll(rows).forEach((row) => row.remove());
@@ -1482,6 +1505,7 @@ export class ComparisonPanel {
     const metric = active?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
     if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
     this.tableWrapEl.replaceChildren(table);
+    focusedButton?.focus({ preventScroll: true });
     const info = table.querySelector<HTMLButtonElement>(`[data-metric="${this.infoFocus?.metric}"] .figure-info`);
     if (info && this.infoFocus) this.tableWrapEl.scrollTop = this.infoFocus.top;
     info?.click();

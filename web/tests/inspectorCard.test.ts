@@ -1698,7 +1698,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       makeExplanation({
         neighbourhood: {
           parkWalkMins: 4,
-          schoolWalkMins: 5,
+          schoolWalks: { good_any: 5 },
           gpWalkMins: 0,
           hospitalWalkMins: 16,
         },
@@ -1743,7 +1743,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     card.render(
       makeExplanation({
         neighbourhood: {
-          schoolWalkMins: 3,
+          schoolWalks: { good_any: 3 },
         },
       }),
       "p90",
@@ -1758,6 +1758,53 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(schoolRow.querySelector("dt")?.textContent).toBe("Schools");
     expect(schoolRow.querySelector("dd")?.textContent).toBe("School (Good+) 3m");
 
+    card.dispose();
+  });
+
+  it("changes the school figure in place and says when none is in range", () => {
+    const container = document.createElement("aside");
+    const button = document.createElement("button");
+    const trigger = vi.fn(() => button);
+    const card = new HexInspectorCard(container, () => {}, undefined, trigger);
+    const schoolWalks = {
+      good_any: 5,
+      good_primary: 5,
+      good_secondary: 9,
+      outstanding_any: 14,
+      outstanding_primary: 14,
+      outstanding_secondary: null,
+    };
+    const render = () =>
+      card.render(
+        makeExplanation({ neighbourhood: { schoolWalks, gpWalkMins: 4 } }),
+        "p90",
+        "morning",
+        PIN_A,
+        null,
+        "wasm",
+      );
+    card.setSchoolKey("outstanding_primary");
+    render();
+    const value = container.querySelector(
+      '[data-neighbourhood-row="schools-health"] dd',
+    )!;
+    expect(value.textContent).toBe(
+      "School (Outstanding, primary) 14m \u00b7 GP 4m",
+    );
+    expect(trigger).toHaveBeenCalledWith(schoolWalks);
+    expect(button.previousElementSibling!.textContent).toBe(
+      "School (Outstanding, primary) 14m",
+    );
+    expect(button.nextSibling!.textContent).toBe(" \u00b7 GP 4m");
+
+    card.setSchoolKey("outstanding_secondary");
+    expect(container.contains(value)).toBe(true);
+    expect(value.textContent).toBe(
+      "School (Outstanding, secondary) none within 5 km \u00b7 GP 4m",
+    );
+    // A later redraw keeps the choice.
+    render();
+    expect(container.textContent).toContain("(Outstanding, secondary)");
     card.dispose();
   });
 
@@ -2139,9 +2186,9 @@ describe("HexInspectorCard explanations", () => {
     ["Outside Zones 1-9", {}, notes.zone],
     ["Partial Monthly Total", { councilTaxBandDGbp: 1015 }, notes.total],
     ["Amenities", { gymWalkMins: 6 }, notes.amenities],
-    ["Schools", { schoolWalkMins: 6 }, notes.school],
+    ["Schools", { schoolWalks: { good_any: 6 } }, notes.school],
     ["Health", { gpWalkMins: 4 }, notes.health],
-    ["Schools & Health", { schoolWalkMins: 6, gpWalkMins: 4 }, notes.services],
+    ["Schools & Health", { schoolWalks: { good_any: 6 }, gpWalkMins: 4 }, notes.services],
     ["Broadband", { gigabitPct: 92 }, notes.broadband],
     ["Broadband", { medianDownloadMbps: 145 }, notes.broadband + notes.speed],
     ["Air Quality", { pm25Ugm3: 9.8 }, notes.air],
