@@ -1,3 +1,4 @@
+import { haversineKm } from "./directWalk";
 import {
   LCMT_HEADER_BYTES,
   parseTimetableHeader,
@@ -10,7 +11,8 @@ export type TransitNetworkMode =
   | "overground"
   | "dlr"
   | "tram"
-  | "river_bus";
+  | "river_bus"
+  | "national_rail";
 
 export interface TransitLineFeatureProperties {
   readonly lineName: string;
@@ -100,8 +102,18 @@ export const TFL_LINE_COLORS = {
   tubeFallback: "#113880",
 } as const;
 
+export const NATIONAL_RAIL_COLOR = "#334155";
+
 const MIN_SHARED_PAIR_TRIP_SHARE = 0.05;
 const MIN_UNSHARED_PAIR_TRIP_SHARE = 0.01;
+const MIN_RAIL_TRIP_SHARE = 0.02;
+
+/**
+ * Treat a National Rail link as a fast train skipping stations when a chain
+ * of stops joins its ends within this many times its length. Real curves stay
+ * below 1.3, while separate routes such as the Hounslow loop start near 1.4.
+ */
+const MAX_STOPPING_DETOUR = 1.3;
 
 interface LineMatcher {
   readonly pattern: RegExp;
@@ -168,7 +180,8 @@ export function stripPlatformSuffix(name: string): string | null {
 }
 
 /**
- * Resolve canonical TfL line display name and official hex colour for a route.
+ * Resolve canonical line display name and hex colour for a route. Give every
+ * National Rail operator the same name and colour.
  */
 export function resolveTflLineStyle(
   rawRouteName: string,
@@ -191,6 +204,9 @@ export function resolveTflLineStyle(
   }
   if (mode === "river_bus") {
     return { lineName: "River Bus", color: TFL_LINE_COLORS.riverBus };
+  }
+  if (mode === "national_rail") {
+    return { lineName: "National Rail", color: NATIONAL_RAIL_COLOR };
   }
   if (mode === "overground") {
     const cleaned = stripped.replace(/^(?:london\s+)?overground\s*[-:]?\s*/i, "");
@@ -225,12 +241,14 @@ function mapTimetableMode(code: number): TransitNetworkMode | null {
       return "overground";
     case 3:
       return "dlr";
+    case 4:
+      return "national_rail";
     case 6:
       return "tram";
     case 7:
       return "river_bus";
     default:
-      // Skip National Rail (4), Bus (5), and unknown modes to keep the map clean.
+      // Skip Bus (5) and unknown modes to keep the map clean.
       return null;
   }
 }
@@ -269,12 +287,92 @@ interface DeduplicatedSegment {
   tripCount: number;
 }
 
+/** Return whether links join two stations within a distance limit. */
+function hasChain(
+  links: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  from: string,
+  to: string,
+  maxKm: number,
+): boolean {
+  const shortest = new Map([[from, 0]]);
+  const queue = [from];
+  // Visit stations added during the loop, until no shorter way is found.
+  for (const station of queue) {
+    for (const [next, linkKm] of links.get(station) ?? []) {
+      const km = shortest.get(station)! + linkKm;
+      if (km > maxKm || km >= (shortest.get(next) ?? Infinity)) continue;
+      if (next === to) return true;
+      shortest.set(next, km);
+      queue.push(next);
+    }
+  }
+  return false;
+}
+
+/**
+ * Keep the National Rail links that follow the tracks. Fast trains skip
+ * stations, so their links cut straight across the map. Add links from the
+ * shortest up and leave out each one that a chain of drawn links already
+ * joins. Count Elizabeth line and Overground links as drawn, because National
+ * Rail trains share those tracks, but not Tube links, which only run nearby.
+ */
+function selectNationalRailLinks(
+  railLinks: readonly DeduplicatedSegment[],
+  tflLinks: readonly DeduplicatedSegment[],
+): DeduplicatedSegment[] {
+  const drawn = new Map<string, Map<string, number>>();
+  const lengthKm = ({ fromCoords, toCoords }: DeduplicatedSegment) =>
+    haversineKm(fromCoords[1], fromCoords[0], toCoords[1], toCoords[0]);
+  const draw = ({ fromName, toName }: DeduplicatedSegment, km: number) => {
+    for (const [a, b] of [
+      [fromName, toName],
+      [toName, fromName],
+    ] as const) {
+      drawn.set(a, (drawn.get(a) ?? new Map<string, number>()).set(b, km));
+    }
+  };
+  for (const link of tflLinks) {
+    if (link.mode === "elizabeth" || link.mode === "overground") {
+      draw(link, lengthKm(link));
+    }
+  }
+
+  // Leave out odd trips. Compare each link with the busiest one at its quieter
+  // end, not in all of London, so that every station keeps a link.
+  const busiest = new Map<string, number>();
+  for (const { fromName, toName, tripCount } of railLinks) {
+    for (const name of [fromName, toName]) {
+      busiest.set(name, Math.max(busiest.get(name) ?? 0, tripCount));
+    }
+  }
+  return railLinks
+    .filter(
+      ({ fromName, toName, tripCount }) =>
+        tripCount >=
+        MIN_RAIL_TRIP_SHARE *
+          Math.min(busiest.get(fromName)!, busiest.get(toName)!),
+    )
+    .map((link) => ({ link, km: lengthKm(link) }))
+    .sort((a, b) => a.km - b.km)
+    .filter(({ link, km }) => {
+      const { fromName, toName } = link;
+      if (hasChain(drawn, fromName, toName, km * MAX_STOPPING_DETOUR)) {
+        return false;
+      }
+      draw(link, km);
+      return true;
+    })
+    .map(({ link }) => link);
+}
+
 /**
  * Deduplicate consecutive station pairs per canonical line, filter out rare
  * positioning-trip segments (< 5% of that line's busiest segment when another
  * line runs strictly more trips on the same station pair, or < 1% otherwise,
  * when trip counts are present), and build a compact GeoJSON overlay of kept
- * line segments and unique station points.
+ * line segments and unique station points. Put National Rail lines first so
+ * that they are drawn underneath, and leave out their stations where a TfL
+ * station is already drawn.
  */
 export function buildTransitNetworkOverlay(
   segments: readonly TransitSegmentInput[],
@@ -328,7 +426,12 @@ export function buildTransitNetworkOverlay(
 
   const maxTripsByLine = new Map<string, number>();
   const maxTripsByPair = new Map<string, number>();
-  for (const segment of segmentByKey.values()) {
+  const segmentsOf = (nationalRail: boolean) =>
+    [...segmentByKey.values()].filter(
+      ({ mode }) => (mode === "national_rail") === nationalRail,
+    );
+  const tflSegments = segmentsOf(false);
+  for (const segment of tflSegments) {
     const prevLineMax = maxTripsByLine.get(segment.lineName) ?? 0;
     if (segment.tripCount > prevLineMax) {
       maxTripsByLine.set(segment.lineName, segment.tripCount);
@@ -339,30 +442,19 @@ export function buildTransitNetworkOverlay(
     }
   }
 
-  const lineFeatures: TransitLineFeature[] = [];
-  const stationMap = new Map<
-    string,
-    {
-      readonly name: string;
-      readonly coords: readonly [number, number];
-      readonly color: string;
-    }
-  >();
-
-  for (const segment of segmentByKey.values()) {
+  const tflLinks = tflSegments.filter((segment) => {
     const maxSegmentTrips = maxTripsByLine.get(segment.lineName) ?? 0;
-    if (maxSegmentTrips > 0) {
-      const isSecondaryOnSharedPair =
-        (maxTripsByPair.get(segment.pairKey) ?? 0) > segment.tripCount;
-      const minTripShare = isSecondaryOnSharedPair
-        ? MIN_SHARED_PAIR_TRIP_SHARE
-        : MIN_UNSHARED_PAIR_TRIP_SHARE;
-      if (segment.tripCount < maxSegmentTrips * minTripShare) {
-        continue;
-      }
-    }
+    const isSecondaryOnSharedPair =
+      (maxTripsByPair.get(segment.pairKey) ?? 0) > segment.tripCount;
+    const minTripShare = isSecondaryOnSharedPair
+      ? MIN_SHARED_PAIR_TRIP_SHARE
+      : MIN_UNSHARED_PAIR_TRIP_SHARE;
+    return segment.tripCount >= maxSegmentTrips * minTripShare;
+  });
+  const railLinks = selectNationalRailLinks(segmentsOf(true), tflLinks);
 
-    lineFeatures.push({
+  const lineFeatures = [...railLinks, ...tflLinks].map(
+    (segment): TransitLineFeature => ({
       type: "Feature",
       properties: {
         lineName: segment.lineName,
@@ -373,21 +465,32 @@ export function buildTransitNetworkOverlay(
         type: "LineString",
         coordinates: [segment.fromCoords, segment.toCoords],
       },
-    });
+    }),
+  );
 
-    if (!stationMap.has(segment.fromName)) {
-      stationMap.set(segment.fromName, {
-        name: segment.fromName,
-        coords: segment.fromCoords,
-        color: segment.color,
-      });
+  const stationMap = new Map<
+    string,
+    {
+      readonly name: string;
+      readonly coords: readonly [number, number];
+      readonly color: string;
     }
-    if (!stationMap.has(segment.toName)) {
-      stationMap.set(segment.toName, {
-        name: segment.toName,
-        coords: segment.toCoords,
-        color: segment.color,
-      });
+  >();
+  const stationPlaces = new Set<string>();
+  for (const segment of [...tflLinks, ...railLinks]) {
+    for (const [name, coords] of [
+      [segment.fromName, segment.fromCoords],
+      [segment.toName, segment.toCoords],
+    ] as const) {
+      const place = coords.join();
+      if (
+        stationMap.has(name) ||
+        (segment.mode === "national_rail" && stationPlaces.has(place))
+      ) {
+        continue;
+      }
+      stationMap.set(name, { name, coords, color: segment.color });
+      stationPlaces.add(place);
     }
   }
 
@@ -444,10 +547,10 @@ function readOffsetsValidated(
 }
 
 /**
- * Parse TfL Tube, DLR, Elizabeth line, Overground, Tram, and River Bus
- * geometry directly from an LCMT v1 timetable.bin buffer using canonical
- * entrance coordinates. Returns an empty overlay gracefully if the buffer
- * is truncated or malformed.
+ * Parse TfL Tube, DLR, Elizabeth line, Overground, Tram, River Bus, and
+ * National Rail geometry directly from an LCMT v1 timetable.bin buffer using
+ * canonical entrance coordinates. Returns an empty overlay gracefully if the
+ * buffer is truncated or malformed.
  */
 export function extractTransitNetworkFromTimetable(
   timetableBytes: Uint8Array,

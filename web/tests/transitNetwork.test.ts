@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   EMPTY_TRANSIT_NETWORK,
+  NATIONAL_RAIL_COLOR,
   TFL_LINE_COLORS,
+  buildTransitNetworkOverlay,
   extractTransitNetworkFromTimetable,
   resolveTflLineStyle,
   stripPlatformSuffix,
+  type TransitNetworkMode,
+  type TransitSegmentInput,
 } from "../src/worker/transitNetwork";
 
 interface TestRoute {
@@ -172,7 +176,7 @@ function makeTrips(count: number, stopCount: number) {
 }
 
 describe("transitNetwork", () => {
-  it("parses LCMT v1 timetable bytes, deduplicates bidirectional segments, maps platform names, and filters out National Rail and Bus", () => {
+  it("parses LCMT v1 timetable bytes, deduplicates bidirectional segments, maps platform names, and filters out Bus", () => {
     const stopNames = [
       // Entrances (0..6)
       "King's Cross St. Pancras",
@@ -246,7 +250,7 @@ describe("transitNetwork", () => {
           lineId: 3,
           stops: [14, 15],
         },
-        // National Rail (mode 4 -> skipped)
+        // National Rail (mode 4 -> drawn first, underneath the TfL lines)
         {
           name: "Great Northern to Hatfield",
           mode: 4,
@@ -266,8 +270,8 @@ describe("transitNetwork", () => {
 
     const overlay = extractTransitNetworkFromTimetable(lcmt, coords);
 
-    // 2 unique Victoria segments + 1 DLR + 1 Elizabeth + 1 Overground = 5 segments total.
-    expect(overlay.lines.features).toHaveLength(5);
+    // 1 National Rail + 2 unique Victoria segments + 1 DLR + 1 Elizabeth + 1 Overground = 6 segments total.
+    expect(overlay.lines.features).toHaveLength(6);
     expect(
       overlay.lines.features.map((f) => ({
         lineName: f.properties.lineName,
@@ -275,6 +279,11 @@ describe("transitNetwork", () => {
         color: f.properties.color,
       })),
     ).toEqual([
+      {
+        lineName: "National Rail",
+        mode: "national_rail",
+        color: NATIONAL_RAIL_COLOR,
+      },
       { lineName: "Victoria", mode: "tube", color: TFL_LINE_COLORS.victoria },
       { lineName: "Victoria", mode: "tube", color: TFL_LINE_COLORS.victoria },
       { lineName: "DLR", mode: "dlr", color: TFL_LINE_COLORS.dlr },
@@ -779,7 +788,7 @@ describe("transitNetwork", () => {
     ).toEqual(["Earl's Court", "Kensington (Olympia)"]);
   });
 
-  it("provides a realistic TfL Tube, DLR, Elizabeth, and Overground overlay in LondonDemoEngine", () => {
+  it("provides a realistic Tube, DLR, Elizabeth, Overground, and National Rail overlay in LondonDemoEngine", () => {
     const demo = new LondonDemoEngine();
     const overlay = demo.getTransitNetwork();
 
@@ -796,9 +805,11 @@ describe("transitNetwork", () => {
     expect(lineNames.has("Elizabeth line")).toBe(true);
     expect(lineNames.has("DLR")).toBe(true);
 
-    // National Rail and Bus lines are excluded from the overlay.
+    expect(lineNames.has("National Rail")).toBe(true);
+
+    // Bus lines are excluded from the overlay.
     const modes = new Set(overlay.lines.features.map((f) => f.properties.mode));
-    expect([...modes].every((m) => ["tube", "elizabeth", "overground", "dlr"].includes(m))).toBe(true);
+    expect([...modes].every((m) => ["tube", "elizabeth", "overground", "dlr", "national_rail"].includes(m))).toBe(true);
   });
 
   it("extracts Tram (mode 6) and River Bus (mode 7) routes with official TfL colours", () => {
@@ -852,6 +863,130 @@ describe("transitNetwork", () => {
       "East Croydon",
       "Greenwich Pier",
       "Wimbledon Tram",
+    ]);
+  });
+});
+
+describe("National Rail lines", () => {
+  // Lay stations out by kilometres east and north of a point in London.
+  const place = (east: number, north: number): readonly [number, number] => [
+    -0.1 + east / 69.3,
+    51.5 + north / 111.2,
+  ];
+  const places: Record<string, readonly [number, number]> = {
+    Terminus: place(0, 0),
+    Inner: place(3, 0.5),
+    Middle: place(6, 0),
+    Outer: place(10, 0),
+    Loop: place(5, 5.5),
+    Branch: place(10, 3),
+    "Outer Twin": place(10, 0),
+  };
+  const link = (
+    fromName: string,
+    toName: string,
+    tripCount = 100,
+    mode: TransitNetworkMode = "national_rail",
+    rawLineName = "Southern to Outer",
+  ): TransitSegmentInput => ({
+    rawLineName,
+    mode,
+    fromName,
+    toName,
+    fromCoords: places[fromName]!,
+    toCoords: places[toName]!,
+    tripCount,
+  });
+  const drawn = (segments: readonly TransitSegmentInput[]) => {
+    const { lines, stations } = buildTransitNetworkOverlay(segments);
+    const nameAt = new Map(
+      Object.entries(places)
+        .reverse()
+        .map(([name, coords]) => [coords.join(), name]),
+    );
+    return {
+      links: lines.features
+        .filter((line) => line.properties.mode === "national_rail")
+        .map((line) =>
+          line.geometry.coordinates
+            .map((coords) => nameAt.get(coords.join()))
+            .join(" - "),
+        ),
+      stations: stations.features.map((station) => station.properties.name),
+    };
+  };
+
+  it("replaces a fast link with the stopping links that follow the same route", () => {
+    const stopping = [
+      link("Terminus", "Inner"),
+      link("Inner", "Middle"),
+      link("Middle", "Outer"),
+    ];
+    const { links } = drawn([
+      link("Terminus", "Outer", 300),
+      link("Outer", "Terminus", 300, "national_rail", "Thameslink to Inner"),
+      ...stopping,
+    ]);
+    expect(links.sort()).toEqual([
+      "Inner - Middle",
+      "Middle - Outer",
+      "Terminus - Inner",
+    ]);
+  });
+
+  it("keeps a fast link when only a much longer route joins its ends", () => {
+    const { links } = drawn([
+      link("Terminus", "Loop"),
+      link("Loop", "Outer"),
+      link("Terminus", "Outer"),
+    ]);
+    expect(links).toContain("Terminus - Outer");
+    expect(links).toHaveLength(3);
+  });
+
+  it("counts Overground and Elizabeth line tracks as the route, but not the Tube", () => {
+    const via = (mode: TransitNetworkMode, name: string) =>
+      drawn([
+        link("Terminus", "Outer"),
+        link("Terminus", "Middle", 100, mode, name),
+        link("Middle", "Outer", 100, mode, name),
+      ]).links;
+    expect(via("overground", "Windrush line")).toEqual([]);
+    expect(via("elizabeth", "Elizabeth line")).toEqual([]);
+    expect(via("tube", "District line")).toEqual(["Terminus - Outer"]);
+  });
+
+  it("leaves out odd trips but keeps a branch with few trains", () => {
+    const { links } = drawn([
+      link("Terminus", "Middle", 600),
+      link("Middle", "Outer", 600),
+      link("Outer", "Branch", 4),
+      link("Terminus", "Loop", 100),
+      link("Middle", "Loop", 1),
+    ]);
+    expect(links).toContain("Outer - Branch");
+    expect(links).not.toContain("Middle - Loop");
+  });
+
+  it("draws one station per place and leaves TfL lines and stations unchanged", () => {
+    const tfl = [
+      link("Terminus", "Middle", 2, "tube", "District line"),
+      link("Middle", "Outer", 100, "tube", "District line"),
+    ];
+    const before = buildTransitNetworkOverlay(tfl);
+    const after = buildTransitNetworkOverlay([
+      link("Terminus", "Middle", 900),
+      link("Middle", "Outer Twin", 900),
+      link("Outer Twin", "Branch", 900),
+      ...tfl,
+    ]);
+    expect(
+      after.lines.features.filter((f) => f.properties.mode === "tube"),
+    ).toEqual(before.lines.features);
+    expect(after.lines.features.at(-1)?.properties.mode).toBe("tube");
+    expect(after.stations.features.map((s) => s.properties)).toEqual([
+      ...before.stations.features.map((s) => s.properties),
+      { name: "Branch", color: NATIONAL_RAIL_COLOR },
     ]);
   });
 });

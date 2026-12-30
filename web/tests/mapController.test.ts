@@ -698,10 +698,11 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe("Northern line \u00b7 Severe Delays");
 
-    // Tram and River Bus are whole modes, so their names take no "line" suffix.
+    // These are whole modes, so their names take no "line" suffix.
     for (const [lineName, mode] of [
       ["Tram", "tram"],
       ["River Bus", "river_bus"],
+      ["National Rail", "national_rail"],
     ]) {
       mockState.layerListeners.get("mousemove:transit-network-lines")?.({
         point: { x: 120, y: 140 },
