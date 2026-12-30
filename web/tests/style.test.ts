@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { resolveBasemapStyle } from "../src/map/style";
+import { readStylesCss } from "./readStylesCss";
 
 vi.mock("maplibre-gl", () => ({ default: {} }));
 
@@ -37,18 +38,23 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
   });
 });
 
-it.each([".mobile-search-slot .search-input", ".time-row__select"])(
-  "keeps the phone text size of %s at 16px so iOS does not zoom on focus",
-  async (selector) => {
-    // Vitest stubs CSS imports, so read the file. The variable keeps
-    // TypeScript from needing Node types.
-    const nodeFsModule = "node:fs";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const css = readFileSync("src/styles.css", "utf8");
-    // Phone overrides are indented inside their media query.
-    const rule = css.split(`\n  ${selector} {`)[1]?.split("}")[0];
-    expect(rule).toContain("font-size: 1rem;");
-  },
-);
+it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {
+  const css = await readStylesCss();
+  const touch = "@media (max-width: 768px), (hover: none) and (pointer: coarse) {";
+  const [desktop, touchOnwards] = css.split(touch);
+  expect(desktop).toBeDefined();
+  expect(touchOnwards).toMatch(
+    /\.search-input,\s*\.time-row__select \{\s*font-size: 1rem;/,
+  );
+  // Any later rule for these fields would win over the touch rule, so none
+  // may set its own size.
+  const rules = [
+    ...touchOnwards!.matchAll(
+      /([^{}]*\.(?:search-input|time-row__select)(?![\w-])[^{}]*)\{([^}]*)\}/g,
+    ),
+  ];
+  expect(rules.length).toBeGreaterThan(1);
+  for (const [, , body] of rules) {
+    expect(body).not.toMatch(/font-size: (?!1rem;)/);
+  }
+});
