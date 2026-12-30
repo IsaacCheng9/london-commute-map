@@ -1365,6 +1365,14 @@ export class ComparisonPanel {
         }
         main.classList.toggle("is-muted", !noise && !flood);
         td.append(main);
+        if (noise || flood) {
+          const sub = document.createElement("span");
+          sub.className = "comparison-cell__sub";
+          sub.textContent = [noise?.text, flood?.text]
+            .filter(Boolean)
+            .join(" \u00b7 ");
+          td.append(sub);
+        }
         tr.append(td);
       }
 

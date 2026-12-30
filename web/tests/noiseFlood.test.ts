@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
-import { ComparisonPanel } from "../src/ui/comparisonPanel";
+import {
+  ComparisonPanel,
+  type ComparisonPanelViewState,
+} from "../src/ui/comparisonPanel";
 import { HexInspectorCard } from "../src/ui/inspectorCard";
 import { floodReading, noiseReading } from "../src/ui/noiseFlood";
 import {
@@ -61,7 +64,10 @@ function details(neighbourhood: NeighbourhoodSummary) {
     root.querySelector(`[data-neighbourhood-row="${key}"]`)?.textContent;
 }
 
-function comparisonRow(neighbourhood: NeighbourhoodSummary) {
+function comparisonRow(
+  neighbourhood: NeighbourhoodSummary,
+  overrides: Partial<ComparisonPanelViewState> = {},
+) {
   const root = document.createElement("div");
   new ComparisonPanel(root, {
     onSelectHex: vi.fn(),
@@ -86,6 +92,7 @@ function comparisonRow(neighbourhood: NeighbourhoodSummary) {
     mapPickActive: false,
     loading: false,
     engineSource: "wasm",
+    ...overrides,
   });
   return root.querySelector('tr[data-metric="noise-flood"]');
 }
@@ -139,11 +146,30 @@ it("shows unknown areas as unavailable and leaves older files alone", () => {
 
 it("compares both readings in one row", () => {
   const cell = (n: NeighbourhoodSummary) =>
-    comparisonRow(n)?.querySelector("td")?.textContent;
-  expect(cell({ noiseDb: 62, floodPct: 12 })).toBe("High / Medium");
-  expect(cell({ noiseDb: null, floodPct: 0 })).toBe("\u2014 / Low");
-  expect(cell({ noiseDb: null, floodPct: null })).toBe("Unavailable");
+    [...(comparisonRow(n)?.querySelectorAll("td > span") ?? [])].map(
+      (line) => line.textContent,
+    );
+  expect(cell({ noiseDb: 62, floodPct: 12 })).toEqual([
+    "High / Medium",
+    "62 dB \u00b7 12% of land",
+  ]);
+  expect(cell({ noiseDb: null, floodPct: 0 })).toEqual([
+    "\u2014 / Low",
+    "<1% of land",
+  ]);
+  expect(cell({ noiseDb: null, floodPct: null })).toEqual(["Unavailable"]);
   expect(comparisonRow({ parkWalkMins: 4 })).toBeNull();
+});
+
+it.each([
+  [true, "\u2026"],
+  [false, "Unavailable"],
+])("never rates an area without data (loading: %s)", (loading, text) => {
+  const row = comparisonRow(
+    { noiseDb: 62, floodPct: 12 },
+    { comparedHexIds: [HEX, "89194ad1687ffff"], loading },
+  );
+  expect(row?.querySelectorAll("td")[1]?.textContent).toBe(text);
 });
 
 it("explains the comparison row", () => {
