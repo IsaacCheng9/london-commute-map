@@ -2985,13 +2985,22 @@ select:focus-visible {
   .app-shell--panel-open .control-panel:not(.control-panel--expanded) {
     width: min(372px, calc(100vw - 462px));
 
+    /* Keep the site's name in view, with the filters on one line below it. */
     .control-panel__header {
-      padding: 0 14px;
+      order: -1;
+      padding: 10px 14px 0;
       border: none;
     }
 
-    .control-panel__header > :not(.routing-error) {
+    .control-panel__header > :not(.header-title-row, .routing-error),
+    .header-actions {
       display: none;
+    }
+
+    .mobile-toggle-copy {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 6px;
     }
 
     .control-panel__search {
