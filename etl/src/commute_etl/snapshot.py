@@ -1483,7 +1483,7 @@ def _default_coverage_note(
     """Build a concise default coverageNote describing snapshot scope."""
     base = (
         f"{_format_modes_label(modes)} timetables "
-        "(weekday morning, evening & late Saturday)"
+        "(weekday morning & evening, Saturday afternoon & late)"
     )
     extras: list[str] = []
     if delay_profiles > 0:

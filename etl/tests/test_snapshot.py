@@ -288,7 +288,8 @@ def test_build_snapshot_minimal_emits_empty_delays_and_rents(tmp_path: Path) -> 
         "builtAtUtc": "2026-12-28T23:00:00Z",
         "modes": ["Tube", "DLR"],
         "coverageNote": (
-            "Tube & DLR timetables (weekday morning, evening & late Saturday)"
+            "Tube & DLR timetables "
+            "(weekday morning & evening, Saturday afternoon & late)"
         ),
         "stations": 4,
         "hexes": result.walks_num_hexes,
@@ -1395,7 +1396,7 @@ def test_build_snapshot_derives_modes_from_built_timetable_not_filtered_trips(
     assert result.manifest.modes == ("Tube",)
     assert raw_manifest["modes"] == ["Tube"]
     assert raw_manifest["coverageNote"] == (
-        "Tube timetables (weekday morning, evening & late Saturday)"
+        "Tube timetables (weekday morning & evening, Saturday afternoon & late)"
     )
 
 

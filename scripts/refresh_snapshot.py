@@ -26,6 +26,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from itertools import product
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -46,7 +47,12 @@ from commute_etl.crime import (
     format_year_month,
     load_crime_inputs,
 )
-from commute_etl.delays import _TABULAR_SUFFIXES, _resolve_tabular_files
+from commute_etl.delays import (
+    _TABULAR_SUFFIXES,
+    WINDOW_SATURDAY_AFTERNOON,
+    WINDOW_SATURDAY_LATE,
+    _resolve_tabular_files,
+)
 from commute_etl.env import load_dotenv
 from commute_etl.gtfs_rail import count_trains
 from commute_etl.housing_prep import (
@@ -539,13 +545,18 @@ def _ordinary_rail_dates(rail_feed: Path, today: date) -> set[date]:
     Compare weekdays with weekdays and Saturdays with Saturdays, which leaves
     out holidays, major engineering work and dates the feed does not cover.
     Check London on its own too, because trains elsewhere can hide work there.
+    Saturdays need enough trains in the afternoon as well as late at night.
     """
     reach = range(-_MAX_DATE_SEARCH_HORIZON_DAYS, _MAX_DATE_SEARCH_HORIZON_DAYS + 1)
     days = [today + timedelta(days=offset) for offset in reach]
     # Sundays are never used, so leave them out.
     ordinary = {day for day in days if day.weekday() < 6}
-    for london_only in (False, True):
-        trains = count_trains(rail_feed, days, london_only=london_only)
+    for london_only, window in product(
+        (False, True), (WINDOW_SATURDAY_LATE, WINDOW_SATURDAY_AFTERNOON)
+    ):
+        trains = count_trains(
+            rail_feed, days, london_only=london_only, saturday_window=window
+        )
         for weekdays in (range(5), (5,)):
             group = {day: n for day, n in trains.items() if day.weekday() in weekdays}
             enough = max(1, _ORDINARY_RAIL_SHARE * max(group.values()))

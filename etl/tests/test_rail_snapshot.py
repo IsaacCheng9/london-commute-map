@@ -31,10 +31,11 @@ _NAME = "gtfs-national-rail-only.zip"
 
 
 def _rail(path: Path, **kwargs: Any) -> Path:
-    """Write a feed with a morning and a late train for each rail mode."""
+    """Write a feed with morning, afternoon and late trains for each rail mode."""
     trips: dict[str, Sequence[Call]] = {}
     for operator in ("SN", "XR", "LO"):
         trips[f"{operator}-AM"] = [("VICTRIC", "08:00"), ("ECROYDN", "08:20")]
+        trips[f"{operator}-PM"] = [("VICTRIC", "13:00"), ("ECROYDN", "13:20")]
         trips[f"{operator}-LATE"] = [("VICTRIC", "23:00"), ("ECROYDN", "23:20")]
     return _feed(
         path, trips, operators={trip: trip.split("-")[0] for trip in trips}, **kwargs
@@ -60,25 +61,28 @@ def test_dates_avoid_rail_holidays_and_engineering_work(tmp_path: Path) -> None:
         changes=[
             *_removed("SN-AM", "20270105"),
             *_removed("SN-LATE", "20270102", "20270109"),
-            # Daytime Saturday trains do not matter to a late-night map.
-            *_removed("SN-AM", "20270116"),
+            *_removed("SN-PM", "20270116"),
+            # The map uses no Saturday morning trains.
+            *_removed("SN-AM", "20270123"),
         ],
     )
     without = rs.select_target_dates(archive, today=TODAY)
     assert without[:2] == (date(2026, 12, 29), date(2027, 1, 2))
     with_rail = rs.select_target_dates(archive, today=TODAY, rail_feed=feed)
-    assert with_rail[:2] == (date(2027, 1, 12), date(2027, 1, 16))
+    assert with_rail[:2] == (date(2027, 1, 12), date(2027, 1, 23))
 
 
 def test_dates_need_ordinary_service_in_london_and_the_towns(tmp_path: Path) -> None:
     """Skip dates when either loses its trains but the other keeps them."""
     trips: dict[str, Sequence[Call]] = {
         "LONDON-AM": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")],
+        "LONDON-PM": [("VICTRIC", "13:00"), ("ECROYDN", "13:20")],
         "LONDON-LATE": [("VICTRIC", "23:00"), ("ECROYDN", "23:20")],
     }
     # Make up 98% of the trains, so that the total hardly changes.
     for i in range(49):
         trips[f"TOWN-AM{i}"] = [("GRVSEND", "08:00"), ("RCHT", "08:20")]
+        trips[f"TOWN-PM{i}"] = [("GRVSEND", "13:00"), ("RCHT", "13:20")]
         trips[f"TOWN-LATE{i}"] = [("GRVSEND", "23:00"), ("RCHT", "23:20")]
     feed = _feed(
         tmp_path / "rail.zip",
@@ -86,6 +90,7 @@ def test_dates_need_ordinary_service_in_london_and_the_towns(tmp_path: Path) -> 
         changes=[
             *_removed("LONDON-AM", "20270105"),
             *_removed("LONDON-LATE", "20270102"),
+            *_removed("LONDON-PM", "20270116"),
             *(cut for i in range(49) for cut in _removed(f"TOWN-AM{i}", "20270112")),
             *(cut for i in range(49) for cut in _removed(f"TOWN-LATE{i}", "20270109")),
         ],
@@ -93,7 +98,7 @@ def test_dates_need_ordinary_service_in_london_and_the_towns(tmp_path: Path) -> 
     chosen = rs.select_target_dates(
         _tfl(tmp_path / "tfl.zip"), today=TODAY, rail_feed=feed
     )
-    assert chosen[:2] == (date(2027, 1, 19), date(2027, 1, 16))
+    assert chosen[:2] == (date(2027, 1, 19), date(2027, 1, 23))
 
 
 def test_dates_put_ordinary_rail_service_before_extra_tfl_lines(
@@ -101,12 +106,14 @@ def test_dates_put_ordinary_rail_service_before_extra_tfl_lines(
 ) -> None:
     """Never trade full rail service for one more TfL line, but name the line."""
     holidays = ("20261226", "20261228", "20261229")
-    trips = [f"{mode}-{part}" for mode in ("SN", "XR", "LO") for part in ("AM", "LATE")]
+    trips = [
+        f"{mode}-{part}" for mode in ("SN", "XR", "LO") for part in ("AM", "PM", "LATE")
+    ]
     feed = _rail(
         tmp_path / "rail.zip",
         period=("20261217", "20270330"),
         dates=dict.fromkeys(trips, "20261217,20270515"),
-        changes=[change for trip in trips[:4] for change in _removed(trip, *holidays)],
+        changes=[change for trip in trips[:6] for change in _removed(trip, *holidays)],
     )
     victoria = ("tfl_1-VIC-_-y05-1.xml", _txc_document(end="2027-06-30"))
     # Run a second Tube line only on dates with hardly any trains.

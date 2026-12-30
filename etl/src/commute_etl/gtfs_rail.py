@@ -19,8 +19,9 @@ from pathlib import Path
 import polars as pl
 
 from commute_etl.cif import TOC_NAMES
+from commute_etl.delays import WINDOW_SATURDAY_LATE
 from commute_etl.map_area import MAP_CENTRE, MAP_RADIUS_M, in_london
-from commute_etl.timetable import MAX_STOP_TIME_MINS, NOT_SERVED
+from commute_etl.timetable import MAX_STOP_TIME_MINS, NOT_SERVED, WINDOWS
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import haversine_m
 
@@ -48,7 +49,6 @@ _DEFAULT_CHANGE_SECONDS = 300
 _NOT_ALLOWED = "1"
 _ADDED, _REMOVED = "1", "2"
 _DAY_MINS = 24 * 60
-_SATURDAY_LATE_START_MINS = 22 * 60 + 30
 _WEEKDAYS = (
     "monday",
     "tuesday",
@@ -468,17 +468,23 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
 
 
 def count_trains(
-    archive: Path, days: Collection[date], *, london_only: bool = False
+    archive: Path,
+    days: Collection[date],
+    *,
+    london_only: bool = False,
+    saturday_window: int = WINDOW_SATURDAY_LATE,
 ) -> dict[date, int]:
     """Count the trains that call in the map's area on each date.
 
-    Count only late trains on Saturdays, because that is the only part of the
-    day the map uses. A low count reveals a holiday or engineering work.
+    Count one time window at a time on Saturdays, because the map uses only
+    those parts of the day and a busy one can hide work in the other. A low
+    count reveals a holiday or engineering work.
 
     Args:
         archive: GTFS zip file.
         days: Dates to count.
         london_only: Count only calls in London, so a train needs two there.
+        saturday_window: Mask of the window to count on Saturdays.
 
     Returns:
         Number of trains for each date, or 0 where the feed is incomplete.
@@ -501,12 +507,15 @@ def count_trains(
         pl.col("station").is_in(counted)
     )
     trains = calls.group_by("trip_id", "service_id").agg(
-        calls=pl.len(), last=pl.col("departure").max()
+        calls=pl.len(),
+        first=pl.col("departure").min(),
+        last=pl.col("departure").max(),
     )
     trains = trains.filter(pl.col("calls") > 1)
-    late = trains.filter(pl.col("last") >= _SATURDAY_LATE_START_MINS)
+    start, end = next(w[2:] for w in WINDOWS if w[0] == saturday_window)
+    in_window = trains.filter(pl.col("last") >= start, pl.col("first") <= end)
     return {
-        day: (late if day.weekday() == 5 else trains)
+        day: (in_window if day.weekday() == 5 else trains)
         .filter(pl.col("service_id").is_in(list(services)))
         .height
         for day, services in running.items()

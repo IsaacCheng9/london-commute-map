@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 
 from commute_etl import cli
+from commute_etl.delays import WINDOW_SATURDAY_AFTERNOON
 from commute_etl.gtfs_rail import (
     build_gtfs_stop_times,
     count_trains,
@@ -567,8 +568,8 @@ def test_lines_and_modes(tmp_path: Path) -> None:
     }
 
 
-def test_count_reveals_holidays_and_late_saturday_closures(tmp_path: Path) -> None:
-    """Count all trains on weekdays but only late ones on Saturdays."""
+def test_count_reveals_holidays_and_saturday_closures(tmp_path: Path) -> None:
+    """Count all trains on weekdays but only one time window on Saturdays."""
     feed = _feed(
         tmp_path / "feed.zip",
         {
@@ -583,6 +584,18 @@ def test_count_reveals_holidays_and_late_saturday_closures(tmp_path: Path) -> No
     days = [WEEKDAY, date(2027, 1, 26), SATURDAY, date(2027, 2, 20)]
     assert list(count_trains(feed, days).values()) == [4, 3, 2, 1]
     assert list(count_trains(feed, days, london_only=True).values()) == [3, 2, 1, 0]
+    midday = _feed(
+        tmp_path / "midday.zip",
+        {
+            "AM": [("VICTRIC", "11:30"), ("ECROYDN", "11:59")],
+            "PM1": [("VICTRIC", "11:40"), ("ECROYDN", "12:00")],
+            "PM2": [("VICTRIC", "14:00"), ("ECROYDN", "14:20")],
+            "LATER": [("VICTRIC", "14:01"), ("ECROYDN", "14:21")],
+        },
+    )
+    assert count_trains(
+        midday, [SATURDAY], saturday_window=WINDOW_SATURDAY_AFTERNOON
+    ) == {SATURDAY: 2}
 
 
 @pytest.mark.parametrize(
