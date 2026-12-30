@@ -14,6 +14,7 @@ import {
   DEFAULT_COMMUTE_TIMES,
   type HexCommuteCell,
   type HexExplanation,
+  type RouteLeg,
 } from "../src/worker/types";
 import { presetTimes } from "./quickTripTimes";
 
@@ -1386,6 +1387,68 @@ describe("ComparisonPanel", () => {
 
     panel.dispose();
   });
+});
+
+describe("ComparisonPanel crowding", () => {
+  function mount(overrides: Partial<ComparisonPanelViewState> = {}) {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const leg: RouteLeg = {
+      routeName: "Victoria line to Brixton",
+      mode: "tube",
+      fromStop: "Highbury & Islington (Victoria)",
+      toStop: "King's Cross St. Pancras (Victoria)",
+      viaStops: [],
+      viaDepartureMins: [],
+      departureMins: 540,
+      durationMins: 3,
+      cancelRatePct: 0,
+      p90DelayMins: 0,
+    };
+        panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B, HEX_C],
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, { legs: [leg] }),
+          [HEX_B]: makeExplanation(HEX_B, { legs: [] }),
+        },
+        ...overrides,
+      }),
+    );
+    const row = root.querySelector<HTMLTableRowElement>('[data-metric="crowding"]');
+    return { root, panel, cells: [...(row?.cells ?? [])] };
+  }
+
+  it("shows how busy each journey is", async () => {
+    const { panel, cells } = mount();
+    await vi.waitFor(() =>
+      expect(cells[1]?.textContent).toMatch(
+        /^[A-Z][a-z ]+Highbury & Islington to King's Cross St\. Pancras, about \d+0 people, 252 seats$/,
+      ),
+    );
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      "How busy",
+      cells[1]!.textContent,
+      "No trains",
+      "Unavailable",
+    ]);
+    panel.dispose();
+  });
+
+  it.each([{ engineSource: "demo" }, { activeMode: "sat_late" }] as const)(
+    "leaves the row and its note out with %o",
+    (overrides) => {
+      const { root, panel, cells } = mount(overrides);
+      expect(cells).toEqual([]);
+      expect(root.innerHTML).not.toContain("How busy");
+      panel.dispose();
+    },
+  );
 });
 
 describe("ComparisonPanel explanations", () => {

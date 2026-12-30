@@ -17,6 +17,7 @@ import type { RentTrend } from "../src/worker/rentTrends";
 import type {
   HexExplanation,
   ResolvedPin,
+  RouteLeg,
   TransitMode,
 } from "../src/worker/types";
 import { presetTimes, tripLine } from "./quickTripTimes";
@@ -2233,6 +2234,51 @@ describe("HexInspectorCard explanations", () => {
       (node) => node.getAttribute("aria-label") === `Explain ${label}`,
     );
     expect(button?.getAttribute("aria-description")).toBe(note);
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard crowding", () => {
+  function mount(...[mode, trip, engine]: ["p90" | "sat_late", "morning" | "evening", "wasm" | "demo"]) {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const leg: RouteLeg = {
+      routeName: "Victoria line to Brixton",
+      mode: "tube",
+      fromStop: "Highbury & Islington (Victoria)",
+      toStop: "King's Cross St. Pancras (Victoria)",
+      viaStops: [],
+      viaDepartureMins: [],
+      departureMins: 540,
+      durationMins: 3,
+      cancelRatePct: 0,
+      p90DelayMins: 0,
+    };
+    card.render(makeExplanation({ legs: [leg] }), mode, trip, PIN_A, null, engine);
+    const note = container
+      .querySelector('[data-section="journey"] .figure-info')
+      ?.getAttribute("aria-description");
+    return { card, note, line: container.querySelector(".inspector-crowding") };
+  }
+
+  it("says how busy the trains of a journey are", async () => {
+    const { card, note, line } = mount("p90", "morning", "wasm");
+    await vi.waitFor(() =>
+      expect(line?.textContent).toMatch(
+        /^How busy: [A-Z][a-z ]+ between Highbury & Islington and King's Cross St\. Pancras, about \d+0 people on a train with 252 seats\.$/,
+      ),
+    );
+    expect(note).toBe(`${lineNote(["tube"])}\n\n${crowdingNote}`);
+    card.dispose();
+  });
+
+  it.each([
+    ["p90", "morning", "demo"],
+    ["sat_late", "evening", "wasm"],
+  ] as const)("has no figures for %s %s in %s mode", (mode, trip, engine) => {
+    const { card, note, line } = mount(mode, trip, engine);
+    expect(line).toBeNull();
+    expect(note).toBe(lineNote(["tube"]));
     card.dispose();
   });
 });

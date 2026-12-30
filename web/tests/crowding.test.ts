@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCrowdingLine,
   crowdingNote,
@@ -23,6 +23,9 @@ function ride(
     fromStop: stops[0]!,
     toStop: stops.at(-1)!,
     viaStops: stops.slice(1, -1),
+    viaDepartureMins: stops
+      .slice(1, -1)
+      .map((_, index) => departureMins + 2 * (index + 1)),
     departureMins,
     durationMins,
     cancelRatePct: 0,
@@ -41,6 +44,14 @@ const train = ride(
   490,
 );
 const bus = ride("bus", "25 to City Thameslink", ["Ilford (Bus)", "Stratford (Bus)"], 480);
+/** Run the same train at another time. */
+const leaving = (leg: RouteLeg, mins: number): RouteLeg => ({
+  ...leg,
+  departureMins: mins,
+  viaDepartureMins: leg.viaDepartureMins!.map(
+    (time) => time + mins - leg.departureMins!,
+  ),
+});
 const walk: RouteLeg = {
   ...ride("bus", "Station exit", ["Stratford (Central)", "Stratford"], 0),
   mode: undefined,
@@ -48,18 +59,18 @@ const walk: RouteLeg = {
 
 // Use real autumn 2025 figures, fixed here so the yearly update can't fail.
 const figures = {
-  times: [510, 540, 570, 600, 1050, 1410],
+  times: [510, 540, 570, 600, 1050],
   lines: {
     "Central line": {
-      "Stratford > Mile End": [50, 49, 41, 30, 21, 8],
-      "Mile End > Bethnal Green": [58, 56, 50, 38, 24, 9],
-      "Bethnal Green > Liverpool Street": [61, 59, 55, 41, 25, 11],
-      "Liverpool Street > Bethnal Green": [14, 12, 10, 9, 57, 32],
-      "Bethnal Green > Mile End": [12, 11, 9, 8, 56, 30],
-      "Mile End > Stratford": [11, 10, 9, 8, 50, 28],
+      "Stratford > Mile End": [50, 49, 41, 30, 21],
+      "Mile End > Bethnal Green": [58, 56, 50, 38, 24],
+      "Bethnal Green > Liverpool Street": [61, 59, 55, 41, 25],
+      "Liverpool Street > Bethnal Green": [14, 12, 10, 9, 57],
+      "Bethnal Green > Mile End": [12, 11, 9, 8, 56],
+      "Mile End > Stratford": [11, 10, 9, 8, 50],
     },
     "Hammersmith & City line": {
-      "King's Cross St. Pancras > Farringdon": [60, 55, 40, 30, 25, 10],
+      "King's Cross St. Pancras > Farringdon": [60, 55, 40, 30, 25],
     },
   },
 };
@@ -82,7 +93,7 @@ describe("summariseCrowding", () => {
       gaps: "",
     });
     // The same trains are quieter an hour and a half later.
-    const later = summarise([{ ...morning, departureMins: 590 }]);
+    const later = summarise([leaving(morning, 590)]);
     expect(later?.hop?.passengers).toBe(410);
     expect(later?.band).toBe("Standing likely");
   });
@@ -96,19 +107,49 @@ describe("summariseCrowding", () => {
       passengers: 570,
     });
     // Riding out in the morning is against the flow.
-    expect(summarise([{ ...evening, departureMins: 510 }])?.band).toBe(
+    expect(summarise([leaving(evening, 510)])?.band).toBe(
       "Seats usually free",
-    );
-    // Late on Saturday uses that night's figures.
-    expect(summarise([{ ...evening, departureMins: 1410 }])?.hop?.passengers).toBe(
-      320,
     );
   });
 
   it("uses the hour a long ride has reached, not the hour it left", () => {
-    // Take two hours, so the last stretch starts at 09:50 instead of 08:30.
-    const slow = summarise([{ ...morning, durationMins: 120 }]);
+    // Reach the last stretch at 09:50 instead of 08:34.
+    const slow = summarise([{ ...morning, viaDepartureMins: [550, 590] }]);
     expect(slow?.hop).toMatchObject({ from: "Mile End", passengers: 560 });
+  });
+
+  it("uses the time the train really leaves each stop", () => {
+    const line = "District line";
+    const hops = { "A > B": [20, 20], "B > C": [30, 30], "C > D": [90, 40] };
+    const stops = ["A", "B", "C", "D"];
+    const leave = (viaDepartureMins: number[]) =>
+      summariseCrowding(
+        { legs: [{ ...ride("tube", line, stops, 1052, 16), viaDepartureMins }] },
+        { times: [1050, 1080], lines: { [line]: hops } },
+      )?.hop;
+    // The 17:30 figures end at 17:45. Stops spread evenly over the ride would
+    // put the train at C by 17:43, and so in the wrong half hour.
+    expect(leave([1060, 1066])).toMatchObject({ from: "C", passengers: 400 });
+    expect(leave([1054, 1065])).toMatchObject({ from: "C", passengers: 900 });
+  });
+
+  it.each([
+    ["Central line", 20, "Seats usually free"],
+    ["Central line", 21, "Standing likely"],
+    ["Central line", 42, "Standing likely"],
+    ["Central line", 43, "Busy"],
+    ["Central line", 58, "Busy"],
+    ["Central line", 59, "Very busy"],
+    ["Central line", 73, "Very busy"],
+    ["Central line", 74, "Packed"],
+    // Exactly a quarter of the 200 seats are free.
+    ["Northern line", 15, "Standing likely"],
+  ])("calls a %s train with %i0 people '%s'", (line, tens, band) => {
+    const leg = ride("tube", `${line} to B`, ["A", "B"], 510);
+    const lines = { [line]: { "A > B": [tens] } };
+    expect(summariseCrowding({ legs: [leg] }, { times: [510], lines })?.band).toBe(
+      band,
+    );
   });
 
   it("shares figures between Circle and Hammersmith & City trains", () => {
@@ -133,12 +174,14 @@ describe("summariseCrowding", () => {
     expect(summarise([unknown, morning])?.gaps).toBe("Central line part not known");
     const weaver = ride("overground", "Weaver to Chingford", ["A", "B"], 510);
     expect(summarise([weaver, morning])?.gaps).toBe("Weaver line part not known");
-    expect(summarise([{ ...morning, viaStops: undefined }])?.band).toBe("Not known");
-    expect(summarise([{ ...morning, departureMins: 750 }])?.band).toBe("Not known");
+    // Without the real train, its stops and times would be guesses.
+    const guessed = { ...morning, viaDepartureMins: undefined };
+    expect(summarise([guessed])?.band).toBe("Not known");
+    expect(summarise([leaving(morning, 750)])?.band).toBe("Not known");
   });
 
   it("shows the busier of two commutes and what is missing from each", () => {
-    const quiet = { ...morning, departureMins: 590 };
+    const quiet = leaving(morning, 590);
     expect(summarise([quiet], [morning])?.band).toBe("B: Very busy");
     expect(summarise([morning], [quiet])?.band).toBe("A: Very busy");
     expect(summarise([train], [morning])).toMatchObject({
@@ -161,6 +204,73 @@ describe("summariseCrowding", () => {
 });
 
 describe("crowding in the panels", () => {
+  afterEach(() => {
+    vi.doUnmock("../src/ui/crowding.json");
+    vi.resetModules();
+  });
+
+  /** Load the module afresh, with a stand-in for the figures' download. */
+  async function loadWith(download: () => object) {
+    vi.resetModules();
+    vi.doMock("../src/ui/crowding.json", download);
+    const { buildCrowdingLine, fillCrowdingCell } = await import(
+      "../src/ui/crowding"
+    );
+    return (...legs: RouteLeg[]) => {
+      const cell = document.createElement("td");
+      cell.innerHTML = '<span class="comparison-cell__value">\u2026</span>';
+      fillCrowdingCell(cell, explanation(legs));
+      const line = buildCrowdingLine(explanation(legs));
+      return { cell, line: line as HTMLElement };
+    };
+  }
+
+  it("downloads the figures only for a ride that could have any", async () => {
+    const download = vi.fn(() => ({ default: figures }));
+    const show = await loadWith(download);
+    const dlr = ride("dlr", "DLR to Bank", ["Limehouse", "Bank"], 510);
+    for (const legs of [[train], [bus, walk], [dlr]]) {
+      const { cell, line } = show(...legs);
+      expect(cell.textContent).toBe("Not known");
+      expect(line.textContent).toBe("How busy: Not known.");
+    }
+    expect(show(walk).cell.textContent).toBe("No trains");
+    expect(show(walk).line).toBe("");
+    // Let any download start before checking that none did.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(download).not.toHaveBeenCalled();
+
+    const { cell } = show(train, morning);
+    await vi.waitFor(() => expect(cell.textContent).toContain("Very busy"));
+    expect(download).toHaveBeenCalledOnce();
+  });
+
+  it("says 'Not known' when the download fails", async () => {
+    const show = await loadWith(() => {
+      throw new Error("Offline");
+    });
+    const { cell, line } = show(morning);
+    expect(cell.textContent).toBe("\u2026");
+    await vi.waitFor(() => {
+      expect(cell.textContent).toBe("Not known");
+      expect(line.textContent).toBe("How busy: Not known.");
+    });
+  });
+
+  it("says 'fewer than 10 people' for a nearly empty train", async () => {
+    const quiet = { ...figures.lines["Central line"], "Leyton > Stratford": [0] };
+    const lines = { "Central line": quiet };
+    const show = await loadWith(() => ({ default: { ...figures, lines } }));
+    const leg = ride("tube", "Central line to Bank", ["Leyton", "Stratford"], 510);
+    const { cell, line } = show(leg);
+    await vi.waitFor(() => {
+      expect(cell.textContent).toContain("Stratford, fewer than 10 people, 272");
+      expect(line.textContent).toContain(
+        "Stratford, fewer than 10 people on a train with 272 seats.",
+      );
+    });
+  });
+
   it("names the place, a rounded load and the seats", async () => {
     const line = buildCrowdingLine(explanation([train, morning])) as HTMLElement;
     await vi.waitFor(() =>
