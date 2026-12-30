@@ -12,7 +12,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices | No |
 | [`crime build`](#street-crime) | Builds `crime.bin`, normalised street crime rates | No |
-| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v4) and `places.bin` (`LCMP` v1), Greater London council tax, amenities, schools, GP/hospitals, broadband, air quality, noise and flood risk | No |
+| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v4) and `places.bin` (`LCMP` v1), council tax, amenities, schools, GP/hospitals, broadband, air quality, noise and flood risk | No |
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
@@ -277,9 +277,9 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 
 </details>
 
-### Borough Rent Changes
+### Borough and District Rent Changes
 
-`snapshot build --build-rent-trends` and `scripts/refresh_snapshot.py` download the newest ONS [Price Index of Private Rents](https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics) workbook (about 19 MB, no key needed) and add about 3 KB to `manifest.json`:
+`snapshot build --build-rent-trends` and `scripts/refresh_snapshot.py` download the newest ONS [Price Index of Private Rents](https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics) workbook (about 19 MB, no key needed) and add about 100 bytes for each council on the map to `manifest.json`:
 
 ```json
 "rentTrends": {
@@ -288,9 +288,9 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 }
 ```
 
-- Boroughs are matched by ONS code, then by name, and stored under the names `neighbourhood.bin` uses, so the website needs `--neighbourhood-onspd` data to show them
-- A borough missing the newest month, or the same month one or five years earlier, is left out. ONS doesn't publish the City of London
-- Fewer than 25 boroughs counts as a failed download, because the file's layout has probably changed
+- London boroughs are matched by ONS code, then by name, and other councils by code. They are stored under the names `neighbourhood.bin` uses, so the website needs `--neighbourhood-onspd` data to show them
+- A council missing the newest month, or the same month one or five years earlier, is left out. ONS doesn't publish the City of London
+- Fewer than 25 London boroughs counts as a failed download, because the file's layout has probably changed
 
 ## Street Crime
 
@@ -318,7 +318,7 @@ Forces outside London follow the areas in the map rather than a fixed list:
 
 ## Neighbourhood Data
 
-Build `neighbourhood.bin` (`LCMN` v4, 37 bytes/hex) across Greater London H3 Res-9 cells from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms, NHS GP surgeries and hospitals, Ofsted-rated state schools, Ofcom Connected Nations broadband, Defra PCM air quality (NO2 and PM2.5) and a stored summary of [noise and flood risk](#noise-and-flood-risk):
+Build `neighbourhood.bin` (`LCMN` v4, 37 bytes/hex) for every H3 Res-9 cell on the map from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms, NHS GP surgeries and hospitals, Ofsted-rated state schools, Ofcom Connected Nations broadband, Defra PCM air quality (NO2 and PM2.5) and a stored summary of [noise and flood risk](#noise-and-flood-risk):
 
 ```bash
 uv run commute-etl neighbourhood build \
@@ -352,6 +352,14 @@ The file is gzipped, because R2 sends binary files uncompressed: about 250 KB, o
 1. A 48-byte header (`<4sHHII32s`): magic, version, flags, number of areas, number of places, and the SHA-256 of the `neighbourhood.bin` built with it. Readers must ignore the file if that doesn't match, or if the file's own SHA-256 differs from `placesSha256` in `manifest.json`. The second check catches two builds with the same walking times but different names, such as after a school is renamed.
 2. Fourteen `u16` columns, one per walking time, in the order of `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py). Areas follow the order of `neighbourhood.bin`. `0` means no place, and `1` is the first place in the table.
 3. The table of places: `i32` latitudes and then longitudes in units of 0.00001 degrees, a `u8` detail each (for schools, the minimum rating plus 4 times the phase), and names as a `u8` byte length followed by UTF-8.
+
+### Areas Outside London
+
+Each source is read for the areas on the map plus 5 km around them, so a wider map needs no other setting:
+
+- **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `St Albans`
+- **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. For example, St Albans is £2,419 for 2026–27, of which £1,858 goes to Hertfordshire. A home's own parish can charge more or less than the average
+- **Parks, shops, gyms, GPs and hospitals:** these only cover the street map given to `--osm-path`. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
 
 ### Noise and Flood Risk
 

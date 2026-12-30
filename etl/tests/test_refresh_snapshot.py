@@ -4790,7 +4790,7 @@ def test_refresh_snapshot_r2_ofsted_with_no_nearby_schools_falls_back(
             f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": existing_nb_bytes,
             "reference/ofsted.csv": (
                 b"URN,School name,Latitude,Longitude,Overall effectiveness\n"
-                b"100002,Faraway School,51.35,0.10,1\n"
+                b"100002,Faraway School,51.491,-0.059,1\n"
             ),
         }
     )
@@ -5057,7 +5057,7 @@ def test_refresh_snapshot_neighbourhood_outage_falls_back_to_r2_or_omits(
     unmatched_defra_csv = (
         b"no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
         b"gridcode,x,y,no22024\n"
-        b"1,496000,151000,15.0\n"
+        b"1,534500,187500,15.0\n"
     )
 
     def empty_aq_handler(request: httpx.Request) -> httpx.Response:
@@ -5562,8 +5562,8 @@ def test_refresh_snapshot_remote_freshness_checks_and_zero_served_fallback(
     assert res_ct.neighbourhood_source == "preserved"
     assert (out_ct / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
 
-    # 2. Broadband = 0: valid London postcode > 500 m from snapshot hexes.
-    far_bb_csv = b"postcode,Gigabit availability (% premises)\nCR0 1AA,95.0\n"
+    # 2. Broadband = 0: valid N postcode that is not near the snapshot hexes.
+    far_bb_csv = b"postcode,Gigabit availability (% premises)\nN20 8AA,95.0\n"
 
     def bb_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, request=request, content=far_bb_csv)
@@ -5609,7 +5609,7 @@ def test_refresh_snapshot_remote_freshness_checks_and_zero_served_fallback(
     unmatched_defra_csv = (
         b"no22024,,,\n2024,,,\nannual mean,,,\nug m-3,,,\n,,,\n"
         b"gridcode,x,y,no22024\n"
-        b"1,496000,151000,15.0\n"
+        b"1,534500,187500,15.0\n"
     )
 
     def unmatched_defra_handler(request: httpx.Request) -> httpx.Response:

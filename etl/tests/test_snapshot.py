@@ -3215,6 +3215,7 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
         "100001,King's Cross Academy,N1C 4AG,1\n",
         encoding="utf-8",
     )
+    change = {"oneYearPct": 3.9, "fiveYearPct": 39.1}
     result = build_snapshot(
         out_dir=tmp_path / "snap",
         stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
@@ -3226,6 +3227,10 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
         neighbourhood_no2_source=nb_inputs["no2"],
         neighbourhood_pm25_source=nb_inputs["pm25"],
         neighbourhood_broadband_coverage_source=nb_inputs["bb_cov"],
+        rent_trends={
+            "month": "2026-11",
+            "boroughs": {"Camden": change, "St Albans": change},
+        },
         snapshot_id="ofsted",
     )
     assert result.neighbourhood_school_hexes > 0
@@ -3233,6 +3238,11 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
     assert result.neighbourhood_hospital_hexes > 0
     assert "NHS + Ofsted" in result.manifest.sources["neighbourhood"]
     assert "EA flood risk" in result.manifest.sources["neighbourhood"]
+    # Leave out councils that no area on this map is in.
+    assert result.manifest.rent_trends == {
+        "month": "2026-11",
+        "boroughs": {"Camden": change},
+    }
     payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
     assert struct.unpack_from("<H", payload, 4) == (4,)
 

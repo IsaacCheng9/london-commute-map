@@ -2406,6 +2406,19 @@ def build_snapshot(
             manifest_sources["neighbourhood"] = (
                 _format_neighbourhood_source_attribution(nb_layer_counts)
             )
+        if rent_trends is not None and neighbourhood_table is not None:
+            # Keep only councils on the map, as the rest of England would make
+            # the manifest several times larger.
+            on_map = {
+                neighbourhood_table.string_table[index]
+                for index in set(neighbourhood_table.borough_name_idx)
+            }
+            boroughs = {
+                name: change
+                for name, change in rent_trends["boroughs"].items()
+                if name in on_map
+            }
+            rent_trends = {**rent_trends, "boroughs": boroughs} if boroughs else None
         if rent_trends is not None:
             manifest_sources.setdefault(
                 "rent_trends",

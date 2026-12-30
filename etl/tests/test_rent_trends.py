@@ -58,12 +58,12 @@ def _rows(boroughs: dict[str, str]) -> list[list[Any]]:
     ]
 
 
-def test_compute_rent_trends_covers_london_boroughs_only() -> None:
-    """Compare the newest month with the same month one and five years ago."""
+def test_compute_rent_trends_covers_councils_in_and_out_of_london() -> None:
+    """Compare the newest month with earlier years, leaving out whole regions."""
     trends = compute_rent_trends(_rows(BOROUGHS))
 
     assert trends["month"] == "2026-11"
-    assert set(trends["boroughs"]) == set(BOROUGHS.values())
+    assert set(trends["boroughs"]) == {*BOROUGHS.values(), "Welwyn Hatfield"}
     assert trends["boroughs"]["Camden"] == {"oneYearPct": 4.0, "fiveYearPct": 30.0}
     assert parse_rent_trends(trends) == trends
 
@@ -157,7 +157,7 @@ def test_fetch_rent_trends_follows_the_newest_release(tmp_path: Path) -> None:
         return httpx.Response(200, content=workbook.read_bytes())
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        assert len(fetch_rent_trends(client)["boroughs"]) == 32
+        assert len(fetch_rent_trends(client)["boroughs"]) == 33
 
 
 def _serve_workbook(workbook: bytes) -> httpx.MockTransport:

@@ -635,6 +635,7 @@ def test_council_tax_ods_and_csv_parsing(tmp_path: Path) -> None:
         "Wandsworth": 1028,
         "Kingston upon Thames": 2610,
         "City of London": 1330,
+        "Adur": 2548,
     }
 
     csv_path = tmp_path / "ct.csv"
@@ -1649,7 +1650,7 @@ def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> 
             "postcode_files/202607_fixed_pc_coverage_r1_AB.csv",
             "postcode,Gigabit availability (% premises)\nAB10 1AA,100.0\n",
         )
-    with pytest.raises(ValueError, match="contained no London postcode rows"):
+    with pytest.raises(ValueError, match="contained no postcode rows"):
         load_ofcom_broadband_coverage(ab_only_zip)
 
 
@@ -2704,7 +2705,7 @@ def test_school_columns_add_expected_standard_without_changing_good(
 
     # A file with nothing Good or better is still rejected as broken.
     path.write_text(header + body.splitlines()[1], encoding="utf-8")
-    with pytest.raises(ValueError, match="no Greater London Good/Outstanding"):
+    with pytest.raises(ValueError, match="no Good/Outstanding"):
         load_ofsted_schools(path)
 
 
@@ -2832,7 +2833,7 @@ def test_ofsted_empty_csv_widened_osgb_and_cache_preserved_without_postcodes(
     )
     with pytest.raises(
         ValueError,
-        match="Ofsted CSV contained no Greater London Good/Outstanding schools",
+        match="Ofsted CSV contained no Good/Outstanding schools",
     ):
         load_ofsted_schools(empty_local)
 
@@ -2846,7 +2847,7 @@ def test_ofsted_empty_csv_widened_osgb_and_cache_preserved_without_postcodes(
         httpx.Client(transport=empty_transport) as client,
         pytest.raises(
             NeighbourhoodSourceError,
-            match="Ofsted CSV contained no Greater London Good/Outstanding",
+            match="Ofsted CSV contained no Good/Outstanding",
         ),
     ):
         load_ofsted_schools(
@@ -3037,3 +3038,59 @@ def test_is_gp_tags_excludes_specialist_clinics(
 ) -> None:
     """Keep GP surgeries and general clinics but drop specialist clinics."""
     assert nb_mod._is_gp_tags(tags) is expected
+
+
+def test_towns_outside_london_get_their_own_figures(tmp_path: Path) -> None:
+    """Cover a town from every source, by council code rather than by outline."""
+    onspd = tmp_path / "onspd.csv"
+    onspd.write_text(
+        "pcds,lat,lon,lad25cd\n"
+        "AL1 3JE,51.7517,-0.3363,E07000240\n"
+        "N1C 4AG,51.5308,-0.1238,E09000007\n"
+        "EH1 1YZ,55.9533,-3.1883,S12000036\n",
+        encoding="utf-8",
+    )
+    council_tax = tmp_path / "council_tax.csv"
+    council_tax.write_text(
+        "ONS Code,Authority,Band D\n"
+        "E09000007,Camden,2207.55\n"
+        "E07000240,St Albans,2419.22\n"
+        "E10000015,Hertfordshire,1858.19\n",
+        encoding="utf-8",
+    )
+    broadband = tmp_path / "broadband.csv"
+    broadband.write_text(
+        "postcode,Gigabit availability (% premises)\nAL1 3JE,54\nN1C 4AG,95\n",
+        encoding="utf-8",
+    )
+    # St Albans is at 514900, 207200 on the British National Grid.
+    no2 = _make_defra_csv(
+        tmp_path / "no2.csv", "no22024", [(1, 514_500, 207_500, "11.6")]
+    )
+    schools = tmp_path / "schools.csv"
+    schools.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "1,Near St Albans,51.7530,-0.3380,1\n",
+        encoding="utf-8",
+    )
+    town, camden = _hex(51.7517, -0.3363), _hex(51.5308, -0.1238)
+    table, _, _ = build_neighbourhood_table(
+        target_hexes=[town, camden],
+        council_tax_source=council_tax,
+        onspd_path=onspd,
+        ofsted_source=schools,
+        no2_source=no2,
+        pm25_source=None,
+        broadband_coverage_source=broadband,
+    )
+    rows = {row["hex_h3"]: row for row in table.to_dataframe().iter_rows(named=True)}
+
+    assert rows[camden]["borough_name"] == "Camden"
+    assert rows[camden]["council_tax_band_d_gbp"] == 2208
+    assert rows[town]["borough_name"] == "St Albans"
+    assert rows[town]["council_tax_band_d_gbp"] == 2419
+    assert rows[town]["gigabit_pct"] == 54
+    assert rows[town]["no2_ugm3_x10"] == 116
+    assert rows[town]["school_walk_mins"] <= 5
+    # County councils only charge part of the bill, so none is a council here.
+    assert set(load_council_tax(council_tax)) == {"Camden", "St Albans"}
