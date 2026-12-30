@@ -90,6 +90,7 @@ jobs:
           VITE_SNAPSHOT_BASE_URL: ${{ vars.VITE_SNAPSHOT_BASE_URL }}
           VITE_WASM_URL: ${{ vars.VITE_WASM_URL || '/wasm/router_wasm.js' }}
           VITE_PMTILES_URL: ${{ vars.VITE_PMTILES_URL }}
+          VITE_NOMINATIM_URL: ${{ vars.VITE_NOMINATIM_URL }}
         run: npm run build
 
       - name: Build and bundle release WASM bindings
