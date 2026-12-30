@@ -1,6 +1,8 @@
 """Tests for finding the newest Ofsted and ONS postcode files, without a network."""
 
+import io
 import json
+import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -322,7 +324,11 @@ def refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., An
     osm = _write_sample_osm(tmp_path / "london.osm")
 
     def run(
-        pages: dict[str, bytes], published: dict[str, str] | None = None, **options: Any
+        pages: dict[str, bytes],
+        published: dict[str, str] | None = None,
+        *,
+        has_published: bool = True,
+        **options: Any,
     ) -> tuple[Any, list[str]]:
         asked: list[str] = []
         lists = {
@@ -339,16 +345,16 @@ def refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., An
             body = pages.get(str(request.url))
             return httpx.Response(404 if body is None else 200, content=body or b"")
 
-        store, _ = _make_store(
-            {
-                "snapshots/latest/neighbourhood.bin": (
-                    _make_sample_neighbourhood_bytes()
-                ),
-                "snapshots/latest/manifest.json": json.dumps(
-                    {"sources": published or {}}
-                ).encode(),
-            }
-        )
+        stored = {
+            "snapshots/latest/manifest.json": json.dumps(
+                {"sources": published or {}}
+            ).encode()
+        }
+        if has_published:
+            stored["snapshots/latest/neighbourhood.bin"] = (
+                _make_sample_neighbourhood_bytes()
+            )
+        store, _ = _make_store(stored)
         with _client(reply) as client:
             result = rs.refresh_snapshot(
                 **{
@@ -444,6 +450,23 @@ def test_refresh_keeps_published_data_when_no_postcode_file_is_complete(
     assert _sources(result) == published
 
 
+def _zipped(onspd_csv: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("Data/ONSPD_FEB_2027_UK.csv", onspd_csv)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("has_dates", [True, False])
+def test_refresh_rejects_a_zipped_postcode_file_without_closure_dates(
+    refresh: Callable[..., Any], has_dates: bool
+) -> None:
+    """Check files inside a ZIP as strictly as a plain CSV."""
+    onspd = _ONSPD_CSV if has_dates else _ONSPD_CSV.replace(b"doterm", b"Renamed")
+    result, _ = refresh({_NEW_ONSPD: _zipped(onspd), _NEW_OFSTED: _OFSTED_CSV})
+    assert result.neighbourhood_source == ("built" if has_dates else "preserved")
+
+
 @pytest.mark.parametrize("new", [None, _ONSPD_CSV.replace(b"doterm", b"Renamed")])
 def test_refresh_never_replaces_unnamed_published_data_with_an_old_file(
     refresh: Callable[..., Any], new: bytes | None
@@ -466,6 +489,26 @@ def test_refresh_never_replaces_unnamed_published_data_with_an_old_file(
     pages[_NEW_ONSPD] = _ONSPD_CSV
     del pages[_NEW_OFSTED]
     assert refresh(pages)[0].neighbourhood_source == "preserved"
+
+
+def test_refresh_uses_the_known_files_when_nothing_is_published(
+    refresh: Callable[..., Any],
+) -> None:
+    """Build from the files in the code if both lists are down."""
+    result, _ = refresh(
+        {
+            newest.OFSTED_LIST_URL: b"Service unavailable",
+            newest.ONSPD_LIST_URL: b"Service unavailable",
+            KNOWN_ONSPD.url: _ONSPD_CSV,
+            KNOWN_OFSTED.url: _OFSTED_CSV,
+        },
+        has_published=False,
+    )
+    assert result.neighbourhood_source == "built"
+    assert _sources(result) == {
+        "onspd": str(KNOWN_ONSPD),
+        "ofsted": str(KNOWN_OFSTED),
+    }
 
 
 def test_first_refresh_builds_when_the_newest_files_are_the_known_ones(
