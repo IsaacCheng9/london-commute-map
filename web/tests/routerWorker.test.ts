@@ -3515,6 +3515,8 @@ describe("routerWorker message handler", () => {
       const office = pinNear(second, "Remote office");
       expect(() => query(engine, office, 30)).toThrow(/within a 30-minute walk of/);
       expect(() => query(engine, office, 45)).toThrow(/within a 30-minute walk of/);
+      const estate = { lat: 51.4, lng: -1.2, label: "Business park" };
+      expect(() => query(engine, estate, 30)).toThrow(/doesn't cover Business park/);
     });
 
     it("adds areas and direct walks only up to the chosen limit", () => {

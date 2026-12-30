@@ -2650,14 +2650,13 @@ def publish_snapshot(
     """Validate and upload a snapshot directory to Cloudflare R2.
 
     Uploads the binary assets, compressed with gzip, before `manifest.json`
-    and verifies each
-    object's remote byte length immediately via `head_content_length` so
-    readers never observe a manifest pointing at missing or truncated binaries.
-    When publishing a snapshot without cycles, buses, crime, neighbourhood, or
-    places, deletes any stale `h3_cycles.bin`, `timetable_buses.bin`,
-    `h3_walks_buses.bin`, `crime.bin`, `neighbourhood.bin`, and `places.bin`
-    objects under the target prefix(es) after all uploads and size checks
-    complete.
+    and verifies each object's remote byte length immediately via
+    `head_content_length` so readers never observe a manifest pointing at
+    missing or truncated binaries. When publishing a snapshot without cycles,
+    buses, crime, neighbourhood, or places, deletes any stale `h3_cycles.bin`,
+    `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`,
+    `neighbourhood.bin`, and `places.bin` objects under the target prefix(es)
+    after all uploads and size checks complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.

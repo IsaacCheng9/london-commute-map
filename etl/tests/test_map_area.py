@@ -35,16 +35,30 @@ def _way(way_id: int, first: int, lat: float, lon: float, tag: str) -> str:
     )
 
 
+def _area(relation_id: int, way: str, way_id: int, kind: str) -> str:
+    """Add a park relation of one type around a way from `_way`."""
+    return (
+        f'{way}<relation id="{relation_id}" version="1">'
+        f'<member type="way" ref="{way_id}" role="outer"/>'
+        f'<tag k="type" v="{kind}"/><tag k="leisure" v="park"/></relation>'
+    )
+
+
 def _extract(path: Path, *ways: str) -> Path:
     """Write ways from `_way` as one county's extract."""
     nodes, bodies = zip(*(way.split("|") for way in ways), strict=True)
-    body = "".join((*nodes, *bodies))
+    # List every relation after the ways, as real extracts do.
+    bodies, relations = zip(*(b.partition("</way>")[::2] for b in bodies), strict=True)
+    body = "".join((*nodes, *(f"{b}</way>" for b in bodies), *relations))
     path.write_text(f'<osm version="0.6">{body}</osm>', encoding="utf-8")
     return path
 
 
 def test_extracts_join_without_repeats_or_far_places(tmp_path: Path) -> None:
-    """Keep one copy of a border street, and drop buildings and far places."""
+    """Keep one copy of a border street, and drop buildings and far places.
+
+    Keep parks mapped as relations of either type, along with their outlines.
+    """
     border = _way(5, 50, 51.70, -0.20, "highway=residential")
     london = _extract(
         tmp_path / "london.osm",
@@ -52,27 +66,36 @@ def test_extracts_join_without_repeats_or_far_places(tmp_path: Path) -> None:
         border,
         _way(9, 90, 51.51, -0.12, "building=yes"),
     )
+    outline = _way(8, 80, 51.77, -0.22, "note=outline")
     herts = _extract(
         tmp_path / "herts.osm",
         border,
         _way(6, 60, 51.76, -0.22, "leisure=park"),
         _way(7, 70, 52.60, -0.22, "highway=residential"),
+        _area(1, outline, 8, "multipolygon"),
+        _area(2, _way(4, 40, 51.78, -0.22, "note=outline"), 4, "boundary"),
+        _area(3, _way(3, 30, 51.79, -0.22, "note=outline"), 3, "route"),
     )
     out = tmp_path / "cache" / "merged.osm.pbf"
     merge_osm_extracts([london, herts], out)
 
-    nodes, ways = [], []
+    nodes, ways, relations = [], [], []
     for item in osmium.FileProcessor(out):
         if isinstance(item, osmium.osm.Node):
             nodes.append(item.id)
         elif isinstance(item, osmium.osm.Way):
             ways.append((item.id, dict(item.tags)))
-    assert nodes == [10, 11, 50, 51, 60, 61]
+        else:
+            relations.append(item.id)
+    assert nodes == [10, 11, 40, 41, 50, 51, 60, 61, 80, 81]
     assert ways == [
         (1, {"highway": "footway"}),
+        (4, {}),
         (5, {"highway": "residential"}),
         (6, {"leisure": "park"}),
+        (8, {}),
     ]
+    assert relations == [1, 2]
     # Leave nothing behind but the finished file, ready to be cached.
     assert list(out.parent.iterdir()) == [out]
 

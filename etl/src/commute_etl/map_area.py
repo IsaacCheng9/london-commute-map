@@ -58,9 +58,10 @@ def in_london(lat: float, lon: float) -> bool:
 
 
 def _near_map(item: Any) -> bool:
-    """Check whether an OSM node, way, or multipolygon could be needed."""
+    """Check whether an OSM node, way, or mapped area could be needed."""
     if item.is_relation():
-        return item.tags.get("type") == "multipolygon"
+        # Some parks, such as nature reserves, are mapped as boundaries.
+        return item.tags.get("type") in ("multipolygon", "boundary")
     # Judge a way by its first node, because few are over a kilometre long.
     location = item.nodes[0].location if item.is_way() else item.location
     if not location.valid():
