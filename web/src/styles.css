@@ -792,6 +792,10 @@ body {
   min-width: 0;
 }
 
+.inline-control-row--overlay {
+  gap: 6px;
+}
+
 .inline-control-row__label {
   flex-shrink: 0;
   min-width: 56px;
@@ -801,17 +805,30 @@ body {
   white-space: nowrap;
 }
 
+.inline-control-row--overlay .inline-control-row__label {
+  min-width: 48px;
+}
+
 .inline-control-row .segmented-control {
   flex: 1;
   min-width: 0;
   margin-top: 0;
 }
 
-.bus-toggle {
+.panel-toggles-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 9px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bus-toggle,
+.transit-lines-toggle {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
   min-height: 24px;
   background: var(--bg-muted);
   border-radius: var(--radius-sm);
@@ -819,6 +836,7 @@ body {
   font-weight: 600;
   color: var(--ink-primary);
   cursor: pointer;
+  min-width: 0;
 }
 
 .bus-toggle[hidden] {
@@ -831,6 +849,18 @@ body {
   height: 14px;
   margin: 0;
   flex-shrink: 0;
+}
+
+.transit-lines-toggle input {
+  accent-color: var(--accent-primary);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.transit-lines-toggle__label {
+  white-space: nowrap;
 }
 
 .bus-toggle__copy {
@@ -938,13 +968,15 @@ body {
 }
 
 .segmented-control--overlay {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
+  grid-template-columns:
+    minmax(0, 1.16fr) minmax(0, 0.84fr) minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 2px;
   border: 1px solid var(--border-hairline);
 }
 
 .segmented-control--overlay .segmented-control__btn {
-  padding: 4px 4px;
+  padding: 4px 2px;
+  font-size: 0.69rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3113,10 +3145,15 @@ select:focus-visible {
     font-size: 0.74rem;
   }
 
-  .segmented-control--access .segmented-control__btn,
-  .segmented-control--overlay .segmented-control__btn {
+  .segmented-control--access .segmented-control__btn {
     min-height: 32px;
     font-size: 0.73rem;
+  }
+
+  .segmented-control--overlay .segmented-control__btn {
+    min-height: 32px;
+    font-size: 0.71rem;
+    padding: 4px 2px;
   }
 
   .header-action-btn {

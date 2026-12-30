@@ -8,6 +8,10 @@ const mockState = vi.hoisted(() => {
     [];
   const removedControls: unknown[] = [];
   const onceListeners = new Map<string, Array<(event: unknown) => void>>();
+  const onListeners = new Map<string, (event: unknown) => void>();
+  const addedLayers: Array<Record<string, unknown>> = [];
+  const sourceData = new Map<string, unknown[]>();
+  const layoutProps: Array<readonly [string, string, unknown]> = [];
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
 
   class MockAttributionControl {
@@ -34,6 +38,10 @@ const mockState = vi.hoisted(() => {
     scaleCalls,
     removedControls,
     onceListeners,
+    onListeners,
+    addedLayers,
+    sourceData,
+    layoutProps,
     getMountAttributionMode: () => mountAttributionMode,
     setMountAttributionMode: (mode: "immediate" | "deferred") => {
       mountAttributionMode = mode;
@@ -56,7 +64,9 @@ vi.mock("maplibre-gl", () => ({
         this.container = options.container;
       }
 
-      on() {}
+      on(name: string, ...args: ((event: unknown) => void)[]) {
+        mockState.onListeners.set(name, args.at(-1)!);
+      }
 
       once(name: string, listener: (event: unknown) => void) {
         const list = mockState.onceListeners.get(name) ?? [];
@@ -97,12 +107,23 @@ vi.mock("maplibre-gl", () => ({
       }
 
       addSource() {}
-      addLayer() {}
-      getSource() {
-        return undefined;
+      addLayer(layer: Record<string, unknown>) {
+        mockState.addedLayers.push(layer);
+      }
+      getSource(id: string) {
+        return {
+          setData: (data: unknown) => {
+            const list = mockState.sourceData.get(id) ?? [];
+            list.push(data);
+            mockState.sourceData.set(id, list);
+          },
+        };
       }
       setFilter() {}
       setPaintProperty() {}
+      setLayoutProperty(layerId: string, name: string, value: unknown) {
+        mockState.layoutProps.push([layerId, name, value]);
+      }
       queryRenderedFeatures() {
         return [];
       }
@@ -143,6 +164,10 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.scaleCalls.length = 0;
     mockState.removedControls.length = 0;
     mockState.onceListeners.clear();
+    mockState.onListeners.clear();
+    mockState.addedLayers.length = 0;
+    mockState.sourceData.clear();
+    mockState.layoutProps.length = 0;
     mockState.setMountAttributionMode("immediate");
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -328,5 +353,141 @@ describe("CommuteMapController attribution and scale controls", () => {
     controller.dispose();
     expect(removeEventListener).toHaveBeenCalledTimes(1);
     expect(changeListeners.size).toBe(0);
+  });
+
+  it("layers transit network above hex fill and below selected hex and routes, handles pre-load calls, and formats fragility tooltips", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    const sampleOverlay = {
+      lines: {
+        type: "FeatureCollection" as const,
+        features: [
+          {
+            type: "Feature" as const,
+            properties: {
+              lineName: "Victoria",
+              mode: "tube" as const,
+              color: "#0098D4",
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: [
+                [-0.1238, 51.5308],
+                [-0.1415, 51.5152],
+              ] as const,
+            },
+          },
+        ],
+      },
+      stations: {
+        type: "FeatureCollection" as const,
+        features: [
+          {
+            type: "Feature" as const,
+            properties: { name: "King's Cross St. Pancras", color: "#0098D4" },
+            geometry: {
+              type: "Point" as const,
+              coordinates: [-0.1238, 51.5308] as const,
+            },
+          },
+        ],
+      },
+    };
+
+    // Calls before style.load are queued and applied cleanly on style.load.
+    controller.setTransitLinesVisible(true);
+    controller.setTransitNetwork(sampleOverlay);
+    expect(mockState.sourceData.size).toBe(0);
+    expect(mockState.layoutProps).toHaveLength(0);
+
+    fireOnce("style.load");
+
+    const layerIds = mockState.addedLayers.map((l) => String(l.id));
+    const fillIdx = layerIds.indexOf("commute-hexes-fill");
+    const casingIdx = layerIds.indexOf("transit-network-lines-casing");
+    const linesIdx = layerIds.indexOf("transit-network-lines");
+    const stationsIdx = layerIds.indexOf("transit-network-stations");
+    const selectedIdx = layerIds.indexOf("commute-hexes-selected");
+    const routeIdx = layerIds.indexOf("route-overlay-lines");
+
+    expect(fillIdx).toBeGreaterThanOrEqual(0);
+    expect(casingIdx).toBeGreaterThan(fillIdx);
+    expect(linesIdx).toBeGreaterThan(casingIdx);
+    expect(stationsIdx).toBeGreaterThan(linesIdx);
+    expect(selectedIdx).toBeGreaterThan(stationsIdx);
+    expect(routeIdx).toBeGreaterThan(selectedIdx);
+
+    const stationsLayer = mockState.addedLayers[stationsIdx]!;
+    expect(stationsLayer.minzoom).toBe(11);
+    expect(
+      (mockState.addedLayers[linesIdx]!.layout as { visibility?: string })
+        ?.visibility,
+    ).toBe("visible");
+
+    expect(mockState.sourceData.get("transit-network-lines")?.at(-1)).toEqual(
+      sampleOverlay.lines,
+    );
+    expect(
+      mockState.sourceData.get("transit-network-stations")?.at(-1),
+    ).toEqual(sampleOverlay.stations);
+
+    // Toggling visibility after load updates all 3 transit network layers.
+    controller.setTransitLinesVisible(false);
+    expect(mockState.layoutProps).toEqual([
+      ["transit-network-lines-casing", "visibility", "none"],
+      ["transit-network-lines", "visibility", "none"],
+      ["transit-network-stations", "visibility", "none"],
+    ]);
+
+    // Fragility overlay tooltip displays delay spread alongside active commute time.
+    controller.setOverlayMode("fragility");
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    mockState.onListeners.get("mousemove")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            bestStationName: "Hatfield",
+            walkMins: 5,
+            accessMode: "walk",
+            activeMins: 42,
+            fragilityMins: 14,
+            medianRentGbp: 1500,
+            medianPriceKGbp: 365,
+            rentBedrooms: "1bed",
+          },
+        },
+      ],
+    });
+    expect(tooltip.hidden).toBe(false);
+    expect(tooltip.textContent).toContain("42 min");
+    expect(tooltip.textContent).toContain("Delay spread: +14m (P90 - Sched)");
+
+    mockState.onListeners.get("mousemove")?.({
+      point: { x: 100, y: 120 },
+      features: [
+        {
+          properties: {
+            activeMins: 42,
+            fragilityMins: -1,
+            medianRentGbp: 1500,
+            medianPriceKGbp: 365,
+          },
+        },
+      ],
+    });
+    expect(tooltip.textContent).toContain("Delay spread: No data");
+
+    controller.dispose();
   });
 });

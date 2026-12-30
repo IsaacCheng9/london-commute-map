@@ -38,6 +38,7 @@ export interface AppState {
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly overlayMode: MapOverlayMode;
+  readonly showTransitLines: boolean;
   readonly coupleMode: boolean;
   readonly pinA: PinInput;
   readonly pinB: PinInput;
@@ -78,6 +79,7 @@ export function createInitialAppState(): AppState {
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     overlayMode: "commute",
+    showTransitLines: false,
     coupleMode: false,
     pinA: hubToPinInput(getOfficeHub("kings_cross")),
     pinB: hubToPinInput(getOfficeHub("canary_wharf")),

@@ -617,6 +617,31 @@ describe("urlState", () => {
     expect(parseUrlState("?overlay=crime", base)).toEqual(crimeState);
   });
 
+  it("round-trips overlay=fragility and lines=1 in URL state while omitting defaults", () => {
+    const base = createInitialAppState();
+    expect(base.showTransitLines).toBe(false);
+    expect(serializeUrlState(base)).toBe("");
+
+    const fragilityAndLines = withPatch({
+      overlayMode: "fragility",
+      showTransitLines: true,
+    });
+    expect(serializeUrlState(fragilityAndLines)).toBe(
+      "?overlay=fragility&lines=1",
+    );
+    expect(parseUrlState("?overlay=fragility&lines=1", base)).toEqual(
+      fragilityAndLines,
+    );
+    expect(parseUrlState("?lines=true", base).showTransitLines).toBe(true);
+    expect(
+      parseUrlState("?lines=0", fragilityAndLines).showTransitLines,
+    ).toBe(false);
+    expect(
+      parseUrlState("?lines=false", fragilityAndLines).showTransitLines,
+    ).toBe(false);
+    expect(parseUrlState("?lines=maybe", base)).toEqual(base);
+  });
+
   it("round-trips cmp pinned comparison hexes, deduplicates, caps at 3, and omits when empty", () => {
     const base = createInitialAppState();
     const hex1 = latLngToCell(51.515, -0.118, 9);

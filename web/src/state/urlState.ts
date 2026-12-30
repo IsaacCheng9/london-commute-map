@@ -43,7 +43,12 @@ const STRICT_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const H3_INDEX_RE = /^[0-9a-f]{15}$/;
 const CLOCK_TIME_RE = /^(\d{2}):?(\d{2})$/;
 
-const OVERLAY_MODES: readonly MapOverlayMode[] = ["commute", "rent", "crime"];
+const OVERLAY_MODES: readonly MapOverlayMode[] = [
+  "commute",
+  "rent",
+  "crime",
+  "fragility",
+];
 const DEFAULT_STATE = createInitialAppState();
 
 function clamp(value: number, min: number, max: number): number {
@@ -440,6 +445,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
   );
   const rentBedrooms = parseRentBedroomBand(params.get("beds"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
+  const showTransitLines = parseBooleanFlag(params.get("lines"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
   const pinA = parsePin(params.get("a"), params.get("al"));
   const pinB = parsePin(params.get("b"), params.get("bl"));
@@ -460,6 +466,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     overlayMode: overlayMode ?? base.overlayMode,
+    showTransitLines: showTransitLines ?? base.showTransitLines,
     coupleMode: coupleMode ?? base.coupleMode,
     pinA: pinA ?? base.pinA,
     pinB: pinB ?? base.pinB,
@@ -540,6 +547,10 @@ export function serializeUrlState(state: AppState): string {
 
   if (state.overlayMode !== DEFAULT_STATE.overlayMode) {
     parts.push(`overlay=${state.overlayMode}`);
+  }
+
+  if (state.showTransitLines !== DEFAULT_STATE.showTransitLines) {
+    parts.push("lines=1");
   }
 
   appendPinParams(parts, "a", "al", state.pinA, DEFAULT_STATE.pinA);

@@ -1,8 +1,10 @@
 import {
   COMMUTE_LEGEND_STOPS,
   CRIME_LEGEND_STOPS,
+  FRAGILITY_LEGEND_STOPS,
   MAX_RENT_UNCAPPED_GBP,
   NO_CRIME_FILL,
+  NO_FRAGILITY_FILL,
   NO_RENT_FILL,
   RENT_EXCLUDED_FILL,
   RENT_LEGEND_STOPS,
@@ -163,6 +165,7 @@ export function hasNonDefaultFilters(state: AppState): boolean {
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
+    state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines ||
     // Omit pinB: it is only active when coupleMode is enabled (default false).
     state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
     !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA)
@@ -202,6 +205,7 @@ export interface ControlPanelHandlers {
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
   readonly onToggleIncludeBuses: (enabled: boolean) => void;
+  readonly onToggleTransitLines: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
@@ -275,6 +279,8 @@ export class ControlPanel {
   private readonly busToggleRow: HTMLLabelElement;
   private readonly busToggle: HTMLInputElement;
   private readonly busToggleHintEl: HTMLSpanElement;
+  private readonly transitLinesToggleRow: HTMLLabelElement;
+  private readonly transitLinesToggle: HTMLInputElement;
 
   private readonly rentBedroomsButtons = new Map<
     RentBedroomBand,
@@ -287,6 +293,7 @@ export class ControlPanel {
   private readonly overlayCommuteBtn: HTMLButtonElement;
   private readonly overlayRentBtn: HTMLButtonElement;
   private readonly overlayCrimeBtn: HTMLButtonElement;
+  private readonly overlayFragilityBtn: HTMLButtonElement;
   private readonly legendTitleEl: HTMLElement;
   private readonly legendBarEl: HTMLDivElement;
   private readonly legendLabelsEl: HTMLDivElement;
@@ -707,6 +714,9 @@ export class ControlPanel {
     }
     accessRow.append(accessModeLabel, accessModeGroup);
 
+    const togglesRow = document.createElement("div");
+    togglesRow.className = "panel-toggles-row";
+
     this.busToggleRow = document.createElement("label");
     this.busToggleRow.className = "bus-toggle";
     this.busToggleRow.hidden = true;
@@ -726,6 +736,26 @@ export class ControlPanel {
     this.busToggleHintEl.hidden = true;
     busCopy.append(busLabel, this.busToggleHintEl);
     this.busToggleRow.append(this.busToggle, busCopy);
+
+    this.transitLinesToggleRow = document.createElement("label");
+    this.transitLinesToggleRow.className = "transit-lines-toggle";
+    this.transitLinesToggleRow.title =
+      "Overlay TfL Tube, DLR, Elizabeth line, and Overground lines";
+    this.transitLinesToggle = document.createElement("input");
+    this.transitLinesToggle.type = "checkbox";
+    this.transitLinesToggle.className = "transit-lines-toggle__input";
+    this.transitLinesToggle.addEventListener("change", () => {
+      this.handlers.onToggleTransitLines(this.transitLinesToggle.checked);
+    });
+    const transitLinesLabel = document.createElement("span");
+    transitLinesLabel.className = "transit-lines-toggle__label";
+    transitLinesLabel.textContent = "Tube & DLR lines";
+    this.transitLinesToggleRow.append(
+      this.transitLinesToggle,
+      transitLinesLabel,
+    );
+
+    togglesRow.append(this.busToggleRow, this.transitLinesToggleRow);
 
     const rentBedroomsGroup = document.createElement("div");
     rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
@@ -770,7 +800,7 @@ export class ControlPanel {
     rentField.append(rentRow, this.rentSlider);
 
     const overlayRow = document.createElement("div");
-    overlayRow.className = "inline-control-row";
+    overlayRow.className = "inline-control-row inline-control-row--overlay";
     const overlayLabel = document.createElement("span");
     overlayLabel.className = "inline-control-row__label";
     overlayLabel.textContent = "Colour by";
@@ -805,10 +835,22 @@ export class ControlPanel {
     this.overlayCrimeBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("crime");
     });
+
+    this.overlayFragilityBtn = document.createElement("button");
+    this.overlayFragilityBtn.type = "button";
+    this.overlayFragilityBtn.className = "segmented-control__btn";
+    this.overlayFragilityBtn.dataset.overlayMode = "fragility";
+    this.overlayFragilityBtn.textContent = "Fragility";
+    this.overlayFragilityBtn.title = "P90 minus Scheduled commute delay spread";
+    this.overlayFragilityBtn.addEventListener("click", () => {
+      this.handlers.onOverlayModeChange("fragility");
+    });
+
     overlayToggle.append(
       this.overlayCommuteBtn,
       this.overlayRentBtn,
       this.overlayCrimeBtn,
+      this.overlayFragilityBtn,
     );
     overlayRow.append(overlayLabel, overlayToggle);
 
@@ -816,7 +858,7 @@ export class ControlPanel {
       filterHeading,
       sliderPair,
       accessRow,
-      this.busToggleRow,
+      togglesRow,
       rentBedroomsGroup,
       rentField,
       overlayRow,
@@ -1133,6 +1175,7 @@ export class ControlPanel {
     this.busToggleRow.title = state.busesLoading
       ? "Loading London bus routes in the background"
       : "Include London bus routes in door-to-door commutes";
+    this.transitLinesToggle.checked = state.showTransitLines;
 
     for (const [band, btn] of this.rentBedroomsButtons.entries()) {
       const active = band === state.rentBedrooms;
@@ -1175,6 +1218,14 @@ export class ControlPanel {
     this.overlayCrimeBtn.title = !state.hasCrime
       ? "Crime data unavailable in this snapshot"
       : "";
+    this.overlayFragilityBtn.classList.toggle(
+      "is-active",
+      state.overlayMode === "fragility",
+    );
+    this.overlayFragilityBtn.setAttribute(
+      "aria-pressed",
+      String(state.overlayMode === "fragility"),
+    );
 
     this.renderLegend(
       state.overlayMode,
@@ -1645,13 +1696,17 @@ export class ControlPanel {
         ? COMMUTE_LEGEND_STOPS
         : overlayMode === "crime"
           ? CRIME_LEGEND_STOPS
-          : RENT_LEGEND_STOPS;
+          : overlayMode === "fragility"
+            ? FRAGILITY_LEGEND_STOPS
+            : RENT_LEGEND_STOPS;
     this.legendTitleEl.textContent =
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
         : overlayMode === "crime"
           ? "Residential Crime Rate (per 1k / yr)"
-          : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
+          : overlayMode === "fragility"
+            ? "Reliability Fragility (P90 - Scheduled)"
+            : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
@@ -1670,6 +1725,9 @@ export class ControlPanel {
         : []),
       ...(overlayMode === "crime"
         ? [this.legendKey("No Crime Data", NO_CRIME_FILL)]
+        : []),
+      ...(overlayMode === "fragility"
+        ? [this.legendKey("No Fragility Data", NO_FRAGILITY_FILL)]
         : []),
       ...(rentCapped
         ? [this.legendKey("Excluded by Rent Filter", RENT_EXCLUDED_FILL)]

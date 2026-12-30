@@ -5,10 +5,12 @@ import {
   COMMUTE_LEGEND_STOPS,
   computeReachabilitySummary,
   CRIME_LEGEND_STOPS,
+  FRAGILITY_LEGEND_STOPS,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
   NO_CRIME_FILL,
+  NO_FRAGILITY_FILL,
   NO_RENT_FILL,
   RENT_EXCLUDED_FILL,
   UNREACHABLE_FILL,
@@ -622,5 +624,107 @@ describe("hexLayer", () => {
       expect(dist(vivid, beyond)).toBeGreaterThan(35);
       expect(dist(beyond, excluded)).toBeGreaterThan(25);
     }
+  });
+
+  it("computes fragilityMins and renders fragility ramp, NO_FRAGILITY_FILL, beyond-cutoff dimming, and perceptual separation", () => {
+    const base = isochrone.cells[0]!;
+    const feature = (
+      scheduledMins: number | null,
+      p90Mins: number | null,
+      mode: "p90" | "sat_late" = "p90",
+      satLateMins: number | null = 30,
+      rentGbp = 1500,
+      cap = 4000,
+    ) =>
+      buildHexGeoJson(
+        [
+          {
+            ...base,
+            scheduledMins,
+            p90Mins,
+            satLateMins,
+            medianRentGbp: rentGbp,
+            medianRent1BedGbp: rentGbp,
+          },
+        ],
+        {
+          mode,
+          maxCutoffMins: 60,
+          maxRentGbp: cap,
+        },
+      ).features[0]!.properties;
+    const paint = (props: HexFeatureProperties) => ({
+      color: evaluate(getHexFillColorExpression("fragility"), props),
+      opacity: evaluate(getHexFillOpacityExpression("fragility"), props),
+      outline: evaluate(getHexOutlineColorExpression(), props),
+    });
+
+    // fragilityMins = max(0, p90 - scheduled) or -1 when either is missing.
+    expect(feature(25, 38).fragilityMins).toBe(13);
+    expect(feature(25, 25).fragilityMins).toBe(0);
+    expect(feature(30, 28).fragilityMins).toBe(0);
+    expect(feature(null, 30).fragilityMins).toBe(-1);
+    expect(feature(25, null).fragilityMins).toBe(-1);
+
+    // Routable cell (e.g. sat_late reachable) with missing fragility gets NO_FRAGILITY_FILL.
+    expect(paint(feature(null, null, "sat_late", 30))).toEqual(
+      NO_FRAGILITY_FILL,
+    );
+    expect(paint(feature(null, null, "sat_late", 75))).toEqual({
+      color: NO_FRAGILITY_FILL.color,
+      opacity: BEYOND_CUTOFF_OPACITY.fragility,
+      outline: NO_FRAGILITY_FILL.outline,
+    });
+
+    // Unreachable and rent-excluded cells keep their shared muted states.
+    expect(paint(feature(25, null, "p90"))).toEqual(UNREACHABLE_FILL);
+    expect(paint(feature(20, 35, "p90", 30, 3000, 1900))).toEqual(
+      RENT_EXCLUDED_FILL,
+    );
+    expect(paint(feature(null, null, "sat_late", 30, 3000, 1900))).toEqual(
+      RENT_EXCLUDED_FILL,
+    );
+
+    // Legend stops align 1:1 with the fill colour expression.
+    const legendSpreads = [
+      { label: "0m", spread: 0 },
+      { label: "+5m", spread: 5 },
+      { label: "+10m", spread: 10 },
+      { label: "+15m", spread: 15 },
+      { label: "+25m+", spread: 25 },
+    ] as const;
+    expect(FRAGILITY_LEGEND_STOPS.map((s) => s.label)).toEqual(
+      legendSpreads.map((m) => m.label),
+    );
+    for (const { label, spread } of legendSpreads) {
+      const stop = FRAGILITY_LEGEND_STOPS.find((s) => s.label === label)!;
+      expect(paint(feature(20, 20 + spread)).color).toBe(stop.color);
+    }
+
+    // Continuous ramp + NO_FRAGILITY_FILL separation over muted OSM basemap.
+    const basemap = [213, 212, 208];
+    const shown = (fill: { color: unknown; opacity: unknown }) =>
+      rgb(String(fill.color)).map(
+        (v, i) =>
+          v * Number(fill.opacity) + basemap[i]! * (1 - Number(fill.opacity)),
+      );
+    const dist = (a: readonly number[], b: readonly number[]) =>
+      Math.hypot(...a.map((v, i) => v - b[i]!));
+    const unreachable = shown(UNREACHABLE_FILL);
+    const excluded = shown(RENT_EXCLUDED_FILL);
+
+    for (let spread = 0; spread <= 25; spread += 1) {
+      const vivid = shown(paint(feature(20, 20 + spread)));
+      const beyond = shown(paint(feature(65, 65 + spread)));
+      expect(dist(vivid, unreachable)).toBeGreaterThan(25);
+      expect(dist(vivid, excluded)).toBeGreaterThan(25);
+      expect(dist(vivid, beyond)).toBeGreaterThan(35);
+      expect(dist(beyond, excluded)).toBeGreaterThan(25);
+    }
+    const noDataVivid = shown(paint(feature(null, null, "sat_late", 30)));
+    const noDataBeyond = shown(paint(feature(null, null, "sat_late", 75)));
+    expect(dist(noDataVivid, unreachable)).toBeGreaterThan(25);
+    expect(dist(noDataVivid, excluded)).toBeGreaterThan(25);
+    expect(dist(noDataVivid, noDataBeyond)).toBeGreaterThan(35);
   });
 });

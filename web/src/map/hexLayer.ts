@@ -10,7 +10,7 @@ import {
   type ResolvedAccessMode,
 } from "../worker/types";
 
-export type MapOverlayMode = "commute" | "rent" | "crime";
+export type MapOverlayMode = "commute" | "rent" | "crime" | "fragility";
 
 /**
  * Average area of an H3 Resolution-9 hexagon in square kilometres.
@@ -39,6 +39,7 @@ export interface HexFeatureProperties {
   readonly p50Mins: number;
   readonly p90Mins: number;
   readonly satLateMins: number;
+  readonly fragilityMins: number;
   readonly medianRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly medianPriceKGbp: number;
@@ -123,6 +124,10 @@ export function buildHexGeoJson(
     const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
     const withinBudget = isWithinRentBudget(activeRentGbp, options.maxRentGbp);
+    const fragilityMins =
+      cell.scheduledMins !== null && cell.p90Mins !== null
+        ? Math.max(0, cell.p90Mins - cell.scheduledMins)
+        : -1;
 
     features.push({
       type: "Feature",
@@ -136,6 +141,7 @@ export function buildHexGeoJson(
         p50Mins: cell.p50Mins ?? -1,
         p90Mins: cell.p90Mins ?? -1,
         satLateMins: cell.satLateMins ?? -1,
+        fragilityMins,
         medianRentGbp: activeRentGbp,
         rentBedrooms,
         medianPriceKGbp: cell.medianPriceKGbp,
@@ -245,7 +251,12 @@ export interface HexFillStyle {
 }
 
 const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
-const REACHABLE_OPACITY = { commute: 0.74, rent: 0.8, crime: 0.78 } as const;
+const REACHABLE_OPACITY = {
+  commute: 0.74,
+  rent: 0.8,
+  crime: 0.78,
+  fragility: 0.78,
+} as const;
 
 /**
  * Reduce fill opacity for routable cells beyond the active commute cutoff so
@@ -255,6 +266,7 @@ export const BEYOND_CUTOFF_OPACITY = {
   commute: 0.42,
   rent: 0.44,
   crime: 0.44,
+  fragility: 0.44,
 } as const;
 
 /**
@@ -288,6 +300,13 @@ export const NO_CRIME_FILL: HexFillStyle = {
   outline: LIGHT_OUTLINE,
 };
 
+/** Style routable cells without P90-Scheduled spread in the fragility overlay. */
+export const NO_FRAGILITY_FILL: HexFillStyle = {
+  color: "#796590",
+  opacity: REACHABLE_OPACITY.fragility,
+  outline: LIGHT_OUTLINE,
+};
+
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
@@ -317,6 +336,28 @@ export const CRIME_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
 }[] = CRIME_RAMP_STOPS.map((stop) => ({
+  label: stop.legendLabel,
+  color: stop.color,
+}));
+
+interface FragilityRampStop {
+  readonly mins: number;
+  readonly color: string;
+  readonly legendLabel: string;
+}
+
+const FRAGILITY_RAMP_STOPS: readonly FragilityRampStop[] = [
+  { mins: 0, color: "#2a9d8f", legendLabel: "0m" },
+  { mins: 5, color: "#74b47e", legendLabel: "+5m" },
+  { mins: 10, color: "#e6b34a", legendLabel: "+10m" },
+  { mins: 15, color: "#e76f51", legendLabel: "+15m" },
+  { mins: 25, color: "#9b1d36", legendLabel: "+25m+" },
+];
+
+export const FRAGILITY_LEGEND_STOPS: readonly {
+  readonly label: string;
+  readonly color: string;
+}[] = FRAGILITY_RAMP_STOPS.map((stop) => ({
   label: stop.legendLabel,
   color: stop.color,
 }));
@@ -366,6 +407,18 @@ function matchHexState(
       values.routable,
     ] as ExpressionSpecification;
   }
+  if (overlayMode === "fragility") {
+    return [
+      "case",
+      IS_UNREACHABLE,
+      values.unreachable,
+      ["!", ["get", "withinBudget"]],
+      values.rentExcluded,
+      ["<", ["get", "fragilityMins"], 0],
+      values.noData,
+      values.routable,
+    ] as ExpressionSpecification;
+  }
   return [
     "case",
     IS_UNREACHABLE,
@@ -377,8 +430,8 @@ function matchHexState(
 }
 
 /**
- * Build the MapLibre fill-color expression for Commute Time, Rent Band, or
- * Residential Crime Rate.
+ * Build the MapLibre fill-color expression for Commute Time, Rent Band,
+ * Residential Crime Rate, or Reliability Fragility.
  */
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
@@ -407,16 +460,33 @@ export function getHexFillColorExpression(
             ["get", "crimeRatePer1k"],
             ...CRIME_RAMP_STOPS.flatMap((stop) => [stop.ratePer1k, stop.color]),
           ] as ExpressionSpecification)
-        : ([
-            "interpolate",
-            ["linear"],
-            ["get", "activeMins"],
-            ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
-          ] as ExpressionSpecification);
+        : overlayMode === "fragility"
+          ? ([
+              "interpolate",
+              ["linear"],
+              ["get", "fragilityMins"],
+              ...FRAGILITY_RAMP_STOPS.flatMap((stop) => [
+                stop.mins,
+                stop.color,
+              ]),
+            ] as ExpressionSpecification)
+          : ([
+              "interpolate",
+              ["linear"],
+              ["get", "activeMins"],
+              ...COMMUTE_RAMP_STOPS.flatMap((stop) => [
+                stop.minutes,
+                stop.color,
+              ]),
+            ] as ExpressionSpecification);
   return matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
     noData:
-      overlayMode === "crime" ? NO_CRIME_FILL.color : NO_RENT_FILL.color,
+      overlayMode === "crime"
+        ? NO_CRIME_FILL.color
+        : overlayMode === "fragility"
+          ? NO_FRAGILITY_FILL.color
+          : NO_RENT_FILL.color,
     rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });
