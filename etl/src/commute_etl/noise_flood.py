@@ -26,7 +26,8 @@ from commute_etl.http import request_with_retry
 NOISE_FLOOD_PATH = Path(__file__).with_name("noise_flood.csv.gz")
 NO_DATA = 255
 
-# Cover every area the map can reach, in British National Grid kilometres.
+# Cover London and its edges, in British National Grid kilometres. Areas
+# outside this rectangle read as unknown.
 _X_MIN_KM, _X_MAX_KM, _Y_MIN_KM, _Y_MAX_KM = 495, 565, 146, 206
 _RINGS = 9
 _MIN_POINTS = 25
@@ -45,18 +46,22 @@ _NOISE_LAYERS = (
 _NOISE_TILE_KM, _NOISE_PIXEL_M = 20, 20
 _RIVERS = "nafra2-risk-of-flooding-from-rivers-and-sea"
 _FLOOD_LAYERS = (
-    (_RIVERS, "rofrs_4band"),
-    ("nafra2-risk-of-flooding-from-surface-water", "rofsw"),
-    (_RIVERS, "rofrs_4band_1_2m_depth"),
+    (_RIVERS, "rofrs_4band", 10),
+    # Draw heavy rain at 2 m, because the server drops its many small patches
+    # at 10 m.
+    ("nafra2-risk-of-flooding-from-surface-water", "rofsw", 2),
+    (_RIVERS, "rofrs_4band_1_2m_depth", 10),
 )
-_FLOOD_TILE_KM, _FLOOD_PIXEL_M = 10, 10
+_FLOOD_TILE_KM = 10
 # Draw flat colours of our own, because the default style outlines each shape
-# in a grey that hides its band. White is land outside every band.
+# in a grey that hides its band. White is land at very low risk, whether the
+# map says so or leaves it blank.
 _FLOOD_BANDS = {
     "High": (255, 0, 0),
     "Medium": (0, 255, 0),
     "Low": (0, 0, 255),
     "Unavailable": (0, 0, 0),
+    "Very low": (255, 255, 255),
 }
 _HIGH, _MEDIUM, _UNAVAILABLE = 3, 2, NO_DATA
 _BAND_BY_COLOUR = {
@@ -187,6 +192,12 @@ def _tile_params(x_km: int, y_km: int, layer: str, width: int) -> dict[str, str]
         "</Fill></PolygonSymbolizer></Rule>"
         for band, colour in _FLOOD_BANDS.items()
     )
+    # Draw any other band in a colour that the lookup rejects.
+    rules += (
+        "<Rule><ElseFilter/><PolygonSymbolizer><Fill>"
+        '<CssParameter name="fill">#ff00ff</CssParameter>'
+        "</Fill></PolygonSymbolizer></Rule>"
+    )
     return {
         "service": "WMS",
         "version": "1.3.0",
@@ -196,7 +207,7 @@ def _tile_params(x_km: int, y_km: int, layer: str, width: int) -> dict[str, str]
         f"{x_km + _FLOOD_TILE_KM}000,{y_km + _FLOOD_TILE_KM}000",
         "width": str(width),
         "height": str(width),
-        "format": "image/tiff8",
+        "format": "image/png8",
         "format_options": "antialias:none",
         "layers": layer,
         "sld_body": '<StyledLayerDescriptor version="1.0.0" '
@@ -255,10 +266,9 @@ def _noise_layer(client: httpx.Client, service: str, coverage: str) -> Layer:
     return _load_layer(client, _NOISE_TILE_KM, _NOISE_PIXEL_M, fetch_tile)
 
 
-def _flood_layer(client: httpx.Client, service: str, layer: str) -> Layer:
+def _flood_layer(client: httpx.Client, service: str, layer: str, pixel_m: int) -> Layer:
     """Load one Environment Agency flood layer as numbered bands."""
-
-    width = _FLOOD_TILE_KM * 1000 // _FLOOD_PIXEL_M
+    width = _FLOOD_TILE_KM * 1000 // pixel_m
 
     def fetch_tile(client: httpx.Client, x_km: int, y_km: int) -> bytes:
         url = f"{_BASE_URL}/{service}/wms"
@@ -271,7 +281,7 @@ def _flood_layer(client: httpx.Client, service: str, layer: str) -> Layer:
             for pixel in zip(rgb[::3], rgb[1::3], rgb[2::3], strict=True)
         )
 
-    return _load_layer(client, _FLOOD_TILE_KM, _FLOOD_PIXEL_M, fetch_tile)
+    return _load_layer(client, _FLOOD_TILE_KM, pixel_m, fetch_tile)
 
 
 def _cells() -> list[int]:
@@ -316,7 +326,9 @@ def prepare_noise_flood(path: Path = NOISE_FLOOD_PATH) -> int:
         )
         out.write(f"{cell:x},{noise},{flood}\n")
     # Leave out the time so an unchanged map gives an identical file.
-    path.write_bytes(gzip.compress(out.getvalue().encode("ascii"), 9, mtime=0))
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_bytes(gzip.compress(out.getvalue().encode("ascii"), 9, mtime=0))
+    staged.replace(path)
     return len(cells)
 
 

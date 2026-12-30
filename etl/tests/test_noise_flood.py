@@ -85,13 +85,13 @@ def test_flood_tiles_read_north_up_and_reject_unknown_colours(
     monkeypatch.setattr(noise_flood, "_Y_MAX_KM", 156)
     monkeypatch.setattr(noise_flood, "_fetch_image", lambda *_args: FakeImage())
     with httpx.Client() as client:
-        layer = noise_flood._flood_layer(client, "service", "layer")
+        layer = noise_flood._flood_layer(client, "service", "layer", 10)
         assert layer(495_005, 155_995) == 3
         assert layer(495_005, 146_005) == 0
         assert layer(504_995, 155_995) == 0
         pixels[:3] = b"\x6e\x6e\x6e"
         with pytest.raises(KeyError):
-            noise_flood._flood_layer(client, "service", "layer")
+            noise_flood._flood_layer(client, "service", "layer", 10)
 
 
 # Split a 4 km square into quarters so that each layer decides one of them.
@@ -271,6 +271,36 @@ def test_bad_download_raises_and_keeps_the_old_file(
     assert list(tmp_path.iterdir()) == [path]
 
 
+def test_unlisted_flood_band_raises_rather_than_reading_as_dry(
+    serve: Callable[..., None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Stop if the Environment Agency renames a band or adds a new one."""
+    serve(_map_server)
+    monkeypatch.setitem(_FLOOD_BAND, _SURFACE, {"SW": "Very high"})
+    with pytest.raises(KeyError):
+        prepare_noise_flood(tmp_path / "summary.csv.gz")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_interrupted_write_keeps_the_old_file(
+    serve: Callable[..., None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Replace the old summary only with a complete new one."""
+    serve(_map_server)
+    path = tmp_path / "summary.csv.gz"
+    path.write_bytes(b"old")
+
+    def fill_the_disk(self: Path, data: bytes) -> int:
+        with self.open("wb") as handle:
+            handle.write(data[:10])
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", fill_the_disk)
+    with pytest.raises(OSError, match="No space left"):
+        prepare_noise_flood(path)
+    assert path.read_bytes() == b"old"
+
+
 def test_stored_summary_matches_known_places(tmp_path: Path) -> None:
     """Check the stored file against places with a well-known answer."""
     assert load_noise_flood(tmp_path / "missing.csv.gz") == {}
@@ -292,6 +322,8 @@ def test_stored_summary_matches_known_places(tmp_path: Path) -> None:
     # Hilltop Hampstead, defended Bermondsey, and Greenwich beside the river.
     for place in ((51.5566, -0.1780), (51.4980, -0.0640), (51.4860, -0.0080)):
         assert at(*place)[1] < 10
+    # Hanger Lane has small patches of surface water that a 10 m map misses.
+    assert 4 <= at(51.5300, -0.2925)[1] < 10
     # Undefended Thames bank at Teddington and Twickenham.
     for place in ((51.4310, -0.3210), (51.4455, -0.3240)):
         assert at(*place)[1] >= 30
