@@ -478,7 +478,7 @@ def count_trains(
     Args:
         archive: GTFS zip file.
         days: Dates to count.
-        london_only: Leave out trains that call only outside London.
+        london_only: Count only calls in London, so a train needs two there.
 
     Returns:
         Number of trains for each date, or 0 where the feed is incomplete.

@@ -134,7 +134,7 @@ To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build
 - checks each download against its published checksum, which it must have, and rejects feeds that are far too large, take over five minutes to arrive, or have too few trains
 - sends `GITHUB_TOKEN`, if set, when it asks GitHub for the list of releases, because GitHub limits anonymous requests from shared addresses
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
-- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
+- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one, both across the map and within London (late trains only on Saturdays), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
 - never copies the feed to R2
 
 Trains bring many more areas within reach, most of them outside London, so the first snapshot that covers them needs a `rents.bin` that does too, passed with `--rents-bin`:
