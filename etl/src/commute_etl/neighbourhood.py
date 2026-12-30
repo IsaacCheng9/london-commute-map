@@ -1375,6 +1375,31 @@ def _point_in_ring(lat: float, lon: float, ring: Sequence[tuple[float, float]]) 
     return inside
 
 
+def _park_pin(
+    ring: Sequence[tuple[float, float]], holes: Iterable[Sequence[tuple[float, float]]]
+) -> tuple[float, float]:
+    """Return a point inside a park, near the middle of its height.
+
+    Cross the park from west to east halfway up, and take the middle of the
+    widest stretch, because the centre of a curved park, or of one with
+    holes, can be outside it.
+    """
+    lats = [point[0] for point in ring]
+    lat = (min(lats) + max(lats)) / 2
+    crossings = sorted(
+        x1 + (lat - y1) * (x2 - x1) / (y2 - y1)
+        for edge in (ring, *holes)
+        for (y1, x1), (y2, x2) in zip(edge, (*edge[1:], edge[0]), strict=True)
+        if (y2 > lat) != (y1 > lat)
+    )
+    # Each pair of crossings enters the park and then leaves it.
+    west, east = max(
+        zip(crossings[::2], crossings[1::2], strict=True),
+        key=lambda pair: pair[1] - pair[0],
+    )
+    return lat, (west + east) / 2
+
+
 def _is_gym_tags(tags: Any) -> bool:
     """Return True when OSM tags describe a gym or fitness centre."""
     leisure = tags.get("leisure")
@@ -1489,11 +1514,8 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
             for ring, inner_rings in ring_groups:
                 lats = [point[0] for point in ring]
                 lons = [point[1] for point in ring]
-                centre = ((min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2)
-                # Keep the map pin in the park, even if the park is curved.
-                if not _point_in_ring(*centre, ring):
-                    centre = min(ring, key=lambda point: haversine_m(*centre, *point))
-                place = osm_place(*centre, osm_area.tags, is_park=True)
+                pin = _park_pin(ring, inner_rings)
+                place = osm_place(*pin, osm_area.tags, is_park=True)
                 for edge in (ring, *inner_rings):
                     self.park_points.extend(
                         (*point, place) for point in _sample_ring_points(edge)

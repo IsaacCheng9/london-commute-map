@@ -11,7 +11,9 @@ from h3.api import basic_int as h3_int
 from commute_etl.neighbourhood import (
     NO_DATA_U8,
     _distance_to_walk_mins,
+    _point_in_ring,
     build_neighbourhood_snapshot,
+    build_neighbourhood_table,
 )
 from commute_etl.places import (
     PLACE_COLUMNS,
@@ -61,9 +63,22 @@ Latest OEIF overall effectiveness,Curriculum and teaching
 3,Top All-through,Secondary,4,51.4650,-0.1400,1,NULL
 4,Good Sixth Form,Secondary,16,51.4617,-0.1425,2,NULL
 5,Good Special,Special,5,51.4900,-0.1400,2,NULL
+type _Ring = list[tuple[float, float]]
+# Open to the east, so that the middle of its bounding box is outside.
+_CURVED: _Ring = [
+    (51.495, -0.108),
+    (51.495, -0.092),
+    (51.497, -0.092),
+    (51.497, -0.104),
+    (51.503, -0.104),
+    (51.503, -0.092),
+    (51.505, -0.092),
+    (51.505, -0.108),
+]
 """
 _IN_PARK = h3_int.latlng_to_cell(51.4615, -0.1425, 9)
 _IN_UNNAMED_PARK = h3_int.latlng_to_cell(51.4715, -0.1425, 9)
+_AT_PARK = h3_int.latlng_to_cell(51.5, -0.1, 9)
 _OUTSIDE = h3_int.latlng_to_cell(51.4640, -0.1360, 9)
 _FAR = h3_int.latlng_to_cell(51.6000, 0.2000, 9)
 
@@ -102,6 +117,41 @@ def _build(
         },
     )
 
+def _write_parks(path: Path, parks: dict[str, list[_Ring]]) -> Path:
+    """Write named parks, each an outer ring followed by any holes."""
+    nodes: list[str] = []
+    ways: list[str] = []
+    relations: list[str] = []
+    for name, rings in parks.items():
+        members: list[str] = []
+        for ring in rings:
+            ids = range(len(nodes) + 1, len(nodes) + len(ring) + 1)
+            nodes += [
+                f'<node id="{i}" lat="{lat}" lon="{lon}"/>'
+                for i, (lat, lon) in zip(ids, ring, strict=True)
+            ]
+            refs = "".join(f'<nd ref="{i}"/>' for i in (*ids, ids[0]))
+            ways.append(f'<way id="{len(ways) + 1}">{refs}</way>')
+            role = "inner" if members else "outer"
+            members.append(f'<member type="way" ref="{len(ways)}" role="{role}"/>')
+        relations.append(
+            f'<relation id="{len(relations) + 1}">{"".join(members)}'
+            '<tag k="type" v="multipolygon"/><tag k="leisure" v="park"/>'
+            f'<tag k="name" v="{name}"/></relation>'
+        )
+    body = "".join((*nodes, *ways, *relations))
+    path.write_text(f'<osm version="0.6">{body}</osm>', encoding="utf-8")
+    return path
+
+
+def _square(half: float, lat: float = 51.5, lon: float = -0.1) -> _Ring:
+    """Return a ring reaching `half` degrees of latitude from its centre."""
+    return [
+        (lat + y * half, lon + x * half * 1.6)
+        for y, x in ((-1, -1), (-1, 1), (1, 1), (1, -1))
+    ]
+
+
 
 def _name(entry: tuple[Place | None, int]) -> str | None:
     return entry[0].name if entry[0] is not None else None
@@ -136,6 +186,60 @@ def test_names_come_from_the_right_source(tmp_path: Path) -> None:
         "<b>Far</b> Shop"
     )
     assert _name(areas[_IN_PARK]["hospital_walk_mins"]) == ""
+
+@pytest.mark.parametrize(
+    ("rings", "holes"),
+    [
+        pytest.param([_CURVED], [], id="curved"),
+        pytest.param([_square(0.005), _square(0.003)], [_square(0.003)], id="hole"),
+        pytest.param(
+            [_CURVED, _square(0.0009, lon=-0.106)],
+            [_square(0.0009, lon=-0.106)],
+            id="curved-with-hole",
+        ),
+    ],
+)
+def test_park_pin_is_in_the_park(
+    tmp_path: Path, rings: list[_Ring], holes: list[_Ring]
+) -> None:
+    """Store a point outside every hole, however the park is shaped."""
+    out, places_out = tmp_path / "neighbourhood.bin", tmp_path / "places.bin"
+    build_neighbourhood_snapshot(
+        out_path=out,
+        places_out_path=places_out,
+        target_hexes=[_AT_PARK],
+        osm_path=_write_parks(tmp_path / "parks.osm", {"Test Common": rings}),
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    )
+    places = parse_places(places_out.read_bytes(), out.read_bytes())
+    park = places["park_walk_mins"][0]
+    assert park is not None and park.name == "Test Common"
+    assert _point_in_ring(park.lat, park.lon, rings[0])
+    assert not any(_point_in_ring(park.lat, park.lon, hole) for hole in holes)
+
+
+@pytest.mark.parametrize("named_first", [True, False])
+def test_named_park_wins_where_parks_overlap(tmp_path: Path, named_first: bool) -> None:
+    """Prefer the name, whichever park the map lists first."""
+    names = ["Test Common", ""] if named_first else ["", "Test Common"]
+    osm = _write_parks(
+        tmp_path / "parks.osm", {name: [_square(0.005)] for name in names}
+    )
+    table, _, places = build_neighbourhood_table(
+        target_hexes=[_AT_PARK],
+        osm_path=osm,
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    )
+    park = places["park_walk_mins"][0]
+    assert park is not None and park.name == "Test Common"
+    assert table.park_walk_mins == (0,)
+
 
 
 def test_each_school_choice_names_its_own_school(tmp_path: Path) -> None:
