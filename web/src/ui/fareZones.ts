@@ -10,7 +10,8 @@
  * v2.0, allows reuse with the attribution shown in the main README:
  * https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service
  *
- * Tram stops are left out because trams have no numbered zone of their own.
+ * Trams have no numbered zones. Include Wimbledon Tram as an alias for
+ * the shared rail station.
  */
 const STATIONS_BY_ZONE: Readonly<Record<string, string>> = {
   "1": `
@@ -78,7 +79,7 @@ const STATIONS_BY_ZONE: Readonly<Record<string, string>> = {
     Tooting Broadway; Tottenham Hale; Tulse Hill; Turnpike Lane; Upton Park;
     Walthamstow Central; Walthamstow Queen's Road; Wanstead Park; West Acton;
     West Ealing; West Silvertown; Westcombe Park; White Hart Lane; Wimbledon;
-    Wimbledon Chase; Wimbledon Park; Wood Green`,
+    Wimbledon Chase; Wimbledon Park; Wimbledon Tram; Wood Green`,
   "3/4": `
     Bounds Green; Crystal Palace; East Ham; Hendon; Hendon Central; Kew Gardens;
     Leytonstone; Manor Park; South Wimbledon; Woodgrange Park`,

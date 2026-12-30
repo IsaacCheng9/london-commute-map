@@ -93,6 +93,8 @@ describe("getFareZone", () => {
     ["Stratford", "2/3"],
     ["Amersham (Metropolitan)", "9"],
     ["Reading", OUTSIDE_ZONES],
+    ["Wimbledon Tram", "3"],
+    ["Wimbledon Tram (Tram)", "3"],
     ["Stratford (Bus)", undefined],
     ["Nowhere", undefined],
   ])("matches %s to %s", (name, zone) => {
