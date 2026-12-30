@@ -864,11 +864,7 @@ def resolve_tfl_archive(
             if not _r2_key_exists(store, r2_key):
                 raise ValueError(f"TfL archive not found in R2: {r2_key}")
             r2_filename = Path(r2_key).name or "journey-planner-timetables.zip"
-            dest = (
-                archive_cache_path
-                if archive_cache_path is not None
-                else staging_dir / "tfl_r2" / r2_filename
-            )
+            dest = staging_dir / "tfl_r2" / r2_filename
             _stage_and_validate_zip(
                 dest,
                 source_label=f"r2://{r2_key}",
@@ -912,7 +908,6 @@ def resolve_tfl_archive(
         )
     except (
         httpx.HTTPError,
-        OSError,
         RuntimeError,
         zipfile.BadZipFile,
         zlib.error,

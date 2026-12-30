@@ -5465,6 +5465,39 @@ def test_resolve_tfl_archive_does_not_mask_programming_errors(
         )
 
 
+def test_resolve_tfl_archive_propagates_local_permission_error(
+    tmp_path: Path,
+) -> None:
+    """Propagate local PermissionError instead of falling back to R2."""
+    mirror_bytes = _minimal_valid_zip_bytes("mirror.xml", b"<Mirror/>")
+    upstream_bytes = _minimal_valid_zip_bytes("upstream.xml", b"<Upstream/>")
+    store, _ = _make_store({rs.DEFAULT_TFL_R2_FALLBACK_KEY: mirror_bytes})
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=upstream_bytes)
+
+    readonly_dir = tmp_path / "readonly_cache"
+    readonly_dir.mkdir()
+    readonly_dir.chmod(0o555)
+    try:
+        cache_file = readonly_dir / "timetables.zip"
+        with (
+            httpx.Client(transport=httpx.MockTransport(ok_handler)) as client,
+            pytest.raises(PermissionError),
+        ):
+            rs.resolve_tfl_archive(
+                archive_path=None,
+                archive_cache_path=cache_file,
+                archive_url="https://tfl.gov.uk/timetables.zip",
+                staging_dir=tmp_path / "stage_perm",
+                tfl_r2_fallback="r2",
+                store=store,
+                client=client,
+            )
+    finally:
+        readonly_dir.chmod(0o755)
+
+
 def test_resolve_tfl_archive_fallback_missing_or_corrupt_errors(
     tmp_path: Path,
 ) -> None:
@@ -5591,6 +5624,36 @@ def test_resolve_tfl_archive_explicit_r2_specifier_and_validation(
             tfl_r2_fallback="not-an-r2-spec",
             store=store,
         )
+
+
+def test_resolve_tfl_archive_explicit_r2_preserves_existing_cache(
+    tmp_path: Path,
+) -> None:
+    """Stage explicit r2:// archive separately without touching cache."""
+    cached_bytes = _minimal_valid_zip_bytes("cached.xml", b"<Cached/>")
+    pinned_bytes = _minimal_valid_zip_bytes("pinned.xml", b"<Pinned/>")
+    pinned_key = "inputs/tfl/pinned.zip"
+    store, _ = _make_store({pinned_key: pinned_bytes})
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    cache_file = cache_dir / "timetables.zip"
+    cache_file.write_bytes(cached_bytes)
+
+    staging_dir = tmp_path / "stage_pinned"
+    resolved, source = rs.resolve_tfl_archive(
+        archive_path=f"r2://{pinned_key}",
+        archive_cache_path=cache_file,
+        archive_url="https://example.test/unused.zip",
+        staging_dir=staging_dir,
+        store=store,
+    )
+
+    assert source == f"r2://{pinned_key}"
+    assert resolved == staging_dir / "tfl_r2" / "pinned.zip"
+    assert resolved.read_bytes() == pinned_bytes
+    assert cache_file.read_bytes() == cached_bytes
+    assert list(cache_dir.iterdir()) == [cache_file]
 
 
 def test_refresh_snapshot_r2_fallback_and_mirror_upload_flows(
