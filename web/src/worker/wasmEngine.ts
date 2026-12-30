@@ -89,6 +89,8 @@ const modes = {
   Overground: "overground",
   Elizabeth: "elizabeth",
   Bus: "bus",
+  Tram: "tram",
+  RiverBus: "river_bus",
 } as const;
 
 interface JourneyLeg {
@@ -734,6 +736,9 @@ export class WasmEngine {
     const parkRaw = nb.parkWalkMins[id]!;
     const shopRaw = nb.supermarketWalkMins[id]!;
     const gymRaw = nb.gymWalkMins[id]!;
+    const schoolRaw = nb.schoolWalkMins?.[id];
+    const gpRaw = nb.gpWalkMins?.[id];
+    const hospitalRaw = nb.hospitalWalkMins?.[id];
     const gigabitRaw = nb.gigabitPct[id]!;
     const mbpsRaw = nb.medianDownloadMbps[id]!;
     const no2Raw = nb.no2Ugm3X10[id]!;
@@ -748,6 +753,15 @@ export class WasmEngine {
         ? { supermarketWalkMins: shopRaw }
         : {}),
       ...(gymRaw < NEIGHBOURHOOD_NO_DATA_U8 ? { gymWalkMins: gymRaw } : {}),
+      ...(schoolRaw !== undefined && schoolRaw < NEIGHBOURHOOD_NO_DATA_U8
+        ? { schoolWalkMins: schoolRaw }
+        : {}),
+      ...(gpRaw !== undefined && gpRaw < NEIGHBOURHOOD_NO_DATA_U8
+        ? { gpWalkMins: gpRaw }
+        : {}),
+      ...(hospitalRaw !== undefined && hospitalRaw < NEIGHBOURHOOD_NO_DATA_U8
+        ? { hospitalWalkMins: hospitalRaw }
+        : {}),
       ...(gigabitRaw <= 100 ? { gigabitPct: gigabitRaw } : {}),
       ...(mbpsRaw > 0 ? { medianDownloadMbps: mbpsRaw } : {}),
       ...(no2Raw > 0 ? { no2Ugm3: no2Raw / 10 } : {}),

@@ -14,6 +14,7 @@ export const LCMR_VERSION_V2 = 2;
 export const LCMR_VERSION_V3 = 3;
 export const LCMC_VERSION_V1 = 1;
 export const LCMN_VERSION_V1 = 1;
+export const LCMN_VERSION_V2 = 2;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -30,6 +31,7 @@ export const CRIME_FLAG_HIGH_FOOTFALL = 1;
 export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
 export const LCMN_HEADER_BYTES = 16;
 export const LCMN_BYTES_PER_HEX = 24;
+export const LCMN_BYTES_PER_HEX_V2 = 27;
 export const NEIGHBOURHOOD_NO_DATA_U8 = 255;
 export const DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS = 8000;
 
@@ -132,6 +134,9 @@ export interface NeighbourhoodSnapshot {
   readonly medianDownloadMbps: Uint16Array;
   readonly no2Ugm3X10: Uint16Array;
   readonly pm25Ugm3X10: Uint16Array;
+  readonly schoolWalkMins?: Uint8Array;
+  readonly gpWalkMins?: Uint8Array;
+  readonly hospitalWalkMins?: Uint8Array;
   readonly stringTable: readonly string[];
 }
 
@@ -640,7 +645,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 /**
- * Parse and validate an LCMN (neighbourhood.bin) v1 columnar binary snapshot.
+ * Parse and validate an LCMN (neighbourhood.bin) v1 or v2 columnar binary snapshot.
  */
 export function parseNeighbourhoodBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -650,7 +655,7 @@ export function parseNeighbourhoodBinary(
     bytes,
     "LCMN",
     LCMN_HEADER_BYTES,
-    [LCMN_VERSION_V1],
+    [LCMN_VERSION_V1, LCMN_VERSION_V2],
   );
 
   const numHexes = view.getUint32(8, true);
@@ -667,8 +672,10 @@ export function parseNeighbourhoodBinary(
     );
   }
 
+  const bytesPerHex =
+    version === LCMN_VERSION_V2 ? LCMN_BYTES_PER_HEX_V2 : LCMN_BYTES_PER_HEX;
   const expectedLength =
-    LCMN_HEADER_BYTES + LCMN_BYTES_PER_HEX * numHexes + stringTableBytes;
+    LCMN_HEADER_BYTES + bytesPerHex * numHexes + stringTableBytes;
   if (bytes.byteLength !== expectedLength) {
     throw new Error(
       `LCMN v${version} byte length mismatch: expected ${expectedLength} bytes for ${numHexes} hexes, got ${bytes.byteLength}.`,
@@ -727,6 +734,18 @@ export function parseNeighbourhoodBinary(
   offset += 2 * numHexes;
   const pm25Ugm3X10 = readUint16Column(view, offset, numHexes);
   offset += 2 * numHexes;
+
+  let schoolWalkMins: Uint8Array | undefined;
+  let gpWalkMins: Uint8Array | undefined;
+  let hospitalWalkMins: Uint8Array | undefined;
+  if (version === LCMN_VERSION_V2) {
+    schoolWalkMins = bytes.slice(offset, offset + numHexes);
+    offset += numHexes;
+    gpWalkMins = bytes.slice(offset, offset + numHexes);
+    offset += numHexes;
+    hospitalWalkMins = bytes.slice(offset, offset + numHexes);
+    offset += numHexes;
+  }
 
   const strCount = view.getUint16(offset, true);
   offset += 2;
@@ -811,6 +830,9 @@ export function parseNeighbourhoodBinary(
     medianDownloadMbps,
     no2Ugm3X10,
     pm25Ugm3X10,
+    ...(schoolWalkMins ? { schoolWalkMins } : {}),
+    ...(gpWalkMins ? { gpWalkMins } : {}),
+    ...(hospitalWalkMins ? { hospitalWalkMins } : {}),
     stringTable,
   };
 }

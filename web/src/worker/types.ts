@@ -12,7 +12,9 @@ export type TransitMode =
   | "elizabeth"
   | "overground"
   | "dlr"
-  | "bus";
+  | "bus"
+  | "tram"
+  | "river_bus";
 
 export const RELIABILITY_MODES: readonly ReliabilityMode[] = [
   "scheduled",
@@ -217,7 +219,7 @@ export function effectiveWeekdayTrip(
 
 /** Describe how the source of real snapshot data differs between modes. */
 export const RELIABILITY_DATA_NOTICE =
-  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL rail legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, and TfL bus legs use calibrated network-level congestion profiles rather than service-level data.";
+  "National Rail legs use service-level Historical Service Performance (HSP) data. TfL rail legs (Tube, Elizabeth line, Overground and DLR) use coarser line-level data, and TfL bus legs use calibrated network-level congestion profiles rather than service-level data. Any Tram or River Bus legs use fixed mode-wide estimates unless TfL performance data is available.";
 
 export interface OfficeHub {
   readonly id: string;
@@ -336,6 +338,9 @@ export interface NeighbourhoodSummary {
   readonly parkWalkMins?: number;
   readonly supermarketWalkMins?: number;
   readonly gymWalkMins?: number;
+  readonly schoolWalkMins?: number;
+  readonly gpWalkMins?: number;
+  readonly hospitalWalkMins?: number;
   readonly gigabitPct?: number;
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;

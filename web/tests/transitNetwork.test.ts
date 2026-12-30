@@ -800,4 +800,58 @@ describe("transitNetwork", () => {
     const modes = new Set(overlay.lines.features.map((f) => f.properties.mode));
     expect([...modes].every((m) => ["tube", "elizabeth", "overground", "dlr"].includes(m))).toBe(true);
   });
+
+  it("extracts Tram (mode 6) and River Bus (mode 7) routes with official TfL colours", () => {
+    expect(resolveTflLineStyle("TRM to Wimbledon", "tram")).toEqual({
+      lineName: "Tram",
+      color: "#84B817",
+    });
+    expect(resolveTflLineStyle("RB1 to Woolwich", "river_bus")).toEqual({
+      lineName: "River Bus",
+      color: "#00A0E2",
+    });
+
+    const stopNames = [
+      "Wimbledon Tram",
+      "East Croydon",
+      "Greenwich Pier",
+      "Canary Wharf Pier",
+    ];
+    const coords = new Map<string, readonly [number, number]>([
+      ["Wimbledon Tram", [-0.2064, 51.4214]],
+      ["East Croydon", [-0.0926, 51.3755]],
+      ["Greenwich Pier", [-0.0101, 51.4839]],
+      ["Canary Wharf Pier", [-0.0294, 51.5055]],
+    ]);
+
+    const lcmt = buildLcmtV1(stopNames, [
+      { name: "Tram to East Croydon", mode: 6, lineId: 0, stops: [0, 1] },
+      { name: "RB1 to Canary Wharf", mode: 7, lineId: 1, stops: [2, 3] },
+      { name: "RB6 to Canary Wharf", mode: 7, lineId: 2, stops: [2, 3] },
+    ]);
+
+    const overlay = extractTransitNetworkFromTimetable(lcmt, coords);
+    expect(
+      overlay.lines.features.map((f) => ({
+        lineName: f.properties.lineName,
+        mode: f.properties.mode,
+        color: f.properties.color,
+      })),
+    ).toEqual([
+      { lineName: "Tram", mode: "tram", color: TFL_LINE_COLORS.tram },
+      {
+        lineName: "River Bus",
+        mode: "river_bus",
+        color: TFL_LINE_COLORS.riverBus,
+      },
+    ]);
+    expect(
+      overlay.stations.features.map((s) => s.properties.name).sort(),
+    ).toEqual([
+      "Canary Wharf Pier",
+      "East Croydon",
+      "Greenwich Pier",
+      "Wimbledon Tram",
+    ]);
+  });
 });

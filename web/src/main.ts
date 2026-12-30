@@ -896,7 +896,7 @@ function bootstrap(): void {
   mobileTransitLinesChip.dataset.mobileChip = "transit-lines";
   mobileTransitLinesChip.setAttribute("aria-pressed", "false");
   mobileTransitLinesChip.textContent = "Lines";
-  mobileTransitLinesChip.title = "Toggle Tube & DLR line overlay";
+  mobileTransitLinesChip.title = "Toggle transport line overlay";
   mobileTransitLinesChip.addEventListener("click", () => {
     const nextVisible = !state.showTransitLines;
     setState({ showTransitLines: nextVisible });

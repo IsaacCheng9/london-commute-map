@@ -1557,6 +1557,9 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       container.querySelector('[data-neighbourhood-row="amenities"]')
         ?.textContent,
     ).toContain("Park <1m \u00b7 Shop 2m \u00b7 Gym 6m");
+    expect(
+      container.querySelector('[data-neighbourhood-row="schools-health"]'),
+    ).toBeNull();
 
     const broadbandText =
       container.querySelector('[data-neighbourhood-row="broadband"]')
@@ -1663,6 +1666,149 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(gigaOnly).toContain("Gigabit 75%");
     expect(gigaOnly).not.toContain("Mbps");
     expect(container.querySelector(".inspector-quick-trips")).toBeNull();
+
+    card.dispose();
+  });
+
+  it("renders LCMN v2 School (Good+), GP, and Hospital walk times and omits undefined fields cleanly", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    // All three v2 metrics present.
+    card.render(
+      makeExplanation({
+        neighbourhood: {
+          parkWalkMins: 4,
+          schoolWalkMins: 5,
+          gpWalkMins: 0,
+          hospitalWalkMins: 16,
+        },
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    const fullRow = container.querySelector(
+      '[data-neighbourhood-row="schools-health"]',
+    )!;
+    expect(fullRow.querySelector("dt")?.textContent).toBe("Schools & Health");
+    expect(fullRow.querySelector("dd")?.textContent).toBe(
+      "School (Good+) 5m \u00b7 GP <1m \u00b7 Hospital 16m",
+    );
+
+    // Health-only (OSM GP + Hospital without Ofsted school data).
+    card.render(
+      makeExplanation({
+        neighbourhood: {
+          gpWalkMins: 6,
+          hospitalWalkMins: 18,
+        },
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    const healthRow = container.querySelector(
+      '[data-neighbourhood-row="schools-health"]',
+    )!;
+    expect(healthRow.querySelector("dt")?.textContent).toBe("Health");
+    expect(healthRow.querySelector("dd")?.textContent).toBe(
+      "GP 6m \u00b7 Hospital 18m",
+    );
+
+    // School-only.
+    card.render(
+      makeExplanation({
+        neighbourhood: {
+          schoolWalkMins: 3,
+        },
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    const schoolRow = container.querySelector(
+      '[data-neighbourhood-row="schools-health"]',
+    )!;
+    expect(schoolRow.querySelector("dt")?.textContent).toBe("Schools");
+    expect(schoolRow.querySelector("dd")?.textContent).toBe("School (Good+) 3m");
+
+    card.dispose();
+  });
+
+  it("renders tram and river_bus mode tags, tooltips, and accessible CSS rules", async () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+
+    card.render(
+      makeExplanation({
+        legs: [
+          {
+            routeName: "Tram",
+            mode: "tram",
+            fromStop: "Wimbledon Tram",
+            toStop: "East Croydon",
+            durationMins: 24,
+            cancelRatePct: 1.5,
+            p90DelayMins: 4,
+          },
+          {
+            routeName: "RB1",
+            mode: "river_bus",
+            fromStop: "Greenwich Pier",
+            toStop: "Canary Wharf Pier",
+            durationMins: 11,
+            cancelRatePct: 2.0,
+            p90DelayMins: 5,
+          },
+        ],
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+
+    const tramTag = container.querySelector(".mode-tag--tram");
+    const riverTag = container.querySelector(".mode-tag--river_bus");
+    expect(tramTag?.textContent).toBe("Tram");
+    expect(riverTag?.textContent).toBe("River Bus");
+
+    const tooltips = Array.from(
+      container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
+    ).map((node) => node.title);
+    expect(tooltips).toEqual([
+      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+      "River Bus service delay profile; journey P90 can be lower when backup lines or routes exist",
+    ]);
+
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+    expect(stylesCss).toMatch(/\.mode-tag--tram\s*\{[^}]*rgba\(\s*132\s*,\s*184\s*,\s*23/i);
+    expect(stylesCss).toMatch(/\.mode-tag--river_bus\s*\{[^}]*rgba\(\s*0\s*,\s*160\s*,\s*226/i);
 
     card.dispose();
   });

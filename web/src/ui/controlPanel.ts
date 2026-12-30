@@ -852,7 +852,7 @@ export class ControlPanel {
     this.transitLinesToggleRow = document.createElement("label");
     this.transitLinesToggleRow.className = "transit-lines-toggle";
     this.transitLinesToggleRow.title =
-      "Overlay TfL Tube, DLR, Elizabeth line, and Overground lines";
+      "Overlay colour-coded transport lines and stations";
     this.transitLinesToggle = document.createElement("input");
     this.transitLinesToggle.type = "checkbox";
     this.transitLinesToggle.className = "transit-lines-toggle__input";
@@ -861,7 +861,7 @@ export class ControlPanel {
     });
     const transitLinesLabel = document.createElement("span");
     transitLinesLabel.className = "transit-lines-toggle__label";
-    transitLinesLabel.textContent = "Tube & DLR lines";
+    transitLinesLabel.textContent = "Transport lines";
     this.transitLinesToggleRow.append(
       this.transitLinesToggle,
       transitLinesLabel,

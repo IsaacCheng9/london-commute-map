@@ -622,6 +622,9 @@ describe("application routing and map interactions", () => {
     expect(snapshotCopy).toMatch(
       /Tube, Elizabeth line, Overground and DLR.* coarser line-level data/,
     );
+    expect(snapshotCopy).toMatch(
+      /Any Tram or River Bus legs use fixed mode-wide estimates/,
+    );
   });
 
   it("omits unknown station metadata and displays missing rent and price independently", async () => {
@@ -6961,6 +6964,9 @@ describe("station access mode and max access time app wiring", () => {
       '[data-mobile-chip="shortlist"]',
     ) as HTMLButtonElement;
     const compareChip = el('[data-mobile-chip="compare"]') as HTMLButtonElement;
+    expect(el('[data-mobile-chip="transit-lines"]').title).toBe(
+      "Toggle transport line overlay",
+    );
 
     expect(horizonChip.textContent).toContain("P90");
     expect(commuteChip.classList.contains("is-active")).toBe(true);

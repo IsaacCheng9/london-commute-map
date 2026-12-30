@@ -90,6 +90,8 @@ const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   overground: "Overground",
   dlr: "DLR",
   bus: "Bus",
+  tram: "Tram",
+  river_bus: "River",
 };
 
 function formatCommuteMinutes(value: number | null): string {
@@ -1037,7 +1039,8 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
-    // 3b. Neighbourhood rows: Park / Shop / Gym, Gigabit / Air (NO2), Soho / Heathrow.
+    // 3b. Neighbourhood rows: Park / Shop / Gym, School / GP /
+    // Hospital, Gigabit / Air (NO2), Soho / Heathrow.
     const hasAnyAmenities = entries.some(({ exp }) => {
       const nb = exp?.neighbourhood;
       return (
@@ -1080,6 +1083,56 @@ export class ComparisonPanel {
           const gym = formatAmenitySlot(nb.gymWalkMins);
           main.textContent = `${park} / ${shop} / ${gym}`;
           main.title = `Park ${park} \u00b7 Shop ${shop} \u00b7 Gym ${gym}`;
+        }
+        td.append(main);
+        tr.append(td);
+      }
+
+      tbody.append(tr);
+    }
+
+    const hasAnySchoolHealth = entries.some(({ exp }) => {
+      const nb = exp?.neighbourhood;
+      return (
+        nb !== undefined &&
+        (nb.schoolWalkMins !== undefined ||
+          nb.gpWalkMins !== undefined ||
+          nb.hospitalWalkMins !== undefined)
+      );
+    });
+    if (hasAnySchoolHealth) {
+      const tr = document.createElement("tr");
+      tr.dataset.metric = "school-health";
+      const labelTh = document.createElement("th");
+      labelTh.scope = "row";
+      labelTh.className = "comparison-table__label";
+      labelTh.textContent = "School / GP / Hospital";
+      tr.append(labelTh);
+
+      for (const { exp, cell } of entries) {
+        const td = document.createElement("td");
+        td.className = "comparison-cell";
+        const main = document.createElement("span");
+        main.className = "comparison-cell__value";
+        const nb = exp?.neighbourhood;
+        const hasData =
+          nb !== undefined &&
+          (nb.schoolWalkMins !== undefined ||
+            nb.gpWalkMins !== undefined ||
+            nb.hospitalWalkMins !== undefined);
+        if (!exp) {
+          main.textContent =
+            cell !== undefined || view.loading ? "\u2026" : "Unavailable";
+          main.classList.add("is-muted");
+        } else if (!hasData) {
+          main.textContent = "\u2014";
+          main.classList.add("is-muted");
+        } else {
+          const school = formatAmenitySlot(nb.schoolWalkMins);
+          const gp = formatAmenitySlot(nb.gpWalkMins);
+          const hospital = formatAmenitySlot(nb.hospitalWalkMins);
+          main.textContent = `${school} / ${gp} / ${hospital}`;
+          main.title = `School (Good+) ${school} \u00b7 GP ${gp} \u00b7 Hospital ${hospital}`;
         }
         td.append(main);
         tr.append(td);
