@@ -2351,9 +2351,9 @@ def test_snapshot_format_version_v3_default_and_older_opt_in(
     assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
 
     # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v3.
-    v2_default_path = tmp_path / "default_v2.bin"
+    v3_default_path = tmp_path / "default_v3.bin"
     build_neighbourhood_snapshot(
-        out_path=v2_default_path,
+        out_path=v3_default_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
@@ -2361,17 +2361,17 @@ def test_snapshot_format_version_v3_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v2_exp_bytes = v2_default_path.read_bytes()
+    v3_default_bytes = v3_default_path.read_bytes()
     _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
-        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v2_exp_bytes, 0)
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v3_default_bytes, 0)
     )
     assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V3
-    assert len(v2_exp_bytes) == (
+    assert len(v3_default_bytes) == (
         NEIGHBOURHOOD_HEADER_SIZE
         + num_hexes_exp * NEIGHBOURHOOD_BYTES_PER_HEX
         + str_bytes_exp
     )
-    assert parse_neighbourhood_binary(v2_exp_bytes).num_hexes == 1
+    assert parse_neighbourhood_binary(v3_default_bytes).num_hexes == 1
 
     # 3. Supplying ofsted_source also emits LCMN v3.
     v3_ofsted_path = tmp_path / "ofsted_v3.bin"
@@ -2603,15 +2603,13 @@ def test_ofsted_outstanding_rules(
         ("Secondary", "11", False, True),
         ("Secondary", "9", False, True),
         ("Secondary", "NULL", False, True),
+        ("Secondary", "", False, True),
         # All-through schools, which Ofsted files under Secondary.
         ("Secondary", "4", True, True),
         ("Secondary", "7", True, True),
-        ("All-through", "", True, True),
         # Sixth forms take nobody of secondary starting age.
         ("Secondary", "16", False, False),
         ("16 plus", "16", False, False),
-        ("Middle deemed primary", "5", True, False),
-        ("Middle deemed secondary", "9", False, True),
         ("Nursery", "3", False, False),
         ("Special", "4", False, False),
         ("Alternative provision", "11", False, False),
@@ -2633,7 +2631,7 @@ def test_ofsted_school_types(
 
 
 def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> None:
-    """Fill each v3 column from its own schools, and blank it without phases."""
+    """Fill each v3 column from its own schools, and blank it without types."""
     to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
     rows = [
         # Good primary, Outstanding secondary, and Outstanding primary, each
@@ -2643,11 +2641,13 @@ def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> No
         ("Primary", 51.4818, "1"),
         ("Secondary", 51.4818, "2"),
     ]
-    header = "Ofsted phase,Easting,Northing,Overall effectiveness\n"
+    header = (
+        "Ofsted phase,Statutory lowest age,Easting,Northing,Overall effectiveness\n"
+    )
     body = ""
     for phase, lat, rating in rows:
         x, y = to_osgb.transform(-0.1384, lat)
-        body += f"{phase},{x:.1f},{y:.1f},{rating}\n"
+        body += f"{phase},,{x:.1f},{y:.1f},{rating}\n"
     path = tmp_path / "schools.csv"
     path.write_text(header + body, encoding="utf-8")
 
@@ -2673,17 +2673,15 @@ def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> No
     assert table.school_good_secondary_walk_mins == (middle,)
     assert table.school_outstanding_secondary_walk_mins == (middle,)
 
-    # Without phases, ratings still work and types stay blank.
-    path.write_text(
-        header.replace("Ofsted phase", "Notes") + body.replace("Primary", "x"),
-        encoding="utf-8",
-    )
-    untyped = _build()
-    assert untyped.school_walk_mins == (near,)
-    assert untyped.school_outstanding_walk_mins == (middle,)
-    for name, (_outstanding_only, school_type) in _SCHOOL_V3_COLUMNS.items():
-        if school_type is not None:
-            assert getattr(untyped, name) == (NO_DATA_U8,)
+    # Without phases or ages, ratings still work and types stay blank.
+    for missing in ("Ofsted phase", "Statutory lowest age"):
+        path.write_text(header.replace(missing, "Notes") + body, encoding="utf-8")
+        untyped = _build()
+        assert untyped.school_walk_mins == (near,)
+        assert untyped.school_outstanding_walk_mins == (middle,)
+        for name, (_outstanding_only, school_type) in _SCHOOL_V3_COLUMNS.items():
+            if school_type is not None:
+                assert getattr(untyped, name) == (NO_DATA_U8,), missing
 
 
 def test_ofsted_cp1252_unjudged_and_remote_cache_paths(tmp_path: Path) -> None:

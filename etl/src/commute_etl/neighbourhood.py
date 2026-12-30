@@ -289,12 +289,6 @@ _OFSTED_UNGRADED_GOOD_PREFIXES: tuple[str, ...] = (
 _OFSTED_OUTSTANDING_VALUES: frozenset[str] = frozenset(
     {"1", "outstanding", "exceptional"}
 )
-_OFSTED_PRIMARY_PHASES: frozenset[str] = frozenset(
-    {"primary", "middle deemed primary", "all-through"}
-)
-_OFSTED_SECONDARY_PHASES: frozenset[str] = frozenset(
-    {"secondary", "middle deemed secondary", "all-through"}
-)
 # Ofsted files all-through schools and sixth forms under Secondary, so use the
 # youngest age to tell them apart. Junior schools start at 7.
 _MAX_PRIMARY_START_AGE = 7
@@ -1685,12 +1679,15 @@ def _parse_ofsted_csv_file(
             northing_idx = _find_norm_col(norm_row, ("northing", "y"))
             postcode_idx = _find_norm_col(norm_row, ("postcode", "pcds", "pcd"))
             phase_idx = _find_norm_col(
-                norm_row,
-                ("ofsted phase", "ofsted_phase", "phase", "phase of education"),
+                norm_row, ("ofsted phase", "ofsted_phase", "phase")
             )
             min_age_idx = _find_norm_col(
                 norm_row, ("statutory lowest age", "statutory_lowest_age")
             )
+            # Ignore the phase without ages, because Secondary alone cannot
+            # tell all-through schools and sixth forms from the rest.
+            if min_age_idx is None:
+                phase_idx = None
 
             has_rating = any(
                 idx is not None
@@ -1760,12 +1757,12 @@ def _parse_ofsted_csv_file(
             min_age = (
                 int(raw_age) if raw_age.isdecimal() else _USUAL_SECONDARY_START_AGE
             )
-            secondary = phase in _OFSTED_SECONDARY_PHASES
+            secondary = phase == "secondary"
             school = OfstedSchool(
                 math.nan,
                 math.nan,
                 outstanding=_is_ofsted_outstanding(*judgements),
-                primary=phase in _OFSTED_PRIMARY_PHASES
+                primary=phase == "primary"
                 or (secondary and min_age <= _MAX_PRIMARY_START_AGE),
                 secondary=secondary and min_age < _SIXTH_FORM_START_AGE,
             )
@@ -1858,7 +1855,8 @@ def load_ofsted_schools(
     against ONSPD London postcodes. Type comes from `Ofsted phase`: middle
     schools follow the phase Ofsted gives them, all-through schools count as
     both primary and secondary, and nursery, special, 16-plus, and alternative
-    provision count as neither. Files without a phase column set neither.
+    provision count as neither. Files without both the phase and `Statutory
+    lowest age` columns set neither.
 
     Args:
         source: Local Ofsted CSV path or HTTP(S) URL.

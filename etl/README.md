@@ -261,7 +261,7 @@ uv run commute-etl neighbourhood build \
 - `--onspd-path` enables borough, outcode, council tax (`--council-tax-source`, defaulting to MHCLG Table 10) and broadband (`--broadband-coverage-source`, defaulting to Ofcom Connected Nations, plus optional `--broadband-performance-source`). When omitted, those layers are skipped and only OSM amenities (`--osm-path`), optional Ofsted schools (`--ofsted-csv`, if coordinates are embedded) and Defra PCM air quality (`--no2-source` / `--pm25-source`) are populated.
 - `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest school for two minimum ratings (Good or better, and Outstanding only) and three types (any, primary and secondary). See [school ratings and types](#school-ratings-and-types).
 - `--format-version` defaults to `3` (`LCMN` v3); pass `2` or `1` to emit an older 27-byte/hex or 24-byte/hex file. A website deployed before v3 support can't read v3 files, so deploy the website first.
-- `LCMN` v3 stores a 16-byte header (`<4sHHII`), 32 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 5 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary and Outstanding secondary) and a UTF-8 string table.
+- `LCMN` v3 stores a 16-byte header (`<4sHHII`), 32 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, OSM GP surgery/general clinic and OSM hospital walk minutes with `255` = no data; and then the 5 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary and Outstanding secondary) and a UTF-8 string table. In the school columns, `255` means none within 5 km, unless the whole column is `255`, which means the source could not answer.
 
 ### School Ratings and Types
 
@@ -285,7 +285,7 @@ Types follow the `Ofsted phase` column:
 - Infant, junior and first schools are primary, and middle schools follow the phase Ofsted gives them
 - All-through schools count as both primary and secondary. Ofsted files them under Secondary, so `Statutory lowest age` (7 or under) identifies them
 - Nursery, special and alternative provision schools, and sixth forms that start at 16, only count towards any type
-- Files without a phase column still build, with the primary and secondary columns left blank
+- Files without both the phase and `Statutory lowest age` columns still build, with the primary and secondary columns left blank
 
 ## Packaging and Publishing Snapshots
 
