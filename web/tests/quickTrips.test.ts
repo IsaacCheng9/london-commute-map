@@ -299,10 +299,11 @@ describe("quick trips in the app", () => {
     await Promise.resolve();
   }
 
-  /** Answer every waiting request, returning the request types seen. */
-  async function answerAll(): Promise<string[]> {
+  /** Answer waiting requests up to a given type, returning the types seen. */
+  async function answerAll(stopAt?: WorkerRequest["type"]): Promise<string[]> {
     const seen: string[] = [];
-    for (let request = requests.shift(); request; request = requests.shift()) {
+    while (requests.length > 0 && requests[0]!.type !== stopAt) {
+      const request = requests.shift()!;
       seen.push(request.type);
       if (request.type === "INIT") {
         const { requestId } = request;
@@ -584,6 +585,80 @@ describe("quick trips in the app", () => {
     const time = expect.stringMatching(/^\d+m$/);
     expect(await answerAll()).toEqual([]);
     expect(tableRows()).toEqual([["Office (P90)", time, time]]);
+  });
+
+  it("keeps the buttons that a click can press to commit a rename", async () => {
+    const search = serializeUrlState(withPlaces(mum));
+    await start(`${search}&cmp=${hexA},${hexB}`);
+    const buttons = () =>
+      all(".comparison-table button, .comparison-table a, .shortlist-row");
+    const before = buttons();
+    expect(all(".comparison-table button")).toHaveLength(4);
+    expect(all(".shortlist-row").length).toBeGreaterThan(0);
+    const metrics = () =>
+      all(".comparison-table tr").map((row) => row.dataset.metric);
+    const order = metrics();
+
+    rename(0, "Home");
+    const after = buttons();
+    expect(after).toHaveLength(before.length);
+    after.forEach((button, i) => expect(button).toBe(before[i]));
+    expect(tableRows().map(([label]) => label)).toEqual(["Home (P90)"]);
+    expect(metrics()).toEqual(order);
+
+    // Adding a place and receiving its time leaves them alone too.
+    addPlace("Victoria");
+    expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
+    expect(tableRows()[1]![1]).toMatch(/^\d+m$/);
+    buttons().forEach((button, i) => expect(button).toBe(before[i]));
+  });
+
+  it("keeps the commute details when timing a place fails", async () => {
+    await start(`?hex=${hexA}&cmp=${hexA},${hexB}`);
+    const commutes = el(".comparison-row--p90").textContent;
+    addPlace("Victoria");
+    const [failed] = requests.splice(0);
+    // An error the app does not catch also fails the whole Vitest run.
+    await reply({
+      type: "ERROR",
+      requestId: (failed as { requestId: number }).requestId,
+      message: "Routing failed",
+    });
+    expect(el(".comparison-row--p90").textContent).toBe(commutes);
+    // The next edit tries again.
+    addPlace("Bank");
+    expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
+    expect(tableRows()).toHaveLength(2);
+  });
+
+  it("times a place added while a compared area was loading", async () => {
+    await start(`?cmp=${hexA}`);
+    el(".comparison-toggle").click();
+    el('[data-access-mode="cycle"]').click();
+    await answerAll("EXPLAIN_HEX");
+    addPlace("Victoria");
+    expect(await answerAll()).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
+    expect(tableRows()).toEqual([
+      ["Victoria (P90)", expect.stringMatching(/^\d+m$/)],
+    ]);
+  });
+
+  it("refuses to add a place too far from London", async () => {
+    await start();
+    const result = { postcode: "M1 1AE", latitude: 53.48, longitude: -2.24 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ status: 200, result })),
+    );
+    addButton().click();
+    const input = el<HTMLInputElement>(".search-input");
+    input.value = "M1 1AE";
+    input.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => el(".search-result__main").click());
+    expect(names()).toEqual([]);
+    expect(el(".search-feedback").textContent).toBe(
+      "M1 1AE is too far from London to add.",
+    );
   });
 
   it.each(["rename", "remove"])(

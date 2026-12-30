@@ -67,6 +67,7 @@ export interface ComparisonPanelViewState {
   readonly mapPickActive?: boolean;
   readonly loading: boolean;
   readonly engineSource: EngineSource;
+  readonly quickTripsOnly?: boolean;
 }
 
 export interface ComparisonModePill {
@@ -1461,6 +1462,14 @@ export class ComparisonPanel {
     }
 
     table.append(tbody);
+    const access = this.tableWrapEl.querySelector('[data-metric="access"]');
+    if (view.quickTripsOnly && access) {
+      // Keep the buttons in place, so a click that commits a rename lands.
+      const rows = '[data-metric="quick-trip-place"]';
+      this.tableWrapEl.querySelectorAll(rows).forEach((row) => row.remove());
+      access.before(...tbody.querySelectorAll(rows));
+      return;
+    }
     // Refocus this row's explanation once it is back, open only if it was before.
     const active = document.activeElement;
     const metric = active?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;

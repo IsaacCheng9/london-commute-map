@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getOfficeHub, hubToPinInput, type IsochroneResponse, type WorkerRequest, type WorkerResponse } from "../src/worker/types";
 import {
   LatestWinsSequencer,
@@ -292,5 +292,23 @@ describe("RouterWorkerClient", () => {
     }
 
     client.dispose();
+  });
+
+  it("rejects a quick trips request when the worker reports an error", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const settled = vi.fn();
+    client
+      .quickTrips({
+        h3Indexes: [],
+        places: [],
+        accessMode: "walk",
+        maxAccessMins: 30,
+        includeBuses: true,
+      })
+      .catch(settled);
+    port.emit({ type: "ERROR", requestId: 1, message: "Routing failed" });
+    await Promise.resolve();
+    expect(settled).toHaveBeenCalledWith(new Error("Routing failed"));
   });
 });

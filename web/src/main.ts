@@ -1082,7 +1082,8 @@ function bootstrap(): void {
   function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
     setState({ quickTripPlaces });
     refreshShownQuickTrips();
-    refreshControlPanel();
+    refreshFilterControls();
+    refreshComparisonPanel(true);
     void refreshQuickTrips();
   }
 
@@ -1155,7 +1156,7 @@ function bootstrap(): void {
         ),
       });
       refreshShownQuickTrips();
-      refreshComparisonPanel();
+      refreshComparisonPanel(true);
     } catch {
       // Keep the commute details, which do not depend on quick trips.
     }
@@ -1580,7 +1581,7 @@ function bootstrap(): void {
     });
   }
 
-  function refreshComparisonPanel(): void {
+  function refreshComparisonPanel(quickTripsOnly = false): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = state.comparedHexIds.length > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
@@ -1616,10 +1617,11 @@ function bootstrap(): void {
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
+      quickTripsOnly,
     });
   }
 
-  function refreshControlPanel(): void {
+  function refreshFilterControls(): void {
     const summary = computeReachabilitySummary(
       state.cells,
       state.mode,
@@ -1630,6 +1632,10 @@ function bootstrap(): void {
       state.hasCrime,
     );
     controlPanel.update(state, summary);
+  }
+
+  function refreshControlPanel(): void {
+    refreshFilterControls();
     bannerHost.classList.toggle(
       "app-shell--inspector-open",
       state.selectedHexId !== null,
