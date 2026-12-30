@@ -707,6 +707,7 @@ describe("TflStatusControl", () => {
     }
     document.body.innerHTML = "";
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("renders All good and disrupted pill states, popover rows, timestamp, and Refresh", () => {
@@ -825,7 +826,17 @@ describe("TflStatusControl", () => {
     expect(document.activeElement).toBe(refreshBtn);
     refreshBtn.click();
     expect(onRefresh).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
+  });
+
+  it("clears the Refresh cooldown timer on dispose", () => {
+    vi.useFakeTimers();
+    const { control } = mountControl();
+    const timersBefore = vi.getTimerCount();
+    control.setLoading(true);
+    control.setLoading(false);
+    expect(vi.getTimerCount()).toBe(timersBefore + 1);
+    control.dispose();
+    expect(vi.getTimerCount()).toBe(timersBefore);
   });
 
   it("closes on Escape restoring focus to pill without bubbling, and closes on outside click", () => {

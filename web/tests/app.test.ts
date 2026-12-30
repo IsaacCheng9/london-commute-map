@@ -7943,7 +7943,6 @@ describe("live TfL disruption status integration", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
-    vi.useRealTimers();
   });
 
   it("skips live TfL status fetches completely in demo mode", async () => {
