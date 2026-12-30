@@ -242,6 +242,7 @@ def test_a_missing_or_broken_list_stops_the_build(
 @pytest.mark.parametrize(
     ("which", "minimum", "parse"),
     [
+        ("practices", "MIN_GP_LINES", nhs.parse_gp_practices),
         ("practices", "MIN_GP_PRACTICES", nhs.parse_gp_practices),
         ("branches", "MIN_GP_BRANCHES", nhs.parse_gp_branches),
         ("hospitals", "MIN_HOSPITALS", nhs.parse_hospitals),
@@ -256,5 +257,5 @@ def test_a_list_shorter_than_usual_is_rejected(
 ) -> None:
     """Refuse a cut-off list, which would hide real places."""
     monkeypatch.setattr(nhs, minimum, 2)
-    with pytest.raises(ValueError, match="1 usable rows, not 2 or more"):
+    with pytest.raises(ValueError, match="1 rows, not 2 or more"):
         parse(getattr(nhs_files, which))

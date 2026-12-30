@@ -77,6 +77,11 @@ def nhs_files(
     monkeypatch.setattr(neighbourhood, "GP_PRACTICES_URL", files.practices)
     monkeypatch.setattr(neighbourhood, "GP_BRANCHES_URL", files.branches)
     monkeypatch.setattr(neighbourhood, "HOSPITALS_URL", files.hospitals)
-    for minimum in ("MIN_GP_PRACTICES", "MIN_GP_BRANCHES", "MIN_HOSPITALS"):
+    for minimum in (
+        "MIN_GP_LINES",
+        "MIN_GP_PRACTICES",
+        "MIN_GP_BRANCHES",
+        "MIN_HOSPITALS",
+    ):
         monkeypatch.setattr(nhs, minimum, 1)
     return files

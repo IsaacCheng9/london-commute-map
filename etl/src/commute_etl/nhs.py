@@ -33,6 +33,9 @@ HOSPITALS_URL = (
 MIN_GP_PRACTICES = 6_200
 MIN_GP_BRANCHES = 2_400
 MIN_HOSPITALS = 555
+# Count every line of the GP list too, out of 15,927. Its later part is mostly
+# closed and other services, so a cut-off list can keep enough practices.
+MIN_GP_LINES = 15_100
 
 # The ODS code list gives RO76 to GP practices. Other codes cover out-of-hours
 # services, walk-in centres, prisons and so on.
@@ -164,7 +167,7 @@ def _read_rows(path: Path, encoding: str, width: int) -> Iterator[list[str]]:
 
 def _require(count: int, minimum: int, label: str) -> None:
     if count < minimum:
-        raise ValueError(f"{label} has {count} usable rows, not {minimum} or more")
+        raise ValueError(f"{label} has {count} rows, not {minimum} or more")
 
 
 def parse_gp_practices(path: Path) -> dict[str, tuple[str, str]]:
@@ -176,9 +179,11 @@ def parse_gp_practices(path: Path) -> dict[str, tuple[str, str]]:
     Raises:
         ValueError: If the list is shorter than usual.
     """
+    rows = list(_read_rows(path, "utf-8-sig", 26))
+    _require(len(rows), MIN_GP_LINES, "GP practice list")
     practices = {
         row[0]: (normalize_postcode(row[9]), nhs_name(row[1]))
-        for row in _read_rows(path, "utf-8-sig", 26)
+        for row in rows
         if row[12] == "ACTIVE"
         and _GP_PRACTICE_ROLE in row[25].split("|")
         and row[0] not in _RESTRICTED_GP_CODES
@@ -217,7 +222,7 @@ def parse_hospitals(path: Path) -> dict[str, str]:
         path: Site data from the NHS Estates Returns Information Collection.
 
     Raises:
-        ValueError: If columns are missing or the list is far too short.
+        ValueError: If columns are missing or the list is shorter than usual.
     """
     rows = _read_rows(path, "cp1252", 13)
     header = next((row for row in rows if "Site Type" in row), None)
