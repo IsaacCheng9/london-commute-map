@@ -3455,16 +3455,59 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     const searchInput = el(".search-input") as HTMLInputElement;
-    searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
-    await vi.advanceTimersByTimeAsync(220);
-    el(".search-result__main").click();
-
+    const search = async () => {
+      searchInput.value = "SE15 4QN";
+      searchInput.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(220);
+      el(".search-result__main").click();
+    };
+    await search();
     expect(el(".search-feedback").textContent).toBe(
       "No reachable station within a 15-minute walk of SE15 4QN.",
     );
     expect(requests).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
+
+    // With a limit on changes, a nearby station may only lack a direct route.
+    const changesMenu = el("#max-changes-select") as HTMLSelectElement;
+    changesMenu.value = "0";
+    changesMenu.dispatchEvent(new Event("change"));
+    const directIso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(directIso.payload),
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+    await search();
+    expect(el(".search-feedback").textContent).toBe(
+      "No station within a 15-minute walk of SE15 4QN has a direct route.",
+    );
+    expect(requests).toHaveLength(0);
+    expect(el("#inspector-card").hidden).toBe(true);
+
+    // With two workplaces, it may have one to either of them.
+    const coupleToggle = el(".couple-toggle input") as HTMLInputElement;
+    const toggleCouple = async () => {
+      coupleToggle.click();
+      const iso = next("COMPUTE_ISOCHRONE");
+      await reply({
+        type: "ISOCHRONE_RESULT",
+        payload: {
+          ...engine.computeIsochrone(iso.payload),
+          engineSource: "wasm",
+          cells: [nullCell],
+        },
+      });
+    };
+    await toggleCouple();
+    await search();
+    expect(el(".search-feedback").textContent).toBe(
+      "No station within a 15-minute walk of SE15 4QN has a direct route to both workplaces.",
+    );
+    await toggleCouple();
 
     // At maxAccessMins = 30, a present cell with null duration still opens the inspector.
     slider.value = "30";
@@ -3478,11 +3521,7 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
-
-    searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
-    await vi.advanceTimersByTimeAsync(220);
-    el(".search-result__main").click();
+    await search();
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(searchedHex);
@@ -3869,12 +3908,31 @@ describe("station access mode and max access time app wiring", () => {
       explanation: railExplanation,
     });
 
-    // Clicking Reset restores includeBuses: true and removes buses=0 from the URL.
+    // Limiting changes routes the map and the open area again, and is shared.
+    const changesMenu = el("#max-changes-select") as HTMLSelectElement;
+    changesMenu.value = "1";
+    changesMenu.dispatchEvent(new Event("change"));
+    expect(window.location.search).toContain("changes=1");
+    const limitedIsoReq = next("COMPUTE_ISOCHRONE");
+    expect(limitedIsoReq.payload.maxChanges).toBe(1);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railResult,
+        requestId: limitedIsoReq.payload.requestId,
+        engineSource: "wasm",
+      },
+    });
+    expect(next("EXPLAIN_HEX").maxChanges).toBe(1);
+
+    // Clicking Reset restores both settings and removes them from the URL.
     el(".header-action-btn--reset").click();
     expect(busInput.checked).toBe(true);
+    expect(changesMenu.value).toBe("");
     expect(window.location.search).toBe("");
     const resetIsoReq = next("COMPUTE_ISOCHRONE");
     expect(resetIsoReq.payload.includeBuses).toBe(true);
+    expect(resetIsoReq.payload.maxChanges).toBeNull();
   });
 
   it("hides Include buses without recomputing on BUSES_READY(false) and respects ?buses=0 on startup", async () => {
@@ -9348,6 +9406,38 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", hexes);
     await answer();
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
+  });
+
+  it("uses the limit on changes in the comparison, Top areas and Copy MD", async () => {
+    const hexes = [h3Index, secondH3Index];
+    window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", hexes);
+    for (const id of hexes) {
+      const request = next("EXPLAIN_HEX");
+      expect([request.h3Index, request.maxChanges]).toEqual([id, 1]);
+      const { mode, trip, pinA, pinB } = request;
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: request.requestId,
+        explanation: engine.explainHex(id, mode, trip, pinA, pinB),
+      });
+    }
+
+    expect(el(".shortlist-drawer__subtitle").textContent).toContain(
+      "Up to 1 change",
+    );
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    el('[data-shortlist-export="markdown"]').click();
+    expect(writeText.mock.calls[0]![0].split("\n")[0]).toContain(
+      "Up to 1 change",
+    );
   });
 
   it("applies a saved Saturday search, then restores the kind of day before it", async () => {

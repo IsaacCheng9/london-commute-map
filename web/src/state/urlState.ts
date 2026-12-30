@@ -19,6 +19,7 @@ import { isWithinLondonBounds } from "../ui/search";
 import {
   ACCESS_MODES,
   EVENING_DEPART_OPTIONS,
+  MAX_CHANGES_OPTIONS,
   MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
@@ -532,7 +533,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm sat cutoff access walk buses rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
+  ..."mode trip am pm sat cutoff access walk changes buses rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
     " ",
   ),
 ];
@@ -576,6 +577,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MIN_ACCESS_MINS,
     maxAccessMinsFor(accessMode ?? base.accessMode),
   );
+  const changes = params.get("changes");
+  const maxChanges = MAX_CHANGES_OPTIONS.find((n) => String(n) === changes);
   const includeBuses = parseBooleanFlag(params.get("buses"));
   const maxRentGbp = parseClampedInt(
     params.get("rent"),
@@ -609,6 +612,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     accessMode: accessMode ?? base.accessMode,
     maxAccessMins: maxAccessMins ?? base.maxAccessMins,
+    maxChanges: maxChanges ?? base.maxChanges,
     includeBuses: includeBuses ?? base.includeBuses,
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
@@ -686,6 +690,10 @@ export function serializeUrlState(state: AppState): string {
   );
   if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
     parts.push(`walk=${maxAccess}`);
+  }
+
+  if (state.maxChanges !== null) {
+    parts.push(`changes=${state.maxChanges}`);
   }
 
   if (!state.includeBuses) {

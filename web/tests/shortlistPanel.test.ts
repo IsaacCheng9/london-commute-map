@@ -49,6 +49,7 @@ function makeViewState(
     mode: "p90",
     satLateDepartMins: 1410,
     maxCutoffMins: 60,
+    maxChanges: null,
     maxRentGbp: null,
     rentBedrooms: "1bed",
     coupleMode: false,
@@ -1553,6 +1554,10 @@ describe("ShortlistPanel", () => {
 
     panel.update(makeViewState({ cells: sampleCells(), coupleMode: true }));
     expect(subtitle.textContent).toContain("Both pins");
+    expect(subtitle.textContent).not.toContain("change");
+
+    panel.update(makeViewState({ cells: sampleCells(), maxChanges: 1 }));
+    expect(subtitle.textContent).toContain("Up to 1 change");
 
     panel.dispose();
   });

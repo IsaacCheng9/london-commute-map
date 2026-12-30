@@ -3469,6 +3469,22 @@ select:focus-visible {
     display: none;
   }
 
+  /* Shorten the workplace before the settings, keeping the space between. */
+  .mobile-toggle-summary {
+    display: flex;
+  }
+
+  .mobile-toggle-summary > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+
+  .mobile-toggle-summary > :last-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
   .mobile-handle {
     width: 40px;
     height: 4px;

@@ -5,6 +5,7 @@ import type {
   HexExplanation,
   IsochroneRequest,
   IsochroneResponse,
+  MaxChanges,
   PinInput,
   QuickCheckTrips,
   ReliabilityMode,
@@ -202,6 +203,7 @@ export class RouterWorkerClient {
     readonly satLateDepartMins?: number;
     readonly accessMode?: AccessMode;
     readonly maxAccessMins?: number;
+    readonly maxChanges: MaxChanges;
     readonly includeBuses?: boolean;
     readonly quickTripPlaces?: readonly PinInput[];
   }): Promise<HexExplanation> {

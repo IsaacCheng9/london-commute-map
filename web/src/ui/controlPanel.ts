@@ -35,6 +35,7 @@ import {
   ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
+  MAX_CHANGES_OPTIONS,
   MIN_ACCESS_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
@@ -47,6 +48,7 @@ import {
   formatRentBedroomShortLabel,
   maxAccessMinsFor,
   type AccessMode,
+  type MaxChanges,
   type OfficeHub,
   type PinInput,
   type ReliabilityMode,
@@ -122,17 +124,23 @@ const TRIP_OPTIONS: readonly (readonly [WeekdayTrip | "sat_late", string])[] = [
   ["sat_late", "Home late on Saturday"],
 ];
 
-function formatMobileSummary(state: AppState): string {
-  const workplace = state.coupleMode
-    ? "2 workplaces"
-    : state.pinA.label.trim() || "Workplace";
+/** Return the workplace, which shortens first on phones, and the settings. */
+function formatMobileSummary(state: AppState): [string, string] {
+  // End with the dot, so that it goes too when there is no room for the name.
+  const workplace = `${
+    state.coupleMode ? "2 workplaces" : state.pinA.label.trim() || "Workplace"
+  } \u00b7`;
   const horizon = formatReliabilityLabel(state.mode, state);
-  const base = `${workplace} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
+  // Keep this short and first, so that phones never cut it off.
+  const changes = { 0: "Direct", 1: "\u22641 change", 2: "\u22642 changes" };
+  const limit =
+    state.maxChanges === null ? "" : `${changes[state.maxChanges]} \u00b7 `;
+  const base = ` ${limit}${horizon} \u00b7 ${state.maxCutoffMins}m`;
   const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
   const maxAccessChanged =
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins;
   if (!accessChanged && !maxAccessChanged) {
-    return base;
+    return [workplace, base];
   }
   if (maxAccessChanged) {
     const unit =
@@ -141,10 +149,10 @@ function formatMobileSummary(state: AppState): string {
         : state.accessMode === "both"
           ? "walk/cycle"
           : "walk";
-    return `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`;
+    return [workplace, `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`];
   }
   const modeLabel = state.accessMode === "cycle" ? "Cycle" : "Walk/Cycle";
-  return `${base} \u00b7 ${modeLabel}`;
+  return [workplace, `${base} \u00b7 ${modeLabel}`];
 }
 
 function findTouchById(
@@ -172,6 +180,7 @@ function countMoreOptions(state: AppState): number {
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
+    state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
     state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
     state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines,
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode,
@@ -237,6 +246,7 @@ export interface ControlPanelHandlers {
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
+  readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
   readonly onToggleIncludeBuses: (enabled: boolean) => void;
   readonly onToggleTransitLines: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
@@ -330,6 +340,7 @@ export class ControlPanel {
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
 
+  private readonly maxChangesSelect: HTMLSelectElement;
   private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
   private readonly maxAccessLabelEl: HTMLLabelElement;
   private readonly maxAccessSlider: HTMLInputElement;
@@ -399,7 +410,7 @@ export class ControlPanel {
 
     this.mobileSummaryEl = document.createElement("span");
     this.mobileSummaryEl.className = "mobile-toggle-summary";
-    this.mobileSummaryEl.textContent = formatMobileSummary(DEFAULT_APP_STATE);
+    this.mobileSummaryEl.innerHTML = "<span></span><span></span>";
 
     // Show the home settings too where the folded bar has room for them.
     this.homeSummaryEl = document.createElement("span");
@@ -885,6 +896,30 @@ export class ControlPanel {
     }
     accessRow.append(accessModeLabel, accessModeGroup);
 
+    const changesRow = document.createElement("div");
+    changesRow.className = "inline-control-row";
+    const changesLabel = document.createElement("label");
+    changesLabel.className = "inline-control-row__label";
+    changesLabel.htmlFor = "max-changes-select";
+    changesLabel.textContent = "Changes";
+    changesRow.title = "Most changes on each commute";
+    this.maxChangesSelect = document.createElement("select");
+    this.maxChangesSelect.id = changesLabel.htmlFor;
+    this.maxChangesSelect.className = "time-row__select time-row__trip-select";
+    this.maxChangesSelect.append(
+      new Option("Any", ""),
+      ...MAX_CHANGES_OPTIONS.map(
+        (n) => new Option(n === 0 ? "Direct only" : `Up to ${n}`, String(n)),
+      ),
+    );
+    this.maxChangesSelect.addEventListener("change", () => {
+      const { value } = this.maxChangesSelect;
+      this.handlers.onMaxChangesChange?.(
+        MAX_CHANGES_OPTIONS.find((n) => String(n) === value) ?? null,
+      );
+    });
+    changesRow.append(changesLabel, this.maxChangesSelect);
+
     const togglesRow = document.createElement("div");
     togglesRow.className = "panel-toggles-row";
 
@@ -1047,6 +1082,7 @@ export class ControlPanel {
           this.quickTrips.root,
           accessRow,
           maxAccessField,
+          changesRow,
           togglesRow,
           this.areaLimits.root,
           overlayRow,
@@ -1287,7 +1323,9 @@ export class ControlPanel {
       this.toggleLabelEl.textContent = "Filters";
       this.sheetToggleBtn.removeAttribute("aria-label");
     }
-    this.mobileSummaryEl.textContent = formatMobileSummary(state);
+    formatMobileSummary(state).forEach((text, index) => {
+      this.mobileSummaryEl.children[index]!.textContent = text;
+    });
     this.homeSummaryEl.textContent = `\u00a0\u00b7 ${formatRentBedroomShortLabel(state.rentBedrooms)}${
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP
         ? ` \u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}`
@@ -1493,6 +1531,8 @@ export class ControlPanel {
     this.maxAccessSlider.max = String(maxAccessMinsFor(state.accessMode));
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
+
+    this.maxChangesSelect.value = String(state.maxChanges ?? "");
 
     this.busToggleRow.hidden = !state.hasBuses;
     this.busToggle.checked = state.includeBuses;

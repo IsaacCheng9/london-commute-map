@@ -29,6 +29,21 @@ enum ResolvedAccess<'a> {
     },
 }
 
+/// Convert an optional limit on changes into RAPTOR rounds, one per ride.
+///
+/// Reject limits above the engine's default, which would allow longer
+/// journeys than having no limit at all.
+fn resolve_max_rounds(max_changes: Option<u8>) -> Result<u8, String> {
+    match max_changes {
+        None => Ok(DEFAULT_MAX_ROUNDS),
+        Some(changes) if changes < DEFAULT_MAX_ROUNDS => Ok(changes + 1),
+        Some(changes) => Err(format!(
+            "max_changes {changes} exceeds maximum {}",
+            DEFAULT_MAX_ROUNDS - 1
+        )),
+    }
+}
+
 /// Stateful WebAssembly router holding decoded binary snapshots in linear memory.
 #[wasm_bindgen]
 pub struct WasmRouter {
@@ -145,8 +160,8 @@ impl WasmRouter {
         }
     }
 
-    /// Run a single-pin Monte Carlo isochrone query with custom access mode and
-    /// maximum access-time cutoff.
+    /// Run a single-pin Monte Carlo isochrone query with custom access mode,
+    /// maximum access-time cutoff, and optional limit on changes.
     pub fn compute_isochrone_with_access(
         &self,
         target_stop_id: u16,
@@ -157,6 +172,7 @@ impl WasmRouter {
         seed: u64,
         access_mode: u8,
         max_access_mins: u8,
+        max_changes: Option<u8>,
     ) -> Result<MonteCarloHexResult, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
         let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
@@ -164,7 +180,7 @@ impl WasmRouter {
             target_stops: &[target_stop_id],
             mode: query_mode,
             time_mins,
-            max_rounds: DEFAULT_MAX_ROUNDS,
+            max_rounds: resolve_max_rounds(max_changes)?,
             window_mask,
         };
         let station_res =
@@ -193,7 +209,8 @@ impl WasmRouter {
     }
 
     /// Run a dual-pin couple overlap query (`max(pin_a, pin_b)` per hex) with
-    /// custom access mode and maximum access-time cutoff.
+    /// custom access mode, maximum access-time cutoff, and optional limit on
+    /// the changes in each commute.
     pub fn compute_dual_isochrone_with_access(
         &self,
         target_stop_a: u16,
@@ -205,6 +222,7 @@ impl WasmRouter {
         seed: u64,
         access_mode: u8,
         max_access_mins: u8,
+        max_changes: Option<u8>,
     ) -> Result<MonteCarloHexResult, String> {
         let pin_a = self.compute_isochrone_with_access(
             target_stop_a,
@@ -215,6 +233,7 @@ impl WasmRouter {
             seed,
             access_mode,
             max_access_mins,
+            max_changes,
         )?;
         let pin_b = self.compute_isochrone_with_access(
             target_stop_b,
@@ -225,12 +244,14 @@ impl WasmRouter {
             seed,
             access_mode,
             max_access_mins,
+            max_changes,
         )?;
         combine_dual_hex_results(&pin_a, &pin_b).map_err(|e| e.to_string())
     }
 
-    /// Explain a single hex under the requested access mode and maximum access
-    /// time, indexing into `compute_hex_h3_indices_for_access(access_mode)`.
+    /// Explain a single hex under the requested access mode, maximum access
+    /// time, and optional limit on changes, indexing into
+    /// `compute_hex_h3_indices_for_access(access_mode)`.
     pub fn compute_hex_explanation_with_access(
         &self,
         hex_index: u32,
@@ -242,6 +263,7 @@ impl WasmRouter {
         seed: u64,
         access_mode: u8,
         max_access_mins: u8,
+        max_changes: Option<u8>,
     ) -> Result<HexExplanation, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
         let query_mode = QueryMode::from_u8(mode).map_err(|e| e.to_string())?;
@@ -249,7 +271,7 @@ impl WasmRouter {
             target_stops: &[target_stop_id],
             mode: query_mode,
             time_mins,
-            max_rounds: DEFAULT_MAX_ROUNDS,
+            max_rounds: resolve_max_rounds(max_changes)?,
             window_mask,
         };
 
@@ -515,6 +537,9 @@ impl WasmRouter {
 
     /// Run a single-pin Monte Carlo isochrone query with custom access mode and
     /// maximum access time in minutes (`0..=30`).
+    ///
+    /// Omit `max_changes` for no limit, or pass `0..=3` to use only journeys
+    /// with that many changes or fewer.
     #[wasm_bindgen]
     pub fn query_isochrone_with_access(
         &self,
@@ -526,6 +551,7 @@ impl WasmRouter {
         seed: u64,
         access_mode: u8,
         max_access_mins: u8,
+        max_changes: Option<u8>,
     ) -> Result<JsValue, JsValue> {
         let result = self
             .compute_isochrone_with_access(
@@ -537,13 +563,15 @@ impl WasmRouter {
                 seed,
                 access_mode,
                 max_access_mins,
+                max_changes,
             )
             .map_err(|err| JsValue::from_str(&err))?;
         serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
     }
 
     /// Run a dual-pin couple overlap query (`max(a, b)` per hex) with custom
-    /// access mode and maximum access time in minutes (`0..=30`).
+    /// access mode and maximum access time in minutes (`0..=30`), applying any
+    /// `max_changes` to each commute.
     #[wasm_bindgen]
     pub fn query_dual_isochrone_with_access(
         &self,
@@ -556,6 +584,7 @@ impl WasmRouter {
         seed: u64,
         access_mode: u8,
         max_access_mins: u8,
+        max_changes: Option<u8>,
     ) -> Result<JsValue, JsValue> {
         let result = self
             .compute_dual_isochrone_with_access(
@@ -568,13 +597,15 @@ impl WasmRouter {
                 seed,
                 access_mode,
                 max_access_mins,
+                max_changes,
             )
             .map_err(|err| JsValue::from_str(&err))?;
         serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
     }
 
-    /// Explain a single hex under `access_mode` and `max_access_mins`, where
-    /// `hex_index` indexes into `hex_h3_indices_for_access(access_mode)`.
+    /// Explain a single hex under `access_mode`, `max_access_mins`, and any
+    /// `max_changes`, where `hex_index` indexes into
+    /// `hex_h3_indices_for_access(access_mode)`.
     #[wasm_bindgen]
     pub fn explain_hex_with_access(
         &self,
@@ -587,6 +618,7 @@ impl WasmRouter {
         seed: u64,
         access_mode: u8,
         max_access_mins: u8,
+        max_changes: Option<u8>,
     ) -> Result<JsValue, JsValue> {
         let result = self
             .compute_hex_explanation_with_access(
@@ -599,6 +631,7 @@ impl WasmRouter {
                 seed,
                 access_mode,
                 max_access_mins,
+                max_changes,
             )
             .map_err(|err| JsValue::from_str(&err))?;
         let serializer =
@@ -733,7 +766,8 @@ mod tests {
                         10,
                         42,
                         bad_mode,
-                        15
+                        15,
+                        None
                     )
                     .unwrap_err()
                     .contains("cycling table not loaded")
@@ -749,7 +783,8 @@ mod tests {
                         10,
                         42,
                         bad_mode,
-                        15
+                        15,
+                        None
                     )
                     .unwrap_err()
                     .contains("cycling table not loaded")
@@ -778,13 +813,13 @@ mod tests {
         );
         assert!(
             router
-                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 3, 15)
+                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 3, 15, None)
                 .unwrap_err()
                 .contains("invalid access_mode")
         );
         assert!(
             router
-                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 0, 46)
+                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 0, 46, None)
                 .unwrap_err()
                 .contains("max_access_mins")
         );
@@ -799,7 +834,8 @@ mod tests {
                     10,
                     42,
                     3,
-                    15
+                    15,
+                    None
                 )
                 .unwrap_err()
                 .contains("invalid access_mode")
@@ -815,7 +851,8 @@ mod tests {
                     10,
                     42,
                     0,
-                    46
+                    46,
+                    None
                 )
                 .unwrap_err()
                 .contains("max_access_mins")
@@ -839,7 +876,7 @@ mod tests {
 
         // Max-walk filtering on Walk mode (Hatfield walk edge is 5m).
         let walk_30 = router
-            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 30)
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 30, None)
             .unwrap();
         let legacy = router
             .compute_isochrone(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42)
@@ -856,6 +893,7 @@ mod tests {
                 42,
                 0,
                 30,
+                None,
             )
             .unwrap();
         assert_eq!(walk_30_exp.access_mode.as_deref(), Some("walk"));
@@ -868,7 +906,7 @@ mod tests {
         assert_eq!(walk_30_exp.p90_mins, walk_30.p90_mins[hat_walk_hex_idx]);
 
         let walk_4 = router
-            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 4)
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 0, 4, None)
             .unwrap();
         assert_eq!(walk_4.scheduled_mins[hat_walk_hex_idx], UNREACHABLE);
         let walk_4_exp = router
@@ -882,6 +920,7 @@ mod tests {
                 42,
                 0,
                 4,
+                None,
             )
             .unwrap();
         assert_eq!(walk_4_exp.scheduled_mins, UNREACHABLE);
@@ -951,7 +990,7 @@ mod tests {
 
         // Cycle mode (1) queries and explains Hatfield at 2m cycle access.
         let cycle_iso = router
-            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15)
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15, None)
             .unwrap();
         assert_eq!(cycle_iso.num_hexes, 3);
         assert_eq!(
@@ -973,6 +1012,7 @@ mod tests {
                 42,
                 1,
                 15,
+                None,
             )
             .unwrap();
         assert_eq!(cycle_exp.access_mode.as_deref(), Some("cycle"));
@@ -993,6 +1033,7 @@ mod tests {
                 42,
                 1,
                 5,
+                None,
             )
             .unwrap();
         assert_eq!(cycle_unreach_exp.best_station_id, None);
@@ -1001,7 +1042,7 @@ mod tests {
 
         // WalkOrCycle mode (2) picks cycle where faster, walk where faster, and reaches outer_h3.
         let union_iso = router
-            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15, None)
             .unwrap();
         assert_eq!(union_iso.num_hexes, union_hexes.len());
 
@@ -1020,6 +1061,7 @@ mod tests {
                 42,
                 2,
                 15,
+                None,
             )
             .unwrap();
         assert_eq!(hat_union_exp.access_mode.as_deref(), Some("cycle"));
@@ -1040,6 +1082,7 @@ mod tests {
                 42,
                 2,
                 15,
+                None,
             )
             .unwrap();
         assert_eq!(second_union_exp.access_mode.as_deref(), Some("walk"));
@@ -1059,6 +1102,7 @@ mod tests {
                 42,
                 2,
                 15,
+                None,
             )
             .unwrap();
         assert_eq!(outer_union_exp.access_mode.as_deref(), Some("cycle"));
@@ -1080,6 +1124,7 @@ mod tests {
                     42,
                     access_mode,
                     15,
+                    None,
                 )
                 .unwrap();
             let b = router
@@ -1092,6 +1137,7 @@ mod tests {
                     42,
                     access_mode,
                     15,
+                    None,
                 )
                 .unwrap();
             let dual = router
@@ -1105,6 +1151,7 @@ mod tests {
                     42,
                     access_mode,
                     15,
+                    None,
                 )
                 .unwrap();
             assert_eq!(dual.num_hexes, a.num_hexes);
@@ -1117,6 +1164,159 @@ mod tests {
                 assert_eq!(combined, &expected);
             }
         }
+    }
+
+    #[test]
+    fn wasm_router_limits_changes() {
+        let mut b = TimetableBuilder::new();
+        let home = b.add_stop("Home");
+        let hub = b.add_stop("Hub");
+        let junction = b.add_stop("Junction");
+        let mut add = |name, mode, stops: Vec<u16>, times: Vec<u16>| {
+            let route = b.add_route(name, mode, 1, stops);
+            b.add_trip(route, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
+        };
+        // Offer a slow bus, or a faster pair of trains with one change.
+        add("Bus", TransitMode::Bus, vec![home, hub], vec![480, 535]);
+        add(
+            "First",
+            TransitMode::Tube,
+            vec![home, junction],
+            vec![510, 518],
+        );
+        add(
+            "Second",
+            TransitMode::Tube,
+            vec![junction, hub],
+            vec![520, 535],
+        );
+        let timetable = b.build().unwrap();
+        let hexes = vec![0x8919_5da0_0000_0001u64, 0x8919_5da0_0000_0002u64];
+        // Serve one hex from home and the other only from the hub itself.
+        let walks = WalkTable {
+            flags: 0,
+            hex_h3_indices: hexes.clone(),
+            station_edge_offsets: vec![0, 1, 2, 2],
+            edge_hex_ids: vec![0, 1],
+            edge_walk_mins: vec![5, 5],
+        };
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![0],
+            delay_quantiles_s: vec![0; 9],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: hexes,
+            median_rent_gbp: vec![0; 2],
+            median_rent_1bed_gbp: vec![0; 2],
+            median_rent_2bed_gbp: vec![0; 2],
+            median_rent_3bed_gbp: vec![0; 2],
+            median_price_k_gbp: vec![0; 2],
+            price_sales_count: vec![0; 2],
+            last_sold_days: vec![0; 2],
+        };
+        let router = WasmRouter::from_snapshot_slices(
+            &timetable.to_bytes().unwrap(),
+            &delays.to_bytes().unwrap(),
+            &walks.to_bytes().unwrap(),
+            &rents.to_bytes().unwrap(),
+        )
+        .unwrap();
+
+        for (max_changes, mins, rides) in [(None, 35, 2), (Some(1), 35, 2), (Some(0), 65, 1)] {
+            let iso = router
+                .compute_isochrone_with_access(
+                    hub,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    5,
+                    42,
+                    0,
+                    30,
+                    max_changes,
+                )
+                .unwrap();
+            let exp = router
+                .compute_hex_explanation_with_access(
+                    0,
+                    hub,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    5,
+                    42,
+                    0,
+                    30,
+                    max_changes,
+                )
+                .unwrap();
+            // Slow the area down to its direct route instead of hiding it.
+            assert_eq!((iso.scheduled_mins[0], iso.p90_mins[0]), (mins, mins));
+            assert_eq!((exp.scheduled_mins, exp.p90_mins), (mins, mins));
+            assert_eq!(exp.legs.len(), rides);
+            // Always allow a journey without a ride.
+            assert_eq!(iso.scheduled_mins[1], 5);
+
+            // Limit both commutes, whichever workplace takes longer.
+            let near = router
+                .compute_isochrone_with_access(
+                    home,
+                    0,
+                    540,
+                    WINDOW_WEEKDAY_AM,
+                    5,
+                    42,
+                    0,
+                    30,
+                    max_changes,
+                )
+                .unwrap();
+            assert!(near.scheduled_mins[0] < mins);
+            for (first, second) in [(home, hub), (hub, home)] {
+                let dual = router
+                    .compute_dual_isochrone_with_access(
+                        first,
+                        second,
+                        0,
+                        540,
+                        WINDOW_WEEKDAY_AM,
+                        5,
+                        42,
+                        0,
+                        30,
+                        max_changes,
+                    )
+                    .unwrap();
+                assert_eq!((dual.scheduled_mins[0], dual.p90_mins[0]), (mins, mins));
+                for hex in 0..dual.num_hexes {
+                    assert_eq!(
+                        dual.scheduled_mins[hex],
+                        iso.scheduled_mins[hex].max(near.scheduled_mins[hex])
+                    );
+                    assert_eq!(
+                        dual.p90_mins[hex],
+                        iso.p90_mins[hex].max(near.p90_mins[hex])
+                    );
+                }
+            }
+        }
+
+        // Reject a limit looser than having no limit.
+        let too_many = router.compute_dual_isochrone_with_access(
+            hub,
+            hub,
+            0,
+            540,
+            WINDOW_WEEKDAY_AM,
+            5,
+            42,
+            0,
+            30,
+            Some(4),
+        );
+        assert!(too_many.unwrap_err().contains("max_changes"));
     }
 
     /// Display a mode through its serde unit-variant name.
@@ -1227,26 +1427,48 @@ mod tests {
 
         // Cycle-only mode still serves rail_hex while WalkOrCycle serves both rail and bus hexes.
         let cycle_iso = router
-            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15)
+            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 1, 15, None)
             .expect("cycle isochrone");
         assert_eq!(cycle_iso.num_hexes, 1);
         assert!(cycle_iso.scheduled_mins[0] < UNREACHABLE);
 
         let union_iso = router
-            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .compute_isochrone_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15, None)
             .expect("union isochrone");
         assert_eq!(union_iso.num_hexes, 2);
         assert_ne!(union_iso.scheduled_mins[0], UNREACHABLE);
         assert_ne!(union_iso.scheduled_mins[1], UNREACHABLE);
 
         let union_rail_exp = router
-            .compute_hex_explanation_with_access(0, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .compute_hex_explanation_with_access(
+                0,
+                hub,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                2,
+                15,
+                None,
+            )
             .expect("union explain rail hex");
         assert_eq!(union_rail_exp.access_mode.as_deref(), Some("cycle"));
         assert_eq!(union_rail_exp.walk_mins, Some(2));
 
         let union_exp = router
-            .compute_hex_explanation_with_access(1, hub, 0, 540, WINDOW_WEEKDAY_AM, 20, 42, 2, 15)
+            .compute_hex_explanation_with_access(
+                1,
+                hub,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                2,
+                15,
+                None,
+            )
             .expect("union explain bus hex");
         assert_eq!(union_exp.access_mode.as_deref(), Some("walk"));
         assert_eq!(union_exp.legs.len(), 1);

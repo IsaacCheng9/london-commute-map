@@ -18,6 +18,7 @@ import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
+  describeAllowedRoute,
   formatClockMins,
   formatReliabilityLabel,
   getOfficeHub,
@@ -33,6 +34,7 @@ import {
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
+  type MaxChanges,
   type NeighbourhoodSummary,
   type PinInput,
   type QuickCheckTrips,
@@ -3118,9 +3120,14 @@ export class LondonDemoEngine {
     const tablesA = this.getTablesForTarget(
       resolvedA.snappedStationId,
       request.trip,
+      request.maxChanges,
     );
     const tablesB = resolvedB
-      ? this.getTablesForTarget(resolvedB.snappedStationId, request.trip)
+      ? this.getTablesForTarget(
+          resolvedB.snappedStationId,
+          request.trip,
+          request.maxChanges,
+        )
       : null;
 
     const cells: HexCommuteCell[] = [];
@@ -3222,6 +3229,7 @@ export class LondonDemoEngine {
     accessMode?: AccessMode,
     maxAccessMins?: number,
     quickTripPlaces: readonly PinInput[] = [],
+    maxChanges: MaxChanges = null,
   ): HexExplanation {
     const resolvedTimes = resolveCommuteTimes(times);
     const effectiveAccessMode: AccessMode = accessMode ?? DEFAULT_ACCESS_MODE;
@@ -3238,6 +3246,7 @@ export class LondonDemoEngine {
     const tablesA = this.getTablesForTarget(
       resolvedA.snappedStationId,
       trip,
+      maxChanges,
     );
     const evalA = this.evaluateHexForPin(
       hex,
@@ -3276,6 +3285,7 @@ export class LondonDemoEngine {
         resolvedTimes,
         effectiveAccessMode,
         resolvedMaxAccessMins,
+        maxChanges,
       );
       return {
         h3Index: hex.h3Index,
@@ -3314,6 +3324,7 @@ export class LondonDemoEngine {
     const tablesB = this.getTablesForTarget(
       resolvedB.snappedStationId,
       trip,
+      maxChanges,
     );
     const evalB = this.evaluateHexForPin(
       hex,
@@ -3343,6 +3354,7 @@ export class LondonDemoEngine {
       resolvedTimes,
       effectiveAccessMode,
       resolvedMaxAccessMins,
+      maxChanges,
     );
 
     const coupleDriver = `The longer commute is for ${bindingTarget}: ${baseDriver}`;
@@ -3502,12 +3514,13 @@ export class LondonDemoEngine {
   private getTablesForTarget(
     targetStationId: string,
     trip: WeekdayTrip,
+    maxChanges: MaxChanges = null,
   ): Record<ReliabilityMode, ModeRouteTable> {
     return {
-      scheduled: this.getModeTable(targetStationId, "scheduled", trip),
-      p50: this.getModeTable(targetStationId, "p50", trip),
-      p90: this.getModeTable(targetStationId, "p90", trip),
-      sat_late: this.getModeTable(targetStationId, "sat_late", trip),
+      scheduled: this.getModeTable(targetStationId, "scheduled", trip, maxChanges),
+      p50: this.getModeTable(targetStationId, "p50", trip, maxChanges),
+      p90: this.getModeTable(targetStationId, "p90", trip, maxChanges),
+      sat_late: this.getModeTable(targetStationId, "sat_late", trip, maxChanges),
     };
   }
 
@@ -3515,9 +3528,10 @@ export class LondonDemoEngine {
     targetStationId: string,
     mode: ReliabilityMode,
     trip: WeekdayTrip,
+    maxChanges: MaxChanges,
   ): ModeRouteTable {
     const homebound = isHomebound(mode, trip);
-    const key = `${targetStationId}:${mode}:${homebound}`;
+    const key = `${targetStationId}:${mode}:${homebound}:${maxChanges}`;
     const cached = this.routeCache.get(key);
     if (cached) {
       return cached;
@@ -3526,6 +3540,7 @@ export class LondonDemoEngine {
       targetStationId,
       mode,
       homebound,
+      maxChanges,
     );
     this.routeCache.set(key, computed);
     return computed;
@@ -3535,6 +3550,7 @@ export class LondonDemoEngine {
     targetStationId: string,
     mode: ReliabilityMode,
     homebound: boolean,
+    maxChanges: MaxChanges,
   ): ModeRouteTable {
     const transferMins =
       mode === "sat_late"
@@ -3544,6 +3560,7 @@ export class LondonDemoEngine {
     interface StateNode {
       readonly stationId: string;
       readonly lineId: string | null;
+      readonly rides: number;
       readonly cost: number;
       readonly parentKey: string | null;
     }
@@ -3556,6 +3573,7 @@ export class LondonDemoEngine {
         {
           stationId: targetStationId,
           lineId: null,
+          rides: 0,
           cost: 0,
           parentKey: null,
         },
@@ -3596,6 +3614,10 @@ export class LondonDemoEngine {
         }
 
         const isNewLine = state.lineId !== edge.lineId;
+        const rides = state.rides + (isNewLine ? 1 : 0);
+        if (maxChanges !== null && rides > maxChanges + 1) {
+          continue;
+        }
         let stepCost = this.segmentCost(edge.scheduledMins, line, mode);
         if (isNewLine) {
           stepCost += this.boardingCost(line, mode);
@@ -3609,13 +3631,18 @@ export class LondonDemoEngine {
           continue;
         }
 
-        const nextKey = `${edge.neighborId}::${edge.lineId}`;
+        // With a limit, a slower way here with fewer rides may still be the
+        // only one that can finish, so track it separately.
+        const nextKey = `${edge.neighborId}::${edge.lineId}${
+          maxChanges === null ? "" : `::${rides}`
+        }`;
         const prevBest = bestCost.get(nextKey);
         if (prevBest === undefined || nextCost < prevBest) {
           bestCost.set(nextKey, nextCost);
           nodes.set(nextKey, {
             stationId: edge.neighborId,
             lineId: edge.lineId,
+            rides,
             cost: nextCost,
             parentKey: popped.key,
           });
@@ -4016,6 +4043,7 @@ export class LondonDemoEngine {
     times: CommuteTimes,
     accessMode: AccessMode,
     maxAccessMins: number,
+    maxChanges: MaxChanges,
   ): string {
     const direction = isHomebound(mode, trip) ? "from" : "to";
     if (activeMins === null) {
@@ -4028,7 +4056,9 @@ export class LondonDemoEngine {
               : "walk";
         return `No station within your ${maxAccessMins}-minute ${modeLabel} limit for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
       }
-      return `Unreachable within ${MAX_ROUTABLE_MINS} min for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
+      const route =
+        maxChanges === null ? "" : ` by ${describeAllowedRoute(maxChanges)}`;
+      return `Unreachable within ${MAX_ROUTABLE_MINS} min${route} for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
     }
 
     if (legs.length === 0) {

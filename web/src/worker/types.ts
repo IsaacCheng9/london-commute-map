@@ -66,6 +66,30 @@ export function clampMaxAccessMins(
   return Math.min(maxAccessMinsFor(mode), Math.max(0, Math.round(value)));
 }
 
+/**
+ * List the limits on changes a commute may have. Changes are rides minus one,
+ * so a walk between two stations is part of a change.
+ */
+export const MAX_CHANGES_OPTIONS = [0, 1, 2] as const;
+/** Most changes allowed on each commute, or null for no limit. */
+export type MaxChanges = (typeof MAX_CHANGES_OPTIONS)[number] | null;
+
+/** Name a limit on changes in a list of active filters. */
+export function formatMaxChanges(maxChanges: NonNullable<MaxChanges>): string {
+  return maxChanges === 0
+    ? "Direct only"
+    : `Up to ${maxChanges} change${maxChanges === 1 ? "" : "s"}`;
+}
+
+/** Describe the routes a limit on changes allows, to finish a sentence. */
+export function describeAllowedRoute(
+  maxChanges: NonNullable<MaxChanges>,
+): string {
+  return maxChanges === 0
+    ? "a direct route"
+    : `a route with ${formatMaxChanges(maxChanges).toLowerCase()}`;
+}
+
 export type RentBedroomBand = "1bed" | "2bed" | "3bed" | "all";
 
 export const RENT_BEDROOM_BANDS: readonly RentBedroomBand[] = [
@@ -479,6 +503,7 @@ export interface IsochroneRequest {
   readonly satLateDepartMins?: number;
   readonly accessMode?: AccessMode;
   readonly maxAccessMins?: number;
+  readonly maxChanges?: MaxChanges;
   readonly includeBuses?: boolean;
 }
 
@@ -578,6 +603,7 @@ export type WorkerRequest =
       readonly satLateDepartMins?: number;
       readonly accessMode?: AccessMode;
       readonly maxAccessMins?: number;
+      readonly maxChanges?: MaxChanges;
       readonly includeBuses?: boolean;
       readonly quickTripPlaces?: readonly PinInput[];
     }

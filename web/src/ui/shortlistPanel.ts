@@ -6,11 +6,13 @@ import {
 } from "../map/hexLayer";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
+  formatMaxChanges,
   formatReliabilityLabel,
   formatRentBedroomShortLabel,
   getModeMinutes,
   getRentForBand,
   type HexCommuteCell,
+  type MaxChanges,
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedAccessMode,
@@ -120,6 +122,7 @@ export interface ShortlistPanelViewState {
   readonly mode: ReliabilityMode;
   readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
+  readonly maxChanges: MaxChanges;
   readonly maxRentGbp: number | null;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k?: number | null;
@@ -1055,6 +1058,7 @@ export class ShortlistPanel {
       sortLabel,
       officeDays: view.officeDays,
       maxCutoffMins: view.maxCutoffMins,
+      maxChanges: view.maxChanges,
       maxRentGbp: view.maxRentGbp,
       maxCrimePer1k: hasCrime ? this.maxCrimePer1k : null,
       hasCrime,
@@ -1231,6 +1235,9 @@ export class ShortlistPanel {
       formatRentBedroomShortLabel(this.view.rentBedrooms),
       `\u2264${this.view.maxCutoffMins}m`,
     ];
+    if (this.view.maxChanges !== null) {
+      parts.push(formatMaxChanges(this.view.maxChanges));
+    }
     if (this.view.maxRentGbp !== null) {
       parts.push(`\u2264\u00a3${this.view.maxRentGbp.toLocaleString("en-GB")}/mo`);
     }

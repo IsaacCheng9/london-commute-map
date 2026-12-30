@@ -2755,6 +2755,134 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("passes a limit on changes to every commute query, but not to quick trips", async () => {
+    const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
+    const times = (mins: number) => ({
+      num_hexes: 2,
+      scheduled_mins: [mins, mins],
+      p50_mins: [mins, mins],
+      p90_mins: [mins, mins],
+    });
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: () =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      // Take the limit from the last argument, which is absent for Any.
+      query_isochrone_with_access: vi.fn((...args: unknown[]) =>
+        times(args.length === 8 ? 30 : 60 - 10 * (args[8] as number)),
+      ),
+      explain_hex_with_access: vi.fn((...args: unknown[]) => ({
+        hex_index: BigInt(args[0] as number),
+        h3_index: BigInt("0x" + first),
+        scheduled_mins: 65535,
+        p50_mins: 65535,
+        p90_mins: 65535,
+        legs: [],
+      })),
+    };
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    const query = router.query_isochrone_with_access;
+    const limits = () =>
+      query.mock.calls.splice(0).map((args) => args[8] ?? "none");
+
+    // Route again for each limit, and take the times from that route.
+    for (const [maxChanges, mins] of [
+      [null, 30],
+      [0, 60],
+      [1, 50],
+    ] as const) {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          ...{ requestId: 2, mode: "p90", trip: "morning", maxChanges },
+          ...{ pinA: kingsCrossPin, pinB: null, maxCutoffMins: 60 },
+        },
+      });
+      const limit = maxChanges ?? "none";
+      expect(limits()).toEqual([limit, limit]);
+      expect(messages.at(-1)).toMatchObject({
+        payload: { cells: [{ p90Mins: mins, satLateMins: mins }, {}] },
+      });
+    }
+
+    for (const [maxChanges, driver] of [
+      [1, "a route with up to 1 change"],
+      [0, "a direct route"],
+    ] as const) {
+      await handler({
+        ...{ type: "EXPLAIN_HEX", requestId: 3, h3Index: first },
+        ...{ mode: "p90", trip: "morning", maxChanges },
+        ...{ pinA: kingsCrossPin, pinB: null },
+        quickTripPlaces: [kingsCrossPin],
+      });
+      expect(router.explain_hex_with_access.mock.lastCall!.at(-1)).toBe(
+        maxChanges,
+      );
+      expect(messages.at(-1)).toMatchObject({
+        explanation: {
+          degradationDriver: `No station within your 30-minute walk limit has ${driver}.`,
+        },
+      });
+    }
+    // The first explanation times the quick trips, which have no limit, and
+    // reuses the map's times. Only the new limit then needs new times.
+    expect(limits()).toEqual(["none", 0, 0]);
+
+    // Limit the commute to each of two workplaces, on weekdays and Saturday.
+    const both = {
+      mode: "p90",
+      trip: "morning",
+      maxChanges: 1,
+      pinA: kingsCrossPin,
+      pinB: canaryWharfPin,
+    } as const;
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...both, requestId: 4, maxCutoffMins: 60 },
+    });
+    expect(
+      query.mock.calls.map((args) => [args[0], args[8]]).sort(),
+    ).toEqual([
+      [0, 1],
+      [0, 1],
+      [1, 1],
+      [1, 1],
+    ]);
+    router.explain_hex_with_access.mockClear();
+    await handler({
+      ...both,
+      type: "EXPLAIN_HEX",
+      requestId: 5,
+      h3Index: first,
+    });
+    expect(
+      router.explain_hex_with_access.mock.calls
+        .map((args) => [args[1], args[9]])
+        .sort(),
+    ).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
+  });
+
   it("reports an access-limit message when WASM explainHex returns no best station or dominant risk", async () => {
     const bundle: RemoteSnapshotBundle = {
       ...makeMockBundle(),

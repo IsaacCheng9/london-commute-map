@@ -32,6 +32,7 @@ import {
   RELIABILITY_DATA_NOTICE,
   SCHOOL_KEYS,
   clampMaxAccessMins,
+  describeAllowedRoute,
   effectiveWeekdayTrip,
   getOfficeHub,
   hubToPinInput,
@@ -45,6 +46,7 @@ import {
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
+  type MaxChanges,
   type NeighbourhoodSummary,
   type PinInput,
   type QuickCheckTrips,
@@ -63,6 +65,11 @@ type QueryArgs = [
   mask: number,
   draws: number,
   seed: bigint,
+];
+type AccessArgs = [
+  accessMode: number,
+  maxAccessMins: number,
+  maxChanges?: number,
 ];
 interface Times {
   scheduled_mins: number[];
@@ -163,12 +170,12 @@ interface Router {
   ): BigUint64Array | readonly (bigint | number)[];
   query_isochrone_with_access(
     stop: number,
-    ...args: [...QueryArgs, accessMode: number, maxAccessMins: number]
+    ...args: [...QueryArgs, ...AccessArgs]
   ): Times;
   explain_hex_with_access(
     hex: number,
     stop: number,
-    ...args: [...QueryArgs, accessMode: number, maxAccessMins: number]
+    ...args: [...QueryArgs, ...AccessArgs]
   ): Explanation;
 }
 
@@ -276,6 +283,18 @@ function accessModeCode(mode: AccessMode): number {
     case "both":
       return 2;
   }
+}
+
+/** Build the access and changes arguments that every routing call accepts. */
+function accessArgs(
+  mode: AccessMode,
+  maxAccessMins: number,
+  maxChanges: MaxChanges,
+): AccessArgs {
+  const code = accessModeCode(mode);
+  return maxChanges === null
+    ? [code, maxAccessMins]
+    : [code, maxAccessMins, maxChanges];
 }
 
 function parseResolvedAccessMode(
@@ -933,6 +952,8 @@ export class WasmEngine {
             DEFAULT_COMMUTE_TIMES.morningArriveMins,
             accessMode,
             maxAccessMins,
+            // Quick trips are occasional, so allow any number of changes.
+            null,
           );
         } catch {
           lookup = null;
@@ -1033,6 +1054,7 @@ export class WasmEngine {
     targetTimeMins: number,
     accessMode: AccessMode,
     maxAccessMins: number,
+    maxChanges: MaxChanges,
   ): TripLookup {
     const table = this.getCellTable(accessMode);
     const n = table.indices.length;
@@ -1046,8 +1068,7 @@ export class WasmEngine {
       const result = this.router.query_isochrone_with_access(
         target.stop,
         ...args,
-        accessModeCode(accessMode),
-        maxAccessMins,
+        ...accessArgs(accessMode, maxAccessMins, maxChanges),
       );
       if (
         result.num_hexes !== n ||
@@ -1095,6 +1116,7 @@ export class WasmEngine {
     times: CommuteTimes,
     accessMode: AccessMode,
     maxAccessMins: number,
+    maxChanges: MaxChanges,
   ): Lookup {
     const targetKey = (targets: readonly Target[] | null) =>
       targets
@@ -1102,9 +1124,13 @@ export class WasmEngine {
             .map((t) => `${t.stop}:${t.snapWalkMins}:${t.lat}:${t.lng}`)
             .join(",")
         : "";
-    const key = [targetKey(a), targetKey(b), accessMode, maxAccessMins].join(
-      "/",
-    );
+    const key = [
+      targetKey(a),
+      targetKey(b),
+      accessMode,
+      maxAccessMins,
+      maxChanges,
+    ].join("/");
     const entry = this.cached?.key === key ? this.cached : { key, trips: {} };
     this.cached = entry;
 
@@ -1120,6 +1146,7 @@ export class WasmEngine {
           targetTimeMins,
           accessMode,
           maxAccessMins,
+          maxChanges,
         );
         const right = this.queryPin(
           b,
@@ -1127,6 +1154,7 @@ export class WasmEngine {
           targetTimeMins,
           accessMode,
           maxAccessMins,
+          maxChanges,
         );
         const max = (x: number | null, y: number | null) =>
           x === null || y === null ? null : Math.max(x, y);
@@ -1140,7 +1168,14 @@ export class WasmEngine {
           };
         };
       }
-      return this.queryPin(a, runTrip, targetTimeMins, accessMode, maxAccessMins);
+      return this.queryPin(
+        a,
+        runTrip,
+        targetTimeMins,
+        accessMode,
+        maxAccessMins,
+        maxChanges,
+      );
     };
 
     const weekdayTime = timeForWindow(trip, times);
@@ -1184,6 +1219,7 @@ export class WasmEngine {
       times,
       accessMode,
       maxAccessMins,
+      request.maxChanges ?? null,
     );
     const walkCap = directWalkCapMins(maxAccessMins);
     const cells = table.indices.flatMap((h3Index, id) => {
@@ -1243,6 +1279,7 @@ export class WasmEngine {
     accessMode?: AccessMode,
     maxAccessMins?: number,
     quickTripPlaces: readonly PinInput[] = [],
+    maxChanges: MaxChanges = null,
   ): HexExplanation {
     const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
     const resolvedMaxAccessMins = clampMaxAccessMins(
@@ -1272,8 +1309,7 @@ export class WasmEngine {
         id,
         target.stop,
         ...args,
-        accessModeCode(effectiveAccessMode),
-        resolvedMaxAccessMins,
+        ...accessArgs(effectiveAccessMode, resolvedMaxAccessMins, maxChanges),
       );
       if (
         Number(exp.hex_index) !== id ||
@@ -1311,7 +1347,9 @@ export class WasmEngine {
             ? "walk or cycle"
             : "walk";
       const fallbackDriver = !exp.best_station_name
-        ? `No reachable station within your ${resolvedMaxAccessMins}-minute ${modeLabel} limit.`
+        ? maxChanges === null
+          ? `No reachable station within your ${resolvedMaxAccessMins}-minute ${modeLabel} limit.`
+          : `No station within your ${resolvedMaxAccessMins}-minute ${modeLabel} limit has ${describeAllowedRoute(maxChanges)}.`
         : "No dominant risk reported.";
       return {
         target,
@@ -1368,6 +1406,7 @@ export class WasmEngine {
         resolvedTimes,
         effectiveAccessMode,
         resolvedMaxAccessMins,
+        maxChanges,
       )(id),
       ...this.housing(h3Index),
       ...this.priceSample(h3Index),
