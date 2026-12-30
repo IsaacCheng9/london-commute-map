@@ -52,10 +52,11 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
   Weaver: "yes",
   Windrush: "yes",
   // Only the new trains have it. They run between Stratford International and
-  // Woolwich Arsenal. TfL's draft dates add Bank to Lewisham from 10 January
-  // 2027 and Bank to Woolwich Arsenal from October 2027, but no trains to
-  // Beckton or through Bow Church before 2028. Leave Stratford out of the
-  // list, because the trains from Stratford International call there too.
+  // Woolwich Arsenal, and may be every train there from 10 January 2027, so
+  // check then whether that route can say yes. TfL's draft dates add Bank to
+  // Lewisham from the same day and Bank to Woolwich Arsenal from October 2027,
+  // but no trains to Beckton or through Bow Church before 2028. Leave Stratford
+  // out of the list, because trains from Stratford International call there.
   // https://busandtrainuser.com/2025/10/09/new-dlr-trains-at-last/
   // https://www.britishtramsonline.co.uk/news/?p=65016
   // https://uk.news.yahoo.com/tfl-confirms-timeline-fleet-54-142445657.html
@@ -183,7 +184,7 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
 };
 
 export const airConditioningNote =
-  "Air conditioning depends on the line or train company, and was last checked in December 2026. Some trains means that different trains share the route, and the timetable doesn't say which will come. Fans don't count, and nor does air cooling, a weaker system on Great Western Railway's branch line trains and some of Chiltern's. Buses and River Bus are left out.";
+  "Air conditioning was last checked in December 2026. Some trains means that different trains share the route, and the timetable doesn't say which will come. Fans don't count, and nor does the weaker air cooling on Great Western Railway's branch lines.";
 
 /** Look up a ride, or return undefined for one that the table leaves out. */
 function findAnswer(leg: RouteLeg): Answer | undefined {
