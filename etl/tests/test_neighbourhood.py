@@ -712,6 +712,8 @@ def test_onspd_loaders_and_outcode_extraction(tmp_path: Path) -> None:
         assert by_pc["SW47AB"].outcode == "SW4"
         assert by_pc["SW47AB"].borough_name == "Wandsworth"
         assert by_pc["WC2N5DU"].borough_name == "Westminster"
+        with_ended = load_onspd_postcodes(src, include_ended=True)
+        assert [r.postcode_norm for r in with_ended if r.ended] == ["SW1A1AA"]
 
 
 def test_osm_amenities_extraction_and_park_edge_distance(tmp_path: Path) -> None:
@@ -2210,7 +2212,8 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     onspd_csv = tmp_path / "onspd.csv"
     onspd_csv.write_text(
         "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n"
-        "SW4 7AC,51.4640,-0.1390,E09000032,\n",
+        # Still place the hospital below, whose postcode has been withdrawn.
+        "SW4 7AC,51.4640,-0.1390,E09000032,202207\n",
         encoding="utf-8",
     )
     ct_csv = tmp_path / "ct.csv"
