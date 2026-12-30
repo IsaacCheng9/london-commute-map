@@ -1,4 +1,5 @@
 import { LondonDemoEngine } from "./demoEngine";
+import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
 import {
   formatSnapshotManifestNotice,
   loadRemoteBusSnapshots,
@@ -32,6 +33,7 @@ export interface RouterWorkerDeps {
     baseUrl: string,
   ) => Promise<RemoteBusSnapshotBundle>;
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
+  readonly loadPlaces?: typeof loadNearestPlaces;
 }
 
 interface WasmInitResult {
@@ -70,6 +72,7 @@ export function createRouterWorkerHandler(
   let activeSource: EngineSource = "demo";
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
+  let getPlaces: () => Promise<PlaceLookup | undefined> = async () => undefined;
 
   function selectEngine(includeBuses?: boolean) {
     if (includeBuses !== false && busEngine !== null) {
@@ -207,6 +210,19 @@ export function createRouterWorkerHandler(
           activeSource = initResult.source;
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
+          const { baseUrl, snapshots } = initResult;
+          let places: Promise<PlaceLookup> | undefined;
+          // Keep the names off the first load. Try again after a failure.
+          getPlaces = async () => {
+            if (!baseUrl || !snapshots) return undefined;
+            places ??= (deps.loadPlaces ?? loadNearestPlaces)(baseUrl, snapshots);
+            try {
+              return await places;
+            } catch (error) {
+              places = undefined;
+              throw error;
+            }
+          };
           const transitNetwork =
             railEngine !== null
               ? initResult.transitNetwork
@@ -219,6 +235,11 @@ export function createRouterWorkerHandler(
             hasCycles: railEngine ? railEngine.hasCycles : true,
             hasBuses: initResult.hasBuses,
             hasCrime: railEngine ? railEngine.hasCrime : true,
+            ...(initResult.railEngine &&
+            snapshots?.manifest?.placesSha256 &&
+            snapshots.neighbourhood
+              ? { hasPlaces: true }
+              : {}),
             ...(areaFigures ? { areaFigures } : {}),
             ...(transitNetwork ? { transitNetwork } : {}),
             notice: snapshotNotice,
@@ -291,6 +312,16 @@ export function createRouterWorkerHandler(
             ]),
           );
           deps.postMessage({ type: "QUICK_TRIPS_RESULT", requestId, quickTrips });
+          return;
+        }
+
+        case "NEAREST_PLACES": {
+          const { requestId, h3Indexes } = message;
+          const lookup = await getPlaces();
+          const places = Object.fromEntries(
+            h3Indexes.map((id) => [id, lookup?.(id) ?? {}]),
+          );
+          deps.postMessage({ type: "NEAREST_PLACES_RESULT", requestId, places });
           return;
         }
       }

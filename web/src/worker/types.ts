@@ -407,6 +407,22 @@ export interface AreaFigures {
   readonly no2Ugm3X10?: Uint16Array;
 }
 
+/** A walking time that leads to one place, by the figure that shows it. */
+export type PlaceKey = "park" | "shop" | "gym" | "gp" | "hospital" | SchoolKey;
+
+export interface NearbyPlace {
+  /** Text from OpenStreetMap or Ofsted, or empty when there is none. */
+  readonly name: string;
+  readonly lat: number;
+  readonly lng: number;
+  readonly phase?: string;
+  /** The highest minimum rating that a school meets. */
+  readonly rating?: "expected" | "good" | "outstanding";
+}
+
+/** The place behind each of an area's walking times, where known. */
+export type NearestPlaces = Readonly<Partial<Record<PlaceKey, NearbyPlace>>>;
+
 /** Return rounded monthly Band D council tax from an annual GBP figure. */
 export function getMonthlyCouncilTaxGbp(
   bandDGbp: number | undefined,
@@ -621,6 +637,11 @@ export type WorkerRequest =
       readonly accessMode: AccessMode;
       readonly maxAccessMins: number;
       readonly includeBuses: boolean;
+    }
+  | {
+      readonly type: "NEAREST_PLACES";
+      readonly requestId: number;
+      readonly h3Indexes: readonly string[];
     };
 
 export type WorkerResponse =
@@ -631,6 +652,8 @@ export type WorkerResponse =
       readonly hasCycles?: boolean;
       readonly hasBuses?: boolean;
       readonly hasCrime?: boolean;
+      /** Whether the snapshot can name the places behind walking times. */
+      readonly hasPlaces?: boolean;
       readonly areaFigures?: AreaFigures;
       readonly transitNetwork?: TransitNetworkOverlay;
       readonly notice?: string;
@@ -652,6 +675,11 @@ export type WorkerResponse =
       readonly type: "QUICK_TRIPS_RESULT";
       readonly requestId: number;
       readonly quickTrips: Readonly<Record<string, QuickCheckTrips>>;
+    }
+  | {
+      readonly type: "NEAREST_PLACES_RESULT";
+      readonly requestId: number;
+      readonly places: Readonly<Record<string, NearestPlaces>>;
     }
   | {
       readonly type: "ERROR";

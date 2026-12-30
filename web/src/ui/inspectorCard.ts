@@ -24,6 +24,7 @@ import {
   type CrimeSummary,
   type EngineSource,
   type HexExplanation,
+  type NearestPlaces,
   type NeighbourhoodSummary,
   type QuickCheckTrips,
   type QuickTripPlaceTime,
@@ -51,6 +52,7 @@ import {
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
+import { placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
@@ -240,6 +242,7 @@ export class HexInspectorCard {
     railcard: DEFAULT_RAILCARD,
   };
   private redrawCosts?: () => void;
+  private h3Index = "";
   private readonly openFolds = readOpenFolds();
 
   constructor(
@@ -248,6 +251,7 @@ export class HexInspectorCard {
     onToggleCompare?: (h3Index: string) => void,
     schoolTrigger?: SchoolTrigger,
     private readonly travelMenus?: TravelMenus,
+    private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
   ) {
     this.schoolTrigger = schoolTrigger;
     this.root = container;
@@ -335,8 +339,16 @@ export class HexInspectorCard {
     const figure = this.root.querySelector(".school-figure");
     const school = describeSchool(this.schoolWalks, key);
     if (figure && school) {
-      figure.textContent = `${school.label} ${school.value}`;
+      figure.replaceChildren(
+        placeFigure(school.key, `${school.label} ${school.value}`),
+      );
+      this.showPlaces();
     }
+  }
+
+  /** Name the place behind each walking time, once its name has loaded. */
+  public showPlaces(): void {
+    showPlaces(this.root, this.getPlaces?.(this.h3Index));
   }
 
   /** Update the costs in place, keeping the scroll position and focus. */
@@ -380,6 +392,7 @@ export class HexInspectorCard {
     this.sheetSwipe.clearDrag();
     this.root.hidden = false;
     this.root.replaceChildren();
+    this.h3Index = explanation.h3Index;
 
     // Mobile sheet drag handle (hidden on desktop via CSS).
     const handleBar = document.createElement("div");
@@ -775,6 +788,7 @@ export class HexInspectorCard {
     );
 
     this.root.append(handleBar, header, body);
+    this.showPlaces();
     this.syncJourneyStatus();
     if (restoreCompareFocus) {
       const nextCompareBtn = this.root.querySelector<HTMLButtonElement>(
@@ -893,16 +907,20 @@ export class HexInspectorCard {
       readonly label: string;
       readonly value: string;
       readonly note: string;
+      readonly figures?: readonly HTMLElement[];
     }[] = [];
 
-    const amenityParts: string[] = [];
+    const amenityParts: HTMLElement[] = [];
     if (
       neighbourhood.parkWalkMins !== undefined &&
       Number.isFinite(neighbourhood.parkWalkMins) &&
       neighbourhood.parkWalkMins >= 0
     ) {
       amenityParts.push(
-        `Park ${formatAmenityWalkMins(neighbourhood.parkWalkMins)}`,
+        placeFigure(
+          "park",
+          `Park ${formatAmenityWalkMins(neighbourhood.parkWalkMins)}`,
+        ),
       );
     }
     if (
@@ -911,7 +929,10 @@ export class HexInspectorCard {
       neighbourhood.supermarketWalkMins >= 0
     ) {
       amenityParts.push(
-        `Shop ${formatAmenityWalkMins(neighbourhood.supermarketWalkMins)}`,
+        placeFigure(
+          "shop",
+          `Shop ${formatAmenityWalkMins(neighbourhood.supermarketWalkMins)}`,
+        ),
       );
     }
     if (
@@ -920,29 +941,44 @@ export class HexInspectorCard {
       neighbourhood.gymWalkMins >= 0
     ) {
       amenityParts.push(
-        `Gym ${formatAmenityWalkMins(neighbourhood.gymWalkMins)}`,
+        placeFigure(
+          "gym",
+          `Gym ${formatAmenityWalkMins(neighbourhood.gymWalkMins)}`,
+        ),
       );
     }
     if (amenityParts.length > 0) {
       rows.push({
         key: "amenities",
         label: "Amenities",
-        value: amenityParts.join(" \u00b7 "),
+        value: amenityParts.map((part) => part.textContent).join(" \u00b7 "),
+        figures: amenityParts,
         note: notes.amenities,
       });
     }
 
     const { schoolWalks, gpWalkMins, hospitalWalkMins } = neighbourhood;
     const school = describeSchool(schoolWalks, this.schoolKey);
-    const serviceParts: string[] = [];
+    const serviceParts: HTMLElement[] = [];
     if (school) {
-      serviceParts.push(`${school.label} ${school.value}`);
+      // Keep the figure in its own element so it can change in place.
+      const figure = document.createElement("span");
+      figure.className = "school-figure";
+      figure.append(placeFigure(school.key, `${school.label} ${school.value}`));
+      serviceParts.push(figure);
     }
     if (gpWalkMins !== undefined) {
-      serviceParts.push(`GP ${formatAmenityWalkMins(gpWalkMins)}`);
+      serviceParts.push(
+        placeFigure("gp", `GP ${formatAmenityWalkMins(gpWalkMins)}`),
+      );
     }
     if (hospitalWalkMins !== undefined) {
-      serviceParts.push(`Hospital ${formatAmenityWalkMins(hospitalWalkMins)}`);
+      serviceParts.push(
+        placeFigure(
+          "hospital",
+          `Hospital ${formatAmenityWalkMins(hospitalWalkMins)}`,
+        ),
+      );
     }
     if (serviceParts.length > 0) {
       const hasHealth =
@@ -955,7 +991,8 @@ export class HexInspectorCard {
             : hasHealth
               ? "Schools & Health"
               : "Schools",
-        value: serviceParts.join(" \u00b7 "),
+        value: serviceParts.map((part) => part.textContent).join(" \u00b7 "),
+        figures: serviceParts,
         note: school === null ? notes.health : hasHealth ? notes.services : notes.school,
       });
     }
@@ -1040,18 +1077,14 @@ export class HexInspectorCard {
       if (row.key === "schools-health") explain(dt, row.note);
       const dd = document.createElement("dd");
       dd.className = "neighbourhood-row__value";
-      dd.textContent = row.value;
+      if (row.figures) {
+        dd.append(...row.figures.flatMap((el, i) => (i ? [" \u00b7 ", el] : [el])));
+      } else {
+        dd.textContent = row.value;
+      }
       if (row.key === "schools-health" && schoolWalks && school) {
-        // Keep the figure in its own element so it can change in place.
         this.schoolWalks = schoolWalks;
-        const figure = document.createElement("span");
-        figure.className = "school-figure";
-        figure.textContent = serviceParts[0]!;
-        dd.replaceChildren(
-          figure,
-          this.schoolTrigger?.(schoolWalks) ?? "",
-          row.value.slice(serviceParts[0]!.length),
-        );
+        serviceParts[0]!.after(this.schoolTrigger?.(schoolWalks) ?? "");
       }
       item.append(dt, dd);
       list.append(item);

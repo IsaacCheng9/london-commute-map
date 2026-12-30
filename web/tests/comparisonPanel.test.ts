@@ -1298,6 +1298,55 @@ describe("ComparisonPanel", () => {
     expect(menu.selectedOptions[0]!.textContent).toBe("1 day a week");
   });
 
+  it("names each area's own places beside its walking times", () => {
+    const root = document.createElement("aside");
+    const place = (name: string) => ({ name, lat: 51.5, lng: -0.1 });
+    let loaded = false;
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+      getPlaces: (id) =>
+        loaded
+          ? { shop: place(`Shop ${id}`), outstanding_any: place(`School ${id}`) }
+          : undefined,
+    });
+    const neighbourhood = {
+      parkWalkMins: 3,
+      supermarketWalkMins: 2,
+      schoolWalks: { good_any: 6, outstanding_any: 14 },
+    };
+    const view = makeViewState({
+      comparedExplanations: {
+        [HEX_A]: makeExplanation(HEX_A, { neighbourhood }),
+        [HEX_B]: makeExplanation(HEX_B, { neighbourhood }),
+      },
+      schoolKey: "outstanding_any",
+    });
+    const names = () =>
+      [...root.querySelectorAll<HTMLElement>("td .place-figure")].map(
+        (el) => `${el.getAttribute("aria-label")}: ${el.dataset.name}`,
+      );
+    panel.update(view);
+    expect(names()).toEqual([]);
+    const text = root.textContent;
+    loaded = true;
+    panel.showPlaces();
+    const expected = [
+      `Shop 2m: Shop ${HEX_A}`,
+      `Shop 2m: Shop ${HEX_B}`,
+      `School (Outstanding) 14m: School ${HEX_A}`,
+      `School (Outstanding) 14m: School ${HEX_B}`,
+    ];
+    expect(names()).toEqual(expected);
+    expect(root.textContent).toBe(text);
+    // Keep them after a redraw.
+    panel.update({ ...view, officeDays: 2 });
+    expect(names()).toEqual(expected);
+    panel.dispose();
+  });
+
   it("names the chosen schools and shows areas with none in range", () => {
     const root = document.createElement("aside");
     const button = document.createElement("button");

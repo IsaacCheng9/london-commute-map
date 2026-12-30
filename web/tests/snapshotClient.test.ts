@@ -2690,6 +2690,17 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     }
   });
 
+  it("validates optional placesSha256 on manifest.json", () => {
+    const parse = (extra: object) =>
+      parseSnapshotManifest({ ...validManifestInput, ...extra });
+    const placesSha256 = "0f".repeat(32);
+    expect(parse({ placesSha256 }).placesSha256).toBe(placesSha256);
+    expect("placesSha256" in parse({})).toBe(false);
+    for (const bad of [true, null, "", "0F".repeat(32), "0f".repeat(31)]) {
+      expect(() => parse({ placesSha256: bad })).toThrow("placesSha256");
+    }
+  });
+
   it("validates optional hasNeighbourhood on manifest.json and loads neighbourhood.bin gracefully", async () => {
     expect(
       parseSnapshotManifest({

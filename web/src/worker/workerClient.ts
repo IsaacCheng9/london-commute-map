@@ -6,6 +6,7 @@ import type {
   IsochroneRequest,
   IsochroneResponse,
   MaxChanges,
+  NearestPlaces,
   PinInput,
   QuickCheckTrips,
   ReliabilityMode,
@@ -116,6 +117,7 @@ export interface InitAck {
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
+  readonly hasPlaces?: boolean;
   readonly areaFigures?: AreaFigures;
   readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
@@ -136,6 +138,9 @@ export class RouterWorkerClient {
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
   private readonly quickTripsSeq = new LatestWinsSequencer<
     Readonly<Record<string, QuickCheckTrips>>
+  >();
+  private readonly placesSeq = new LatestWinsSequencer<
+    Readonly<Record<string, NearestPlaces>>
   >();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
 
@@ -229,6 +234,16 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Name the places behind areas' walking times, loading them if needed. */
+  public nearestPlaces(
+    h3Indexes: readonly string[],
+  ): Promise<Readonly<Record<string, NearestPlaces>>> {
+    const requestId = this.allocateId();
+    const promise = this.placesSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "NEAREST_PLACES", requestId, h3Indexes });
+    return promise;
+  }
+
   public onBusesReady(listener: (available: boolean) => void): () => void {
     this.busesReadyListeners.add(listener);
     return () => {
@@ -250,6 +265,7 @@ export class RouterWorkerClient {
     this.isochroneSeq.clear(err);
     this.explainSeq.clear(err);
     this.quickTripsSeq.clear(err);
+    this.placesSeq.clear(err);
   }
 
   private allocateId(): number {
@@ -272,6 +288,7 @@ export class RouterWorkerClient {
             ...(message.hasBuses !== undefined
               ? { hasBuses: message.hasBuses }
               : {}),
+            ...(message.hasPlaces ? { hasPlaces: true } : {}),
             ...(message.hasCrime !== undefined
               ? { hasCrime: message.hasCrime }
               : {}),
@@ -309,6 +326,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "NEAREST_PLACES_RESULT": {
+        this.placesSeq.resolve(message.requestId, message.places);
+        return;
+      }
+
       case "ERROR": {
         const err = new Error(message.message);
         const initEntry = this.initPending.get(message.requestId);
@@ -322,6 +344,7 @@ export class RouterWorkerClient {
         }
         this.explainSeq.reject(message.requestId, err);
         this.quickTripsSeq.reject(message.requestId, err);
+        this.placesSeq.reject(message.requestId, err);
       }
     }
   }

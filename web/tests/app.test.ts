@@ -8965,6 +8965,117 @@ describe("Best match weights, export, and saved searches integration", () => {
     );
   });
 
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const chooseBedrooms = (label: string) => {
+    [...document.querySelectorAll<HTMLElement>("button")]
+      .find(({ textContent }) => textContent === label)!
+      .click();
+    return settle();
+  };
+
+  /** Answer every request for area details, and return those for names. */
+  async function answerDetails() {
+    const asked: Extract<WorkerRequest, { type: "NEAREST_PLACES" }>[] = [];
+    while (requests.length > 0) {
+      if (requests[0]!.type === "NEAREST_PLACES") {
+        asked.push(next("NEAREST_PLACES"));
+        continue;
+      }
+      const { requestId, h3Index: id, mode, trip, pinA, pinB } = next("EXPLAIN_HEX");
+      const explanation = {
+        ...engine.explainHex(id, mode, trip, pinA, pinB),
+        neighbourhood: { parkWalkMins: 6 },
+      };
+      await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      await settle();
+    }
+    return asked;
+  }
+
+  /** Open one area and a comparison of two, then return requests for names. */
+  async function openWithPlaces() {
+    const hexes = [h3Index, secondH3Index];
+    window.history.replaceState(null, "", `/?hex=${h3Index}&cmp=${hexes.join(",")}`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasPlaces: true });
+    // The link opens the comparison, so it needs names straight away.
+    const first = next("NEAREST_PLACES");
+    await route("wasm", hexes);
+    return [first, ...(await answerDetails())];
+  }
+
+  async function sendPlaces(requestId: number) {
+    const place = (name: string) => ({ park: { name, lat: 51.5, lng: -0.16 } });
+    await reply({
+      type: "NEAREST_PLACES_RESULT",
+      requestId,
+      places: {
+        [h3Index]: place("Hyde Park"),
+        [secondH3Index]: place("Kew Gardens"),
+      },
+    });
+    await settle();
+  }
+
+  it("asks for the names of places once, and adds them without a redraw", async () => {
+    const last = (await openWithPlaces()).at(-1)!;
+    expect([...new Set(last.h3Indexes)].sort()).toEqual([h3Index, secondH3Index].sort());
+    expect(document.querySelector(".place-figure")).toBeNull();
+    await sendPlaces(last.requestId);
+    expect(el("#inspector-card .place-figure").dataset.name).toBe("Hyde Park");
+    expect(
+      [...document.querySelectorAll('[data-metric="amenities"] td')].map(
+        (cell) => cell.querySelector<HTMLElement>(".place-figure")?.dataset.name,
+      ),
+    ).toEqual(["Hyde Park", "Kew Gardens"]);
+
+    // Redraw both panels: the names stay, and nothing is asked again.
+    await chooseBedrooms("2-bed");
+    expect(requests).toHaveLength(0);
+    expect(document.querySelectorAll(".place-figure")).toHaveLength(3);
+  });
+
+  it("asks for names again at the next redraw after a failed download", async () => {
+    const last = (await openWithPlaces()).at(-1)!;
+    await reply({ type: "ERROR", requestId: last.requestId, message: "HTTP 503" });
+    await settle();
+    // Keep the plain figures, and don't retry in a loop.
+    expect(requests).toHaveLength(0);
+    expect(document.querySelector(".place-figure")).toBeNull();
+    expect(el("#inspector-card").textContent).toContain("Park 6m");
+
+    await chooseBedrooms("2-bed");
+    const retry = next("NEAREST_PLACES");
+    expect([...new Set(retry.h3Indexes)].sort()).toEqual(
+      [h3Index, secondH3Index].sort(),
+    );
+    // Both panels were redrawn, but one request covers them.
+    expect(requests).toHaveLength(0);
+    await sendPlaces(retry.requestId);
+    expect(document.querySelectorAll(".place-figure")).toHaveLength(3);
+  });
+
+  it("asks for names once when a pinned area is opened with the comparison closed", async () => {
+    const last = (await openWithPlaces()).at(-1)!;
+    await reply({ type: "ERROR", requestId: last.requestId, message: "HTTP 503" });
+    await settle();
+    el(".comparison-tray__close").click();
+    el(".inspector-card__close").click();
+    await settle();
+    requests.length = 0;
+
+    listeners.get("style.load")?.({});
+    clickedH3Index = secondH3Index;
+    clickMap();
+    await settle();
+    const asked = await answerDetails();
+    expect(asked.map(({ h3Indexes }) => h3Indexes)).toEqual([[secondH3Index]]);
+    await sendPlaces(asked[0]!.requestId);
+    expect(el("#inspector-card .place-figure").dataset.name).toBe("Kew Gardens");
+    expect(requests).toHaveLength(0);
+  });
+
   it("shares one school setting between area details, comparison, link, saved searches, and Reset", async () => {
     installPopovers();
     try {

@@ -73,6 +73,7 @@ import {
   type AccessMode,
   type HexExplanation,
   type MaxChanges,
+  type NearestPlaces,
   type OfficeHub,
   type PinInput,
   type QuickTripPlaceTime,
@@ -203,6 +204,9 @@ function bootstrap(): void {
     readonly options: SelectHexOptions;
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
+  const nearestPlaces = new Map<string, NearestPlaces>();
+  let hasPlaces = false;
+  let placesRequest = "";
   let frontPanel: string | null = null;
   let destination: readonly [number, number] | null = null;
   let lastFocused: HTMLElement | null = null;
@@ -680,6 +684,7 @@ function bootstrap(): void {
     inspectorCard.setTravelOptions(state);
     refreshControlPanel();
   };
+  const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -690,6 +695,7 @@ function bootstrap(): void {
     },
     createSchoolOptions(getSchoolKey, onSchoolChange),
     createTravelMenus(onTravelChange),
+    getPlaces,
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -802,6 +808,7 @@ function bootstrap(): void {
     onExitFullScreen: () => keepPlacesInView(),
     schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
     travelMenus: createTravelMenus(onTravelChange),
+    getPlaces,
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -1756,6 +1763,7 @@ function bootstrap(): void {
       officeDays: state.officeDays,
       railcard: state.railcard,
     });
+    void loadNearestPlaces();
   }
 
   function refreshFilterControls(): void {
@@ -1887,6 +1895,29 @@ function bootstrap(): void {
     refreshControlPanel();
   }
 
+  /** Name the places near these areas, without redrawing what is on screen. */
+  async function loadNearestPlaces(): Promise<void> {
+    // Ask for every area shown, because a new request replaces the last one.
+    const ids = [
+      ...(state.explanation ? [state.explanation.h3Index] : []),
+      ...(state.comparisonOpen ? state.comparedHexIds : []),
+    ].filter((id) => !nearestPlaces.has(id));
+    const request = ids.join();
+    if (!hasPlaces || !request || request === placesRequest) return;
+    placesRequest = request;
+    try {
+      const places = await workerClient.nearestPlaces(ids);
+      for (const id of ids) nearestPlaces.set(id, places[id] ?? {});
+      placesRequest = "";
+    } catch (error) {
+      // Keep the plain figures, and ask again the next time a panel is drawn.
+      if (!(error instanceof SupersededRequestError)) placesRequest = "";
+      return;
+    }
+    inspectorCard.showPlaces();
+    comparisonPanel.showPlaces();
+  }
+
   function refreshOpenInspector(): void {
     if (!state.explanation || !state.resolvedPinA) {
       return;
@@ -1913,6 +1944,7 @@ function bootstrap(): void {
       state.maxRentGbp,
       liveTflStatus?.byLine,
     );
+    void loadNearestPlaces();
   }
 
   async function recomputeIsochrone(options?: {
@@ -2352,6 +2384,7 @@ function bootstrap(): void {
       routingReady = true;
       const hasCycles = ack.hasCycles ?? state.hasCycles;
       const hasBuses = Boolean(ack.hasBuses);
+      hasPlaces = Boolean(ack.hasPlaces);
       const hasCrime = ack.hasCrime ?? state.hasCrime;
       const coercedAccessMode: AccessMode =
         !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;

@@ -176,6 +176,8 @@ export interface SnapshotManifest {
   readonly hasBuses?: boolean;
   readonly hasCrime?: boolean;
   readonly hasNeighbourhood?: boolean;
+  /** SHA-256 of places.bin in hexadecimal, if the snapshot has one. */
+  readonly placesSha256?: string;
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   readonly sources?: Readonly<Record<string, string>>;
 }
@@ -205,6 +207,7 @@ export interface RemoteSnapshotBundle {
   readonly rents: RentSnapshot;
   readonly crime?: CrimeSnapshot;
   readonly neighbourhood?: NeighbourhoodSnapshot;
+  readonly neighbourhoodBytes?: Uint8Array;
   readonly manifest?: SnapshotManifest;
 }
 
@@ -1001,6 +1004,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     hasNeighbourhood = raw.hasNeighbourhood;
   }
 
+  const { placesSha256 } = raw;
+  if (
+    placesSha256 !== undefined &&
+    (typeof placesSha256 !== "string" || !/^[0-9a-f]{64}$/.test(placesSha256))
+  ) {
+    throw new Error(
+      'Invalid snapshot manifest: "placesSha256" must be 64 lowercase hexadecimal characters.',
+    );
+  }
+
   let sources: Record<string, string> | undefined;
   if (raw.sources !== undefined) {
     if (!isPlainObject(raw.sources)) {
@@ -1039,6 +1052,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(hasBuses !== undefined ? { hasBuses } : {}),
     ...(hasCrime !== undefined ? { hasCrime } : {}),
     ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
+    ...(placesSha256 !== undefined ? { placesSha256 } : {}),
     ...(rentTrends ? { rentTrends } : {}),
     ...(sources ? { sources } : {}),
   };
@@ -1123,7 +1137,7 @@ async function fetchOptionalCycles(
   }
 }
 
-async function fetchBinaryAssetWithTimeout(
+export async function fetchBinaryAssetWithTimeout(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number,
@@ -1171,11 +1185,11 @@ async function fetchOptionalNeighbourhood(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number = DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS,
-): Promise<NeighbourhoodSnapshot | undefined> {
+): Promise<{ bytes: Uint8Array; snapshot: NeighbourhoodSnapshot } | undefined> {
   // Missing, malformed, or stalled neighbourhood tables must never block core snapshots.
   try {
     const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
-    return parseNeighbourhoodBinary(bytes);
+    return { bytes, snapshot: parseNeighbourhoodBinary(bytes) };
   } catch {
     return undefined;
   }
@@ -1261,7 +1275,12 @@ export async function loadRemoteSnapshots(
     ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
     ...(crime ? { crime } : {}),
-    ...(neighbourhood ? { neighbourhood } : {}),
+    ...(neighbourhood
+      ? {
+          neighbourhood: neighbourhood.snapshot,
+          neighbourhoodBytes: neighbourhood.bytes,
+        }
+      : {}),
     ...(manifest ? { manifest } : {}),
   };
 }
