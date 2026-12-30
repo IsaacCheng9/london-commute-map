@@ -316,33 +316,6 @@ def _iter_mode_documents(
         )
 
 
-def _iter_documents(
-    archive: Path,
-    *,
-    include_trams: bool = False,
-    include_river_bus: bool = False,
-) -> Iterator[ET.Element]:
-    """Yield TransXChange XML roots for supported TfL services in an archive.
-
-    Preserves the `Iterator[ET.Element]` return type for callers such as
-    `scripts/refresh_snapshot.py`.
-
-    Args:
-        archive: TfL's journey-planner-timetables.zip, or a nested zip in it.
-        include_trams: Whether to include London Trams (Tramlink) XML files.
-        include_river_bus: Whether to include River Bus XML files.
-
-    Yields:
-        TransXChange document roots in file name order.
-    """
-    for _, root in _iter_mode_documents(
-        archive,
-        include_trams=include_trams,
-        include_river_bus=include_river_bus,
-    ):
-        yield root
-
-
 def _clean_station_name(raw_name: str) -> str:
     """Strip trailing platform, berth, and station suffixes from a name."""
     cleaned = _BOARDING_SUFFIX.sub("", raw_name.strip())
