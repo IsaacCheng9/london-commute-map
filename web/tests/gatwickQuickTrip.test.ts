@@ -17,7 +17,7 @@ import {
   type ReliabilityMode,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
-import { NO_TIMES, presetTimes, timesFrom, tripTo } from "./quickTripTimes";
+import { NO_TIMES, presetTimes, timesFrom, tripLine, tripTo } from "./quickTripTimes";
 
 const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
 const northTerminal: PinInput = {
@@ -117,12 +117,14 @@ function makeWasmEngine(stops: Record<string, [home: number, away: number]>) {
     tripsIn("p90", hex, ...places);
   const gatwick = (hex: number) =>
     tripTo({ quickTrips: trips(hex) }, "Gatwick");
+  const shoreditch = (hex: number) =>
+    tripTo({ quickTrips: trips(hex) }, "Shoreditch");
   /** List the stop and arrival time of every quick-trip lookup so far. */
   const gatwickCalls = () =>
     query.mock.calls
       .map(([stop, , time]) => [names[stop], time])
       .filter(([name]) => name !== "King's Cross St. Pancras");
-  return { gatwick, trips, tripsIn, query, gatwickCalls };
+  return { gatwick, shoreditch, trips, tripsIn, query, gatwickCalls };
 }
 
 // Use OpenStreetMap's coordinates for each place.
@@ -226,6 +228,36 @@ describe("Gatwick estimate with real data", () => {
   });
 });
 
+describe("Shoreditch with real data", () => {
+  it.each([
+    ["Shoreditch High Street", 4],
+    ["Old Street", 6],
+    ["Liverpool Street", 11],
+  ])("can be reached from %s", (station, walk) => {
+    const stops: Record<string, [number, number]> = {
+      "King's Cross St. Pancras": [20, 20],
+      "Shoreditch High Street": [50, 50],
+      "Old Street": [50, 50],
+      "Liverpool Street": [50, 50],
+    };
+    stops[station] = [20, NO_ROUTE];
+    const { shoreditch, trips, query, gatwickCalls } = makeWasmEngine(stops);
+    expect(shoreditch(0)).toEqual({
+      scheduledMins: 20 - 5 + walk,
+      p50Mins: 20 - 2 + walk,
+      p90Mins: 20 + walk,
+    });
+    expect(gatwickCalls()).toEqual([
+      ["Shoreditch High Street", NINE_AM - 4],
+      ["Old Street", NINE_AM - 6],
+      ["Liverpool Street", NINE_AM - 11],
+    ]);
+    const calls = query.mock.calls.length;
+    trips(1);
+    expect(query).toHaveBeenCalledTimes(calls);
+  });
+});
+
 describe("Gatwick estimate in the demo", () => {
   const engine = new LondonDemoEngine();
   const explain = (stationId: string, maxAccessMins = 30) =>
@@ -259,6 +291,17 @@ describe("Gatwick estimate in the demo", () => {
     expect(quickTrips.places).toEqual([{ ...northTerminal, times: gatwick }]);
   });
 
+  it("walks to Shoreditch from its nearest stations", () => {
+    for (const [stationId, walk] of [
+      ["old_street", 6],
+      ["liverpool_street", 11],
+    ] as const) {
+      const times = tripTo({ quickTrips: explain(stationId) }, "Shoreditch");
+      expect(times.scheduledMins).toBeGreaterThanOrEqual(6);
+      expect(times.p90Mins).toBeLessThanOrEqual(walk + 5);
+    }
+  });
+
   it("keeps the Heathrow time from each of its stations", () => {
     expect(
       ["paddington", "ealing_broadway", "hammersmith"].map(
@@ -286,7 +329,12 @@ describe("Gatwick estimate text", () => {
     degradationDriver: "",
     reliabilityNotice: "",
     quickTrips: {
-      presets: presetTimes({ Soho: others, Heathrow: others, Gatwick: gatwick }),
+      presets: presetTimes({
+        Soho: others,
+        Shoreditch: others && others + 6,
+        Heathrow: others,
+        Gatwick: gatwick,
+      }),
       places:
         others === null
           ? []
@@ -362,7 +410,12 @@ describe("Gatwick estimate text", () => {
       ".inspector-quick-trips__value",
     )!;
     expect(value.textContent).toBe(
-      "Soho 24m \u00b7 Heathrow 24m \u00b7 Gatwick est. 74m",
+      tripLine(
+        "Soho 24m",
+        "Shoreditch 30m",
+        "Heathrow 24m",
+        "Gatwick est. 74m",
+      ),
     );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
@@ -382,7 +435,9 @@ describe("Gatwick estimate text", () => {
   it("leaves Gatwick out of area details when it has no route", () => {
     const host = renderCard(explanation(null));
     const value = host.querySelector(".inspector-quick-trips__value")!;
-    expect(value.textContent).toBe("Soho 24m \u00b7 Heathrow 24m");
+    expect(value.textContent).toBe(
+      tripLine("Soho 24m", "Shoreditch 30m", "Heathrow 24m"),
+    );
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(tripsNote("p90", false));
   });
@@ -390,7 +445,10 @@ describe("Gatwick estimate text", () => {
   it("labels the estimate in the comparison table", () => {
     const { root, rows } = renderTable(explanation(74));
     expect(rows("quick-trips")).toEqual([
-      ["Soho / Heathrow / Gatwick est. (P90)", "24m / 24m / 74m"],
+      [
+        "Soho / Shoreditch / Heathrow / Gatwick est. (P90)",
+        "24m / 30m / 24m / 74m",
+      ],
     ]);
     expect(
       root
@@ -412,7 +470,12 @@ describe("Gatwick estimate text", () => {
   ] as const)(
     "matches the %s view everywhere",
     (mode, label, soho, gatwick, road, note) => {
-      const line = `Soho ${soho}m \u00b7 Heathrow ${soho}m \u00b7 Gatwick est. ${gatwick}m`;
+      const line = tripLine(
+        `Soho ${soho}m`,
+        `Shoreditch ${soho + 6}m`,
+        `Heathrow ${soho}m`,
+        `Gatwick est. ${gatwick}m`,
+      );
       const section = renderCard(explanation(74), mode).querySelector(
         '[data-section="quick-trips"]',
       )!;
@@ -432,8 +495,8 @@ describe("Gatwick estimate text", () => {
       const { root, rows } = renderTable(explanation(74), mode);
       expect([...rows("quick-trips"), ...rows("quick-trip-place")]).toEqual([
         [
-          `Soho / Heathrow / Gatwick est. (${label})`,
-          `${soho}m / ${soho}m / ${gatwick}m`,
+          `Soho / Shoreditch / Heathrow / Gatwick est. (${label})`,
+          `${soho}m / ${soho + 6}m / ${soho}m / ${gatwick}m`,
         ],
         [`Flight (${label})`, `est. ${gatwick}m`],
         [`Gatwick Road (${label})`, `${road}m`],
@@ -455,10 +518,10 @@ describe("Gatwick estimate text", () => {
 
   it("shows a dash, or the only known time, in the comparison table", () => {
     expect(renderTable(explanation(null)).rows("quick-trips")[0]![1]).toBe(
-      "24m / 24m / \u2014",
+      "24m / 30m / 24m / \u2014",
     );
     expect(renderTable(explanation(74, null)).rows("quick-trips")[0]![1]).toBe(
-      "\u2014 / \u2014 / 74m",
+      "\u2014 / \u2014 / \u2014 / 74m",
     );
     expect(renderTable(explanation(null, null)).rows("quick-trips")).toEqual(
       [],

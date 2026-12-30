@@ -7,8 +7,8 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
-import { GATWICK_GATEWAYS, GATWICK_PIN, isAtGatwick } from "./gatwick";
-import { QUICK_TRIP_PRESETS } from "./quickTripPresets";
+import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
+import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
 import { findViaStops, readRouteStops, type RouteStops } from "./routeStops";
 import {
@@ -759,14 +759,17 @@ export class WasmEngine {
     return targets;
   }
 
-  /** Return each loaded Gatwick gateway, with its allowance as the walk. */
-  private gatwickTargets(): readonly Target[] {
-    const targets = GATWICK_GATEWAYS.flatMap(({ stopNames, ...gateway }) => {
+  /** Return each loaded gateway to a place, with its allowance as the walk. */
+  private gatewayTargets(
+    pin: PinInput,
+    gateways: readonly Gateway[],
+  ): readonly Target[] {
+    const targets = gateways.flatMap(({ stopNames, ...gateway }) => {
       const name = stopNames.find((candidate) => this.stops.has(candidate));
       if (name === undefined) return [];
       const stop = this.stops.get(name)!;
       return {
-        ...GATWICK_PIN,
+        ...pin,
         stop,
         snappedStationId: String(stop),
         snappedStationName: name,
@@ -775,7 +778,7 @@ export class WasmEngine {
       };
     });
     if (targets.length === 0) {
-      throw new Error("No station with Gatwick trains in the snapshot.");
+      throw new Error(`No station for ${pin.label} in the snapshot.`);
     }
     return targets;
   }
@@ -935,14 +938,16 @@ export class WasmEngine {
     // Keep only the current places, so removed ones free their results.
     const lookups = new Map<string, TripLookup | null>();
     const timesTo = (place: PinInput): QuickTripTimes => {
-      const atGatwick = isAtGatwick(place);
-      const pin = atGatwick ? GATWICK_PIN : place;
+      const pin = isAtGatwick(place) ? GATWICK_PIN : place;
+      const gateways = findGateways(pin);
       const pinKey = `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}`;
       let lookup = lookups.get(pinKey) ?? cached?.get(pinKey);
       if (lookup === undefined) {
         try {
           lookup = this.queryPin(
-            atGatwick ? this.gatwickTargets() : this.resolveTargets(pin),
+            gateways
+              ? this.gatewayTargets(pin, gateways)
+              : this.resolveTargets(pin),
             "morning",
             DEFAULT_COMMUTE_TIMES.morningArriveMins,
             accessMode,

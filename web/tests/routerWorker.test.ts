@@ -23,7 +23,10 @@ import {
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
 import { GATWICK_PIN } from "../src/worker/gatwick";
-import { HEATHROW_PIN } from "../src/worker/quickTripPresets";
+import {
+  HEATHROW_PIN,
+  SHOREDITCH_PIN,
+} from "../src/worker/quickTripPresets";
 import { NO_TIMES, tripTo } from "./quickTripTimes";
 
 const first = "89194ad1683ffff";
@@ -6985,6 +6988,8 @@ describe("routerWorker message handler", () => {
           ...hubToPinInput(soho),
           times: { scheduledMins: 18, p50Mins: 21, p90Mins: 26 },
         },
+        // This network has none of the Shoreditch stations.
+        { ...SHOREDITCH_PIN, times: NO_TIMES },
         {
           ...HEATHROW_PIN,
           times: { scheduledMins: 41 + 5, p50Mins: 46 + 5, p90Mins: 52 + 5 },

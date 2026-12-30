@@ -13,6 +13,16 @@ export const GATWICK_PIN: PinInput = {
   label: "Gatwick",
 };
 
+/** A station to go through, and the minutes to allow after reaching it. */
+export interface Gateway {
+  readonly demoStationId: string;
+  // Use the first name loaded.
+  readonly stopNames: readonly string[];
+  readonly allowanceMins: number;
+  /** Set only when a bad day needs longer. */
+  readonly badDayAllowanceMins?: number;
+}
+
 /**
  * List stations with direct Gatwick trains and the minutes to allow from each.
  *
@@ -36,13 +46,7 @@ export const GATWICK_PIN: PinInput = {
  * Snapshots with rail have a Gatwick stop, but this estimate does not use it
  * yet. Once it does, drop the estimate wording from both views.
  */
-export const GATWICK_GATEWAYS: readonly {
-  readonly demoStationId: string;
-  // Use the first name loaded. The bus stop covers data without trams.
-  readonly stopNames: readonly string[];
-  readonly allowanceMins: number;
-  readonly badDayAllowanceMins: number;
-}[] = [
+export const GATWICK_GATEWAYS: readonly Gateway[] = [
   {
     demoStationId: "victoria",
     stopNames: ["Victoria"],
@@ -57,6 +61,7 @@ export const GATWICK_GATEWAYS: readonly {
   },
   {
     demoStationId: "east_croydon",
+    // The bus stop covers data without trams.
     stopNames: ["East Croydon", "East Croydon Rail Station (Bus)"],
     allowanceMins: 23,
     badDayAllowanceMins: 27,

@@ -1058,7 +1058,12 @@ describe("ComparisonPanel", () => {
               no2Ugm3: 22.4,
             },
             quickTrips: {
-              presets: presetTimes({ Soho: 24, Heathrow: 52, Gatwick: 74 }),
+              presets: presetTimes({
+                Soho: 24,
+                Shoreditch: 31,
+                Heathrow: 52,
+                Gatwick: 74,
+              }),
             },
           }),
           [HEX_B]: makeExplanation(HEX_B, {
@@ -1117,11 +1122,11 @@ describe("ComparisonPanel", () => {
 
     const quickRow = tray.querySelector('tr[data-metric="quick-trips"]')!;
     expect(quickRow.querySelector("th")?.textContent).toBe(
-      "Soho / Heathrow / Gatwick est. (P90)",
+      "Soho / Shoreditch / Heathrow / Gatwick est. (P90)",
     );
     const quickCells = [...quickRow.querySelectorAll("td")];
-    expect(quickCells[0]?.textContent).toBe("24m / 52m / 74m");
-    expect(quickCells[1]?.textContent).toBe("18m / \u2014 / \u2014");
+    expect(quickCells[0]?.textContent).toBe("24m / 31m / 52m / 74m");
+    expect(quickCells[1]?.textContent).toBe("18m / \u2014 / \u2014 / \u2014");
 
     const listingCells = [
       ...tray.querySelectorAll('tr[data-metric="listings"] td'),

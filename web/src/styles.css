@@ -880,6 +880,14 @@ body {
   white-space: normal;
 }
 
+/* The fixed places need two lines. Added ones can wait until it is open. */
+[data-section="quick-trips"] > .fold__summary > .fold__line {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .fold[open] > .fold__summary > .fold__line {
   display: none;
 }
@@ -1586,7 +1594,6 @@ body {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
-  text-align: right;
 }
 
 .inspector-quick-trips__place {
@@ -5325,5 +5332,10 @@ select:focus-visible {
 
   .fold::details-content {
     content-visibility: visible;
+  }
+
+  /* Overflow shows in print, so a cut-off line would cover the next one. */
+  [data-section="quick-trips"] > .fold__summary > .fold__line {
+    -webkit-line-clamp: none;
   }
 }

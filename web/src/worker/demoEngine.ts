@@ -7,8 +7,12 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
-import { GATWICK_GATEWAYS, isAtGatwick } from "./gatwick";
-import { HEATHROW_PIN, QUICK_TRIP_PRESETS } from "./quickTripPresets";
+import type { Gateway } from "./gatwick";
+import {
+  HEATHROW_PIN,
+  QUICK_TRIP_PRESETS,
+  findGateways,
+} from "./quickTripPresets";
 import {
   buildTransitNetworkOverlay,
   type TransitNetworkOverlay,
@@ -3440,15 +3444,15 @@ export class LondonDemoEngine {
     };
 
     const viaGateways = (
-      gateways: readonly (readonly [string, number, number?])[],
+      gateways: readonly Omit<Gateway, "stopNames">[],
     ): QuickTripTimes => {
       const best = {
         scheduledMins: null as number | null,
         p50Mins: null as number | null,
         p90Mins: null as number | null,
       };
-      for (const [stationId, legMins, badDayLegMins = legMins] of gateways) {
-        const station = this.stationMap.get(stationId);
+      for (const { demoStationId, allowanceMins, ...badDay } of gateways) {
+        const station = this.stationMap.get(demoStationId);
         if (!station) continue;
         const gatewayPin: ResolvedPin = {
           lng: station.lng,
@@ -3462,8 +3466,11 @@ export class LondonDemoEngine {
         for (const key of ["scheduledMins", "p50Mins", "p90Mins"] as const) {
           const mins = toGateway[key];
           if (mins === null) continue;
-          const total = mins + (key === "p90Mins" ? badDayLegMins : legMins);
-          best[key] = Math.min(best[key] ?? Infinity, total);
+          const allowance =
+            key === "p90Mins"
+              ? (badDay.badDayAllowanceMins ?? allowanceMins)
+              : allowanceMins;
+          best[key] = Math.min(best[key] ?? Infinity, mins + allowance);
         }
       }
       return best;
@@ -3472,22 +3479,14 @@ export class LondonDemoEngine {
       if (place === HEATHROW_PIN) {
         // Go via West London rail hubs plus a typical Elizabeth/Piccadilly leg.
         const times = viaGateways([
-          ["paddington", 22],
-          ["ealing_broadway", 18],
-          ["hammersmith", 34],
+          { demoStationId: "paddington", allowanceMins: 22 },
+          { demoStationId: "ealing_broadway", allowanceMins: 18 },
+          { demoStationId: "hammersmith", allowanceMins: 34 },
         ]);
         return { ...place, times };
       }
-      if (isAtGatwick(place)) {
-        const times = viaGateways(
-          GATWICK_GATEWAYS.map((g) => [
-            g.demoStationId,
-            g.allowanceMins,
-            g.badDayAllowanceMins,
-          ]),
-        );
-        return { ...place, times };
-      }
+      const gateways = findGateways(place);
+      if (gateways) return { ...place, times: viaGateways(gateways) };
       try {
         return { ...place, times: timesTo(this.resolvePin(place)) };
       } catch {

@@ -18,7 +18,7 @@ import type {
   ResolvedPin,
   TransitMode,
 } from "../src/worker/types";
-import { presetTimes } from "./quickTripTimes";
+import { presetTimes, tripLine } from "./quickTripTimes";
 
 const PIN_A: ResolvedPin = {
   lng: -0.1238,
@@ -1657,7 +1657,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
-      "Soho 24m \u00b7 Heathrow 52m \u00b7 Gatwick est. 74m",
+      tripLine("Soho 24m", "Heathrow 52m", "Gatwick est. 74m"),
     );
 
     const links = Array.from(
@@ -1725,7 +1725,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
     expect(
       container.querySelector(".inspector-quick-trips__value")?.textContent,
-    ).toBe("Soho 19m");
+    ).toBe(tripLine("Soho 19m"));
     expect(container.querySelector(".inspector-listings")).toBeNull();
 
     // medianDownloadMbps === 0 omits Mbps and both-null quickTrips hides the bar.
@@ -2359,7 +2359,7 @@ describe("HexInspectorCard sections", () => {
       ["Reliability", "", "A bad day (P90) adds 12 min"],
       ["Neighbourhood", "", "Park 4m"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
-      ["Quick Trips (P90)", "weekday by 09:00", "Soho 24m \u00b7 Heathrow 52m"],
+      ["Quick Trips (P90)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
     ]);
     expect(root.querySelector(".inspector-listings")?.closest(".fold")).toBeNull();
     expect(root.querySelector("summary button")).toBeNull();

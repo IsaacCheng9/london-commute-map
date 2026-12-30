@@ -1085,7 +1085,10 @@ export class HexInspectorCard {
     const reached = quickTrips.presets.filter(
       ({ times }) => getQuickTripMins(times, mode) !== null,
     );
-    const parts = reached.map((place) => `${place.label} ${format(place)}`);
+    // Keep each place and its time together when they fill the first line.
+    const parts = reached.map((place) =>
+      `${place.label} ${format(place)}`.replaceAll(" ", "\u00a0"),
+    );
     const places = quickTrips.places ?? [];
     if (parts.length === 0 && places.length === 0) {
       return null;
