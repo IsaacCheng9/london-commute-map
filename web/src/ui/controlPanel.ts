@@ -1,4 +1,5 @@
 import { explain, notes } from "./figureInfo";
+import { buildFold } from "./fold";
 import {
   AREA_LIMIT_KEYS,
   findLimitColumn,
@@ -162,31 +163,38 @@ function isSamePinInput(a: PinInput, b: PinInput): boolean {
   return a.hubId !== undefined && a.hubId === b.hubId;
 }
 
+/** Count the settings under More options that differ from their defaults. */
+function countMoreOptions(state: AppState): number {
+  const changed = [
+    // Omit pinB: it is only active when coupleMode is enabled (default false).
+    state.coupleMode !== DEFAULT_APP_STATE.coupleMode,
+    state.quickTripPlaces.length > 0,
+    state.accessMode !== DEFAULT_APP_STATE.accessMode,
+    state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
+    state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
+    state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines,
+    state.overlayMode !== DEFAULT_APP_STATE.overlayMode,
+  ].filter(Boolean);
+  return changed.length + Object.keys(state.areaLimits).length;
+}
+
 /**
  * Return true when any filter, horizon, overlay, or workplace setting differs
  * from initial defaults (excluding hex selection and comparison pins).
  */
 export function hasNonDefaultFilters(state: AppState): boolean {
   return (
+    countMoreOptions(state) > 0 ||
     state.mode !== DEFAULT_APP_STATE.mode ||
     state.trip !== DEFAULT_APP_STATE.trip ||
     state.morningArriveMins !== DEFAULT_APP_STATE.morningArriveMins ||
     state.eveningDepartMins !== DEFAULT_APP_STATE.eveningDepartMins ||
     state.satLateDepartMins !== DEFAULT_APP_STATE.satLateDepartMins ||
     state.maxCutoffMins !== DEFAULT_APP_STATE.maxCutoffMins ||
-    state.accessMode !== DEFAULT_APP_STATE.accessMode ||
-    state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins ||
-    (state.hasBuses &&
-      state.includeBuses !== DEFAULT_APP_STATE.includeBuses) ||
     state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
     (state.hasCrime &&
       state.maxCrimePer1k !== DEFAULT_APP_STATE.maxCrimePer1k) ||
-    Object.keys(state.areaLimits).length > 0 ||
-    state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
-    state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines ||
-    // Omit pinB: it is only active when coupleMode is enabled (default false).
-    state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
     !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA)
   );
 }
@@ -200,8 +208,7 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
     !isDefaultShortlistWeights(state.shortlistWeights) ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
-    state.comparedHexIds.length > 0 ||
-    state.quickTripPlaces.length > 0
+    state.comparedHexIds.length > 0
   );
 }
 
@@ -330,6 +337,7 @@ export class ControlPanel {
   private readonly busToggleHintEl: HTMLSpanElement;
   private readonly transitLinesToggleRow: HTMLLabelElement;
   private readonly transitLinesToggle: HTMLInputElement;
+  private readonly moreOptions: HTMLDetailsElement;
 
   private readonly rentBedroomsButtons = new Map<
     RentBedroomBand,
@@ -757,14 +765,14 @@ export class ControlPanel {
 
     this.pinBSnapEl = document.createElement("p");
     this.pinBSnapEl.className = "snap-caption";
-    this.pinBSection.append(pinBHeader, hubBGrid, this.pinBSnapEl);
+    this.pinBSection.append(pinBHeader, hubBGrid);
 
+    // Name both workplaces here, as the second one is set under More options.
     hubsSection.append(
       hubHeaderRow,
       hubAGrid,
       this.pinASnapEl,
-      coupleRow,
-      this.pinBSection,
+      this.pinBSnapEl,
     );
 
     this.quickTrips = new QuickTripsSection(
@@ -778,9 +786,6 @@ export class ControlPanel {
     const filterHeading = document.createElement("h2");
     filterHeading.className = "panel-section__title";
     filterHeading.textContent = "Commute & Rent Filters";
-
-    const sliderPair = document.createElement("div");
-    sliderPair.className = "slider-pair";
 
     const cutoffField = document.createElement("div");
     cutoffField.className = "slider-field";
@@ -832,8 +837,6 @@ export class ControlPanel {
       this.handlers.onMaxAccessMinsChange(Number(this.maxAccessSlider.value));
     });
     maxAccessField.append(maxAccessRow, this.maxAccessSlider);
-
-    sliderPair.append(cutoffField, maxAccessField);
 
     const accessRow = document.createElement("div");
     accessRow.className = "inline-control-row";
@@ -1005,13 +1008,28 @@ export class ControlPanel {
 
     filterSection.append(
       filterHeading,
-      sliderPair,
-      accessRow,
-      togglesRow,
+      cutoffField,
       rentBedroomsGroup,
       rentField,
-      this.areaLimits.root,
-      overlayRow,
+    );
+
+    // Add less common settings here, and count them in countMoreOptions.
+    this.moreOptions = buildFold(
+      "More options",
+      {
+        line: "Second workplace, buses, schools, parks, map colours",
+        content: [
+          coupleRow,
+          this.pinBSection,
+          this.quickTrips.root,
+          accessRow,
+          maxAccessField,
+          togglesRow,
+          this.areaLimits.root,
+          overlayRow,
+        ],
+      },
+      "h2",
     );
 
     // Legend & Snapshot Notice
@@ -1041,8 +1059,8 @@ export class ControlPanel {
     this.sheetBody.append(
       reliabilitySection,
       hubsSection,
-      this.quickTrips.root,
       filterSection,
+      this.moreOptions,
       legendSection,
     );
     this.root.append(
@@ -1287,6 +1305,9 @@ export class ControlPanel {
     this.statusRow.hidden = !isDemo && !statusText;
 
     this.quickTrips.update(state.quickTripPlaces);
+    const changed = countMoreOptions(state);
+    this.moreOptions.querySelector(".fold__value")!.textContent =
+      changed > 0 ? `${changed} changed` : "";
 
     const canReset = hasNonDefaultState(state);
     this.resetBtn.disabled = !canReset;
@@ -1434,6 +1455,7 @@ export class ControlPanel {
     this.dropPinBBtn.setAttribute("aria-pressed", String(armedB));
     this.dropPinBBtn.textContent = armedB ? "Cancel map pick" : "Pick on map";
 
+    this.pinBSnapEl.hidden = !state.coupleMode;
     this.pinBSnapEl.textContent = state.coupleMode
       ? formatWorkplaceCaption(state.pinB, state.resolvedPinB, "Workplace B")
       : "";

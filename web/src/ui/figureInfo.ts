@@ -85,11 +85,15 @@ export function airReading(kind: "no2" | "pm25", value?: number): string | null 
 let dismiss: (() => void) | undefined;
 
 /** Keep the description available to screen readers even before focus. */
-export function explain(label: HTMLElement, text: string): HTMLButtonElement {
+export function explain(
+  label: HTMLElement,
+  text: string,
+  name = label.textContent,
+): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "figure-info";
-  button.setAttribute("aria-label", "Explain " + label.textContent);
+  button.setAttribute("aria-label", "Explain " + name);
   button.setAttribute("aria-description", text);
   // Name only roles that allow it, so they are not read as "P50 Explain P50".
   if (label.matches("h2, h3, th")) label.setAttribute("aria-label", label.textContent ?? "");

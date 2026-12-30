@@ -535,7 +535,7 @@ describe("application routing and map interactions", () => {
         satExplain.pinB,
       ),
     });
-    expect(el(".inspector-section__title").textContent).toBe(
+    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
       "Door-to-Door Horizons (Weekday Morning)",
     );
 
@@ -562,7 +562,7 @@ describe("application routing and map interactions", () => {
         p90Explain.pinB,
       ),
     });
-    expect(el(".inspector-section__title").textContent).toBe(
+    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
       "Door-to-Door Horizons (Weekday Evening)",
     );
   });
@@ -1027,7 +1027,7 @@ describe("application routing and map interactions", () => {
     ).toContain("Workplaces");
     expect(el(".panel-subsection__title").textContent).toBe("Second Workplace");
     expect(el(".snap-caption").textContent).toMatch(/^Workplace A: /);
-    expect(el(".pin-b-section .snap-caption").textContent).toMatch(
+    expect(el(".snap-caption + .snap-caption").textContent).toMatch(
       /^Workplace B: /,
     );
 
@@ -1246,7 +1246,7 @@ describe("application routing and map interactions", () => {
         cells: result.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
-    expect(el(".pin-b-section .snap-caption").textContent).toContain(
+    expect(el(".snap-caption + .snap-caption").textContent).toContain(
       "Workplace B: Soho (via Tottenham Court Road",
     );
 
@@ -1326,7 +1326,7 @@ describe("application routing and map interactions", () => {
         },
       ),
     });
-    expect(el(".inspector-section__title").textContent).toBe(
+    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
       "Door-to-Door Horizons (Weekday Morning \u00b7 by 08:30)",
     );
 
@@ -1383,7 +1383,7 @@ describe("application routing and map interactions", () => {
         refreshedPmExplain.pinB,
       ),
     });
-    expect(el(".inspector-section__title").textContent).toBe(
+    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
       "Door-to-Door Horizons (Weekday Evening \u00b7 from 18:00)",
     );
 

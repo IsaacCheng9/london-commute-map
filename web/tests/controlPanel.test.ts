@@ -201,6 +201,70 @@ describe("ControlPanel mobile bottom sheet", () => {
     return ctx;
   }
 
+  it("keeps less common settings in a closed section that counts the changed ones", () => {
+    const { panel, state, container } = createPanel();
+    const more = container.querySelector<HTMLDetailsElement>(
+      ".fold",
+    )!;
+    const count = more.querySelector(".fold__value")!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector("h2")!.textContent).toBe("More options");
+    expect(count.textContent).toBe("");
+    for (const selector of [
+      ".couple-toggle",
+      ".pin-b-section",
+      ".quick-trips",
+      ".segmented-control--access",
+      "#max-access-slider",
+      ".bus-toggle",
+      ".transit-lines-toggle",
+      "#area-limit-maxPark",
+      ".segmented-control--overlay",
+    ]) {
+      expect(more.querySelector(selector), selector).not.toBeNull();
+    }
+    for (const selector of [
+      ".horizon-pills",
+      ".time-row",
+      ".hub-grid",
+      "#cutoff-slider",
+      ".segmented-control--bedrooms",
+      "#rent-slider",
+    ]) {
+      const control = container.querySelector(selector)!;
+      expect(more.contains(control), selector).toBe(false);
+    }
+
+    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
+    const changes: readonly Partial<AppState>[] = [
+      { coupleMode: true },
+      { quickTripPlaces: [place, { ...place, label: "Mum" }] },
+      { accessMode: "cycle" },
+      { maxAccessMins: 15 },
+      { hasBuses: true, includeBuses: false },
+      { showTransitLines: true },
+      { overlayMode: "rent" },
+      { areaLimits: { maxPark: 10 } },
+    ];
+    let combined = state;
+    changes.forEach((change, index) => {
+      panel.update({ ...state, ...change }, EMPTY_SUMMARY);
+      expect(count.textContent).toBe("1 changed");
+      combined = { ...combined, ...change };
+      panel.update(combined, EMPTY_SUMMARY);
+      expect(count.textContent).toBe(`${index + 1} changed`);
+    });
+    // Count each limit, as they are separate choices.
+    panel.update({ ...state, areaLimits: { maxPark: 10, maxNo2: 18 } }, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("2 changed");
+    // Count only settings inside the section, and ignore buses without data.
+    panel.update(
+      { ...state, maxCutoffMins: 30, hasBuses: false, includeBuses: false },
+      EMPTY_SUMMARY,
+    );
+    expect(count.textContent).toBe("");
+  });
+
   it("updates collapsed summary text across hubs, reliability modes, cutoffs, and couple mode", () => {
     const { panel, state, summaryEl, container } = createPanel();
 
