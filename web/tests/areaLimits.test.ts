@@ -324,19 +324,25 @@ describe("area limits in the app", () => {
 
   const sent: WorkerRequest[] = [];
   let receive: (data: WorkerResponse) => void;
+  /** Set to a list to hold back travel costs, as a slow worker would. */
+  let held: WorkerResponse[] | null = null;
   async function start(
     search: string,
     served: AreaFigures | null = figures,
     canPrice = true,
   ) {
     sent.length = 0;
+    held = null;
     window.history.replaceState(null, "", `/${search}`);
     drawn.length = 0;
     const port = new EventTarget() as EventTarget & Record<string, unknown>;
     receive = (data) =>
       port.dispatchEvent(new MessageEvent("message", { data }));
     const handle = createRouterWorkerHandler({
-      postMessage: receive,
+      postMessage: (message) => {
+        if (held && message.type === "AREA_TRAVEL_RESULT") held.push(message);
+        else receive(message);
+      },
       demoEngine: {
         computeIsochrone: (request) => engine.computeIsochrone(request),
         explainHex: (...args) => engine.explainHex(...args),
@@ -635,6 +641,40 @@ describe("area limits in the app", () => {
     expect(drawnTotal()).toBe(totalsFor(1, "2bed").get(hex));
     expect(shownTotal()).toBe(drawnTotal());
     expect(sentTypes()).toEqual([]);
+  });
+
+  it("drops a late answer for earlier office days", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}`);
+    const late: WorkerResponse[] = [];
+    held = late;
+    overlayBtn("total").click();
+    await settle();
+    overlayBtn("commute").click();
+    const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
+    days.value = "1";
+    days.dispatchEvent(new Event("change"));
+    await settle();
+    held = null;
+    expect(late).toHaveLength(1);
+    late.forEach(receive);
+    await settle();
+    overlayBtn("total").click();
+    await settle();
+    expect(
+      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
+    ).toBe(totalsFor(1, "1bed").get(hex));
+  });
+
+  it("prices travel again for a new railcard", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}&overlay=total`);
+    sent.length = 0;
+    const railcard = el<HTMLSelectElement>('select[aria-label*="ailcard"]');
+    railcard.value = "disabled";
+    railcard.dispatchEvent(new Event("change"));
+    await settle();
+    expect(sentTypes()).toContain("AREA_TRAVEL");
   });
 
   it("prices the routes that the limit on changes allows", async () => {
