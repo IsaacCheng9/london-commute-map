@@ -27,8 +27,8 @@ export const notes = {
   total:
     "Typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
   travel:
-    "An adult monthly ticket for every zone on this route, or a bus and tram pass if you only use those. It is \u00a30 if you can walk or cycle all the way. With two workplaces, it adds both people's tickets.",
-  zone: "The Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the route starts at a bus stop, tram-only stop or pier, or if you can walk all the way.",
+    "An adult monthly ticket for every zone on this route, or a bus and tram pass if you only use those. It is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's tickets.",
+  zone: "The Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the first ride is a bus, or a tram or boat from a stop without a zone, or if the route shown is all walking or cycling.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse. Likely ones are marked Commercial or High-footfall.",
   best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",
