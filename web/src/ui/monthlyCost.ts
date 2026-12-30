@@ -4,7 +4,12 @@ import {
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
-import { getChargedZones, getFareZone, OUTSIDE_ZONES } from "./fareZones";
+import {
+  getChargedZones,
+  getFareZone,
+  isOneFareChange,
+  OUTSIDE_ZONES,
+} from "./fareZones";
 
 /*
  * Update every price in this file when TfL changes fares, usually each March.
@@ -177,9 +182,9 @@ export function getRouteTravelCost(
   }
 
   // Changing trains keeps one fare going, but a bus or tram ride in between
-  // starts another.
+  // starts another, and so does a walk to a station that TfL does not link.
   const railJourneys: string[][] = [];
-  let onRail = false;
+  let lastRailStop: string | undefined;
   const boardings: number[] = [];
   const homeBoardings: number[] = [];
   let mins = 0;
@@ -188,7 +193,7 @@ export function getRouteTravelCost(
     const start = leg.departureMins ?? mins;
     mins = start + leg.durationMins;
     if (leg.mode === "bus" || leg.mode === "tram") {
-      onRail = false;
+      lastRailStop = undefined;
       boardings.push(start);
       // The trip home runs in reverse, so it boards where this ride ends.
       homeBoardings.unshift(-mins);
@@ -198,8 +203,10 @@ export function getRouteTravelCost(
       if (!leg.viaStops) {
         return { gbp: null, note: "Stops on this route are not known" };
       }
-      if (!onRail) railJourneys.push([]);
-      onRail = true;
+      if (!lastRailStop || !isOneFareChange(lastRailStop, leg.fromStop)) {
+        railJourneys.push([]);
+      }
+      lastRailStop = leg.toStop;
       for (const stop of [leg.fromStop, ...leg.viaStops, leg.toStop]) {
         const zone = getFareZone(stop);
         if (zone === undefined) {

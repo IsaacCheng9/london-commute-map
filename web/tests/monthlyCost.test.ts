@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import {
   getFareZone,
+  isOneFareChange,
+  ONE_FARE_WALKS,
   OUTSIDE_ZONES,
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
@@ -329,6 +331,74 @@ describe("getRouteTravelCost", () => {
   it("charges one fare for changing trains, even on foot", () => {
     const legs = [leg("Brixton", "Stockwell"), walk, leg("Stockwell", "Bank")];
     expect(getRouteTravelCost(legs, 5).gbp).toBe(156);
+  });
+
+  it("charges a second fare for a walk that TfL does not link", () => {
+    // 3.10 + 5.90 a trip meets the 16.30 daily cap, or 353.17 a month, so the
+    // Travelcard wins. One 5.90 fare would be 255.67.
+    const home = leg("Victoria (Victoria)", "Warren Street (Victoria)");
+    const met = "(Circle, Hammersmith & City, Metropolitan)";
+    const from = (stop: string) =>
+      leg(`${stop} ${met}`, "Northwood Hills (Metropolitan)");
+    const legs = [home, walk, from("Great Portland Street")];
+    const card = { gbp: 313.4, note: "Zones 1-6 Travelcard" };
+    expect(getRouteTravelCost(legs, 5)).toEqual(card);
+    const linked = [home, walk, from("Euston Square")];
+    expect(getRouteTravelCost(linked, 5)).toEqual({
+      gbp: 255.67,
+      note: "Pay as you go, Zones 1-6",
+    });
+  });
+
+  it("adds both pay as you go fares either side of an unlinked walk", () => {
+    // 2.10 + 2.10 a trip is 182.00 a month, against 271.50.
+    const legs = [
+      leg("Chesham", "Amersham"),
+      walk,
+      leg("Bushey", "Watford High Street"),
+    ];
+    expect(getRouteTravelCost(legs, 5)).toEqual({
+      gbp: 182,
+      note: "Pay as you go, Zones 8-9",
+    });
+  });
+
+  it.each([
+    // Different platforms, entrances or names for one station.
+    ["Bank (Northern)", "Bank DLR (DLR)", true],
+    [
+      "Edgware Road (Bakerloo line) (Bakerloo)",
+      "Edgware Road (Circle line) (Circle, District, Hammersmith & City)",
+      true,
+    ],
+    ["Canary Wharf (Jubilee)", "Canary Wharf (Elizabeth line) (Elizabeth)", true],
+    // Stations on TfL's list.
+    ["Bank DLR (DLR)", "Monument (Circle, District)", true],
+    ["Tower Gateway (DLR)", "Aldgate (Circle, Metropolitan)", true],
+    ["Walthamstow Central (Weaver)", "Walthamstow Queens Road (Suffragette)", true],
+    ["Forest Gate (Elizabeth)", "Wanstead Park (Suffragette)", true],
+    ["Woolwich (Elizabeth line) (Elizabeth)", "Woolwich Arsenal (DLR)", true],
+    // Only the Elizabeth line's gates are on the list.
+    ["Lancaster Gate (Central)", "Paddington (Elizabeth)", true],
+    ["Lancaster Gate (Central)", "Paddington (Bakerloo)", false],
+    ["Canary Wharf (Elizabeth line) (Elizabeth)", "Poplar (DLR)", true],
+    ["Canary Wharf (Jubilee)", "Poplar (DLR)", false],
+    // Only the National Rail gates are on the list.
+    ["Baker Street (Jubilee)", "Marylebone (Bakerloo)", false],
+    ["Charing Cross (Northern)", "Embankment (Circle, District)", false],
+    ["Aldgate (Circle, Metropolitan)", "Tower Hill (Circle, District)", false],
+    ["Great Portland Street", "Regent's Park (Bakerloo)", false],
+  ])("treats %s to %s as one fare: %s", (from, to, expected) => {
+    expect(isOneFareChange(from, to)).toBe(expected);
+    expect(isOneFareChange(to, from)).toBe(expected);
+  });
+
+  it("only links stations it knows", () => {
+    expect(ONE_FARE_WALKS.size).toBe(34);
+    const names = [...ONE_FARE_WALKS].flatMap((pair) => pair.split(","));
+    expect(
+      names.filter((name) => !getFareZone(name.replace(/elizabeth$/, ""))),
+    ).toEqual([]);
   });
 
   it("limits buses to their daily cap before adding rail fares", () => {

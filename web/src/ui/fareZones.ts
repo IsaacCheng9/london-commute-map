@@ -260,3 +260,62 @@ export function getChargedZones(stops: readonly string[]): string[] {
     ? ["1"]
     : stops.map((stop) => getFareZone(stop)!);
 }
+
+/**
+ * Stations that TfL lets passengers walk between on one fare. Keep only pairs
+ * that link two Tube, DLR, Overground or Elizabeth line stations, so leave out
+ * Baker Street and Marylebone, which only links the National Rail gates.
+ * "Elizabeth" marks a station where only that line's gates count. Moorgate and
+ * Liverpool Street also join up inside the gates, along the Elizabeth line.
+ *
+ * Source: https://content.tfl.gov.uk/out-of-station-interchanges.xlsx, updated
+ * 7 September 2026 with data up to 1 March 2026. Ignore its time limits: they
+ * allow at least 10 minutes between gates, and the timetable's longest listed
+ * walk takes 8, plus 4 inside the stations.
+ */
+export const ONE_FARE_WALKS: ReadonlySet<string> = new Set(
+  Object.entries({
+    Aldgate: "Aldgate East; Tower Gateway",
+    Archway: "Upper Holloway",
+    Bank: "Cannon Street; Monument",
+    Bayswater: "Queensway",
+    "Bond Street": "Oxford Circus",
+    "Bow Church": "Bow Road",
+    "Camden Road": "Camden Town",
+    "Canary Wharf": "Heron Quays",
+    "Canary Wharf Elizabeth": "Poplar; West India Quay",
+    "Clapham High Street": "Clapham North",
+    "Dalston Junction": "Dalston Kingsland",
+    "Euston Square": "Euston; Warren Street",
+    "Finchley Road": "Finchley Road & Frognal",
+    "Forest Gate": "Wanstead Park",
+    "Hackney Central": "Hackney Downs",
+    "Hanger Lane": "Park Royal",
+    Ickenham: "West Ruislip",
+    "Kentish Town": "Kentish Town West",
+    Kenton: "Northwick Park",
+    Kilburn: "Brondesbury",
+    "Lancaster Gate": "Paddington Elizabeth",
+    Leytonstone: "Leytonstone High Road",
+    "Manor Park": "Woodgrange Park",
+    Moorgate: "Liverpool Street",
+    "New Cross": "New Cross Gate",
+    "Seven Sisters": "South Tottenham",
+    "Tower Hill": "Tower Gateway",
+    "Walthamstow Central": "Walthamstow Queen's Road",
+    "White City": "Wood Lane",
+    Woolwich: "Woolwich Arsenal",
+  }).flatMap(([a, others]) => others.split(";").map((b) => pairKey(a, b))),
+);
+
+/** Return whether one fare continues when changing trains between two stops. */
+export function isOneFareChange(from: string, to: string): boolean {
+  // Ignore platforms and entrances, so changing within a station always counts.
+  if (stationKey(from) === stationKey(to)) return true;
+  const [a, b] = [from, to].map((stop) =>
+    stop.replace(/( \(Elizabeth[^()]*\))+$/, " Elizabeth"),
+  );
+  return (
+    ONE_FARE_WALKS.has(pairKey(from, to)) || ONE_FARE_WALKS.has(pairKey(a!, b!))
+  );
+}
