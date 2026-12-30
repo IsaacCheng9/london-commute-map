@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notes } from "../src/ui/figureInfo";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   SHORTLIST_WEIGHT_PRESETS,
@@ -2301,4 +2302,19 @@ describe("ShortlistPanel", () => {
     panel.dispose();
     vi.useRealTimers();
   });
+});
+
+it.each([
+  ["Top areas", notes.best],
+  ["Max crime", notes.crime],
+])("explains %s", (label, note) => {
+  const root = document.createElement("aside");
+  const panel = new ShortlistPanel(root, { onSelectArea: vi.fn() });
+  const buttons = [...root.querySelectorAll(".figure-info")];
+  expect(buttons).toHaveLength(2);
+  expect(
+    buttons.find((button) => button.getAttribute("aria-label") === `Explain ${label}`)
+      ?.getAttribute("aria-description"),
+  ).toBe(note);
+  panel.dispose();
 });

@@ -1,3 +1,4 @@
+import { explain, notes } from "./figureInfo";
 import {
   COMMUTE_LEGEND_STOPS,
   CRIME_LEGEND_STOPS,
@@ -286,6 +287,7 @@ export class ControlPanel {
   private readonly tripNoteEl: HTMLElement;
   private readonly reachableCountEl: HTMLElement;
   private readonly reachableAreaEl: HTMLElement;
+  private readonly reachInfo: HTMLButtonElement;
   private readonly deltaBadgeEl: HTMLElement;
 
   private readonly hubsHeading: HTMLHeadingElement;
@@ -563,6 +565,7 @@ export class ControlPanel {
     relHeading.className = "panel-section__title";
     relHeading.textContent = "Reliability Horizon";
 
+    explain(relHeading, notes.times);
     const modePills = document.createElement("div");
     modePills.className = "horizon-pills";
     for (const mode of RELIABILITY_MODES) {
@@ -615,17 +618,16 @@ export class ControlPanel {
 
     const countStat = document.createElement("div");
     countStat.className = "reach-stat";
-    countStat.title = "Reachable hexagons";
     this.reachableCountEl = document.createElement("strong");
     this.reachableCountEl.className = "reach-stat__value";
     const countLabel = document.createElement("span");
     countLabel.className = "reach-stat__label";
     countLabel.textContent = "hexes";
+    this.reachInfo = explain(countLabel, notes.reach);
     countStat.append(this.reachableCountEl, countLabel);
 
     const areaStat = document.createElement("div");
     areaStat.className = "reach-stat";
-    areaStat.title = "Approximate reachable area";
     this.reachableAreaEl = document.createElement("strong");
     this.reachableAreaEl.className = "reach-stat__value";
     areaStat.append(this.reachableAreaEl);
@@ -915,6 +917,7 @@ export class ControlPanel {
     const overlayLabel = document.createElement("span");
     overlayLabel.className = "inline-control-row__label";
     overlayLabel.textContent = "Colour by";
+    explain(overlayLabel, notes.fragility);
 
     const overlayToggle = document.createElement("div");
     overlayToggle.className = "segmented-control segmented-control--overlay";
@@ -952,7 +955,6 @@ export class ControlPanel {
     this.overlayFragilityBtn.className = "segmented-control__btn";
     this.overlayFragilityBtn.dataset.overlayMode = "fragility";
     this.overlayFragilityBtn.textContent = "Fragility";
-    this.overlayFragilityBtn.title = "P90 minus Scheduled commute delay spread";
     this.overlayFragilityBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("fragility");
     });
@@ -1327,6 +1329,7 @@ export class ControlPanel {
     }
     this.tripNoteEl.hidden = !this.tripNoteEl.textContent;
 
+    this.reachInfo.hidden = routingFailed || state.loading;
     this.deltaBadgeEl.hidden = routingFailed || state.loading;
     this.reachableCountEl.textContent =
       routingFailed || state.loading
@@ -1941,7 +1944,7 @@ export class ControlPanel {
           : overlayMode === "fragility"
             ? FRAGILITY_LEGEND_STOPS
             : RENT_LEGEND_STOPS;
-    this.legendTitleEl.textContent =
+    const title =
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
         : overlayMode === "crime"
@@ -1950,6 +1953,11 @@ export class ControlPanel {
             ? "Reliability Fragility (P90 - Scheduled)"
             : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
+    // Keep an open explanation and its focus through background refreshes.
+    if (this.legendTitleEl.textContent !== title) {
+      this.legendTitleEl.textContent = title;
+      explain(this.legendTitleEl, notes[overlayMode]);
+    }
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
 

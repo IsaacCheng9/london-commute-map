@@ -1,3 +1,4 @@
+import { explain, notes, airReading } from "./figureInfo";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import {
   RELIABILITY_MODES,
@@ -368,6 +369,8 @@ export class ComparisonPanel {
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private view: ComparisonPanelViewState | null = null;
+  private infoFocus: { metric?: string; open?: boolean; top: number } | undefined;
+  private readonly forgetInfoFocus = () => { this.infoFocus = undefined; };
   private pendingFocus:
     | { readonly kind: "remove"; readonly index: number }
     | { readonly kind: "select"; readonly hexId: string }
@@ -501,6 +504,8 @@ export class ComparisonPanel {
       }
     };
     window.addEventListener("keydown", this.onWindowKeyDown);
+    // A press elsewhere dismisses an explanation that is waiting to return.
+    window.addEventListener("pointerdown", this.forgetInfoFocus, true);
   }
 
   public update(view: ComparisonPanelViewState): void {
@@ -517,6 +522,7 @@ export class ComparisonPanel {
     const count = view.comparedHexIds.length;
     const mapPickActive = Boolean(view.mapPickActive);
     const hidden = count === 0 || mapPickActive;
+    if (hidden || !view.open) this.forgetInfoFocus();
 
     this.root.hidden = hidden;
     this.root.classList.toggle("comparison-panel--expanded", !hidden && view.open);
@@ -608,6 +614,7 @@ export class ComparisonPanel {
   public dispose(): void {
     this.sheetSwipe.destroy();
     window.removeEventListener("keydown", this.onWindowKeyDown);
+    window.removeEventListener("pointerdown", this.forgetInfoFocus, true);
   }
 
   /** Build a row of values, highlighting the lowest and muting gaps. */
@@ -620,6 +627,7 @@ export class ComparisonPanel {
     metric: string,
     label: string,
     values: readonly (CostCell | null)[],
+    note?: string,
     emptyLabel = "\u2014",
   ): HTMLTableRowElement {
     const tr = document.createElement("tr");
@@ -628,6 +636,7 @@ export class ComparisonPanel {
     labelTh.scope = "row";
     labelTh.className = "comparison-table__label";
     labelTh.textContent = label;
+    if (note) explain(labelTh, note);
     tr.append(labelTh);
 
     const best = findBestMin(values.map((value) => value?.rank ?? null));
@@ -754,6 +763,7 @@ export class ComparisonPanel {
         return source ? getModeMinutes(source, mode) : null;
       });
       const bestMin = findBestMin(values);
+      if (values.some((value) => value !== null)) explain(labelTh, notes[mode]);
 
       entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
@@ -854,6 +864,7 @@ export class ComparisonPanel {
       tr.append(labelTh);
 
       const bestRent = findBestMin(rents);
+      if (rents.some((value) => value !== null)) explain(labelTh, notes.rent);
 
       entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
@@ -899,10 +910,11 @@ export class ComparisonPanel {
       metric: string,
       label: string,
       values: readonly (CostCell | null)[],
+      note?: string,
       emptyLabel?: string,
     ) =>
       tbody.append(
-        this.buildCostRow(view, entries, metric, label, values, emptyLabel),
+        this.buildCostRow(view, entries, metric, label, values, note, emptyLabel),
       );
 
     if (monthlyTotals.some((total) => total !== null)) {
@@ -920,6 +932,7 @@ export class ComparisonPanel {
               rank: comparable ? total.gbp : null,
             },
         ),
+        notes.total,
       );
     }
     if (travelCosts.some((travel) => travel !== null)) {
@@ -937,6 +950,7 @@ export class ComparisonPanel {
               rank: travel.gbp,
             },
         ),
+        notes.travel,
       );
       appendRow(
         "fare-zone",
@@ -945,6 +959,7 @@ export class ComparisonPanel {
           const zone = exp ? formatHomeZone(exp) : null;
           return zone === null ? null : { text: zone, rank: null };
         }),
+        notes.zone,
       );
     }
     if (monthlyTaxes.some((tax) => tax !== null)) {
@@ -954,6 +969,7 @@ export class ComparisonPanel {
         monthlyTaxes.map((tax) =>
           tax === null ? null : { text: formatMonthlyGbp(tax), rank: tax },
         ),
+        notes.tax,
         "No data",
       );
     }
@@ -976,6 +992,7 @@ export class ComparisonPanel {
           : null;
       });
       const bestPrice = findBestMin(prices);
+      if (prices.some((value) => value !== null)) explain(labelTh, notes.price);
 
       entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
@@ -1031,6 +1048,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Crime / 1k";
+      explain(labelTh, notes.crime);
       tr.append(labelTh);
 
       const crimeRates = entries.map(({ exp }) =>
@@ -1072,8 +1090,6 @@ export class ComparisonPanel {
             const badge = document.createElement("span");
             badge.className = "comparison-footfall-tag";
             badge.textContent = "Commercial";
-            badge.title =
-              "High-footfall area - resident-based rate may appear elevated";
             metaRow.append(badge);
           }
           if (metaRow.childElementCount > 0) {
@@ -1105,6 +1121,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Park / Shop / Gym";
+      explain(labelTh, notes.amenities);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1130,7 +1147,6 @@ export class ComparisonPanel {
           const shop = formatAmenitySlot(nb.supermarketWalkMins);
           const gym = formatAmenitySlot(nb.gymWalkMins);
           main.textContent = `${park} / ${shop} / ${gym}`;
-          main.title = `Park ${park} \u00b7 Shop ${shop} \u00b7 Gym ${gym}`;
         }
         td.append(main);
         tr.append(td);
@@ -1155,6 +1171,7 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "School / GP / Hospital";
+      explain(labelTh, notes.services);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1180,7 +1197,6 @@ export class ComparisonPanel {
           const gp = formatAmenitySlot(nb.gpWalkMins);
           const hospital = formatAmenitySlot(nb.hospitalWalkMins);
           main.textContent = `${school} / ${gp} / ${hospital}`;
-          main.title = `School (Good+) ${school} \u00b7 GP ${gp} \u00b7 Hospital ${hospital}`;
         }
         td.append(main);
         tr.append(td);
@@ -1207,6 +1223,8 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Gigabit / Air (NO\u2082)";
+      const hasSpeed = entries.some(({ exp }) => (exp?.neighbourhood?.medianDownloadMbps ?? 0) > 0);
+      explain(labelTh, notes.broadband + (hasSpeed ? notes.speed : "") + notes.no2);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1225,12 +1243,7 @@ export class ComparisonPanel {
           nb.medianDownloadMbps > 0
             ? `${nb.medianDownloadMbps.toLocaleString("en-GB")} Mbps`
             : null;
-        const no2 =
-          nb?.no2Ugm3 !== undefined &&
-          Number.isFinite(nb.no2Ugm3) &&
-          nb.no2Ugm3 > 0
-            ? nb.no2Ugm3.toFixed(1)
-            : null;
+        const no2 = airReading("no2", nb?.no2Ugm3);
         if (!exp) {
           main.textContent =
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
@@ -1244,7 +1257,6 @@ export class ComparisonPanel {
               ? `${giga} (${mbps})`
               : (giga ?? mbps ?? "\u2014");
           main.textContent = `${broadbandPart} \u00b7 ${no2 ?? "\u2014"}`;
-          main.title = `Gigabit ${giga ?? "No data"}${mbps ? ` (${mbps} median)` : ""} \u00b7 NO\u2082 ${no2 ? `${no2} \u00b5g/m\u00b3` : "No data"}`;
         }
         td.append(main);
         tr.append(td);
@@ -1414,6 +1426,15 @@ export class ComparisonPanel {
     }
 
     table.append(tbody);
+    // Refocus this row's explanation once it is back, open only if it was before.
+    const active = document.activeElement;
+    const metric = active?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
+    if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
     this.tableWrapEl.replaceChildren(table);
+    const info = table.querySelector<HTMLButtonElement>(`[data-metric="${this.infoFocus?.metric}"] .figure-info`);
+    if (info && this.infoFocus) this.tableWrapEl.scrollTop = this.infoFocus.top;
+    info?.click();
+    if (!this.infoFocus?.open) info?.click();
+    if (info || entries.every(({ exp }) => exp)) this.infoFocus = undefined;
   }
 }

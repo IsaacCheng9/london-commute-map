@@ -1,3 +1,4 @@
+import { explain, notes, airReading, lineNote } from "./figureInfo";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import {
   DEFAULT_COMMUTE_TIMES,
@@ -98,20 +99,6 @@ function isTransitMode(value: string | undefined): value is TransitMode {
     value !== undefined &&
     Object.prototype.hasOwnProperty.call(MODE_LABELS, value)
   );
-}
-
-/** Return the delay-profile tooltip copy for a transit leg mode. */
-function legMetricsTooltip(mode: TransitMode): string {
-  if (mode === "national_rail") {
-    return "Service-level single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
-  }
-  if (mode === "bus") {
-    return "Network-level bus delay profile; journey P90 can be lower when backup lines or routes exist";
-  }
-  if (mode === "river_bus") {
-    return "River Bus service delay profile; journey P90 can be lower when backup lines or routes exist";
-  }
-  return "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
 }
 
 /**
@@ -374,6 +361,7 @@ export class HexInspectorCard {
       const zoneTag = document.createElement("span");
       zoneTag.className = "inspector-card__zone";
       zoneTag.textContent = homeZone;
+      explain(zoneTag, notes.zone);
       meta.append(zoneTag);
     }
     meta.append(h3Tag);
@@ -473,6 +461,9 @@ export class HexInspectorCard {
       grid.appendChild(card);
     }
 
+    if (RELIABILITY_MODES.some((mode) => getExplanationMinutes(explanation, mode) !== null)) {
+      explain(horizonTitle, notes.times);
+    }
     horizonSection.append(horizonTitle, grid);
 
     // Housing Context
@@ -491,6 +482,7 @@ export class HexInspectorCard {
     const rentVal = document.createElement("strong");
     rentVal.className = "housing-metric__value";
     rentVal.textContent = formatHousing(activeRent, "/mo");
+    if (Number.isFinite(activeRent) && activeRent > 0) explain(rentLabel, notes.rent);
     rentBox.append(rentLabel, rentVal);
 
     const priceBox = document.createElement("div");
@@ -509,6 +501,7 @@ export class HexInspectorCard {
       Number.isFinite(explanation.medianPriceKGbp) &&
       explanation.medianPriceKGbp > 0
     ) {
+      explain(priceLabel, notes.price);
       const sampleText = formatSoldPriceSample(
         explanation.priceSalesCount,
         explanation.lastSoldDays,
@@ -689,7 +682,7 @@ export class HexInspectorCard {
     const addBox = (
       label: string,
       value: string,
-      details: { readonly sub?: string; readonly meta?: string },
+      details: { readonly note?: string; readonly sub?: string; readonly meta?: string },
       modifier = "",
     ): void => {
       const box = document.createElement("div");
@@ -701,7 +694,8 @@ export class HexInspectorCard {
         parent.append(el);
         return el;
       };
-      add(box, "span", "label", label);
+      const labelEl = add(box, "span", "label", label);
+      if (details.note) explain(labelEl, details.note);
       const row = add(box, "div", "row");
       add(row, "strong", "value", value);
       if (details.sub) add(row, "span", "sub", details.sub);
@@ -713,6 +707,7 @@ export class HexInspectorCard {
     const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
     if (bandD !== undefined && monthlyTax !== null) {
       addBox("Council Tax (Band D)", formatMonthlyGbp(monthlyTax), {
+        note: notes.tax,
         sub: ` \u00b7 \u00a3${bandD.toLocaleString("en-GB")}/yr`,
       });
     }
@@ -723,7 +718,7 @@ export class HexInspectorCard {
         ? "Travel (Adult Monthly, Both Workplaces)"
         : "Travel (Adult Monthly)",
       travel.gbp === null ? "No price" : formatMonthlyGbp(travel.gbp),
-      { meta: travel.note },
+      { note: notes.travel, meta: travel.note },
       "tax-metric--travel",
     );
 
@@ -732,7 +727,7 @@ export class HexInspectorCard {
       addBox(
         total.complete ? "Est. Monthly Total" : "Partial Monthly Total",
         formatMonthlyGbp(total.gbp),
-        { meta: total.parts },
+        { note: notes.total, meta: total.parts },
         "tax-metric--total",
       );
     }
@@ -747,7 +742,7 @@ export class HexInspectorCard {
       readonly key: string;
       readonly label: string;
       readonly value: string;
-      readonly title?: string;
+      readonly note: string;
     }[] = [];
 
     const amenityParts: string[] = [];
@@ -783,7 +778,7 @@ export class HexInspectorCard {
         key: "amenities",
         label: "Amenities",
         value: amenityParts.join(" \u00b7 "),
-        title: "Walking minutes to nearest park (>= 2 ha), supermarket, and gym",
+        note: notes.amenities,
       });
     }
 
@@ -812,8 +807,7 @@ export class HexInspectorCard {
               ? "Schools & Health"
               : "Schools",
         value: serviceParts.join(" \u00b7 "),
-        title:
-          "Walking minutes to nearest Ofsted Good/Outstanding school, GP surgery, and hospital",
+        note: schoolWalkMins === undefined ? notes.health : hasHealth ? notes.services : notes.school,
       });
     }
 
@@ -837,32 +831,21 @@ export class HexInspectorCard {
     }
     if (broadbandParts.length > 0) {
       rows.push({
+        note: notes.broadband + ((neighbourhood.medianDownloadMbps ?? 0) > 0 ? notes.speed : ""),
         key: "broadband",
         label: "Broadband",
         value: broadbandParts.join(" \u00b7 "),
       });
     }
 
-    const airParts: string[] = [];
-    if (
-      neighbourhood.no2Ugm3 !== undefined &&
-      Number.isFinite(neighbourhood.no2Ugm3) &&
-      neighbourhood.no2Ugm3 > 0
-    ) {
-      airParts.push(`NO\u2082 ${neighbourhood.no2Ugm3.toFixed(1)}`);
-    }
-    if (
-      neighbourhood.pm25Ugm3 !== undefined &&
-      Number.isFinite(neighbourhood.pm25Ugm3) &&
-      neighbourhood.pm25Ugm3 > 0
-    ) {
-      airParts.push(`PM2.5 ${neighbourhood.pm25Ugm3.toFixed(1)}`);
-    }
-    if (airParts.length > 0) {
+    const no2 = airReading("no2", neighbourhood.no2Ugm3);
+    const pm25 = airReading("pm25", neighbourhood.pm25Ugm3);
+    if (no2 || pm25) {
       rows.push({
         key: "air",
         label: "Air Quality",
-        value: `${airParts.join(" \u00b7 ")} \u00b5g/m\u00b3`,
+        note: notes.air,
+        value: [no2 && "NO\u2082 " + no2, pm25 && "PM2.5 " + pm25].filter(Boolean).join(" \u00b7 "),
       });
     }
 
@@ -893,10 +876,10 @@ export class HexInspectorCard {
       const item = document.createElement("div");
       item.className = "neighbourhood-row";
       item.dataset.neighbourhoodRow = row.key;
-      if (row.title) item.title = row.title;
       const dt = document.createElement("dt");
       dt.className = "neighbourhood-row__label";
       dt.textContent = row.label;
+      explain(dt, row.note);
       const dd = document.createElement("dd");
       dd.className = "neighbourhood-row__value";
       dd.textContent = row.value;
@@ -986,6 +969,7 @@ export class HexInspectorCard {
     const title = document.createElement("h3");
     title.className = "inspector-section__title";
     title.textContent = "Residential Crime";
+    explain(title, notes.crime);
     head.append(title);
 
     const periodText = formatCrimePeriod(crime, demo);
@@ -1136,11 +1120,13 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      metrics.title = leg.mode ? legMetricsTooltip(leg.mode) : "";
       metrics.textContent = `Line profile: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m line P90`;
 
       item.append(head, stops);
-      if (leg.mode) item.append(metrics);
+      if (leg.mode) {
+        explain(metrics, lineNote(leg.mode));
+        item.append(metrics);
+      }
       list.appendChild(item);
     }
 

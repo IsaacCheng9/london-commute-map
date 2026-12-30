@@ -8,6 +8,7 @@ import {
   hasNonDefaultState,
   type ControlPanelHandlers,
 } from "../src/ui/controlPanel";
+import { notes } from "../src/ui/figureInfo";
 import { LocationSearch } from "../src/ui/search";
 import { readStylesCss } from "./readStylesCss";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";
@@ -1735,5 +1736,60 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(onApplySavedSearch).toHaveBeenCalledWith(sampleSaved[1]);
     expect(popover.hidden).toBe(true);
     expect(document.activeElement).toBe(savedBtn);
+  });
+});
+
+describe("ControlPanel explanations", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const noteFor = (container: HTMLElement, label: string) =>
+    [...container.querySelectorAll(".figure-info")]
+      .find((button) => button.getAttribute("aria-label") === `Explain ${label}`)
+      ?.getAttribute("aria-description");
+
+  it.each([
+    ["Reliability Horizon", "commute", notes.times],
+    ["hexes", "commute", notes.reach],
+    ["Colour by", "commute", notes.fragility],
+    ["Door-to-Door Commute Scale", "commute", notes.commute],
+    ["Residential Crime Rate (per 1k / yr)", "crime", notes.crime],
+    ["Reliability Fragility (P90 - Scheduled)", "fragility", notes.fragility],
+    ["1-Bed Monthly Rent Band (GBP/mo)", "rent", notes.rent],
+  ] as const)("explains %s", (label, overlayMode, note) => {
+    const { container, panel } = mountPanel({ overlayMode, rentBedrooms: "1bed" });
+    expect(noteFor(container, label)).toBe(note);
+    expect(container.querySelectorAll(".figure-info")).toHaveLength(4);
+    panel.dispose();
+  });
+
+  it.each([
+    ["while loading", { loading: true }],
+    ["after routing fails", { loading: false, routingError: "Failed", cells: [] }],
+  ])("hides the reach explanation %s", (_, change) => {
+    const { container, panel, state } = mountPanel({ loading: false });
+    const reach = [...container.querySelectorAll<HTMLElement>(".figure-info")]
+      .find((button) => button.getAttribute("aria-label") === "Explain hexes")!;
+    expect(reach.closest("[hidden]")).toBeNull();
+    panel.update({ ...state, ...change }, EMPTY_SUMMARY);
+    expect(reach.closest("[hidden]")).not.toBeNull();
+    panel.dispose();
+  });
+
+  it("keeps the legend explanation open and focused through a refresh", async () => {
+    const { container, panel, state } = mountPanel({ overlayMode: "commute" });
+    const button = container.querySelector<HTMLButtonElement>(".panel-section--legend .figure-info")!;
+    button.click();
+    panel.update({ ...state }, EMPTY_SUMMARY);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(document.activeElement).toBe(button);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(notes.commute);
+    panel.update({ ...state, overlayMode: "crime" }, EMPTY_SUMMARY);
+    expect(noteFor(container, "Residential Crime Rate (per 1k / yr)")).toBe(notes.crime);
+    expect(container.querySelector(".panel-section--legend h2")?.getAttribute("aria-label")).toBe(
+      "Residential Crime Rate (per 1k / yr)",
+    );
+    panel.dispose();
   });
 });

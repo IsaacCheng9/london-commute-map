@@ -6,6 +6,7 @@ import {
   getTubeLineSlug,
   type TubeLineSlug,
 } from "../src/ui/inspectorCard";
+import { lineNote, notes } from "../src/ui/figureInfo";
 import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
@@ -1029,8 +1030,8 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(metrics.textContent).toBe(
       "Line profile: 4.5% cancel \u00b7 +15m line P90",
     );
-    expect(metrics.title).toBe(
-      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+    expect(metrics.querySelector("button")?.getAttribute("aria-description")).toContain(
+      "whole line",
     );
   });
 
@@ -1082,11 +1083,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
 
     const tooltips = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
-    ).map((node) => node.title);
+    ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
     expect(tooltips).toEqual([
-      "Service-level single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
-      "Network-level bus delay profile; journey P90 can be lower when backup lines or routes exist",
-      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
+      expect.stringContaining("rail service"),
+      expect.stringContaining("bus network"),
+      expect.stringContaining("whole line"),
     ]);
   });
 
@@ -1507,6 +1508,21 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     document.body.innerHTML = "";
   });
 
+  it("omits explanations for missing housing and air readings", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    card.render(makeExplanation({
+      medianRent1BedGbp: 0,
+      medianPriceKGbp: 0,
+      neighbourhood: { parkWalkMins: 2, no2Ugm3: 0 },
+    }), "p90", "morning", PIN_A, null, "wasm", undefined, "1bed");
+    expect(container.querySelector(".inspector-housing")).not.toBeNull();
+    expect(container.querySelector(".inspector-housing button")).toBeNull();
+    expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
+    expect(container.querySelector('[data-neighbourhood-row="amenities"] button')).not.toBeNull();
+    card.dispose();
+  });
+
   it("renders borough/outcode, council tax, est. monthly total, neighbourhood, quick trips, and listing links", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -1569,7 +1585,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     expect(
       container.querySelector('[data-neighbourhood-row="air"]')?.textContent,
-    ).toContain("NO\u2082 22.4 \u00b7 PM2.5 9.8 \u00b5g/m\u00b3");
+    ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
       "Soho 24m \u00b7 Heathrow 52m",
@@ -1783,10 +1799,10 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     const tooltips = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),
-    ).map((node) => node.title);
+    ).map((node) => node.querySelector("button")?.getAttribute("aria-description"));
     expect(tooltips).toEqual([
-      "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist",
-      "River Bus service delay profile; journey P90 can be lower when backup lines or routes exist",
+      expect.stringContaining("whole line"),
+      expect.stringContaining("River Bus service"),
     ]);
 
     const nodeFsModule = "node:fs";
@@ -2106,6 +2122,51 @@ describe("HexInspectorCard live TfL leg badges", () => {
     expect(document.activeElement).toBe(closeBtn);
     expect(bodyEl.scrollTop).toBe(120);
 
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard explanations", () => {
+  it.each([
+    ["Door-to-Door Horizons (Weekday Morning)", {}, notes.times],
+    ["1-Bed Median Rent", {}, notes.rent],
+    ["Median Sold Price (all types)", {}, notes.price],
+    ["Council Tax (Band D)", { councilTaxBandDGbp: 1015 }, notes.tax],
+    ["Travel (Adult Monthly)", {}, notes.travel],
+    ["Outside Zones 1-9", {}, notes.zone],
+    ["Partial Monthly Total", { councilTaxBandDGbp: 1015 }, notes.total],
+    ["Amenities", { gymWalkMins: 6 }, notes.amenities],
+    ["Schools", { schoolWalkMins: 6 }, notes.school],
+    ["Health", { gpWalkMins: 4 }, notes.health],
+    ["Schools & Health", { schoolWalkMins: 6, gpWalkMins: 4 }, notes.services],
+    ["Broadband", { gigabitPct: 92 }, notes.broadband],
+    ["Broadband", { medianDownloadMbps: 145 }, notes.broadband + notes.speed],
+    ["Air Quality", { pm25Ugm3: 9.8 }, notes.air],
+    ["Residential Crime", {}, notes.crime],
+    ["Line profile: 8.2% cancel \u00b7 +18m line P90", {}, lineNote("national_rail")],
+  ])("explains %s with %o", (label, neighbourhood, note) => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const crime = {
+      residentialRatePer1k: 54.2,
+      totalRatePer1k: 64.8,
+      violenceRatePer1k: 21.4,
+      asbOrderRatePer1k: 18.1,
+      burglaryRobberyRatePer1k: 7.5,
+      vehicleRatePer1k: 7.2,
+      percentileRank: 42,
+      highFootfall: false,
+      monthsCovered: 12,
+      latestYearMonth: 2026 * 12 + 9,
+    };
+    card.render(
+      makeExplanation({ neighbourhood, crime }),
+      "p90", "morning", PIN_A, null, "wasm", undefined, "1bed",
+    );
+    const button = [...container.querySelectorAll(".figure-info")].find(
+      (node) => node.getAttribute("aria-label") === `Explain ${label}`,
+    );
+    expect(button?.getAttribute("aria-description")).toBe(note);
     card.dispose();
   });
 });
