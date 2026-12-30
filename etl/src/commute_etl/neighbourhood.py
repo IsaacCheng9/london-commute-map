@@ -120,7 +120,9 @@ DEFAULT_NO2_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mapno22024.csv"
 DEFAULT_PM25_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mappm252024g.csv"
 # Published each December, with an update each May:
 # https://www.ofcom.org.uk/phones-and-broadband/coverage-and-speeds/infrastructure-research
-# Check again by 2027-05-31: broadband link
+# Ofcom refuses downloads from GitHub, so the weekly refresh keeps the old
+# figures until a map with the new ones is published from elsewhere.
+# Check again by 2027-05-31: broadband link, then publish from your own machine
 _OFCOM_BASE = (
     "https://www.ofcom.org.uk/siteassets/resources/documents/"
     "research-and-data/multi-sector/infrastructure-research/connected-nations-2026/"
@@ -2654,7 +2656,8 @@ def build_neighbourhood_table(
         ofsted_source: Optional Ofsted schools CSV path or URL.
         no2_source: Defra PCM NO2 CSV path or URL (or None).
         pm25_source: Defra PCM PM2.5 CSV path or URL (or None).
-        broadband_coverage_source: Ofcom coverage ZIP/CSV path or URL.
+        broadband_coverage_source: Ofcom coverage ZIP/CSV path or URL, or an
+            earlier `neighbourhood.bin` whose broadband figures to keep.
         broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
         cache_dir: Optional local cache directory for remote downloads.
         client: Optional httpx.Client for dependency injection.
@@ -2783,6 +2786,13 @@ def build_neighbourhood_table(
         DEFRA_MAX_DIST_M,
     )
 
+    kept_gigabit: dict[int, int] | None = None
+    if str(broadband_coverage_source).endswith(".bin"):
+        earlier = read_neighbourhood_bin(Path(str(broadband_coverage_source)))
+        kept_gigabit = dict(
+            zip(earlier.hex_h3_indices, earlier.gigabit_pct, strict=True)
+        )
+        broadband_coverage_source = None
     gigabit_by_postcode = (
         load_ofcom_broadband_coverage(
             broadband_coverage_source, areas=areas, cache_dir=cache_dir, client=client
@@ -2878,6 +2888,9 @@ def build_neighbourhood_table(
         encoded_gigabit, encoded_speed = _resolve_hex_broadband(
             cell, lat, lon, broadband_index
         )
+        if kept_gigabit is not None:
+            # Leave new areas unknown, because nothing says what they have.
+            encoded_gigabit = kept_gigabit.get(cell, NO_DATA_U8)
         gigabit_pcts.append(encoded_gigabit)
         median_speeds.append(encoded_speed)
         stats["broadband_hexes"] += int(

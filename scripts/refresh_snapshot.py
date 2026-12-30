@@ -656,6 +656,7 @@ def select_target_dates(
     weekday_override: date | None = None,
     saturday_override: date | None = None,
     rail_feed: Path | None = None,
+    stored_copy: bool = False,
 ) -> tuple[date, date, frozenset[str]]:
     """Choose weekday and Saturday dates, and any modes that must be left out.
 
@@ -680,6 +681,9 @@ def select_target_dates(
         saturday_override: Optional explicit Saturday date.
         rail_feed: Optional gb-transit GTFS zip. Avoids its holidays and
             engineering work, and rejects overrides that fall on them.
+        stored_copy: Whether the archive is the copy in R2. Nobody chose its
+            age, so rejects it once its timetables have ended instead of
+            going back to dates in the past.
 
     Returns:
         Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
@@ -687,8 +691,8 @@ def select_target_dates(
 
     Raises:
         ValueError: If an override falls on the wrong day of the week or
-            lacks ordinary rail service, or if no valid date exists even
-            without Trams and River Bus.
+            lacks ordinary rail service, if no valid date exists even
+            without Trams and River Bus, or if a stored copy has ended.
     """
     _validate_date_overrides(weekday_override, saturday_override)
     ref_today = today if today is not None else datetime.now(UTC).date()
@@ -715,6 +719,14 @@ def select_target_dates(
         return chosen_weekday, chosen_saturday, frozenset()
 
     services = inspect_tfl_archive_services(archive_path)
+    if stored_copy:
+        ends = [s.end_date for s in services if s.mode not in _OPTIONAL_MODE_LABELS]
+        if ends and max(ends) < ref_today:
+            raise ValueError(
+                f"The stored copy of TfL's timetables ended on {max(ends)}. "
+                "Publish a newer one with --upload-tfl-archive-to-r2 from a "
+                "machine that can reach tfl.gov.uk"
+            )
     first_error: ValueError | None = None
     # Try every mode first, then leave out as few optional modes as possible.
     # Give up River Bus before Trams, which more people commute on.
@@ -1780,7 +1792,6 @@ def _prewarm_remote_neighbourhood_sources(
     council_tax_source: str | None,
     no2_source: str | None,
     pm25_source: str | None,
-    broadband_coverage_source: str | None,
     broadband_performance_source: str | None,
     cache_dir: Path,
     client: httpx.Client | None,
@@ -1804,11 +1815,6 @@ def _prewarm_remote_neighbourhood_sources(
             if council_tax_source is not None
             else DEFAULT_COUNCIL_TAX_URL
         )
-        eff_bb_cov = (
-            broadband_coverage_source
-            if broadband_coverage_source is not None
-            else DEFAULT_BROADBAND_COVERAGE_URL
-        )
         eff_bb_perf = (
             broadband_performance_source
             if broadband_performance_source is not None
@@ -1816,14 +1822,58 @@ def _prewarm_remote_neighbourhood_sources(
         )
         if _is_http_url(eff_ct):
             load_council_tax(eff_ct, cache_dir=cache_dir, client=client)
-        if _is_http_url(eff_bb_cov):
-            load_ofcom_broadband_coverage(
-                eff_bb_cov, cache_dir=cache_dir, client=client
-            )
         if eff_bb_perf is not None and _is_http_url(eff_bb_perf):
             load_ofcom_broadband_performance(
                 eff_bb_perf, cache_dir=cache_dir, client=client
             )
+
+
+def _resolve_broadband_coverage(
+    source: str | None,
+    *,
+    published_key: str | None,
+    staging_dir: Path,
+    store: R2Store | None,
+    cache_dir: Path,
+    client: httpx.Client | None,
+) -> str | None:
+    """Pre-fetch Ofcom's coverage, or keep the published map's if that fails.
+
+    Ofcom refuses downloads from GitHub. Without this, that one refusal would
+    stop council tax, schools and every other neighbourhood figure updating.
+
+    Args:
+        source: Coverage path or URL, or None for the default URL.
+        published_key: R2 key of the published `neighbourhood.bin`, if usable.
+        staging_dir: Local staging directory for downloaded files.
+        store: Optional R2Store holding the published file.
+        cache_dir: Directory that keeps the download for `build_snapshot`.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        `source` unchanged, or the path of the published `neighbourhood.bin`.
+
+    Raises:
+        NeighbourhoodSourceError: If the download fails and nothing is
+            published to keep.
+    """
+    url = source if source is not None else DEFAULT_BROADBAND_COVERAGE_URL
+    if not _is_http_url(url):
+        return source
+    try:
+        load_ofcom_broadband_coverage(url, cache_dir=cache_dir, client=client)
+    except NeighbourhoodSourceError as exc:
+        if published_key is None or store is None:
+            raise
+        logger.warning(
+            "%s. Keeping the published broadband figures, so areas new to the "
+            "map have none.",
+            exc,
+        )
+        kept = staging_dir / "published_broadband.bin"
+        store.download_file(published_key, kept)
+        return str(kept)
+    return source
 
 
 def _has_remote_neighbourhood_sources(
@@ -2681,6 +2731,7 @@ def refresh_snapshot(
             weekday_override=weekday,
             saturday_override=saturday,
             rail_feed=rail_feed,
+            stored_copy=tfl_archive_source.startswith("r2://"),
         )
 
         if active_store is not None and lookback_days > 0:
@@ -2790,6 +2841,7 @@ def refresh_snapshot(
             _read_published_manifest(clean_prefix, staging_dir, active_store)
         )
         found_files: dict[str, DataFile] = {}
+        kept_broadband = False
         # An unnamed published file came from an older snapshot or a manual
         # link, so it may be newer than the one in the code. Keep it if there
         # is one, unless a newest file can be used.
@@ -2912,13 +2964,29 @@ def refresh_snapshot(
                     council_tax_source=neighbourhood_council_tax_source,
                     no2_source=neighbourhood_no2_source,
                     pm25_source=neighbourhood_pm25_source,
-                    broadband_coverage_source=(neighbourhood_broadband_coverage_source),
                     broadband_performance_source=(
                         neighbourhood_broadband_performance_source
                     ),
                     cache_dir=effective_nb_cache_dir,
                     client=client,
                 )
+                if resolved_nb_onspd is not None:
+                    broadband = _resolve_broadband_coverage(
+                        neighbourhood_broadband_coverage_source,
+                        published_key=(
+                            f"{clean_prefix}/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+                            if can_keep_published
+                            else None
+                        ),
+                        staging_dir=staging_dir,
+                        store=active_store,
+                        cache_dir=effective_nb_cache_dir,
+                        client=client,
+                    )
+                    kept_broadband = (
+                        broadband != neighbourhood_broadband_coverage_source
+                    )
+                    neighbourhood_broadband_coverage_source = broadband
             except NeighbourhoodSourceError as exc:
                 _fallback_neighbourhood(exc)
 
@@ -3028,6 +3096,8 @@ def refresh_snapshot(
             else:
                 nb_files = {}
             sources |= {name: str(file) for name, file in nb_files.items()}
+            if active_build_neighbourhood and kept_broadband:
+                sources["broadband"] = "kept from the last published map"
             try:
                 built_snapshot = build_snapshot(
                     out_dir=out_dir,
@@ -3369,6 +3439,11 @@ def format_markdown_summary(result: RefreshResult) -> str:
         f"| Rent trends | {manifest.sources.get('rent_trends', 'omitted')} |",
         crime_summary_row,
         neighbourhood_summary_row,
+        *(
+            (f"| Broadband | {manifest.sources['broadband']} |",)
+            if "broadband" in manifest.sources
+            else ()
+        ),
         (
             f"| Total size | {snapshot.total_bytes:,} bytes "
             f"({snapshot.total_bytes / 1024:.1f} KiB) |"

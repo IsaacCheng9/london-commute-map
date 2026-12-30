@@ -15,6 +15,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import ModuleType
@@ -403,6 +404,27 @@ def test_select_target_dates_falls_back_to_most_recent_when_window_ends(
     weekday, saturday, _ = rs.select_target_dates(archive, today=date(2026, 12, 30))
     assert weekday == date(2026, 12, 29)
     assert saturday == date(2026, 12, 26)
+
+
+def test_select_target_dates_rejects_a_stored_copy_that_has_ended(
+    tmp_path: Path,
+) -> None:
+    """Accept the last day, then fail instead of going back to old dates."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2026-12-31"),
+            )
+        ],
+    )
+    weekday, _, _ = rs.select_target_dates(
+        archive, today=date(2026, 12, 31), stored_copy=True
+    )
+    assert weekday == date(2026, 12, 29)
+    with pytest.raises(ValueError, match="ended on 2026-12-31"):
+        rs.select_target_dates(archive, today=date(2027, 1, 1), stored_copy=True)
 
 
 def test_select_target_dates_picks_future_window_start(tmp_path: Path) -> None:
@@ -5533,6 +5555,66 @@ def test_refresh_snapshot_http_onspd_cache_outage_and_corruption(
         ).read_bytes() == existing_nb_bytes
 
 
+def test_refresh_snapshot_keeps_published_broadband_when_ofcom_refuses(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Rebuild every other figure, and fall back if nothing is published."""
+    archive_path = _write_tfl_archive(
+        tmp_path / "timetables.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2027-03-31"),
+            )
+        ],
+    )
+    nb_csvs = _write_sample_nb_csvs(tmp_path)
+    old = tmp_path / "old.bin"
+    old.write_bytes(_make_sample_neighbourhood_bytes())
+    published = serialize_neighbourhood_binary(
+        replace(
+            read_neighbourhood_bin(old),
+            gigabit_pct=(40,),
+            council_tax_band_d_gbp=(1500,),
+        )
+    )
+    refuse = httpx.MockTransport(lambda request: httpx.Response(403, request=request))
+
+    def refresh(out: str, objects: dict[str, bytes]) -> Any:
+        with httpx.Client(transport=refuse) as client:
+            return rs.refresh_snapshot(
+                out_dir=tmp_path / out,
+                tfl_archive_path=archive_path,
+                osm_path=_write_sample_osm(tmp_path / "london.osm"),
+                build_neighbourhood=True,
+                neighbourhood_onspd=str(nb_csvs["onspd"]),
+                neighbourhood_council_tax_source=str(nb_csvs["ct"]),
+                neighbourhood_no2_source=str(nb_csvs["no2"]),
+                neighbourhood_pm25_source=str(nb_csvs["pm25"]),
+                lookback_days=0,
+                dry_run=True,
+                today=date(2027, 1, 3),
+                store=_make_store(objects)[0],
+                client=client,
+            )
+
+    key = f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+    with caplog.at_level("WARNING"):
+        result = refresh("kept", {key: published})
+    assert "Keeping the published broadband figures" in caplog.text
+    assert result.neighbourhood_source == "built"
+    table = read_neighbourhood_bin(tmp_path / "kept" / SNAPSHOT_NEIGHBOURHOOD_FILE)
+    at = table.hex_h3_indices.index(read_neighbourhood_bin(old).hex_h3_indices[0])
+    assert table.gigabit_pct[at] == 40
+    assert table.council_tax_band_d_gbp[at] == 1976
+    note = "kept from the last published map"
+    assert result.publish_result.snapshot.manifest.sources["broadband"] == note
+    assert f"| Broadband | {note} |" in rs.format_markdown_summary(result)
+
+    assert refresh("none", {}).neighbourhood_source == "omitted"
+
+
 def test_refresh_snapshot_remote_freshness_checks_and_zero_served_fallback(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
@@ -6735,6 +6817,37 @@ def test_refresh_snapshot_r2_fallback_and_mirror_upload_flows(
             dry_run=True,
             client=client,
         )
+
+
+def test_refresh_snapshot_never_publishes_a_fallback_that_has_ended(
+    tmp_path: Path,
+) -> None:
+    """Leave the live map alone when TfL refuses and the copy has run out."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip",
+        [
+            (
+                "tfl_1-VIC-_-y05-1.xml",
+                _txc_document(start="2026-12-01", end="2026-12-31"),
+            )
+        ],
+    )
+    store, s3 = _make_store({rs.DEFAULT_TFL_R2_FALLBACK_KEY: archive.read_bytes()})
+    refuse = httpx.MockTransport(lambda request: httpx.Response(403, request=request))
+    with (
+        httpx.Client(transport=refuse) as client,
+        pytest.raises(ValueError, match="ended on 2026-12-31"),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            lookback_days=0,
+            update_latest=True,
+            today=date(2027, 1, 3),
+            store=store,
+            client=client,
+        )
+    assert s3.upload_log == []
 
 
 def test_refresh_snapshot_writes_summary_when_mirror_upload_fails(
