@@ -7,6 +7,7 @@ import {
   getComparisonModePills,
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
+import { notes } from "../src/ui/figureInfo";
 import {
   DEFAULT_COMMUTE_TIMES,
   type HexCommuteCell,
@@ -1267,6 +1268,159 @@ describe("ComparisonPanel", () => {
     ].map((cell) => cell.textContent);
     expect(cells.slice(0, 2)).toEqual(["\u2014 / \u2014 / 12m", "\u2014"]);
 
+    panel.dispose();
+  });
+});
+
+describe("ComparisonPanel explanations", () => {
+  const crime = {
+    residentialRatePer1k: 54.2,
+    totalRatePer1k: 64.8,
+    violenceRatePer1k: 21.4,
+    asbOrderRatePer1k: 18.1,
+    burglaryRobberyRatePer1k: 7.5,
+    vehicleRatePer1k: 7.2,
+    percentileRank: 42,
+    highFootfall: true,
+    monthsCovered: 12,
+    latestYearMonth: 2026 * 12 + 9,
+  };
+
+  function mount(medianDownloadMbps?: number) {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const view = makeViewState({
+      comparedHexIds: [HEX_A],
+      comparedExplanations: {
+        [HEX_A]: makeExplanation(HEX_A, {
+          crime,
+          neighbourhood: {
+            councilTaxBandDGbp: 1015,
+            parkWalkMins: 4,
+            schoolWalkMins: 6,
+            gigabitPct: 92,
+            no2Ugm3: 22.4,
+            medianDownloadMbps,
+          },
+        }),
+      },
+    });
+    panel.update(view);
+    const button = (metric: string) =>
+      root.querySelector<HTMLButtonElement>(`tr[data-metric="${metric}"] .figure-info`);
+    return { root, panel, view, button };
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it.each([
+    ["scheduled", notes.scheduled],
+    ["p50", notes.p50],
+    ["p90", notes.p90],
+    ["sat_late", notes.sat_late],
+    ["rent", notes.rent],
+    ["est-total", notes.total],
+    ["council-tax", notes.tax],
+    ["price", notes.price],
+    ["crime", notes.crime],
+    ["amenities", notes.amenities],
+    ["school-health", notes.services],
+    ["broadband-air", notes.broadband + notes.no2],
+  ])("explains the %s row", (metric, note) => {
+    const { root, panel, button } = mount();
+    expect(button(metric)?.getAttribute("aria-description")).toBe(note);
+    const header = button(metric)!.closest("th")!;
+    expect(header.getAttribute("aria-label")).toBe(header.textContent);
+    expect(root.querySelectorAll(".figure-info")).toHaveLength(12);
+    panel.dispose();
+  });
+
+  it("explains Mbps only when a speed is shown", () => {
+    const { panel, button } = mount(145);
+    expect(button("broadband-air")?.getAttribute("aria-description")).toBe(
+      notes.broadband + notes.speed + notes.no2,
+    );
+    panel.dispose();
+  });
+
+  it("keeps an open explanation open and focused through a refresh", async () => {
+    const { panel, view, button } = mount();
+    const before = button("crime")!;
+    before.click();
+    panel.update({ ...view });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(button("crime")).not.toBe(before);
+    expect(document.activeElement).toBe(button("crime"));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(notes.crime);
+    button("crime")!.click();
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    panel.dispose();
+  });
+
+  it("returns to an explanation whose row drops out while details reload", async () => {
+    const { root, panel, view, button } = mount();
+    const cells = [{ ...makeExplanation(HEX_A), legs: undefined }] as unknown as HexCommuteCell[];
+    const reloading = { ...view, cells, comparedExplanations: {} };
+    const wrap = root.querySelector(".comparison-table-wrap")!;
+    wrap.scrollTop = 120;
+    button("crime")!.click();
+    panel.update(reloading);
+    expect(button("crime")).toBeNull();
+    wrap.scrollTop = 0;
+    panel.update({ ...view });
+    expect(wrap.scrollTop).toBe(120);
+    expect(document.activeElement).toBe(button("crime"));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(notes.crime);
+
+    // Leave focus alone when it moves elsewhere before the row returns.
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    panel.update(reloading);
+    outside.focus();
+    panel.update({ ...view });
+    expect(document.activeElement).toBe(outside);
+
+    // Forget the row when the reloaded details no longer include it.
+    button("crime")!.click();
+    panel.update({ ...view, comparedExplanations: { [HEX_A]: makeExplanation(HEX_A) } });
+    panel.update({ ...view });
+    expect(document.activeElement).toBe(document.body);
+    await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull());
+    panel.dispose();
+  });
+
+  it("keeps a dismissed explanation closed but focused through a refresh", () => {
+    const { panel, view, button } = mount();
+    button("crime")!.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    panel.update({ ...view });
+    expect(document.activeElement).toBe(button("crime"));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    panel.dispose();
+  });
+
+  it("does not take focus from anything else on a refresh", () => {
+    const { root, panel, view } = mount();
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    for (const target of [outside, root.querySelector<HTMLElement>(".comparison-tray__close")]) {
+      target?.focus();
+      const focused = document.activeElement;
+      panel.update({ ...view });
+      expect(document.activeElement).toBe(focused);
+    }
+    root.querySelector<HTMLElement>(".comparison-col__select")!.focus();
+    panel.update({ ...view });
+    expect(document.activeElement).toBe(document.body);
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
     panel.dispose();
   });
 });

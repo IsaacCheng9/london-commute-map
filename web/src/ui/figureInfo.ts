@@ -4,7 +4,7 @@
 const school =
   "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected standard, the grade below, is not counted. It can be any type of London state school, so check it suits your child's age.";
 const gigabit =
-  "Gigabit is the estimated share of homes and businesses that can get gigabit broadband. Mbps is the typical local download speed.";
+  "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 
 export const notes = {
   times:
@@ -27,7 +27,7 @@ export const notes = {
   total:
     "Rent plus council tax for a Band D home. It does not include household bills.",
   crime:
-    "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse.",
+    "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. A higher percentile (pct) means more crime than elsewhere in London. Places with many visitors can look worse. Likely ones are marked Commercial or High-footfall.",
   best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
@@ -37,9 +37,9 @@ export const notes = {
   services:
     "Estimated walking times. " + school + " The hospital may not have an A&E.",
   broadband: gigabit,
+  speed: " Mbps is the typical local download speed.",
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
-  connection:
-    gigabit +
+  no2:
     " NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
 };
 
@@ -81,11 +81,23 @@ export function explain(label: HTMLElement, text: string): HTMLButtonElement {
   button.className = "figure-info";
   button.setAttribute("aria-label", "Explain " + label.textContent);
   button.setAttribute("aria-description", text);
+  // Name only roles that allow it, so they are not read as "P50 Explain P50".
+  if (label.matches("h2, h3, th")) label.setAttribute("aria-label", label.textContent ?? "");
   label.append(button);
   let pinned = false;
   let close: (() => void) | undefined;
+  let closing: ReturnType<typeof setTimeout> | undefined;
+
+  // Allow time to move the pointer from the button onto the box.
+  function leave() {
+    clearTimeout(closing);
+    if (close) closing = setTimeout(() => {
+      if (!pinned && document.activeElement !== button) close?.();
+    }, 200);
+  }
 
   function show() {
+    clearTimeout(closing);
     if (close) return;
     dismiss?.();
     const tip = document.createElement("div");
@@ -94,6 +106,9 @@ export function explain(label: HTMLElement, text: string): HTMLButtonElement {
     button.setAttribute("aria-describedby", tip.id);
     tip.setAttribute("role", "tooltip");
     tip.textContent = text;
+    tip.onpointerenter = () => clearTimeout(closing);
+    tip.onpointerleave = leave;
+    tip.onmousedown = (event) => event.preventDefault();
     document.body.append(tip);
     if (tip.showPopover) {
       tip.popover = "manual";
@@ -107,6 +122,7 @@ export function explain(label: HTMLElement, text: string): HTMLButtonElement {
     });
     observer.observe(label.getRootNode(), { childList: true, subtree: true });
     close = dismiss = () => {
+      clearTimeout(closing);
       observer.disconnect();
       events.abort();
       button.removeAttribute("aria-describedby");
@@ -135,7 +151,7 @@ export function explain(label: HTMLElement, text: string): HTMLButtonElement {
     }, options);
   }
   button.onpointerenter = (event) => { if (event.pointerType !== "touch") show(); };
-  button.onpointerleave = () => { if (!pinned && document.activeElement !== button) close?.(); };
+  button.onpointerleave = leave;
   button.onfocus = show;
   button.onblur = () => close?.();
   button.onclick = () => {

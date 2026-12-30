@@ -830,7 +830,7 @@ export class HexInspectorCard {
     }
     if (broadbandParts.length > 0) {
       rows.push({
-        note: notes.broadband,
+        note: notes.broadband + ((neighbourhood.medianDownloadMbps ?? 0) > 0 ? notes.speed : ""),
         key: "broadband",
         label: "Broadband",
         value: broadbandParts.join(" \u00b7 "),

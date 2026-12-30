@@ -369,6 +369,7 @@ export class ComparisonPanel {
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private view: ComparisonPanelViewState | null = null;
+  private infoFocus: { metric?: string; open?: boolean; top: number } | undefined;
   private pendingFocus:
     | { readonly kind: "remove"; readonly index: number }
     | { readonly kind: "select"; readonly hexId: string }
@@ -1215,7 +1216,8 @@ export class ComparisonPanel {
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
       labelTh.textContent = "Gigabit / Air (NO\u2082)";
-      explain(labelTh, notes.connection);
+      const hasSpeed = entries.some(({ exp }) => (exp?.neighbourhood?.medianDownloadMbps ?? 0) > 0);
+      explain(labelTh, notes.broadband + (hasSpeed ? notes.speed : "") + notes.no2);
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
@@ -1417,6 +1419,15 @@ export class ComparisonPanel {
     }
 
     table.append(tbody);
+    // Refocus this row's explanation once it is back, open only if it was before.
+    const active = document.activeElement;
+    const metric = active?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
+    if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
     this.tableWrapEl.replaceChildren(table);
+    const info = table.querySelector<HTMLButtonElement>(`[data-metric="${this.infoFocus?.metric}"] .figure-info`);
+    if (info && this.infoFocus) this.tableWrapEl.scrollTop = this.infoFocus.top;
+    info?.click();
+    if (!this.infoFocus?.open) info?.click();
+    if (info || entries.every(({ exp }) => exp)) this.infoFocus = undefined;
   }
 }

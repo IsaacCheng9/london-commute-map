@@ -1944,7 +1944,7 @@ export class ControlPanel {
           : overlayMode === "fragility"
             ? FRAGILITY_LEGEND_STOPS
             : RENT_LEGEND_STOPS;
-    this.legendTitleEl.textContent =
+    const title =
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
         : overlayMode === "crime"
@@ -1953,7 +1953,11 @@ export class ControlPanel {
             ? "Reliability Fragility (P90 - Scheduled)"
             : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
-    explain(this.legendTitleEl, notes[overlayMode]);
+    // Keep an open explanation and its focus through background refreshes.
+    if (this.legendTitleEl.textContent !== title) {
+      this.legendTitleEl.textContent = title;
+      explain(this.legendTitleEl, notes[overlayMode]);
+    }
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
 
