@@ -82,6 +82,7 @@ from commute_etl.timetable import (
 )
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import (
+    MAX_CYCLE_MINS_LIMIT,
     WalksTable,
     _normalize_osm_paths,
     build_walks,
@@ -1094,6 +1095,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             raise ValueError(f"Snapshot artefact is not a regular file: {cycles_path}")
         cycles_payload = cycles_path.read_bytes()
         cycles_table = deserialize_walks_bin(cycles_payload)
+        if max(cycles_table.edge_walk_mins, default=0) > MAX_CYCLE_MINS_LIMIT:
+            raise ValueError(f"Cycle times exceed {MAX_CYCLE_MINS_LIMIT} minutes")
         if cycles_table.num_stations > timetable_header.num_stops:
             raise ValueError(
                 f"Cycle table station count ({cycles_table.num_stations}) exceeds "

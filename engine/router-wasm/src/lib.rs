@@ -116,9 +116,14 @@ impl WasmRouter {
         access_mode: u8,
         max_access_mins: u8,
     ) -> Result<ResolvedAccess<'_>, String> {
-        if max_access_mins > MAX_WALK_MINS {
+        let limit = if access_mode == AccessMode::Walk as u8 {
+            MAX_WALK_MINS
+        } else {
+            30
+        };
+        if max_access_mins > limit {
             return Err(format!(
-                "max_access_mins {max_access_mins} exceeds maximum {MAX_WALK_MINS}"
+                "max_access_mins {max_access_mins} exceeds maximum {limit}"
             ));
         }
         self.resolve_access(access_mode)
@@ -751,7 +756,14 @@ mod tests {
             );
         }
 
-        // Invalid access_mode and max_access_mins > 30 are rejected.
+        assert!(router.resolve_access_and_max(0, 45).is_ok());
+        for mode in [1, 2] {
+            assert!(matches!(
+                router.resolve_access_and_max(mode, 31),
+                Err(message) if message.contains("max_access_mins")
+            ));
+        }
+        // Reject invalid modes and walks longer than 45 minutes.
         assert!(
             router
                 .compute_num_hexes_for_access(3)
@@ -772,7 +784,7 @@ mod tests {
         );
         assert!(
             router
-                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 0, 31)
+                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 0, 46)
                 .unwrap_err()
                 .contains("max_access_mins")
         );
@@ -803,7 +815,7 @@ mod tests {
                     10,
                     42,
                     0,
-                    31
+                    46
                 )
                 .unwrap_err()
                 .contains("max_access_mins")

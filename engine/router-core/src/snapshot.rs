@@ -31,7 +31,7 @@ pub const MAX_STOPS: usize = 65_535;
 /// Maximum number of routes supported by `u16` route indexing (reserving `u16::MAX`).
 pub const MAX_ROUTES: usize = 65_535;
 /// Maximum walk time in minutes allowed for H3 station walk edges.
-pub const MAX_WALK_MINS: u8 = 30;
+pub const MAX_WALK_MINS: u8 = 45;
 /// Maximum cancellation probability in basis points (100.00%).
 pub const MAX_CANCEL_BPS: u16 = 10_000;
 /// Number of delay quantiles stored per delay profile.

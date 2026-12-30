@@ -7,6 +7,7 @@ import {
   WALK_DETOUR_FACTOR,
   WALK_SPEED_KMH,
   capWithDirectWalk,
+  directWalkCapMins,
   estimateDirectWalkMins,
   formatDirectWalkDriver,
   getDirectWalkAlternative,
@@ -75,6 +76,20 @@ describe("directWalk", () => {
     expect(formatDirectWalkDriver("King's Cross", 24, true)).toBe(
       "Walking distance directly from King's Cross (about 24 min). No rail reliability penalty applies.",
     );
+  });
+
+  it("lets a longer walking limit raise the direct-walk cap but never lower it", () => {
+    expect(directWalkCapMins(5)).toBe(30);
+    expect(directWalkCapMins(30)).toBe(30);
+    expect(directWalkCapMins(45)).toBe(45);
+
+    expect(capWithDirectWalk(60, 45, 45)).toBe(45);
+    expect(capWithDirectWalk(60, 46, 45)).toBe(60);
+    expect(isDirectWalkBetterOrEqual(null, 45, 45)).toBe(true);
+    expect(isDirectWalkBetterOrEqual(null, 46, 45)).toBe(false);
+    expect(getDirectWalkAlternative(35, 30)).toBe(35);
+    expect(getDirectWalkAlternative(45, 45)).toBe(45);
+    expect(getDirectWalkAlternative(46, 45)).toBeUndefined();
   });
 
   it("caps each partner pin before combining with max in couple mode", () => {

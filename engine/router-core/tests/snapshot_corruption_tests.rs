@@ -281,10 +281,10 @@ fn walk_bytes_report_exact_corruption() {
             ),
             (
                 58,
-                &[31],
+                &[46],
                 SnapshotError::WalkMinsOutOfRange {
                     edge_index: 2,
-                    value: 31,
+                    value: 46,
                 },
             ),
         ],

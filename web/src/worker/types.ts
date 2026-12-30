@@ -45,16 +45,24 @@ export const DEFAULT_ACCESS_MODE: AccessMode = "walk";
 
 export const MIN_ACCESS_MINS = 5;
 
-export const MAX_ACCESS_MINS = 30;
+export const MAX_ACCESS_MINS = 45;
 
 export const DEFAULT_MAX_ACCESS_MINS = 30;
 
-/** Clamp a requested station access limit to the supported 0..MAX_ACCESS_MINS range. */
-export function clampMaxAccessMins(value?: number): number {
+/** Return the longest station access limit on offer. Cycling data stops at 30 minutes. */
+export function maxAccessMinsFor(mode: AccessMode): number {
+  return mode === "walk" ? MAX_ACCESS_MINS : DEFAULT_MAX_ACCESS_MINS;
+}
+
+/** Clamp a requested station access limit to the range supported by the access mode. */
+export function clampMaxAccessMins(
+  value: number | undefined,
+  mode: AccessMode,
+): number {
   if (value === undefined || !Number.isFinite(value)) {
     return DEFAULT_MAX_ACCESS_MINS;
   }
-  return Math.min(MAX_ACCESS_MINS, Math.max(0, Math.round(value)));
+  return Math.min(maxAccessMinsFor(mode), Math.max(0, Math.round(value)));
 }
 
 export type RentBedroomBand = "1bed" | "2bed" | "3bed" | "all";

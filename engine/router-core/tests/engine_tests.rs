@@ -96,16 +96,16 @@ fn walk_table_rejects_corruption_and_bounds_violations() {
         Err(SnapshotError::LengthMismatch { .. })
     ));
 
-    // Walk minutes == 30 is valid (inclusive limit), > 30 is rejected.
+    // Walk minutes == 45 is valid (inclusive limit), > 45 is rejected.
     let mut max_walk = fx.walks.clone();
-    max_walk.edge_walk_mins[0] = 30;
+    max_walk.edge_walk_mins[0] = 45;
     assert!(max_walk.validate().is_ok());
 
     let mut bad_walk = fx.walks.clone();
-    bad_walk.edge_walk_mins[0] = 31;
+    bad_walk.edge_walk_mins[0] = 46;
     assert!(matches!(
         bad_walk.validate(),
-        Err(SnapshotError::WalkMinsOutOfRange { value: 31, .. })
+        Err(SnapshotError::WalkMinsOutOfRange { value: 46, .. })
     ));
 
     // Non-ascending hex indices.

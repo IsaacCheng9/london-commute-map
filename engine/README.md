@@ -80,7 +80,7 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 | `hex_h3_indices` | `u64` | H3 cells in ascending order |
 | `station_edge_offsets` | `u32` | Where each station's walks start |
 | `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
-| `edge_walk_mins` | `u8` | Access minutes, `0` to `30` |
+| `edge_walk_mins` | `u8` | Access minutes, `0` to `45` |
 
 An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`.
 

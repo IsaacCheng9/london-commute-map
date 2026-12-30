@@ -2605,6 +2605,11 @@ def test_manifest_and_validate_snapshot_dir_cycles_invariants(
     with pytest.raises(ValueError):
         validate_snapshot_dir(snap_dir)
 
+    # Pre-built cycle tables share the walking format but keep a lower limit.
+    (snap_dir / SNAPSHOT_CYCLES_FILE).write_bytes(orig_cycles[:-1] + bytes([31]))
+    with pytest.raises(ValueError, match="Cycle times exceed 30 minutes"):
+        validate_snapshot_dir(snap_dir)
+
     # 5. h3_cycles.bin station count exceeds timetable stops.
     h3_cell = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
     write_walks_bin(

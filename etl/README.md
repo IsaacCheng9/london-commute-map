@@ -123,7 +123,7 @@ uv run commute-etl walks build \
 
 - Repeat `--osm` to merge Greater London with Home Counties Geofabrik extracts (such as Hertfordshire, Surrey, Kent, Essex or Berkshire) without duplicating edges across borders.
 - Stations outside the supplied extracts, such as Amersham or Epping when using Greater London alone, only cover the hexagon they are in; the summary counts them as 'unsnapped'.
-- `--max-walk-mins` (up to `20`, the default), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.
+- `--max-walk-mins` (default and maximum 45 for walking or 30 with `--mode cycle`), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.
 - `--parquet-out` also writes a readable copy.
 - `--stations` accepts any CSV or Parquet file with `station_id`, `lat`, `lon` and, optionally, `name`. IDs must count up from 0 without gaps.
 

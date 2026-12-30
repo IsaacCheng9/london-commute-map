@@ -123,7 +123,7 @@ try {
         );
     }
 
-    // Invalid access_mode and max_access_mins > 30 throw cleanly.
+    // Invalid access_mode and walks over 45 minutes throw cleanly.
     assert.throws(() => router.num_hexes_for_access(3), /invalid access_mode/);
     assert.throws(() => router.hex_h3_indices_for_access(3), /invalid access_mode/);
     assert.throws(() => router.query_isochrone_with_access(...query, 3, 15), /invalid access_mode/);
@@ -135,19 +135,20 @@ try {
         () => router.explain_hex_with_access(index, ...query, 3, 15),
         /invalid access_mode/,
     );
-    assert.throws(() => router.query_isochrone_with_access(...query, 0, 31), /max_access_mins/);
+    assert.throws(() => router.query_isochrone_with_access(...query, 0, 46), /max_access_mins/);
     assert.throws(
-        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 0, 31),
+        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 0, 46),
         /max_access_mins/,
     );
     assert.throws(
-        () => router.explain_hex_with_access(index, ...query, 0, 31),
+        () => router.explain_hex_with_access(index, ...query, 0, 46),
         /max_access_mins/,
     );
 
     // Mode 0 with max_access_mins = 30 matches legacy single, dual, and explain methods.
     const walkIso30 = router.query_isochrone_with_access(...query, 0, 30);
     assert.deepEqual(walkIso30, iso);
+    assert.deepEqual(router.query_isochrone_with_access(...query, 0, 45), iso);
 
     const legacyDual = router.query_dual_isochrone(...pins, 0, 540, 1, 10, 42n);
     const walkDual30 = router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 0, 30);
@@ -174,6 +175,9 @@ try {
 
     router.load_cycles(cycles);
     assert.equal(router.has_cycles(), true);
+    for (const mode of [1, 2]) {
+        assert.throws(() => router.query_isochrone_with_access(...query, mode, 31), /max_access_mins/);
+    }
 
     // Verify all three access modes return consistent indices, isochrones, dual overlaps, and explanations.
     const expectedModes = [

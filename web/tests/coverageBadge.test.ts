@@ -44,7 +44,7 @@ describe("describeCoverageGap", () => {
     expect(describeCoverageGap("wasm", ["Tube", "DLR"])).toEqual({
       label: "Tube & DLR only",
       detail:
-        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube or DLR station appear blank.",
+        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas beyond walking distance of a Tube or DLR station appear blank.",
     });
   });
 
@@ -54,7 +54,7 @@ describe("describeCoverageGap", () => {
     ).toEqual({
       label: "Tube, DLR & Overground only",
       detail:
-        "Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube, DLR or Overground station appear blank.",
+        "Elizabeth line and National Rail aren't loaded yet, so areas beyond walking distance of a Tube, DLR or Overground station appear blank.",
     });
 
     expect(
@@ -62,7 +62,7 @@ describe("describeCoverageGap", () => {
     ).toEqual({
       label: "Tube, DLR, Overground & Elizabeth line only",
       detail:
-        "National Rail isn't loaded yet, so areas more than a 30-minute walk from a Tube, DLR, Overground or Elizabeth line station appear blank.",
+        "National Rail isn't loaded yet, so areas beyond walking distance of a Tube, DLR, Overground or Elizabeth line station appear blank.",
     });
   });
 
@@ -70,7 +70,7 @@ describe("describeCoverageGap", () => {
     expect(describeCoverageGap("wasm", ["Overground"])).toEqual({
       label: "Overground only",
       detail:
-        "Tube, DLR, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from an Overground station appear blank.",
+        "Tube, DLR, Elizabeth line and National Rail aren't loaded yet, so areas beyond walking distance of an Overground station appear blank.",
     });
 
     expect(
@@ -83,7 +83,7 @@ describe("describeCoverageGap", () => {
     ).toEqual({
       label: "Tube & DLR only",
       detail:
-        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube or DLR station appear blank.",
+        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas beyond walking distance of a Tube or DLR station appear blank.",
     });
   });
 
@@ -91,7 +91,7 @@ describe("describeCoverageGap", () => {
     expect(describeCoverageGap("wasm", ["Tube", "Tram", "tram"])).toEqual({
       label: "Tube & Tram only",
       detail:
-        "DLR, Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube or Tram station appear blank.",
+        "DLR, Overground, Elizabeth line and National Rail aren't loaded yet, so areas beyond walking distance of a Tube or Tram station appear blank.",
     });
   });
 
@@ -112,7 +112,7 @@ describe("describeCoverageGap", () => {
     ).toEqual({
       label: "Tube, DLR & Bus only",
       detail:
-        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas more than a 30-minute walk from a Tube, DLR or Bus station appear blank.",
+        "Overground, Elizabeth line and National Rail aren't loaded yet, so areas beyond walking distance of a Tube, DLR or Bus station appear blank.",
     });
   });
 });

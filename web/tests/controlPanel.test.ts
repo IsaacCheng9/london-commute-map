@@ -941,12 +941,21 @@ describe("ControlPanel mobile bottom sheet", () => {
     )!;
 
     expect(slider.min).toBe("5");
-    expect(slider.max).toBe("30");
+    expect(slider.max).toBe("45");
     expect(slider.step).toBe("5");
     expect(slider.value).toBe("30");
     expect(sliderLabel.textContent).toBe("Max Walk");
     expect(sliderLabel.title).toBe("Max Walk to Station");
     expect(sliderValue.textContent).toBe("30 mins");
+    expect(resetBtn.disabled).toBe(true);
+
+    expect(hasNonDefaultFilters(state)).toBe(false);
+    const longer = { ...state, maxAccessMins: 45 };
+    panel.update(longer, EMPTY_SUMMARY);
+    expect(hasNonDefaultFilters(longer)).toBe(true);
+    expect(resetBtn.disabled).toBe(false);
+    panel.update(state, EMPTY_SUMMARY);
+    expect(slider.value).toBe("30");
     expect(resetBtn.disabled).toBe(true);
 
     // Clicking access buttons invokes onAccessModeChange.
@@ -966,6 +975,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(cycleBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(slider.max).toBe("30");
     expect(sliderLabel.textContent).toBe("Max Cycle");
     expect(sliderLabel.title).toBe("Max Cycle to Station");
     expect(sliderValue.textContent).toBe("30 mins");
@@ -979,6 +989,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(bothBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(slider.max).toBe("30");
     expect(sliderLabel.textContent).toBe("Max Access");
     expect(sliderLabel.title).toBe("Max Access to Station");
     expect(summaryEl.textContent).toBe(
