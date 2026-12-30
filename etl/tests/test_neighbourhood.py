@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import struct
@@ -484,7 +485,6 @@ def test_onspd_loaders_and_outcode_extraction(tmp_path: Path) -> None:
         by_pc = {r.postcode_norm: r for r in rows}
         assert by_pc["SW47AB"].outcode == "SW4"
         assert by_pc["SW47AB"].borough_name == "Wandsworth"
-        assert by_pc["SW47AB"].oa21 == "E00022901"
         assert by_pc["WC2N5DU"].borough_name == "Westminster"
 
 
@@ -643,8 +643,11 @@ def test_end_to_end_snapshot_and_cli_dispatch(
 
     clapham_hex = _hex(51.4618, -0.1384)
     charing_hex = _hex(51.5084, -0.1210)
+    # ~2.5 km east of Charing Cross: beyond 1.5 km postcode/Defra cutoffs.
+    far_cycles_hex = _hex(51.5084, -0.0850)
     walks_bin = _make_walks_bin(tmp_path / "h3_walks.bin", [clapham_hex])
     buses_bin = _make_walks_bin(tmp_path / "h3_walks_buses.bin", [charing_hex])
+    cycles_bin = _make_walks_bin(tmp_path / "h3_cycles.bin", [far_cycles_hex])
 
     ct_ods = _make_council_tax_ods(tmp_path / "ct.ods")
     osm_xml = _make_synthetic_osm(tmp_path / "london.osm")
@@ -697,6 +700,8 @@ def test_end_to_end_snapshot_and_cli_dispatch(
             str(walks_bin),
             "--buses-walks-bin",
             str(buses_bin),
+            "--cycles-walks-bin",
+            str(cycles_bin),
             "--output",
             str(out_bin),
             "--parquet-output",
@@ -718,10 +723,10 @@ def test_end_to_end_snapshot_and_cli_dispatch(
         ]
     )
     assert rc == 0
-    assert "2 hexes" in capsys.readouterr().out
+    assert "3 hexes" in capsys.readouterr().out
 
     parsed = read_neighbourhood_bin(out_bin)
-    assert parsed.num_hexes == 2
+    assert parsed.num_hexes == 3
     df = parsed.to_dataframe()
     pq_df = pl.read_parquet(out_pq)
     assert df.equals(pq_df)
@@ -740,6 +745,14 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     assert by_hex[charing_hex]["council_tax_band_d_gbp"] == 1330
     assert by_hex[charing_hex]["no2_ugm3_x10"] == 331
     assert by_hex[charing_hex]["pm25_ugm3_x10"] == 105
+
+    assert by_hex[far_cycles_hex]["borough_name"] == ""
+    assert by_hex[far_cycles_hex]["outcode"] == ""
+    assert by_hex[far_cycles_hex]["council_tax_band_d_gbp"] == 0
+    assert by_hex[far_cycles_hex]["gigabit_pct"] == NO_DATA_U8
+    assert by_hex[far_cycles_hex]["median_download_mbps"] == 0
+    assert by_hex[far_cycles_hex]["no2_ugm3_x10"] == 0
+    assert by_hex[far_cycles_hex]["pm25_ugm3_x10"] == 0
 
     # Local bad ODS -> exit 2 (ValueError).
     corrupt_ods = tmp_path / "bad.ods"
@@ -808,8 +821,9 @@ def test_end_to_end_snapshot_and_cli_dispatch(
 
 
 def test_build_snapshot_rejects_output_overwriting_input(tmp_path: Path) -> None:
-    """Reject writing neighbourhood.bin over an input file."""
-    walks_bin = _make_walks_bin(tmp_path / "h3_walks.bin", [_hex(51.4618, -0.1384)])
+    """Reject overwriting inputs or mixing target_hexes with extra bins."""
+    target_hex = _hex(51.4618, -0.1384)
+    walks_bin = _make_walks_bin(tmp_path / "h3_walks.bin", [target_hex])
     with pytest.raises(ValueError, match="overwrite an input"):
         build_neighbourhood_snapshot(
             out_path=walks_bin,
@@ -820,6 +834,24 @@ def test_build_snapshot_rejects_output_overwriting_input(tmp_path: Path) -> None
             broadband_coverage_source=None,
             broadband_performance_source=None,
         )
+
+    for buses_path, cycles_path in ((walks_bin, None), (None, walks_bin)):
+        with pytest.raises(
+            ValueError,
+            match="Cannot combine target_hexes with buses_walks_path or "
+            "cycles_walks_path.",
+        ):
+            build_neighbourhood_snapshot(
+                out_path=tmp_path / "out.bin",
+                target_hexes=[target_hex],
+                buses_walks_path=buses_path,
+                cycles_walks_path=cycles_path,
+                council_tax_source=None,
+                no2_source=None,
+                pm25_source=None,
+                broadband_coverage_source=None,
+                broadband_performance_source=None,
+            )
 
 
 def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
@@ -843,8 +875,8 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     perf_csv = tmp_path / "perf.csv"
     perf_csv.write_text(
         "postcode,Median download speed (Mbit/s)\n"
-        "SW4 7AB,500.0\n"
-        "SW4 7AC,300.0\n"
+        "SW4 7AB,900.0\n"
+        "SW4 7AC,110.0\n"
         "SW4 7AD,100.0\n",
         encoding="utf-8",
     )
@@ -891,9 +923,10 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     by_hex_perf = {
         row["hex_h3"]: row for row in tbl_perf.to_dataframe().iter_rows(named=True)
     }
+    # median(100, 110, 900) = 110 (mean would be 370).
     assert by_hex_perf[direct_hex]["gigabit_pct"] == 67
-    assert by_hex_perf[direct_hex]["median_download_mbps"] == 300
-    assert by_hex_perf[nearby_hex]["median_download_mbps"] in (100, 300, 500)
+    assert by_hex_perf[direct_hex]["median_download_mbps"] == 110
+    assert by_hex_perf[nearby_hex]["median_download_mbps"] in (100, 110, 900)
     assert by_hex_perf[far_hex]["median_download_mbps"] == 0
     assert stats_perf["broadband_hexes"] == 2
 
@@ -959,6 +992,50 @@ def test_remote_cache_hit_no_poisoning_and_corrupt_recovery(tmp_path: Path) -> N
         # Recovered cache is now valid and reused on the next call.
         assert load_defra_pcm_grid(url, cache_dir=cache_dir, client=client) == recovered
         assert recovery_calls == 1
+
+    # (d) Cached file raising OSError (e.g. corrupt ZIP seek) is re-fetched.
+    oserr_url = "https://example.test/corrupt_seek.zip"
+    oserr_digest = hashlib.sha256(oserr_url.encode("utf-8")).hexdigest()[:16]
+    oserr_cache = cache_dir / f"{oserr_digest}_corrupt_seek.zip"
+    oserr_cache.write_bytes(b"corrupt")
+    oserr_fetches = 0
+
+    def _oserr_remote(_req: httpx.Request) -> httpx.Response:
+        nonlocal oserr_fetches
+        oserr_fetches += 1
+        return httpx.Response(200, content=b"valid-payload")
+
+    def _oserr_parser(path: Path) -> bytes:
+        data = path.read_bytes()
+        if data == b"corrupt":
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return data
+
+    with httpx.Client(transport=httpx.MockTransport(_oserr_remote)) as client:
+        result = nb_mod._load_source(
+            oserr_url,
+            _oserr_parser,
+            fallback_name="corrupt_seek.zip",
+            label="Test",
+            cache_dir=cache_dir,
+            client=client,
+        )
+        assert result == b"valid-payload"
+        assert oserr_fetches == 1
+        assert oserr_cache.read_bytes() == b"valid-payload"
+        # Re-read hits healed cache without another HTTP request.
+        assert (
+            nb_mod._load_source(
+                oserr_url,
+                _oserr_parser,
+                fallback_name="corrupt_seek.zip",
+                label="Test",
+                cache_dir=cache_dir,
+                client=client,
+            )
+            == b"valid-payload"
+        )
+        assert oserr_fetches == 1
 
 
 def test_council_tax_remote_requires_all_33_boroughs(tmp_path: Path) -> None:
@@ -1124,8 +1201,8 @@ def test_osm_park_multipolygon_holes_multi_outer_and_access(tmp_path: Path) -> N
     )
     by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
     assert by_hex[in_donut_ring]["park_walk_mins"] == 0
-    # Centre of 600 m x 600 m hole is ~300 m from inner ring (~5 walk mins).
-    assert 3 <= by_hex[in_donut_hole]["park_walk_mins"] <= 7
+    # Hole hex centre is ~176 m from inner ring (~3 mins; outer ring is ~6).
+    assert 3 <= by_hex[in_donut_hole]["park_walk_mins"] <= 4
     assert by_hex[in_net_too_small]["park_walk_mins"] == NO_DATA_U8
     assert by_hex[in_outer_a]["park_walk_mins"] == 0
     assert by_hex[in_outer_b]["park_walk_mins"] == 0
@@ -1228,19 +1305,7 @@ def test_zip_decompression_size_limits_rejected(
     with pytest.raises(ValueError, match="exceeds limit"):
         load_ofcom_broadband_coverage(outer_zip)
 
-    # 3. Verify streamed byte counter directly (for both read and readinto).
-    exact_stream = nb_mod._BoundedZipStream(
-        io.BytesIO(b"x" * 64), max_bytes=64, label="test"
-    )
-    assert exact_stream.read() == b"x" * 64
-
-    over_stream = io.BufferedReader(
-        nb_mod._BoundedZipStream(io.BytesIO(b"x" * 65), max_bytes=64, label="test")
-    )
-    with pytest.raises(ValueError, match="exceeds limit"):
-        over_stream.read()
-
-    # 4. Oversized ONSPD CSV inside ZIP.
+    # 3. Oversized ONSPD CSV inside ZIP.
     onspd_zip = tmp_path / "onspd_big.zip"
     with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -1314,6 +1379,31 @@ def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> 
 
     cov = load_ofcom_broadband_coverage(outer_zip)
     assert cov == {"SW47AB": pytest.approx(94.0)}
+
+    # Residential CSV in any folder is skipped when non-res CSVs exist.
+    flat_res_zip = tmp_path / "flat_res_exclusion.zip"
+    with zipfile.ZipFile(flat_res_zip, "w") as zf:
+        zf.writestr(
+            "alt_dir/202607_fixed_pc_coverage_SW.csv",
+            "postcode,Gigabit availability (% premises)\nSW4 7AB,97.0\n",
+        )
+        zf.writestr(
+            "other_res/202607_fixed_pc_coverage_res_SW.csv",
+            "postcode,Gigabit availability (% premises)\nSW4 7AB,15.0\n",
+        )
+    assert load_ofcom_broadband_coverage(flat_res_zip) == {
+        "SW47AB": pytest.approx(97.0)
+    }
+
+    # Non-London shard only archive raises no London rows.
+    ab_only_zip = tmp_path / "ab_only.zip"
+    with zipfile.ZipFile(ab_only_zip, "w") as zf:
+        zf.writestr(
+            "postcode_files/202607_fixed_pc_coverage_r1_AB.csv",
+            "postcode,Gigabit availability (% premises)\nAB10 1AA,100.0\n",
+        )
+    with pytest.raises(ValueError, match="contained no London postcode rows"):
+        load_ofcom_broadband_coverage(ab_only_zip)
 
 
 def test_council_tax_ods_header_rows_and_row_groups(tmp_path: Path) -> None:

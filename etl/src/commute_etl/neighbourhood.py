@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import httpx
 import osmium
@@ -187,134 +187,6 @@ _BOROUGH_PREFIX_RE = re.compile(
     r"^(?:london\s+borough\s+of|royal\s+borough\s+of|borough\s+of)\s+", re.IGNORECASE
 )
 _WHITESPACE_RE = re.compile(r"\s+")
-_UK_POSTCODE_AREAS: frozenset[str] = frozenset(
-    {
-        "AB",
-        "AL",
-        "B",
-        "BA",
-        "BB",
-        "BD",
-        "BH",
-        "BL",
-        "BN",
-        "BR",
-        "BS",
-        "BT",
-        "CA",
-        "CB",
-        "CF",
-        "CH",
-        "CM",
-        "CO",
-        "CR",
-        "CT",
-        "CV",
-        "CW",
-        "DA",
-        "DD",
-        "DE",
-        "DG",
-        "DH",
-        "DL",
-        "DN",
-        "DT",
-        "DY",
-        "E",
-        "EC",
-        "EH",
-        "EN",
-        "EX",
-        "FK",
-        "FY",
-        "G",
-        "GL",
-        "GU",
-        "GY",
-        "HA",
-        "HD",
-        "HG",
-        "HP",
-        "HR",
-        "HS",
-        "HU",
-        "HX",
-        "IG",
-        "IM",
-        "IP",
-        "IV",
-        "JE",
-        "KA",
-        "KT",
-        "KW",
-        "KY",
-        "L",
-        "LA",
-        "LD",
-        "LE",
-        "LL",
-        "LN",
-        "LS",
-        "LU",
-        "M",
-        "ME",
-        "MK",
-        "ML",
-        "N",
-        "NE",
-        "NG",
-        "NN",
-        "NP",
-        "NR",
-        "NW",
-        "OL",
-        "OX",
-        "PA",
-        "PE",
-        "PH",
-        "PL",
-        "PO",
-        "PR",
-        "RG",
-        "RH",
-        "RM",
-        "S",
-        "SA",
-        "SE",
-        "SG",
-        "SK",
-        "SL",
-        "SM",
-        "SN",
-        "SO",
-        "SP",
-        "SR",
-        "SS",
-        "ST",
-        "SW",
-        "SY",
-        "TA",
-        "TD",
-        "TF",
-        "TN",
-        "TQ",
-        "TR",
-        "TS",
-        "TW",
-        "UB",
-        "W",
-        "WA",
-        "WC",
-        "WD",
-        "WF",
-        "WN",
-        "WR",
-        "WS",
-        "WV",
-        "YO",
-        "ZE",
-    }
-)
 _ODS_TABLE_NS = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 _ODS_TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 _ODS_OFFICE_NS = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
@@ -445,8 +317,6 @@ class _PostcodeRow:
     lat: float
     lon: float
     borough_name: str | None
-    ladcd: str | None
-    oa21: str | None
 
 
 class _SpatialPointGrid[T]:
@@ -694,7 +564,14 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
 
 
 def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
-    """Read and validate an LCMN v1 `neighbourhood.bin` file from disk."""
+    """Read and validate an LCMN v1 `neighbourhood.bin` file from disk.
+
+    Args:
+        path: Path to an LCMN v1 binary file.
+
+    Returns:
+        Validated NeighbourhoodTable decoded from the file.
+    """
     return parse_neighbourhood_binary(path.read_bytes())
 
 
@@ -728,7 +605,14 @@ def _canonicalize_borough_name(raw: str | None) -> str | None:
 
 
 def extract_outcode(postcode: str) -> str | None:
-    """Extract the uppercase UK postcode outcode (e.g. 'SW4', 'N1', 'EC1A')."""
+    """Extract the uppercase UK postcode outcode (e.g. 'SW4', 'N1', 'EC1A').
+
+    Args:
+        postcode: Raw UK postcode string with or without internal spaces.
+
+    Returns:
+        Uppercase outcode string, or None when `postcode` is invalid.
+    """
     norm = normalize_postcode(postcode)
     out = norm[:-3] if 5 <= len(norm) <= 7 else ""
     return out if _OUTCODE_RE.fullmatch(out) else None
@@ -749,72 +633,13 @@ def _is_macos_metadata_entry(name: str) -> bool:
     )
 
 
-class _BoundedZipStream(io.RawIOBase):
-    """Wrap a ZIP member stream and reject reads exceeding a byte limit."""
-
-    def __init__(self, raw: Any, *, max_bytes: int, label: str) -> None:
-        self._raw = raw
-        self._max_bytes = max_bytes
-        self._label = label
-        self._bytes_read = 0
-
-    def readable(self) -> bool:
-        """Return True because this stream supports reading."""
-        return True
-
-    def _check_limit(self, count: int) -> None:
-        self._bytes_read += count
-        if self._bytes_read > self._max_bytes:
-            raise ValueError(
-                f"Decompressed {self._label} exceeds limit of {self._max_bytes} bytes"
-            )
-
-    def read(self, size: int = -1) -> bytes:
-        """Read bytes from the member stream while enforcing max_bytes."""
-        if size == 0:
-            return b""
-        if size < 0:
-            chunks: list[bytes] = []
-            while True:
-                remaining = self._max_bytes - self._bytes_read
-                chunk = self._raw.read(min(65_536, remaining + 1))
-                if not chunk:
-                    break
-                self._check_limit(len(chunk))
-                chunks.append(chunk)
-            return b"".join(chunks)
-        remaining = self._max_bytes - self._bytes_read
-        chunk = self._raw.read(min(size, remaining + 1))
-        self._check_limit(len(chunk))
-        return chunk
-
-    def readinto(self, b: Any) -> int:
-        """Read into buffer b while enforcing max_bytes."""
-        view = memoryview(b).cast("B")
-        if not len(view):
-            return 0
-        remaining = self._max_bytes - self._bytes_read
-        chunk = self._raw.read(min(len(view), remaining + 1))
-        count = len(chunk)
-        self._check_limit(count)
-        view[:count] = chunk
-        return count
-
-    def close(self) -> None:
-        """Close the underlying ZIP member stream."""
-        try:
-            self._raw.close()
-        finally:
-            super().close()
-
-
 def _open_bounded_zip_member(
     zf: zipfile.ZipFile,
     member: str,
     max_bytes: int,
     label: str,
-) -> io.BufferedReader:
-    """Open a ZIP member with header and streamed uncompressed size caps.
+) -> IO[bytes]:
+    """Open a ZIP member after enforcing an uncompressed size cap.
 
     Args:
         zf: Open ZipFile archive.
@@ -823,10 +648,10 @@ def _open_bounded_zip_member(
         label: Human-readable label for error messages.
 
     Returns:
-        Buffered binary stream enforcing the uncompressed byte limit.
+        Binary stream reading the bounded ZIP member.
 
     Raises:
-        ValueError: If declared or streamed uncompressed size exceeds limit.
+        ValueError: If declared uncompressed size exceeds `max_bytes`.
     """
     info = zf.getinfo(member)
     if info.file_size > max_bytes:
@@ -834,10 +659,7 @@ def _open_bounded_zip_member(
             f"Decompressed {label} {member!r} size ({info.file_size} bytes) "
             f"exceeds limit of {max_bytes} bytes"
         )
-    raw = zf.open(info, "r")
-    return io.BufferedReader(
-        _BoundedZipStream(raw, max_bytes=max_bytes, label=f"{label} {member!r}")
-    )
+    return zf.open(info, "r")
 
 
 def _load_source[T](
@@ -927,7 +749,7 @@ def _load_source[T](
             return parser(cache_path)
         except NeighbourhoodSourceError:
             raise
-        except _PARSE_ERRORS:
+        except (*_PARSE_ERRORS, OSError):
             cache_path.unlink(missing_ok=True)
             return _fetch_stage_and_commit()
 
@@ -1141,7 +963,6 @@ def _build_postcode_row(
     lon_raw: Any,
     lad_raw: Any,
     borough_raw: Any,
-    oa_raw: Any,
     doterm_raw: Any,
 ) -> _PostcodeRow | None:
     """Validate and normalise one raw ONSPD postcode row inside London bbox."""
@@ -1172,7 +993,6 @@ def _build_postcode_row(
     borough_clean = (
         str(borough_raw).strip() or None if borough_raw is not None else None
     )
-    oa_clean = str(oa_raw).strip().upper() or None if oa_raw is not None else None
     return _PostcodeRow(
         postcode_norm,
         outcode,
@@ -1180,14 +1000,12 @@ def _build_postcode_row(
         lon,
         _canonicalize_borough_name(lad_clean)
         or _canonicalize_borough_name(borough_clean),
-        lad_clean,
-        oa_clean,
     )
 
 
 def _resolve_onspd_cols(
     columns: Sequence[str], label: str
-) -> tuple[str, str, str, str | None, str | None, str | None, str | None]:
+) -> tuple[str, str, str, str | None, str | None, str | None]:
     """Resolve required and optional ONSPD columns from a header sequence."""
     postcode_col = _resolve_column(columns, ("pcds", "postcode", "pcd", "pcd8", "pcd7"))
     lat_col = _resolve_column(columns, ("lat", "latitude"))
@@ -1200,7 +1018,6 @@ def _resolve_onspd_cols(
         lon_col,
         _resolve_lad_column(columns),
         _resolve_column(columns, ("borough_name", "borough", "laua_name")),
-        _resolve_column(columns, ("oa21", "oa21cd", "output_area", "oa11")),
         _resolve_column(columns, ("doterm",)),
     )
 
@@ -1219,7 +1036,6 @@ def _read_onspd_csv(
         lon_col,
         lad_col,
         borough_col,
-        oa_col,
         doterm_col,
     ) = _resolve_onspd_cols(header, label)
     col_indices = {col_name: idx for idx, col_name in enumerate(header)}
@@ -1227,8 +1043,7 @@ def _read_onspd_csv(
     lat_idx = col_indices[lat_col]
     lon_idx = col_indices[lon_col]
     opt_indices = [
-        col_indices[col] if col else None
-        for col in (lad_col, borough_col, oa_col, doterm_col)
+        col_indices[col] if col else None for col in (lad_col, borough_col, doterm_col)
     ]
     min_width = max(postcode_idx, lat_idx, lon_idx) + 1
     for row in reader:
@@ -1273,7 +1088,6 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
             lon_col,
             lad_col,
             borough_col,
-            oa_col,
             doterm_col,
         ) = _resolve_onspd_cols(frame.columns, str(path))
         selected_cols = list(
@@ -1285,7 +1099,6 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
                     lon_col,
                     lad_col,
                     borough_col,
-                    oa_col,
                     doterm_col,
                 )
                 if col
@@ -1298,7 +1111,6 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
                 row[lon_col],
                 row[lad_col] if lad_col else None,
                 row[borough_col] if borough_col else None,
-                row[oa_col] if oa_col else None,
                 row[doterm_col] if doterm_col else None,
             )
             if record is not None and record.postcode_norm not in seen:
@@ -1625,24 +1437,18 @@ def _iter_ofcom_csv_streams(path: Path) -> Iterator[io.TextIOBase]:
             for name in sorted(names)
             if name.lower().endswith(".csv") and not _is_macos_metadata_entry(name)
         ]
-        has_all = any(
-            "postcode_files/" in name.lower()
-            and _OFCOM_RES_TOKEN_RE.search(name) is None
-            for name in csv_names
-        )
-        matched: list[str] = []
-        saw_area = False
-        for name in csv_names:
-            area_match = _OFCOM_AREA_FILE_RE.search(posixpath.basename(name))
-            if area_match is not None:
-                area_code = area_match.group(1).upper()
-                if area_code in _UK_POSTCODE_AREAS:
-                    saw_area = True
-                    if area_code in LONDON_POSTCODE_AREAS and not (
-                        has_all and "postcode_res_files/" in name.lower()
-                    ):
-                        matched.append(name)
-        return matched if saw_area else csv_names
+        non_res = [
+            name for name in csv_names if _OFCOM_RES_TOKEN_RE.search(name) is None
+        ]
+        candidates = non_res or csv_names
+        matched = [
+            name
+            for name in candidates
+            if (area_match := _OFCOM_AREA_FILE_RE.search(posixpath.basename(name)))
+            is not None
+            and area_match.group(1).upper() in LONDON_POSTCODE_AREAS
+        ]
+        return matched or candidates
 
     if path.suffix.lower() == ".zip" or zipfile.is_zipfile(path):
         with zipfile.ZipFile(path, "r") as archive:
@@ -2188,6 +1994,12 @@ def build_neighbourhood_snapshot(
     """
     if (walks_path is None) == (target_hexes is None):
         raise ValueError("Provide exactly one of walks_path or target_hexes")
+    if target_hexes is not None and (
+        buses_walks_path is not None or cycles_walks_path is not None
+    ):
+        raise ValueError(
+            "Cannot combine target_hexes with buses_walks_path or cycles_walks_path."
+        )
     if parquet_out_path is not None and _is_same_file(out_path, parquet_out_path):
         raise ValueError("Binary and Parquet output paths must be different")
 
