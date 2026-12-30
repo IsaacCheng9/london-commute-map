@@ -94,7 +94,11 @@ _REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "transfers": ("from_stop_id", "from_trip_id", "to_trip_id", "transfer_type"),
     "trips": ("route_id", "service_id", "trip_id"),
 }
-_NEVER_BLANK = {"arrival_time", "departure_time", "route_type", "stop_lat", "stop_lon"}
+_NEVER_BLANK = {
+    *("arrival_time", "departure_time", "stop_sequence"),
+    *("route_type", "stop_lat", "stop_lon"),
+    *(*_WEEKDAYS, "start_date", "end_date"),
+}
 # Name the table and column that must list each value, so that joins never
 # silently drop trains.
 _REFERENCES = (
@@ -104,7 +108,10 @@ _REFERENCES = (
     ("trips", "trip_id", "stop_times", "trip_id"),
     ("stop_times", "trip_id", "trips", "trip_id"),
     ("stop_times", "stop_id", "stops", "stop_id"),
-    ("stops", "parent_station", "stops", "stop_id"),
+    ("stops", "parent_station", "stations", "stop_id"),
+    ("transfers", "from_stop_id", "stops", "stop_id"),
+    ("transfers", "from_trip_id", "trips", "trip_id"),
+    ("transfers", "to_trip_id", "trips", "trip_id"),
 )
 
 
@@ -136,8 +143,9 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
         archive: GTFS zip file.
 
     Returns:
-        Table for each file name without its suffix. Each station is its own
-        `parent_station`.
+        Table for each file name without its suffix, plus the `stations` among
+        the stops. Each station is its own `parent_station`, and the only
+        transfers are trains that split or join.
 
     Raises:
         ValueError: If the zip, a file, a column, or a value is missing or
@@ -167,6 +175,11 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
         ) from exc
     tables["stops"] = tables["stops"].with_columns(
         pl.coalesce("parent_station", "stop_id").alias("parent_station")
+    )
+    # A platform with no parent is now its own, so it fails the check below.
+    tables["stations"] = tables["stops"].filter(pl.col("location_type") == "1")
+    tables["transfers"] = tables["transfers"].filter(
+        pl.col("transfer_type") == _SPLIT_OR_JOIN
     )
     for table in tables.values():
         for column in _NEVER_BLANK.intersection(table.columns):
@@ -541,9 +554,8 @@ def build_gtfs_stop_times(
     stations = _match_stations(tables["stops"], tfl_stop_times)
     parents = dict(tables["stops"].select("stop_id", "parent_station").rows())
     links = [
-        (parents.get(stop, stop), first, second)
+        (parents[stop], first, second)
         for stop, first, second in tables["transfers"]
-        .filter(pl.col("transfer_type") == _SPLIT_OR_JOIN)
         .select("from_stop_id", "from_trip_id", "to_trip_id")
         .iter_rows()
     ]

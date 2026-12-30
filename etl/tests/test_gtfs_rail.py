@@ -536,6 +536,15 @@ def test_damaged_feed_is_reported(tmp_path: Path, damage: str) -> None:
         ("routes", "SN,=SN,", "SN,=XX,", "agency_id =XX in routes"),
         ("routes", "SN,=SN,,2", "SN,=SN,,", "blank route_type"),
         ("stops", "0,910GVICTRIC", "0,XX", "parent_station XX in stops"),
+        ("stops", "0,910GVICTRIC", "0,", "parent_station 9100VICTRIC1 in stops"),
+        ("stops", "0,910GVICTRIC", "0,9100PURLEY1", "9100PURLEY1 in stops"),
+        ("calendar", "FILL,1", "FILL,", "blank monday"),
+        ("calendar", "20270101", "", "blank start_date"),
+        ("calendar", "20270330", "", "blank end_date"),
+        ("transfers", "9100ECROYDN1", "XX", "from_stop_id XX in transfers"),
+        ("transfers", "FILL,NEXT", "XX,NEXT", "from_trip_id XX in transfers"),
+        ("transfers", "FILL,NEXT", "FILL,XX", "to_trip_id XX in transfers"),
+        ("stop_times", "ECROYDN1,1", "ECROYDN1,", "blank stop_sequence"),
         ("stop_times", "9100VICTRIC1", "XX", "stop_id XX in stop_times"),
         ("stop_times", "12:00:00", "", "blank arrival_time"),
         ("stop_times", "12:00:00", "noon", "calls that cannot be read"),
@@ -550,7 +559,11 @@ def test_gaps_in_the_feed_are_reported(
     tmp_path: Path, name: str, old: str, new: str, message: str
 ) -> None:
     """Fail rather than quietly leave out the trains affected by a gap."""
-    good = _feed(tmp_path / "good.zip", _FILLER)
+    good = _feed(
+        tmp_path / "good.zip",
+        {**_FILLER, "NEXT": [("ECROYDN", "12:25"), ("PURLEY", "12:30")]},
+        links=[("ECROYDN", "FILL", "NEXT")],
+    )
     bad = _damage(good, tmp_path / "bad.zip", name, old, new)
     with pytest.raises(ValueError, match=message):
         build_gtfs_stop_times(bad, weekday=WEEKDAY, saturday=SATURDAY)
