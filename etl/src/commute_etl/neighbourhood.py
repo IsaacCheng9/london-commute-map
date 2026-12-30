@@ -1,4 +1,4 @@
-"""Greater London neighbourhood data to H3 Res-9 ETL (LCMN v1)."""
+"""Greater London neighbourhood data to H3 Res-9 ETL (LCMN v2)."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any
@@ -57,11 +57,22 @@ from commute_etl.rents import (
 from commute_etl.walks import MAX_HEXES, haversine_m
 
 NEIGHBOURHOOD_BIN_MAGIC = b"LCMN"
-NEIGHBOURHOOD_BIN_VERSION = 1
+NEIGHBOURHOOD_BIN_VERSION_V1 = 1
+NEIGHBOURHOOD_BIN_VERSION_V2 = 2
+NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V2
+NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
+    {NEIGHBOURHOOD_BIN_VERSION_V1, NEIGHBOURHOOD_BIN_VERSION_V2}
+)
 NEIGHBOURHOOD_BIN_FLAGS = 0
 NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
 NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
-NEIGHBOURHOOD_BYTES_PER_HEX = 24
+NEIGHBOURHOOD_BYTES_PER_HEX_V1 = 24
+NEIGHBOURHOOD_BYTES_PER_HEX_V2 = 27
+NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V2
+_BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
+    NEIGHBOURHOOD_BIN_VERSION_V1: NEIGHBOURHOOD_BYTES_PER_HEX_V1,
+    NEIGHBOURHOOD_BIN_VERSION_V2: NEIGHBOURHOOD_BYTES_PER_HEX_V2,
+}
 NO_DATA_U8 = 255
 MAX_WALK_MINS_U8 = 254
 MAX_GIGABIT_PCT = 100
@@ -176,6 +187,9 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
     "median_download_mbps": pl.UInt16(),
     "no2_ugm3_x10": pl.UInt16(),
     "pm25_ugm3_x10": pl.UInt16(),
+    "school_walk_mins": pl.UInt8(),
+    "gp_walk_mins": pl.UInt8(),
+    "hospital_walk_mins": pl.UInt8(),
 }
 
 _BOROUGH_BY_LOWER = {name.lower(): name for name in GREATER_LONDON_LOCAL_AUTHORITIES}
@@ -200,7 +214,7 @@ _PARSE_ERRORS: tuple[type[BaseException], ...] = (
     zlib.error,
     RuntimeError,
 )
-_COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
+_COL_UNPACK_SPECS_V1: tuple[tuple[str, int], ...] = (
     ("Q", 8),
     ("H", 2),
     ("H", 2),
@@ -213,6 +227,47 @@ _COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
     ("H", 2),
     ("H", 2),
 )
+_COL_UNPACK_SPECS_V2_EXTRA: tuple[tuple[str, int], ...] = (
+    ("B", 1),
+    ("B", 1),
+    ("B", 1),
+)
+_COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
+    *_COL_UNPACK_SPECS_V1,
+    *_COL_UNPACK_SPECS_V2_EXTRA,
+)
+_OFSTED_GOOD_VALUES: frozenset[str] = frozenset({"1", "2", "outstanding", "good"})
+_OFSTED_QUALITY_GOOD_VALUES: frozenset[str] = frozenset(
+    {"1", "2", "outstanding", "good", "exceptional", "strong standard"}
+)
+_OFSTED_UNJUDGED_VALUES: frozenset[str] = frozenset(
+    {
+        "",
+        "not judged",
+        "not applicable",
+        "n/a",
+        "na",
+        "null",
+        "none",
+        "-",
+        "8",
+        "9",
+    }
+)
+_OFSTED_UNGRADED_GOOD_EXACT: frozenset[str] = frozenset(
+    {"standards maintained", "improved significantly"}
+)
+_OFSTED_UNGRADED_GOOD_PREFIXES: tuple[str, ...] = (
+    "school remains good",
+    "school remains outstanding",
+)
+
+
+class _UnsetColumn(tuple[int, ...]):
+    """Distinct empty tuple subclass marking an omitted v2 column default."""
+
+
+_UNSET_U8_COLUMN: tuple[int, ...] = _UnsetColumn()
 
 
 class NeighbourhoodSourceError(RuntimeError):
@@ -221,7 +276,7 @@ class NeighbourhoodSourceError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class NeighbourhoodTable:
-    """In-memory LCMN v1 H3 Res-9 neighbourhood snapshot table."""
+    """In-memory LCMN v2 H3 Res-9 neighbourhood snapshot table."""
 
     hex_h3_indices: tuple[int, ...]
     borough_name_idx: tuple[int, ...]
@@ -234,12 +289,46 @@ class NeighbourhoodTable:
     median_download_mbps: tuple[int, ...]
     no2_ugm3_x10: tuple[int, ...]
     pm25_ugm3_x10: tuple[int, ...]
-    string_table: tuple[str, ...]
+    school_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    gp_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    hospital_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    string_table: tuple[str, ...] = ("",)
+
+    def __post_init__(self) -> None:
+        """Fill omitted v2 walk-minute columns with NO_DATA_U8 (255)."""
+        if (
+            self.school_walk_mins is _UNSET_U8_COLUMN
+            or self.gp_walk_mins is _UNSET_U8_COLUMN
+            or self.hospital_walk_mins is _UNSET_U8_COLUMN
+        ):
+            default_col = (NO_DATA_U8,) * len(self.hex_h3_indices)
+            if self.school_walk_mins is _UNSET_U8_COLUMN:
+                object.__setattr__(self, "school_walk_mins", default_col)
+            if self.gp_walk_mins is _UNSET_U8_COLUMN:
+                object.__setattr__(self, "gp_walk_mins", default_col)
+            if self.hospital_walk_mins is _UNSET_U8_COLUMN:
+                object.__setattr__(self, "hospital_walk_mins", default_col)
 
     @classmethod
     def empty(cls) -> NeighbourhoodTable:
-        """Return a valid 0-hex LCMN v1 NeighbourhoodTable."""
-        return cls((), (), (), (), (), (), (), (), (), (), (), ("",))
+        """Return a valid 0-hex LCMN v2 NeighbourhoodTable."""
+        return cls(
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            ("",),
+        )
 
     @property
     def num_hexes(self) -> int:
@@ -264,6 +353,9 @@ class NeighbourhoodTable:
                 "median_download_mbps": self.median_download_mbps,
                 "no2_ugm3_x10": self.no2_ugm3_x10,
                 "pm25_ugm3_x10": self.pm25_ugm3_x10,
+                "school_walk_mins": self.school_walk_mins,
+                "gp_walk_mins": self.gp_walk_mins,
+                "hospital_walk_mins": self.hospital_walk_mins,
             },
             schema=NEIGHBOURHOOD_SCHEMA,
         )
@@ -285,6 +377,9 @@ class NeighbourhoodBuildResult:
     gym_hexes: int
     broadband_hexes: int
     air_quality_hexes: int
+    school_hexes: int = 0
+    gp_hexes: int = 0
+    hospital_hexes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,6 +402,8 @@ class OsmAmenities:
     park_polygons: tuple[ParkPolygon, ...]
     supermarket_points: tuple[tuple[float, float], ...]
     gym_points: tuple[tuple[float, float], ...]
+    gp_points: tuple[tuple[float, float], ...] = ()
+    hospital_points: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +458,7 @@ def _is_int(value: Any) -> bool:
 
 
 def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
-    """Validate all LCMN v1 invariants and return UTF-8 encoded strings."""
+    """Validate all LCMN v2 invariants and return UTF-8 encoded strings."""
     num_hexes = len(table.hex_h3_indices)
     if num_hexes > MAX_HEXES:
         raise ValueError(f"LCMN num_hexes exceeds maximum {MAX_HEXES}: got {num_hexes}")
@@ -397,6 +494,9 @@ def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
         ("median_download_mbps", table.median_download_mbps, U16_MAX),
         ("no2_ugm3_x10", table.no2_ugm3_x10, U16_MAX),
         ("pm25_ugm3_x10", table.pm25_ugm3_x10, U16_MAX),
+        ("school_walk_mins", table.school_walk_mins, NO_DATA_U8),
+        ("gp_walk_mins", table.gp_walk_mins, NO_DATA_U8),
+        ("hospital_walk_mins", table.hospital_walk_mins, NO_DATA_U8),
     ):
         if len(col_values) != num_hexes:
             raise ValueError(
@@ -425,18 +525,26 @@ def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
     return encoded_strings
 
 
-def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
-    """Serialise and validate a NeighbourhoodTable into LCMN v1 bytes.
+def serialize_neighbourhood_binary(
+    table: NeighbourhoodTable,
+    *,
+    version: int = NEIGHBOURHOOD_BIN_VERSION,
+) -> bytes:
+    """Serialise and validate a NeighbourhoodTable into LCMN v1 or v2 bytes.
 
     Args:
         table: In-memory NeighbourhoodTable to serialise.
+        version: Target LCMN format version (1 for 24 B/hex legacy v1, or 2
+            for 27 B/hex v2). Defaults to 2.
 
     Returns:
-        Exact little-endian LCMN v1 binary payload.
+        Exact little-endian LCMN binary payload.
 
     Raises:
-        ValueError: If any LCMN v1 invariant is violated.
+        ValueError: If `version` is unsupported or any table invariant fails.
     """
+    if not _is_int(version) or version not in NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS:
+        raise ValueError(f"Unsupported LCMN version: {version}")
     encoded_strings = _validate_neighbourhood_table(table)
     num_hexes = len(table.hex_h3_indices)
     str_buf = bytearray(struct.pack("<H", len(encoded_strings)))
@@ -447,14 +555,14 @@ def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
     out = bytearray(
         NEIGHBOURHOOD_HEADER_STRUCT.pack(
             NEIGHBOURHOOD_BIN_MAGIC,
-            NEIGHBOURHOOD_BIN_VERSION,
+            version,
             NEIGHBOURHOOD_BIN_FLAGS,
             num_hexes,
             len(str_buf),
         )
     )
     if num_hexes:
-        columns: tuple[tuple[int, ...], ...] = (
+        v1_columns: tuple[tuple[int, ...], ...] = (
             table.hex_h3_indices,
             table.borough_name_idx,
             table.outcode_idx,
@@ -467,7 +575,18 @@ def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
             table.no2_ugm3_x10,
             table.pm25_ugm3_x10,
         )
-        for (fmt_code, _item_size), col in zip(_COL_UNPACK_SPECS, columns, strict=True):
+        if version == NEIGHBOURHOOD_BIN_VERSION_V2:
+            specs = _COL_UNPACK_SPECS
+            columns: tuple[tuple[int, ...], ...] = (
+                *v1_columns,
+                table.school_walk_mins,
+                table.gp_walk_mins,
+                table.hospital_walk_mins,
+            )
+        else:
+            specs = _COL_UNPACK_SPECS_V1
+            columns = v1_columns
+        for (fmt_code, _item_size), col in zip(specs, columns, strict=True):
             out.extend(
                 bytes(col)
                 if fmt_code == "B"
@@ -478,7 +597,10 @@ def serialize_neighbourhood_binary(table: NeighbourhoodTable) -> bytes:
 
 
 def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
-    """Parse and strictly validate an LCMN v1 `neighbourhood.bin` payload.
+    """Parse and strictly validate an LCMN v1 or v2 `neighbourhood.bin`.
+
+    Legacy LCMN v1 payloads decode with `NO_DATA_U8` (255) for
+    `school_walk_mins`, `gp_walk_mins`, and `hospital_walk_mins`.
 
     Args:
         data: Raw bytes of `neighbourhood.bin`.
@@ -496,24 +618,28 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
     )
     if magic != NEIGHBOURHOOD_BIN_MAGIC:
         raise ValueError(f"Invalid LCMN magic: {magic!r}")
-    if version != NEIGHBOURHOOD_BIN_VERSION:
+    if version not in NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS:
         raise ValueError(f"Unsupported LCMN version: {version}")
     if flags != NEIGHBOURHOOD_BIN_FLAGS:
         raise ValueError(f"Unsupported LCMN flags: {flags}")
     if num_hexes > MAX_HEXES:
         raise ValueError(f"LCMN num_hexes exceeds maximum {MAX_HEXES}: {num_hexes}")
 
-    expected_len = (
-        NEIGHBOURHOOD_HEADER_SIZE + num_hexes * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
-    )
+    bytes_per_hex = _BYTES_PER_HEX_BY_VERSION[version]
+    expected_len = NEIGHBOURHOOD_HEADER_SIZE + num_hexes * bytes_per_hex + str_bytes
     if len(data) != expected_len:
         raise ValueError(
             f"Invalid LCMN length: expected {expected_len}, got {len(data)}"
         )
 
+    specs = (
+        _COL_UNPACK_SPECS
+        if version >= NEIGHBOURHOOD_BIN_VERSION_V2
+        else _COL_UNPACK_SPECS_V1
+    )
     offset = NEIGHBOURHOOD_HEADER_SIZE
     unpacked: list[tuple[int, ...]] = []
-    for fmt_code, item_size in _COL_UNPACK_SPECS:
+    for fmt_code, item_size in specs:
         if not num_hexes:
             unpacked.append(())
         elif fmt_code == "B":
@@ -522,6 +648,10 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
         else:
             unpacked.append(struct.unpack_from(f"<{num_hexes}{fmt_code}", data, offset))
             offset += num_hexes * item_size
+
+    if version < NEIGHBOURHOOD_BIN_VERSION_V2:
+        unknown_u8 = (NO_DATA_U8,) * num_hexes
+        unpacked.extend((unknown_u8, unknown_u8, unknown_u8))
 
     if str_bytes < 2:
         raise ValueError(f"Truncated LCMN string table: {str_bytes} bytes")
@@ -547,28 +677,31 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
         raise ValueError(f"LCMN string table has {len(data) - offset} trailing bytes")
 
     table = NeighbourhoodTable(
-        unpacked[0],
-        unpacked[1],
-        unpacked[2],
-        unpacked[3],
-        unpacked[4],
-        unpacked[5],
-        unpacked[6],
-        unpacked[7],
-        unpacked[8],
-        unpacked[9],
-        unpacked[10],
-        tuple(strings),
+        hex_h3_indices=unpacked[0],
+        borough_name_idx=unpacked[1],
+        outcode_idx=unpacked[2],
+        council_tax_band_d_gbp=unpacked[3],
+        park_walk_mins=unpacked[4],
+        supermarket_walk_mins=unpacked[5],
+        gym_walk_mins=unpacked[6],
+        gigabit_pct=unpacked[7],
+        median_download_mbps=unpacked[8],
+        no2_ugm3_x10=unpacked[9],
+        pm25_ugm3_x10=unpacked[10],
+        school_walk_mins=unpacked[11],
+        gp_walk_mins=unpacked[12],
+        hospital_walk_mins=unpacked[13],
+        string_table=tuple(strings),
     )
     _validate_neighbourhood_table(table)
     return table
 
 
 def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
-    """Read and validate an LCMN v1 `neighbourhood.bin` file from disk.
+    """Read and validate an LCMN v1 or v2 `neighbourhood.bin` file from disk.
 
     Args:
-        path: Path to an LCMN v1 binary file.
+        path: Path to an LCMN v1 or v2 binary file.
 
     Returns:
         Validated NeighbourhoodTable decoded from the file.
@@ -1221,8 +1354,26 @@ def _is_gym_tags(tags: Any) -> bool:
     return False
 
 
+def _is_gp_tags(tags: Any) -> bool:
+    """Return True when OSM tags describe a human GP surgery or clinic."""
+    amenity = (tags.get("amenity") or "").strip().lower()
+    healthcare = (tags.get("healthcare") or "").strip().lower()
+    if amenity == "veterinary" or healthcare == "veterinary":
+        return False
+    return amenity in {"doctors", "clinic"} or healthcare in {"doctor", "clinic"}
+
+
+def _is_hospital_tags(tags: Any) -> bool:
+    """Return True when OSM tags describe a human hospital."""
+    amenity = (tags.get("amenity") or "").strip().lower()
+    healthcare = (tags.get("healthcare") or "").strip().lower()
+    if amenity == "veterinary" or healthcare == "veterinary":
+        return False
+    return amenity == "hospital" or healthcare == "hospital"
+
+
 class _OsmAmenityHandler(osmium.SimpleHandler):
-    """Extract OSM major parks (>= 2 ha), supermarkets, and gyms."""
+    """Extract OSM parks (>= 2 ha), supermarkets, gyms, GPs, and hospitals."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -1230,9 +1381,11 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         self.park_polygons: list[ParkPolygon] = []
         self.supermarket_points: list[tuple[float, float]] = []
         self.gym_points: list[tuple[float, float]] = []
+        self.gp_points: list[tuple[float, float]] = []
+        self.hospital_points: list[tuple[float, float]] = []
 
     def node(self, osm_node: Any) -> None:
-        """Collect supermarket and gym OSM nodes."""
+        """Collect supermarket, gym, GP surgery/clinic, and hospital nodes."""
         if not osm_node.location.valid():
             return
         point = (float(osm_node.location.lat), float(osm_node.location.lon))
@@ -1240,9 +1393,13 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
             self.supermarket_points.append(point)
         if _is_gym_tags(osm_node.tags):
             self.gym_points.append(point)
+        if _is_gp_tags(osm_node.tags):
+            self.gp_points.append(point)
+        if _is_hospital_tags(osm_node.tags):
+            self.hospital_points.append(point)
 
     def area(self, osm_area: Any) -> None:
-        """Collect qualifying park polygons, plus supermarket and gym areas."""
+        """Collect park polygons and supermarket, gym, GP, hospital areas."""
         access = (osm_area.tags.get("access") or "").strip().lower()
         is_park = (
             osm_area.tags.get("leisure") in {"park", "nature_reserve"}
@@ -1250,7 +1407,9 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         ) and access not in {"private", "no"}
         is_super = osm_area.tags.get("shop") == "supermarket"
         is_gym = _is_gym_tags(osm_area.tags)
-        if not (is_park or is_super or is_gym):
+        is_gp = _is_gp_tags(osm_area.tags)
+        is_hospital = _is_hospital_tags(osm_area.tags)
+        if not (is_park or is_super or is_gym or is_gp or is_hospital):
             return
         ring_groups: list[
             tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]
@@ -1296,7 +1455,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                         inner_rings=tuple(tuple(hole) for hole in inner_rings),
                     )
                 )
-        if is_super or is_gym:
+        if is_super or is_gym or is_gp or is_hospital:
             first_outer = ring_groups[0][0]
             core = (
                 first_outer[:-1]
@@ -1311,16 +1470,21 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                 self.supermarket_points.append(centroid)
             if is_gym:
                 self.gym_points.append(centroid)
+            if is_gp:
+                self.gp_points.append(centroid)
+            if is_hospital:
+                self.hospital_points.append(centroid)
 
 
 def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
-    """Extract major parks (>= 2 ha), supermarkets, and gyms from OSM.
+    """Extract parks (>= 2 ha), supermarkets, gyms, GPs, hospitals from OSM.
 
     Args:
         osm_path: Path to an `.osm.pbf` or `.osm` XML extract.
 
     Returns:
-        OsmAmenities with park boundary points/polygons, supermarkets, gyms.
+        OsmAmenities with park boundaries/polygons, supermarkets, gyms,
+        GP surgeries/clinics, and hospitals.
 
     Raises:
         FileNotFoundError: If `osm_path` does not exist.
@@ -1341,7 +1505,310 @@ def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
         tuple(handler.park_polygons),
         tuple(handler.supermarket_points),
         tuple(handler.gym_points),
+        tuple(dict.fromkeys(handler.gp_points)),
+        tuple(dict.fromkeys(handler.hospital_points)),
     )
+
+
+def _norm_ofsted_val(raw: str | None) -> str:
+    """Normalise an Ofsted CSV cell to lowercase single-spaced text."""
+    if raw is None:
+        return ""
+    return _WHITESPACE_RE.sub(" ", raw.strip().lower())
+
+
+def _is_ofsted_good_or_outstanding(
+    overall_raw: str | None,
+    quality_raw: str | None,
+    curriculum_raw: str | None,
+    ungraded_raw: str | None = None,
+) -> bool:
+    """Return True when a school is rated Good or Outstanding by Ofsted.
+
+    Applies 2026 GOV.UK report-card precedence so newer ratings override older
+    OEIF grades without falling back on judged negative outcomes:
+    1. `Curriculum and teaching` (new report cards) when judged.
+    2. `Overall effectiveness` / `Latest OEIF overall effectiveness`.
+    3. `Quality of education` / `Latest OEIF quality of education`.
+    4. `Ungraded inspection overall outcome` (e.g. 'Standards maintained',
+       'Improved significantly', 'School remains Good').
+    5. Otherwise False.
+    """
+    curriculum = _norm_ofsted_val(curriculum_raw)
+    if curriculum not in _OFSTED_UNJUDGED_VALUES:
+        return curriculum in _OFSTED_QUALITY_GOOD_VALUES
+
+    overall = _norm_ofsted_val(overall_raw)
+    if overall not in _OFSTED_UNJUDGED_VALUES:
+        return overall in _OFSTED_GOOD_VALUES
+
+    quality = _norm_ofsted_val(quality_raw)
+    if quality not in _OFSTED_UNJUDGED_VALUES:
+        return quality in _OFSTED_QUALITY_GOOD_VALUES
+
+    ungraded = _norm_ofsted_val(ungraded_raw)
+    if ungraded not in _OFSTED_UNJUDGED_VALUES:
+        return ungraded in _OFSTED_UNGRADED_GOOD_EXACT or ungraded.startswith(
+            _OFSTED_UNGRADED_GOOD_PREFIXES
+        )
+
+    return False
+
+
+def _find_norm_col(norm_header: Sequence[str], candidates: Sequence[str]) -> int | None:
+    """Return the first index matching any candidate in a normalised header."""
+    for candidate in candidates:
+        try:
+            return norm_header.index(candidate)
+        except ValueError:
+            continue
+    return None
+
+
+class _MissingOfstedPostcodesError(Exception):
+    """Internal signal that a postcode-only Ofsted CSV lacks ONSPD data."""
+
+
+def _parse_ofsted_csv_file(
+    path: Path,
+    encoding: str,
+    postcode_coords: Mapping[str, tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Parse Good/Outstanding London school coords from an Ofsted CSV."""
+    bbox = DEFAULT_LONDON_BBOX
+    points: list[tuple[float, float]] = []
+    osgb_e: list[float] = []
+    osgb_n: list[float] = []
+
+    with path.open("r", encoding=encoding, newline="") as handle:
+        reader = csv.reader(handle)
+        header_cols: tuple[int | None, ...] | None = None
+        for _, raw_row in zip(range(15), reader, strict=False):
+            norm_row = [_norm_ofsted_val(col) for col in raw_row]
+            overall_idx = _find_norm_col(
+                norm_row,
+                (
+                    "overall effectiveness",
+                    "overall_effectiveness",
+                    "latest oeif overall effectiveness",
+                    "latest_oeif_overall_effectiveness",
+                    "latest overall effectiveness",
+                    "ofsted rating",
+                    "ofsted_rating",
+                ),
+            )
+            quality_idx = _find_norm_col(
+                norm_row,
+                (
+                    "quality of education",
+                    "quality_of_education",
+                    "latest oeif quality of education",
+                    "latest_oeif_quality_of_education",
+                ),
+            )
+            curriculum_idx = _find_norm_col(
+                norm_row,
+                ("curriculum and teaching", "curriculum_and_teaching"),
+            )
+            ungraded_idx = _find_norm_col(
+                norm_row,
+                (
+                    "ungraded inspection overall outcome",
+                    "ungraded_inspection_overall_outcome",
+                ),
+            )
+            lat_idx = _find_norm_col(norm_row, ("latitude", "lat"))
+            lon_idx = _find_norm_col(norm_row, ("longitude", "lon", "long", "lng"))
+            easting_idx = _find_norm_col(norm_row, ("easting", "x"))
+            northing_idx = _find_norm_col(norm_row, ("northing", "y"))
+            postcode_idx = _find_norm_col(norm_row, ("postcode", "pcds", "pcd"))
+
+            has_rating = any(
+                idx is not None
+                for idx in (overall_idx, quality_idx, curriculum_idx, ungraded_idx)
+            )
+            has_latlon = lat_idx is not None and lon_idx is not None
+            has_osgb = easting_idx is not None and northing_idx is not None
+            has_location = has_latlon or has_osgb or postcode_idx is not None
+            if has_rating and has_location:
+                header_cols = (
+                    overall_idx,
+                    quality_idx,
+                    curriculum_idx,
+                    ungraded_idx,
+                    lat_idx if has_latlon else None,
+                    lon_idx if has_latlon else None,
+                    easting_idx if has_osgb else None,
+                    northing_idx if has_osgb else None,
+                    postcode_idx,
+                )
+                break
+
+        if header_cols is None:
+            raise ValueError("missing required Ofsted rating or location columns")
+
+        (
+            overall_idx,
+            quality_idx,
+            curriculum_idx,
+            ungraded_idx,
+            lat_idx,
+            lon_idx,
+            easting_idx,
+            northing_idx,
+            postcode_idx,
+        ) = header_cols
+
+        if (
+            lat_idx is None
+            and easting_idx is None
+            and postcode_idx is not None
+            and not postcode_coords
+        ):
+            raise _MissingOfstedPostcodesError(
+                "Ofsted CSV uses Postcode without coordinates and requires "
+                "ONSPD postcodes"
+            )
+
+        def _cell(row: Sequence[str], idx: int | None) -> str | None:
+            return row[idx] if idx is not None and idx < len(row) else None
+
+        for row in reader:
+            if not _is_ofsted_good_or_outstanding(
+                _cell(row, overall_idx),
+                _cell(row, quality_idx),
+                _cell(row, curriculum_idx),
+                _cell(row, ungraded_idx),
+            ):
+                continue
+
+            resolved_latlon: tuple[float, float] | None = None
+            if lat_idx is not None and lon_idx is not None:
+                raw_lat = _cell(row, lat_idx)
+                raw_lon = _cell(row, lon_idx)
+                if raw_lat and raw_lon:
+                    try:
+                        lat_val = float(raw_lat.strip())
+                        lon_val = float(raw_lon.strip())
+                    except ValueError:
+                        lat_val = math.nan
+                        lon_val = math.nan
+                    if math.isfinite(lat_val) and math.isfinite(lon_val):
+                        resolved_latlon = (lat_val, lon_val)
+
+            if resolved_latlon is None and (
+                easting_idx is not None and northing_idx is not None
+            ):
+                raw_e = _cell(row, easting_idx)
+                raw_n = _cell(row, northing_idx)
+                if raw_e and raw_n:
+                    try:
+                        e_val = float(raw_e.strip())
+                        n_val = float(raw_n.strip())
+                    except ValueError:
+                        e_val = math.nan
+                        n_val = math.nan
+                    if (
+                        math.isfinite(e_val)
+                        and math.isfinite(n_val)
+                        and 465_000.0 <= e_val <= 595_000.0
+                        and 120_000.0 <= n_val <= 240_000.0
+                    ):
+                        osgb_e.append(e_val)
+                        osgb_n.append(n_val)
+                        continue
+
+            if resolved_latlon is None and postcode_idx is not None:
+                raw_pc = _cell(row, postcode_idx)
+                if raw_pc:
+                    resolved_latlon = postcode_coords.get(normalize_postcode(raw_pc))
+
+            if resolved_latlon is not None:
+                lat_val, lon_val = resolved_latlon
+                if (
+                    bbox.min_lat <= lat_val <= bbox.max_lat
+                    and bbox.min_lon <= lon_val <= bbox.max_lon
+                ):
+                    points.append((lat_val, lon_val))
+
+    if osgb_e:
+        lons, lats = Transformer.from_crs(
+            "EPSG:27700", "EPSG:4326", always_xy=True
+        ).transform(osgb_e, osgb_n)
+        for lat_raw, lon_raw in zip(lats, lons, strict=True):
+            lat_val = float(lat_raw)
+            lon_val = float(lon_raw)
+            if (
+                bbox.min_lat <= lat_val <= bbox.max_lat
+                and bbox.min_lon <= lon_val <= bbox.max_lon
+            ):
+                points.append((lat_val, lon_val))
+
+    deduped = list(dict.fromkeys(points))
+    if not deduped:
+        raise ValueError(
+            "Ofsted CSV contained no Greater London Good/Outstanding schools"
+        )
+    return deduped
+
+
+def load_ofsted_schools(
+    source: str | Path,
+    *,
+    postcodes: Sequence[_PostcodeRow] | None = None,
+    cache_dir: Path | None = None,
+    client: httpx.Client | None = None,
+) -> list[tuple[float, float]]:
+    """Load Greater London Good/Outstanding state schools from an Ofsted CSV.
+
+    Supports 2026 GOV.UK Ofsted Management Information and legacy schemas,
+    prioritising newer report-card `Curriculum and teaching` grades over
+    `Latest OEIF overall effectiveness`, `Latest OEIF quality of education`,
+    and `Ungraded inspection overall outcome`. Schools may be located via
+    explicit Latitude/Longitude, OSGB36 Easting/Northing, or Postcode joined
+    against ONSPD London postcodes.
+
+    Args:
+        source: Local Ofsted CSV path or HTTP(S) URL.
+        postcodes: Optional ONSPD postcode rows used when locating schools by
+            `Postcode`.
+        cache_dir: Optional directory for caching remote downloads.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Deduplicated list of `(lat, lon)` tuples within Greater London bounds.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is malformed, missing required
+            columns, contains no qualifying London schools, or requires ONSPD
+            postcodes that were not supplied.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
+    """
+    postcode_coords: dict[str, tuple[float, float]] = (
+        {row.postcode_norm: (row.lat, row.lon) for row in postcodes}
+        if postcodes is not None
+        else {}
+    )
+
+    def _parse(path: Path) -> list[tuple[float, float]]:
+        try:
+            return _parse_ofsted_csv_file(path, "utf-8-sig", postcode_coords)
+        except UnicodeDecodeError:
+            return _parse_ofsted_csv_file(path, "cp1252", postcode_coords)
+
+    try:
+        return _load_source(
+            source,
+            _parse,
+            fallback_name="ofsted_schools.csv",
+            label="Ofsted schools",
+            cache_dir=cache_dir,
+            client=client,
+        )
+    except _MissingOfstedPostcodesError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def load_defra_pcm_grid(
@@ -1785,6 +2252,7 @@ def build_neighbourhood_table(
     council_tax_source: str | Path | None = DEFAULT_COUNCIL_TAX_URL,
     onspd_path: Path | None = None,
     osm_path: Path | None = None,
+    ofsted_source: str | Path | None = None,
     no2_source: str | Path | None = DEFAULT_NO2_URL,
     pm25_source: str | Path | None = DEFAULT_PM25_URL,
     broadband_coverage_source: str | Path | None = DEFAULT_BROADBAND_COVERAGE_URL,
@@ -1792,13 +2260,14 @@ def build_neighbourhood_table(
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
 ) -> tuple[NeighbourhoodTable, dict[str, int]]:
-    """Build an LCMN v1 NeighbourhoodTable for target H3 Res-9 hexes.
+    """Build an LCMN v2 NeighbourhoodTable for target H3 Res-9 hexes.
 
     Args:
         target_hexes: Target H3 Res-9 integer cell indices.
         council_tax_source: MHCLG Council Tax ODS/CSV path or URL (or None).
         onspd_path: Optional ONSPD CSV/ZIP/Parquet path.
         osm_path: Optional OSM PBF/XML path.
+        ofsted_source: Optional Ofsted schools CSV path or URL.
         no2_source: Defra PCM NO2 CSV path or URL (or None).
         pm25_source: Defra PCM PM2.5 CSV path or URL (or None).
         broadband_coverage_source: Ofcom coverage ZIP/CSV path or URL.
@@ -1833,6 +2302,9 @@ def build_neighbourhood_table(
             "gym_hexes",
             "broadband_hexes",
             "air_quality_hexes",
+            "school_hexes",
+            "gp_hexes",
+            "hospital_hexes",
         )
     }
     if not sorted_hexes:
@@ -1867,7 +2339,26 @@ def build_neighbourhood_table(
         ((p[0], p[1], None) for p in (amenities.gym_points if amenities else ())),
         OSM_MAX_DIST_M,
     )
+    gp_grid = _build_point_grid(
+        ((p[0], p[1], None) for p in (amenities.gp_points if amenities else ())),
+        OSM_MAX_DIST_M,
+    )
+    hospital_grid = _build_point_grid(
+        ((p[0], p[1], None) for p in (amenities.hospital_points if amenities else ())),
+        OSM_MAX_DIST_M,
+    )
     park_polys = amenities.park_polygons if amenities else ()
+
+    school_points = (
+        load_ofsted_schools(
+            ofsted_source, postcodes=postcodes, cache_dir=cache_dir, client=client
+        )
+        if ofsted_source is not None
+        else []
+    )
+    school_grid = _build_point_grid(
+        ((p[0], p[1], None) for p in school_points), OSM_MAX_DIST_M
+    )
 
     no2_grid = _build_point_grid(
         load_defra_pcm_grid(no2_source, cache_dir=cache_dir, client=client)
@@ -1913,6 +2404,9 @@ def build_neighbourhood_table(
     median_speeds: list[int] = []
     no2_values: list[int] = []
     pm25_values: list[int] = []
+    school_mins: list[int] = []
+    gp_mins: list[int] = []
+    hospital_mins: list[int] = []
 
     for cell in sorted_hexes:
         lat, lon = h3_int.cell_to_latlng(cell)
@@ -1949,6 +2443,9 @@ def build_neighbourhood_table(
         for amenity_grid, dest_mins, stat_key in (
             (super_grid, supermarket_mins, "supermarket_hexes"),
             (gym_grid, gym_mins, "gym_hexes"),
+            (school_grid, school_mins, "school_hexes"),
+            (gp_grid, gp_mins, "gp_hexes"),
+            (hospital_grid, hospital_mins, "hospital_hexes"),
         ):
             if (nearest_amenity := amenity_grid.nearest(lat, lon)) is not None:
                 dest_mins.append(_distance_to_walk_mins(nearest_amenity[0]))
@@ -1981,18 +2478,21 @@ def build_neighbourhood_table(
     string_to_idx = {val: idx for idx, val in enumerate(string_table)}
     return (
         NeighbourhoodTable(
-            tuple(sorted_hexes),
-            tuple(string_to_idx[val] for val in borough_names),
-            tuple(string_to_idx[val] for val in outcodes),
-            tuple(council_tax_values),
-            tuple(park_mins),
-            tuple(supermarket_mins),
-            tuple(gym_mins),
-            tuple(gigabit_pcts),
-            tuple(median_speeds),
-            tuple(no2_values),
-            tuple(pm25_values),
-            string_table,
+            hex_h3_indices=tuple(sorted_hexes),
+            borough_name_idx=tuple(string_to_idx[val] for val in borough_names),
+            outcode_idx=tuple(string_to_idx[val] for val in outcodes),
+            council_tax_band_d_gbp=tuple(council_tax_values),
+            park_walk_mins=tuple(park_mins),
+            supermarket_walk_mins=tuple(supermarket_mins),
+            gym_walk_mins=tuple(gym_mins),
+            gigabit_pct=tuple(gigabit_pcts),
+            median_download_mbps=tuple(median_speeds),
+            no2_ugm3_x10=tuple(no2_values),
+            pm25_ugm3_x10=tuple(pm25_values),
+            school_walk_mins=tuple(school_mins),
+            gp_walk_mins=tuple(gp_mins),
+            hospital_walk_mins=tuple(hospital_mins),
+            string_table=string_table,
         ),
         stats,
     )
@@ -2008,15 +2508,21 @@ def build_neighbourhood_snapshot(
     council_tax_source: str | Path | None = DEFAULT_COUNCIL_TAX_URL,
     onspd_path: Path | None = None,
     osm_path: Path | None = None,
+    ofsted_source: str | Path | None = None,
     no2_source: str | Path | None = DEFAULT_NO2_URL,
     pm25_source: str | Path | None = DEFAULT_PM25_URL,
     broadband_coverage_source: str | Path | None = DEFAULT_BROADBAND_COVERAGE_URL,
     broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
     cache_dir: Path | None = None,
     parquet_out_path: Path | None = None,
+    format_version: int | None = None,
     client: httpx.Client | None = None,
 ) -> NeighbourhoodBuildResult:
-    """Build and atomically write an LCMN v1 `neighbourhood.bin` snapshot.
+    """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
+
+    Defaults to LCMN v1 unless `format_version=2` or `ofsted_source` is
+    supplied so automated snapshot refreshes remain compatible with v1 web
+    clients until the v2 reader deploys.
 
     Args:
         out_path: Destination path for `neighbourhood.bin`.
@@ -2027,12 +2533,15 @@ def build_neighbourhood_snapshot(
         council_tax_source: Council Tax ODS/CSV path or URL (or None).
         onspd_path: Optional ONSPD CSV/ZIP/Parquet path.
         osm_path: Optional OSM PBF/XML path.
+        ofsted_source: Optional Ofsted schools CSV path or URL.
         no2_source: Defra PCM NO2 CSV path or URL (or None).
         pm25_source: Defra PCM PM2.5 CSV path or URL (or None).
         broadband_coverage_source: Ofcom coverage ZIP/CSV path or URL.
         broadband_performance_source: Ofcom performance ZIP/CSV path or URL.
         cache_dir: Optional directory for caching remote downloads.
         parquet_out_path: Optional ZSTD Parquet inspection output path.
+        format_version: Explicit LCMN format version (1 or 2). Defaults to 2
+            when `ofsted_source` is provided, else 1.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
@@ -2041,11 +2550,25 @@ def build_neighbourhood_snapshot(
     Raises:
         FileNotFoundError: If a configured local input file does not exist.
         OSError: If writing the staged binary or Parquet output fails.
-        ValueError: If path arguments conflict, an output would overwrite an
-            input, or any local input is invalid or malformed.
+        ValueError: If path arguments conflict, `format_version` is invalid,
+            an output would overwrite an input, or any local input is invalid.
         NeighbourhoodSourceError: If a remote data source fails to download
             or cannot be parsed.
     """
+    if format_version is None:
+        resolved_version = (
+            NEIGHBOURHOOD_BIN_VERSION_V2
+            if ofsted_source is not None
+            else NEIGHBOURHOOD_BIN_VERSION_V1
+        )
+    elif (
+        not _is_int(format_version)
+        or format_version not in NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS
+    ):
+        raise ValueError(f"Unsupported LCMN version: {format_version}")
+    else:
+        resolved_version = format_version
+
     if (walks_path is None) == (target_hexes is None):
         raise ValueError("Provide exactly one of walks_path or target_hexes")
     if target_hexes is not None and (
@@ -2065,6 +2588,7 @@ def build_neighbourhood_snapshot(
         Path(s)
         for s in (
             council_tax_source,
+            ofsted_source,
             no2_source,
             pm25_source,
             broadband_coverage_source,
@@ -2094,6 +2618,7 @@ def build_neighbourhood_snapshot(
         council_tax_source=council_tax_source,
         onspd_path=onspd_path,
         osm_path=osm_path,
+        ofsted_source=ofsted_source,
         no2_source=no2_source,
         pm25_source=pm25_source,
         broadband_coverage_source=broadband_coverage_source,
@@ -2101,7 +2626,20 @@ def build_neighbourhood_snapshot(
         cache_dir=cache_dir,
         client=client,
     )
-    payload = serialize_neighbourhood_binary(table)
+    if resolved_version == NEIGHBOURHOOD_BIN_VERSION_V1:
+        # Mask dropped v2 columns so binary, Parquet, and summary stats match.
+        no_data_col = (NO_DATA_U8,) * table.num_hexes
+        table = replace(
+            table,
+            school_walk_mins=no_data_col,
+            gp_walk_mins=no_data_col,
+            hospital_walk_mins=no_data_col,
+        )
+        stats["school_hexes"] = 0
+        stats["gp_hexes"] = 0
+        stats["hospital_hexes"] = 0
+
+    payload = serialize_neighbourhood_binary(table, version=resolved_version)
     with _staged_output(out_path) as staged_bin:
         staged_bin.write_bytes(payload)
         if parquet_out_path is not None:
@@ -2171,12 +2709,14 @@ def _run_neighbourhood_build(args: argparse.Namespace) -> int:
             council_tax_source=council_tax_source,
             onspd_path=args.onspd_path,
             osm_path=args.osm_path,
+            ofsted_source=args.ofsted_csv,
             no2_source=args.no2_source,
             pm25_source=args.pm25_source,
             broadband_coverage_source=broadband_coverage_source,
             broadband_performance_source=broadband_performance_source,
             cache_dir=args.cache_dir,
             parquet_out_path=args.parquet_output,
+            format_version=args.format_version,
         )
     except (ValueError, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -2190,7 +2730,9 @@ def _run_neighbourhood_build(args: argparse.Namespace) -> int:
         f"(borough={result.borough_hexes}, ct={result.council_tax_hexes}, "
         f"park={result.park_hexes}, super={result.supermarket_hexes}, "
         f"gym={result.gym_hexes}, bb={result.broadband_hexes}, "
-        f"aq={result.air_quality_hexes}, {result.bytes_written} bytes)"
+        f"aq={result.air_quality_hexes}, school={result.school_hexes}, "
+        f"gp={result.gp_hexes}, hospital={result.hospital_hexes}, "
+        f"{result.bytes_written} bytes)"
     )
     if result.parquet_path is not None:
         msg += f", parquet -> {result.parquet_path}"
@@ -2211,7 +2753,7 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
     build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
         "build",
-        help="Build neighbourhood.bin (LCMN v1) from public London datasets.",
+        help="Build neighbourhood.bin (LCMN v1/v2) from public London datasets.",
     )
     build_parser.add_argument(
         "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
@@ -2244,6 +2786,12 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
         "--osm-path", type=Path, default=None, help="Optional OSM PBF/XML."
     )
     build_parser.add_argument(
+        "--ofsted-csv",
+        type=str,
+        default=None,
+        help="Optional Ofsted schools CSV path or URL.",
+    )
+    build_parser.add_argument(
         "--no2-source", type=str, default=DEFAULT_NO2_URL, help="Defra NO2 CSV/URL."
     )
     build_parser.add_argument(
@@ -2266,5 +2814,15 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     )
     build_parser.add_argument(
         "--cache-dir", type=Path, default=None, help="Optional download cache."
+    )
+    build_parser.add_argument(
+        "--format-version",
+        type=int,
+        choices=(NEIGHBOURHOOD_BIN_VERSION_V1, NEIGHBOURHOOD_BIN_VERSION_V2),
+        default=None,
+        help=(
+            "LCMN binary format version "
+            "(defaults to 2 when --ofsted-csv is set, else 1)."
+        ),
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)

@@ -1,4 +1,4 @@
-"""Unit tests for LCMN v1 Greater London neighbourhood ETL and CLI."""
+"""Unit tests for LCMN v2 Greater London neighbourhood ETL and CLI."""
 
 from __future__ import annotations
 
@@ -24,7 +24,11 @@ from commute_etl.neighbourhood import (
     LONDON_LAD_CODE_TO_NAME,
     MAX_HEXES,
     NEIGHBOURHOOD_BIN_MAGIC,
+    NEIGHBOURHOOD_BIN_VERSION,
+    NEIGHBOURHOOD_BIN_VERSION_V1,
+    NEIGHBOURHOOD_BIN_VERSION_V2,
     NEIGHBOURHOOD_BYTES_PER_HEX,
+    NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_HEADER_SIZE,
     NEIGHBOURHOOD_HEADER_STRUCT,
     NO_DATA_U8,
@@ -39,6 +43,7 @@ from commute_etl.neighbourhood import (
     load_defra_pcm_grid,
     load_ofcom_broadband_coverage,
     load_ofcom_broadband_performance,
+    load_ofsted_schools,
     load_onspd_postcodes,
     parse_neighbourhood_binary,
     read_neighbourhood_bin,
@@ -227,7 +232,11 @@ def _make_synthetic_osm(path: Path) -> Path:
 
 
 def test_lcmn_binary_roundtrip_and_empty() -> None:
-    """Round-trip empty and populated LCMN v1 tables with exact byte layout."""
+    """Round-trip empty and populated LCMN v2 tables with exact byte layout."""
+    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V2 == 2
+    assert NEIGHBOURHOOD_BYTES_PER_HEX == 27
+    assert NEIGHBOURHOOD_BYTES_PER_HEX_V1 == 24
+
     empty = NeighbourhoodTable.empty()
     empty_bytes = serialize_neighbourhood_binary(empty)
     assert len(empty_bytes) == NEIGHBOURHOOD_HEADER_SIZE + 3
@@ -250,18 +259,21 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         median_download_mbps=(480, 0),
         no2_ugm3_x10=(245, 331),
         pm25_ugm3_x10=(89, 105),
+        school_walk_mins=(6, 255),
+        gp_walk_mins=(3, 254),
+        hospital_walk_mins=(18, 255),
         string_table=strings,
     )
     payload = serialize_neighbourhood_binary(table)
     magic, version, flags, num_hexes, str_bytes = (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(payload, 0)
     )
-    assert (magic, version, flags, num_hexes) == (b"LCMN", 1, 0, 2)
+    assert (magic, version, flags, num_hexes) == (b"LCMN", 2, 0, 2)
     assert len(payload) == (
         NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
     )
 
-    # Pin exact LCMN v1 column byte offsets so swapping any two columns fails.
+    # Pin exact LCMN v2 column byte offsets so swapping any two columns fails.
     n = num_hexes
     assert struct.unpack_from(f"<{n}Q", payload, 16) == (h1, h2)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 8 * n) == (3, 4)
@@ -274,11 +286,14 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert struct.unpack_from(f"<{n}H", payload, 16 + 18 * n) == (480, 0)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 20 * n) == (245, 331)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 22 * n) == (89, 105)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 24 * n) == (6, 255)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 25 * n) == (3, 254)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 26 * n) == (18, 255)
     expected_str_table = struct.pack("<H", len(strings)) + b"".join(
         bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
     )
-    assert struct.unpack_from("<H", payload, 16 + 24 * n) == (len(strings),)
-    assert payload[16 + 24 * n :] == expected_str_table
+    assert struct.unpack_from("<H", payload, 16 + 27 * n) == (len(strings),)
+    assert payload[16 + 27 * n :] == expected_str_table
     assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
@@ -288,6 +303,87 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert df["borough_name"].to_list() == ["Wandsworth", "Westminster"]
     assert df["outcode"].to_list() == ["SW4", "Caf\u00e9 Test"]
     assert df["council_tax_band_d_gbp"].to_list() == [1028, 1050]
+    assert df["school_walk_mins"].to_list() == [6, 255]
+    assert df["gp_walk_mins"].to_list() == [3, 254]
+    assert df["hospital_walk_mins"].to_list() == [18, 255]
+
+
+def test_lcmn_v1_backward_compatible_decode() -> None:
+    """Decode hand-crafted LCMN v1 payloads with 255 for v2 walk columns."""
+    # Empty LCMN v1 payload.
+    empty_v1 = (
+        NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", NEIGHBOURHOOD_BIN_VERSION_V1, 0, 0, 3)
+        + b"\x01\x00\x00"
+    )
+    assert parse_neighbourhood_binary(empty_v1) == NeighbourhoodTable.empty()
+
+    # Populated 2-hex LCMN v1 payload (24 bytes per hex).
+    h1, h2 = sorted([_hex(51.4618, -0.1384), _hex(51.5084, -0.1210)])
+    strings = ("", "SW4", "Wandsworth", "Westminster")
+    str_buf = struct.pack("<H", len(strings)) + b"".join(
+        bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
+    )
+    v1_payload = bytearray(
+        NEIGHBOURHOOD_HEADER_STRUCT.pack(
+            b"LCMN", NEIGHBOURHOOD_BIN_VERSION_V1, 0, 2, len(str_buf)
+        )
+    )
+    v1_payload.extend(struct.pack("<2Q", h1, h2))
+    v1_payload.extend(struct.pack("<2H", 2, 3))
+    v1_payload.extend(struct.pack("<2H", 1, 0))
+    v1_payload.extend(struct.pack("<2H", 1028, 1050))
+    v1_payload.extend(bytes((0, 12)))
+    v1_payload.extend(bytes((4, 255)))
+    v1_payload.extend(bytes((7, 9)))
+    v1_payload.extend(bytes((95, 255)))
+    v1_payload.extend(struct.pack("<2H", 400, 0))
+    v1_payload.extend(struct.pack("<2H", 245, 331))
+    v1_payload.extend(struct.pack("<2H", 89, 105))
+    v1_payload.extend(str_buf)
+    assert len(v1_payload) == (
+        NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX_V1 + len(str_buf)
+    )
+
+    decoded = parse_neighbourhood_binary(bytes(v1_payload))
+    assert decoded.hex_h3_indices == (h1, h2)
+    assert decoded.borough_name_idx == (2, 3)
+    assert decoded.outcode_idx == (1, 0)
+    assert decoded.council_tax_band_d_gbp == (1028, 1050)
+    assert decoded.park_walk_mins == (0, 12)
+    assert decoded.supermarket_walk_mins == (4, 255)
+    assert decoded.gym_walk_mins == (7, 9)
+    assert decoded.gigabit_pct == (95, 255)
+    assert decoded.median_download_mbps == (400, 0)
+    assert decoded.no2_ugm3_x10 == (245, 331)
+    assert decoded.pm25_ugm3_x10 == (89, 105)
+    assert decoded.school_walk_mins == (NO_DATA_U8, NO_DATA_U8)
+    assert decoded.gp_walk_mins == (NO_DATA_U8, NO_DATA_U8)
+    assert decoded.hospital_walk_mins == (NO_DATA_U8, NO_DATA_U8)
+    assert decoded.string_table == strings
+
+    # Re-serialising a decoded v1 table upgrades it to LCMN v2 by default,
+    # while version=1 reproduces exact 24 B/hex v1 bytes.
+    re_encoded_v1 = serialize_neighbourhood_binary(
+        decoded, version=NEIGHBOURHOOD_BIN_VERSION_V1
+    )
+    assert re_encoded_v1 == bytes(v1_payload)
+    assert parse_neighbourhood_binary(re_encoded_v1) == decoded
+
+    re_encoded = serialize_neighbourhood_binary(decoded)
+    _, ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(re_encoded, 0)
+    assert ver == NEIGHBOURHOOD_BIN_VERSION_V2
+    assert parse_neighbourhood_binary(re_encoded) == decoded
+
+    for bad_ver in (0, 3, True):
+        with pytest.raises(ValueError, match="Unsupported LCMN version"):
+            serialize_neighbourhood_binary(decoded, version=bad_ver)
+
+    # A v1-sized payload claiming version 2 must fail length validation.
+    bad_v2_header = NEIGHBOURHOOD_HEADER_STRUCT.pack(
+        b"LCMN", NEIGHBOURHOOD_BIN_VERSION_V2, 0, 2, len(str_buf)
+    ) + bytes(v1_payload[NEIGHBOURHOOD_HEADER_SIZE:])
+    with pytest.raises(ValueError, match="Invalid LCMN length"):
+        parse_neighbourhood_binary(bad_v2_header)
 
 
 def test_lcmn_binary_validation_errors() -> None:
@@ -315,15 +411,19 @@ def test_lcmn_binary_validation_errors() -> None:
         parse_neighbourhood_binary(b"XXXX" + raw[4:])
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 2, 0, 0, 3) + b"\x01\x00\x00"
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 3, 0, 0, 3) + b"\x01\x00\x00"
+        )
+    with pytest.raises(ValueError, match="Unsupported LCMN version"):
+        parse_neighbourhood_binary(
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 0, 0, 0, 3) + b"\x01\x00\x00"
         )
     with pytest.raises(ValueError, match="Unsupported LCMN flags"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 1, 1, 0, 3) + b"\x01\x00\x00"
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 2, 1, 0, 3) + b"\x01\x00\x00"
         )
     with pytest.raises(ValueError, match="exceeds maximum"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 1, 0, MAX_HEXES + 1, 3)
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 2, 0, MAX_HEXES + 1, 3)
         )
     with pytest.raises(ValueError, match="Invalid LCMN length"):
         parse_neighbourhood_binary(raw + b"\x00")
@@ -421,6 +521,43 @@ def test_lcmn_binary_validation_errors() -> None:
     )
     with pytest.raises(ValueError, match="unique and sorted"):
         serialize_neighbourhood_binary(unsorted_st)
+
+    # Explicit empty or out-of-range v2 walk columns fail strict validation.
+    bad_v2_len = NeighbourhoodTable(
+        hex_h3_indices=(h1,),
+        borough_name_idx=(0,),
+        outcode_idx=(0,),
+        council_tax_band_d_gbp=(0,),
+        park_walk_mins=(255,),
+        supermarket_walk_mins=(255,),
+        gym_walk_mins=(255,),
+        gigabit_pct=(255,),
+        median_download_mbps=(0,),
+        no2_ugm3_x10=(0,),
+        pm25_ugm3_x10=(0,),
+        school_walk_mins=(),
+        string_table=("",),
+    )
+    with pytest.raises(ValueError, match="school_walk_mins"):
+        serialize_neighbourhood_binary(bad_v2_len)
+
+    bad_v2_range = NeighbourhoodTable(
+        hex_h3_indices=(h1,),
+        borough_name_idx=(0,),
+        outcode_idx=(0,),
+        council_tax_band_d_gbp=(0,),
+        park_walk_mins=(255,),
+        supermarket_walk_mins=(255,),
+        gym_walk_mins=(255,),
+        gigabit_pct=(255,),
+        median_download_mbps=(0,),
+        no2_ugm3_x10=(0,),
+        pm25_ugm3_x10=(0,),
+        gp_walk_mins=(256,),
+        string_table=("",),
+    )
+    with pytest.raises(ValueError, match="gp_walk_mins"):
+        serialize_neighbourhood_binary(bad_v2_range)
 
 
 def test_council_tax_ods_and_csv_parsing(tmp_path: Path) -> None:
@@ -746,6 +883,12 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     )
     assert rc == 0
     assert "3 hexes" in capsys.readouterr().out
+
+    # Default CLI build without --ofsted-csv or --format-version emits v1.
+    _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
+        out_bin.read_bytes(), 0
+    )
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V1
 
     parsed = read_neighbourhood_bin(out_bin)
     assert parsed.num_hexes == 3
@@ -1761,3 +1904,830 @@ def test_onspd_zip_preserves_neighbouring_commuter_outcodes(
     assert by_hex[hillingdon_hex]["outcode"] == "UB7"
     assert by_hex[hillingdon_hex]["borough_name"] == "Hillingdon"
     assert by_hex[hillingdon_hex]["council_tax_band_d_gbp"] == 1950
+
+
+def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
+    tmp_path: Path,
+) -> None:
+    """Extract GP surgeries and hospitals from OSM, skipping veterinary."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <!-- Human GP surgeries / clinics (nodes) -->
+  <node id="1" lat="51.4618" lon="-0.1380">
+    <tag k="amenity" v="doctors"/>
+  </node>
+  <node id="2" lat="51.4700" lon="-0.1380">
+    <tag k="healthcare" v="doctor"/>
+  </node>
+  <node id="3" lat="51.4750" lon="-0.1380">
+    <tag k="amenity" v="clinic"/>
+  </node>
+  <node id="4" lat="51.4800" lon="-0.1380">
+    <tag k="healthcare" v="clinic"/>
+  </node>
+
+  <!-- Veterinary clinics / hospitals must be excluded -->
+  <node id="5" lat="51.5500" lon="-0.2500">
+    <tag k="amenity" v="veterinary"/>
+  </node>
+  <node id="6" lat="51.5501" lon="-0.2500">
+    <tag k="amenity" v="veterinary"/>
+    <tag k="healthcare" v="clinic"/>
+  </node>
+  <node id="7" lat="51.5502" lon="-0.2500">
+    <tag k="healthcare" v="veterinary"/>
+    <tag k="amenity" v="clinic"/>
+  </node>
+  <node id="8" lat="51.5503" lon="-0.2500">
+    <tag k="amenity" v="veterinary"/>
+    <tag k="healthcare" v="hospital"/>
+  </node>
+
+  <!-- Human hospital node -->
+  <node id="9" lat="51.4650" lon="-0.1400">
+    <tag k="amenity" v="hospital"/>
+  </node>
+
+  <!-- Closed way GP clinic -->
+  <node id="21" lat="51.5080" lon="-0.1215"/>
+  <node id="22" lat="51.5080" lon="-0.1205"/>
+  <node id="23" lat="51.5088" lon="-0.1205"/>
+  <node id="24" lat="51.5088" lon="-0.1215"/>
+  <way id="200">
+    <nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="24"/><nd ref="21"/>
+    <tag k="amenity" v="doctors"/>
+  </way>
+
+  <!-- Closed way hospital -->
+  <node id="31" lat="51.5100" lon="-0.1255"/>
+  <node id="32" lat="51.5100" lon="-0.1245"/>
+  <node id="33" lat="51.5108" lon="-0.1245"/>
+  <node id="34" lat="51.5108" lon="-0.1255"/>
+  <way id="201">
+    <nd ref="31"/><nd ref="32"/><nd ref="33"/><nd ref="34"/><nd ref="31"/>
+    <tag k="healthcare" v="hospital"/>
+  </way>
+</osm>
+"""
+    osm_path = tmp_path / "healthcare.osm"
+    osm_path.write_text(xml, encoding="utf-8")
+
+    amenities = extract_osm_amenities(osm_path)
+    # 4 GP nodes + 1 GP area = 5 GP points; veterinary nodes excluded.
+    assert len(amenities.gp_points) == 5
+    # 1 hospital node + 1 hospital area = 2 hospital points.
+    assert len(amenities.hospital_points) == 2
+
+    near_clapham = _hex(51.4618, -0.1384)
+    near_vet_only = _hex(51.5500, -0.2500)
+    far_east = _hex(51.5500, 0.2500)
+
+    tbl, stats = build_neighbourhood_table(
+        target_hexes=[near_clapham, near_vet_only, far_east],
+        council_tax_source=None,
+        onspd_path=None,
+        osm_path=osm_path,
+        ofsted_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
+
+    # Clapham hex is ~30 m from GP node 1 and ~370 m from hospital node 9.
+    assert by_hex[near_clapham]["gp_walk_mins"] <= 2
+    assert 4 <= by_hex[near_clapham]["hospital_walk_mins"] <= 9
+    # School omitted -> 255 everywhere.
+    assert by_hex[near_clapham]["school_walk_mins"] == NO_DATA_U8
+    # Veterinary-only location is > 5 km from all human GPs and hospitals.
+    assert by_hex[near_vet_only]["gp_walk_mins"] == NO_DATA_U8
+    assert by_hex[near_vet_only]["hospital_walk_mins"] == NO_DATA_U8
+    assert by_hex[far_east]["gp_walk_mins"] == NO_DATA_U8
+    assert by_hex[far_east]["hospital_walk_mins"] == NO_DATA_U8
+    assert stats["gp_hexes"] == 1
+    assert stats["hospital_hexes"] == 1
+    assert stats["school_hexes"] == 0
+
+
+def test_ofsted_schools_legacy_post2024_postcode_and_coords(
+    tmp_path: Path,
+) -> None:
+    """Parse legacy and post-2024 Ofsted CSVs via postcode, lat/lon, OSGB."""
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\n"
+        "SW4 7AB,51.4618,-0.1384,E09000032,\n"
+        "SW4 7AC,51.4630,-0.1390,E09000032,\n"
+        "WC2N 5DU,51.5084,-0.1210,E09000033,\n"
+        "N1 9GU,51.5340,-0.1200,E09000019,\n"
+        "E14 5AB,51.5050,-0.0200,E09000030,\n"
+        "SE1 9RT,51.5045,-0.0865,E09000028,\n",
+        encoding="utf-8",
+    )
+    postcodes = load_onspd_postcodes(onspd_csv)
+
+    # 1. Mixed legacy + post-Sep-2024 CSV joined via Postcode.
+    ofsted_pc_csv = tmp_path / "ofsted_postcodes.csv"
+    ofsted_pc_csv.write_text(
+        "URN,School name,Postcode,Overall effectiveness,"
+        "Quality of education,Curriculum and teaching\n"
+        "100001,Clapham Outstanding,sw4  7ab,1,1,\n"
+        "100002,Clapham Good,SW4 7AC,Good,2,\n"
+        "100003,Requires Imp Not Fallback,WC2N 5DU,3,2,\n"
+        "100004,Inadequate Excluded,WC2N 5DU,4,1,\n"
+        "100005,Post2024 Blank Overall,N1 9GU,,2,\n"
+        "100006,Post2024 Not Judged Report Card,E14 5AB,Not judged,"
+        "Strong standard,\n"
+        "100007,Post2024 Curriculum Exceptional,SE1 9RT,Not judged,"
+        "Not judged,Exceptional\n"
+        "100008,Non-London Manchester,M1 1AE,1,1,\n",
+        encoding="utf-8",
+    )
+    pts_pc = load_ofsted_schools(ofsted_pc_csv, postcodes=postcodes)
+    assert set(pts_pc) == {
+        (51.4618, -0.1384),
+        (51.4630, -0.1390),
+        (51.5340, -0.1200),
+        (51.5050, -0.0200),
+        (51.5045, -0.0865),
+    }
+    # WC2N 5DU had only Overall=3 and Overall=4 -> must NOT be included.
+    assert (51.5084, -0.1210) not in pts_pc
+
+    # 2. Explicit Latitude/Longitude CSV (works without ONSPD, skips outside).
+    ofsted_latlon_csv = tmp_path / "ofsted_latlon.csv"
+    ofsted_latlon_csv.write_text(
+        "URN,School name,Latitude,Longitude,Quality of education\n"
+        "200001,London Primary,51.4618,-0.1384,Outstanding\n"
+        "200002,London RI,51.5084,-0.1210,3\n"
+        "200003,Edinburgh Primary,55.9533,-3.1883,1\n",
+        encoding="utf-8",
+    )
+    pts_ll = load_ofsted_schools(ofsted_latlon_csv)
+    assert pts_ll == [(51.4618, -0.1384)]
+
+    # 3. OSGB36 Easting/Northing CSV (works without ONSPD).
+    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    lx, ly = to_osgb.transform(-0.1384, 51.4618)
+    ofsted_osgb_csv = tmp_path / "ofsted_osgb.csv"
+    ofsted_osgb_csv.write_text(
+        "URN,Easting,Northing,Overall effectiveness\n"
+        f"300001,{lx:.1f},{ly:.1f},2\n"
+        "300002,325000,673000,1\n",
+        encoding="utf-8",
+    )
+    pts_osgb = load_ofsted_schools(ofsted_osgb_csv)
+    assert len(pts_osgb) == 1
+    assert pts_osgb[0][0] == pytest.approx(51.4618, abs=1e-3)
+    assert pts_osgb[0][1] == pytest.approx(-0.1384, abs=1e-3)
+
+    # 4. Remote HTTP(S) load with caching and error translation.
+    csv_bytes = ofsted_latlon_csv.read_bytes()
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, content=csv_bytes))
+    cache_dir = tmp_path / "ofsted_cache"
+    with httpx.Client(transport=transport) as client:
+        remote_pts = load_ofsted_schools(
+            "https://example.test/ofsted.csv", cache_dir=cache_dir, client=client
+        )
+    assert remote_pts == [(51.4618, -0.1384)]
+
+    bad_transport = httpx.MockTransport(lambda _req: httpx.Response(503))
+    with (
+        httpx.Client(transport=bad_transport) as client,
+        pytest.raises(NeighbourhoodSourceError, match="Failed to download"),
+    ):
+        load_ofsted_schools("https://example.test/down.csv", client=client)
+
+    # 5. Postcode-only Ofsted CSV without ONSPD postcodes raises ValueError.
+    with pytest.raises(ValueError, match="ONSPD postcodes"):
+        load_ofsted_schools(ofsted_pc_csv, postcodes=None)
+
+    # 6. Missing rating/location columns raises ValueError.
+    bad_csv = tmp_path / "bad_ofsted.csv"
+    bad_csv.write_text("URN,School name\n1,Test\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Could not parse Ofsted schools"):
+        load_ofsted_schools(bad_csv)
+
+    # 7. End-to-end table build: near school vs far hex, and omitted -> 255.
+    clapham_hex = _hex(51.4618, -0.1384)
+    far_hex = _hex(51.6000, 0.2500)
+    tbl_with, stats_with = build_neighbourhood_table(
+        target_hexes=[clapham_hex, far_hex],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        osm_path=None,
+        ofsted_source=ofsted_pc_csv,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    by_hex_with = {
+        row["hex_h3"]: row for row in tbl_with.to_dataframe().iter_rows(named=True)
+    }
+    assert by_hex_with[clapham_hex]["school_walk_mins"] <= 2
+    assert by_hex_with[far_hex]["school_walk_mins"] == NO_DATA_U8
+    assert stats_with["school_hexes"] == 1
+
+    tbl_without, stats_without = build_neighbourhood_table(
+        target_hexes=[clapham_hex, far_hex],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        osm_path=None,
+        ofsted_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    assert tbl_without.school_walk_mins == (NO_DATA_U8, NO_DATA_U8)
+    assert stats_without["school_hexes"] == 0
+
+
+def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Run CLI `neighbourhood build --ofsted-csv` and verify v2 outputs."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    clapham_hex = _hex(51.4618, -0.1384)
+    far_hex = _hex(51.6000, 0.2500)
+    walks_bin = _make_walks_bin(tmp_path / "h3_walks.bin", [clapham_hex, far_hex])
+
+    onspd_csv = tmp_path / "onspd.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n",
+        encoding="utf-8",
+    )
+    ct_csv = tmp_path / "ct.csv"
+    ct_csv.write_text("Authority,Band D\nWandsworth,1028.00\n", encoding="utf-8")
+    cov_csv = tmp_path / "cov.csv"
+    cov_csv.write_text(
+        "postcode,Gigabit availability (% premises)\nSW4 7AB,95.0\n",
+        encoding="utf-8",
+    )
+    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    cx, cy = to_osgb.transform(-0.1384, 51.4618)
+    no2_csv = _make_defra_csv(tmp_path / "no2.csv", "no22024", [(1, cx, cy, "22.0")])
+    pm25_csv = _make_defra_csv(tmp_path / "pm25.csv", "pm252024g", [(1, cx, cy, "8.5")])
+    osm_xml = tmp_path / "healthcare.osm"
+    osm_xml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.4620" lon="-0.1380">'
+        '<tag k="amenity" v="doctors"/></node>\n'
+        '  <node id="2" lat="51.4640" lon="-0.1390">'
+        '<tag k="amenity" v="hospital"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    ofsted_csv = tmp_path / "ofsted.csv"
+    ofsted_csv.write_text(
+        "URN,School name,Postcode,Overall effectiveness,Quality of education\n"
+        "100001,Clapham Academy,SW4 7AB,,1\n",
+        encoding="utf-8",
+    )
+
+    out_bin = tmp_path / "neighbourhood.bin"
+    out_pq = tmp_path / "neighbourhood.parquet"
+    rc = cli.main(
+        [
+            "neighbourhood",
+            "build",
+            "--walks-bin",
+            str(walks_bin),
+            "--output",
+            str(out_bin),
+            "--parquet-output",
+            str(out_pq),
+            "--onspd-path",
+            str(onspd_csv),
+            "--council-tax-source",
+            str(ct_csv),
+            "--osm-path",
+            str(osm_xml),
+            "--ofsted-csv",
+            str(ofsted_csv),
+            "--no2-source",
+            str(no2_csv),
+            "--pm25-source",
+            str(pm25_csv),
+            "--broadband-coverage-source",
+            str(cov_csv),
+        ]
+    )
+    assert rc == 0
+    stdout = capsys.readouterr().out
+    assert "school=1" in stdout
+    assert "gp=1" in stdout
+    assert "hospital=1" in stdout
+
+    # Passing --ofsted-csv defaults output format to LCMN v2.
+    _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
+        out_bin.read_bytes(), 0
+    )
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V2
+
+    parsed = read_neighbourhood_bin(out_bin)
+    df = parsed.to_dataframe()
+    assert df.equals(pl.read_parquet(out_pq))
+    by_hex = {row["hex_h3"]: row for row in df.iter_rows(named=True)}
+    assert by_hex[clapham_hex]["school_walk_mins"] <= 2
+    assert by_hex[clapham_hex]["gp_walk_mins"] <= 2
+    assert 3 <= by_hex[clapham_hex]["hospital_walk_mins"] <= 6
+    assert by_hex[far_hex]["school_walk_mins"] == NO_DATA_U8
+    assert by_hex[far_hex]["gp_walk_mins"] == NO_DATA_U8
+    assert by_hex[far_hex]["hospital_walk_mins"] == NO_DATA_U8
+
+    # Refuses to overwrite --ofsted-csv as output.
+    rc_overwrite = cli.main(
+        [
+            "neighbourhood",
+            "build",
+            "--walks-bin",
+            str(walks_bin),
+            "--output",
+            str(ofsted_csv),
+            "--onspd-path",
+            str(onspd_csv),
+            "--council-tax-source",
+            str(ct_csv),
+            "--ofsted-csv",
+            str(ofsted_csv),
+            "--no2-source",
+            str(no2_csv),
+            "--pm25-source",
+            str(pm25_csv),
+            "--broadband-coverage-source",
+            str(cov_csv),
+        ]
+    )
+    assert rc_overwrite == 2
+    assert "overwrite an input" in capsys.readouterr().err
+
+
+def test_snapshot_format_version_v1_default_and_v2_opt_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default snapshots to LCMN v1 unless format_version=2 or Ofsted set."""
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+
+    clapham_hex = _hex(51.4618, -0.1384)
+    walks_bin = _make_walks_bin(tmp_path / "h3_walks.bin", [clapham_hex])
+    ofsted_csv = tmp_path / "ofsted.csv"
+    ofsted_csv.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "100001,Clapham Academy,51.4618,-0.1384,1\n",
+        encoding="utf-8",
+    )
+    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    cx, cy = to_osgb.transform(-0.1384, 51.4618)
+    no2_csv = _make_defra_csv(tmp_path / "no2.csv", "no22024", [(1, cx, cy, "22.0")])
+    pm25_csv = _make_defra_csv(tmp_path / "pm25.csv", "pm252024g", [(1, cx, cy, "8.5")])
+
+    # 1. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v1.
+    v1_default_path = tmp_path / "default_v1.bin"
+    build_neighbourhood_snapshot(
+        out_path=v1_default_path,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        no2_source=no2_csv,
+        pm25_source=pm25_csv,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    v1_bytes = v1_default_path.read_bytes()
+    _, ver_default, _, num_hexes, str_bytes = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
+        v1_bytes, 0
+    )
+    assert ver_default == NEIGHBOURHOOD_BIN_VERSION_V1
+    assert len(v1_bytes) == (
+        NEIGHBOURHOOD_HEADER_SIZE
+        + num_hexes * NEIGHBOURHOOD_BYTES_PER_HEX_V1
+        + str_bytes
+    )
+    assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
+
+    # 2. Explicit format_version=2 without ofsted_source -> LCMN v2.
+    v2_explicit_path = tmp_path / "explicit_v2.bin"
+    build_neighbourhood_snapshot(
+        out_path=v2_explicit_path,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        no2_source=no2_csv,
+        pm25_source=pm25_csv,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+        format_version=NEIGHBOURHOOD_BIN_VERSION_V2,
+    )
+    v2_exp_bytes = v2_explicit_path.read_bytes()
+    _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v2_exp_bytes, 0)
+    )
+    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V2
+    assert len(v2_exp_bytes) == (
+        NEIGHBOURHOOD_HEADER_SIZE
+        + num_hexes_exp * NEIGHBOURHOOD_BYTES_PER_HEX
+        + str_bytes_exp
+    )
+    assert parse_neighbourhood_binary(v2_exp_bytes).num_hexes == 1
+
+    # 3. Supplying ofsted_source automatically selects LCMN v2.
+    v2_ofsted_path = tmp_path / "ofsted_v2.bin"
+    build_neighbourhood_snapshot(
+        out_path=v2_ofsted_path,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        ofsted_source=ofsted_csv,
+        no2_source=no2_csv,
+        pm25_source=pm25_csv,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    v2_ofsted_bytes = v2_ofsted_path.read_bytes()
+    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v2_ofsted_bytes, 0)
+    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V2
+    assert parse_neighbourhood_binary(v2_ofsted_bytes).school_walk_mins[0] <= 2
+
+    # 4. Invalid format_version raises ValueError.
+    for bad_ver in (0, 3, True):
+        with pytest.raises(ValueError, match="Unsupported LCMN version"):
+            build_neighbourhood_snapshot(
+                out_path=tmp_path / "bad_ver.bin",
+                target_hexes=[clapham_hex],
+                council_tax_source=None,
+                no2_source=None,
+                pm25_source=None,
+                broadband_coverage_source=None,
+                broadband_performance_source=None,
+                format_version=bad_ver,
+            )
+
+    # 5. CLI --format-version 2 without --ofsted-csv emits LCMN v2, and
+    #    --format-version 1 with --ofsted-csv forces LCMN v1.
+    cli_v2_path = tmp_path / "cli_v2.bin"
+    rc_v2 = cli.main(
+        [
+            "neighbourhood",
+            "build",
+            "--walks-bin",
+            str(walks_bin),
+            "--output",
+            str(cli_v2_path),
+            "--no2-source",
+            str(no2_csv),
+            "--pm25-source",
+            str(pm25_csv),
+            "--format-version",
+            "2",
+        ]
+    )
+    assert rc_v2 == 0
+    assert (
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(cli_v2_path.read_bytes(), 0)[1]
+        == NEIGHBOURHOOD_BIN_VERSION_V2
+    )
+
+    cli_v1_path = tmp_path / "cli_v1_override.bin"
+    rc_v1 = cli.main(
+        [
+            "neighbourhood",
+            "build",
+            "--walks-bin",
+            str(walks_bin),
+            "--output",
+            str(cli_v1_path),
+            "--ofsted-csv",
+            str(ofsted_csv),
+            "--no2-source",
+            str(no2_csv),
+            "--pm25-source",
+            str(pm25_csv),
+            "--format-version",
+            "1",
+        ]
+    )
+    assert rc_v1 == 0
+    assert (
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(cli_v1_path.read_bytes(), 0)[1]
+        == NEIGHBOURHOOD_BIN_VERSION_V1
+    )
+
+
+def test_ofsted_2026_govuk_headers_and_precedence(tmp_path: Path) -> None:
+    """Verify 2026 GOV.UK Ofsted headers and all five precedence rules."""
+    onspd_csv = tmp_path / "onspd_2026.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\n"
+        "SW4 1AA,51.4601,-0.1381,E09000032,\n"
+        "SW4 1AB,51.4602,-0.1382,E09000032,\n"
+        "SW4 1AC,51.4603,-0.1383,E09000032,\n"
+        "SW4 1AD,51.4604,-0.1384,E09000032,\n"
+        "SW4 1AE,51.4605,-0.1385,E09000032,\n"
+        "SW4 1AF,51.4606,-0.1386,E09000032,\n"
+        "SW4 1AG,51.4607,-0.1387,E09000032,\n"
+        "SW4 1AH,51.4608,-0.1388,E09000032,\n"
+        "SW4 1AJ,51.4609,-0.1389,E09000032,\n"
+        "SW4 1AK,51.4610,-0.1390,E09000032,\n"
+        "SW4 1AL,51.4611,-0.1391,E09000032,\n"
+        "SW4 1AM,51.4612,-0.1392,E09000032,\n"
+        "SW4 1AN,51.4613,-0.1393,E09000032,\n"
+        "SW4 1AP,51.4614,-0.1394,E09000032,\n"
+        "SW4 1AQ,51.4615,-0.1395,E09000032,\n"
+        "SW4 1AR,51.4616,-0.1396,E09000032,\n"
+        "SW4 1AS,51.4617,-0.1397,E09000032,\n"
+        "SW4 1AT,51.4618,-0.1398,E09000032,\n",
+        encoding="utf-8",
+    )
+    postcodes = load_onspd_postcodes(onspd_csv)
+
+    ofsted_2026 = tmp_path / "ofsted_2026.csv"
+    ofsted_2026.write_text(
+        "URN,School name,Postcode,Latest OEIF overall effectiveness,"
+        "Latest OEIF quality of education,Curriculum and teaching,"
+        "Ungraded inspection overall outcome\n"
+        # Branch 1 positive: newer report card overrides old OEIF 3.
+        "101,Report Card Strong,SW4 1AA,3,3,Strong standard,NULL\n"
+        "102,Report Card Exceptional,SW4 1AB,Requires improvement,3,"
+        "Exceptional,NULL\n"
+        # Branch 1 negative: newer Expected/Needs attention overrides OEIF 1.
+        "103,Report Card Expected,SW4 1AC,1,1,Expected standard,"
+        "School remains Outstanding\n"
+        "104,Report Card Needs Attn,SW4 1AD,Outstanding,Outstanding,"
+        "Needs attention,School remains Good\n"
+        # Branch 2 positive: unjudged report card, judged OEIF overall.
+        "105,OEIF Overall Good,SW4 1AE,2,3,Not applicable,NULL\n"
+        # Branch 2 negative: OEIF overall 3 does not fall back to quality 1.
+        "106,OEIF Overall RI,SW4 1AF,3,1,N/A,School remains Good\n"
+        # Branch 3 positive: unjudged curriculum/overall, judged OEIF quality.
+        "107,OEIF Quality Good,SW4 1AG,Not judged,Good,NULL,\n"
+        # Branch 3 negative: OEIF quality RI does not fall back to ungraded.
+        "108,OEIF Quality RI,SW4 1AH,NULL,Requires improvement,Not judged,"
+        "School remains Good\n"
+        # Branch 4 positive: ungraded outcome indicates Good or Outstanding.
+        "109,Ungraded Remains Good,SW4 1AJ,NULL,Not applicable,Not judged,"
+        "School remains Good\n"
+        "110,Ungraded Remains Out,SW4 1AK,N/A,,NULL,"
+        "School remains Outstanding\n"
+        "114,Ungraded Standards,SW4 1AP,NULL,NULL,NULL,"
+        "Standards maintained\n"
+        "115,Ungraded Improved,SW4 1AQ,NULL,NULL,NULL,"
+        "Improved significantly\n"
+        "116,Ungraded Concerns S5,SW4 1AR,NULL,NULL,NULL,"
+        "School remains Good (Concerns) - S5 Next\n"
+        # Branch 4 negative: negated or non-good ungraded outcome.
+        "111,Ungraded No Longer Good,SW4 1AL,NULL,NULL,NULL,"
+        "School may no longer be Good\n"
+        "112,Ungraded Not Good,SW4 1AM,Not judged,Not judged,Not judged,"
+        "Evidence suggests school is not Good\n"
+        "117,Ungraded Aspects,SW4 1AS,NULL,NULL,NULL,"
+        "Some aspects not as strong\n"
+        "118,Ungraded Bare Concerns,SW4 1AT,NULL,NULL,NULL,"
+        "Concerns - S5 Next\n"
+        # Branch 5: all columns unjudged/absent.
+        "113,All Unjudged,SW4 1AN,Not judged,NULL,,\n",
+        encoding="utf-8",
+    )
+    pts = load_ofsted_schools(ofsted_2026, postcodes=postcodes)
+    assert set(pts) == {
+        (51.4601, -0.1381),  # 101: Curriculum Strong standard
+        (51.4602, -0.1382),  # 102: Curriculum Exceptional
+        (51.4605, -0.1385),  # 105: OEIF overall 2
+        (51.4607, -0.1387),  # 107: OEIF quality Good
+        (51.4609, -0.1389),  # 109: Ungraded remains Good
+        (51.4610, -0.1390),  # 110: Ungraded remains Outstanding
+        (51.4614, -0.1394),  # 114: Ungraded Standards maintained
+        (51.4615, -0.1395),  # 115: Ungraded Improved significantly
+        (51.4616, -0.1396),  # 116: Ungraded remains Good (Concerns) - S5 Next
+    }
+
+
+def test_ofsted_cp1252_unjudged_and_remote_cache_paths(tmp_path: Path) -> None:
+    """Cover cp1252 fallback, all-unjudged exclusion, and remote caching."""
+    # 1. cp1252-encoded CSV (0x92 smart apostrophe) + all-unjudged row.
+    cp1252_csv = tmp_path / "ofsted_cp1252.csv"
+    cp1252_csv.write_bytes(
+        b"URN,School name,Latitude,Longitude,Overall effectiveness,"
+        b"Quality of education,Curriculum and teaching,"
+        b"Ungraded inspection overall outcome\n"
+        b"400001,St Mary\x92s Primary,51.4618,-0.1384,Good,2,,\n"
+        b"400002,Unjudged Academy,51.5084,-0.1210,Not judged,NULL,,\n"
+    )
+    pts = load_ofsted_schools(cp1252_csv)
+    assert pts == [(51.4618, -0.1384)]
+
+    # 2. Remote cache_dir hit (calls == 1 across two loads).
+    valid_bytes = (
+        b"URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        b"500001,Cached School,51.4618,-0.1384,1\n"
+    )
+    cache_dir = tmp_path / "ofsted_remote_cache"
+    calls = 0
+
+    def _valid_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, content=valid_bytes)
+
+    url = "https://example.test/ofsted_cached.csv"
+    with httpx.Client(transport=httpx.MockTransport(_valid_handler)) as client:
+        first = load_ofsted_schools(url, cache_dir=cache_dir, client=client)
+        second = load_ofsted_schools(url, cache_dir=cache_dir, client=client)
+    assert first == [(51.4618, -0.1384)]
+    assert second == first
+    assert calls == 1
+
+    # 3. Invalid remote CSV raises NeighbourhoodSourceError without caching.
+    bad_cache_dir = tmp_path / "ofsted_bad_cache"
+    bad_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=b"<html>error</html>")
+    )
+    with (
+        httpx.Client(transport=bad_transport) as client,
+        pytest.raises(NeighbourhoodSourceError, match="Could not parse Ofsted"),
+    ):
+        load_ofsted_schools(
+            "https://example.test/invalid_ofsted.csv",
+            cache_dir=bad_cache_dir,
+            client=client,
+        )
+    assert list(bad_cache_dir.iterdir()) == []
+
+
+def test_ofsted_empty_csv_widened_osgb_and_cache_preserved_without_postcodes(
+    tmp_path: Path,
+) -> None:
+    """Reject empty Ofsted CSVs, include Reading OSGB, preserve cache."""
+    # 1. Local empty (no qualifying London schools) CSV raises ValueError.
+    empty_local = tmp_path / "ofsted_empty.csv"
+    empty_local.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "600001,Outside London,55.9533,-3.1883,1\n"
+        "600002,London RI,51.4618,-0.1384,3\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match="Ofsted CSV contained no Greater London Good/Outstanding schools",
+    ):
+        load_ofsted_schools(empty_local)
+
+    # 2. Remote header-only CSV raises NeighbourhoodSourceError, not cached.
+    empty_cache_dir = tmp_path / "ofsted_empty_cache"
+    header_only = b"URN,School name,Latitude,Longitude,Overall effectiveness\n"
+    empty_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=header_only)
+    )
+    with (
+        httpx.Client(transport=empty_transport) as client,
+        pytest.raises(
+            NeighbourhoodSourceError,
+            match="Ofsted CSV contained no Greater London Good/Outstanding",
+        ),
+    ):
+        load_ofsted_schools(
+            "https://example.test/empty_ofsted.csv",
+            cache_dir=empty_cache_dir,
+            client=client,
+        )
+    assert list(empty_cache_dir.iterdir()) == []
+
+    # 3. Widened OSGB36 pre-filter accepts Reading (E=471102, N=173308).
+    reading_csv = tmp_path / "ofsted_reading.csv"
+    reading_csv.write_text(
+        "URN,Easting,Northing,Overall effectiveness\n"
+        "700001,471102,173308,1\n"
+        "700002,325000,673000,1\n",
+        encoding="utf-8",
+    )
+    reading_pts = load_ofsted_schools(reading_csv)
+    assert len(reading_pts) == 1
+    assert reading_pts[0][0] == pytest.approx(51.4543, abs=1e-3)
+    assert reading_pts[0][1] == pytest.approx(-0.9781, abs=1e-3)
+
+    # 4. Calling cached remote postcode-only Ofsted CSV with postcodes=None
+    #    raises ValueError without deleting or re-downloading the cached file.
+    onspd_csv = tmp_path / "onspd_cache_test.csv"
+    onspd_csv.write_text(
+        "pcds,lat,long,lad25cd,doterm\nSW4 7AB,51.4618,-0.1384,E09000032,\n",
+        encoding="utf-8",
+    )
+    postcodes = load_onspd_postcodes(onspd_csv)
+    pc_csv_bytes = (
+        b"URN,School name,Postcode,Overall effectiveness\n"
+        b"800001,Clapham Good,SW4 7AB,2\n"
+    )
+    pc_cache_dir = tmp_path / "ofsted_pc_cache"
+    pc_calls = 0
+
+    def _pc_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal pc_calls
+        pc_calls += 1
+        return httpx.Response(200, content=pc_csv_bytes)
+
+    pc_url = "https://example.test/ofsted_pc_cached.csv"
+    with httpx.Client(transport=httpx.MockTransport(_pc_handler)) as client:
+        loaded = load_ofsted_schools(
+            pc_url, postcodes=postcodes, cache_dir=pc_cache_dir, client=client
+        )
+        assert loaded == [(51.4618, -0.1384)]
+        assert pc_calls == 1
+        cached_files = list(pc_cache_dir.iterdir())
+        assert len(cached_files) == 1
+
+        with pytest.raises(ValueError, match="ONSPD postcodes"):
+            load_ofsted_schools(
+                pc_url, postcodes=None, cache_dir=pc_cache_dir, client=client
+            )
+        assert pc_calls == 1
+        assert list(pc_cache_dir.iterdir()) == cached_files
+
+        # Cache remains intact for subsequent calls with postcodes.
+        reloaded = load_ofsted_schools(
+            pc_url, postcodes=postcodes, cache_dir=pc_cache_dir, client=client
+        )
+        assert reloaded == loaded
+        assert pc_calls == 1
+
+
+def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None:
+    """Mask v2 walk columns and counts in Parquet and result for LCMN v1."""
+    clapham_hex = _hex(51.4618, -0.1384)
+    osm_xml = tmp_path / "healthcare_v1.osm"
+    osm_xml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.4620" lon="-0.1380">'
+        '<tag k="amenity" v="doctors"/></node>\n'
+        '  <node id="2" lat="51.4640" lon="-0.1390">'
+        '<tag k="amenity" v="hospital"/></node>\n'
+        '  <node id="3" lat="51.4619" lon="-0.1383">'
+        '<tag k="shop" v="supermarket"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    bin_path = tmp_path / "v1_masked.bin"
+    parquet_path = tmp_path / "v1_masked.parquet"
+    result = build_neighbourhood_snapshot(
+        out_path=bin_path,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        osm_path=osm_xml,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+        parquet_out_path=parquet_path,
+    )
+    assert (
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(bin_path.read_bytes(), 0)[1]
+        == NEIGHBOURHOOD_BIN_VERSION_V1
+    )
+    assert result.supermarket_hexes == 1
+    assert result.school_hexes == 0
+    assert result.gp_hexes == 0
+    assert result.hospital_hexes == 0
+    assert result.table.school_walk_mins == (NO_DATA_U8,)
+    assert result.table.gp_walk_mins == (NO_DATA_U8,)
+    assert result.table.hospital_walk_mins == (NO_DATA_U8,)
+    assert (
+        read_neighbourhood_bin(bin_path)
+        .to_dataframe()
+        .equals(pl.read_parquet(parquet_path))
+    )
+
+    # Explicit format_version=1 with ofsted_source also masks school values.
+    ofsted_csv = tmp_path / "ofsted_v1.csv"
+    ofsted_csv.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "100001,Clapham Academy,51.4618,-0.1384,1\n",
+        encoding="utf-8",
+    )
+    forced_bin = tmp_path / "v1_forced.bin"
+    forced_parquet = tmp_path / "v1_forced.parquet"
+    forced = build_neighbourhood_snapshot(
+        out_path=forced_bin,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        osm_path=osm_xml,
+        ofsted_source=ofsted_csv,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+        parquet_out_path=forced_parquet,
+        format_version=NEIGHBOURHOOD_BIN_VERSION_V1,
+    )
+    assert forced.supermarket_hexes == 1
+    assert forced.school_hexes == 0
+    assert forced.gp_hexes == 0
+    assert forced.hospital_hexes == 0
+    assert (
+        read_neighbourhood_bin(forced_bin)
+        .to_dataframe()
+        .equals(pl.read_parquet(forced_parquet))
+    )
