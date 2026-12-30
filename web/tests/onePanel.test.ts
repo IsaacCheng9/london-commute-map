@@ -103,6 +103,14 @@ function resize(to: "phone" | "compact" | "wide"): void {
   for (const query of crossed) onLayoutChange.get(query)!();
 }
 
+/** Search for a place and choose the first result. */
+function choosePlace(name: string): void {
+  const input = el(".search-input") as HTMLInputElement;
+  input.value = name;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  el(".search-result__main").click();
+}
+
 async function open(query: string): Promise<void> {
   window.history.replaceState(null, "", `/${query}`);
   document.body.innerHTML =
@@ -322,6 +330,25 @@ it.each(["compact", "phone"] as const)(
     expect(filtersOpen()).toBe(false);
   },
 );
+
+it("reopens folded filters to name an added place", async () => {
+  await open(`?hex=${hatfield}`);
+  toggle().click();
+  el(".quick-trips .pin-drop-btn").click();
+  expect(filtersOpen()).toBe(false);
+  choosePlace("Stratford");
+  expect(filtersOpen()).toBe(true);
+  const name = el(".quick-trips__row input") as HTMLInputElement;
+  expect(name.value).toMatch(/^Stratford/);
+  expect(name.checkVisibility()).toBe(true);
+});
+
+it("leaves unfolded filters alone when adding a place", async () => {
+  await open("");
+  el(".quick-trips .pin-drop-btn").click();
+  choosePlace("Stratford");
+  expect(filtersOpen()).toBe(false);
+});
 
 it("keeps the stylesheet and script on the same width range", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");

@@ -1132,8 +1132,10 @@ function bootstrap(): void {
         locationSearch.setFeedback(`${label} is too far from London to add.`);
         return;
       }
-      // Reopen the sheet on phones, where the new name can be edited.
-      if (isMobileViewport() && !state.mobileSheetExpanded) {
+      // Reopen folded filters, where the new name can be edited.
+      const panelOpen = bannerHost.classList.contains("app-shell--panel-open");
+      const canFold = isMobileViewport() || (isCompactViewport() && panelOpen);
+      if (canFold && !state.mobileSheetExpanded) {
         toggleMobileFiltersSheet();
       }
       setQuickTripPlaces([
