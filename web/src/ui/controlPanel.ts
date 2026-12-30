@@ -126,15 +126,16 @@ const TRIP_OPTIONS: readonly (readonly [WeekdayTrip | "sat_late", string])[] = [
 
 /** Return the workplace, which shortens first on phones, and the settings. */
 function formatMobileSummary(state: AppState): [string, string] {
-  const workplace = state.coupleMode
-    ? "2 workplaces"
-    : state.pinA.label.trim() || "Workplace";
+  // End with the dot, so that it goes too when there is no room for the name.
+  const workplace = `${
+    state.coupleMode ? "2 workplaces" : state.pinA.label.trim() || "Workplace"
+  } \u00b7`;
   const horizon = formatReliabilityLabel(state.mode, state);
   // Keep this short and first, so that phones never cut it off.
   const changes = { 0: "Direct", 1: "\u22641 change", 2: "\u22642 changes" };
   const limit =
-    state.maxChanges === null ? "" : ` \u00b7 ${changes[state.maxChanges]}`;
-  const base = `${limit} \u00b7 ${horizon} \u00b7 ${state.maxCutoffMins}m`;
+    state.maxChanges === null ? "" : `${changes[state.maxChanges]} \u00b7 `;
+  const base = ` ${limit}${horizon} \u00b7 ${state.maxCutoffMins}m`;
   const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
   const maxAccessChanged =
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins;
