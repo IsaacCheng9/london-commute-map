@@ -25,7 +25,7 @@ import h3
 import httpx
 import polars as pl
 import pytest
-from boto3.exceptions import S3UploadFailedError
+from boto3.exceptions import Boto3Error, RetriesExceededError, S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
 
 from commute_etl import crime as crime_mod
@@ -4691,9 +4691,15 @@ def test_refresh_snapshot_r2_ofsted_with_no_nearby_schools_falls_back(
     assert (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
 
 
+@pytest.mark.parametrize(
+    "error",
+    [BotoCoreError(), RetriesExceededError(Boto3Error("Connection dropped"))],
+    ids=["request-failed", "download-interrupted"],
+)
 def test_refresh_snapshot_failed_r2_ofsted_download_falls_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
 ) -> None:
     """Reuse the R2 neighbourhood.bin when the Ofsted download fails."""
     nb_csvs = _write_sample_nb_csvs(tmp_path)
@@ -4708,7 +4714,7 @@ def test_refresh_snapshot_failed_r2_ofsted_download_falls_back(
 
     def flaky_download(key: str, *args: Any, **kwargs: Any) -> Any:
         if key == "reference/ofsted.csv":
-            raise BotoCoreError()
+            raise error
         return real_download(key, *args, **kwargs)
 
     monkeypatch.setattr(store, "download_file", flaky_download)

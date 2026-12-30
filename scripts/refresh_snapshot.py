@@ -29,7 +29,7 @@ from xml.etree import ElementTree as ET
 
 import httpx
 import polars as pl
-from boto3.exceptions import S3UploadFailedError
+from boto3.exceptions import RetriesExceededError, S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
 
 from commute_etl.cli import _parse_iso_date
@@ -1425,7 +1425,12 @@ def _resolve_neighbourhood_ofsted(
         source = staging_dir / "neighbourhood_ofsted" / Path(r2_key).name
         try:
             store.download_file(r2_key, source)
-        except (BotoCoreError, ClientError, OSError) as exc:
+        except (
+            BotoCoreError,
+            ClientError,
+            OSError,
+            RetriesExceededError,
+        ) as exc:
             raise NeighbourhoodSourceError(
                 f"Could not download Ofsted source {spec}: {exc}"
             ) from exc
