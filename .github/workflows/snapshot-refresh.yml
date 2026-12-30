@@ -147,10 +147,12 @@ jobs:
           restore-keys: gb-transit-
 
       # The street map of the commuter towns needs about 7 GB, and GitHub's
-      # machines for private repositories only have 8.
+      # machines for private repositories only have 8. Some of them freeze when
+      # swapping to a file made with fallocate, so write it in full instead:
+      # https://github.com/actions/runner-images/issues/15576
       - name: Add swap space
         run: |
-          sudo fallocate -l 4G /refresh.swap
+          sudo dd if=/dev/zero of=/refresh.swap bs=1M count=4096 oflag=direct
           sudo chmod 600 /refresh.swap
           sudo mkswap /refresh.swap
           sudo swapon /refresh.swap
