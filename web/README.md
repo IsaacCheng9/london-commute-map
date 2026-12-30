@@ -55,7 +55,7 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
   - Changing at the edge of Zone 1, such as Vauxhall, to a Tube ride that stays in Zone 1 costs the train fare up to there plus £2.90. That rule and a few cheaper fares around the City come from [TfL's fare finder](https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder) and not from a published table.
   - Travelcards cost the same on National Rail in Zones 1-9. Season tickets between two National Rail stations can be cheaper but aren't included, because their prices are only in a large licensed data feed.
   - These have no price, because zone fares don't apply or can't be relied on, and the total then becomes a `Partial monthly cost` and says what it leaves out:
-    - River Bus, the Heathrow Express, the Gatwick Express and Southeastern's high-speed trains
+    - River Bus, the Heathrow Express and the Gatwick Express, plus Southeastern's high-speed trains in older snapshots (newer ones leave them out)
     - Stations outside Zones 1-9, the Elizabeth line to Heathrow, and any train station beyond Zone 6
     - A few mixes of National Rail and TfL, mostly those that avoid Zone 1
   - Prices, sources and start dates are in [`monthlyCost.ts`](src/ui/monthlyCost.ts), National Rail fares are in [`nationalRailFares.ts`](src/ui/nationalRailFares.ts), and station zones are in [`fareZones.ts`](src/ui/fareZones.ts). TfL usually changes fares each March, so check both then.
