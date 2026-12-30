@@ -18,6 +18,7 @@ import pytest
 from commute_etl import cli, hsp, r2, snapshot
 from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
 from commute_etl.crime import (
+    CrimeSourceData,
     CrimeTable,
     encode_year_month,
     read_crime_bin,
@@ -3570,6 +3571,28 @@ def test_validate_snapshot_dir_crime_invariants_and_guards(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="contains 0 hexes"):
         validate_snapshot_dir(snap_dir)
 
+    # Reject all-no-data crime.bin (served_hexes == 0) even with overlap.
+    overlap_hex = read_walks_bin(snap_dir / "h3_walks.bin").hex_h3_indices[0]
+    (snap_dir / SNAPSHOT_CRIME_FILE).write_bytes(
+        serialize_crime_binary(
+            CrimeTable(
+                months_covered=12,
+                latest_year_month=encode_year_month(2026, 10),
+                hex_h3_indices=(overlap_hex,),
+                residential_rate_x10=(0,),
+                total_rate_x10=(0,),
+                violence_rate_x10=(0,),
+                asb_order_rate_x10=(0,),
+                burglary_robbery_rate_x10=(0,),
+                vehicle_rate_x10=(0,),
+                percentile_rank=(0,),
+                hex_flags=(0,),
+            )
+        )
+    )
+    with pytest.raises(ValueError, match="contains 0 served hexes"):
+        validate_snapshot_dir(snap_dir)
+
     # Disjoint H3 hexes (e.g. Edinburgh) rejected.
     edinburgh_hex = h3.str_to_int(h3.latlng_to_cell(55.9533, -3.1883, 9))
     (snap_dir / SNAPSHOT_CRIME_FILE).write_bytes(
@@ -3609,6 +3632,21 @@ def test_validate_snapshot_dir_crime_invariants_and_guards(tmp_path: Path) -> No
             stop_times_path=stop_times,
             osm_path=osm,
             police_source=police_csv,
+        )
+    dummy_crime_inputs = CrimeSourceData(
+        months_covered=1,
+        latest_year_month=encode_year_month(2026, 10),
+        lsoa_population={"E01000950": 1500},
+        lsoa_counts={"E01000950": (1, 1, 0, 1, 0)},
+        spatial_grid={},
+        unique_points=(),
+    )
+    with pytest.raises(ValueError, match=r"crime_inputs.*require --build-crime"):
+        build_snapshot(
+            out_dir=tmp_path / "err3",
+            stop_times_path=stop_times,
+            osm_path=osm,
+            crime_inputs=dummy_crime_inputs,
         )
     assert read_crime_bin(dummy_crime).served_hexes > 0
 

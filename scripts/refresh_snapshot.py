@@ -1280,6 +1280,39 @@ def refresh_snapshot(
             "--police-source, --population-source, --crime-cache-dir, and "
             "--crime-months require --build-crime"
         )
+    if build_crime:
+        if police_source is not None and not _is_http_url(police_source):
+            local_police = Path(police_source)
+            if not local_police.exists():
+                raise ValueError(f"--police-source does not exist: {local_police}")
+            if not local_police.is_file() and not local_police.is_dir():
+                raise ValueError(
+                    "--police-source is not a regular file or directory: "
+                    f"{local_police}"
+                )
+        if population_source is not None and not _is_http_url(population_source):
+            local_population = Path(population_source)
+            if not local_population.exists():
+                raise ValueError(
+                    f"--population-source does not exist: {local_population}"
+                )
+            if local_population.is_dir():
+                raise ValueError(
+                    "--population-source is a directory, expected a file: "
+                    f"{local_population}"
+                )
+            if not local_population.is_file():
+                raise ValueError(
+                    f"--population-source is not a regular file: {local_population}"
+                )
+        if (
+            crime_cache_dir is not None
+            and crime_cache_dir.exists()
+            and not crime_cache_dir.is_dir()
+        ):
+            raise ValueError(
+                f"--crime-cache-dir exists and is not a directory: {crime_cache_dir}"
+            )
 
     crime_r2_key = (
         _parse_r2_spec(
@@ -1446,11 +1479,18 @@ def refresh_snapshot(
                     client=client,
                 )
             except CrimeSourceError as exc:
-                logger.warning(
-                    "Building fresh crime.bin failed (%s); falling back to "
-                    "existing R2 crime.bin if available.",
-                    exc,
-                )
+                if reuse_r2_crime:
+                    logger.warning(
+                        "Building fresh crime.bin failed (%s); falling back to "
+                        "existing R2 crime.bin if available.",
+                        exc,
+                    )
+                else:
+                    logger.warning(
+                        "Building fresh crime.bin failed (%s); omitting "
+                        "crime.bin (--no-reuse-r2-crime disables R2 fallback).",
+                        exc,
+                    )
                 active_build_crime = False
                 active_crime_bin, active_crime_source = resolve_crime_input(
                     build_crime=False,
@@ -1836,7 +1876,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Do not download <prefix>/latest/crime.bin from R2 when "
-            "--build-crime and --crime-bin are omitted."
+            "--build-crime and --crime-bin are omitted, and disable R2 "
+            "outage fallback when combined with --build-crime (publishing "
+            "after an outage omits crime.bin and deletes any existing copy)."
         ),
     )
     parser.add_argument(

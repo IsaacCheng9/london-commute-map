@@ -842,8 +842,9 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     Checks file presence, parses and validates `timetable.bin` (LCMT v1),
     `delays.bin` (LCMD v1), `h3_walks.bin` (LCMW v1), `rents.bin`
     (LCMR v1/v2/v3), `manifest.json` (Schema v1), optional `h3_cycles.bin`
-    (LCMW v1), and optional `timetable_buses.bin` (LCMT v1) +
-    `h3_walks_buses.bin` (LCMW v1), and verifies cross-file consistency:
+    (LCMW v1), optional `timetable_buses.bin` (LCMT v1) +
+    `h3_walks_buses.bin` (LCMW v1), and optional `crime.bin` (LCMC v1), and
+    verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
       - `manifest.hexes == len(walks.hex_h3_indices)`
@@ -857,6 +858,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         when present, every `trip_delay_profile_id` exists in `delays.bin`,
         `walks.num_stations <= buses_walks.num_stations`, and
         `buses_walks.num_stations <= buses_timetable.num_stops`
+      - `crime.bin` presence matches `manifest.has_crime` (`hasCrime`); when
+        present, `crime.num_hexes > 0`, `crime.served_hexes > 0`, and
+        at least one H3 cell overlaps `h3_walks.bin` when
+        `walks.num_hexes > 0`
 
     Args:
         snapshot_dir: Directory containing the snapshot files.
@@ -1057,6 +1062,11 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             raise ValueError(
                 f"{SNAPSHOT_CRIME_FILE} contains 0 hexes while manifest "
                 "hasCrime is true"
+            )
+        if crime_table.served_hexes == 0:
+            raise ValueError(
+                f"{SNAPSHOT_CRIME_FILE} contains 0 served hexes while "
+                "manifest hasCrime is true"
             )
         if walks_table.num_hexes > 0 and not (
             set(crime_table.hex_h3_indices) & set(walks_table.hex_h3_indices)
@@ -1437,10 +1447,11 @@ def build_snapshot(
         or population_source is not None
         or crime_cache_dir is not None
         or crime_months != DEFAULT_CRIME_MONTHS
+        or crime_inputs is not None
     ):
         raise ValueError(
-            "--police-source, --population-source, --crime-cache-dir, and "
-            "--crime-months require --build-crime"
+            "--police-source, --population-source, --crime-cache-dir, "
+            "--crime-months, and crime_inputs require --build-crime"
         )
 
     timestamp = (
@@ -2183,8 +2194,8 @@ def register_snapshot_commands(subparsers: Any) -> None:
         description=(
             "Build self-contained v1 snapshot directories (timetable.bin, "
             "delays.bin, h3_walks.bin, optional h3_cycles.bin, optional "
-            "timetable_buses.bin and h3_walks_buses.bin, rents.bin, "
-            "manifest.json) and publish them to Cloudflare R2."
+            "timetable_buses.bin and h3_walks_buses.bin, rents.bin, optional "
+            "crime.bin, manifest.json) and publish them to Cloudflare R2."
         ),
     )
     snapshot_parser.set_defaults(
@@ -2198,8 +2209,8 @@ def register_snapshot_commands(subparsers: Any) -> None:
         description=(
             "Build timetable.bin, delays.bin, h3_walks.bin, optional "
             "h3_cycles.bin, optional timetable_buses.bin and "
-            "h3_walks_buses.bin, rents.bin, and manifest.json in one "
-            "validated snapshot directory."
+            "h3_walks_buses.bin, rents.bin, optional crime.bin, and "
+            "manifest.json in one validated snapshot directory."
         ),
     )
     build_parser.add_argument(

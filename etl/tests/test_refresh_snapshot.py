@@ -2937,6 +2937,48 @@ def test_refresh_snapshot_build_crime_503_outage_falls_back_to_r2_or_omits(
         for key, _ in s3_client_empty.upload_log
     )
 
+    # Case 3: reuse_r2_crime=False disables R2 fallback and omits crime.bin.
+    store_no_reuse, s3_client_no_reuse = _make_store(
+        {"snapshots/latest/crime.bin": existing_crime_bytes}
+    )
+    assert (
+        store_no_reuse.config.bucket,
+        f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+    ) in s3_client_no_reuse.objects
+    out_no_reuse = tmp_path / "out_outage_no_reuse"
+    caplog.clear()
+    with (
+        caplog.at_level("WARNING"),
+        httpx.Client(transport=httpx.MockTransport(outage_handler)) as client,
+    ):
+        result_no_reuse = rs.refresh_snapshot(
+            out_dir=out_no_reuse,
+            tfl_archive_path=archive_path,
+            osm_path=osm_path,
+            build_crime=True,
+            reuse_r2_crime=False,
+            police_source="https://data.police.uk/data/archive/latest.zip",
+            population_source="https://nomis.example.test/census2021-ts001.zip",
+            lookback_days=0,
+            prefix="snapshots",
+            update_latest=True,
+            dry_run=False,
+            today=date(2026, 12, 27),
+            built_at_utc=datetime(2026, 12, 27, 3, 30, tzinfo=UTC),
+            store=store_no_reuse,
+            client=client,
+        )
+
+    assert "omitting crime.bin (--no-reuse-r2-crime" in caplog.text
+    assert "falling back to existing R2" not in caplog.text
+    assert result_no_reuse.publish_result.snapshot.manifest.has_crime is False
+    assert result_no_reuse.crime_source is None
+    assert not (out_no_reuse / SNAPSHOT_CRIME_FILE).exists()
+    assert (
+        store_no_reuse.config.bucket,
+        f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
+    ) not in s3_client_no_reuse.objects
+
 
 def _corrupt_deflate_member(zip_bytes: bytes, member_name: str) -> bytes:
     """Corrupt the first raw DEFLATE byte of a ZIP entry for zlib.error."""
@@ -3661,4 +3703,81 @@ def test_refresh_snapshot_crime_option_guards_and_local_crime_bin(
             dry_run=True,
             client=client,
             **resolved_kwargs,
+        )
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_match"),
+    [
+        pytest.param(
+            "missing_police",
+            "--police-source does not exist",
+            id="missing-local-police",
+        ),
+        pytest.param(
+            "missing_population",
+            "--population-source does not exist",
+            id="missing-local-population",
+        ),
+        pytest.param(
+            "dir_population",
+            "--population-source is a directory",
+            id="dir-as-local-population",
+        ),
+        pytest.param(
+            "file_cache_dir",
+            "--crime-cache-dir exists and is not a directory",
+            id="file-as-crime-cache-dir",
+        ),
+    ],
+)
+def test_refresh_snapshot_validates_local_crime_sources_before_downloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    expected_match: str,
+) -> None:
+    """Fail fast on invalid local crime paths before resolve_walks_input."""
+    valid_police = tmp_path / "police.csv"
+    valid_police.write_text("h\n", encoding="utf-8")
+    valid_pop = tmp_path / "pop.csv"
+    valid_pop.write_text("h\n", encoding="utf-8")
+    pop_dir = tmp_path / "pop_dir"
+    pop_dir.mkdir()
+    cache_file = tmp_path / "cache_file"
+    cache_file.write_text("not-a-dir", encoding="utf-8")
+
+    kwargs: dict[str, Any] = {
+        "build_crime": True,
+        "police_source": str(valid_police),
+        "population_source": str(valid_pop),
+    }
+    if case == "missing_police":
+        kwargs["police_source"] = str(tmp_path / "missing_police.zip")
+    elif case == "missing_population":
+        kwargs["population_source"] = str(tmp_path / "missing_pop.zip")
+    elif case == "dir_population":
+        kwargs["population_source"] = str(pop_dir)
+    elif case == "file_cache_dir":
+        kwargs["crime_cache_dir"] = cache_file
+
+    def fail_on_http(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"Unexpected HTTP download: {request.url}")
+
+    def fail_walks(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("resolve_walks_input should not execute")
+
+    monkeypatch.setattr(rs, "resolve_walks_input", fail_walks)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client,
+        pytest.raises(ValueError, match=expected_match),
+    ):
+        rs.refresh_snapshot(
+            out_dir=tmp_path / f"out_{case}",
+            tfl_archive_url="https://example.test/timetables.zip",
+            lookback_days=0,
+            dry_run=True,
+            client=client,
+            **kwargs,
         )
