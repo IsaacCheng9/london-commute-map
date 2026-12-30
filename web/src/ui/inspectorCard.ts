@@ -220,7 +220,7 @@ function getExplanationMinutes(
 }
 
 export interface InspectorHomeActions {
-  readonly onSet: (explanation: HexExplanation) => void;
+  readonly onSet: (h3Index: string, name: string) => void;
   readonly onEdit: () => void;
 }
 
@@ -603,7 +603,12 @@ export class HexInspectorCard {
     const [homeText, editHomeBtn, homeNote] = homeLine.children;
     editHomeBtn!.addEventListener("click", () => this.homeActions?.onEdit());
     setHomeBtn.addEventListener("click", () => {
-      this.homeActions?.onSet(explanation);
+      // A route that is only a walk names the workplace, not a station here.
+      const station = headerDirectWalkOnly
+        ? undefined
+        : explanation.bestStationName;
+      const name = station ?? areaParts[0] ?? "This area";
+      this.homeActions?.onSet(explanation.h3Index, name);
       (editHomeBtn as HTMLElement).focus({ preventScroll: true });
     });
     this.redrawHome = () => {

@@ -5494,7 +5494,8 @@ select:focus-visible {
 
   .figure-info,
   .figure-tip,
-  .home-link {
+  .home-link,
+  .current-home {
     display: none !important;
   }
 

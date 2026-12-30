@@ -67,3 +67,8 @@ it("prints every closed section in full", async () => {
   expect(print).toMatch(/\.fold::details-content \{\s*content-visibility: visible;/);
   expect(print).toContain("max-height: none !important;");
 });
+
+it("keeps the current home's name and cost off the printed page", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  expect(print).toMatch(/\.current-home \{\s*display: none !important;/);
+});

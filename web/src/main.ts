@@ -27,6 +27,7 @@ import {
   type AppState,
 } from "./state/appState";
 import {
+  CURRENT_HOME_STORAGE_KEY,
   getHomeHex,
   readCurrentHome,
   saveCurrentHome,
@@ -167,6 +168,8 @@ function isMobileViewport(): boolean {
  * than 1636px. Matches styles.css.
  */
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
+/** Long enough for the next step of a dragged slider to start first. */
+const HOME_DELAY_MS = 250;
 
 function isCompactViewport(): boolean {
   return window.matchMedia?.(COMPACT_QUERY).matches ?? false;
@@ -236,6 +239,7 @@ function bootstrap(): void {
   const nearestPlaces = new Map<string, NearestPlaces>();
   let hasPlaces = false;
   let placesRequest = "";
+  let homeRequest = "";
   let frontPanel: string | null = null;
   let destination: readonly [number, number] | null = null;
   let lastFocused: HTMLElement | null = null;
@@ -688,18 +692,8 @@ function bootstrap(): void {
         tflStatusControl.closePopover();
       }
     },
-    onStartAddPlace: () => {
-      if (state.mobileSheetExpanded) {
-        toggleMobileFiltersSheet();
-      }
-      locationSearch.startAddingPlace();
-    },
-    onStartSetHome: () => {
-      if (state.mobileSheetExpanded) {
-        toggleMobileFiltersSheet();
-      }
-      locationSearch.startAddingPlace(true);
-    },
+    onStartAddPlace: () => searchForPlace(false),
+    onStartSetHome: () => searchForPlace(true),
     onHomeChange: (home) => setHome(home),
     onAreaLimitsChange: (areaLimits: AreaLimits) => {
       setState({ areaLimits });
@@ -740,12 +734,14 @@ function bootstrap(): void {
     createTravelMenus(onTravelChange),
     getPlaces,
     {
-      onSet: ({ h3Index, bestStationName, neighbourhood }) => {
+      onSet: (h3Index, name) => {
         const [lat, lng] = cellToLatLng(h3Index);
-        const label = cleanQuickTripName(
-          bestStationName ?? neighbourhood?.boroughName ?? "This area",
-        );
-        setHome({ lat, lng, label, housingGbp: null });
+        setHome({
+          lat,
+          lng,
+          label: cleanQuickTripName(name),
+          housingGbp: null,
+        });
       },
       onEdit: () => {
         showFilters();
@@ -1234,6 +1230,14 @@ function bootstrap(): void {
     },
   });
 
+  /** Move to the search box to choose a quick trip, or the current home. */
+  function searchForPlace(asHome: boolean): void {
+    if (state.mobileSheetExpanded) {
+      toggleMobileFiltersSheet();
+    }
+    locationSearch.startAddingPlace(asHome);
+  }
+
   /** Reopen folded filters, where a place that was just added can be edited. */
   function showFilters(): void {
     const panelOpen = bannerHost.classList.contains("app-shell--panel-open");
@@ -1243,15 +1247,28 @@ function bootstrap(): void {
     }
   }
 
-  /** Save home, keeping its details when only the cost changes. */
   function setHome(home: CurrentHome | null): void {
+    saveCurrentHome(home);
+    useHome(home);
+  }
+
+  /** Switch home, keeping its details when only the cost changes. */
+  function useHome(home: CurrentHome | null): void {
     const moved =
       !home || !state.home || getHomeHex(home) !== getHomeHex(state.home);
+    if (moved) homeRequest = "";
     setState({ home, ...(moved ? { homeDetails: undefined } : {}) });
-    saveCurrentHome(home);
     showHome();
     void refreshHome();
   }
+
+  // Follow other tabs, so that editing home here cannot bring back an old one.
+  window.addEventListener("storage", ({ key }) => {
+    // The key is null when another tab clears everything.
+    if (key === CURRENT_HOME_STORAGE_KEY || key === null) {
+      useHome(readCurrentHome());
+    }
+  });
 
   function showHome(): void {
     controlPanel.currentHome.update(state);
@@ -1259,16 +1276,33 @@ function bootstrap(): void {
     refreshComparisonPanel();
   }
 
-  /** Explain home with the current settings, unless that is already done. */
+  /**
+   * Explain home with the current settings, unless that is already done or
+   * nothing on screen would show it.
+   */
   async function refreshHome(): Promise<void> {
     const { home, homeDetails: known, cells } = state;
-    if (!home || known || state.loading || isochroneRevision !== revision) {
+    if (
+      !home ||
+      (known && known !== "failed") ||
+      state.loading ||
+      isochroneRevision !== revision
+    ) {
       return;
     }
     const h3Index = getHomeHex(home);
-    const current = revision;
+    const request = `${revision} ${h3Index}`;
     let homeDetails: HomeDetails = "off-map";
     if (cells.some((cell) => cell.h3Index === h3Index)) {
+      const shown = state.explanation !== null || state.comparisonOpen;
+      if (!shown || request === homeRequest) return;
+      homeRequest = request;
+      // The worker does one thing at a time, so let the next step of a slider
+      // and an open area's quick trips go first.
+      do {
+        await new Promise((resolve) => setTimeout(resolve, HOME_DELAY_MS));
+        if (request !== homeRequest) return;
+      } while (workerClient.isBusy());
       try {
         homeDetails = await workerClient.explainHome({
           h3Index,
@@ -1278,15 +1312,10 @@ function bootstrap(): void {
         if (error instanceof SupersededRequestError) return;
         homeDetails = "failed";
       }
+      if (request !== homeRequest) return;
+      homeRequest = "";
     } else if (state.busesLoading && state.includeBuses) {
       // Buses can still add areas that have no station.
-      return;
-    }
-    if (
-      current !== revision ||
-      !state.home ||
-      getHomeHex(state.home) !== h3Index
-    ) {
       return;
     }
     setState({ homeDetails });
@@ -1790,6 +1819,10 @@ function bootstrap(): void {
     if (patch.explanation === null) {
       selectedExplanationRevision = null;
     }
+    const opened =
+      (patch.explanation &&
+        patch.explanation.h3Index !== state.explanation?.h3Index) ||
+      (patch.comparisonOpen && !state.comparisonOpen);
     state = { ...state, ...patch };
     // Compare home and each area only when both use the same settings.
     if ("cells" in patch) state = { ...state, homeDetails: undefined };
@@ -1827,6 +1860,7 @@ function bootstrap(): void {
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
       writeUrlState(state);
     }
+    if (opened) void refreshHome();
   }
 
   /** Return whether a limit or ranking still waits for the totals. */
@@ -2198,6 +2232,7 @@ function bootstrap(): void {
       pendingSelectionFocus = null;
     }
     const current = ++revision;
+    homeRequest = "";
     isochroneInFlight = true;
     comparisonExplainSeq += 1;
     activeSelectedExplainSeq = null;

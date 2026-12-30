@@ -126,21 +126,6 @@ export interface InitAck {
   readonly notice?: string;
 }
 
-interface ExplainParams {
-  readonly h3Index: string;
-  readonly mode: ReliabilityMode;
-  readonly trip: WeekdayTrip;
-  readonly pinA: PinInput;
-  readonly pinB: PinInput | null;
-  readonly morningArriveMins?: number;
-  readonly eveningDepartMins?: number;
-  readonly accessMode?: AccessMode;
-  readonly maxAccessMins?: number;
-  readonly maxChanges: MaxChanges;
-  readonly includeBuses?: boolean;
-  readonly quickTripPlaces?: readonly PinInput[];
-}
-
 /**
  * Typed Promise wrapper around the routing Web Worker with latest-wins
  * sequencing for isochrone and hex explanation requests.
@@ -233,12 +218,22 @@ export class RouterWorkerClient {
     return promise;
   }
 
-  public explainHex(
-    params: ExplainParams,
-    sequencer = this.explainSeq,
-  ): Promise<HexExplanation> {
+  public explainHex(params: {
+    readonly h3Index: string;
+    readonly mode: ReliabilityMode;
+    readonly trip: WeekdayTrip;
+    readonly pinA: PinInput;
+    readonly pinB: PinInput | null;
+    readonly morningArriveMins?: number;
+    readonly eveningDepartMins?: number;
+    readonly accessMode?: AccessMode;
+    readonly maxAccessMins?: number;
+    readonly maxChanges: MaxChanges;
+    readonly includeBuses?: boolean;
+    readonly quickTripPlaces?: readonly PinInput[];
+  }): Promise<HexExplanation> {
     const requestId = this.allocateId();
-    const promise = sequencer.enqueue(requestId);
+    const promise = this.explainSeq.enqueue(requestId);
     this.worker.postMessage({
       type: "EXPLAIN_HEX",
       requestId,
@@ -247,9 +242,24 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Return whether the worker still owes an answer. */
+  public isBusy(): boolean {
+    return [
+      this.isochroneSeq,
+      this.explainSeq,
+      this.quickTripsSeq,
+      this.areaTravelSeq,
+    ].some((sequencer) => sequencer.pendingCount() > 0);
+  }
+
   /** Explain home without cancelling an area that is being opened. */
-  public explainHome(params: ExplainParams): Promise<HexExplanation> {
-    return this.explainHex(params, this.homeSeq);
+  public explainHome(
+    params: Parameters<RouterWorkerClient["explainHex"]>[0],
+  ): Promise<HexExplanation> {
+    const requestId = this.allocateId();
+    const promise = this.homeSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "EXPLAIN_HEX", requestId, ...params });
+    return promise;
   }
 
   /** Time quick trips for areas whose workplace routes are already known. */

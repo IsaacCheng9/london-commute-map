@@ -244,7 +244,7 @@ describe("getHomeGaps", () => {
     expect(line(homeAt(hexA))).toBe("Your current home is in this area");
     expect(line(hatfield)).toBe("Comparing with home\u2026");
     expect(line(hatfield, "off-map")).toBe(
-      "Can't compare with home: the map has no station near Hatfield",
+      "Can't compare with home: the map has no station near it",
     );
     expect(line(hatfield, "failed")).toContain("didn't load");
   });
@@ -253,7 +253,7 @@ describe("getHomeGaps", () => {
     const typical = (at: CurrentHome) =>
       describeHome(area, { home: at, homeDetails: home }, settings)?.typical;
     expect(typical(homeAt(hexB))).toBe(
-      "Home uses typical 1-bed costs near Mum's flat",
+      "Home uses typical 1-bed costs for its area",
     );
     expect(typical(homeAt(hexB, 0))).toBeUndefined();
   });
@@ -264,6 +264,7 @@ describe("current home in the app", () => {
   const added: [string, EventListenerOrEventListenerObject][] = [];
   const fetchMock = vi.fn<() => Promise<Response>>();
   let port: EventTarget;
+  let editReply: (reply: WorkerResponse) => WorkerResponse | null;
 
   const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
     document.querySelector<T>(selector)!;
@@ -271,12 +272,20 @@ describe("current home in the app", () => {
   const cost = () => el<HTMLInputElement>(".current-home input");
   const types = (seen: readonly WorkerRequest[]) => seen.map(({ type }) => type);
 
-  /** Answer everything the app asks for, and return the requests. */
-  async function answerAll(): Promise<WorkerRequest[]> {
+  /** Send a reply to the app, unless a test holds it back. */
+  function reply(answer: WorkerResponse): void {
+    const data = editReply(answer);
+    if (data) port.dispatchEvent(new MessageEvent("message", { data }));
+  }
+
+  /**
+   * Answer everything the app asks for, and return the requests. Then let
+   * its timers run, because it asks for home a moment after the rest.
+   */
+  async function answerAll(wait = true): Promise<WorkerRequest[]> {
     const seen: WorkerRequest[] = [];
     const handle = createRouterWorkerHandler({
-      postMessage: (data: WorkerResponse) =>
-        void port.dispatchEvent(new MessageEvent("message", { data })),
+      postMessage: reply,
       demoEngine: engine,
     });
     while (requests.length > 0) {
@@ -284,6 +293,7 @@ describe("current home in the app", () => {
       seen.push(request);
       await handle(request);
       for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      if (wait && requests.length === 0) await vi.advanceTimersByTimeAsync(300);
     }
     return seen;
   }
@@ -296,13 +306,33 @@ describe("current home in the app", () => {
     return seen;
   }
 
-  async function openArea(h3Index: string) {
+  function clickArea(h3Index: string) {
     clickedHex = h3Index;
     mapListeners.get("click")!({
       point: { x: 1, y: 1 },
       lngLat: { lat: 51.5, lng: -0.1 },
     });
+  }
+
+  async function openArea(h3Index: string) {
+    clickArea(h3Index);
     return answerAll();
+  }
+
+  /** Change a setting that needs a new map. */
+  function setAccess(mins: number) {
+    const slider = el<HTMLInputElement>("#max-access-slider");
+    slider.value = String(mins);
+    slider.dispatchEvent(new Event("input"));
+  }
+
+  async function searchFor(text: string) {
+    el(".current-home .pin-drop-btn").click();
+    const input = el<HTMLInputElement>(".search-input");
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
+    el(".search-result__main").click();
   }
 
   function typeCost(text: string) {
@@ -311,8 +341,10 @@ describe("current home in the app", () => {
   }
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.resetModules();
     requests.length = 0;
+    editReply = (data) => data;
     fetchMock.mockReset().mockRejectedValue(new TypeError("Offline"));
     port = Object.assign(new EventTarget(), {
       postMessage: (message: WorkerRequest) => requests.push(message),
@@ -340,6 +372,7 @@ describe("current home in the app", () => {
 
   afterEach(() => {
     window.dispatchEvent(new Event("pagehide"));
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     for (const [type, listener] of added.splice(0)) {
@@ -361,6 +394,7 @@ describe("current home in the app", () => {
     expect(button.hidden).toBe(true);
     expect(document.activeElement).toBe(el(".home-line .home-link"));
     expect(getHomeHex(readCurrentHome()!)).toBe(hexB);
+    await vi.advanceTimersByTimeAsync(300);
     expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
 
     // Opening another area asks for that area only.
@@ -466,6 +500,7 @@ describe("current home in the app", () => {
   it("ignores details of a home that was removed while loading", async () => {
     await start(`?hex=${hexB}`);
     el(".home-link--set").click();
+    await vi.advanceTimersByTimeAsync(300);
     expect(requests).toHaveLength(1);
     el(".current-home .saved-searches-item__delete").click();
     await answerAll();
@@ -483,15 +518,11 @@ describe("current home in the app", () => {
       }),
     );
     el(".home-link--set").click();
+    await vi.advanceTimersByTimeAsync(300);
     // Move home off the map while the first home is still loading.
-    el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
-    input.value = "AL2 1AA";
-    input.dispatchEvent(new Event("input"));
-    await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
-    el(".search-result__main").click();
+    await searchFor("AL2 1AA");
     const message =
-      "Can't compare with home: the map has no station near AL2 1AA";
+      "Can't compare with home: the map has no station near it";
     expect(line()).toBe(message);
     expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
     expect(line()).toBe(message);
@@ -502,7 +533,7 @@ describe("current home in the app", () => {
     store({ ...hatfield, lat: 51.72, lng: -0.33, label: "Farm" });
     await start(`?hex=${hexA}`);
     expect(line()).toBe(
-      "Can't compare with home: the map has no station near Farm",
+      "Can't compare with home: the map has no station near it",
     );
     expect(el(".current-home .snap-caption").textContent).toContain(
       "no station near here",
@@ -516,6 +547,7 @@ describe("current home in the app", () => {
     el(".comparison-col__select").click();
     await answerAll();
     el(".home-link--set").click();
+    await vi.advanceTimersByTimeAsync(300);
     await answerAll();
     expect(document.querySelectorAll('tr[data-metric="home"]')).toHaveLength(1);
     expect(row().children[1]!.textContent).toBe("Your home");
@@ -530,5 +562,233 @@ describe("current home in the app", () => {
     el(".home-line .home-link").click();
     expect(el(".control-panel--expanded")).not.toBeNull();
     expect(document.activeElement).toBe(cost());
+  });
+
+  it("asks for home only while an area or the comparison is open", async () => {
+    store(homeAt(hexB));
+    expect(types(await start())).toEqual(["INIT", "COMPUTE_ISOCHRONE"]);
+    setAccess(20);
+    expect(types(await answerAll())).toEqual(["COMPUTE_ISOCHRONE"]);
+    const seen = await openArea(hexA);
+    expect(seen.map((r) => "h3Index" in r && r.h3Index)).toEqual([hexA, hexB]);
+    expect(line()).toMatch(/than home|as home/);
+  });
+
+  it("asks for home once when its cost changes while it loads", async () => {
+    store(homeAt(hexB));
+    await start();
+    clickArea(hexA);
+    await answerAll(false);
+    await vi.advanceTimersByTimeAsync(300);
+    typeCost("900");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(requests).toMatchObject([{ h3Index: hexB }]);
+    await answerAll();
+    expect(line()).toMatch(/than home|as home/);
+  });
+
+  it("forgets about home when its area closes before the next map", async () => {
+    store(homeAt(hexB));
+    await start();
+    clickArea(hexA);
+    await answerAll(false);
+    el(".inspector-card__close").click();
+    setAccess(20);
+    expect(types(await answerAll())).toEqual(["COMPUTE_ISOCHRONE"]);
+  });
+
+  it("asks for home when the comparison opens", async () => {
+    window.matchMedia = (query) => matchWidth(query, 390);
+    store(homeAt(hexB));
+    const before = await start(`?cmp=${hexA}`);
+    expect(JSON.stringify(before)).not.toContain(hexB);
+    el("[data-mobile-chip=compare]").click();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
+    expect(el('tr[data-metric="home"]').textContent).toMatch(/commute|min/);
+  });
+
+  it("lets the next step of a slider go before home", async () => {
+    store(homeAt(hexB));
+    await start(`?hex=${hexA}`);
+    const seen: WorkerRequest[] = [];
+    for (const mins of [20, 25, 30]) {
+      setAccess(mins);
+      seen.push(...(await answerAll(false)));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    // Every step shows its map and the open area, without waiting for home.
+    expect(types(seen)).toEqual(
+      [1, 2, 3].flatMap(() => ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"]),
+    );
+    expect(JSON.stringify(seen)).not.toContain(hexB);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(requests).toMatchObject([{ h3Index: hexB, maxAccessMins: 30 }]);
+    await answerAll();
+    expect(line()).toMatch(/than home|as home/);
+  });
+
+  it("lets an open area's quick trips finish before asking for home", async () => {
+    store(homeAt(hexB));
+    await start();
+    let held: WorkerResponse | undefined;
+    editReply = (data) => {
+      if (data.type === "QUICK_TRIPS_RESULT") held = data;
+      if (data.type !== "EXPLAIN_RESULT") return held === data ? null : data;
+      const { quickTrips: _, ...explanation } = data.explanation;
+      return {
+        ...data,
+        explanation: { ...explanation, quickTripsStatus: "timing" },
+      };
+    };
+    expect(types(await openArea(hexA))).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
+    // They can keep the worker busy for seconds, and a slider must not wait
+    // for home as well.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(requests).toEqual([]);
+    editReply = (data) => data;
+    reply(held!);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(requests).toMatchObject([{ type: "EXPLAIN_HEX", h3Index: hexB }]);
+  });
+
+  it("refuses a home that is too far away", async () => {
+    store(homeAt(hexB, 700));
+    await start();
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        status: 200,
+        result: { postcode: "M1 1AE", latitude: 53.48, longitude: -2.23 },
+      }),
+    );
+    await searchFor("M1 1AE");
+    expect(el(".search-feedback").textContent).toBe(
+      "M1 1AE is too far from London to compare.",
+    );
+    expect(readCurrentHome()).toEqual(homeAt(hexB, 700));
+    expect(el(".current-home strong").textContent).toBe("Mum's flat");
+  });
+
+  it("says when home's details fail, then tries again", async () => {
+    store(homeAt(hexB));
+    let failing = true;
+    let asked = 0;
+    editReply = (data) => {
+      if (data.type !== "EXPLAIN_RESULT" || data.explanation.h3Index !== hexB) {
+        return data;
+      }
+      asked += 1;
+      const { requestId } = data;
+      return failing ? { type: "ERROR", requestId, message: "Broken" } : data;
+    };
+    await start(`?hex=${hexA}`);
+    const failed = "Can't compare with home: its details didn't load";
+    expect(line()).toBe(failed);
+    expect(asked).toBe(1);
+
+    // Editing home tries again, and so does opening another area.
+    typeCost("900");
+    await vi.advanceTimersByTimeAsync(300);
+    await answerAll();
+    expect(asked).toBe(2);
+    expect(line()).toBe(failed);
+    failing = false;
+    await openArea(engine.getStationHex("victoria")!);
+    expect(asked).toBe(3);
+    expect(line()).toMatch(/than home|as home/);
+  });
+
+  it.each([
+    [true, /than home|as home/],
+    [false, /no station near it/],
+  ])("waits for buses (available: %s) to place home", async (ok, expected) => {
+    store(homeAt(hexB));
+    let ready = false;
+    editReply = (data) => {
+      if (data.type === "INIT_READY") return { ...data, hasBuses: true };
+      if (data.type !== "ISOCHRONE_RESULT" || ready) return data;
+      const cells = data.payload.cells.filter((c) => c.h3Index !== hexB);
+      return { ...data, payload: { ...data.payload, cells } };
+    };
+    const seen = await start(`?hex=${hexA}`);
+    const note = () => el(".current-home .snap-caption").textContent;
+    expect(line()).toBe("Comparing with home\u2026");
+    expect(note()).not.toContain("no station");
+    expect(JSON.stringify(seen)).not.toContain(hexB);
+
+    ready = ok;
+    reply({ type: "BUSES_READY", available: ok });
+    await answerAll();
+    expect(line()).toMatch(expected);
+    expect(note()?.includes("no station")).toBe(!ok);
+  });
+
+  it("follows new office days and railcards at once", async () => {
+    store(homeAt(hexB, 0));
+    await start(`?hex=${hexA}`);
+    const choose = async (index: number, value: string) => {
+      const before = line();
+      const menu = document.querySelectorAll<HTMLSelectElement>(
+        "#inspector-card select",
+      )[index]!;
+      menu.value = value;
+      menu.dispatchEvent(new Event("change"));
+      expect(line(), value).toMatch(/a month (more|less)/);
+      expect(line(), value).not.toBe(before);
+    };
+    await choose(0, "1");
+    await choose(0, "5");
+    await choose(1, "disabled");
+    expect(requests).toEqual([]);
+  });
+
+  it("still sets home after the search box is cleared", async () => {
+    await start();
+    el(".current-home .pin-drop-btn").click();
+    const input = el<HTMLInputElement>(".search-input");
+    input.value = "Strat";
+    input.dispatchEvent(new Event("input"));
+    el(".search-clear").click();
+    expect(input.placeholder).toBe("Search for your current home...");
+    input.value = "Victoria";
+    input.dispatchEvent(new Event("input"));
+    el(".search-result__main").click();
+    expect(readCurrentHome()?.label).toBe("Victoria");
+    expect(window.location.search).toBe("");
+  });
+
+  it("follows another tab that changes or removes home", async () => {
+    store(homeAt(hexB, 700));
+    await start(`?hex=${hexA}`);
+    const changeElsewhere = (home: CurrentHome | null, key: string | null) => {
+      if (home) store(home);
+      else localStorage.removeItem(CURRENT_HOME_STORAGE_KEY);
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    };
+    const before = line();
+    changeElsewhere(homeAt(hexB, 1700), CURRENT_HOME_STORAGE_KEY);
+    expect(cost().value).toBe("1,700");
+    expect(line()).not.toBe(before);
+
+    for (const key of [CURRENT_HOME_STORAGE_KEY, null]) {
+      changeElsewhere(homeAt(hexB, 700), CURRENT_HOME_STORAGE_KEY);
+      expect(el(".home-line").hidden).toBe(false);
+      changeElsewhere(null, key);
+      expect(el(".home-line").hidden).toBe(true);
+      // Editing the cost here must not bring the removed home back.
+      typeCost("650");
+      expect(localStorage.getItem(CURRENT_HOME_STORAGE_KEY)).toBeNull();
+    }
+  });
+
+  it("does not name home after the workplace when the route is a walk", async () => {
+    const office = engine.getStationHex("kings_cross")!;
+    await start(`?hex=${office}`);
+    expect(el(".inspector-card__meta").textContent).toContain("direct walk");
+    const station = el(".inspector-card__title").textContent;
+    const [borough] = el(".inspector-card__area").textContent!.split(" \u00b7 ");
+    el(".home-link--set").click();
+    expect(readCurrentHome()?.label).toBe(borough);
+    expect(borough).not.toBe(station);
   });
 });

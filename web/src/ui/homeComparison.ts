@@ -141,7 +141,10 @@ function cannotCompare(reason: string): HomeText {
   return { line: `${text} with home: ${reason}`, text, sub: reason };
 }
 
-/** Compare an area with home, or say why that is not possible yet. */
+/**
+ * Compare an area with home, or say why that is not possible yet. Leave out
+ * home's name, which can be an address, because these words can be printed.
+ */
 export function describeHome(
   area: HexExplanation,
   { home, homeDetails }: HomeView,
@@ -156,7 +159,7 @@ export function describeHome(
   }
   if (homeDetails === "failed") return cannotCompare("its details didn't load");
   if (homeDetails === "off-map") {
-    return cannotCompare(`the map has no station near ${home.label}`);
+    return cannotCompare("the map has no station near it");
   }
   const gaps = getHomeGaps(area, homeDetails, home.housingGbp, settings);
   const beds =
@@ -166,7 +169,7 @@ export function describeHome(
   return {
     ...describeHomeGaps(gaps),
     ...(home.housingGbp === null && typeof gaps.gbp === "number"
-      ? { typical: `Home uses ${beds} costs near ${home.label}` }
+      ? { typical: `Home uses ${beds} costs for its area` }
       : {}),
   };
 }
