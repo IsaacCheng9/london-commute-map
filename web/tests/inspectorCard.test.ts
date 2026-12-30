@@ -52,7 +52,6 @@ function makeExplanation(
     scheduledMins: 32,
     p50Mins: 35,
     p90Mins: 44,
-    satLateMins: 58,
     medianRentGbp: 1850,
     medianRent1BedGbp: 1450,
     medianRent2BedGbp: 1950,
@@ -112,14 +111,6 @@ describe("HexInspectorCard access mode copy", () => {
     expect(eveningRows.at(-1)).toContain("Cycle home from Hatfield");
     expect(eveningRows.at(-1)).not.toContain("Cycle 6 min");
 
-    card.render(exp, "sat_late", "morning", PIN_A, null, "wasm");
-    expect(container.querySelector(".inspector-card__meta")?.textContent).toContain(
-      "6 min cycle home",
-    );
-    const satRows = Array.from(container.querySelectorAll(".leg-item")).map(
-      (node) => node.textContent ?? "",
-    );
-    expect(satRows.at(-1)).toContain("Cycle home from Hatfield");
   });
 
   it("keeps walk access labels unchanged for outbound, homebound, and direct walk-only routes", () => {
@@ -481,23 +472,6 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(eveningRows[0]).toContain("2 min");
     expect(eveningRows[0]).not.toContain("Canary Wharf");
     expect(eveningRows[0]).not.toContain("8 min");
-
-    // Saturday homebound: same winning bus stop and walk time.
-    card.render(
-      busWinnerExp,
-      "sat_late",
-      "morning",
-      customOfficePin,
-      null,
-      "wasm",
-    );
-    const satRows = Array.from(container.querySelectorAll(".leg-item")).map(
-      (node) => node.textContent ?? "",
-    );
-    expect(satRows[0]).toContain("Walk to Westferry Road (Bus)");
-    expect(satRows[0]).toContain("2 min");
-    expect(satRows[0]).not.toContain("Canary Wharf");
-    expect(satRows[0]).not.toContain("8 min");
 
     // Couple mode: Pin B also uses pinBOfficeStationName / pinBOfficeWalkMins.
     const coupleBusExp = makeExplanation({
@@ -1168,34 +1142,6 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
         degradationDriver: "Victoria line delays drive P90 risk.",
       }),
       "p90",
-      "morning",
-      PIN_A,
-      null,
-      "wasm",
-    );
-    expect(container.querySelector(".inspector-driver__note")).toBeNull();
-
-    // Saturday late mode compares Sat legs against weekday spread -> suppressed.
-    card.render(
-      makeExplanation({
-        scheduledMins: 21,
-        p50Mins: 24,
-        p90Mins: 28,
-        satLateMins: 40,
-        legs: [
-          {
-            routeName: "Metropolitan line",
-            mode: "tube",
-            fromStop: "Baker Street",
-            toStop: "King's Cross St. Pancras",
-            durationMins: 3,
-            cancelRatePct: 4.5,
-            p90DelayMins: 15,
-          },
-        ],
-        degradationDriver: "Metropolitan line delays drive P90 risk.",
-      }),
-      "sat_late",
       "morning",
       PIN_A,
       null,

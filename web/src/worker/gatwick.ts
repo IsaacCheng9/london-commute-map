@@ -1,7 +1,6 @@
 import { estimateDirectWalkMins } from "./directWalk";
 import {
   formatReliabilityLabel,
-  getQuickTripMode,
   type PinInput,
   type ReliabilityMode,
 } from "./types";
@@ -71,13 +70,12 @@ export const GATWICK_GATEWAYS: readonly Gateway[] = [
 
 /** Explain the Gatwick estimate in the view it is shown in. */
 export function gatwickNote(mode: ReliabilityMode): string {
-  const shown = getQuickTripMode(mode);
-  const wait = shown === "p90" ? "the longest usual wait" : "an average wait";
+  const wait = mode === "p90" ? "the longest usual wait" : "an average wait";
   const delays =
-    shown === "scheduled"
+    mode === "scheduled"
       ? ""
       : " It doesn't include delays to the Gatwick train.";
-  return `Gatwick is an estimate: the ${formatReliabilityLabel(shown)} journey to Victoria, London Bridge or East Croydon, plus time to change, ${wait} and a direct train to Gatwick Airport station.${delays}`;
+  return `Gatwick is an estimate: the ${formatReliabilityLabel(mode)} journey to Victoria, London Bridge or East Croydon, plus time to change, ${wait} and a direct train to Gatwick Airport station.${delays}`;
 }
 
 const NORTH_TERMINAL = { lat: 51.1618, lng: -0.1773 };

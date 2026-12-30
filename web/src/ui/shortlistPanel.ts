@@ -120,7 +120,6 @@ export interface ShortlistPanelHandlers {
 export interface ShortlistPanelViewState {
   readonly cells: readonly HexCommuteCell[];
   readonly mode: ReliabilityMode;
-  readonly satLateDepartMins: number;
   readonly maxCutoffMins: number;
   readonly maxChanges: MaxChanges;
   readonly maxRentGbp: number | null;
@@ -1053,7 +1052,7 @@ export class ShortlistPanel {
       secondWorkplaceLabel: view.coupleMode
         ? view.secondWorkplaceLabel
         : undefined,
-      modeLabel: formatReliabilityLabel(view.mode, view),
+      modeLabel: formatReliabilityLabel(view.mode),
       rentBedroomsLabel: formatRentBedroomShortLabel(view.rentBedrooms),
       sortLabel,
       officeDays: view.officeDays,

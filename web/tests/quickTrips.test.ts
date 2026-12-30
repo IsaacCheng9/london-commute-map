@@ -481,22 +481,14 @@ describe("quick trips in the app", () => {
     await start(`${search}&hex=${hexB}&cmp=${hexB},${hexA}`);
     const { times } = engine.quickCheckTrips(hexB, "walk", 30, [mum]).places![0]!;
     expect(new Set(Object.values(times)).size).toBe(3);
-    for (const [mode, label, mins] of [
-      ["p50", "P50", times.p50Mins],
-      ["scheduled", "Scheduled", times.scheduledMins],
-      ["p90", "P90", times.p90Mins],
-      // Late Saturday has no delay figures, so it shows the timetable.
-      ["sat_late", "Scheduled", times.scheduledMins],
+    for (const [label, mins] of [
+      ["P50", times.p50Mins],
+      ["Scheduled", times.scheduledMins],
+      ["P90", times.p90Mins],
     ] as const) {
-      if (mode === "sat_late") {
-        const trip = el<HTMLSelectElement>("#trip-select");
-        trip.value = mode;
-        trip.dispatchEvent(new Event("change"));
-      } else {
-        all(".horizon-pill")
-          .find((pill) => pill.textContent === label)!
-          .click();
-      }
+      all(".horizon-pill")
+        .find((pill) => pill.textContent === label)!
+        .click();
       expect(await answerAll()).not.toContain("QUICK_TRIPS");
       expect(el('[data-section="quick-trips"] h3').textContent).toBe(
         `Quick Trips (${label})`,
@@ -569,7 +561,6 @@ describe("quick trips in the app", () => {
       trip: "evening",
       morningArriveMins: 450,
       eveningDepartMins: 1170,
-      satLateDepartMins: 1350,
       maxCutoffMins: 75,
       accessMode: "cycle",
       maxAccessMins: 15,

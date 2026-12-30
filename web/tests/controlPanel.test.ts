@@ -32,7 +32,6 @@ function makeHandlers(): ControlPanelHandlers & {
     onTripChange: vi.fn(),
     onMorningArriveChange: vi.fn(),
     onEveningDepartChange: vi.fn(),
-    onSatLateDepartChange: vi.fn(),
     onCutoffChange: vi.fn(),
     onAccessModeChange: vi.fn(),
     onMaxAccessMinsChange: vi.fn(),
@@ -309,22 +308,6 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     panel.update({ ...state, mode: "p50", maxCutoffMins: 35 }, EMPTY_SUMMARY);
     expect(summaryEl.textContent).toBe("King's Cross \u00b7 P50 \u00b7 35m");
-
-    panel.update(
-      { ...state, mode: "sat_late", satLateDepartMins: 1410, maxCutoffMins: 50 },
-      EMPTY_SUMMARY,
-    );
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Sat 23:30 \u00b7 50m",
-    );
-
-    panel.update(
-      { ...state, mode: "sat_late", satLateDepartMins: 1440, maxCutoffMins: 50 },
-      EMPTY_SUMMARY,
-    );
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Sat 00:00 \u00b7 50m",
-    );
 
     panel.update(
       { ...state, coupleMode: true, mode: "p90", maxCutoffMins: 45 },
@@ -1288,7 +1271,6 @@ describe("ControlPanel mobile bottom sheet", () => {
             scheduledMins: 24,
             p50Mins: 26,
             p90Mins: 32,
-            satLateMins: 38,
             medianRentGbp: 2100,
             medianPriceKGbp: 550,
           },
@@ -1356,7 +1338,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(narrowBlock).toMatch(/\.reach-strip\s*\{[^}]*flex-wrap\s*:\s*wrap/);
   });
 
-  it("renders a compact inline trip selector alongside the time picker with the Saturday trip always available", () => {
+  it("renders a compact inline trip selector alongside the time picker", () => {
     const { container, handlers, panel, state } = createPanel();
 
     // Redundant horizon range slider is removed; 3 horizon pills remain.
@@ -1380,14 +1362,12 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(tripSelect.parentElement).toBe(timeSelect.parentElement);
     expect(tripSelect.disabled).toBe(false);
     expect(tripSelect.value).toBe("morning");
-    const options = () =>
-      [...tripSelect.options].map((o) => [o.value, o.textContent]);
-    const allTrips = [
+    expect(
+      [...tripSelect.options].map((o) => [o.value, o.textContent]),
+    ).toEqual([
       ["morning", "To work (arrive)"],
       ["evening", "Home (leave)"],
-      ["sat_late", "Home late on Saturday"],
-    ];
-    expect(options()).toEqual(allTrips);
+    ]);
     expect(timeSelect.getAttribute("aria-label")).toBe("Arrive by");
 
     // Switching trip via compact select invokes onTripChange.
@@ -1399,29 +1379,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(tripSelect.value).toBe("evening");
     expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
 
-    // Choosing Saturday changes the mode, not the weekday trip.
-    tripSelect.value = "sat_late";
-    tripSelect.dispatchEvent(new Event("change"));
-    expect(handlers.onModeChange).toHaveBeenCalledWith("sat_late");
-    expect(handlers.onTripChange).toHaveBeenCalledTimes(1);
-
-    panel.update(
-      { ...state, mode: "sat_late", trip: "evening" },
-      EMPTY_SUMMARY,
-    );
-    expect(tripSelect.disabled).toBe(false);
-    expect(tripSelect.value).toBe("sat_late");
-    expect(options()).toEqual(allTrips);
-    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
-    expect(timeSelect.value).toBe("1410");
-    expect(pills.map((pill) => pill.disabled)).toEqual([false, true, true]);
-    expect(pills[0]!.classList.contains("is-active")).toBe(true);
-
-    // Returning to P90 restores the previous trip selection and every button.
-    panel.update({ ...state, mode: "p90", trip: "evening" }, EMPTY_SUMMARY);
-    expect(tripSelect.value).toBe("evening");
-    expect(options()).toEqual(allTrips);
-    expect(pills.map((pill) => pill.disabled)).toEqual([false, false, false]);
     expect(pills[2]!.classList.contains("is-active")).toBe(true);
   });
 

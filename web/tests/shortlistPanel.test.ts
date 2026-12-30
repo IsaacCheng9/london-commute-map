@@ -28,7 +28,6 @@ function makeCell(
     scheduledMins: 30,
     p50Mins: 34,
     p90Mins: 40,
-    satLateMins: 52,
     medianRentGbp: 2100,
     medianRent1BedGbp: 1750,
     medianRent2BedGbp: 2300,
@@ -47,7 +46,6 @@ function makeViewState(
   return {
     cells: [],
     mode: "p90",
-    satLateDepartMins: 1410,
     maxCutoffMins: 60,
     maxChanges: null,
     maxRentGbp: null,

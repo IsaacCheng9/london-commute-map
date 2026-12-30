@@ -32,7 +32,6 @@ function makeExplanation(
     scheduledMins: 32,
     p50Mins: 35,
     p90Mins: 44,
-    satLateMins: 58,
     medianRentGbp: 1850,
     medianRent1BedGbp: 1450,
     medianRent2BedGbp: 1950,
@@ -67,7 +66,6 @@ function makeViewState(
         scheduledMins: 32,
         p50Mins: 35,
         p90Mins: 44,
-        satLateMins: 58,
         medianRent1BedGbp: 1450,
         medianRent2BedGbp: 1950,
         medianPriceKGbp: 420,
@@ -80,7 +78,6 @@ function makeViewState(
         scheduledMins: 18,
         p50Mins: 21,
         p90Mins: 26,
-        satLateMins: 31,
         medianRent1BedGbp: 1900,
         medianRent2BedGbp: 2450,
         medianPriceKGbp: 1050,
@@ -333,7 +330,6 @@ describe("ComparisonPanel", () => {
         scheduledMins: 32,
         p50Mins: 35,
         p90Mins: 44,
-        satLateMins: 58,
         medianRentGbp: 1850,
         medianRent1BedGbp: 1450,
         medianPriceKGbp: 420,
@@ -345,7 +341,6 @@ describe("ComparisonPanel", () => {
         scheduledMins: 18,
         p50Mins: 21,
         p90Mins: 26,
-        satLateMins: 31,
         medianRentGbp: 2300,
         medianRent1BedGbp: 1900,
         medianPriceKGbp: 610,
@@ -357,7 +352,6 @@ describe("ComparisonPanel", () => {
         scheduledMins: 24,
         p50Mins: 27,
         p90Mins: 34,
-        satLateMins: null,
         medianRentGbp: 2100,
         medianRent1BedGbp: 1650,
         medianPriceKGbp: 530,
@@ -406,7 +400,6 @@ describe("ComparisonPanel", () => {
           [HEX_C]: makeExplanation(HEX_C, {
             bestStationName: "Brixton",
             p90Mins: 34,
-            satLateMins: null,
             crime: undefined,
           }),
         },
@@ -525,7 +518,6 @@ describe("ComparisonPanel", () => {
         scheduledMins: 22,
         p50Mins: 22,
         p90Mins: 22,
-        satLateMins: 22,
         medianRentGbp: 2600,
         medianRent1BedGbp: 2300,
         medianPriceKGbp: 780,
@@ -535,7 +527,6 @@ describe("ComparisonPanel", () => {
         scheduledMins: 16,
         p50Mins: 16,
         p90Mins: 16,
-        satLateMins: 16,
         medianRentGbp: 2800,
         medianRent1BedGbp: 2500,
         medianPriceKGbp: 820,
@@ -557,7 +548,6 @@ describe("ComparisonPanel", () => {
             scheduledMins: 22,
             p50Mins: 22,
             p90Mins: 22,
-            satLateMins: 22,
             pinAStationName: "Farringdon",
             pinAWalkMins: 4,
             pinAAccessMode: "walk",
@@ -642,7 +632,7 @@ describe("ComparisonPanel", () => {
         loading: true,
       }),
     );
-    for (const metric of ["scheduled", "p50", "p90", "sat_late", "rent", "price", "access"]) {
+    for (const metric of ["scheduled", "p50", "p90", "rent", "price", "access"]) {
       const cells = [...root.querySelectorAll(`tr[data-metric="${metric}"] td .comparison-cell__value`)];
       expect(cells.map((node) => node.textContent)).toEqual(["\u2026", "\u2026"]);
       expect(cells.every((node) => node.classList.contains("is-muted"))).toBe(true);
@@ -657,7 +647,7 @@ describe("ComparisonPanel", () => {
         loading: false,
       }),
     );
-    for (const metric of ["scheduled", "p50", "p90", "sat_late", "rent", "price", "access"]) {
+    for (const metric of ["scheduled", "p50", "p90", "rent", "price", "access"]) {
       const cells = [...root.querySelectorAll(`tr[data-metric="${metric}"] td .comparison-cell__value`)];
       expect(cells.map((node) => node.textContent)).toEqual([
         "Unavailable",
@@ -1469,7 +1459,7 @@ describe("ComparisonPanel explanations", () => {
     const metrics = [...root.querySelectorAll("tbody")].map((group) =>
       [...group.rows].map((row) => row.dataset.metric),
     );
-    expect(metrics[0]).toEqual(["scheduled", "p50", "p90", "sat_late"]);
+    expect(metrics[0]).toEqual(["scheduled", "p50", "p90"]);
     expect(metrics[1]).toEqual(
       expect.arrayContaining(["rent", "est-total", "travel", "price"]),
     );

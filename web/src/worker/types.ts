@@ -3,7 +3,7 @@ import type { TransitNetworkOverlay } from "./transitNetwork";
 
 export type { TransitNetworkOverlay } from "./transitNetwork";
 
-export type ReliabilityMode = "scheduled" | "p50" | "p90" | "sat_late";
+export type ReliabilityMode = "scheduled" | "p50" | "p90";
 
 export type EngineSource = "wasm" | "demo";
 
@@ -21,10 +21,9 @@ export const RELIABILITY_MODES: readonly ReliabilityMode[] = [
   "scheduled",
   "p50",
   "p90",
-  "sat_late",
 ] as const;
 
-/** Weekday trip to show. Saturday night always shows the trip home. */
+/** Weekday trip to show. */
 export type WeekdayTrip = "morning" | "evening";
 
 export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
@@ -154,13 +153,11 @@ export function getRentForBand(
 export interface CommuteTimes {
   readonly morningArriveMins: number;
   readonly eveningDepartMins: number;
-  readonly satLateDepartMins: number;
 }
 
 export const DEFAULT_COMMUTE_TIMES: CommuteTimes = {
   morningArriveMins: 540,
   eveningDepartMins: 1050,
-  satLateDepartMins: 1410,
 };
 
 function buildTimeOptions(
@@ -189,13 +186,6 @@ export const EVENING_DEPART_OPTIONS: readonly number[] = buildTimeOptions(
   15,
 );
 
-/** Saturday late departure options: 22:30 to 00:30 in 30-minute steps. */
-export const SAT_LATE_DEPART_OPTIONS: readonly number[] = buildTimeOptions(
-  1350,
-  1470,
-  30,
-);
-
 /** Fill any omitted commute times with their defaults. */
 export function resolveCommuteTimes(
   times?: Partial<CommuteTimes>,
@@ -205,8 +195,6 @@ export function resolveCommuteTimes(
       times?.morningArriveMins ?? DEFAULT_COMMUTE_TIMES.morningArriveMins,
     eveningDepartMins:
       times?.eveningDepartMins ?? DEFAULT_COMMUTE_TIMES.eveningDepartMins,
-    satLateDepartMins:
-      times?.satLateDepartMins ?? DEFAULT_COMMUTE_TIMES.satLateDepartMins,
   };
 }
 
@@ -218,11 +206,8 @@ export function formatClockMins(mins: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/** Format the reliability horizon label using the configured Saturday clock time. */
-export function formatReliabilityLabel(
-  mode: ReliabilityMode,
-  times?: Partial<CommuteTimes>,
-): string {
+/** Format the reliability horizon label. */
+export function formatReliabilityLabel(mode: ReliabilityMode): string {
   switch (mode) {
     case "scheduled":
       return "Scheduled";
@@ -230,24 +215,12 @@ export function formatReliabilityLabel(
       return "P50";
     case "p90":
       return "P90";
-    case "sat_late": {
-      const resolved = resolveCommuteTimes(times);
-      return `Sat ${formatClockMins(resolved.satLateDepartMins)}`;
-    }
   }
 }
 
 /** Return whether the trip starts at the office and ends at home. */
-export function isHomebound(mode: ReliabilityMode, trip: WeekdayTrip): boolean {
-  return mode === "sat_late" || trip === "evening";
-}
-
-/** Return the weekday trip used for the scheduled baseline and weekday horizons. */
-export function effectiveWeekdayTrip(
-  mode: ReliabilityMode,
-  trip: WeekdayTrip,
-): WeekdayTrip {
-  return mode === "sat_late" ? "morning" : trip;
+export function isHomebound(trip: WeekdayTrip): boolean {
+  return trip === "evening";
 }
 
 /** Describe how the source of real snapshot data differs between modes. */
@@ -454,18 +427,11 @@ export interface QuickTripPlaceTime extends PinInput {
   readonly times: QuickTripTimes;
 }
 
-/** Use the timetable for late Saturday, which has no delay figures. */
-export function getQuickTripMode(
-  mode: ReliabilityMode,
-): Exclude<ReliabilityMode, "sat_late"> {
-  return mode === "sat_late" ? "scheduled" : mode;
-}
-
 export function getQuickTripMins(
   times: QuickTripTimes,
   mode: ReliabilityMode,
 ): number | null {
-  return times[`${getQuickTripMode(mode)}Mins`];
+  return times[`${mode}Mins`];
 }
 
 /** Name the view beside a quick trip, such as `Soho (P50)`. */
@@ -473,7 +439,7 @@ export function formatQuickTripLabel(
   name: string,
   mode: ReliabilityMode,
 ): string {
-  return `${name} (${formatReliabilityLabel(getQuickTripMode(mode))})`;
+  return `${name} (${formatReliabilityLabel(mode)})`;
 }
 
 /** Format a quick trip time, stating plainly when no route exists. */
@@ -495,7 +461,6 @@ export interface HexCommuteCell {
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
   readonly p90Mins: number | null;
-  readonly satLateMins: number | null;
   readonly medianRentGbp: number;
   readonly medianRent1BedGbp?: number;
   readonly medianRent2BedGbp?: number;
@@ -527,7 +492,6 @@ export interface IsochroneRequest {
   readonly maxCutoffMins: number;
   readonly morningArriveMins?: number;
   readonly eveningDepartMins?: number;
-  readonly satLateDepartMins?: number;
   readonly accessMode?: AccessMode;
   readonly maxAccessMins?: number;
   readonly maxChanges?: MaxChanges;
@@ -571,7 +535,6 @@ export interface HexExplanation {
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
   readonly p90Mins: number | null;
-  readonly satLateMins: number | null;
   readonly medianRentGbp: number;
   readonly medianRent1BedGbp?: number;
   readonly medianRent2BedGbp?: number;
@@ -627,7 +590,6 @@ export type WorkerRequest =
       readonly pinB: PinInput | null;
       readonly morningArriveMins?: number;
       readonly eveningDepartMins?: number;
-      readonly satLateDepartMins?: number;
       readonly accessMode?: AccessMode;
       readonly maxAccessMins?: number;
       readonly maxChanges?: MaxChanges;
@@ -681,10 +643,7 @@ export type WorkerResponse =
     };
 
 export function getModeMinutes(
-  cell: Pick<
-    HexCommuteCell,
-    "scheduledMins" | "p50Mins" | "p90Mins" | "satLateMins"
-  >,
+  cell: Pick<HexCommuteCell, "scheduledMins" | "p50Mins" | "p90Mins">,
   mode: ReliabilityMode,
 ): number | null {
   switch (mode) {
@@ -694,8 +653,6 @@ export function getModeMinutes(
       return cell.p50Mins;
     case "p90":
       return cell.p90Mins;
-    case "sat_late":
-      return cell.satLateMins;
   }
 }
 

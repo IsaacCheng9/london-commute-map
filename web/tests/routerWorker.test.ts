@@ -271,7 +271,6 @@ describe("routerWorker message handler", () => {
     });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [1, 0, 540, 1, 50, 42n, 0, 30],
-      [1, 1, 1410, 2, 50, 42n, 0, 30],
     ]);
     expect(router.explain_hex_with_access).not.toHaveBeenCalled();
     expect(messages[1]).toMatchObject({
@@ -284,7 +283,6 @@ describe("routerWorker message handler", () => {
             h3Index: first,
             medianRentGbp: 0,
             p90Mins: null,
-            satLateMins: null,
             nearestStationId: "0",
             nearestStationName: "Canary Wharf",
             nearestStationMins: 4,
@@ -296,7 +294,6 @@ describe("routerWorker message handler", () => {
             scheduledMins: 15,
             p50Mins: 18,
             p90Mins: 25,
-            satLateMins: 40,
             nearestStationId: "0",
             nearestStationName: "Canary Wharf",
             nearestStationMins: 4,
@@ -328,7 +325,6 @@ describe("routerWorker message handler", () => {
         walkMins: 5,
         medianRentGbp: 2100,
         p90Mins: 25,
-        satLateMins: 40,
         degradationDriver: "Risk",
         reliabilityNotice: expect.stringMatching(
           /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*50 simulated journeys/,
@@ -352,32 +348,36 @@ describe("routerWorker message handler", () => {
     const pins = {
       pinA: kingsCrossPin,
       pinB: hubToPinInput(getOfficeHub("canary_wharf")),
-      trip: "morning",
     } as const;
-    for (const mode of ["scheduled", "sat_late"] as const) {
+    for (const [mode, trip] of [
+      ["scheduled", "morning"],
+      ["p90", "evening"],
+      ["p50", "evening"],
+    ] as const) {
       await handler({
         type: "COMPUTE_ISOCHRONE",
-        payload: { ...pins, mode, requestId: 2, maxCutoffMins: 60 },
+        payload: { ...pins, mode, trip, requestId: 2, maxCutoffMins: 60 },
       });
     }
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [1, 0, 540, 1, 50, 42n, 0, 30],
       [0, 0, 540, 1, 50, 42n, 0, 30],
-      [1, 1, 1410, 2, 50, 42n, 0, 30],
-      [0, 1, 1410, 2, 50, 42n, 0, 30],
+      [1, 1, 1050, 4, 50, 42n, 0, 30],
+      [0, 1, 1050, 4, 50, 42n, 0, 30],
     ]);
     await handler({
       type: "EXPLAIN_HEX",
       ...pins,
-      mode: "sat_late",
+      mode: "scheduled",
+      trip: "evening",
       requestId: 4,
       h3Index: second,
     });
     expect(router.explain_hex_with_access.mock.calls).toEqual([
-      [1, 1, 1, 1410, 2, 50, 42n, 0, 30],
-      [1, 0, 1, 1410, 2, 50, 42n, 0, 30],
+      [1, 1, 1, 1050, 4, 50, 42n, 0, 30],
+      [1, 0, 1, 1050, 4, 50, 42n, 0, 30],
     ]);
-    expect(messages[3]).toMatchObject({
+    expect(messages[4]).toMatchObject({
       type: "EXPLAIN_RESULT",
       explanation: {
         bestStationName: "Bank",
@@ -402,7 +402,6 @@ describe("routerWorker message handler", () => {
     }
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [0, 0, 536, 1, 50, 42n, 0, 30],
-      [0, 1, 1414, 2, 50, 42n, 0, 30],
       [0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
@@ -410,8 +409,8 @@ describe("routerWorker message handler", () => {
       payload: {
         cells: [
           // First cell coincides with the custom pin (0-min direct walk).
-          { scheduledMins: 0, satLateMins: 0 },
-          { scheduledMins: 19, satLateMins: 44 },
+          { scheduledMins: 0 },
+          { scheduledMins: 19 },
         ],
       },
     });
@@ -419,8 +418,8 @@ describe("routerWorker message handler", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         cells: [
-          { scheduledMins: 0, satLateMins: 0 },
-          { scheduledMins: 44, satLateMins: 44 },
+          { scheduledMins: 0 },
+          { scheduledMins: 44 },
         ],
       },
     });
@@ -439,104 +438,11 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       h3Index: second,
     });
-    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(3);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
     expect(router.explain_hex_with_access.mock.calls).toEqual([
       [1, 0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
     expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
-  });
-
-  it("uses the morning weekday baseline on Saturday even when trip is evening without evicting evening cache", async () => {
-    const { handler, messages, router } = await setupWasm();
-    const base = {
-      pinA: kingsCrossPin,
-      pinB: null,
-      trip: "evening",
-      maxCutoffMins: 60,
-    } as const;
-
-    await handler({
-      type: "COMPUTE_ISOCHRONE",
-      payload: { ...base, mode: "p90", requestId: 2 },
-    });
-    await handler({
-      type: "COMPUTE_ISOCHRONE",
-      payload: { ...base, mode: "sat_late", requestId: 3 },
-    });
-    await handler({
-      type: "EXPLAIN_HEX",
-      pinA: kingsCrossPin,
-      pinB: null,
-      mode: "sat_late",
-      trip: "evening",
-      requestId: 4,
-      h3Index: second,
-    });
-    await handler({
-      type: "COMPUTE_ISOCHRONE",
-      payload: { ...base, mode: "p90", requestId: 5 },
-    });
-
-    expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [1, 1, 1050, 4, 50, 42n, 0, 30],
-      [1, 1, 1410, 2, 50, 42n, 0, 30],
-      [1, 0, 540, 1, 50, 42n, 0, 30],
-    ]);
-    expect(router.explain_hex_with_access.mock.calls).toEqual([
-      [1, 1, 1, 1410, 2, 50, 42n, 0, 30],
-    ]);
-    expect(messages[1]).toMatchObject({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        requestId: 2,
-        cells: [
-          { h3Index: first, scheduledMins: null, satLateMins: null },
-          {
-            h3Index: second,
-            scheduledMins: 40,
-            p50Mins: 43,
-            p90Mins: 49,
-            satLateMins: 40,
-          },
-        ],
-      },
-    });
-    expect(messages[2]).toMatchObject({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        requestId: 3,
-        cells: [
-          { h3Index: first, scheduledMins: 30, satLateMins: null },
-          {
-            h3Index: second,
-            scheduledMins: 15,
-            p50Mins: 18,
-            p90Mins: 25,
-            satLateMins: 40,
-          },
-        ],
-      },
-    });
-    expect(messages[3]).toMatchObject({
-      type: "EXPLAIN_RESULT",
-      requestId: 4,
-      explanation: {
-        h3Index: second,
-        scheduledMins: 15,
-        p50Mins: 18,
-        p90Mins: 25,
-        satLateMins: 40,
-      },
-    });
-    expect(messages[4]).toMatchObject({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        requestId: 5,
-        cells: (
-          messages[1] as Extract<WorkerResponse, { type: "ISOCHRONE_RESULT" }>
-        ).payload.cells,
-      },
-    });
   });
 
   it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {
@@ -554,21 +460,19 @@ describe("routerWorker message handler", () => {
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [1, 0, 540, 1, 50, 42n, 0, 30],
       [0, 0, 536, 1, 50, 42n, 0, 30],
-      [1, 1, 1410, 2, 50, 42n, 0, 30],
-      [0, 1, 1414, 2, 50, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
       payload: {
         pinB: { snappedStationName: "Canary Wharf", snapWalkMins: 4 },
-        cells: [{ p90Mins: null }, { p90Mins: 29, satLateMins: 44 }],
+        cells: [{ p90Mins: null }, { p90Mins: 29 }],
       },
     });
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: { ...payload, trip: "evening", requestId: 3 },
     });
-    expect(router.query_isochrone_with_access.mock.calls.slice(4)).toEqual([
+    expect(router.query_isochrone_with_access.mock.calls.slice(2)).toEqual([
       [1, 1, 1050, 4, 50, 42n, 0, 30],
       [0, 1, 1054, 4, 50, 42n, 0, 30],
     ]);
@@ -1155,9 +1059,9 @@ describe("routerWorker message handler", () => {
       query_isochrone_with_access: vi.fn((stop: number, direction: number) => {
         if (stop === 1) {
           // King's Cross:
-          // hex 0 (30-min walk): sched 14 (transit faster), p50 22, p90 42 (capped -> 30), sat 65535 (rescued -> 30)
-          // hex 1 (35-min walk): sched 18, p50 24, p90 45 (uncapped -> 45), sat 65535 (stays null)
-          // hex 2 (68-min walk): sched 25, p50 30, p90 50, sat 65535
+          // hex 0 (30-min walk): sched 14 (transit faster), p50 22, p90 42 (capped -> 30)
+          // hex 1 (35-min walk): sched 18, p50 24, p90 45 (uncapped -> 45)
+          // hex 2 (68-min walk): sched 25, p50 30, p90 50
           return direction
             ? {
                 num_hexes: 3,
@@ -1277,8 +1181,8 @@ describe("routerWorker message handler", () => {
       config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
     });
 
-    // Single-pin isochrone caps hex 0 p90 (42 -> 30) and rescues sat_late (null -> 30),
-    // while leaving hex 1 (35-min walk) uncapped (p90 = 45, sat = null).
+    // Single-pin isochrone caps hex 0 p90 (42 -> 30), while leaving hex 1
+    // (35-min walk) uncapped (p90 = 45).
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -1299,21 +1203,18 @@ describe("routerWorker message handler", () => {
             scheduledMins: 14,
             p50Mins: 22,
             p90Mins: 30,
-            satLateMins: 30,
           },
           {
             h3Index: walkAlternativeHex,
             scheduledMins: 18,
             p50Mins: 24,
             p90Mins: 45,
-            satLateMins: null,
           },
           {
             h3Index: first,
             scheduledMins: 25,
             p50Mins: 30,
             p90Mins: 50,
-            satLateMins: null,
           },
         ],
       },
@@ -1362,13 +1263,13 @@ describe("routerWorker message handler", () => {
       },
     });
 
-    // EXPLAIN_HEX on hex 0 in sat_late mode rescues unreachable cell as a homebound direct walk.
+    // EXPLAIN_HEX on hex 0 on the way home rescues unreachable cell as a homebound direct walk.
     await handler({
       type: "EXPLAIN_HEX",
       requestId: 5,
       h3Index: farringdonHex,
-      mode: "sat_late",
-      trip: "morning",
+      mode: "p90",
+      trip: "evening",
       pinA: kingsCrossPin,
       pinB: null,
     });
@@ -1424,9 +1325,9 @@ describe("routerWorker message handler", () => {
       type: "ISOCHRONE_RESULT",
       payload: {
         cells: [
-          { h3Index: farringdonHex, p90Mins: 36, satLateMins: 30 },
-          { h3Index: walkAlternativeHex, p90Mins: 45, satLateMins: null },
-          { h3Index: first, p90Mins: 50, satLateMins: null },
+          { h3Index: farringdonHex, p90Mins: 36 },
+          { h3Index: walkAlternativeHex, p90Mins: 45 },
+          { h3Index: first, p90Mins: 50 },
         ],
       },
     });
@@ -1520,13 +1421,13 @@ describe("routerWorker message handler", () => {
     ).toBeUndefined();
   });
 
-  it("passes configured morning, evening, and Saturday times to WasmEngine and selectively invalidates only changed windows", async () => {
+  it("passes configured morning and evening times to WasmEngine and selectively invalidates only changed windows", async () => {
     const { handler, router } = await setupWasm();
     const [lat, lng] = cellToLatLng(second);
     // Custom pin snaps to Canary Wharf (stop 0) with a 4-minute office walk.
     const customPin = { label: "Custom", lat, lng };
 
-    // 1. Initial morning at 08:30 (510 - 4 = 506) and Saturday at 23:30 (1410 + 4 = 1414).
+    // 1. Initial morning at 08:30 (510 - 4 = 506).
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -1538,15 +1439,13 @@ describe("routerWorker message handler", () => {
         maxCutoffMins: 60,
         morningArriveMins: 510,
         eveningDepartMins: 1050,
-        satLateDepartMins: 1410,
       },
     });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [0, 0, 506, 1, 50, 42n, 0, 30],
-      [0, 1, 1414, 2, 50, 42n, 0, 30],
     ]);
 
-    // 2. Changing morning arrival to 08:00 (480 - 4 = 476) re-runs ONLY morning, not Saturday.
+    // 2. Changing morning arrival to 08:00 (480 - 4 = 476) re-runs morning.
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -1558,16 +1457,14 @@ describe("routerWorker message handler", () => {
         maxCutoffMins: 60,
         morningArriveMins: 480,
         eveningDepartMins: 1050,
-        satLateDepartMins: 1410,
       },
     });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [0, 0, 506, 1, 50, 42n, 0, 30],
-      [0, 1, 1414, 2, 50, 42n, 0, 30],
       [0, 0, 476, 1, 50, 42n, 0, 30],
     ]);
 
-    // 3. Switching to evening at 18:00 (1080 + 4 = 1084) runs ONLY evening, reusing Saturday.
+    // 3. Switching to evening at 18:00 (1080 + 4 = 1084) runs ONLY evening.
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -1579,11 +1476,10 @@ describe("routerWorker message handler", () => {
         maxCutoffMins: 60,
         morningArriveMins: 480,
         eveningDepartMins: 1080,
-        satLateDepartMins: 1410,
       },
     });
-    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(4);
-    expect(router.query_isochrone_with_access.mock.calls[3]).toEqual([
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(3);
+    expect(router.query_isochrone_with_access.mock.calls[2]).toEqual([
       0,
       1,
       1084,
@@ -1594,52 +1490,23 @@ describe("routerWorker message handler", () => {
       30,
     ]);
 
-    // 4. Switching to Saturday late at 00:00 (1440 + 4 = 1444) reuses morning@08:00
-    //    (effectiveWeekdayTrip is morning even though trip is evening) and runs ONLY Saturday.
-    await handler({
-      type: "COMPUTE_ISOCHRONE",
-      payload: {
-        requestId: 5,
-        mode: "sat_late",
-        trip: "evening",
-        pinA: customPin,
-        pinB: null,
-        maxCutoffMins: 60,
-        morningArriveMins: 480,
-        eveningDepartMins: 1080,
-        satLateDepartMins: 1440,
-      },
-    });
-    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
-    expect(router.query_isochrone_with_access.mock.calls[4]).toEqual([
-      0,
-      1,
-      1444,
-      2,
-      50,
-      42n,
-      0,
-      30,
-    ]);
-
-    // 5. Switching back to evening@18:00 hits both evening and Saturday caches with zero queries.
+    // 4. Switching back to morning@08:00 hits its cache with zero queries.
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
         requestId: 6,
         mode: "p90",
-        trip: "evening",
+        trip: "morning",
         pinA: customPin,
         pinB: null,
         maxCutoffMins: 60,
         morningArriveMins: 480,
         eveningDepartMins: 1080,
-        satLateDepartMins: 1440,
       },
     });
-    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(3);
 
-    // 6. EXPLAIN_HEX forwards configured times for morning, evening, and Saturday late.
+    // 5. EXPLAIN_HEX forwards configured times for morning and evening.
     await handler({
       type: "EXPLAIN_HEX",
       requestId: 7,
@@ -1650,7 +1517,6 @@ describe("routerWorker message handler", () => {
       pinB: null,
       morningArriveMins: 480,
       eveningDepartMins: 1080,
-      satLateDepartMins: 1440,
     });
     await handler({
       type: "EXPLAIN_HEX",
@@ -1662,31 +1528,16 @@ describe("routerWorker message handler", () => {
       pinB: null,
       morningArriveMins: 480,
       eveningDepartMins: 1080,
-      satLateDepartMins: 1440,
     });
-    await handler({
-      type: "EXPLAIN_HEX",
-      requestId: 9,
-      h3Index: second,
-      mode: "sat_late",
-      trip: "evening",
-      pinA: customPin,
-      pinB: null,
-      morningArriveMins: 480,
-      eveningDepartMins: 1080,
-      satLateDepartMins: 1440,
-    });
-
     expect(router.explain_hex_with_access.mock.calls).toEqual([
       [1, 0, 0, 476, 1, 50, 42n, 0, 30],
       [1, 0, 1, 1084, 4, 50, 42n, 0, 30],
-      [1, 0, 1, 1444, 2, 50, 42n, 0, 30],
     ]);
-    // All three explains hit the existing horizon caches.
-    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(5);
+    // Both explains hit the existing horizon caches.
+    expect(router.query_isochrone_with_access.mock.calls).toHaveLength(3);
   });
 
-  it("keeps DemoEngine travel times deterministic for non-default times and formats Saturday driver copy", async () => {
+  it("keeps DemoEngine travel times the same for non-default times", async () => {
     const messages: WorkerResponse[] = [];
     const demoEngine = new LondonDemoEngine();
     const handler = createRouterWorkerHandler({
@@ -1699,7 +1550,7 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: {
         requestId: 2,
-        mode: "sat_late",
+        mode: "p90",
         trip: "morning",
         pinA: kingsCrossPin,
         pinB: null,
@@ -1710,28 +1561,14 @@ describe("routerWorker message handler", () => {
       type: "COMPUTE_ISOCHRONE",
       payload: {
         requestId: 3,
-        mode: "sat_late",
+        mode: "p90",
         trip: "morning",
         pinA: kingsCrossPin,
         pinB: null,
         maxCutoffMins: 60,
         morningArriveMins: 510,
         eveningDepartMins: 1080,
-        satLateDepartMins: 1440,
       },
-    });
-    const hatfieldHex = demoEngine.getStationHex("hatfield")!;
-    await handler({
-      type: "EXPLAIN_HEX",
-      requestId: 4,
-      h3Index: hatfieldHex,
-      mode: "sat_late",
-      trip: "morning",
-      pinA: kingsCrossPin,
-      pinB: null,
-      morningArriveMins: 510,
-      eveningDepartMins: 1080,
-      satLateDepartMins: 1440,
     });
 
     const defaultIso = messages[1];
@@ -1748,12 +1585,6 @@ describe("routerWorker message handler", () => {
       expect(nonDefaultCells).toEqual(defaultCells);
     }
 
-    const expMsg = messages[3];
-    expect(expMsg?.type).toBe("EXPLAIN_RESULT");
-    if (expMsg?.type === "EXPLAIN_RESULT") {
-      expect(expMsg.explanation.degradationDriver).toContain("Saturday 00:00");
-      expect(expMsg.explanation.degradationDriver).not.toContain("23:30");
-    }
   });
 
   it("populates all four rent bands from LCMR v2 snapshots and leaves bedroom bands 0 for LCMR v1", async () => {
@@ -2634,7 +2465,7 @@ describe("routerWorker message handler", () => {
       maxCutoffMins: 60,
     };
 
-    // 1. Initial walk @ 30 min populates morning + Saturday cache (2 calls).
+    // 1. Initial walk @ 30 min populates the morning cache (1 call).
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -2644,7 +2475,7 @@ describe("routerWorker message handler", () => {
         maxAccessMins: 30,
       },
     });
-    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(1);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
       payload: {
@@ -2665,7 +2496,7 @@ describe("routerWorker message handler", () => {
         maxAccessMins: 30,
       },
     });
-    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(1);
 
     // 3. Changing maxAccessMins invalidates the cache and returns updated scheduledMins.
     await handler({
@@ -2677,7 +2508,7 @@ describe("routerWorker message handler", () => {
         maxAccessMins: 15,
       },
     });
-    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(4);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
     expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
       1,
       0,
@@ -2708,7 +2539,7 @@ describe("routerWorker message handler", () => {
         maxAccessMins: 15,
       },
     });
-    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(6);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(3);
     expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
       1,
       0,
@@ -2739,7 +2570,7 @@ describe("routerWorker message handler", () => {
         maxAccessMins: 15,
       },
     });
-    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(8);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(4);
     expect(router.query_isochrone_with_access).toHaveBeenCalledWith(
       1,
       0,
@@ -2823,9 +2654,9 @@ describe("routerWorker message handler", () => {
         },
       });
       const limit = maxChanges ?? "none";
-      expect(limits()).toEqual([limit, limit]);
+      expect(limits()).toEqual([limit]);
       expect(messages.at(-1)).toMatchObject({
-        payload: { cells: [{ p90Mins: mins, satLateMins: mins }, {}] },
+        payload: { cells: [{ p90Mins: mins }, {}] },
       });
     }
 
@@ -2850,9 +2681,9 @@ describe("routerWorker message handler", () => {
     }
     // The first explanation times the quick trips, which have no limit, and
     // reuses the map's times. Only the new limit then needs new times.
-    expect(limits()).toEqual(["none", 0, 0]);
+    expect(limits()).toEqual(["none", 0]);
 
-    // Limit the commute to each of two workplaces, on weekdays and Saturday.
+    // Limit the commute to each of two workplaces.
     const both = {
       mode: "p90",
       trip: "morning",
@@ -2868,8 +2699,6 @@ describe("routerWorker message handler", () => {
       query.mock.calls.map((args) => [args[0], args[8]]).sort(),
     ).toEqual([
       [0, 1],
-      [0, 1],
-      [1, 1],
       [1, 1],
     ]);
     router.explain_hex_with_access.mockClear();
@@ -4828,12 +4657,10 @@ describe("routerWorker message handler", () => {
       snappedStationName: "Canary Wharf",
       snapWalkMins: 8,
     });
-    // Both rail (stop 0, 8m walk -> 532 / 1418) and bus (stop 2, 2m walk -> 538 / 1412) were queried.
+    // Both rail (stop 0, 8m walk -> 532) and bus (stop 2, 2m walk -> 538) were queried.
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [0, 0, 532, 1, 25, 42n, 0, 30],
       [2, 0, 538, 1, 25, 42n, 0, 30],
-      [0, 1, 1418, 2, 25, 42n, 0, 30],
-      [2, 1, 1412, 2, 25, 42n, 0, 30],
     ]);
 
     const byH3 = new Map(iso.cells.map((c) => [c.h3Index, c]));
@@ -4842,34 +4669,29 @@ describe("routerWorker message handler", () => {
       scheduledMins: 20,
       p50Mins: 22,
       p90Mins: 26,
-      satLateMins: 20,
     });
     // `busOnlyHex` benefits from the closer bus stop where rail was unreachable.
     expect(byH3.get(busOnlyHex)).toMatchObject({
       scheduledMins: 22,
       p50Mins: 24,
       p90Mins: 30,
-      satLateMins: 22,
     });
     // `busFasterHex` is reachable via both targets and picks the faster bus time (25m vs 40m p90).
     expect(byH3.get(busFasterHex)).toMatchObject({
       scheduledMins: 19,
       p50Mins: 22,
       p90Mins: 25,
-      satLateMins: 19,
     });
     // Equal-time hexes keep the minimum across targets.
     expect(byH3.get(walkTieBreakHex)).toMatchObject({
       scheduledMins: 30,
       p50Mins: 32,
       p90Mins: 34,
-      satLateMins: 30,
     });
     expect(byH3.get(scheduledTieBreakHex)).toMatchObject({
       scheduledMins: 28,
       p50Mins: 32,
       p90Mins: 34,
-      satLateMins: 28,
     });
 
     // explainHex selects the matching faster route per hex.
@@ -4969,14 +4791,11 @@ describe("routerWorker message handler", () => {
     });
     expect(coupleIso.pinA.snappedStationName).toBe("Canary Wharf");
     expect(coupleIso.pinB?.snappedStationName).toBe("King's Cross St. Pancras");
-    // 2 stops for pinA + 1 stop for preset hub pinB, across weekday + Saturday = 6 queries.
+    // 2 stops for pinA + 1 stop for preset hub pinB = 3 queries.
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
       [0, 0, 532, 1, 25, 42n, 0, 30],
       [2, 0, 538, 1, 25, 42n, 0, 30],
       [1, 0, 540, 1, 25, 42n, 0, 30],
-      [0, 1, 1418, 2, 25, 42n, 0, 30],
-      [2, 1, 1412, 2, 25, 42n, 0, 30],
-      [1, 1, 1410, 2, 25, 42n, 0, 30],
     ]);
 
     const coupleExp = wasmEngine.explainHex(
@@ -6950,20 +6769,20 @@ describe("routerWorker message handler", () => {
       pinB: null,
       maxCutoffMins: 60,
     });
-    // computeIsochrone only runs morning + Saturday for pinA (2 calls), never quickTrips.
-    expect(queryIso).toHaveBeenCalledTimes(2);
+    // computeIsochrone only runs morning for pinA (1 call), never quickTrips.
+    expect(queryIso).toHaveBeenCalledTimes(1);
 
     // First explainHex computes Soho (stop 0, named preset station) and Heathrow (stop 2, 5m snap walk) once.
     const exp1 = wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null);
-    expect(queryIso).toHaveBeenCalledTimes(4);
-    const sohoCall = queryIso.mock.calls[2] as unknown[];
+    expect(queryIso).toHaveBeenCalledTimes(3);
+    const sohoCall = queryIso.mock.calls[1] as unknown[];
     expect(sohoCall.slice(0, 4)).toEqual([
       0,
       0,
       DEFAULT_COMMUTE_TIMES.morningArriveMins,
       1,
     ]);
-    const heathrowCall = queryIso.mock.calls[3] as unknown[];
+    const heathrowCall = queryIso.mock.calls[2] as unknown[];
     expect(heathrowCall.slice(0, 4)).toEqual([
       2,
       0,
@@ -7000,7 +6819,7 @@ describe("routerWorker message handler", () => {
 
     // Second explainHex with the same access settings reuses the cached quickTrips lookup.
     const exp2 = wasmEngine.explainHex(sohoHex, "p90", "morning", pinA, null);
-    expect(queryIso).toHaveBeenCalledTimes(4);
+    expect(queryIso).toHaveBeenCalledTimes(3);
     expect(exp2.neighbourhood).toEqual({
       boroughName: "Westminster",
       outcode: "W1F",
@@ -7011,12 +6830,12 @@ describe("routerWorker message handler", () => {
 
     // Changing maxAccessMins replaces the single active quickTrips cache slot.
     wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 15);
-    expect(queryIso).toHaveBeenCalledTimes(8);
+    expect(queryIso).toHaveBeenCalledTimes(6);
     wasmEngine.explainHex(sohoHex, "p90", "morning", pinA, null, undefined, "walk", 15);
-    expect(queryIso).toHaveBeenCalledTimes(8);
+    expect(queryIso).toHaveBeenCalledTimes(6);
     // Returning to 30m recomputes rather than keeping an unbounded map of past limits.
     wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 30);
-    expect(queryIso).toHaveBeenCalledTimes(12);
+    expect(queryIso).toHaveBeenCalledTimes(9);
 
     // Each added place costs one query, which other areas and renames reuse.
     const explainPlaces = (hex: string, ...places: PinInput[]) =>
@@ -7042,19 +6861,19 @@ describe("routerWorker message handler", () => {
       { ...mum, times: mumTimes },
       { ...unmapped, times: NO_TIMES },
     ]);
-    expect(queryIso).toHaveBeenCalledTimes(13);
+    expect(queryIso).toHaveBeenCalledTimes(10);
     explainPlaces(heathrowHex, { ...mum, label: "Mother" }, unmapped);
-    expect(queryIso).toHaveBeenCalledTimes(13);
+    expect(queryIso).toHaveBeenCalledTimes(10);
     // Timing an added place alone never repeats the workplace routing.
     const workplaceCalls = explainHex.mock.calls.length;
     const quickTrips = wasmEngine.quickCheckTrips(sohoHex, "walk", 30, [mum]);
     expect(quickTrips.places).toEqual([{ ...mum, times: mumTimes }]);
     expect(explainHex).toHaveBeenCalledTimes(workplaceCalls);
-    expect(queryIso).toHaveBeenCalledTimes(13);
+    expect(queryIso).toHaveBeenCalledTimes(10);
     // Dropping a place frees its result, so adding it back queries again.
     expect(explainPlaces(sohoHex)).toBeUndefined();
     explainPlaces(sohoHex, mum);
-    expect(queryIso).toHaveBeenCalledTimes(14);
+    expect(queryIso).toHaveBeenCalledTimes(11);
     // A nearby place with no station of its own is still a walk away.
     const walkTo = (metresNorth: number, maxAccessMins: number) => {
       const place = { lat: soho.lat + metresNorth / 111_195, lng: soho.lng, label: "Gym" };

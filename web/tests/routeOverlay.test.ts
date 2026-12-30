@@ -17,7 +17,6 @@ function makeBaseExplanation(
     scheduledMins: 35,
     p50Mins: 39,
     p90Mins: 52,
-    satLateMins: 68,
     medianRentGbp: 1320,
     medianPriceKGbp: 365,
     homeCoords: [-0.222, 51.766],
@@ -128,7 +127,7 @@ describe("buildRouteOverlayGeoJson", () => {
     ]);
   });
 
-  it("attaches walk legs to the right ends for evening and Saturday homebound journeys", () => {
+  it("attaches walk legs to the right ends for journeys home", () => {
     const homeCoords: readonly [number, number] = [-0.222, 51.766];
     const officeCoords: readonly [number, number] = [-0.021, 51.504];
     const homebound = makeBaseExplanation({
@@ -174,26 +173,26 @@ describe("buildRouteOverlayGeoJson", () => {
       homeCoords,
     ]);
 
-    // Verify end-to-end against DemoEngine Saturday homebound output.
+    // Verify end-to-end against DemoEngine evening output.
     const engine = new LondonDemoEngine();
     const hatfieldHex = engine.getStationHex("hatfield")!;
-    const satExp = engine.explainHex(
+    const eveningExp = engine.explainHex(
       hatfieldHex,
-      "sat_late",
-      "morning",
+      "p90",
+      "evening",
       hubToPinInput(getOfficeHub("canary_wharf")),
       null,
     );
-    const satOverlay = buildRouteOverlayGeoJson(satExp);
-    const satWalks = satOverlay.lines.features.filter(
+    const eveningOverlay = buildRouteOverlayGeoJson(eveningExp);
+    const eveningWalks = eveningOverlay.lines.features.filter(
       (f) => f.properties.kind === "walk",
     );
-    expect(satWalks.length).toBeGreaterThanOrEqual(1);
-    const lastWalk = satWalks.at(-1)!;
+    expect(eveningWalks.length).toBeGreaterThanOrEqual(1);
+    const lastWalk = eveningWalks.at(-1)!;
     expect(lastWalk.geometry.coordinates[0]).toEqual(
-      satExp.legs.at(-1)?.toCoords,
+      eveningExp.legs.at(-1)?.toCoords,
     );
-    expect(lastWalk.geometry.coordinates[1]).toEqual(satExp.homeCoords);
+    expect(lastWalk.geometry.coordinates[1]).toEqual(eveningExp.homeCoords);
   });
 
   it("renders both Pin A and Pin B routes in couple mode and keeps transfer walks", () => {
@@ -344,7 +343,6 @@ describe("buildRouteOverlayGeoJson", () => {
       scheduledMins: null,
       p50Mins: null,
       p90Mins: null,
-      satLateMins: null,
       legs: [],
     });
     const emptyOverlay = buildRouteOverlayGeoJson(unreachable);

@@ -267,7 +267,6 @@ export function createRouterWorkerHandler(
             {
               morningArriveMins: message.morningArriveMins,
               eveningDepartMins: message.eveningDepartMins,
-              satLateDepartMins: message.satLateDepartMins,
             },
             message.accessMode,
             message.maxAccessMins,

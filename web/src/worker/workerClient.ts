@@ -200,7 +200,6 @@ export class RouterWorkerClient {
     readonly pinB: PinInput | null;
     readonly morningArriveMins?: number;
     readonly eveningDepartMins?: number;
-    readonly satLateDepartMins?: number;
     readonly accessMode?: AccessMode;
     readonly maxAccessMins?: number;
     readonly maxChanges: MaxChanges;

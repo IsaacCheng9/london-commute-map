@@ -4,7 +4,6 @@ import { MAX_COMPARED_HEXES } from "../state/appState";
 import { isAtGatwick } from "../worker/gatwick";
 import {
   RELIABILITY_MODES,
-  effectiveWeekdayTrip,
   formatQuickTripLabel,
   formatQuickTripMins,
   formatReliabilityLabel,
@@ -603,11 +602,10 @@ export class ComparisonPanel {
       return;
     }
 
-    const weekdayTrip = effectiveWeekdayTrip(view.activeMode, view.trip);
     const subtitleParts: string[] = [
       `${count} of ${MAX_COMPARED_HEXES} pinned`,
       formatRentBedroomShortLabel(view.rentBedrooms),
-      weekdayTrip === "evening" ? "Weekday Evening" : "Weekday Morning",
+      view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     ];
     if (view.coupleMode) {
       subtitleParts.push("Couple overlap");
@@ -834,7 +832,7 @@ export class ComparisonPanel {
     };
     const missingLabel = view.loading ? "\u2026" : "Unavailable";
 
-    // 1. Commute rows: Scheduled, P50, P90, Sat late.
+    // 1. Commute rows: Scheduled, P50, P90.
     for (const mode of RELIABILITY_MODES) {
       const tr = document.createElement("tr");
       tr.dataset.metric = mode;
@@ -848,7 +846,7 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = formatReliabilityLabel(mode, view.times);
+      labelTh.textContent = formatReliabilityLabel(mode);
       // The other two explain themselves and would wrap on phones.
       if (mode === "p50" || mode === "p90") labelTh.dataset.hint = hints[mode];
       tr.append(labelTh);
@@ -1004,7 +1002,7 @@ export class ComparisonPanel {
         ? getTravelCost(exp, view.coupleMode, {
             ...travelOptions,
             times: view.times,
-            homebound: isHomebound(view.activeMode, view.trip),
+            homebound: isHomebound(view.trip),
           })
         : null,
     );

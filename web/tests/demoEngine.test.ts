@@ -146,7 +146,7 @@ describe("LondonDemoEngine", () => {
     }
   });
 
-  it("models substantial Great Northern P90 and Sat 23:30 degradation from Hatfield to King's Cross", () => {
+  it("models substantial Great Northern P90 degradation from Hatfield to King's Cross", () => {
     const hatfieldHex = engine.getStationHex("hatfield");
     expect(hatfieldHex).not.toBeNull();
 
@@ -162,46 +162,15 @@ describe("LondonDemoEngine", () => {
     expect(explanation.scheduledMins).not.toBeNull();
     expect(explanation.p50Mins).not.toBeNull();
     expect(explanation.p90Mins).not.toBeNull();
-    expect(explanation.satLateMins).not.toBeNull();
 
     const p90Delta = explanation.p90Mins! - explanation.scheduledMins!;
-    const satDelta = explanation.satLateMins! - explanation.scheduledMins!;
 
     expect(p90Delta).toBeGreaterThanOrEqual(15);
-    expect(satDelta).toBeGreaterThanOrEqual(25);
     expect(explanation.degradationDriver).toContain("Great Northern");
     expect(explanation.degradationDriver).toContain("8.2%");
     expect(explanation.legs.some((leg) => leg.routeName === "Great Northern")).toBe(
       true,
     );
-  });
-
-  it("keeps Night Tube corridors resilient at Saturday 23:30 compared to outer National Rail", () => {
-    const walthamstowHex = engine.getStationHex("walthamstow_central")!;
-    const hatfieldHex = engine.getStationHex("hatfield")!;
-
-    const walthamstow = engine.explainHex(
-      walthamstowHex,
-      "sat_late",
-      "morning",
-      hubToPinInput(kingsCross),
-      null,
-    );
-    const hatfield = engine.explainHex(
-      hatfieldHex,
-      "sat_late",
-      "morning",
-      hubToPinInput(kingsCross),
-      null,
-    );
-
-    const walthamstowSatDelta =
-      walthamstow.satLateMins! - walthamstow.scheduledMins!;
-    const hatfieldSatDelta = hatfield.satLateMins! - hatfield.scheduledMins!;
-
-    expect(walthamstowSatDelta).toBeLessThan(12);
-    expect(hatfieldSatDelta).toBeGreaterThan(walthamstowSatDelta * 2);
-    expect(walthamstow.degradationDriver).toContain("Night Tube");
   });
 
   it("computes dual-pin couple overlap as max(Pin A, Pin B) and propagates unreachable cells", () => {
@@ -264,27 +233,27 @@ describe("LondonDemoEngine", () => {
     expect(explanation.degradationDriver).toContain("The longer commute is for");
   });
 
-  it("reconstructs Saturday journeys from the office to the home station", () => {
+  it("reconstructs evening journeys from the office to the home station", () => {
     const pin = hubToPinInput(canaryWharf);
     const home = engine.getStationHex("hatfield")!;
     const am = engine.explainHex(home, "scheduled", "morning", pin, null);
-    const sat = engine.explainHex(home, "sat_late", "morning", pin, null);
+    const pm = engine.explainHex(home, "scheduled", "evening", pin, null);
     expect(am.legs[0]?.fromStop).toBe("Hatfield");
     expect(am.legs.at(-1)?.toStop).toBe("Canary Wharf");
-    expect(sat.legs.length).toBeGreaterThan(1);
-    expect(sat.legs[0]?.fromStop).toBe("Canary Wharf");
-    expect(sat.legs.at(-1)?.toStop).toBe("Hatfield");
-    for (let i = 1; i < sat.legs.length; i++) {
-      expect(sat.legs[i]?.fromStop).toBe(sat.legs[i - 1]?.toStop);
+    expect(pm.legs.length).toBeGreaterThan(1);
+    expect(pm.legs[0]?.fromStop).toBe("Canary Wharf");
+    expect(pm.legs.at(-1)?.toStop).toBe("Hatfield");
+    for (let i = 1; i < pm.legs.length; i++) {
+      expect(pm.legs[i]?.fromStop).toBe(pm.legs[i - 1]?.toStop);
     }
-    expect(sat.degradationDriver).not.toContain("into Canary Wharf");
+    expect(pm.degradationDriver).not.toContain("into Canary Wharf");
   });
 
   it("itemises interchanges in the direction of travel", () => {
     const pin = hubToPinInput(canaryWharf);
     const home = engine.getStationHex("hatfield")!;
-    for (const [mode, mins] of [["scheduled", 4], ["sat_late", 6]] as const) {
-      const { legs } = engine.explainHex(home, mode, "morning", pin, null);
+    for (const trip of ["morning", "evening"] as const) {
+      const { legs } = engine.explainHex(home, "scheduled", trip, pin, null);
       const changes = legs.filter((leg) => !leg.mode);
       expect(changes.length).toBeGreaterThan(0);
       expect(legs).toHaveLength(changes.length * 2 + 1);
@@ -292,7 +261,7 @@ describe("LondonDemoEngine", () => {
         if (i % 2 === 0) return expect(leg.mode).toBeDefined();
         const at = legs[i - 1]!.toStop;
         expect(leg).toMatchObject({
-          routeName: "Transfer", fromStop: at, toStop: at, durationMins: mins,
+          routeName: "Transfer", fromStop: at, toStop: at, durationMins: 4,
         });
       });
     }
@@ -310,7 +279,7 @@ describe("LondonDemoEngine", () => {
       const [walkA, walkB] = [pinA, pinB].map(
         (pin) => engine.resolvePin(pin).snapWalkMins,
       );
-      for (const mode of ["scheduled", "sat_late"] as const) {
+      for (const mode of ["scheduled", "p90"] as const) {
         const { cells } = engine.computeIsochrone({
           requestId: 1, mode, trip: "morning", pinA, pinB, maxCutoffMins: 90,
         });
@@ -485,7 +454,7 @@ describe("LondonDemoEngine", () => {
   });
 
   it("attributes couple overlap governance to the unreachable pin when one pin is reachable and one is unreachable", () => {
-    // Far custom pin near Reading / West outer edge to force sat_late unreachability (>150 min)
+    // Far custom pin near Reading / West outer edge to force P90 unreachability (>150 min)
     // for outer eastern hexes while Stratford remains easily reachable.
     const farWestPin = {
       lng: -0.951,
@@ -500,7 +469,7 @@ describe("LondonDemoEngine", () => {
 
     const isoA = engine.computeIsochrone({
       requestId: 1,
-      mode: "sat_late",
+      mode: "p90",
       trip: "morning",
       pinA: stratfordPin,
       pinB: null,
@@ -508,7 +477,7 @@ describe("LondonDemoEngine", () => {
     });
     const isoB = engine.computeIsochrone({
       requestId: 2,
-      mode: "sat_late",
+      mode: "p90",
       trip: "morning",
       pinA: farWestPin,
       pinB: null,
@@ -519,9 +488,9 @@ describe("LondonDemoEngine", () => {
     const splitCell = isoA.cells.find((cellA) => {
       const cellB = mapB.get(cellA.h3Index);
       return (
-        getModeMinutes(cellA, "sat_late") !== null &&
+        getModeMinutes(cellA, "p90") !== null &&
         cellB !== undefined &&
-        getModeMinutes(cellB, "sat_late") === null
+        getModeMinutes(cellB, "p90") === null
       );
     });
 
@@ -530,12 +499,12 @@ describe("LondonDemoEngine", () => {
     // Reachable Pin A + Unreachable Pin B -> Pin B must govern.
     const expAB = engine.explainHex(
       splitCell!.h3Index,
-      "sat_late",
+      "p90",
       "morning",
       stratfordPin,
       farWestPin,
     );
-    expect(expAB.satLateMins).toBeNull();
+    expect(expAB.p90Mins).toBeNull();
     expect(expAB.pinBLegs).toEqual([]);
     expect(expAB.degradationDriver).toContain(
       `The longer commute is for ${farWestPin.label}`,
@@ -546,12 +515,12 @@ describe("LondonDemoEngine", () => {
     // Unreachable Pin A + Reachable Pin B -> Pin A must govern.
     const expBA = engine.explainHex(
       splitCell!.h3Index,
-      "sat_late",
+      "p90",
       "morning",
       farWestPin,
       stratfordPin,
     );
-    expect(expBA.satLateMins).toBeNull();
+    expect(expBA.p90Mins).toBeNull();
     expect(expBA.legs).toEqual([]);
     expect(expBA.degradationDriver).toContain(
       `The longer commute is for ${farWestPin.label}`,
@@ -569,7 +538,7 @@ describe("LondonDemoEngine", () => {
 
     const iso = engine.computeIsochrone({
       requestId: 1,
-      mode: "sat_late",
+      mode: "p90",
       trip: "morning",
       pinA: farWestPin,
       pinB: null,
@@ -577,18 +546,18 @@ describe("LondonDemoEngine", () => {
     });
 
     const unreachable = iso.cells.find(
-      (cell) => getModeMinutes(cell, "sat_late") === null,
+      (cell) => getModeMinutes(cell, "p90") === null,
     );
     expect(unreachable).toBeDefined();
 
     const explanation = engine.explainHex(
       unreachable!.h3Index,
-      "sat_late",
+      "p90",
       "morning",
       farWestPin,
       null,
     );
-    expect(explanation.satLateMins).toBeNull();
+    expect(explanation.p90Mins).toBeNull();
     expect(explanation.legs).toEqual([]);
     expect(explanation.degradationDriver).toContain("Unreachable");
     expect(explanation.degradationDriver).not.toContain(
@@ -685,7 +654,6 @@ describe("LondonDemoEngine", () => {
     expect(transitExp.legs.length).toBeGreaterThan(0);
     expect(transitExp.scheduledMins!).toBeLessThan(expectedFarWalk);
     expect(transitExp.p90Mins!).toBeLessThanOrEqual(expectedFarWalk);
-    expect(transitExp.satLateMins!).toBeLessThanOrEqual(expectedFarWalk);
 
     // Inspector renders the walk-only alternative note when transit is faster.
     const container = document.createElement("aside");
@@ -709,7 +677,7 @@ describe("LondonDemoEngine", () => {
       `Walk-only alternative: about ${expectedFarWalk} min directly from King's Cross (no rail delay risk).`,
     );
 
-    // Find a nearby hex where P90 and Sat 23:30 transit exceed direct walk (Old Street -> Liverpool Street, ~16 min walk).
+    // Find a nearby hex where P90 transit exceeds direct walk (Old Street -> Liverpool Street, ~16 min walk).
     const oldStreetHex = engine.getStationHex("old_street")!;
     const liverpoolStreetPin = hubToPinInput(getOfficeHub("liverpool_street"));
     const resolvedLiverpoolStreet = engine.resolvePin(liverpoolStreetPin);
@@ -730,7 +698,6 @@ describe("LondonDemoEngine", () => {
       null,
     );
     expect(walkOnlyP90.p90Mins).toBe(expectedOldStreetWalk);
-    expect(walkOnlyP90.satLateMins).toBe(expectedOldStreetWalk);
     expect(walkOnlyP90.directWalkMins).toBe(expectedOldStreetWalk);
     expect(walkOnlyP90.legs).toEqual([]);
     expect(walkOnlyP90.walkMins).toBe(expectedOldStreetWalk);
@@ -757,25 +724,25 @@ describe("LondonDemoEngine", () => {
     expect(container.querySelector(".walk-alternative")).toBeNull();
 
     // Homebound walk-only renders "Walk directly home from <office>".
-    const walkOnlySat = engine.explainHex(
+    const walkOnlyHome = engine.explainHex(
       oldStreetHex,
-      "sat_late",
-      "morning",
+      "p90",
+      "evening",
       liverpoolStreetPin,
       null,
     );
-    expect(walkOnlySat.legs).toEqual([]);
-    expect(walkOnlySat.degradationDriver).toBe(
+    expect(walkOnlyHome.legs).toEqual([]);
+    expect(walkOnlyHome.degradationDriver).toBe(
       `Walking distance directly from Liverpool Street (about ${expectedOldStreetWalk} min). No rail reliability penalty applies.`,
     );
-    card.render(walkOnlySat, "sat_late", "morning", resolvedLiverpoolStreet, null, "demo");
+    card.render(walkOnlyHome, "p90", "evening", resolvedLiverpoolStreet, null, "demo");
     expect(container.querySelector(".inspector-card__meta")?.textContent).toContain(
       `${expectedOldStreetWalk} min direct walk home`,
     );
-    const satWalkRows = container.querySelectorAll(".leg-item");
-    expect(satWalkRows).toHaveLength(1);
-    expect(satWalkRows[0]?.textContent).toContain("Walk directly home from Liverpool Street");
-    expect(satWalkRows[0]?.textContent).toContain(`${expectedOldStreetWalk} min`);
+    const homeWalkRows = container.querySelectorAll(".leg-item");
+    expect(homeWalkRows).toHaveLength(1);
+    expect(homeWalkRows[0]?.textContent).toContain("Walk directly home from Liverpool Street");
+    expect(homeWalkRows[0]?.textContent).toContain(`${expectedOldStreetWalk} min`);
     expect(container.querySelector(".walk-alternative")).toBeNull();
 
     // Distant hexes (> 35 min walk) omit directWalkMins and the alternative note.

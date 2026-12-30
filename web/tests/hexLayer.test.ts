@@ -424,7 +424,6 @@ describe("hexLayer", () => {
       scheduledMins: 25,
       p50Mins: 28,
       p90Mins: 32,
-      satLateMins: 35,
       medianRentGbp: 4850,
       medianRent1BedGbp: 4150,
     };
@@ -469,7 +468,6 @@ describe("hexLayer", () => {
       scheduledMins: 20,
       p50Mins: 22,
       p90Mins: 25,
-      satLateMins: 30,
       medianRentGbp: 2200,
       medianRent1BedGbp: 1700,
       medianRent2BedGbp: 2300,
@@ -633,8 +631,8 @@ describe("hexLayer", () => {
     const feature = (
       scheduledMins: number | null,
       p90Mins: number | null,
-      mode: "p90" | "sat_late" = "p90",
-      satLateMins: number | null = 30,
+      mode: "p50" | "p90" = "p90",
+      p50Mins: number | null = 30,
       rentGbp = 1500,
       cap = 4000,
     ) =>
@@ -644,7 +642,7 @@ describe("hexLayer", () => {
             ...base,
             scheduledMins,
             p90Mins,
-            satLateMins,
+            p50Mins,
             medianRentGbp: rentGbp,
             medianRent1BedGbp: rentGbp,
           },
@@ -668,11 +666,11 @@ describe("hexLayer", () => {
     expect(feature(null, 30).fragilityMins).toBe(-1);
     expect(feature(25, null).fragilityMins).toBe(-1);
 
-    // Routable cell (e.g. sat_late reachable) with missing fragility gets NO_FRAGILITY_FILL.
-    expect(paint(feature(null, null, "sat_late", 30))).toEqual(
+    // Routable cell (only P50 known) with missing fragility gets NO_FRAGILITY_FILL.
+    expect(paint(feature(null, null, "p50", 30))).toEqual(
       NO_FRAGILITY_FILL,
     );
-    expect(paint(feature(null, null, "sat_late", 75))).toEqual({
+    expect(paint(feature(null, null, "p50", 75))).toEqual({
       color: NO_FRAGILITY_FILL.color,
       opacity: BEYOND_CUTOFF_OPACITY.fragility,
       outline: NO_FRAGILITY_FILL.outline,
@@ -683,7 +681,7 @@ describe("hexLayer", () => {
     expect(paint(feature(20, 35, "p90", 30, 3000, 1900))).toEqual(
       RENT_EXCLUDED_FILL,
     );
-    expect(paint(feature(null, null, "sat_late", 30, 3000, 1900))).toEqual(
+    expect(paint(feature(null, null, "p50", 30, 3000, 1900))).toEqual(
       RENT_EXCLUDED_FILL,
     );
 
@@ -723,8 +721,8 @@ describe("hexLayer", () => {
       expect(dist(vivid, beyond)).toBeGreaterThan(35);
       expect(dist(beyond, excluded)).toBeGreaterThan(25);
     }
-    const noDataVivid = shown(paint(feature(null, null, "sat_late", 30)));
-    const noDataBeyond = shown(paint(feature(null, null, "sat_late", 75)));
+    const noDataVivid = shown(paint(feature(null, null, "p50", 30)));
+    const noDataBeyond = shown(paint(feature(null, null, "p50", 75)));
     expect(dist(noDataVivid, unreachable)).toBeGreaterThan(25);
     expect(dist(noDataVivid, excluded)).toBeGreaterThan(25);
     expect(dist(noDataVivid, noDataBeyond)).toBeGreaterThan(35);

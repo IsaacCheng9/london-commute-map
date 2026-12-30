@@ -188,7 +188,7 @@ describe("Gatwick estimate with real data", () => {
     const shown = tripsIn("p90", 0, northTerminal);
     expect(shown.places).toEqual([{ ...northTerminal, times: tripTo({ quickTrips: shown }, "Gatwick") }]);
     const calls = query.mock.calls.length;
-    for (const mode of ["scheduled", "p50", "sat_late"] as const) {
+    for (const mode of ["scheduled", "p50"] as const) {
       expect(tripsIn(mode, 0, northTerminal)).toEqual(shown);
     }
     expect(query).toHaveBeenCalledTimes(calls);
@@ -325,7 +325,6 @@ describe("Gatwick estimate text", () => {
     scheduledMins: 20,
     p50Mins: 22,
     p90Mins: 26,
-    satLateMins: 30,
     medianRentGbp: 0,
     medianPriceKGbp: 0,
     legs: [],
@@ -464,12 +463,10 @@ describe("Gatwick estimate text", () => {
     ]);
   });
 
-  // Late Saturday has no delay figures, so it shows the timetable.
   it.each([
     ["scheduled", "Scheduled", 12, 62, 19, "no delays"],
     ["p50", "P50", 17, 67, 24, "typical weekday"],
     ["p90", "P90", 24, 74, 31, "bad weekday"],
-    ["sat_late", "Scheduled", 12, 62, 19, "no delays"],
   ] as const)(
     "matches the %s view everywhere",
     (mode, label, soho, gatwick, road, note) => {

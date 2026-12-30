@@ -34,7 +34,6 @@ import {
   SCHOOL_KEYS,
   clampMaxAccessMins,
   describeAllowedRoute,
-  effectiveWeekdayTrip,
   isHomebound,
   resolveCommuteTimes,
   type AccessMode,
@@ -189,18 +188,8 @@ interface Target extends ResolvedPin {
   badDaySnapWalkMins?: number;
 }
 
-function timeForWindow(
-  trip: WeekdayTrip | "saturday",
-  times: CommuteTimes,
-): number {
-  switch (trip) {
-    case "morning":
-      return times.morningArriveMins;
-    case "evening":
-      return times.eveningDepartMins;
-    case "saturday":
-      return times.satLateDepartMins;
-  }
+function timeForTrip(trip: WeekdayTrip, times: CommuteTimes): number {
+  return trip === "evening" ? times.eveningDepartMins : times.morningArriveMins;
 }
 
 function queryArgs(
@@ -312,11 +301,6 @@ function buildAccessCellTable(indices: readonly string[]): AccessCellTable {
   return { indices, hexIds, hexLatLngs };
 }
 
-type Horizons = Pick<
-  HexExplanation,
-  "scheduledMins" | "p50Mins" | "p90Mins" | "satLateMins"
->;
-type Lookup = (id: number) => Horizons;
 type TripLookup = (id: number) => QuickTripTimes;
 
 export class WasmEngine {
@@ -358,7 +342,6 @@ export class WasmEngine {
   private readonly walkTable: AccessCellTable;
   private cached?: {
     key: string;
-    sat?: { time: number; lookup: TripLookup };
     trips: Partial<Record<WeekdayTrip, { time: number; lookup: TripLookup }>>;
   };
 
@@ -1112,7 +1095,7 @@ export class WasmEngine {
     accessMode: AccessMode,
     maxAccessMins: number,
     maxChanges: MaxChanges,
-  ): Lookup {
+  ): TripLookup {
     const targetKey = (targets: readonly Target[] | null) =>
       targets
         ? targets
@@ -1129,15 +1112,12 @@ export class WasmEngine {
     const entry = this.cached?.key === key ? this.cached : { key, trips: {} };
     this.cached = entry;
 
-    const run = (
-      runTrip: WeekdayTrip | "saturday",
-      targetTimeMins: number,
-    ): TripLookup => {
+    const run = (targetTimeMins: number): TripLookup => {
       if (b) {
         // Query each pin separately so per-pin direct-walk caps apply before taking max.
         const left = this.queryPin(
           a,
-          runTrip,
+          trip,
           targetTimeMins,
           accessMode,
           maxAccessMins,
@@ -1145,7 +1125,7 @@ export class WasmEngine {
         );
         const right = this.queryPin(
           b,
-          runTrip,
+          trip,
           targetTimeMins,
           accessMode,
           maxAccessMins,
@@ -1165,7 +1145,7 @@ export class WasmEngine {
       }
       return this.queryPin(
         a,
-        runTrip,
+        trip,
         targetTimeMins,
         accessMode,
         maxAccessMins,
@@ -1173,25 +1153,11 @@ export class WasmEngine {
       );
     };
 
-    const weekdayTime = timeForWindow(trip, times);
-    const cachedWeekday = entry.trips[trip];
-    const weekday =
-      cachedWeekday?.time === weekdayTime
-        ? cachedWeekday.lookup
-        : run(trip, weekdayTime);
-    entry.trips[trip] = { time: weekdayTime, lookup: weekday };
-
-    const satTime = times.satLateDepartMins;
-    const sat =
-      entry.sat?.time === satTime
-        ? entry.sat.lookup
-        : run("saturday", satTime);
-    entry.sat = { time: satTime, lookup: sat };
-
-    return (id) => ({
-      ...weekday(id),
-      satLateMins: sat(id).scheduledMins,
-    });
+    const time = timeForTrip(trip, times);
+    const cachedTrip = entry.trips[trip];
+    const lookup = cachedTrip?.time === time ? cachedTrip.lookup : run(time);
+    entry.trips[trip] = { time, lookup };
+    return lookup;
   }
 
   public computeIsochrone(request: IsochroneRequest): IsochroneResponse {
@@ -1210,7 +1176,7 @@ export class WasmEngine {
     const lookup = this.horizons(
       targetsA,
       targetsB,
-      effectiveWeekdayTrip(request.mode, request.trip),
+      request.trip,
       times,
       accessMode,
       maxAccessMins,
@@ -1291,13 +1257,12 @@ export class WasmEngine {
     const primaryA = targetsA[0]!;
     const primaryB = targetsB ? targetsB[0]! : null;
     const [homeLat, homeLng] = table.hexLatLngs[id]!;
-    const homebound = isHomebound(mode, trip);
-    const activeWindow = mode === "sat_late" ? "saturday" : trip;
+    const homebound = isHomebound(trip);
     const explainTarget = (target: Target) => {
       const args = queryArgs(
-        activeWindow,
+        trip,
         target.snapWalkMins,
-        timeForWindow(activeWindow, resolvedTimes),
+        timeForTrip(trip, resolvedTimes),
         this.numDraws,
       );
       const exp = this.router.explain_hex_with_access(
@@ -1397,7 +1362,7 @@ export class WasmEngine {
       ...this.horizons(
         targetsA,
         targetsB,
-        effectiveWeekdayTrip(mode, trip),
+        trip,
         resolvedTimes,
         effectiveAccessMode,
         resolvedMaxAccessMins,
@@ -1440,7 +1405,7 @@ export class WasmEngine {
         ? `The longer commute is for ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
         : left.driver,
       reliabilityNotice:
-        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations. Saturday shows scheduled travel home.`,
+        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations.`,
     };
   }
 }

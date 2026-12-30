@@ -24,10 +24,8 @@ import {
   RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
   describeAllowedRoute,
-  formatClockMins,
   formatReliabilityLabel,
   isHomebound,
-  resolveCommuteTimes,
   SCHOOL_KEYS,
   type AccessMode,
   type AreaFigures,
@@ -76,7 +74,6 @@ interface LineProfile {
   readonly satLateWaitMins: number;
   readonly satLateExtraMins: number;
   readonly satLateStretch: number;
-  readonly hasNightTube: boolean;
 }
 
 interface EdgeDef {
@@ -110,6 +107,9 @@ interface TransitPathResult {
   readonly totalMins: number;
   readonly legs: readonly RouteLeg[];
 }
+
+/** Route with the late Saturday profile too, which only this engine has. */
+type DemoProfile = ReliabilityMode | "sat_late";
 
 const DEMO_NOTICE =
   `Reliability, housing and crime figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices and crime rates. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
@@ -927,7 +927,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 22,
     satLateExtraMins: 16,
     satLateStretch: 0.18,
-    hasNightTube: false,
   },
   thameslink: {
     id: "thameslink",
@@ -943,7 +942,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 14,
     satLateExtraMins: 9,
     satLateStretch: 0.1,
-    hasNightTube: false,
   },
   swr: {
     id: "swr",
@@ -959,7 +957,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 18,
     satLateExtraMins: 13,
     satLateStretch: 0.12,
-    hasNightTube: false,
   },
   southern: {
     id: "southern",
@@ -975,7 +972,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 20,
     satLateExtraMins: 15,
     satLateStretch: 0.14,
-    hasNightTube: false,
   },
   southeastern: {
     id: "southeastern",
@@ -991,7 +987,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 18,
     satLateExtraMins: 12,
     satLateStretch: 0.12,
-    hasNightTube: false,
   },
   gwr: {
     id: "gwr",
@@ -1007,7 +1002,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 21,
     satLateExtraMins: 16,
     satLateStretch: 0.15,
-    hasNightTube: false,
   },
   greater_anglia: {
     id: "greater_anglia",
@@ -1023,7 +1017,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 16,
     satLateExtraMins: 10,
     satLateStretch: 0.1,
-    hasNightTube: false,
   },
   lnr: {
     id: "lnr",
@@ -1039,7 +1032,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 20,
     satLateExtraMins: 14,
     satLateStretch: 0.15,
-    hasNightTube: false,
   },
   c2c: {
     id: "c2c",
@@ -1055,7 +1047,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 14,
     satLateExtraMins: 8,
     satLateStretch: 0.09,
-    hasNightTube: false,
   },
   elizabeth: {
     id: "elizabeth",
@@ -1071,7 +1062,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 11,
     satLateExtraMins: 6,
     satLateStretch: 0.08,
-    hasNightTube: false,
   },
   victoria: {
     id: "victoria",
@@ -1087,7 +1077,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 5,
     satLateExtraMins: 2,
     satLateStretch: 0.04,
-    hasNightTube: true,
   },
   jubilee: {
     id: "jubilee",
@@ -1103,7 +1092,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 6,
     satLateExtraMins: 2,
     satLateStretch: 0.04,
-    hasNightTube: true,
   },
   northern: {
     id: "northern",
@@ -1119,7 +1107,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 6,
     satLateExtraMins: 3,
     satLateStretch: 0.05,
-    hasNightTube: true,
   },
   central: {
     id: "central",
@@ -1135,7 +1122,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 7,
     satLateExtraMins: 4,
     satLateStretch: 0.06,
-    hasNightTube: true,
   },
   piccadilly: {
     id: "piccadilly",
@@ -1151,7 +1137,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 7,
     satLateExtraMins: 3,
     satLateStretch: 0.05,
-    hasNightTube: true,
   },
   district: {
     id: "district",
@@ -1167,7 +1152,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 14,
     satLateExtraMins: 9,
     satLateStretch: 0.1,
-    hasNightTube: false,
   },
   metropolitan: {
     id: "metropolitan",
@@ -1183,7 +1167,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 15,
     satLateExtraMins: 10,
     satLateStretch: 0.1,
-    hasNightTube: false,
   },
   circle_hc: {
     id: "circle_hc",
@@ -1199,7 +1182,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 13,
     satLateExtraMins: 8,
     satLateStretch: 0.09,
-    hasNightTube: false,
   },
   dlr: {
     id: "dlr",
@@ -1215,7 +1197,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 10,
     satLateExtraMins: 6,
     satLateStretch: 0.07,
-    hasNightTube: false,
   },
   overground_windrush: {
     id: "overground_windrush",
@@ -1231,7 +1212,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 8,
     satLateExtraMins: 4,
     satLateStretch: 0.06,
-    hasNightTube: true,
   },
   overground_mildmay: {
     id: "overground_mildmay",
@@ -1247,7 +1227,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 14,
     satLateExtraMins: 9,
     satLateStretch: 0.1,
-    hasNightTube: false,
   },
   overground_weaver: {
     id: "overground_weaver",
@@ -1263,7 +1242,6 @@ const LINES: Readonly<Record<string, LineProfile>> = {
     satLateWaitMins: 15,
     satLateExtraMins: 10,
     satLateStretch: 0.1,
-    hasNightTube: false,
   },
 };
 
@@ -3154,7 +3132,6 @@ export class LondonDemoEngine {
           scheduledMins: evalA.scheduledMins,
           p50Mins: evalA.p50Mins,
           p90Mins: evalA.p90Mins,
-          satLateMins: evalA.satLateMins,
           medianRentGbp: hex.medianRentGbp,
           medianRent1BedGbp: hex.medianRent1BedGbp,
           medianRent2BedGbp: hex.medianRent2BedGbp,
@@ -3192,7 +3169,6 @@ export class LondonDemoEngine {
           ),
           p50Mins: combineMaxMinutes(evalA.p50Mins, evalB.p50Mins),
           p90Mins: combineMaxMinutes(evalA.p90Mins, evalB.p90Mins),
-          satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
           medianRentGbp: hex.medianRentGbp,
           medianRent1BedGbp: hex.medianRent1BedGbp,
           medianRent2BedGbp: hex.medianRent2BedGbp,
@@ -3230,13 +3206,12 @@ export class LondonDemoEngine {
     trip: WeekdayTrip,
     pinA: PinInput,
     pinB: PinInput | null,
-    times?: Partial<CommuteTimes>,
+    _times?: Partial<CommuteTimes>,
     accessMode?: AccessMode,
     maxAccessMins?: number,
     quickTripPlaces: readonly PinInput[] = [],
     maxChanges: MaxChanges = null,
   ): HexExplanation {
-    const resolvedTimes = resolveCommuteTimes(times);
     const effectiveAccessMode: AccessMode = accessMode ?? DEFAULT_ACCESS_MODE;
     const resolvedMaxAccessMins = clampMaxAccessMins(
       maxAccessMins,
@@ -3284,10 +3259,8 @@ export class LondonDemoEngine {
         aMode,
         evalA.scheduledMins,
         evalA.p90Mins,
-        evalA.satLateMins,
         mode,
         trip,
-        resolvedTimes,
         effectiveAccessMode,
         resolvedMaxAccessMins,
         maxChanges,
@@ -3305,7 +3278,6 @@ export class LondonDemoEngine {
         scheduledMins: evalA.scheduledMins,
         p50Mins: evalA.p50Mins,
         p90Mins: evalA.p90Mins,
-        satLateMins: evalA.satLateMins,
         medianRentGbp: hex.medianRentGbp,
         medianRent1BedGbp: hex.medianRent1BedGbp,
         medianRent2BedGbp: hex.medianRent2BedGbp,
@@ -3353,10 +3325,8 @@ export class LondonDemoEngine {
       bindingActive,
       bindingEval.scheduledMins,
       bindingEval.p90Mins,
-      bindingEval.satLateMins,
       mode,
       trip,
-      resolvedTimes,
       effectiveAccessMode,
       resolvedMaxAccessMins,
       maxChanges,
@@ -3380,7 +3350,6 @@ export class LondonDemoEngine {
       ),
       p50Mins: combineMaxMinutes(evalA.p50Mins, evalB.p50Mins),
       p90Mins: combineMaxMinutes(evalA.p90Mins, evalB.p90Mins),
-      satLateMins: combineMaxMinutes(evalA.satLateMins, evalB.satLateMins),
       medianRentGbp: hex.medianRentGbp,
       medianRent1BedGbp: hex.medianRent1BedGbp,
       medianRent2BedGbp: hex.medianRent2BedGbp,
@@ -3523,7 +3492,6 @@ export class LondonDemoEngine {
       scheduledMins: number | null;
       p50Mins: number | null;
       p90Mins: number | null;
-      satLateMins: number | null;
     },
     mode: ReliabilityMode,
   ): number | null {
@@ -3534,8 +3502,6 @@ export class LondonDemoEngine {
         return evaluated.p50Mins;
       case "p90":
         return evaluated.p90Mins;
-      case "sat_late":
-        return evaluated.satLateMins;
     }
   }
 
@@ -3548,17 +3514,16 @@ export class LondonDemoEngine {
       scheduled: this.getModeTable(targetStationId, "scheduled", trip, maxChanges),
       p50: this.getModeTable(targetStationId, "p50", trip, maxChanges),
       p90: this.getModeTable(targetStationId, "p90", trip, maxChanges),
-      sat_late: this.getModeTable(targetStationId, "sat_late", trip, maxChanges),
     };
   }
 
   private getModeTable(
     targetStationId: string,
-    mode: ReliabilityMode,
+    mode: DemoProfile,
     trip: WeekdayTrip,
     maxChanges: MaxChanges,
   ): ModeRouteTable {
-    const homebound = isHomebound(mode, trip);
+    const homebound = isHomebound(trip);
     const key = `${targetStationId}:${mode}:${homebound}:${maxChanges}`;
     const cached = this.routeCache.get(key);
     if (cached) {
@@ -3576,7 +3541,7 @@ export class LondonDemoEngine {
 
   private computeShortestPathsToTarget(
     targetStationId: string,
-    mode: ReliabilityMode,
+    mode: DemoProfile,
     homebound: boolean,
     maxChanges: MaxChanges,
   ): ModeRouteTable {
@@ -3794,7 +3759,7 @@ export class LondonDemoEngine {
   private segmentCost(
     scheduledMins: number,
     line: LineProfile,
-    mode: ReliabilityMode,
+    mode: DemoProfile,
   ): number {
     switch (mode) {
       case "scheduled":
@@ -3808,7 +3773,7 @@ export class LondonDemoEngine {
     }
   }
 
-  private boardingCost(line: LineProfile, mode: ReliabilityMode): number {
+  private boardingCost(line: LineProfile, mode: DemoProfile): number {
     switch (mode) {
       case "scheduled":
         return line.scheduledWaitMins;
@@ -3863,7 +3828,6 @@ export class LondonDemoEngine {
     scheduledMins: number | null;
     p50Mins: number | null;
     p90Mins: number | null;
-    satLateMins: number | null;
     bestStationId?: string;
     bestStationName?: string;
     walkMins?: number;
@@ -3895,14 +3859,6 @@ export class LondonDemoEngine {
       accessMode,
       maxAccessMins,
     );
-    const sat = this.extractLegs(
-      hex,
-      pin,
-      tables,
-      "sat_late",
-      accessMode,
-      maxAccessMins,
-    );
 
     // Preserve strict monotonicity across integer rounding boundaries before capping.
     const rawScheduled = sched.total;
@@ -3918,31 +3874,25 @@ export class LondonDemoEngine {
         : rawP50 === null
           ? p90.total
           : Math.max(rawP50, p90.total);
-    const rawSatLate = sat.total;
 
     const directWalk = estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng);
     const walkCap = directWalkCapMins(maxAccessMins);
     const scheduledMins = capWithDirectWalk(rawScheduled, directWalk, walkCap);
     const p50Mins = capWithDirectWalk(rawP50, directWalk, walkCap);
     const p90Mins = capWithDirectWalk(rawP90, directWalk, walkCap);
-    const satLateMins = capWithDirectWalk(rawSatLate, directWalk, walkCap);
 
     const rawActive =
       mode === "scheduled"
         ? rawScheduled
         : mode === "p50"
           ? rawP50
-          : mode === "p90"
-            ? rawP90
-            : rawSatLate;
+          : rawP90;
     const active =
       mode === "scheduled"
         ? sched
         : mode === "p50"
           ? p50
-          : mode === "p90"
-            ? p90
-            : sat;
+          : p90;
     const directWalkAlternative = getDirectWalkAlternative(directWalk, walkCap);
 
     if (isDirectWalkBetterOrEqual(rawActive, directWalk, walkCap)) {
@@ -3950,7 +3900,6 @@ export class LondonDemoEngine {
         scheduledMins,
         p50Mins,
         p90Mins,
-        satLateMins,
         bestStationName: pin.label,
         walkMins: directWalk,
         accessMode: "walk",
@@ -3963,7 +3912,6 @@ export class LondonDemoEngine {
       scheduledMins,
       p50Mins,
       p90Mins,
-      satLateMins,
       bestStationId: active.stationId,
       bestStationName: active.stationName,
       walkMins: active.walkMins,
@@ -4065,15 +4013,13 @@ export class LondonDemoEngine {
     activeMins: number | null,
     scheduledMins: number | null,
     p90Mins: number | null,
-    satLateMins: number | null,
     mode: ReliabilityMode,
     trip: WeekdayTrip,
-    times: CommuteTimes,
     accessMode: AccessMode,
     maxAccessMins: number,
     maxChanges: MaxChanges,
   ): string {
-    const direction = isHomebound(mode, trip) ? "from" : "to";
+    const direction = isHomebound(trip) ? "from" : "to";
     if (activeMins === null) {
       if (!this.hasStationWithinAccessLimit(hex, accessMode, maxAccessMins)) {
         const modeLabel =
@@ -4082,18 +4028,18 @@ export class LondonDemoEngine {
             : accessMode === "both"
               ? "walk or cycle"
               : "walk";
-        return `No station within your ${maxAccessMins}-minute ${modeLabel} limit for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
+        return `No station within your ${maxAccessMins}-minute ${modeLabel} limit for ${formatReliabilityLabel(mode)} ${direction} ${targetName}.`;
       }
       const route =
         maxChanges === null ? "" : ` by ${describeAllowedRoute(maxChanges)}`;
-      return `Unreachable within ${MAX_ROUTABLE_MINS} min${route} for ${formatReliabilityLabel(mode, times)} ${direction} ${targetName}.`;
+      return `Unreachable within ${MAX_ROUTABLE_MINS} min${route} for ${formatReliabilityLabel(mode)} ${direction} ${targetName}.`;
     }
 
     if (legs.length === 0) {
       return formatDirectWalkDriver(
         targetName,
         activeMins,
-        isHomebound(mode, trip),
+        isHomebound(trip),
       );
     }
 
@@ -4109,22 +4055,6 @@ export class LondonDemoEngine {
 
     const p90Delta =
       scheduledMins !== null && p90Mins !== null ? p90Mins - scheduledMins : 0;
-    const satDelta =
-      scheduledMins !== null && satLateMins !== null
-        ? satLateMins - scheduledMins
-        : 0;
-
-    if (mode === "sat_late") {
-      const satClock = formatClockMins(times.satLateDepartMins);
-      const matchingLine = Object.values(LINES).find(
-        (line) => line.name === worstLeg.routeName,
-      );
-      if (matchingLine?.hasNightTube) {
-        return `Night Tube / Night Overground on the ${worstLeg.routeName} keeps Saturday ${satClock} overhead modest (+${satDelta} min vs Scheduled).`;
-      }
-      return `Reduced late-night frequency on ${worstLeg.routeName} adds +${satDelta} min on Saturday ${satClock} departures from ${targetName}.`;
-    }
-
     return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min P90 delay on ${worstLeg.routeName}. The P90 journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
   }
 }

@@ -91,7 +91,6 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "trip",
   "morningArriveMins",
   "eveningDepartMins",
-  "satLateDepartMins",
   "maxCutoffMins",
   "accessMode",
   "maxAccessMins",
@@ -184,9 +183,6 @@ function bootstrap(): void {
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
-  // Remember the last weekday view, to go back to it after the Saturday trip.
-  let weekdayMode =
-    state.mode === "sat_late" ? createInitialAppState().mode : state.mode;
   let allowedAreas: ReadonlySet<string> | null = null;
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
@@ -345,7 +341,6 @@ function bootstrap(): void {
       trip: parsed.trip,
       morningArriveMins: parsed.morningArriveMins,
       eveningDepartMins: parsed.eveningDepartMins,
-      satLateDepartMins: parsed.satLateDepartMins,
       maxCutoffMins: parsed.maxCutoffMins,
       accessMode: coercedAccessMode,
       maxAccessMins: parsed.maxAccessMins,
@@ -440,10 +435,10 @@ function bootstrap(): void {
       void recomputeIsochrone();
     },
     onTripChange: (trip: WeekdayTrip) => {
-      if (trip === state.trip && state.mode !== "sat_late") {
+      if (trip === state.trip) {
         return;
       }
-      setState({ trip, mode: weekdayMode });
+      setState({ trip });
       void recomputeIsochrone();
     },
     onMorningArriveChange: (morningArriveMins: number) => {
@@ -458,13 +453,6 @@ function bootstrap(): void {
         return;
       }
       setState({ eveningDepartMins });
-      void recomputeIsochrone();
-    },
-    onSatLateDepartChange: (satLateDepartMins: number) => {
-      if (satLateDepartMins === state.satLateDepartMins) {
-        return;
-      }
-      setState({ satLateDepartMins });
       void recomputeIsochrone();
     },
     onCutoffChange: (maxCutoffMins: number) => {
@@ -591,7 +579,6 @@ function bootstrap(): void {
         trip: defaults.trip,
         morningArriveMins: defaults.morningArriveMins,
         eveningDepartMins: defaults.eveningDepartMins,
-        satLateDepartMins: defaults.satLateDepartMins,
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
@@ -978,8 +965,9 @@ function bootstrap(): void {
   mobileHorizonChip.type = "button";
   mobileHorizonChip.className = "mobile-chip mobile-chip--horizon";
   mobileHorizonChip.dataset.mobileChip = "horizon";
+  mobileHorizonChip.title = "Switch reliability horizon";
   const mobileHorizonLabel = document.createElement("span");
-  mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode, state);
+  mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode);
   const mobileHorizonIcon = document.createElement("span");
   mobileHorizonIcon.className = "mobile-chip__cycle";
   mobileHorizonIcon.setAttribute("aria-hidden", "true");
@@ -987,13 +975,6 @@ function bootstrap(): void {
     '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.5M3.5 9.5a4.75 4.75 0 0 0 8.2 2"/><path d="M12.8 3.6v3h-3M3.2 12.4v-3h3"/></svg>';
   mobileHorizonChip.append(mobileHorizonLabel, mobileHorizonIcon);
   mobileHorizonChip.addEventListener("click", () => {
-    // Saturday has one view, so open Filters, where the trip menu is.
-    if (state.mode === "sat_late") {
-      if (!state.mobileSheetExpanded) {
-        toggleMobileFiltersSheet();
-      }
-      return;
-    }
     const nextMode = nextHorizonMode(state.mode);
     setState({ mode: nextMode });
     void recomputeIsochrone();
@@ -1104,7 +1085,6 @@ function bootstrap(): void {
         cell.scheduledMins === null &&
         cell.p50Mins === null &&
         cell.p90Mins === null &&
-        cell.satLateMins === null &&
         state.maxAccessMins < DEFAULT_MAX_ACCESS_MINS;
       if (!cell || excludedByAccessLimit) {
         if (!cell && state.engineSource === "demo") {
@@ -1309,19 +1289,12 @@ function bootstrap(): void {
     mobileCompareChip.classList.toggle("is-active", comparisonOpen);
     mobileCompareChip.setAttribute("aria-expanded", String(comparisonOpen));
 
-    const horizonText = formatReliabilityLabel(state.mode, state);
+    const horizonText = formatReliabilityLabel(state.mode);
     mobileHorizonLabel.textContent = horizonText;
-    const saturday = state.mode === "sat_late";
-    mobileHorizonIcon.hidden = saturday;
     mobileHorizonChip.setAttribute(
       "aria-label",
-      saturday
-        ? `Trip: Home late on Saturday, ${horizonText}. Tap to change it in Filters`
-        : `Reliability horizon: ${horizonText}. Tap to switch`,
+      `Reliability horizon: ${horizonText}. Tap to switch`,
     );
-    mobileHorizonChip.title = saturday
-      ? "Change trip in Filters"
-      : "Switch reliability horizon";
 
     for (const [overlayMode, chip] of mobileOverlayChips.entries()) {
       const active = state.overlayMode === overlayMode;
@@ -1594,7 +1567,6 @@ function bootstrap(): void {
       trip,
       morningArriveMins,
       eveningDepartMins,
-      satLateDepartMins,
       accessMode,
       maxAccessMins,
       maxChanges,
@@ -1646,7 +1618,6 @@ function bootstrap(): void {
           pinB: coupleMode ? pinB : null,
           morningArriveMins,
           eveningDepartMins,
-          satLateDepartMins,
           accessMode,
           maxAccessMins,
           maxChanges,
@@ -1688,9 +1659,6 @@ function bootstrap(): void {
       selectedExplanationRevision = null;
     }
     state = { ...state, ...patch };
-    if (state.mode !== "sat_late") {
-      weekdayMode = state.mode;
-    }
     // Work this out only when it can change, to keep dragging smooth.
     if ("areaLimits" in patch || "schoolKey" in patch || "areaFigures" in patch) {
       allowedAreas = findAllowedAreas(
@@ -1719,7 +1687,6 @@ function bootstrap(): void {
     shortlistPanel.update({
       cells: state.cells,
       mode: state.mode,
-      satLateDepartMins: state.satLateDepartMins,
       maxCutoffMins: state.maxCutoffMins,
       maxChanges: state.maxChanges,
       maxRentGbp:
@@ -1772,7 +1739,6 @@ function bootstrap(): void {
       times: {
         morningArriveMins: state.morningArriveMins,
         eveningDepartMins: state.eveningDepartMins,
-        satLateDepartMins: state.satLateDepartMins,
       },
       rentBedrooms: state.rentBedrooms,
       maxRentGbp: state.maxRentGbp,
@@ -1937,7 +1903,6 @@ function bootstrap(): void {
       {
         morningArriveMins: state.morningArriveMins,
         eveningDepartMins: state.eveningDepartMins,
-        satLateDepartMins: state.satLateDepartMins,
       },
       state.rentBedrooms,
       {
@@ -1997,7 +1962,6 @@ function bootstrap(): void {
         maxCutoffMins: state.maxCutoffMins,
         morningArriveMins: state.morningArriveMins,
         eveningDepartMins: state.eveningDepartMins,
-        satLateDepartMins: state.satLateDepartMins,
         accessMode: state.accessMode,
         maxAccessMins: state.maxAccessMins,
         maxChanges: state.maxChanges,
@@ -2192,7 +2156,6 @@ function bootstrap(): void {
       trip,
       morningArriveMins,
       eveningDepartMins,
-      satLateDepartMins,
       accessMode,
       maxAccessMins,
       maxChanges,
@@ -2267,7 +2230,6 @@ function bootstrap(): void {
         pinB: coupleMode ? pinB : null,
         morningArriveMins,
         eveningDepartMins,
-        satLateDepartMins,
         accessMode,
         maxAccessMins,
         maxChanges,

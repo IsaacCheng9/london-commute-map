@@ -8,7 +8,6 @@ import {
   DEFAULT_RENT_BEDROOM_BAND,
   DEFAULT_SCHOOL_KEY,
   RELIABILITY_MODES,
-  effectiveWeekdayTrip,
   formatClockMins,
   formatQuickTripLabel,
   formatQuickTripMins,
@@ -212,8 +211,6 @@ function getExplanationMinutes(
       return exp.p50Mins;
     case "p90":
       return exp.p90Mins;
-    case "sat_late":
-      return exp.satLateMins;
   }
 }
 
@@ -368,7 +365,7 @@ export class HexInspectorCard {
     liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): void {
     const resolvedTimes = resolveCommuteTimes(times);
-    const homebound = isHomebound(activeMode, trip);
+    const homebound = isHomebound(trip);
     const demo = engine === "demo";
     const activeEl = document.activeElement;
     const restoreCompareFocus =
@@ -506,9 +503,8 @@ export class HexInspectorCard {
     horizonSection.className = "inspector-section";
     const horizonTitle = document.createElement("h3");
     horizonTitle.className = "inspector-section__title";
-    const weekdayTrip = effectiveWeekdayTrip(activeMode, trip);
     const weekdaySuffix =
-      weekdayTrip === "evening"
+      trip === "evening"
         ? resolvedTimes.eveningDepartMins !==
           DEFAULT_COMMUTE_TIMES.eveningDepartMins
           ? ` \u00b7 from ${formatClockMins(resolvedTimes.eveningDepartMins)}`
@@ -517,7 +513,7 @@ export class HexInspectorCard {
             DEFAULT_COMMUTE_TIMES.morningArriveMins
           ? ` \u00b7 by ${formatClockMins(resolvedTimes.morningArriveMins)}`
           : "";
-    horizonTitle.textContent = `Commute Times (Weekday ${weekdayTrip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
+    horizonTitle.textContent = `Commute Times (Weekday ${trip === "evening" ? "Evening" : "Morning"}${weekdaySuffix})`;
 
     const grid = document.createElement("div");
     grid.className = "horizon-grid";
@@ -532,7 +528,7 @@ export class HexInspectorCard {
 
       const label = document.createElement("span");
       label.className = "horizon-stat__label";
-      label.textContent = formatReliabilityLabel(mode, resolvedTimes);
+      label.textContent = formatReliabilityLabel(mode);
       label.dataset.hint = hints[mode];
 
       const mins = document.createElement("strong");
@@ -665,11 +661,7 @@ export class HexInspectorCard {
     driverBody.textContent = explanation.degradationDriver;
     driverSection.append(driverBody);
 
-    const cushionedNote = this.formatCushionedDriverNote(
-      explanation,
-      activeMode,
-      pinB,
-    );
+    const cushionedNote = this.formatCushionedDriverNote(explanation, pinB);
     if (cushionedNote !== null) {
       const driverNote = document.createElement("p");
       driverNote.className = "inspector-driver__note";
@@ -1370,11 +1362,9 @@ export class HexInspectorCard {
 
   private formatCushionedDriverNote(
     explanation: HexExplanation,
-    mode: ReliabilityMode,
     pinB: ResolvedPin | null,
   ): string | null {
     if (
-      mode === "sat_late" ||
       pinB !== null ||
       isDirectWalkOnly(
         explanation.legs,
