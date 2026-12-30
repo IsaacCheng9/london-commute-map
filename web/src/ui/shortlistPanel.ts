@@ -134,6 +134,8 @@ export interface ShortlistPanelViewState {
   readonly hasCrime?: boolean;
   readonly allowedAreas?: ReadonlySet<string> | null;
   readonly areaTotals?: ReadonlyMap<string, number> | null;
+  /** Find the areas that meet every area limit except the one on totals. */
+  readonly findAreasIgnoringTotal?: () => ReadonlySet<string> | null;
   /** Say when the data lacks a part of the total, so it cannot rank by it. */
   readonly totalsUnavailable?: boolean;
   /** Describe the area limits when any apply. */
@@ -546,6 +548,28 @@ export function buildTopAreasShortlist(
       lon,
     };
   });
+}
+
+/**
+ * Return whether areas match every other filter, but none has a known total.
+ * Relaxing the total cost limit would not help then.
+ */
+function onlyTotalsMissing(
+  { cells, areaTotals, findAreasIgnoringTotal }: ShortlistPanelViewState,
+  options: BuildTopAreasShortlistOptions,
+): boolean {
+  if (!areaTotals || !findAreasIgnoringTotal) return false;
+  const allowedAreas = findAreasIgnoringTotal();
+  const anyMatch = (candidates: readonly HexCommuteCell[]) =>
+    buildTopAreasShortlist(candidates, {
+      ...options,
+      allowedAreas,
+      sortBy: "rent",
+    }).length > 0;
+  return (
+    anyMatch(cells) &&
+    !anyMatch(cells.filter(({ h3Index }) => areaTotals.has(h3Index)))
+  );
 }
 
 /**
@@ -1255,7 +1279,7 @@ export class ShortlistPanel {
     const hasCrime = this.view.hasCrime ?? true;
     const activeMaxCrime = hasCrime ? this.maxCrimePer1k : null;
 
-    const items = buildTopAreasShortlist(this.view.cells, {
+    const options: BuildTopAreasShortlistOptions = {
       mode: this.view.mode,
       maxCutoffMins: this.view.maxCutoffMins,
       maxRentGbp: this.view.maxRentGbp,
@@ -1266,7 +1290,8 @@ export class ShortlistPanel {
       areaTotals: this.view.areaTotals,
       sortBy: this.sortBy,
       weights: this.weights,
-    });
+    };
+    const items = buildTopAreasShortlist(this.view.cells, options);
     this.itemCount = items.length;
     this.lastItems = items;
     const hasItems = items.length > 0;
@@ -1306,11 +1331,13 @@ export class ShortlistPanel {
       this.emptyEl.hidden = false;
       this.emptyEl.textContent = this.view.loading
         ? "Updating reachable areas..."
-        : this.view.areaLimitsLabel
-          ? "No areas match all your filters. Try relaxing one."
-          : activeMaxCrime !== null
-            ? "No areas match the active commute, rent, and crime filters."
-            : "No station areas match your current commute and rent filters.";
+        : onlyTotalsMissing(this.view, options)
+          ? "Total cost isn't known for any area that matches your filters."
+          : this.view.areaLimitsLabel
+            ? "No areas match all your filters. Try relaxing one."
+            : activeMaxCrime !== null
+              ? "No areas match the active commute, rent, and crime filters."
+              : "No station areas match your current commute and rent filters.";
       return;
     }
 

@@ -18,6 +18,7 @@ import {
 } from "../src/state/urlState";
 import { formatShortlistCsv, formatShortlistMarkdown } from "../src/ui/exportData";
 import { getAreaTotals, getAreaTravel } from "../src/ui/monthlyCost";
+import { SAVED_SEARCHES_STORAGE_KEY } from "../src/ui/savedSearches";
 import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
@@ -28,6 +29,7 @@ import {
   type MaxChanges,
   type SchoolKey,
   type WorkerRequest,
+  type WorkerResponse,
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 
@@ -321,6 +323,7 @@ describe("area limits in the app", () => {
   };
 
   const sent: WorkerRequest[] = [];
+  let receive: (data: WorkerResponse) => void;
   async function start(
     search: string,
     served: AreaFigures | null = figures,
@@ -330,9 +333,10 @@ describe("area limits in the app", () => {
     window.history.replaceState(null, "", `/${search}`);
     drawn.length = 0;
     const port = new EventTarget() as EventTarget & Record<string, unknown>;
+    receive = (data) =>
+      port.dispatchEvent(new MessageEvent("message", { data }));
     const handle = createRouterWorkerHandler({
-      postMessage: (data) =>
-        port.dispatchEvent(new MessageEvent("message", { data })),
+      postMessage: receive,
       demoEngine: {
         computeIsochrone: (request) => engine.computeIsochrone(request),
         explainHex: (...args) => engine.explainHex(...args),
@@ -697,6 +701,93 @@ describe("area limits in the app", () => {
     for (const row of rows) {
       expect(Number(row.textContent!.replace(/\D/g, ""))).toBeLessThanOrEqual(1750);
     }
+  });
+
+  it("prices a quiet refresh before it replaces the map", async () => {
+    await start("?maxTotal=1750&overlay=total");
+    const before = count();
+    drawn.length = 0;
+    sent.length = 0;
+    receive({ type: "BUSES_READY", available: true });
+    await settle();
+    await settle();
+    expect(sentTypes()).toEqual(["COMPUTE_ISOCHRONE", "AREA_TRAVEL"]);
+    expect(drawn.length).toBeGreaterThan(0);
+    const totals = totalsFor(5, "1bed");
+    for (const { features } of drawn) {
+      expect(features.length).toBeGreaterThan(0);
+      for (const { properties } of features) {
+        const total = totals.get(properties.h3Index);
+        expect(properties.totalGbp).toBe(total ?? 0);
+        expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+      }
+    }
+    expect(count()).toBe(before);
+  });
+
+  it("opens a saved search that used totals when the data has no council tax", async () => {
+    window.localStorage.setItem(
+      SAVED_SEARCHES_STORAGE_KEY,
+      JSON.stringify([
+        {
+          id: "totals",
+          name: "Totals",
+          query: "?maxTotal=2000&days=3&overlay=total&sort=total",
+          savedAt: 1,
+        },
+      ]),
+    );
+    await start("", { ...figures, councilTaxBandDGbp: undefined });
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-item__apply").click();
+    await settle();
+    const query = new URLSearchParams(window.location.search);
+    expect(Object.fromEntries(query)).toEqual({ maxTotal: "2000", days: "3" });
+    expect(overlayBtn("total").classList).not.toContain("is-active");
+    expect(overlayBtn("commute").classList).toContain("is-active");
+    expect(
+      el('[data-shortlist-sort="rent"]').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
+    expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    window.localStorage.clear();
+  });
+
+  // Vary council tax, since an area has no total without it.
+  const taxOf = (tax: (parkWalkMins: number) => number): AreaFigures => ({
+    ...figures,
+    councilTaxBandDGbp: Uint16Array.from(figures.parkWalkMins!, tax),
+  });
+  const notKnown =
+    "Total cost isn't known for any area that matches your filters.";
+  const noMatch = "No areas match all your filters. Try relaxing one.";
+  it.each([
+    ["ranking by total", "?sort=total", taxOf(() => 0), notKnown],
+    ["a total limit", "?maxTotal=3500", taxOf(() => 0), notKnown],
+    [
+      "both with another limit",
+      "?maxTotal=3500&maxPark=5&sort=total",
+      // Know totals only where the park limit removes the area.
+      taxOf((parkWalkMins) => (parkWalkMins <= 5 ? 0 : 1200)),
+      notKnown,
+    ],
+    [
+      "totals that are known but over the limit",
+      "?maxTotal=3500",
+      taxOf(() => 60000),
+      noMatch,
+    ],
+    [
+      "another limit that removes every area",
+      "?maxNo2=15&sort=total",
+      { ...taxOf(() => 0), no2Ugm3X10: figures.no2Ugm3X10!.map(() => 400) },
+      noMatch,
+    ],
+  ])("explains an empty Top areas with %s", async (_, search, served, reason) => {
+    await start(search, served);
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
+    expect(el(".shortlist-empty").hidden).toBe(false);
+    expect(el(".shortlist-empty").textContent).toBe(reason);
   });
 
   it.each([

@@ -1811,6 +1811,12 @@ function bootstrap(): void {
       hasCrime: state.hasCrime,
       allowedAreas,
       areaTotals,
+      findAreasIgnoringTotal: () =>
+        findAllowedAreas(
+          state.areaFigures,
+          { ...state.areaLimits, maxTotal: undefined },
+          state.schoolKey,
+        ),
       totalsUnavailable: lacksTotals(state.areaFigures),
       areaLimitsLabel: allowedAreas
         ? describeAreaLimits(
