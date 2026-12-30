@@ -2069,15 +2069,13 @@ class TestCycleMode:
         cycle_edges = dict(cycle_res.table.station_edges(0))
         assert {h3_2, h3_3, h3_4}.issubset(cycle_edges)
 
-        # Walk mode remains unchanged and snaps to the nearer island node 10.
+        # Walk mode skips the island too.
         walk_graph = walks.extract_walk_graph(osm_path, access_mode="walk")
         walk_res = walks.compute_walks_table(walk_graph, stations, access_mode="walk")
         walk_edges = dict(walk_res.table.station_edges(0))
-        assert h3_2 not in walk_edges
-        assert h3_3 not in walk_edges
-        assert h3_4 not in walk_edges
+        assert {h3_2, h3_3, h3_4}.issubset(walk_edges)
 
-    def test_walk_can_prefer_streets_to_an_isolated_platform(self) -> None:
+    def test_walk_prefers_streets_to_an_isolated_platform(self) -> None:
         """Reach the streets, but keep the only path when none are close."""
         lat, lon = 51.5308, -0.1238
         far = _offset_lat_m(lat, 5000.0)
@@ -2100,11 +2098,7 @@ class TestCycleMode:
         street = h3.str_to_int(h3.latlng_to_cell(*coords[2], 9))
         past_platform = h3.str_to_int(h3.latlng_to_cell(*coords[21], 9))
 
-        default = walks.compute_walks_table(graph, stations).table
-        assert street not in dict(default.station_edges(0))
-        table = walks.compute_walks_table(
-            graph, stations, prefer_main_network=True
-        ).table
+        table = walks.compute_walks_table(graph, stations).table
         assert street in dict(table.station_edges(0))
         assert past_platform in dict(table.station_edges(1))
 

@@ -126,7 +126,7 @@ uv run commute-etl rail timetable --gtfs \
 - Dates outside the period in the feed's `feed_info.txt` are rejected, because it lists only some of their trains.
 - Replacement buses are left out. The feed does not mark bank holidays, so choose dates that avoid them and engineering work.
 
-To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. With rail, walks start from the connected street network, because many platforms are mapped as paths that lead nowhere. The refresh script also:
+To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build`, or `--rail-gtfs latest` to [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py). Rail is left out unless you ask for it. The refresh script also:
 
 - checks each download against its published checksum, which it must have, and rejects feeds that are far too large, take over five minutes to arrive, or have too few trains
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
@@ -157,6 +157,7 @@ uv run commute-etl walks build \
 ```
 
 - Repeat `--osm` to merge Greater London with Home Counties Geofabrik extracts (such as Hertfordshire, Surrey, Kent, Essex or Berkshire) without duplicating edges across borders.
+- Walks start from the nearest connected street, because many platforms are mapped as paths that lead nowhere.
 - Stations outside the supplied extracts, such as Amersham or Epping when using Greater London alone, only cover the hexagon they are in; the summary counts them as 'unsnapped'.
 - `--max-walk-mins` (default and maximum 45 for walking or 30 with `--mode cycle`), `--walk-speed-kmh` (default `4.8`) and `--max-snap-m` (default `300`) adjust the walks.
 - `--parquet-out` also writes a readable copy.

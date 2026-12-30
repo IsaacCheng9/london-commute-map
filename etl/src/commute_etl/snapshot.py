@@ -2073,9 +2073,6 @@ def build_snapshot(
                 osm_path=osm_paths,
                 stations_path=staged_stations,
                 out_path=staged_walks,
-                # Many rail platforms are mapped as paths that lead nowhere.
-                # Leave snapshots without rail exactly as they were.
-                prefer_main_network=rail_gtfs_path is not None,
             )
             walks_table = walks_result.table
         else:

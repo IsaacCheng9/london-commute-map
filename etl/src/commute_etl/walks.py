@@ -1021,13 +1021,13 @@ def compute_walks_table(
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
     access_overhead_mins: float | None = None,
-    prefer_main_network: bool = False,
 ) -> WalksComputeResult:
     """Compute bounded H3 Resolution-9 access sheds for all stations.
 
-    Snaps each station to the nearest node in graph within max_snap_m (in
-    'cycle' mode, restricted to the largest strongly connected component so
-    stations do not snap to isolated islands or one-way dead ends), runs
+    Snaps each station to the nearest node of the graph's largest strongly
+    connected component within max_snap_m, so stations do not snap to
+    isolated paths or one-way dead ends. In 'walk' mode, a station with no
+    such node nearby uses the nearest node of any kind. Then runs
     bounded Dijkstra up to max_walk_mins including snap time and any fixed
     access overhead (e.g. bike locking/unlocking), projects reached nodes onto
     H3 Resolution-9 cells keeping the minimum access time per (station, hex),
@@ -1045,9 +1045,6 @@ def compute_walks_table(
         access_overhead_mins: Fixed station overhead in minutes added to
             network travel times (defaults to 0.0 in 'walk' mode and 2.0 in
             'cycle' mode).
-        prefer_main_network: In 'walk' mode, start from the main connected
-            street network where it is close enough, rather than from a
-            nearer path that leads nowhere, such as a mapped platform.
 
     Returns:
         WalksComputeResult containing the validated WalksTable and snap stats.
@@ -1083,22 +1080,17 @@ def compute_walks_table(
     speed_mps = resolved_speed_kmh * (1000.0 / 3600.0)
     overhead_secs = resolved_overhead_mins * 60.0
     max_walk_secs = max_walk_mins * 60.0
-    if (access_mode == "cycle" or prefer_main_network) and graph.coords:
-        scc_nodes = _largest_scc_nodes(graph)
-        snap_coords = {
-            node_id: coord
-            for node_id, coord in graph.coords.items()
-            if node_id in scc_nodes
-        }
-    else:
-        snap_coords = graph.coords
-    grid = _SpatialGridIndex(snap_coords, max_snap_m)
-    # Keep other paths for places that only a tunnel links to the streets,
-    # such as the middle of Heathrow.
+    # Start from the main connected streets, because the nearest path can lead
+    # nowhere, such as a mapped platform or a one-way dead end.
+    main_nodes = _largest_scc_nodes(graph)
+    grid = _SpatialGridIndex(
+        {node: coord for node, coord in graph.coords.items() if node in main_nodes},
+        max_snap_m,
+    )
+    # Keep other walking paths for places that only a tunnel links to the
+    # streets, such as the middle of Heathrow.
     other_grid = (
-        _SpatialGridIndex(graph.coords, max_snap_m)
-        if access_mode == "walk" and prefer_main_network
-        else None
+        _SpatialGridIndex(graph.coords, max_snap_m) if access_mode == "walk" else None
     )
 
     # Cache node_id -> H3 int across stations with overlapping sheds.
@@ -1509,7 +1501,6 @@ def build_walks(
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
     access_overhead_mins: float | None = None,
-    prefer_main_network: bool = False,
 ) -> WalksBuildResult:
     """Build an LCMW v1 walking or cycling access-shed snapshot from OSM inputs.
 
@@ -1536,9 +1527,6 @@ def build_walks(
         access_mode: Access mode, either 'walk' or 'cycle' (default 'walk').
         access_overhead_mins: Fixed station overhead in minutes (defaults to
             0.0 in 'walk' mode and 2.0 in 'cycle' mode).
-        prefer_main_network: In 'walk' mode, start from the main connected
-            street network where it is close enough, rather than from a
-            nearer path that leads nowhere, such as a mapped platform.
 
     Returns:
         WalksBuildResult summarising the generated snapshot and statistics.
@@ -1583,7 +1571,6 @@ def build_walks(
         max_snap_m=max_snap_m,
         access_mode=access_mode,
         access_overhead_mins=resolved_overhead_mins,
-        prefer_main_network=prefer_main_network,
     )
     bytes_written = write_walks_bin(computed.table, out_path)
     if parquet_out is not None:
