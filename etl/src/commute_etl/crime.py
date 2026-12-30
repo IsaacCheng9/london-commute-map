@@ -2295,6 +2295,19 @@ def load_crime_inputs(
             raise ValueError(
                 "Police crime source contains no rows with a valid LSOA code"
             )
+        covered_lsoa_months = set(
+            valid_lsoa.select("month").unique().to_series().to_list()
+        )
+        missing_lsoa_months = [
+            month_str
+            for month_str in selected_month_strs
+            if month_str not in covered_lsoa_months
+        ]
+        if missing_lsoa_months:
+            raise ValueError(
+                "Police crime source contains months with no valid LSOA code "
+                f"rows: {', '.join(missing_lsoa_months)}"
+            )
     except (ValueError, pl.exceptions.PolarsError) as exc:
         if police_is_remote:
             raise CrimeSourceError(

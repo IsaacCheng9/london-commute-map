@@ -3932,6 +3932,100 @@ def test_generic_csv_month_with_only_blank_crime_type_is_rejected(
         )
 
 
+def test_generic_csv_month_with_only_blank_lsoa_code_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """Reject selected months whose rows all have blank LSOA code."""
+    pt = (51.5000, -0.1000)
+    pop_zip = _ts001_zip(
+        tmp_path / "ts001.zip",
+        {"E01000001": 1000, "E01000002": 1000},
+    )
+    expected_msg = (
+        "Police crime source contains months with no valid LSOA code rows: 2026-10"
+    )
+
+    # September burglary plus an October row with blank LSOA code must raise
+    # ValueError locally instead of halving the annualised rate.
+    csv_path = tmp_path / "mixed_blank_lsoa_month.csv"
+    csv_path.write_bytes(
+        _police_csv(
+            [
+                ("2026-09", "E01000001", pt[0], pt[1], "Burglary"),
+                ("2026-10", "", pt[0], pt[1], "Burglary"),
+            ]
+        )
+    )
+    with pytest.raises(ValueError, match=expected_msg):
+        build_crime_table(
+            target_hexes=[_hex(*pt)],
+            police_source=csv_path,
+            population_source=pop_zip,
+            months=12,
+        )
+
+    # Remote population alone must not wrap a local police defect.
+    pop_bytes = pop_zip.read_bytes()
+
+    def pop_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": str(len(pop_bytes))})
+        return httpx.Response(200, content=pop_bytes)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(pop_handler)) as client,
+        pytest.raises(ValueError, match=expected_msg),
+    ):
+        load_crime_inputs(
+            police_source=csv_path,
+            population_source="https://nomis.example.test/census2021-ts001.zip",
+            months=12,
+            client=client,
+        )
+
+    # Remote police feed with an all-blank-LSOA month raises CrimeSourceError.
+    remote_buf = io.BytesIO()
+    with zipfile.ZipFile(remote_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "2026-09/2026-09-metropolitan-street.csv",
+            _police_csv([("2026-09", "E01000001", pt[0], pt[1], "Burglary")]),
+        )
+        zf.writestr(
+            "2026-09/2026-09-city-of-london-street.csv",
+            _police_csv(
+                [("2026-09", "E01000002", pt[0], pt[1], "Robbery")],
+                reported_by="City of London Police",
+                lsoa_name="City of London 001A",
+            ),
+        )
+        zf.writestr(
+            "2026-10/2026-10-metropolitan-street.csv",
+            _police_csv([("2026-10", "", pt[0], pt[1], "Burglary")]),
+        )
+        zf.writestr(
+            "2026-10/2026-10-city-of-london-street.csv",
+            _police_csv(
+                [("2026-10", "   ", pt[0], pt[1], "Robbery")],
+                reported_by="City of London Police",
+                lsoa_name="City of London 001A",
+            ),
+        )
+    archive_url = "https://s3.example.test/archive/2026-10-blank-lsoa.zip"
+    transport, _, _ = _make_range_zip_transport(
+        remote_buf.getvalue(), target_url=archive_url
+    )
+    with (
+        httpx.Client(transport=transport, follow_redirects=True) as client,
+        pytest.raises(CrimeSourceError, match=expected_msg),
+    ):
+        load_crime_inputs(
+            police_source=archive_url,
+            population_source=pop_zip,
+            months=12,
+            client=client,
+        )
+
+
 def test_local_blank_lsoa_code_raises_value_error_with_remote_population(
     tmp_path: Path,
 ) -> None:
