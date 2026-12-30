@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import struct
 import zipfile
@@ -14,8 +15,11 @@ import polars as pl
 import pytest
 from pyproj import Transformer
 
+import commute_etl.neighbourhood as nb_mod
 from commute_etl import cli
 from commute_etl.neighbourhood import (
+    DEFAULT_BROADBAND_PERFORMANCE_URL,
+    LONDON_LAD_CODE_TO_NAME,
     MAX_HEXES,
     NEIGHBOURHOOD_BIN_MAGIC,
     NEIGHBOURHOOD_BYTES_PER_HEX,
@@ -551,46 +555,39 @@ def test_defra_pcm_header_missing_and_osgb_projection(tmp_path: Path) -> None:
         load_defra_pcm_grid("https://example.test/no2.csv", client=client)
 
 
-def test_ofcom_nested_coverage_and_both_performance_formats(tmp_path: Path) -> None:
-    """Filter London areas and support direct plus 2026 OA/LAUA perf."""
+def test_ofcom_nested_coverage_and_postcode_performance(tmp_path: Path) -> None:
+    """Filter London areas, load postcode speeds, reject tier-only ZIPs."""
+    assert DEFAULT_BROADBAND_PERFORMANCE_URL is None
+
     # Build nested postcode coverage ZIP matching Ofcom 2026 layout.
     nested_buf = io.BytesIO()
     with zipfile.ZipFile(nested_buf, "w") as nzf:
         cov_header = (
-            "postcode,postcode_space,postcode area,"
-            "% of premises unable to receive 10Mbit/s,"
-            "% of premises with 10<30Mbit/s download speed,"
-            "SFBB availability (% premises),"
-            "UFBB (100Mbit/s) availability (% premises),"
-            "UFBB availability (% premises),"
-            "Gigabit availability (% premises)\n"
+            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
         )
         nzf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_SW.csv",
-            cov_header
-            + "SW47AB,SW4 7AB,SW,0,0,100,100,100,92.4\n"
-            + "SW47AC,SW4 7AC,SW,0,0,100,50,10,0.0\n",
+            cov_header + "SW47AB,SW4 7AB,SW,92.4\nSW47AC,SW4 7AC,SW,0.0\n",
         )
         # Residential duplicate dir is skipped when postcode_files/ exists.
         nzf.writestr(
             "postcode_res_files/202607_fixed_pc_coverage_res_r1_SW.csv",
-            cov_header + "SW47AB,SW4 7AB,SW,0,0,100,100,100,10.0\n",
+            cov_header + "SW47AB,SW4 7AB,SW,10.0\n",
         )
         # Non-London area must be ignored.
         nzf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_AB.csv",
-            cov_header + "AB101AA,AB10 1AA,AB,0,0,100,100,100,100.0\n",
+            cov_header + "AB101AA,AB10 1AA,AB,100.0\n",
         )
     cov_zip = tmp_path / "coverage.zip"
     with zipfile.ZipFile(cov_zip, "w") as zf:
         zf.writestr("202607_fixed_postcode_coverage_r1.zip", nested_buf.getvalue())
 
-    gig, tiers = load_ofcom_broadband_coverage(cov_zip)
+    gig = load_ofcom_broadband_coverage(cov_zip)
     assert set(gig) == {"SW47AB", "SW47AC"}
     assert gig["SW47AB"] == pytest.approx(92.4)
-    assert "SW47AB" in tiers
 
-    # Performance Format B: Ofcom 2026 OA + LAUA tier ZIP.
+    # Tier-only 2026 performance ZIP has no postcode median column: reject it.
     perf_2026_zip = tmp_path / "perf_2026.zip"
     tier_hdr = (
         "Average max download speed (Mbit/s) for lines <10Mbit/s,"
@@ -611,18 +608,29 @@ def test_ofcom_nested_coverage_and_both_performance_formats(tmp_path: Path) -> N
             + tier_hdr
             + "E09000032,WANDSWORTH,5,19,60,175,470,1000\n",
         )
-    perf_b = load_ofcom_broadband_performance(perf_2026_zip)
-    assert "E00022901" in perf_b.by_oa_tiers
-    assert "E09000032" in perf_b.by_laua_tiers
+    with pytest.raises(ValueError, match="median download speed"):
+        load_ofcom_broadband_performance(perf_2026_zip)
 
-    # Performance Format A: direct postcode median CSV.
+    tier_bytes = perf_2026_zip.read_bytes()
+    remote_tier = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=tier_bytes)
+    )
+    with (
+        httpx.Client(transport=remote_tier) as client,
+        pytest.raises(NeighbourhoodSourceError, match="median download speed"),
+    ):
+        load_ofcom_broadband_performance(
+            "https://example.test/perf_2026.zip", client=client
+        )
+
+    # Real postcode-level median download speed CSV succeeds.
     perf_direct_csv = tmp_path / "perf_direct.csv"
     perf_direct_csv.write_text(
         "postcode,Median download speed (Mbit/s)\nSW4 7AB,350.4\nAB10 1AA,999.0\n",
         encoding="utf-8",
     )
     perf_a = load_ofcom_broadband_performance(perf_direct_csv)
-    assert perf_a.by_postcode == {"SW47AB": pytest.approx(350.4)}
+    assert perf_a == {"SW47AB": pytest.approx(350.4)}
 
 
 def test_end_to_end_snapshot_and_cli_dispatch(
@@ -810,48 +818,32 @@ def test_build_snapshot_rejects_output_overwriting_input(tmp_path: Path) -> None
         )
 
 
-def test_ofcom_2026_tier_resolution_and_spatial_fallback(tmp_path: Path) -> None:
-    """Resolve 2026 OA/LAUA tier speeds and 500 m broadband fallback."""
+def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
+    """Default build leaves speed 0, averages gigabit, and falls back."""
     onspd_csv = tmp_path / "onspd.csv"
     onspd_csv.write_text(
         "pcds,lat,long,lad25cd,oa21,doterm\n"
         "SW4 7AB,51.4618,-0.1384,E09000032,E00022901,\n"
-        "SW4 7AC,51.4618,-0.1384,E09000032,E00099999,\n",
+        "SW4 7AC,51.4618,-0.1384,E09000032,E00022901,\n"
+        "SW4 7AD,51.4618,-0.1384,E09000032,E00022901,\n",
         encoding="utf-8",
     )
     cov_csv = tmp_path / "cov.csv"
     cov_csv.write_text(
-        "postcode,"
-        "% of premises unable to receive 10Mbit/s,"
-        "% of premises with 10<30Mbit/s download speed,"
-        "SFBB availability (% premises),"
-        "UFBB (100Mbit/s) availability (% premises),"
-        "UFBB availability (% premises),"
-        "Gigabit availability (% premises)\n"
-        "SW4 7AB,0,0,100,100,100,90.0\n"
-        "SW4 7AC,0,0,100,100,20,0.0\n",
+        "postcode,Gigabit availability (% premises)\n"
+        "SW4 7AB,100.0\n"
+        "SW4 7AC,100.0\n"
+        "SW4 7AD,0.0\n",
         encoding="utf-8",
     )
-    tier_hdr = (
-        "Average max download speed (Mbit/s) for lines <10Mbit/s,"
-        "Average max download speed (Mbit/s) for lines 10<30Mbit/s,"
-        "Average max download speed (Mbit/s) for lines 30<100Mbit/s,"
-        "Average max download speed (Mbit/s) for lines 100<300Mbit/s,"
-        "Average max download speed (Mbit/s) for lines 300<900Mbit/s,"
-        "Average max download speed (Mbit/s) for lines >=900Mbit/s\n"
+    perf_csv = tmp_path / "perf.csv"
+    perf_csv.write_text(
+        "postcode,Median download speed (Mbit/s)\n"
+        "SW4 7AB,500.0\n"
+        "SW4 7AC,300.0\n"
+        "SW4 7AD,100.0\n",
+        encoding="utf-8",
     )
-    perf_zip = tmp_path / "perf.zip"
-    with zipfile.ZipFile(perf_zip, "w") as zf:
-        zf.writestr(
-            "202607_fixed_performance_oa_r01.csv",
-            "output_area," + tier_hdr + "E00022901,5,20,65,180,480,1040\n",
-        )
-        zf.writestr(
-            "202607_fixed_performance_laua_r01.csv",
-            "laua,laua_name,"
-            + tier_hdr
-            + "E09000032,WANDSWORTH,5,19,60,170,470,1000\n",
-        )
 
     direct_hex = _hex(51.4618, -0.1384)
     # Adjacent hex ~280 m away (within 500 m broadband fallback radius).
@@ -859,7 +851,8 @@ def test_ofcom_2026_tier_resolution_and_spatial_fallback(tmp_path: Path) -> None
     assert nearby_hex != direct_hex
     far_hex = _hex(51.5500, -0.1384)
 
-    tbl, stats = build_neighbourhood_table(
+    # Default broadband_performance_source (None): gigabit populated, speed 0.
+    tbl_default, stats_default = build_neighbourhood_table(
         target_hexes=[direct_hex, nearby_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -867,19 +860,392 @@ def test_ofcom_2026_tier_resolution_and_spatial_fallback(tmp_path: Path) -> None
         no2_source=None,
         pm25_source=None,
         broadband_coverage_source=cov_csv,
-        broadband_performance_source=perf_zip,
+    )
+    by_hex_default = {
+        row["hex_h3"]: row for row in tbl_default.to_dataframe().iter_rows(named=True)
+    }
+    # fmean(100, 100, 0) = 66.67 -> 67 (median would have snapped to 100).
+    assert by_hex_default[direct_hex]["gigabit_pct"] == 67
+    assert by_hex_default[direct_hex]["median_download_mbps"] == 0
+    assert by_hex_default[nearby_hex]["gigabit_pct"] in (0, 100)
+    assert by_hex_default[nearby_hex]["median_download_mbps"] == 0
+    assert by_hex_default[far_hex]["gigabit_pct"] == NO_DATA_U8
+    assert by_hex_default[far_hex]["median_download_mbps"] == 0
+    assert stats_default["broadband_hexes"] == 2
+
+    # Explicit postcode performance CSV populates median_download_mbps.
+    tbl_perf, stats_perf = build_neighbourhood_table(
+        target_hexes=[direct_hex, nearby_hex, far_hex],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        osm_path=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=cov_csv,
+        broadband_performance_source=perf_csv,
+    )
+    by_hex_perf = {
+        row["hex_h3"]: row for row in tbl_perf.to_dataframe().iter_rows(named=True)
+    }
+    assert by_hex_perf[direct_hex]["gigabit_pct"] == 67
+    assert by_hex_perf[direct_hex]["median_download_mbps"] == 300
+    assert by_hex_perf[nearby_hex]["median_download_mbps"] in (100, 300, 500)
+    assert by_hex_perf[far_hex]["median_download_mbps"] == 0
+    assert stats_perf["broadband_hexes"] == 2
+
+
+def test_remote_cache_hit_no_poisoning_and_corrupt_recovery(tmp_path: Path) -> None:
+    """Cache valid remote payloads, avoid poisoning, recover corrupt cache."""
+    url = "https://example.test/no2.csv"
+    valid_csv = (
+        b"no22024,,,\n"
+        b"2024,,,\n"
+        b"annual mean,,,\n"
+        b"ug m-3,,,\n"
+        b",,,\n"
+        b"gridcode,x,y,no22024\n"
+        b"1,530500,180500,24.5\n"
+    )
+    cache_dir = tmp_path / "cache"
+
+    # (b) HTTP 200 HTML response must fail and not poison cache_dir.
+    calls = 0
+
+    def _html_then_valid(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200, content=b"<html><body>Rate limited</body></html>"
+            )
+        return httpx.Response(200, content=valid_csv)
+
+    with httpx.Client(transport=httpx.MockTransport(_html_then_valid)) as client:
+        with pytest.raises(NeighbourhoodSourceError, match="Could not parse"):
+            load_defra_pcm_grid(url, cache_dir=cache_dir, client=client)
+        assert list(cache_dir.iterdir()) == []
+
+        # Subsequent valid response succeeds and populates cache.
+        cells = load_defra_pcm_grid(url, cache_dir=cache_dir, client=client)
+        assert len(cells) == 1
+        assert calls == 2
+
+        # (a) Valid cache hit avoids a third HTTP request.
+        cells_cached = load_defra_pcm_grid(url, cache_dir=cache_dir, client=client)
+        assert cells_cached == cells
+        assert calls == 2
+
+    # (c) Pre-existing corrupt file in cache_dir is unlinked and recovered.
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    cache_file = cache_dir / f"{digest}_no2.csv"
+    assert cache_file.exists()
+    cache_file.write_bytes(b"corrupted,garbage\n1,2\n")
+
+    recovery_calls = 0
+
+    def _valid_recovery(_req: httpx.Request) -> httpx.Response:
+        nonlocal recovery_calls
+        recovery_calls += 1
+        return httpx.Response(200, content=valid_csv)
+
+    with httpx.Client(transport=httpx.MockTransport(_valid_recovery)) as client:
+        recovered = load_defra_pcm_grid(url, cache_dir=cache_dir, client=client)
+        assert len(recovered) == 1
+        assert recovery_calls == 1
+        # Recovered cache is now valid and reused on the next call.
+        assert load_defra_pcm_grid(url, cache_dir=cache_dir, client=client) == recovered
+        assert recovery_calls == 1
+
+
+def test_council_tax_remote_requires_all_33_boroughs(tmp_path: Path) -> None:
+    """Require all 33 Greater London boroughs for remote Council Tax loads."""
+    partial_ods = _make_council_tax_ods(tmp_path / "partial.ods")
+    partial_bytes = partial_ods.read_bytes()
+    remote_partial = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=partial_bytes)
+    )
+    with (
+        httpx.Client(transport=remote_partial) as client,
+        pytest.raises(NeighbourhoodSourceError, match="Westminster"),
+    ):
+        load_council_tax("https://example.test/Table_10.ods", client=client)
+
+    # Full 33-borough remote CSV succeeds.
+    lines = ["ONS Code,Authority,Band D"]
+    for idx, (code, name) in enumerate(sorted(LONDON_LAD_CODE_TO_NAME.items())):
+        lines.append(f"{code},{name},{1500 + idx}.00")
+    full_csv_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    remote_full = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=full_csv_bytes)
+    )
+    with httpx.Client(transport=remote_full) as client:
+        ct = load_council_tax("https://example.test/Table_10.csv", client=client)
+    assert len(ct) == 33
+    assert set(ct) == set(LONDON_LAD_CODE_TO_NAME.values())
+
+
+def test_osm_park_multipolygon_holes_multi_outer_and_access(tmp_path: Path) -> None:
+    """Handle multipolygon holes, multi-outer parks, and private access."""
+    # 1. Park with large hole (outer ~1 km x 1 km = 100 ha, hole ~600 m x 600 m
+    #    = 36 ha, net ~64 ha >= 2 ha): hex in hole must get non-zero walk mins.
+    # 2. Park whose outer is ~2.5 ha minus ~1.5 ha hole (net < 2 ha):
+    #    must be excluded.
+    # 3. Multipolygon with two disjoint outer rings (~1.5 ha each = ~3.0 ha),
+    #    each centred on a real H3 Res-9 cell centre so the hex centre is
+    #    guaranteed inside the polygon.
+    in_outer_a = _hex(51.4505, -0.1991)
+    in_outer_b = _hex(51.4505, -0.1941)
+    a_lat, a_lon = h3.cell_to_latlng(h3.int_to_str(in_outer_a))
+    b_lat, b_lon = h3.cell_to_latlng(h3.int_to_str(in_outer_b))
+    # +-0.00055 lat (~122 m) x +-0.00090 lon (~125 m) -> ~1.52 ha each.
+    d_lat, d_lon = 0.00055, 0.00090
+    # 4. Private / access=no large parks (~11 ha): must be excluded.
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <!-- Park 1: Donut around (51.505, -0.105), outer +-0.0045 lat / +-0.0072 lon -->
+  <node id="1" lat="51.5005" lon="-0.1122"/>
+  <node id="2" lat="51.5005" lon="-0.0978"/>
+  <node id="3" lat="51.5095" lon="-0.0978"/>
+  <node id="4" lat="51.5095" lon="-0.1122"/>
+  <node id="5" lat="51.5023" lon="-0.1093"/>
+  <node id="6" lat="51.5023" lon="-0.1007"/>
+  <node id="7" lat="51.5077" lon="-0.1007"/>
+  <node id="8" lat="51.5077" lon="-0.1093"/>
+  <way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/></way>
+  <way id="11"><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/></way>
+  <relation id="100">
+    <member type="way" ref="10" role="outer"/>
+    <member type="way" ref="11" role="inner"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="leisure" v="park"/>
+  </relation>
+
+  <!-- Park 2: Outer ~2.5 ha minus hole ~1.6 ha -> net ~0.9 ha < 2 ha -->
+  <node id="21" lat="51.4000" lon="-0.1000"/>
+  <node id="22" lat="51.4000" lon="-0.0977"/>
+  <node id="23" lat="51.4014" lon="-0.0977"/>
+  <node id="24" lat="51.4014" lon="-0.1000"/>
+  <node id="25" lat="51.4002" lon="-0.0997"/>
+  <node id="26" lat="51.4002" lon="-0.0980"/>
+  <node id="27" lat="51.4012" lon="-0.0980"/>
+  <node id="28" lat="51.4012" lon="-0.0997"/>
+  <way id="20">
+    <nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="24"/><nd ref="21"/>
+  </way>
+  <way id="21">
+    <nd ref="25"/><nd ref="26"/><nd ref="27"/><nd ref="28"/><nd ref="25"/>
+  </way>
+  <relation id="200">
+    <member type="way" ref="20" role="outer"/>
+    <member type="way" ref="21" role="inner"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="leisure" v="park"/>
+  </relation>
+
+  <!-- Park 3: Two disjoint outer rings, ~1.5 ha each -> ~3.0 ha total -->
+  <node id="31" lat="{a_lat - d_lat:.6f}" lon="{a_lon - d_lon:.6f}"/>
+  <node id="32" lat="{a_lat - d_lat:.6f}" lon="{a_lon + d_lon:.6f}"/>
+  <node id="33" lat="{a_lat + d_lat:.6f}" lon="{a_lon + d_lon:.6f}"/>
+  <node id="34" lat="{a_lat + d_lat:.6f}" lon="{a_lon - d_lon:.6f}"/>
+  <node id="35" lat="{b_lat - d_lat:.6f}" lon="{b_lon - d_lon:.6f}"/>
+  <node id="36" lat="{b_lat - d_lat:.6f}" lon="{b_lon + d_lon:.6f}"/>
+  <node id="37" lat="{b_lat + d_lat:.6f}" lon="{b_lon + d_lon:.6f}"/>
+  <node id="38" lat="{b_lat + d_lat:.6f}" lon="{b_lon - d_lon:.6f}"/>
+  <way id="30">
+    <nd ref="31"/><nd ref="32"/><nd ref="33"/><nd ref="34"/><nd ref="31"/>
+  </way>
+  <way id="31">
+    <nd ref="35"/><nd ref="36"/><nd ref="37"/><nd ref="38"/><nd ref="35"/>
+  </way>
+  <relation id="300">
+    <member type="way" ref="30" role="outer"/>
+    <member type="way" ref="31" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="leisure" v="park"/>
+  </relation>
+
+  <!-- Park 4: access=private (~11 ha) -> excluded -->
+  <node id="41" lat="51.5500" lon="-0.2000"/>
+  <node id="42" lat="51.5500" lon="-0.1950"/>
+  <node id="43" lat="51.5530" lon="-0.1950"/>
+  <node id="44" lat="51.5530" lon="-0.2000"/>
+  <way id="40">
+    <nd ref="41"/><nd ref="42"/><nd ref="43"/><nd ref="44"/><nd ref="41"/>
+    <tag k="leisure" v="park"/>
+    <tag k="access" v="private"/>
+  </way>
+
+  <!-- Park 5: access=no (~11 ha) -> excluded -->
+  <node id="51" lat="51.5600" lon="-0.2000"/>
+  <node id="52" lat="51.5600" lon="-0.1950"/>
+  <node id="53" lat="51.5630" lon="-0.1950"/>
+  <node id="54" lat="51.5630" lon="-0.2000"/>
+  <way id="50">
+    <nd ref="51"/><nd ref="52"/><nd ref="53"/><nd ref="54"/><nd ref="51"/>
+    <tag k="leisure" v="park"/>
+    <tag k="access" v="no"/>
+  </way>
+</osm>
+"""
+    osm_path = tmp_path / "multipolygon_parks.osm"
+    osm_path.write_text(xml, encoding="utf-8")
+    amenities = extract_osm_amenities(osm_path)
+    # Only Park 1 (1 outer with 1 inner) + Park 3 (2 outers) = 3 polygons.
+    assert len(amenities.park_polygons) == 3
+    assert any(len(poly.inner_rings) == 1 for poly in amenities.park_polygons)
+
+    in_donut_ring = _hex(51.5014, -0.1050)
+    in_donut_hole = _hex(51.5050, -0.1050)
+    in_net_too_small = _hex(51.4001, -0.0988)
+    in_private = _hex(51.5515, -0.1975)
+    in_no_access = _hex(51.5615, -0.1975)
+
+    tbl, _ = build_neighbourhood_table(
+        target_hexes=[
+            in_donut_ring,
+            in_donut_hole,
+            in_net_too_small,
+            in_outer_a,
+            in_outer_b,
+            in_private,
+            in_no_access,
+        ],
+        council_tax_source=None,
+        onspd_path=None,
+        osm_path=osm_path,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
     )
     by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
-    # SW4 7AB -> gig=90, spd=1040 (OA); SW4 7AC -> gig=0, spd=170 (LAUA).
-    # Median gigabit=45, median speed=605.
-    assert by_hex[direct_hex]["gigabit_pct"] == 45
-    assert by_hex[direct_hex]["median_download_mbps"] == 605
-    # Nearby hex gets 500 m spatial fallback; far hex has no data.
-    assert by_hex[nearby_hex]["gigabit_pct"] in (0, 90)
-    assert by_hex[nearby_hex]["median_download_mbps"] in (170, 1040)
-    assert by_hex[far_hex]["gigabit_pct"] == NO_DATA_U8
-    assert by_hex[far_hex]["median_download_mbps"] == 0
-    assert stats["broadband_hexes"] == 2
+    assert by_hex[in_donut_ring]["park_walk_mins"] == 0
+    # Centre of 600 m x 600 m hole is ~300 m from inner ring (~5 walk mins).
+    assert 3 <= by_hex[in_donut_hole]["park_walk_mins"] <= 7
+    assert by_hex[in_net_too_small]["park_walk_mins"] == NO_DATA_U8
+    assert by_hex[in_outer_a]["park_walk_mins"] == 0
+    assert by_hex[in_outer_b]["park_walk_mins"] == 0
+    assert by_hex[in_private]["park_walk_mins"] == NO_DATA_U8
+    assert by_hex[in_no_access]["park_walk_mins"] == NO_DATA_U8
+
+
+def test_osm_concave_c_shaped_park_no_phantom_centroid(tmp_path: Path) -> None:
+    """Hex inside a concave C-shaped cavity measures distance to perimeter."""
+    # C-shaped park facing east:
+    # West spine: lon -0.1500..-0.1485, lat 51.4500..51.4600 (~1.1 km tall)
+    # South arm:  lon -0.1500..-0.1380, lat 51.4500..51.4515
+    # North arm:  lon -0.1500..-0.1380, lat 51.4585..51.4600
+    # Vertex average sits inside the open courtyard (~51.4550, -0.1446), ~300 m
+    # from the west spine and ~390 m from the north/south arms.
+    coords = [
+        (51.4500, -0.1500),
+        (51.4500, -0.1380),
+        (51.4515, -0.1380),
+        (51.4515, -0.1485),
+        (51.4585, -0.1485),
+        (51.4585, -0.1380),
+        (51.4600, -0.1380),
+        (51.4600, -0.1500),
+    ]
+    node_lines = [
+        f'  <node id="{idx}" lat="{lat}" lon="{lon}"/>'
+        for idx, (lat, lon) in enumerate(coords, start=1)
+    ]
+    nd_refs = "".join(f'<nd ref="{idx}"/>' for idx in range(1, len(coords) + 1))
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        + "\n".join(node_lines)
+        + f'\n  <way id="10">{nd_refs}<nd ref="1"/>'
+        + '<tag k="leisure" v="park"/></way>\n'
+        + "</osm>\n"
+    )
+    osm_path = tmp_path / "c_park.osm"
+    osm_path.write_text(xml, encoding="utf-8")
+
+    centroid_lat = sum(pt[0] for pt in coords) / len(coords)
+    centroid_lon = sum(pt[1] for pt in coords) / len(coords)
+    cavity_hex = _hex(centroid_lat, centroid_lon)
+    inside_spine_hex = _hex(51.4550, -0.1492)
+
+    tbl, _ = build_neighbourhood_table(
+        target_hexes=[cavity_hex, inside_spine_hex],
+        council_tax_source=None,
+        onspd_path=None,
+        osm_path=osm_path,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
+    assert by_hex[inside_spine_hex]["park_walk_mins"] == 0
+    # ~270 m from the inner west edge -> ~4-5 mins (never 0 from centroid).
+    assert 3 <= by_hex[cavity_hex]["park_walk_mins"] <= 7
+
+
+def test_zip_decompression_size_limits_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject oversized ODS content.xml, nested Ofcom ZIPs, and inner CSVs."""
+    # 1. Oversized ODS content.xml (both local ValueError and remote error).
+    ods_path = _make_council_tax_ods(tmp_path / "big.ods")
+    monkeypatch.setattr(nb_mod, "MAX_ODS_CONTENT_BYTES", 64)
+    with pytest.raises(ValueError, match="exceeds limit"):
+        load_council_tax(ods_path)
+
+    ods_bytes = ods_path.read_bytes()
+    remote_ods = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=ods_bytes)
+    )
+    with (
+        httpx.Client(transport=remote_ods) as client,
+        pytest.raises(NeighbourhoodSourceError, match="exceeds limit"),
+    ):
+        load_council_tax("https://example.test/big.ods", client=client)
+
+    # 2. Oversized nested Ofcom ZIP and oversized inner CSV.
+    inner_buf = io.BytesIO()
+    with zipfile.ZipFile(inner_buf, "w", compression=zipfile.ZIP_DEFLATED) as nzf:
+        nzf.writestr(
+            "postcode_files/202607_fixed_pc_coverage_r1_SW.csv",
+            "postcode,Gigabit availability (% premises)\n" + ("SW4 7AB,95.0\n" * 20),
+        )
+    outer_zip = tmp_path / "ofcom_big.zip"
+    with zipfile.ZipFile(outer_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("202607_fixed_postcode_coverage_r1.zip", inner_buf.getvalue())
+
+    monkeypatch.setattr(nb_mod, "MAX_OFCOM_NESTED_ZIP_BYTES", 64)
+    with pytest.raises(ValueError, match="exceeds limit"):
+        load_ofcom_broadband_coverage(outer_zip)
+
+    monkeypatch.setattr(nb_mod, "MAX_OFCOM_NESTED_ZIP_BYTES", 10 * 1024 * 1024)
+    monkeypatch.setattr(nb_mod, "MAX_OFCOM_CSV_BYTES", 64)
+    with pytest.raises(ValueError, match="exceeds limit"):
+        load_ofcom_broadband_coverage(outer_zip)
+
+    # 3. Verify streamed byte counter directly (for both read and readinto).
+    exact_stream = nb_mod._BoundedZipStream(
+        io.BytesIO(b"x" * 64), max_bytes=64, label="test"
+    )
+    assert exact_stream.read() == b"x" * 64
+
+    over_stream = io.BufferedReader(
+        nb_mod._BoundedZipStream(io.BytesIO(b"x" * 65), max_bytes=64, label="test")
+    )
+    with pytest.raises(ValueError, match="exceeds limit"):
+        over_stream.read()
+
+    # 4. Oversized ONSPD CSV inside ZIP.
+    onspd_zip = tmp_path / "onspd_big.zip"
+    with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "Data/ONSPD_test.csv",
+            "pcds,lat,long,oslaua\n" + ("SW4 7AB,51.4618,-0.1384,E09000032\n" * 20),
+        )
+    monkeypatch.setattr(nb_mod, "MAX_ONSPD_CSV_BYTES", 64)
+    with pytest.raises(ValueError, match="exceeds limit"):
+        load_onspd_postcodes(onspd_zip)
 
 
 def test_local_corrupt_onspd_osm_and_ofcom_raise_value_error(

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import csv
 import hashlib
 import io
 import math
+import os
 import posixpath
 import re
+import shutil
 import statistics
 import struct
 import sys
@@ -19,7 +20,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
@@ -76,9 +77,14 @@ _OFCOM_BASE = (
     "research-and-data/multi-sector/infrastructure-research/connected-nations-2026/"
 )
 DEFAULT_BROADBAND_COVERAGE_URL = f"{_OFCOM_BASE}202607-fixed-broadband-coverage.zip"
-DEFAULT_BROADBAND_PERFORMANCE_URL = (
-    f"{_OFCOM_BASE}202607-fixed-broadband-performance.zip"
-)
+# Ofcom Connected Nations 2026 only publishes tier-conditioned averages without
+# line counts or overall postcode medians; leave unset by default.
+DEFAULT_BROADBAND_PERFORMANCE_URL: str | None = None
+
+MAX_ODS_CONTENT_BYTES = 50 * 1024 * 1024
+MAX_OFCOM_NESTED_ZIP_BYTES = 200 * 1024 * 1024
+MAX_OFCOM_CSV_BYTES = 200 * 1024 * 1024
+MAX_ONSPD_CSV_BYTES = 512 * 1024 * 1024
 
 # 32 London Boroughs + City of London in ONS E09000001..E09000033 order.
 LONDON_LAD_CODE_TO_NAME: dict[str, str] = {
@@ -179,13 +185,13 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _ODS_T = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 _ODS_X = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 _ODS_O = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
-_OFCOM_TIER_SPEED_COLS: tuple[str, ...] = (
-    "average max download speed (mbit/s) for lines <10mbit/s",
-    "average max download speed (mbit/s) for lines 10<30mbit/s",
-    "average max download speed (mbit/s) for lines 30<100mbit/s",
-    "average max download speed (mbit/s) for lines 100<300mbit/s",
-    "average max download speed (mbit/s) for lines 300<900mbit/s",
-    "average max download speed (mbit/s) for lines >=900mbit/s",
+_PARSE_ERRORS: tuple[type[BaseException], ...] = (
+    zipfile.BadZipFile,
+    ET.ParseError,
+    csv.Error,
+    UnicodeDecodeError,
+    ValueError,
+    zlib.error,
 )
 _COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
     ("Q", 8),
@@ -275,13 +281,23 @@ class NeighbourhoodBuildResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ParkPolygon:
+    """Major park outer ring with bounding box and optional interior holes."""
+
+    min_lat: float
+    max_lat: float
+    min_lon: float
+    max_lon: float
+    outer_ring: tuple[tuple[float, float], ...]
+    inner_rings: tuple[tuple[tuple[float, float], ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class OsmAmenities:
     """Extracted OSM amenity point sets and major park polygons."""
 
     park_points: tuple[tuple[float, float], ...]
-    park_polygons: tuple[
-        tuple[float, float, float, float, tuple[tuple[float, float], ...]], ...
-    ]
+    park_polygons: tuple[ParkPolygon, ...]
     supermarket_points: tuple[tuple[float, float], ...]
     gym_points: tuple[tuple[float, float], ...]
 
@@ -297,15 +313,6 @@ class _PostcodeRow:
     borough_name: str | None
     ladcd: str | None
     oa21: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class _BroadbandPerformanceData:
-    """Parsed Ofcom broadband performance lookup (postcode or OA/LAUA)."""
-
-    by_postcode: dict[str, float]
-    by_oa_tiers: dict[str, tuple[float | None, ...]]
-    by_laua_tiers: dict[str, tuple[float | None, ...]]
 
 
 class _SpatialPointGrid[T]:
@@ -580,50 +587,189 @@ def _postcode_area(postcode_norm: str) -> str | None:
     return m.group(1) if m is not None else None
 
 
-@contextlib.contextmanager
-def _open_source(
+class _BoundedZipStream(io.RawIOBase):
+    """Wrap a ZIP member stream and reject reads exceeding a byte limit."""
+
+    def __init__(self, raw: Any, *, max_bytes: int, label: str) -> None:
+        self._raw = raw
+        self._max_bytes = max_bytes
+        self._label = label
+        self._bytes_read = 0
+
+    def readable(self) -> bool:
+        """Return True because this stream supports reading."""
+        return True
+
+    def _check_limit(self, count: int) -> None:
+        self._bytes_read += count
+        if self._bytes_read > self._max_bytes:
+            raise ValueError(
+                f"Decompressed {self._label} exceeds limit of {self._max_bytes} bytes"
+            )
+
+    def read(self, size: int = -1) -> bytes:
+        """Read bytes from the member stream while enforcing max_bytes."""
+        if size == 0:
+            return b""
+        if size < 0:
+            chunks: list[bytes] = []
+            while True:
+                remaining = self._max_bytes - self._bytes_read
+                chunk = self._raw.read(min(65_536, remaining + 1))
+                if not chunk:
+                    break
+                self._check_limit(len(chunk))
+                chunks.append(chunk)
+            return b"".join(chunks)
+        remaining = self._max_bytes - self._bytes_read
+        chunk = self._raw.read(min(size, remaining + 1))
+        self._check_limit(len(chunk))
+        return chunk
+
+    def readinto(self, b: Any) -> int:
+        """Read into buffer b while enforcing max_bytes."""
+        view = memoryview(b).cast("B")
+        if not len(view):
+            return 0
+        remaining = self._max_bytes - self._bytes_read
+        chunk = self._raw.read(min(len(view), remaining + 1))
+        count = len(chunk)
+        self._check_limit(count)
+        view[:count] = chunk
+        return count
+
+    def close(self) -> None:
+        """Close the underlying ZIP member stream."""
+        try:
+            self._raw.close()
+        finally:
+            super().close()
+
+
+def _open_bounded_zip_member(
+    zf: zipfile.ZipFile,
+    member: str,
+    max_bytes: int,
+    label: str,
+) -> io.BufferedReader:
+    """Open a ZIP member with header and streamed uncompressed size caps.
+
+    Args:
+        zf: Open ZipFile archive.
+        member: Member name within the archive.
+        max_bytes: Maximum allowed uncompressed bytes.
+        label: Human-readable label for error messages.
+
+    Returns:
+        Buffered binary stream enforcing the uncompressed byte limit.
+
+    Raises:
+        ValueError: If declared or streamed uncompressed size exceeds limit.
+    """
+    info = zf.getinfo(member)
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"Decompressed {label} {member!r} size ({info.file_size} bytes) "
+            f"exceeds limit of {max_bytes} bytes"
+        )
+    raw = zf.open(info, "r")
+    return io.BufferedReader(
+        _BoundedZipStream(raw, max_bytes=max_bytes, label=f"{label} {member!r}")
+    )
+
+
+def _load_source[T](
     source: str | Path,
+    parser: Callable[[Path], T],
     *,
     fallback_name: str,
     label: str,
     cache_dir: Path | None,
     client: httpx.Client | None,
-) -> Generator[Path]:
-    """Resolve local or remote source and translate parse/archive errors."""
-    is_remote = _is_http_url(source)
-    with tempfile.TemporaryDirectory(prefix="lcm_nb_") as tmp_str:
-        if is_remote:
-            url = str(source).strip()
-            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
-            name = _filename_from_url(url, fallback_name)
-            dest = (cache_dir or Path(tmp_str)) / f"{digest}_{name}"
-            try:
-                download_file(url, dest, force=False, client=client)
-            except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as exc:
-                raise NeighbourhoodSourceError(
-                    f"Failed to download {label} {url}: {exc}"
-                ) from exc
-            path = dest
-        else:
-            path = Path(source)
-            if not path.exists():
-                raise FileNotFoundError(f"Source file not found: {path}")
-            if path.is_dir():
-                raise ValueError(f"Expected a file, got a directory: {path}")
+) -> T:
+    """Resolve a local or remote source, parse it, and manage safe caching.
+
+    For remote sources with `cache_dir`, downloads are staged to a temporary
+    file in `cache_dir` and promoted atomically only after `parser` succeeds.
+    If an existing cached file fails to parse, it is removed and re-fetched
+    once from the remote URL before raising `NeighbourhoodSourceError`.
+    """
+    if not _is_http_url(source):
+        path = Path(source)
+        if not path.exists():
+            raise FileNotFoundError(f"Source file not found: {path}")
+        if path.is_dir():
+            raise ValueError(f"Expected a file, got a directory: {path}")
         try:
-            yield path
-        except (
-            zipfile.BadZipFile,
-            ET.ParseError,
-            csv.Error,
-            UnicodeDecodeError,
-            ValueError,
-            zlib.error,
-        ) as exc:
-            msg = f"Could not parse {label} source {source}: {exc}"
-            if is_remote:
-                raise NeighbourhoodSourceError(msg) from exc
-            raise ValueError(msg) from exc
+            return parser(path)
+        except NeighbourhoodSourceError:
+            raise
+        except _PARSE_ERRORS as exc:
+            raise ValueError(f"Could not parse {label} source {source}: {exc}") from exc
+
+    url = str(source).strip()
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    name = _filename_from_url(url, fallback_name)
+    suffix = Path(name).suffix
+
+    def _download_or_raise(dest: Path) -> None:
+        try:
+            download_file(url, dest, force=True, client=client)
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as exc:
+            raise NeighbourhoodSourceError(
+                f"Failed to download {label} {url}: {exc}"
+            ) from exc
+
+    def _parse_remote(path: Path) -> T:
+        try:
+            return parser(path)
+        except NeighbourhoodSourceError:
+            raise
+        except _PARSE_ERRORS as exc:
+            raise NeighbourhoodSourceError(
+                f"Could not parse {label} source {source}: {exc}"
+            ) from exc
+
+    if cache_dir is None:
+        with tempfile.TemporaryDirectory(prefix="lcm_nb_") as tmp_str:
+            dest = Path(tmp_str) / f"{digest}_{name}"
+            _download_or_raise(dest)
+            return _parse_remote(dest)
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / f"{digest}_{name}"
+
+    def _fetch_stage_and_commit() -> T:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=cache_dir,
+            prefix=f".{digest}_",
+            suffix=f".tmp{suffix}",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            _download_or_raise(tmp_path)
+            parsed = _parse_remote(tmp_path)
+            os.replace(tmp_path, cache_path)
+            return parsed
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+    if cache_path.exists():
+        if cache_path.is_dir():
+            raise NeighbourhoodSourceError(
+                f"Cache destination for {label} is a directory: {cache_path}"
+            )
+        try:
+            return parser(cache_path)
+        except NeighbourhoodSourceError:
+            raise
+        except _PARSE_ERRORS:
+            cache_path.unlink(missing_ok=True)
+            return _fetch_stage_and_commit()
+
+    return _fetch_stage_and_commit()
 
 
 def _parse_gbp_round_u16(raw: str) -> int | None:
@@ -646,7 +792,9 @@ def _iter_ods_sheets(path: Path) -> Iterator[tuple[str, list[list[str]]]]:
     with zipfile.ZipFile(path, "r") as zf:
         if "content.xml" not in zf.namelist():
             raise ValueError("ODS archive missing content.xml")
-        with zf.open("content.xml", "r") as stream:
+        with _open_bounded_zip_member(
+            zf, "content.xml", MAX_ODS_CONTENT_BYTES, "ODS content.xml"
+        ) as stream:
             root = ET.parse(stream).getroot()
 
     t_tbl, t_row = f"{_ODS_T}table", f"{_ODS_T}table-row"
@@ -767,6 +915,9 @@ def load_council_tax(
 ) -> dict[str, int]:
     """Load Greater London Council Tax Band D annual GBP by canonical borough.
 
+    Remote sources must include all 33 Greater London boroughs; local files
+    may contain a subset for targeted fixtures.
+
     Args:
         source: Local `.ods`/`.csv` path or HTTP(S) URL.
         cache_dir: Optional directory for caching remote downloads.
@@ -775,13 +926,9 @@ def load_council_tax(
     Returns:
         Mapping from canonical borough name to annual Band D GBP integer.
     """
-    with _open_source(
-        source,
-        fallback_name="council_tax.ods",
-        label="Council Tax",
-        cache_dir=cache_dir,
-        client=client,
-    ) as path:
+    is_remote = _is_http_url(source)
+
+    def _parse(path: Path) -> dict[str, int]:
         best: dict[str, int] = {}
         if path.suffix.lower() == ".ods" or zipfile.is_zipfile(path):
             for name, rows in _iter_ods_sheets(path):
@@ -798,7 +945,23 @@ def load_council_tax(
                 best = _extract_council_tax_from_rows(list(csv.reader(f)))
         if not best:
             raise ValueError("contained no Greater London Band D rows")
+        if is_remote:
+            missing = sorted(set(LONDON_LAD_CODE_TO_NAME.values()) - set(best))
+            if missing:
+                raise ValueError(
+                    f"missing {len(missing)} Greater London boroughs: "
+                    f"{', '.join(missing)}"
+                )
         return best
+
+    return _load_source(
+        source,
+        _parse,
+        fallback_name="council_tax.ods",
+        label="Council Tax",
+        cache_dir=cache_dir,
+        client=client,
+    )
 
 
 def _build_postcode_row(
@@ -932,7 +1095,9 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
             with zipfile.ZipFile(path, "r") as zf:
                 for member in _select_onspd_zip_members(zf):
                     with (
-                        zf.open(member, "r") as rs,
+                        _open_bounded_zip_member(
+                            zf, member, MAX_ONSPD_CSV_BYTES, "ONSPD CSV"
+                        ) as rs,
                         io.TextIOWrapper(rs, encoding="utf-8-sig", newline="") as txt,
                     ):
                         _read_onspd_csv(txt, f"{path}:{member}", seen, out)
@@ -961,7 +1126,7 @@ def _ring_area_m2(ring: Sequence[tuple[float, float]]) -> float:
 def _sample_ring_points(
     ring: Sequence[tuple[float, float]], step_m: float = PARK_SAMPLE_STEP_M
 ) -> list[tuple[float, float]]:
-    """Subsample perimeter points along a polygon ring plus its centroid."""
+    """Subsample perimeter points along a polygon ring."""
     if not ring:
         return []
     sampled, (p_lat, p_lon) = [ring[0]], ring[0]
@@ -975,10 +1140,6 @@ def _sample_ring_points(
         if seg_m >= step_m * 0.5:
             sampled.append((lat, lon))
             p_lat, p_lon = lat, lon
-    core = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
-    sampled.append(
-        (sum(p[0] for p in core) / len(core), sum(p[1] for p in core) / len(core))
-    )
     return sampled
 
 
@@ -1019,9 +1180,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
     def __init__(self) -> None:
         super().__init__()
         self.park_points: list[tuple[float, float]] = []
-        self.park_polygons: list[
-            tuple[float, float, float, float, tuple[tuple[float, float], ...]]
-        ] = []
+        self.park_polygons: list[ParkPolygon] = []
         self.supermarket_points: list[tuple[float, float]] = []
         self.gym_points: list[tuple[float, float]] = []
 
@@ -1037,14 +1196,17 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
 
     def area(self, a: Any) -> None:
         """Collect qualifying park polygons, plus supermarket and gym areas."""
+        access = (a.tags.get("access") or "").strip().lower()
         is_park = (
             a.tags.get("leisure") in {"park", "nature_reserve"}
             or a.tags.get("landuse") == "recreation_ground"
-        )
+        ) and access not in {"private", "no"}
         is_super, is_gym = a.tags.get("shop") == "supermarket", _is_gym_tags(a.tags)
         if not (is_park or is_super or is_gym):
             return
-        outers: list[list[tuple[float, float]]] = []
+        ring_groups: list[
+            tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]
+        ] = []
         net_area = 0.0
         for outer in a.outer_rings():
             ring = [
@@ -1054,35 +1216,43 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
             ]
             if len(ring) < 3:
                 continue
-            outers.append(ring)
+            inner_rings: list[list[tuple[float, float]]] = []
             if is_park:
-                hole_area = sum(
-                    _ring_area_m2(pts)
-                    for inner in a.inner_rings(outer)
-                    if len(
-                        pts := [
-                            (float(nd.location.lat), float(nd.location.lon))
-                            for nd in inner
-                            if nd.location.valid()
-                        ]
-                    )
-                    >= 3
-                )
+                for inner in a.inner_rings(outer):
+                    pts = [
+                        (float(nd.location.lat), float(nd.location.lon))
+                        for nd in inner
+                        if nd.location.valid()
+                    ]
+                    if len(pts) >= 3:
+                        inner_rings.append(pts)
+                hole_area = sum(_ring_area_m2(hole) for hole in inner_rings)
                 net_area += max(0.0, _ring_area_m2(ring) - hole_area)
-        if not outers:
+            ring_groups.append((ring, inner_rings))
+        if not ring_groups:
             return
         if is_park and net_area >= PARK_MIN_AREA_M2:
-            for ring in outers:
+            for ring, inner_rings in ring_groups:
                 self.park_points.extend(_sample_ring_points(ring))
+                for hole in inner_rings:
+                    self.park_points.extend(_sample_ring_points(hole))
                 lats, lons = [p[0] for p in ring], [p[1] for p in ring]
                 self.park_polygons.append(
-                    (min(lats), max(lats), min(lons), max(lons), tuple(ring))
+                    ParkPolygon(
+                        min_lat=min(lats),
+                        max_lat=max(lats),
+                        min_lon=min(lons),
+                        max_lon=max(lons),
+                        outer_ring=tuple(ring),
+                        inner_rings=tuple(tuple(hole) for hole in inner_rings),
+                    )
                 )
         if is_super or is_gym:
+            first_outer = ring_groups[0][0]
             core = (
-                outers[0][:-1]
-                if len(outers[0]) > 1 and outers[0][0] == outers[0][-1]
-                else outers[0]
+                first_outer[:-1]
+                if len(first_outer) > 1 and first_outer[0] == first_outer[-1]
+                else first_outer
             )
             c = (
                 sum(p[0] for p in core) / len(core),
@@ -1136,13 +1306,8 @@ def load_defra_pcm_grid(
     Returns:
         List of `(lat, lon, value)` tuples for valid Greater London cells.
     """
-    with _open_source(
-        source,
-        fallback_name="defra_pcm.csv",
-        label="Defra PCM",
-        cache_dir=cache_dir,
-        client=client,
-    ) as path:
+
+    def _parse(path: Path) -> tuple[list[float], list[float], list[float]]:
         xs: list[float] = []
         ys: list[float] = []
         vals: list[float] = []
@@ -1194,6 +1359,16 @@ def load_defra_pcm_grid(
                     vals.append(v)
         if not vals:
             raise ValueError("contained no valid Greater London cells")
+        return xs, ys, vals
+
+    xs, ys, vals = _load_source(
+        source,
+        _parse,
+        fallback_name="defra_pcm.csv",
+        label="Defra PCM",
+        cache_dir=cache_dir,
+        client=client,
+    )
     lons, lats = Transformer.from_crs(
         "EPSG:27700", "EPSG:4326", always_xy=True
     ).transform(xs, ys)
@@ -1247,19 +1422,33 @@ def _iter_ofcom_csv_streams(path: Path) -> Iterator[io.TextIOBase]:
             ]
             if nested:
                 with (
-                    zf.open(nested[0], "r") as rz,
-                    zipfile.ZipFile(io.BytesIO(rz.read()), "r") as nzf,
+                    _open_bounded_zip_member(
+                        zf,
+                        nested[0],
+                        MAX_OFCOM_NESTED_ZIP_BYTES,
+                        "Ofcom nested ZIP",
+                    ) as rz,
+                    tempfile.TemporaryFile() as spooled,
                 ):
-                    for m in _select(nzf.namelist()):
-                        with (
-                            nzf.open(m, "r") as rc,
-                            io.TextIOWrapper(rc, encoding="utf-8-sig", newline="") as t,
-                        ):
-                            yield t
+                    shutil.copyfileobj(rz, spooled, length=65_536)
+                    spooled.seek(0)
+                    with zipfile.ZipFile(spooled, "r") as nzf:
+                        for m in _select(nzf.namelist()):
+                            with (
+                                _open_bounded_zip_member(
+                                    nzf, m, MAX_OFCOM_CSV_BYTES, "Ofcom CSV"
+                                ) as rc,
+                                io.TextIOWrapper(
+                                    rc, encoding="utf-8-sig", newline=""
+                                ) as t,
+                            ):
+                                yield t
             else:
                 for m in _select(zf.namelist()):
                     with (
-                        zf.open(m, "r") as rc,
+                        _open_bounded_zip_member(
+                            zf, m, MAX_OFCOM_CSV_BYTES, "Ofcom CSV"
+                        ) as rc,
                         io.TextIOWrapper(rc, encoding="utf-8-sig", newline="") as t,
                     ):
                         yield t
@@ -1273,7 +1462,7 @@ def load_ofcom_broadband_coverage(
     *,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
-) -> tuple[dict[str, float], dict[str, tuple[float, ...]]]:
+) -> dict[str, float]:
     """Load London postcode gigabit broadband coverage from Ofcom ZIP or CSV.
 
     Args:
@@ -1282,24 +1471,11 @@ def load_ofcom_broadband_coverage(
         client: Optional httpx.Client for dependency injection.
 
     Returns:
-        Tuple of `(gigabit_by_postcode, tier_shares_by_postcode)`.
+        Mapping from normalised London postcode to gigabit availability %.
     """
-    with _open_source(
-        source,
-        fallback_name="broadband_coverage.zip",
-        label="Ofcom coverage",
-        cache_dir=cache_dir,
-        client=client,
-    ) as path:
+
+    def _parse(path: Path) -> dict[str, float]:
         gig_by_pc: dict[str, float] = {}
-        tiers_by_pc: dict[str, tuple[float, ...]] = {}
-        t_names = (
-            "% of premises unable to receive 10mbit/s",
-            "% of premises with 10<30mbit/s download speed",
-            "sfbb availability (% premises)",
-            "ufbb (100mbit/s) availability (% premises)",
-            "ufbb availability (% premises)",
-        )
         for txt in _iter_ofcom_csv_streams(path):
             reader = csv.reader(txt)
             header = next(reader, None)
@@ -1313,12 +1489,6 @@ def load_ofcom_broadband_coverage(
                 raise ValueError("missing postcode or Gigabit availability column")
             idx = {c: i for i, c in enumerate(header)}
             pi, gi = idx[pc_c], idx[gig_c]
-            t_idx = [
-                idx[c]
-                for n in t_names
-                if (c := _resolve_column(header, (n,))) is not None
-            ]
-            has_tiers = len(t_idx) == 5
             req = max(pi, gi) + 1
             for row in reader:
                 if (
@@ -1332,35 +1502,30 @@ def load_ofcom_broadband_coverage(
                 ):
                     continue
                 gig_by_pc[pc] = gig
-                if has_tiers and max(t_idx) < len(row):
-                    tv = [_parse_optional_float(row[i]) for i in t_idx]
-                    if all(v is not None for v in tv):
-                        u10, s10, sfbb, u100, u300 = (
-                            float(v) for v in tv if v is not None
-                        )
-                        tiers_by_pc[pc] = (
-                            max(0.0, u10),
-                            max(0.0, s10),
-                            max(0.0, sfbb - u100),
-                            max(0.0, u100 - u300),
-                            max(0.0, u300 - gig),
-                            max(0.0, gig),
-                        )
         if not gig_by_pc:
             raise ValueError("contained no London postcode rows")
-        return gig_by_pc, tiers_by_pc
+        return gig_by_pc
+
+    return _load_source(
+        source,
+        _parse,
+        fallback_name="broadband_coverage.zip",
+        label="Ofcom coverage",
+        cache_dir=cache_dir,
+        client=client,
+    )
 
 
 def load_ofcom_broadband_performance(
-    source: str | Path = DEFAULT_BROADBAND_PERFORMANCE_URL,
+    source: str | Path,
     *,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
-) -> _BroadbandPerformanceData:
-    """Load Ofcom broadband download speed performance from ZIP or CSV.
+) -> dict[str, float]:
+    """Load postcode-level Ofcom median download speeds from ZIP or CSV.
 
-    Supports both postcode-level `Median download speed (Mbit/s)` datasets and
-    Connected Nations 2026 Output Area / LAUA speed-tier archives.
+    Only accepts sources providing a postcode column alongside a real median
+    download speed column (`Median download speed (Mbit/s)`).
 
     Args:
         source: Local ZIP/CSV path or HTTP(S) URL.
@@ -1368,18 +1533,12 @@ def load_ofcom_broadband_performance(
         client: Optional httpx.Client for dependency injection.
 
     Returns:
-        `_BroadbandPerformanceData` lookup tables.
+        Mapping from normalised London postcode to median download Mbps.
     """
-    with _open_source(
-        source,
-        fallback_name="broadband_performance.zip",
-        label="Ofcom performance",
-        cache_dir=cache_dir,
-        client=client,
-    ) as path:
+
+    def _parse(path: Path) -> dict[str, float]:
         by_pc: dict[str, float] = {}
-        by_oa: dict[str, tuple[float | None, ...]] = {}
-        by_laua: dict[str, tuple[float | None, ...]] = {}
+        saw_median_col = False
         for txt in _iter_ofcom_csv_streams(path):
             reader = csv.reader(txt)
             header = next(reader, None)
@@ -1393,79 +1552,35 @@ def load_ofcom_broadband_performance(
                     "median download speed (mbit/s)",
                     "median_download_mbps",
                     "median download speed",
-                    "average download speed (mbit/s)",
                 ),
             )
-            if pc_c and med_c:
-                pi, mi, req = idx[pc_c], idx[med_c], max(idx[pc_c], idx[med_c]) + 1
-                for row in reader:
-                    if (
-                        len(row) >= req
-                        and _postcode_area(pc := normalize_postcode(row[pi]))
-                        in LONDON_POSTCODE_AREAS
-                        and (v := _parse_optional_float(row[mi])) is not None
-                        and v > 0.0
-                    ):
-                        by_pc[pc] = v
+            if pc_c is None or med_c is None:
                 continue
-            oa_c = _resolve_column(header, ("output_area", "oa21", "oa21cd"))
-            la_c = _resolve_column(header, ("laua", "ladcd", "lad_code"))
-            t_cols = [_resolve_column(header, (n,)) for n in _OFCOM_TIER_SPEED_COLS]
-            if (oa_c is None and la_c is None) or not any(t_cols):
-                continue
-            key_c = oa_c or la_c
-            assert key_c is not None
-            ki, t_idx = idx[key_c], [idx[c] if c else None for c in t_cols]
-            target = by_oa if oa_c else by_laua
+            saw_median_col = True
+            pi, mi, req = idx[pc_c], idx[med_c], max(idx[pc_c], idx[med_c]) + 1
             for row in reader:
-                if ki >= len(row) or not (code := row[ki].strip().upper()):
-                    continue
-                if oa_c is None and code not in LONDON_LAD_CODE_TO_NAME:
-                    continue
-                spds = tuple(
-                    _parse_optional_float(row[ti])
-                    if ti is not None and ti < len(row)
-                    else None
-                    for ti in t_idx
-                )
-                if any(s is not None and s > 0.0 for s in spds):
-                    target[code] = spds
-        if not (by_pc or by_oa or by_laua):
-            raise ValueError("contained no usable London speed data")
-        return _BroadbandPerformanceData(by_pc, by_oa, by_laua)
+                if (
+                    len(row) >= req
+                    and _postcode_area(pc := normalize_postcode(row[pi]))
+                    in LONDON_POSTCODE_AREAS
+                    and (v := _parse_optional_float(row[mi])) is not None
+                    and v > 0.0
+                ):
+                    by_pc[pc] = v
+        if not saw_median_col:
+            raise ValueError("missing postcode median download speed column")
+        if not by_pc:
+            raise ValueError("contained no usable London postcode speed data")
+        return by_pc
 
-
-def _resolve_postcode_download_mbps(
-    pc: _PostcodeRow,
-    perf: _BroadbandPerformanceData,
-    tier_shares: tuple[float, ...] | None,
-) -> float | None:
-    """Resolve median download speed in Mbps for a single postcode."""
-    if pc.postcode_norm in perf.by_postcode:
-        return perf.by_postcode[pc.postcode_norm]
-    oa_s = perf.by_oa_tiers.get(pc.oa21) if pc.oa21 else None
-    la_s = perf.by_laua_tiers.get(pc.ladcd) if pc.ladcd else None
-    if oa_s is None and la_s is None:
-        return None
-    merged: list[float | None] = []
-    for i in range(6):
-        ov = oa_s[i] if oa_s is not None else None
-        lv = la_s[i] if la_s is not None else None
-        merged.append(ov if ov is not None and ov > 0.0 else lv)
-    if tier_shares is not None:
-        weighted = [
-            (w, s)
-            for w, s in zip(tier_shares, merged, strict=True)
-            if w > 0.0 and s is not None and s > 0.0
-        ]
-        if (tot := sum(w for w, _ in weighted)) > 0.0:
-            cum = 0.0
-            for w, s in weighted:
-                cum += w
-                if cum >= tot * 0.5:
-                    return s
-    populated = [s for s in merged if s is not None and s > 0.0]
-    return float(statistics.median(populated)) if populated else None
+    return _load_source(
+        source,
+        _parse,
+        fallback_name="broadband_performance.zip",
+        label="Ofcom performance",
+        cache_dir=cache_dir,
+        client=client,
+    )
 
 
 def _distance_to_walk_mins(dist_m: float) -> int:
@@ -1581,21 +1696,21 @@ def build_neighbourhood_table(
         DEFRA_MAX_DIST_M,
     )
 
-    gig_by_pc, tiers_by_pc = (
+    gig_by_pc = (
         load_ofcom_broadband_coverage(
             broadband_coverage_source, cache_dir=cache_dir, client=client
         )
         if broadband_coverage_source is not None
         and _should_load(broadband_coverage_source)
-        else ({}, {})
+        else {}
     )
-    perf_data = (
+    spd_by_pc = (
         load_ofcom_broadband_performance(
             broadband_performance_source, cache_dir=cache_dir, client=client
         )
         if broadband_performance_source is not None
         and _should_load(broadband_performance_source)
-        else None
+        else {}
     )
 
     target_set = set(sorted_hexes)
@@ -1604,22 +1719,14 @@ def build_neighbourhood_table(
     bb_gig_grid: _SpatialPointGrid[float] = _SpatialPointGrid(BROADBAND_FALLBACK_DIST_M)
     bb_spd_grid: _SpatialPointGrid[float] = _SpatialPointGrid(BROADBAND_FALLBACK_DIST_M)
     for pc in postcodes:
-        if not (gig_by_pc or perf_data is not None):
+        if not (gig_by_pc or spd_by_pc):
             break
         cell = h3_int.latlng_to_cell(pc.lat, pc.lon, H3_RESOLUTION)
         if (gig := gig_by_pc.get(pc.postcode_norm)) is not None:
             bb_gig_grid.add(pc.lat, pc.lon, gig)
             if cell in target_set:
                 hex_gigs[cell].append(gig)
-        if (
-            perf_data is not None
-            and (
-                spd := _resolve_postcode_download_mbps(
-                    pc, perf_data, tiers_by_pc.get(pc.postcode_norm)
-                )
-            )
-            is not None
-        ):
+        if (spd := spd_by_pc.get(pc.postcode_norm)) is not None:
             bb_spd_grid.add(pc.lat, pc.lon, spd)
             if cell in target_set:
                 hex_spds[cell].append(spd)
@@ -1651,8 +1758,11 @@ def build_neighbourhood_table(
         ct_vals.append(ct_gbp)
 
         in_park = any(
-            la0 <= lat <= la1 and lo0 <= lon <= lo1 and _point_in_ring(lat, lon, ring)
-            for la0, la1, lo0, lo1, ring in park_polys
+            poly.min_lat <= lat <= poly.max_lat
+            and poly.min_lon <= lon <= poly.max_lon
+            and _point_in_ring(lat, lon, poly.outer_ring)
+            and not any(_point_in_ring(lat, lon, hole) for hole in poly.inner_rings)
+            for poly in park_polys
         )
         if in_park:
             park_m.append(0)
@@ -1674,7 +1784,7 @@ def build_neighbourhood_table(
                 dest.append(NO_DATA_U8)
 
         gv = (
-            float(statistics.median(hex_gigs[cell]))
+            statistics.fmean(hex_gigs[cell])
             if cell in hex_gigs
             else (fg[1] if (fg := bb_gig_grid.nearest(lat, lon)) is not None else None)
         )
