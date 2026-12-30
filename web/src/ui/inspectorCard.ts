@@ -92,6 +92,16 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
  * Return true when a commuter route is a direct walk with no transit legs and
  * within the direct-walk cap.
  */
+function legMetricsTooltip(mode: TransitMode): string {
+  if (mode === "national_rail") {
+    return "Service-level single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
+  }
+  if (mode === "bus") {
+    return "Network-level bus delay profile; journey P90 can be lower when backup lines or routes exist";
+  }
+  return "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
+}
+
 export function isDirectWalkOnly(
   legs: readonly RouteLeg[],
   walkMins: number | undefined,
@@ -1032,8 +1042,7 @@ export class HexInspectorCard {
 
       const metrics = document.createElement("div");
       metrics.className = "leg-item__metrics";
-      metrics.title =
-        "Whole-line single-trip delay profile; journey P90 can be lower when backup lines or routes exist";
+      metrics.title = leg.mode ? legMetricsTooltip(leg.mode) : "";
       metrics.textContent = `Line profile: ${leg.cancelRatePct.toFixed(1)}% cancel \u00b7 +${Number(leg.p90DelayMins.toFixed(1))}m line P90`;
 
       item.append(head, stops);
