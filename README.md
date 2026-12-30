@@ -10,7 +10,7 @@ Try the live map at [london-commute-map.pages.dev](https://london-commute-map.pa
 
 Most commute maps assume every train runs on time. This one models what happens when trains and buses are delayed or cancelled, and how long it takes to get home late on a Saturday. Pick one or two workplaces, and the map colours each neighbourhood by its door-to-door time, monthly rent, street crime or delay fragility.
 
-![P90 weekday morning commute times to King's Cross with Tube and DLR lines overlaid and the Cutty Sark for Maritime Greenwich journey breakdown open](https://github.com/user-attachments/assets/1d2625ab-015c-400b-a32b-501797462f9c)
+![P90 weekday morning commute times to King's Cross with Tube and DLR lines overlaid and the Cutty Sark for Maritime Greenwich journey breakdown open](https://github.com/user-attachments/assets/a1d35e20-a2d5-47d9-afec-99bd095a59f0)
 
 > [!NOTE]
 > The live site runs the Rust/WebAssembly routing engine in your browser on real Tube, DLR and Greater London TfL bus timetables, 2026 TfL delay profiles (powering P50, P90 and Reliability Fragility), OpenStreetMap walking and cycling times, and ONS/HM Land Registry rents and sold prices (currently snapshot `2026-12-29-v4`). Street crime (`crime.bin`) and neighbourhood context (`neighbourhood.bin`) are built into the data pipeline and web UI and activate automatically once included in a published snapshot; Overground, Elizabeth line and National Rail timetables are next. Running `npm run dev` locally defaults to a built-in demo network for zero-setup startup. See [Project Status](#project-status) for details.
@@ -42,28 +42,28 @@ Most commute maps assume every train runs on time. This one models what happens 
 <details>
 <summary>Reliability Fragility overlay (P90 minus Scheduled) with Tube and DLR lines</summary>
 
-![Reliability Fragility map showing where P90 bad-day commutes diverge most from scheduled times across Greater London](https://github.com/user-attachments/assets/0bc3c9b5-538f-4ad0-bdd8-334256e85049)
+![Reliability Fragility map showing where P90 bad-day commutes diverge most from scheduled times across Greater London](https://github.com/user-attachments/assets/9fe92629-ad45-4488-ae3b-5f9b77d31e72)
 
 </details>
 
 <details>
 <summary>Two workplaces (King's Cross and Canary Wharf), 1-bed rent overlay and Top areas shortlist</summary>
 
-![Dual-workplace overlap for King's Cross and Canary Wharf coloured by 1-bed monthly rent with the Top areas Best match drawer open](https://github.com/user-attachments/assets/30eda7f5-7261-4e4e-aaa7-7af4b863ff50)
+![Dual-workplace overlap for King's Cross and Canary Wharf coloured by 1-bed monthly rent with the Top areas Best match drawer open](https://github.com/user-attachments/assets/c71be43b-a207-4dbb-840a-538dc1454800)
 
 </details>
 
 <details>
 <summary>Side-by-side area comparison (Cutty Sark, Clapham Common and Walthamstow Central)</summary>
 
-![Side-by-side comparison tray pinning Cutty Sark, Clapham Common and Walthamstow Central for commutes to King's Cross](https://github.com/user-attachments/assets/08aebb24-ce8b-4fdb-9b64-60d7a2e7dcfc)
+![Side-by-side comparison tray pinning Cutty Sark, Clapham Common and Walthamstow Central for commutes to King's Cross](https://github.com/user-attachments/assets/91a69341-3dd2-489e-b094-a4a536c509ac)
 
 </details>
 
 <details>
 <summary>Mobile layout with floating search bar, quick-filter chips and compact controls</summary>
 
-![Mobile map layout showing floating search bar, single-row quick chips, Tube and DLR lines and bottom summary pill](https://github.com/user-attachments/assets/1d2625ab-015c-400b-a32b-501797462f9c)
+![Mobile map layout showing floating search bar, single-row quick chips, Tube and DLR lines and bottom summary pill](https://github.com/user-attachments/assets/e8c15e35-d084-4f21-9480-62f9a547266e)
 
 </details>
 
