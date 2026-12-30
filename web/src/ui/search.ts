@@ -905,6 +905,19 @@ export class LocationSearch {
   }
 
   private renderResults(): void {
+    let focusedButton: { placeId: string; role: string } | null = null;
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLButtonElement &&
+      this.listEl.contains(activeEl)
+    ) {
+      const placeId = activeEl.closest<HTMLLIElement>("li")?.dataset.placeId;
+      const role = activeEl.dataset.searchRole;
+      if (placeId && role) {
+        focusedButton = { placeId, role };
+      }
+    }
+
     this.listEl.replaceChildren();
 
     if (this.results.length === 0) {
@@ -916,8 +929,27 @@ export class LocationSearch {
         : "No matching London locations found.";
       this.listEl.appendChild(status);
       this.inputEl.removeAttribute("aria-activedescendant");
+      if (focusedButton) {
+        this.focusInputWithoutReopen();
+      }
       return;
     }
+
+    let restoreFocusBtn: HTMLButtonElement | null = null;
+    const trackFocusTarget = (
+      btn: HTMLButtonElement,
+      placeId: string,
+      role: string,
+    ): void => {
+      btn.dataset.searchRole = role;
+      if (
+        focusedButton &&
+        focusedButton.placeId === placeId &&
+        focusedButton.role === role
+      ) {
+        restoreFocusBtn = btn;
+      }
+    };
 
     for (let index = 0; index < this.results.length; index += 1) {
       const place = this.results[index]!;
@@ -926,6 +958,7 @@ export class LocationSearch {
 
       const li = document.createElement("li");
       li.id = itemId;
+      li.dataset.placeId = place.id;
       li.className = "search-result";
       li.classList.toggle("is-active", isActive);
       li.setAttribute("role", "option");
@@ -936,6 +969,7 @@ export class LocationSearch {
       mainBtn.className = "search-result__main";
       mainBtn.title = `Check commute from ${place.label}`;
       mainBtn.addEventListener("click", () => this.chooseInspect(place));
+      trackFocusTarget(mainBtn, place.id, "inspect");
 
       const labelEl = document.createElement("span");
       labelEl.className = "search-result__label";
@@ -960,6 +994,7 @@ export class LocationSearch {
           event.stopPropagation();
           this.chooseWorkplace("A", place);
         });
+        trackFocusTarget(officeABtn, place.id, "workplace-a");
 
         const officeBBtn = document.createElement("button");
         officeBBtn.type = "button";
@@ -970,6 +1005,7 @@ export class LocationSearch {
           event.stopPropagation();
           this.chooseWorkplace("B", place);
         });
+        trackFocusTarget(officeBBtn, place.id, "workplace-b");
 
         actions.append(officeABtn, officeBBtn);
       } else {
@@ -982,6 +1018,7 @@ export class LocationSearch {
           event.stopPropagation();
           this.chooseWorkplace("A", place);
         });
+        trackFocusTarget(setWorkplaceBtn, place.id, "workplace-a");
         actions.appendChild(setWorkplaceBtn);
       }
 
@@ -996,6 +1033,14 @@ export class LocationSearch {
       );
     } else {
       this.inputEl.removeAttribute("aria-activedescendant");
+    }
+
+    if (focusedButton) {
+      if (restoreFocusBtn) {
+        (restoreFocusBtn as HTMLButtonElement).focus();
+      } else {
+        this.focusInputWithoutReopen();
+      }
     }
   }
 }

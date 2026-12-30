@@ -1288,4 +1288,68 @@ describe("LocationSearch UI", () => {
 
     search.dispose();
   });
+
+  it("preserves keyboard focus on matching result buttons across updateContext and falls back to input when the result disappears", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = new LocationSearch(host, {
+      onInspectPlace: vi.fn(),
+      onSetWorkplace: vi.fn(),
+    });
+
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Bank";
+    input.dispatchEvent(new Event("input"));
+
+    const initialWorkplaceBtn = host.querySelector<HTMLButtonElement>(
+      ".search-result__action",
+    )!;
+    initialWorkplaceBtn.focus();
+    expect(document.activeElement).toBe(initialWorkplaceBtn);
+
+    // Refresh localPlaces with an additional matching station; focus must stay on Bank's workplace button.
+    const banksideHex = latLngToCell(51.507, -0.097, 9);
+    const updatedPlaces = buildLocalPlaces([
+      {
+        h3Index: banksideHex,
+        scheduledMins: 14,
+        p50Mins: 16,
+        p90Mins: 20,
+        satLateMins: 22,
+        medianRentGbp: 2900,
+        medianPriceKGbp: 820,
+        nearestStationId: "stn-bankside",
+        nearestStationName: "Bankside",
+        nearestStationMins: 0,
+      },
+    ]);
+    search.updateContext({ coupleMode: false, localPlaces: updatedPlaces });
+
+    const bankRow = [...host.querySelectorAll<HTMLLIElement>(".search-result")].find(
+      (row) => row.querySelector(".search-result__label")?.textContent === "Bank",
+    )!;
+    const updatedBankWorkplaceBtn = bankRow.querySelector<HTMLButtonElement>(
+      ".search-result__action",
+    )!;
+    expect(document.activeElement).toBe(updatedBankWorkplaceBtn);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Focus the station row, then remove it via updateContext; focus must return to the input.
+    const banksideRow = [
+      ...host.querySelectorAll<HTMLLIElement>(".search-result"),
+    ].find(
+      (row) =>
+        row.querySelector(".search-result__label")?.textContent === "Bankside",
+    )!;
+    const banksideInspectBtn = banksideRow.querySelector<HTMLButtonElement>(
+      ".search-result__main",
+    )!;
+    banksideInspectBtn.focus();
+    expect(document.activeElement).toBe(banksideInspectBtn);
+
+    search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
+    expect(document.activeElement).toBe(input);
+
+    search.dispose();
+  });
 });
