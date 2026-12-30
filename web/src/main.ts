@@ -142,8 +142,11 @@ function bootstrap(): void {
   };
   let routingReady = false;
   let revision = 0;
+  let isochroneRevision = 0;
   let comparisonExplainSeq = 0;
-  let selectedExplainInFlight = false;
+  let selectedExplainSeq = 0;
+  let activeSelectedExplainSeq: number | null = null;
+  let selectedExplanationRevision: number | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   const workerClient = new RouterWorkerClient();
 
@@ -665,7 +668,9 @@ function bootstrap(): void {
       ...state.comparedExplanations,
     };
     const reuseActive =
-      state.selectedHexId === h3Index && state.explanation !== null;
+      state.selectedHexId === h3Index &&
+      state.explanation !== null &&
+      selectedExplanationRevision === revision;
     if (reuseActive && state.explanation) {
       nextExplanations[h3Index] = state.explanation;
       comparedExplanationRevisions.set(h3Index, revision);
@@ -691,7 +696,8 @@ function bootstrap(): void {
   async function refreshComparedExplanations(): Promise<void> {
     if (
       state.loading ||
-      selectedExplainInFlight ||
+      isochroneRevision !== revision ||
+      activeSelectedExplainSeq !== null ||
       state.comparedHexIds.length === 0 ||
       !state.resolvedPinA
     ) {
@@ -724,7 +730,18 @@ function bootstrap(): void {
       if (comparedExplanationRevisions.get(h3Index) === currentRevision) {
         continue;
       }
-      if (state.selectedHexId === h3Index && state.explanation !== null) {
+      // Defer bus-only pins until background bus loading completes.
+      if (
+        state.busesLoading &&
+        !state.cells.some((cell) => cell.h3Index === h3Index)
+      ) {
+        continue;
+      }
+      if (
+        state.selectedHexId === h3Index &&
+        state.explanation !== null &&
+        selectedExplanationRevision === currentRevision
+      ) {
         comparedExplanationRevisions.set(h3Index, currentRevision);
         setState({
           comparedExplanations: {
@@ -778,6 +795,9 @@ function bootstrap(): void {
   }
 
   function setState(patch: Partial<AppState>): void {
+    if (patch.explanation === null) {
+      selectedExplanationRevision = null;
+    }
     state = { ...state, ...patch };
     if (URL_SYNCED_KEYS.some((key) => key in patch)) {
       writeUrlState(state);
@@ -896,6 +916,7 @@ function bootstrap(): void {
     const silent = options?.silent === true;
     const current = ++revision;
     comparisonExplainSeq += 1;
+    activeSelectedExplainSeq = null;
     if (silent) {
       refreshControlPanel();
     } else {
@@ -933,6 +954,7 @@ function bootstrap(): void {
       });
 
       if (current !== revision) return;
+      isochroneRevision = current;
       setState({
         cells: result.cells,
         computeMs: result.computeMs,
@@ -1025,6 +1047,9 @@ function bootstrap(): void {
         ? state.comparedExplanations[h3Index]
         : undefined;
     if (cachedCompared) {
+      selectedExplainSeq += 1;
+      activeSelectedExplainSeq = null;
+      selectedExplanationRevision = current;
       mapController.setSelectedHex(h3Index);
       setState({
         selectedHexId: h3Index,
@@ -1059,7 +1084,8 @@ function bootstrap(): void {
     }
 
     comparisonExplainSeq += 1;
-    selectedExplainInFlight = true;
+    const explainSeq = ++selectedExplainSeq;
+    activeSelectedExplainSeq = explainSeq;
     mapController.setSelectedHex(h3Index);
     if (!silent) {
       setState({
@@ -1087,7 +1113,10 @@ function bootstrap(): void {
         includeBuses,
       });
       if (current !== revision || state.selectedHexId !== h3Index) return;
-      selectedExplainInFlight = false;
+      if (activeSelectedExplainSeq === explainSeq) {
+        activeSelectedExplainSeq = null;
+      }
+      selectedExplanationRevision = current;
       const inCompared = state.comparedHexIds.includes(h3Index);
       if (inCompared) {
         comparedExplanationRevisions.set(h3Index, current);
@@ -1144,13 +1173,15 @@ function bootstrap(): void {
         void refreshComparedExplanations();
       }
     } catch (error) {
-      selectedExplainInFlight = false;
       if (
         current !== revision ||
         state.selectedHexId !== h3Index ||
         error instanceof SupersededRequestError
       )
         return;
+      if (activeSelectedExplainSeq === explainSeq) {
+        activeSelectedExplainSeq = null;
+      }
       setState({
         selectedHexId: null,
         explanation: null,
@@ -1165,8 +1196,14 @@ function bootstrap(): void {
         void refreshComparedExplanations();
       }
     } finally {
-      if (current === revision && state.selectedHexId === h3Index) {
-        selectedExplainInFlight = false;
+      if (activeSelectedExplainSeq === explainSeq) {
+        activeSelectedExplainSeq = null;
+        if (
+          state.comparedHexIds.length > 0 &&
+          state.selectedHexId !== h3Index
+        ) {
+          void refreshComparedExplanations();
+        }
       }
     }
   }

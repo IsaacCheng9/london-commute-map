@@ -79,6 +79,23 @@ export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
   return null;
 }
 
+/**
+ * Return true when a commuter route is a direct walk with no transit legs and
+ * within the direct-walk cap.
+ */
+export function isDirectWalkOnly(
+  legs: readonly RouteLeg[],
+  walkMins: number | undefined,
+  directWalkMins: number | undefined,
+): boolean {
+  return (
+    legs.length === 0 &&
+    directWalkMins !== undefined &&
+    directWalkMins <= DIRECT_WALK_CAP_MINS &&
+    walkMins === directWalkMins
+  );
+}
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -213,7 +230,7 @@ export class HexInspectorCard {
       ? explanation.pinAStationName
       : explanation.bestStationName;
     const pinAWalkMins = pinB ? explanation.pinAWalkMins : explanation.walkMins;
-    const pinADirectWalkOnly = this.isDirectWalkOnly(
+    const pinADirectWalkOnly = isDirectWalkOnly(
       explanation.legs,
       pinAWalkMins,
       explanation.directWalkMins,
@@ -221,7 +238,7 @@ export class HexInspectorCard {
     const pinBDirectWalkOnly =
       pinB !== null &&
       explanation.pinBLegs !== undefined &&
-      this.isDirectWalkOnly(
+      isDirectWalkOnly(
         explanation.pinBLegs,
         explanation.pinBWalkMins,
         explanation.pinBDirectWalkMins,
@@ -418,7 +435,7 @@ export class HexInspectorCard {
 
     const cushionedNote = this.formatCushionedDriverNote(
       explanation,
-      pinA,
+      activeMode,
       pinB,
     );
     if (cushionedNote !== null) {
@@ -599,7 +616,7 @@ export class HexInspectorCard {
       return list;
     }
 
-    if (this.isDirectWalkOnly(legs, walkMins, directWalkMins)) {
+    if (isDirectWalkOnly(legs, walkMins, directWalkMins)) {
       list.append(
         this.walkItem(
           homebound
@@ -688,9 +705,20 @@ export class HexInspectorCard {
 
   private formatCushionedDriverNote(
     explanation: HexExplanation,
-    pinA: ResolvedPin,
+    mode: ReliabilityMode,
     pinB: ResolvedPin | null,
   ): string | null {
+    if (
+      mode === "sat_late" ||
+      pinB !== null ||
+      isDirectWalkOnly(
+        explanation.legs,
+        explanation.walkMins,
+        explanation.directWalkMins,
+      )
+    ) {
+      return null;
+    }
     if (explanation.scheduledMins === null || explanation.p90Mins === null) {
       return null;
     }
@@ -698,35 +726,17 @@ export class HexInspectorCard {
     if (spread < 0) {
       return null;
     }
-    const driverP90 = this.getDriverLegP90DelayMins(explanation, pinA, pinB);
-    if (driverP90 === null || driverP90 <= spread) {
+    const driverP90 = this.getDriverLegP90DelayMins(explanation);
+    if (driverP90 === null || Math.round(driverP90) <= spread) {
       return null;
     }
-    return `Overall P90 is +${spread}m because alternative lines or routes cushion worst-case delays on this line.`;
+    return `Overall P90 (+${spread}m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.`;
   }
 
   private getDriverLegP90DelayMins(
     explanation: HexExplanation,
-    pinA: ResolvedPin,
-    pinB: ResolvedPin | null,
   ): number | null {
-    let candidateLegs: readonly RouteLeg[];
-    if (pinB && explanation.pinBLegs) {
-      const driver = explanation.degradationDriver;
-      if (driver.startsWith(`Couple overlap is governed by ${pinB.label}.`)) {
-        candidateLegs = explanation.pinBLegs;
-      } else if (
-        driver.startsWith(`Couple overlap is governed by ${pinA.label}.`)
-      ) {
-        candidateLegs = explanation.legs;
-      } else {
-        candidateLegs = [...explanation.legs, ...explanation.pinBLegs];
-      }
-    } else {
-      candidateLegs = explanation.legs;
-    }
-
-    const transitLegs = candidateLegs.filter(
+    const transitLegs = explanation.legs.filter(
       (leg) => leg.mode !== undefined && Number.isFinite(leg.p90DelayMins),
     );
     if (transitLegs.length === 0) {
@@ -747,19 +757,6 @@ export class HexInspectorCard {
       }
     }
     return Number.isFinite(maxP90) ? maxP90 : null;
-  }
-
-  private isDirectWalkOnly(
-    legs: readonly RouteLeg[],
-    walkMins: number | undefined,
-    directWalkMins: number | undefined,
-  ): boolean {
-    return (
-      legs.length === 0 &&
-      directWalkMins !== undefined &&
-      directWalkMins <= DIRECT_WALK_CAP_MINS &&
-      walkMins === directWalkMins
-    );
   }
 
   private renderWalkAlternative(

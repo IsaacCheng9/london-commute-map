@@ -1030,7 +1030,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     );
   });
 
-  it("appends cushioned-delay clarifying note when driver leg P90 exceeds journey P90 spread", () => {
+  it("appends cushioned-delay clarifying note only when single-pin weekday driver leg rounded P90 exceeds journey P90 spread", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
@@ -1060,15 +1060,15 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
-      "Overall P90 is +7m because alternative lines or routes cushion worst-case delays on this line.",
+      "Overall P90 (+7m) can be lower than one line's P90 when other departures or routes absorb worst-case delays.",
     );
 
-    // When driver leg P90 <= journey P90 spread -> no clarifying note.
+    // 5.4m line P90 rounds to 5m (<= +5m spread) -> suppressed.
     card.render(
       makeExplanation({
         scheduledMins: 20,
-        p50Mins: 25,
-        p90Mins: 35,
+        p50Mins: 22,
+        p90Mins: 25,
         legs: [
           {
             routeName: "Victoria line",
@@ -1077,7 +1077,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
             toStop: "King's Cross St. Pancras",
             durationMins: 14,
             cancelRatePct: 1.4,
-            p90DelayMins: 15,
+            p90DelayMins: 5.4,
           },
         ],
         degradationDriver: "Victoria line delays drive P90 risk.",
@@ -1090,7 +1090,35 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
 
-    // Direct walk only or null horizons -> no clarifying note.
+    // Saturday late mode compares Sat legs against weekday spread -> suppressed.
+    card.render(
+      makeExplanation({
+        scheduledMins: 21,
+        p50Mins: 24,
+        p90Mins: 28,
+        satLateMins: 40,
+        legs: [
+          {
+            routeName: "Metropolitan line",
+            mode: "tube",
+            fromStop: "Baker Street",
+            toStop: "King's Cross St. Pancras",
+            durationMins: 3,
+            cancelRatePct: 4.5,
+            p90DelayMins: 15,
+          },
+        ],
+        degradationDriver: "Metropolitan line delays drive P90 risk.",
+      }),
+      "sat_late",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+
+    // Direct walk only or null horizons -> suppressed.
     card.render(
       makeExplanation({
         scheduledMins: 12,
@@ -1123,11 +1151,10 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
   });
 
-  it("uses the governing pin's legs in couple mode when deciding whether to show the cushioned note", () => {
+  it("suppresses the cushioned-delay note in dual-workplace mode even when governing line P90 exceeds spread", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
-    // Pin B governs with +4m line P90 (<= +6m spread), even though Pin A has +18m -> no note.
     card.render(
       makeExplanation({
         scheduledMins: 24,
@@ -1152,7 +1179,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
             toStop: "Canary Wharf",
             durationMins: 6,
             cancelRatePct: 1.5,
-            p90DelayMins: 4,
+            p90DelayMins: 14,
           },
         ],
         degradationDriver:

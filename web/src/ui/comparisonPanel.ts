@@ -1,5 +1,4 @@
 import { MAX_COMPARED_HEXES } from "../state/appState";
-import { DIRECT_WALK_CAP_MINS } from "../worker/directWalk";
 import {
   RELIABILITY_MODES,
   effectiveWeekdayTrip,
@@ -14,12 +13,17 @@ import {
   type HexExplanation,
   type ReliabilityMode,
   type RentBedroomBand,
+  type ResolvedAccessMode,
   type RouteLeg,
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
 import { formatHousing } from "./housing";
-import { getTubeLineSlug, type TubeLineSlug } from "./inspectorCard";
+import {
+  getTubeLineSlug,
+  isDirectWalkOnly,
+  type TubeLineSlug,
+} from "./inspectorCard";
 
 export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
@@ -159,13 +163,155 @@ export function getComparisonModePills(
   return pills;
 }
 
-function isDirectWalkOnlyExplanation(exp: HexExplanation): boolean {
+interface ColumnAccessDisplay {
+  readonly text: string;
+  readonly muted: boolean;
+  readonly comparableMins: number | null;
+  readonly pills: readonly ComparisonModePill[];
+}
+
+function hasCouplePinBData(exp: HexExplanation): boolean {
   return (
-    exp.legs.length === 0 &&
-    exp.directWalkMins !== undefined &&
-    exp.directWalkMins <= DIRECT_WALK_CAP_MINS &&
-    exp.walkMins === exp.directWalkMins
+    exp.pinBLegs !== undefined ||
+    exp.pinBWalkMins !== undefined ||
+    exp.pinBDirectWalkMins !== undefined ||
+    exp.pinBStationName !== undefined
   );
+}
+
+function formatAccessDuration(
+  walkMins: number | undefined,
+  accessMode: ResolvedAccessMode | undefined,
+  directWalkOnly: boolean,
+): string | null {
+  if (walkMins === undefined || !Number.isFinite(walkMins) || walkMins < 0) {
+    return null;
+  }
+  if (directWalkOnly) {
+    return `${walkMins}m direct walk`;
+  }
+  return `${walkMins}m ${accessMode === "cycle" ? "cycle" : "walk"}`;
+}
+
+function resolveColumnAccess(
+  exp: HexExplanation | undefined,
+  cell: HexCommuteCell | undefined,
+  coupleMode: boolean,
+): ColumnAccessDisplay {
+  if (!exp) {
+    if (
+      cell?.walkMins !== undefined &&
+      Number.isFinite(cell.walkMins) &&
+      cell.walkMins >= 0
+    ) {
+      const unit = cell.accessMode === "cycle" ? "cycle" : "walk";
+      return {
+        text: `${cell.walkMins}m ${unit}`,
+        muted: false,
+        comparableMins: coupleMode ? null : cell.walkMins,
+        pills: [],
+      };
+    }
+    return {
+      text: "\u2026",
+      muted: true,
+      comparableMins: null,
+      pills: [],
+    };
+  }
+
+  if (coupleMode && hasCouplePinBData(exp)) {
+    const pinAWalk = exp.pinAWalkMins;
+    const pinAAccessMode = exp.pinAAccessMode ?? "walk";
+    const pinADirectWalk = isDirectWalkOnly(
+      exp.legs,
+      pinAWalk,
+      exp.directWalkMins,
+    );
+    const aLabel = formatAccessDuration(
+      pinAWalk,
+      pinAAccessMode,
+      pinADirectWalk,
+    );
+
+    const pinBWalk = exp.pinBWalkMins;
+    const pinBAccessMode = exp.pinBAccessMode ?? "walk";
+    const pinBDirectWalk =
+      exp.pinBLegs !== undefined &&
+      isDirectWalkOnly(exp.pinBLegs, pinBWalk, exp.pinBDirectWalkMins);
+    const bLabel = formatAccessDuration(
+      pinBWalk,
+      pinBAccessMode,
+      pinBDirectWalk,
+    );
+
+    const pills = getComparisonModePills(
+      pinADirectWalk ? [] : exp.legs,
+      pinBDirectWalk ? [] : exp.pinBLegs,
+    );
+
+    if (aLabel === null && bLabel === null) {
+      return {
+        text: "\u2014",
+        muted: true,
+        comparableMins: null,
+        pills,
+      };
+    }
+    if (aLabel !== null && aLabel === bLabel) {
+      const comparableMins =
+        !pinADirectWalk && !pinBDirectWalk && pinAWalk !== undefined
+          ? pinAWalk
+          : null;
+      return {
+        text: aLabel,
+        muted: false,
+        comparableMins,
+        pills,
+      };
+    }
+    return {
+      text: `A: ${aLabel ?? "\u2014"} \u00b7 B: ${bLabel ?? "\u2014"}`,
+      muted: false,
+      comparableMins: null,
+      pills,
+    };
+  }
+
+  if (
+    exp.walkMins === undefined ||
+    !Number.isFinite(exp.walkMins) ||
+    exp.walkMins < 0
+  ) {
+    return {
+      text: "\u2014",
+      muted: true,
+      comparableMins: null,
+      pills: getComparisonModePills(exp.legs),
+    };
+  }
+
+  const directWalkOnly = isDirectWalkOnly(
+    exp.legs,
+    exp.walkMins,
+    exp.directWalkMins,
+  );
+  if (directWalkOnly) {
+    return {
+      text: `${exp.walkMins}m direct walk`,
+      muted: false,
+      comparableMins: null,
+      pills: [],
+    };
+  }
+
+  const unit = exp.accessMode === "cycle" ? "cycle" : "walk";
+  return {
+    text: `${exp.walkMins}m ${unit}`,
+    muted: false,
+    comparableMins: exp.walkMins,
+    pills: getComparisonModePills(exp.legs),
+  };
 }
 
 function getAreaDisplayName(
@@ -486,11 +632,43 @@ export class ComparisonPanel {
           } else if (exp && (exp.pinAStationName || exp.pinBStationName)) {
             const sub = document.createElement("span");
             sub.className = "comparison-cell__sub comparison-cell__couple";
-            const aWalk =
-              exp.pinAWalkMins !== undefined ? `${exp.pinAWalkMins}m` : "\u2014";
-            const bWalk =
-              exp.pinBWalkMins !== undefined ? `${exp.pinBWalkMins}m` : "\u2014";
-            sub.textContent = `Pin A ${aWalk} / Pin B ${bWalk} access`;
+            const pinADirectWalk = isDirectWalkOnly(
+              exp.legs,
+              exp.pinAWalkMins,
+              exp.directWalkMins,
+            );
+            const pinBDirectWalk =
+              exp.pinBLegs !== undefined &&
+              isDirectWalkOnly(
+                exp.pinBLegs,
+                exp.pinBWalkMins,
+                exp.pinBDirectWalkMins,
+              );
+            if (pinADirectWalk || pinBDirectWalk) {
+              const aPart =
+                exp.pinAWalkMins === undefined
+                  ? "\u2014"
+                  : pinADirectWalk
+                    ? `${exp.pinAWalkMins}m direct walk`
+                    : `${exp.pinAWalkMins}m access`;
+              const bPart =
+                exp.pinBWalkMins === undefined
+                  ? "\u2014"
+                  : pinBDirectWalk
+                    ? `${exp.pinBWalkMins}m direct walk`
+                    : `${exp.pinBWalkMins}m access`;
+              sub.textContent = `Pin A ${aPart} / Pin B ${bPart}`;
+            } else {
+              const aWalk =
+                exp.pinAWalkMins !== undefined
+                  ? `${exp.pinAWalkMins}m`
+                  : "\u2014";
+              const bWalk =
+                exp.pinBWalkMins !== undefined
+                  ? `${exp.pinBWalkMins}m`
+                  : "\u2014";
+              sub.textContent = `Pin A ${aWalk} / Pin B ${bWalk} access`;
+            }
             sub.title = `Pin A (${view.pinALabel}): ${exp.pinAStationName ?? "No route"} / Pin B (${view.pinBLabel}): ${exp.pinBStationName ?? "No route"}`;
             td.append(sub);
           }
@@ -556,24 +734,35 @@ export class ComparisonPanel {
       labelTh.textContent = "Sold Price";
       tr.append(labelTh);
 
-      for (const { exp, cell } of entries) {
+      const prices = entries.map(({ exp, cell }) => {
+        const src = exp ?? cell;
+        return src &&
+          Number.isFinite(src.medianPriceKGbp) &&
+          src.medianPriceKGbp > 0
+          ? src.medianPriceKGbp
+          : null;
+      });
+      const bestPrice = findBestMin(prices);
+
+      entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
         td.className = "comparison-cell";
         const source = exp ?? cell;
+        const price = prices[index] ?? null;
 
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
         if (!source) {
           main.textContent = "\u2026";
           main.classList.add("is-muted");
-        } else if (
-          !Number.isFinite(source.medianPriceKGbp) ||
-          source.medianPriceKGbp <= 0
-        ) {
+        } else if (price === null) {
           main.textContent = "No data";
           main.classList.add("is-muted");
         } else {
-          main.textContent = formatHousing(source.medianPriceKGbp, "k");
+          main.textContent = formatHousing(price, "k");
+          if (bestPrice !== null && price === bestPrice) {
+            td.classList.add("is-best");
+          }
         }
         td.append(main);
 
@@ -595,7 +784,7 @@ export class ComparisonPanel {
         }
 
         tr.append(td);
-      }
+      });
 
       tbody.append(tr);
     }
@@ -675,60 +864,41 @@ export class ComparisonPanel {
       labelTh.textContent = "Access & Modes";
       tr.append(labelTh);
 
-      for (const { exp, cell } of entries) {
+      const accessColumns = entries.map(({ exp, cell }) =>
+        resolveColumnAccess(exp, cell, view.coupleMode),
+      );
+      const bestAccess = findBestMin(
+        accessColumns.map((col) => col.comparableMins),
+      );
+
+      for (const col of accessColumns) {
         const td = document.createElement("td");
         td.className = "comparison-cell comparison-cell--access";
 
         const accessText = document.createElement("span");
         accessText.className = "comparison-cell__value comparison-access-text";
-
-        if (!exp) {
-          if (cell?.walkMins !== undefined) {
-            const unit = cell.accessMode === "cycle" ? "cycle" : "walk";
-            accessText.textContent = `${cell.walkMins}m ${unit}`;
-          } else {
-            accessText.textContent = "\u2026";
-            accessText.classList.add("is-muted");
-          }
-          td.append(accessText);
-          tr.append(td);
-          continue;
-        }
-
-        if (exp.walkMins === undefined) {
-          accessText.textContent = "\u2014";
+        accessText.textContent = col.text;
+        if (col.muted) {
           accessText.classList.add("is-muted");
-          td.append(accessText);
-          tr.append(td);
-          continue;
-        }
-
-        if (isDirectWalkOnlyExplanation(exp)) {
-          accessText.textContent = `${exp.walkMins}m direct walk`;
-        } else {
-          const unit = exp.accessMode === "cycle" ? "cycle" : "walk";
-          accessText.textContent = `${exp.walkMins}m ${unit}`;
+        } else if (bestAccess !== null && col.comparableMins === bestAccess) {
+          td.classList.add("is-best");
         }
         td.append(accessText);
 
-        const pills = getComparisonModePills(
-          exp.legs,
-          view.coupleMode ? exp.pinBLegs : undefined,
-        );
-        if (pills.length > 0) {
+        if (col.pills.length > 0) {
           const pillsWrap = document.createElement("div");
           pillsWrap.className = "comparison-modes";
-          const visible = pills.slice(0, MAX_VISIBLE_MODE_PILLS);
+          const visible = col.pills.slice(0, MAX_VISIBLE_MODE_PILLS);
           for (const pill of visible) {
             const tag = document.createElement("span");
             tag.className = pill.className;
             tag.textContent = pill.label;
             pillsWrap.append(tag);
           }
-          if (pills.length > MAX_VISIBLE_MODE_PILLS) {
+          if (col.pills.length > MAX_VISIBLE_MODE_PILLS) {
             const more = document.createElement("span");
             more.className = "comparison-modes__more";
-            more.textContent = `+${pills.length - MAX_VISIBLE_MODE_PILLS}`;
+            more.textContent = `+${col.pills.length - MAX_VISIBLE_MODE_PILLS}`;
             pillsWrap.append(more);
           }
           td.append(pillsWrap);

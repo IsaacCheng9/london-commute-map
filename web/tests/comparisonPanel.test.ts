@@ -260,25 +260,29 @@ describe("ComparisonPanel", () => {
     expect(rentCells[1]?.textContent).toBe("\u00a31,900/mo");
     expect(rentCells[1]?.classList.contains("is-best")).toBe(false);
 
-    // Sold price formats millions and shows compact sales count.
+    // Sold price formats millions, shows compact sales count, and highlights the lowest price.
     const priceCells = [
       ...tray.querySelectorAll('tr[data-metric="price"] td'),
     ];
     expect(priceCells[0]?.textContent).toContain("\u00a3420k");
     expect(priceCells[0]?.textContent).toContain("14 sales");
+    expect(priceCells[0]?.classList.contains("is-best")).toBe(true);
     expect(priceCells[1]?.textContent).toContain("\u00a31.05M");
     expect(priceCells[1]?.textContent).toContain("1 sale");
+    expect(priceCells[1]?.classList.contains("is-best")).toBe(false);
 
     // Crime row is omitted when no pinned area has crime.
     expect(tray.querySelector('tr[data-metric="crime"]')).toBeNull();
 
-    // Access & Modes reuses TfL Tube line classes.
+    // Access & Modes highlights shortest station access and reuses TfL Tube line classes.
     const accessCells = [
       ...tray.querySelectorAll('tr[data-metric="access"] td'),
     ];
     expect(accessCells[0]?.textContent).toContain("7m walk");
+    expect(accessCells[0]?.classList.contains("is-best")).toBe(false);
     expect(accessCells[0]?.querySelector(".mode-tag--national_rail")).not.toBeNull();
     expect(accessCells[1]?.textContent).toContain("5m cycle");
+    expect(accessCells[1]?.classList.contains("is-best")).toBe(true);
     expect(
       accessCells[1]?.querySelector(".mode-tag--tube-victoria"),
     ).not.toBeNull();
@@ -428,6 +432,189 @@ describe("ComparisonPanel", () => {
     ).toBe("Commercial");
 
     expect(crimeCells[2]?.textContent).toBe("No data");
+    panel.dispose();
+  });
+
+  it("respects missing-data, tie, and direct-walk rules for Sold Price and Access & Modes highlights", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    // Equal sold prices and equal station access times -> no winner highlighted.
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            medianPriceKGbp: 500,
+            walkMins: 5,
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            medianPriceKGbp: 500,
+            walkMins: 5,
+          }),
+        },
+      }),
+    );
+    expect(
+      [...root.querySelectorAll('tr[data-metric="price"] td')].some((td) =>
+        td.classList.contains("is-best"),
+      ),
+    ).toBe(false);
+    expect(
+      [...root.querySelectorAll('tr[data-metric="access"] td')].some((td) =>
+        td.classList.contains("is-best"),
+      ),
+    ).toBe(false);
+
+    // Missing price (0) and direct-walk-only vs station walk -> neither row highlights a single valid value.
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, {
+            medianPriceKGbp: 0,
+            walkMins: 12,
+            directWalkMins: 12,
+            legs: [],
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            medianPriceKGbp: 620,
+            walkMins: 6,
+          }),
+        },
+      }),
+    );
+    expect(
+      [...root.querySelectorAll('tr[data-metric="price"] td')].some((td) =>
+        td.classList.contains("is-best"),
+      ),
+    ).toBe(false);
+    const accessCells = [
+      ...root.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[0]?.textContent).toBe("12m direct walk");
+    expect(accessCells.some((td) => td.classList.contains("is-best"))).toBe(
+      false,
+    );
+
+    panel.dispose();
+  });
+
+  it("classifies Pin B direct walks accurately in couple mode without mixing Pin A legs or governing walkMins", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    const HEX_CLERKENWELL = "89194ad329bffff";
+    const wasmCells: HexCommuteCell[] = [
+      {
+        h3Index: HEX_CLERKENWELL,
+        scheduledMins: 22,
+        p50Mins: 22,
+        p90Mins: 22,
+        satLateMins: 22,
+        medianRentGbp: 2600,
+        medianRent1BedGbp: 2300,
+        medianPriceKGbp: 780,
+      },
+      {
+        h3Index: HEX_B,
+        scheduledMins: 16,
+        p50Mins: 16,
+        p90Mins: 16,
+        satLateMins: 16,
+        medianRentGbp: 2800,
+        medianRent1BedGbp: 2500,
+        medianPriceKGbp: 820,
+      },
+    ];
+
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_CLERKENWELL, HEX_B],
+        coupleMode: true,
+        pinALabel: "King's Cross",
+        pinBLabel: "Bank",
+        cells: wasmCells,
+        comparedExplanations: {
+          [HEX_CLERKENWELL]: makeExplanation(HEX_CLERKENWELL, {
+            bestStationName: "Bank",
+            walkMins: 22,
+            accessMode: "walk",
+            scheduledMins: 22,
+            p50Mins: 22,
+            p90Mins: 22,
+            satLateMins: 22,
+            pinAStationName: "Farringdon",
+            pinAWalkMins: 4,
+            pinAAccessMode: "walk",
+            legs: [
+              {
+                routeName: "Metropolitan line",
+                mode: "tube",
+                fromStop: "Farringdon",
+                toStop: "King's Cross St. Pancras",
+                durationMins: 3,
+                cancelRatePct: 2.0,
+                p90DelayMins: 6,
+              },
+            ],
+            pinBStationName: "Bank",
+            pinBWalkMins: 22,
+            pinBAccessMode: "walk",
+            pinBDirectWalkMins: 22,
+            pinBLegs: [],
+          }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            bestStationName: "King's Cross",
+            walkMins: 16,
+            accessMode: "walk",
+            directWalkMins: 10,
+            pinAStationName: "King's Cross",
+            pinAWalkMins: 10,
+            pinAAccessMode: "walk",
+            legs: [],
+            pinBStationName: "Bank",
+            pinBWalkMins: 16,
+            pinBAccessMode: "walk",
+            pinBDirectWalkMins: 16,
+            pinBLegs: [],
+          }),
+        },
+      }),
+    );
+
+    const p90Cells = [...root.querySelectorAll('tr[data-metric="p90"] td')];
+    expect(p90Cells[0]?.textContent).toContain(
+      "Pin A 4m access / Pin B 22m direct walk",
+    );
+    expect(p90Cells[1]?.textContent).toContain(
+      "Pin A 10m direct walk / Pin B 16m direct walk",
+    );
+
+    const accessCells = [
+      ...root.querySelectorAll('tr[data-metric="access"] td'),
+    ];
+    expect(accessCells[0]?.querySelector(".comparison-access-text")?.textContent).toBe(
+      "A: 4m walk \u00b7 B: 22m direct walk",
+    );
+    expect(
+      accessCells[0]?.querySelector(".mode-tag--tube-metropolitan"),
+    ).not.toBeNull();
+    expect(accessCells[0]?.querySelectorAll(".mode-tag")).toHaveLength(1);
+
+    expect(accessCells[1]?.querySelector(".comparison-access-text")?.textContent).toBe(
+      "A: 10m direct walk \u00b7 B: 16m direct walk",
+    );
+    expect(accessCells[1]?.querySelectorAll(".mode-tag")).toHaveLength(0);
+
     panel.dispose();
   });
 
