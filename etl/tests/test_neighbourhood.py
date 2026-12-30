@@ -1154,32 +1154,6 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert by_hex_default[far_hex]["median_download_mbps"] == 0
     assert stats_default["broadband_hexes"] == 2
 
-    # Keep an earlier map's figures, and leave areas it does not have unknown.
-    earlier = tmp_path / "neighbourhood.bin"
-    at = tbl_default.hex_h3_indices.index(direct_hex)
-    earlier.write_bytes(
-        serialize_neighbourhood_binary(
-            NeighbourhoodTable(
-                *(
-                    (getattr(tbl_default, field.name)[at],)
-                    for field in fields(NeighbourhoodTable)[:11]
-                ),
-                string_table=tbl_default.string_table,
-            )
-        )
-    )
-    tbl_kept, stats_kept, _places = build_neighbourhood_table(
-        target_hexes=[direct_hex, nearby_hex],
-        council_tax_source=None,
-        onspd_path=onspd_csv,
-        no2_source=None,
-        pm25_source=None,
-        broadband_coverage_source=earlier,
-    )
-    kept = dict(zip(tbl_kept.hex_h3_indices, tbl_kept.gigabit_pct, strict=True))
-    assert kept == {direct_hex: 67, nearby_hex: NO_DATA_U8}
-    assert stats_kept["broadband_hexes"] == 1
-
     # Skip local broadband files too when there are no postcodes to join them.
     _table, stats_no_postcodes, _places = build_neighbourhood_table(
         target_hexes=[direct_hex],
@@ -1213,6 +1187,35 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert by_hex_perf[mid_hex]["median_download_mbps"] == 0
     assert by_hex_perf[far_hex]["median_download_mbps"] == 0
     assert stats_perf["broadband_hexes"] == 2
+
+    # Keep an earlier map's figures, and leave areas it does not have unknown.
+    earlier = tmp_path / "neighbourhood.bin"
+    at = tbl_perf.hex_h3_indices.index(direct_hex)
+    earlier.write_bytes(
+        serialize_neighbourhood_binary(
+            NeighbourhoodTable(
+                *(
+                    (getattr(tbl_perf, field.name)[at],)
+                    for field in fields(NeighbourhoodTable)[:11]
+                ),
+                string_table=tbl_perf.string_table,
+            )
+        )
+    )
+    tbl_kept, stats_kept, _places = build_neighbourhood_table(
+        target_hexes=[direct_hex, nearby_hex],
+        council_tax_source=None,
+        onspd_path=onspd_csv,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=earlier,
+    )
+    kept = {
+        row["hex_h3"]: (row["gigabit_pct"], row["median_download_mbps"])
+        for row in tbl_kept.to_dataframe().iter_rows(named=True)
+    }
+    assert kept == {direct_hex: (67, 110), nearby_hex: (NO_DATA_U8, 0)}
+    assert stats_kept["broadband_hexes"] == 1
 
 
 def test_remote_cache_hit_no_poisoning_and_corrupt_recovery(tmp_path: Path) -> None:

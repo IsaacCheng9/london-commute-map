@@ -2778,10 +2778,14 @@ def build_neighbourhood_table(
     )
 
     kept_gigabit: dict[int, int] | None = None
+    kept_speed: dict[int, int] = {}
     if str(broadband_coverage_source).endswith(".bin"):
         earlier = read_neighbourhood_bin(Path(str(broadband_coverage_source)))
         kept_gigabit = dict(
             zip(earlier.hex_h3_indices, earlier.gigabit_pct, strict=True)
+        )
+        kept_speed = dict(
+            zip(earlier.hex_h3_indices, earlier.median_download_mbps, strict=True)
         )
         broadband_coverage_source = None
     gigabit_by_postcode = (
@@ -2880,8 +2884,10 @@ def build_neighbourhood_table(
             cell, lat, lon, broadband_index
         )
         if kept_gigabit is not None:
-            # Leave new areas unknown, because nothing says what they have.
+            # Leave areas without a published figure unknown.
             encoded_gigabit = kept_gigabit.get(cell, NO_DATA_U8)
+            if broadband_performance_source is None:
+                encoded_speed = kept_speed.get(cell, 0)
         gigabit_pcts.append(encoded_gigabit)
         median_speeds.append(encoded_speed)
         stats["broadband_hexes"] += int(
