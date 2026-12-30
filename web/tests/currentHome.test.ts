@@ -430,7 +430,10 @@ describe("current home in the app", () => {
     );
     typeCost("876.54");
     const [lat] = cellToLatLng(hexB);
-    const saved = localStorage.getItem("lcm.savedSearches.v1");
+    // Leave out its id and time, which can contain any digits or letters.
+    const saved = localStorage
+      .getItem("lcm.savedSearches.v1")!
+      .replace(/"id":"[^"]*"|"savedAt":\d+/g, "");
     expect(saved).toContain(hexA);
     for (const text of [window.location.href, saved]) {
       expect(text).not.toMatch(/876|987|654|Mum/);

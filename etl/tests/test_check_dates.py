@@ -1,6 +1,7 @@
 """Tests for the weekly check on figures typed into the code."""
 
 import importlib.util
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -49,6 +50,52 @@ def test_exit_code_fails_the_job(
     _write(tmp_path, "web/src/a.ts", "// Check again by 2027-02-20: TfL fares")
     assert check_dates.main(["2027-02-20"]) == 0
     assert check_dates.main(["2027-02-21"]) == 1
+
+
+def test_reports_timetables_over_four_weeks_old(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Use the newest date TfL gave a file, from only the end of the zip."""
+    monkeypatch.setattr(check_dates, "ROOT", tmp_path)
+    _write(tmp_path, "web/src/a.ts", "// Check again by 2028-01-01: TfL fares")
+    whole = tmp_path / "whole.zip"
+    with zipfile.ZipFile(whole, "w") as archive:
+        for day in (24, 29, 27):
+            info = zipfile.ZipInfo(f"{day}.zip", (2026, 12, day, 16, 0, 0))
+            archive.writestr(info, b"x" * 5000)
+    end = tmp_path / "end.zip"
+    end.write_bytes(whole.read_bytes()[-1000:])
+
+    assert check_dates.main(["2027-01-26", "--timetables", str(end)]) == 0
+    assert check_dates.main(["2027-01-27", "--timetables", str(end)]) == 1
+    assert "timetables is from 2026-12-29" in capsys.readouterr().out
+
+    # Accept tomorrow, but report a later date instead of calling it new.
+    assert check_dates.main(["2026-12-28", "--timetables", str(end)]) == 0
+    assert check_dates.main(["2026-12-27", "--timetables", str(end)]) == 1
+    assert "in the future" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", [None, b"<html>Forbidden</html>", b""])
+def test_fails_when_it_cannot_date_the_timetables(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    content: bytes | None,
+) -> None:
+    """Still list the figures that are due when the download failed."""
+    monkeypatch.setattr(check_dates, "ROOT", tmp_path)
+    _write(tmp_path, "web/src/a.ts", "// Check again by 2027-02-20: TfL fares")
+    end = tmp_path / "end.zip"
+    if content is not None:
+        end.write_bytes(content)
+
+    assert check_dates.main(["2027-02-21", "--timetables", str(end)]) == 1
+    printed = capsys.readouterr().out
+    assert "TfL fares" in printed
+    assert "Cannot date the stored timetables" in printed
 
 
 def test_every_file_of_typed_in_prices_has_a_date() -> None:

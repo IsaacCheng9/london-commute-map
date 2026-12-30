@@ -1,8 +1,9 @@
 name: Figures Due a Check
 
-# Fail when fares or data links in the code are due a check, because GitHub
-# emails about failed runs. Keep this apart from Snapshot Refresh, so that the
-# email says which one failed and the map still updates.
+# Fail when fares or data links in the code are due a check, or the stored copy
+# of TfL's timetables is old, because GitHub emails about failed runs. Keep this
+# apart from Snapshot Refresh, so that the email says which one failed and the
+# map still updates.
 on:
   schedule:
     # Sunday at 05:30 UTC, after the snapshot refresh.
@@ -23,5 +24,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # Fetch only the end, which lists the date of each file in the zip.
+      # Carry on if this fails, so that the next step can report everything.
+      - name: Download the end of the stored timetables
+        continue-on-error: true
+        env:
+          SNAPSHOT_URL: ${{ vars.VITE_SNAPSHOT_BASE_URL }}
+        run: >-
+          curl -sS --fail --retry 3 --range -65536 -o timetables-end.zip
+          "${SNAPSHOT_URL%/snapshots/*}/inputs/tfl/journey-planner-timetables.zip"
+
       - name: Look for overdue figures
-        run: python3 scripts/check_dates.py
+        run: python3 scripts/check_dates.py --timetables timetables-end.zip
