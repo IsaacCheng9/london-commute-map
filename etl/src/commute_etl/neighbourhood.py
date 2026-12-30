@@ -2458,7 +2458,7 @@ def load_nhs_lists(
 
     Raises:
         NeighbourhoodSourceError: If a list fails to download, cannot be
-            parsed, or is far shorter than usual.
+            parsed, or is shorter than usual.
     """
     load = partial(_load_source, cache_dir=cache_dir, client=client)
     return NhsLists(

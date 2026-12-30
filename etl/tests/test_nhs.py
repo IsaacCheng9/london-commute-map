@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import h3.api.basic_int as h3_int
@@ -238,10 +239,22 @@ def test_a_missing_or_broken_list_stops_the_build(
     assert not list(cache.glob(f"*{which}*"))
 
 
-def test_a_list_far_shorter_than_usual_is_rejected(
-    nhs_files: NhsFiles, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("which", "minimum", "parse"),
+    [
+        ("practices", "MIN_GP_PRACTICES", nhs.parse_gp_practices),
+        ("branches", "MIN_GP_BRANCHES", nhs.parse_gp_branches),
+        ("hospitals", "MIN_HOSPITALS", nhs.parse_hospitals),
+    ],
+)
+def test_a_list_shorter_than_usual_is_rejected(
+    nhs_files: NhsFiles,
+    monkeypatch: pytest.MonkeyPatch,
+    which: str,
+    minimum: str,
+    parse: Callable[[Path], object],
 ) -> None:
     """Refuse a cut-off list, which would hide real places."""
-    monkeypatch.setattr(nhs, "MIN_GP_PRACTICES", 2)
+    monkeypatch.setattr(nhs, minimum, 2)
     with pytest.raises(ValueError, match="1 usable rows, not 2 or more"):
-        nhs.parse_gp_practices(nhs_files.practices)
+        parse(getattr(nhs_files, which))

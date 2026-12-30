@@ -27,11 +27,12 @@ HOSPITALS_URL = (
     "https://files.digital.nhs.uk/75/EEA227/"
     "ERIC%20-%202025_26%20-%20Site%20data%20-%20v3.csv"
 )
-# Reject a list that is far shorter than usual, as it would hide real places.
-# In December 2026 they had 6,523, 2,535 and 580 entries.
-MIN_GP_PRACTICES = 5_000
-MIN_GP_BRANCHES = 1_500
-MIN_HOSPITALS = 400
+# Reject a list that is shorter than usual, as it would hide real places. Each
+# minimum is about 95% of the December 2026 count: 6,514, 2,535 and 587. If real
+# closures ever reach one, check the list and lower it.
+MIN_GP_PRACTICES = 6_200
+MIN_GP_BRANCHES = 2_400
+MIN_HOSPITALS = 555
 
 # The ODS code list gives RO76 to GP practices. Other codes cover out-of-hours
 # services, walk-in centres, prisons and so on.
@@ -173,7 +174,7 @@ def parse_gp_practices(path: Path) -> dict[str, tuple[str, str]]:
         path: The ODS `epraccur` report, which has no header.
 
     Raises:
-        ValueError: If the list is far shorter than usual.
+        ValueError: If the list is shorter than usual.
     """
     practices = {
         row[0]: (normalize_postcode(row[9]), nhs_name(row[1]))
@@ -194,7 +195,7 @@ def parse_gp_branches(path: Path) -> list[GpBranch]:
         path: The ODS `ebranchs` report, which has no header.
 
     Raises:
-        ValueError: If the list is far shorter than usual.
+        ValueError: If the list is shorter than usual.
     """
     branches = [
         GpBranch(row[14], normalize_postcode(row[9]), nhs_name(row[1]))
