@@ -153,6 +153,29 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
 - **Shareable URLs, saved searches and reset** – active filters, clock times, station access (`access`, `walk`, and `buses=0` query parameters), the limit on changes (`changes=`), crime cap (`maxCrime=50`, `80` or `110`), total cost, school, park and air limits (`maxTotal`, `maxPrimary`, `maxSecondary`, `maxPark` and `maxNo2`), school options (`school=`), office days (`days=`), railcard (`railcard=`), shortlist sort and `Best match` weights (`sort=best`, `commute` or `total`, `w=budget`, `commute`, `safety`, or `commute,rent,crime`), workplaces, bedroom band, overlay mode and selected hexagon stay synced in the URL query string. `Saved` stores up to 10 named searches locally in `localStorage` so you can jump back to previous setups, `Share link` copies the current link and `Reset` restores defaults.
 - **Reliability granularity** – with real data, National Rail reliability is an estimate per operator, Tube and DLR reliability is per line, and TfL bus legs use calibrated network-level congestion profiles. The Elizabeth line and Overground use line data where TfL provides it and operator estimates otherwise. Tram and River Bus legs use fixed mode-wide estimates unless TfL performance data is available. The `Reliability` section explains this.
 
+## Speed Checks
+
+`bench/` compares the speed of two commits, for the engine and the site. Run it on any two, with Chrome and the [Rust toolchain](https://rustup.rs) installed:
+
+```bash
+npm ci
+node bench/compare.mjs main HEAD
+```
+
+It takes 1 to 4 minutes. It builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
+
+A figure fails only if it is over its limit twice in a row. The limits are in [`bench/verdict.mjs`](bench/verdict.mjs):
+
+| What was measured | Fails when it grows by more than |
+| --- | --- |
+| Times in the browser | 40% and 15 ms |
+| Opening areas while quick trips are timed | 100% and 100 ms |
+| Engine time for a whole map | 20% |
+| Downloads | 10% |
+| Requests to the engine and map redraws | None |
+
+If a change renames something that the check clicks, update [`bench/page.mjs`](bench/page.mjs) too.
+
 ## Deployment
 
 Production deploys run via [`.github/workflows/pages-deploy.yml`](../.github/workflows/pages-deploy.yml), which builds `web/dist`, compiles `router-wasm` for `wasm32-unknown-unknown`, bundles `router_wasm.js` and `router_wasm_bg.wasm` under `/wasm/`, and deploys to Cloudflare Pages with `VITE_WASM_URL` defaulting to `/wasm/router_wasm.js`.
