@@ -82,6 +82,7 @@ def nhs_files(
         "MIN_GP_PRACTICES",
         "MIN_GP_BRANCHES",
         "MIN_HOSPITALS",
+        "MIN_HOSPITAL_LINES",
     ):
         monkeypatch.setattr(nhs, minimum, 1)
     return files

@@ -36,6 +36,8 @@ MIN_HOSPITALS = 555
 # Count every line of the GP list too, out of 15,927. Its later part is mostly
 # closed and other services, so a cut-off list can keep enough practices.
 MIN_GP_LINES = 15_100
+# The hospital list never changes at one address, so expect every line of it.
+MIN_HOSPITAL_LINES = 2_925
 
 # The ODS code list gives RO76 to GP practices. Other codes cover out-of-hours
 # services, walk-in centres, prisons and so on.
@@ -224,7 +226,9 @@ def parse_hospitals(path: Path) -> dict[str, str]:
     Raises:
         ValueError: If columns are missing or the list is shorter than usual.
     """
-    rows = _read_rows(path, "cp1252", 13)
+    lines = list(_read_rows(path, "cp1252", 13))
+    _require(len(lines), MIN_HOSPITAL_LINES, "Hospital list")
+    rows = iter(lines)
     header = next((row for row in rows if "Site Type" in row), None)
     if header is None:
         raise ValueError("Hospital list has no Site Type column")

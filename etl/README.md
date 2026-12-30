@@ -410,7 +410,7 @@ NHS lists decide what counts, because OpenStreetMap tags private clinics, labora
 
 - The lists cover all of England and add about 11 MB of downloads. `--cache-dir` keeps them for later builds.
 - If a list can't be downloaded, or has more than about 5% fewer entries than in December 2026, the build stops. `refresh_snapshot.py` then keeps the last published `neighbourhood.bin` and `places.bin`.
-- The hospital list comes out once a year at a new address. Update `HOSPITALS_URL` in [`nhs.py`](src/commute_etl/nhs.py) each autumn.
+- The hospital list comes out once a year at a new address. Update `HOSPITALS_URL` and `MIN_HOSPITAL_LINES` in [`nhs.py`](src/commute_etl/nhs.py) each autumn.
 
 ## Train Crowding
 

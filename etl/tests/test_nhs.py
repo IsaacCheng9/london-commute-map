@@ -240,12 +240,14 @@ def test_a_missing_or_broken_list_stops_the_build(
 
 
 @pytest.mark.parametrize(
-    ("which", "minimum", "parse"),
+    ("which", "minimum", "count", "parse"),
     [
-        ("practices", "MIN_GP_LINES", nhs.parse_gp_practices),
-        ("practices", "MIN_GP_PRACTICES", nhs.parse_gp_practices),
-        ("branches", "MIN_GP_BRANCHES", nhs.parse_gp_branches),
-        ("hospitals", "MIN_HOSPITALS", nhs.parse_hospitals),
+        ("practices", "MIN_GP_LINES", 1, nhs.parse_gp_practices),
+        ("practices", "MIN_GP_PRACTICES", 1, nhs.parse_gp_practices),
+        ("branches", "MIN_GP_BRANCHES", 1, nhs.parse_gp_branches),
+        ("hospitals", "MIN_HOSPITALS", 1, nhs.parse_hospitals),
+        # Two header lines come before the hospital.
+        ("hospitals", "MIN_HOSPITAL_LINES", 3, nhs.parse_hospitals),
     ],
 )
 def test_a_list_shorter_than_usual_is_rejected(
@@ -253,9 +255,10 @@ def test_a_list_shorter_than_usual_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
     which: str,
     minimum: str,
+    count: int,
     parse: Callable[[Path], object],
 ) -> None:
     """Refuse a cut-off list, which would hide real places."""
-    monkeypatch.setattr(nhs, minimum, 2)
-    with pytest.raises(ValueError, match="1 rows, not 2 or more"):
+    monkeypatch.setattr(nhs, minimum, count + 1)
+    with pytest.raises(ValueError, match=f"{count} rows, not {count + 1} or more"):
         parse(getattr(nhs_files, which))
