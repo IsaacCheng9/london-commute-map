@@ -1,16 +1,48 @@
 import { describe, expect, it } from "vitest";
 import {
+  findTripStops,
   findViaStops,
   hasSaturdayTrips,
   readRouteStops,
+  type RoutePattern,
   type RouteStops,
 } from "../src/worker/routeStops";
 import { readGoldenTimetable } from "./goldenTimetable";
 
+const NONE = 65535;
+
+/** Build a pattern from its stops and each trip's arrivals and departures. */
+function pattern(
+  stops: readonly number[],
+  ...trips: (readonly (number | readonly [number, number])[])[]
+): RoutePattern {
+  return {
+    stops: Uint16Array.from(stops),
+    numTrips: trips.length,
+    readTimes: (trip, position) => {
+      const time = trips[trip]![position]!;
+      return typeof time === "number" ? [time, time] : time;
+    },
+  };
+}
+
 describe("route stops", () => {
   it("reads the golden timetable shared with the engine", async () => {
     const routes = readRouteStops(await readGoldenTimetable());
-    expect([...routes]).toEqual([["R", [Uint16Array.of(0, 1, 2)]]]);
+    const [{ stops, numTrips, readTimes }] = routes.get("R")! as [RoutePattern];
+    expect([...routes.keys()]).toEqual(["R"]);
+    expect(stops).toEqual(Uint16Array.of(0, 1, 2));
+    const times = Array.from({ length: numTrips }, (_, trip) =>
+      [0, 1, 2].map((position) => readTimes(trip, position)),
+    );
+    expect(times).toEqual([
+      [[480, 481], [488, 490], [500, 500]],
+      [[1000, 1001], [1008, 1010], [1020, 1020]],
+    ]);
+    expect(findTripStops(routes, "R", 0, 2, 1001, 1020)).toEqual([
+      { stop: 1, departureMins: 1010 },
+    ]);
+
     expect(findViaStops(routes, "R", 0, 2)).toEqual([1]);
   });
 
@@ -23,11 +55,57 @@ describe("route stops", () => {
 
   it("picks the pattern with the fewest stops in the travel direction", () => {
     const routes: RouteStops = new Map([
-      ["Loop", [Uint16Array.of(5, 1, 2, 3, 4, 5, 6), Uint16Array.of(5, 2, 6)]],
+      ["Loop", [pattern([5, 1, 2, 3, 4, 5, 6]), pattern([5, 2, 6])]],
     ]);
     expect(findViaStops(routes, "Loop", 1, 4)).toEqual([2, 3]);
     expect(findViaStops(routes, "Loop", 5, 6)).toEqual([]);
     expect(findViaStops(routes, "Loop", 4, 1)).toBeUndefined();
     expect(findViaStops(routes, "Other", 1, 4)).toBeUndefined();
+  });
+
+  it("finds the train that runs at the journey's times", () => {
+    const routes: RouteStops = new Map([
+      [
+        "R",
+        [
+          pattern([1, 4], [500, 520]),
+          pattern([0, 1, 2, 3, 4], [490, 500, 505, 510, 521], [500, 510, 515, 520, 531]),
+          pattern([1, 3, 4], [500, 512, 522]),
+        ],
+      ],
+    ]);
+    const find = (from: number, to: number, departure: number, arrival: number) =>
+      findTripStops(routes, "R", from, to, departure, arrival);
+    // All three trains leave at 500, and only their arrivals differ.
+    expect(find(1, 4, 500, 520)).toEqual([]);
+    expect(find(1, 4, 500, 521)).toEqual([
+      { stop: 2, departureMins: 505 },
+      { stop: 3, departureMins: 510 },
+    ]);
+    expect(find(1, 4, 500, 522)).toEqual([{ stop: 3, departureMins: 512 }]);
+    // The second trip of a pattern has its own times.
+    expect(find(1, 4, 510, 531)?.at(-1)).toEqual({ stop: 3, departureMins: 520 });
+    expect(find(1, 4, 501, 521)).toBeUndefined();
+    expect(find(1, 4, 500, 523)).toBeUndefined();
+    expect(find(4, 1, 521, 500)).toBeUndefined();
+    expect(findTripStops(routes, "Other", 1, 4, 500, 520)).toBeUndefined();
+  });
+
+  it("leaves out stops that the train skips, and separates their two times", () => {
+    const trip = [500, [NONE, NONE], [505, 507], [510, NONE], 520] as const;
+    const routes: RouteStops = new Map([["R", [pattern([1, 2, 3, 4, 5], trip)]]]);
+    expect(findTripStops(routes, "R", 1, 5, 500, 520)).toEqual([
+      { stop: 3, departureMins: 507 },
+      { stop: 4, departureMins: 510 },
+    ]);
+  });
+
+  it("follows a loop from the call that the journey boards at", () => {
+    const loop = pattern([5, 1, 5, 2, 5], [500, 505, 510, 515, 520]);
+    const routes: RouteStops = new Map([["Loop", [loop]]]);
+    expect(findTripStops(routes, "Loop", 5, 2, 510, 515)).toEqual([]);
+    expect(findTripStops(routes, "Loop", 5, 5, 510, 520)).toEqual([
+      { stop: 2, departureMins: 515 },
+    ]);
   });
 });

@@ -735,7 +735,7 @@ describe("routerWorker message handler", () => {
     });
   });
 
-  it("names the stops each rail leg passes using the timetable's routes", async () => {
+  it("names the stops each rail leg passes, and when, using the timetable's routes", async () => {
     const nodeFsModule = "node:fs";
     const { readFileSync } = (await import(nodeFsModule)) as {
       readFileSync(path: URL): Uint8Array;
@@ -749,6 +749,7 @@ describe("routerWorker message handler", () => {
         ),
       ),
     );
+    let departureMins: number | undefined = 481;
     const stopNames = [
       "Canary Wharf",
       "King's Cross St. Pancras",
@@ -790,7 +791,8 @@ describe("routerWorker message handler", () => {
                   from_stop_name: "Canary Wharf",
                   to_stop_id: 2,
                   to_stop_name: "Angel",
-                  duration_mins: 20,
+                  departure_mins: departureMins,
+                  duration_mins: 19,
                   p_cancel_bps: 0,
                   p90_delay_s: 0,
                 },
@@ -801,20 +803,32 @@ describe("routerWorker message handler", () => {
       },
       { ...makeMockBundle(), timetableBytes },
     );
-    const viaStops = () =>
-      wasmEngine.explainHex(
+    const explainStops = () => {
+      const [leg] = wasmEngine.explainHex(
         second,
         "p90",
         "morning",
         hubToPinInput(getOfficeHub("kings_cross")),
         null,
-      ).legs[0]?.viaStops;
-    expect(viaStops()).toEqual(["King's Cross St. Pancras"]);
+      ).legs;
+      return [leg?.viaStops, leg?.viaDepartureMins];
+    };
+    const viaStops = ["King's Cross St. Pancras"];
+    expect(explainStops()).toEqual([viaStops, [490]]);
+    // Fall back to the route's stops, without times, when no train matches.
+    for (departureMins of [482, undefined]) {
+      expect(explainStops()).toEqual([viaStops, undefined]);
+    }
     // Name a station once if trains arrive and depart at separate stops.
-    wasmEngine["routeStops"] = new Map([
-      ["R", [Uint16Array.of(0, 1, 3, 2)]],
-    ]);
-    expect(viaStops()).toEqual(["King's Cross St. Pancras"]);
+    departureMins = 481;
+    const times = [[481, 481], [488, 65535], [65535, 491], [500, 500]] as const;
+    const pattern = {
+      stops: Uint16Array.of(0, 1, 3, 2),
+      numTrips: 1,
+      readTimes: (_: number, position: number) => times[position]!,
+    };
+    wasmEngine["routeStops"] = new Map([["R", [pattern]]]);
+    expect(explainStops()).toEqual([viaStops, [491]]);
   });
 
   it("labels non-zero entrance-to-platform legs as Station entry/exit and preserves coordinates", async () => {

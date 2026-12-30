@@ -11,9 +11,11 @@ import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
 import {
+  findTripStops,
   findViaStops,
   hasSaturdayTrips,
   readRouteStops,
+  type PassedStop,
   type RouteStops,
 } from "./routeStops";
 import {
@@ -233,11 +235,13 @@ function transferLabel(leg: JourneyLeg): string {
   return "Transfer";
 }
 
+type PassedStopFields = Pick<RouteLeg, "viaStops" | "viaDepartureMins">;
+
 function routeLeg(
   leg: JourneyLeg,
   fromCoords?: readonly [number, number],
   toCoords?: readonly [number, number],
-  viaStops?: readonly string[],
+  passedStops?: PassedStopFields,
 ): RouteLeg {
   return {
     routeName:
@@ -246,7 +250,7 @@ function routeLeg(
     mode: leg.mode && modes[leg.mode],
     fromStop: leg.from_stop_name,
     toStop: leg.to_stop_name,
-    ...(viaStops ? { viaStops } : {}),
+    ...passedStops,
     ...(fromCoords ? { fromCoords } : {}),
     ...(toCoords ? { toCoords } : {}),
     departureMins: leg.departure_mins,
@@ -640,38 +644,64 @@ export class WasmEngine {
         leg,
         resolve(leg.from_stop_id, leg.from_stop_name),
         resolve(leg.to_stop_id, leg.to_stop_name),
-        this.viaStopNames(leg),
+        this.describePassedStops(leg),
       ),
     );
   }
 
-  /** Name the stops a rail leg passes, reading the timetable on first use. */
-  private viaStopNames(leg: JourneyLeg): readonly string[] | undefined {
+  /**
+   * Name the stops a rail leg passes and when it leaves them, reading the
+   * timetable on first use.
+   */
+  private describePassedStops(leg: JourneyLeg): PassedStopFields {
+    const { route_name: route, from_stop_id: from, to_stop_id: to } = leg;
     if (
       leg.kind !== "Transit" ||
-      leg.route_name === undefined ||
-      leg.from_stop_id === undefined ||
-      leg.to_stop_id === undefined
+      route === undefined ||
+      from === undefined ||
+      to === undefined
     ) {
-      return undefined;
+      return {};
     }
     if (!this.routeStops) {
       try {
         this.routeStops = readRouteStops(this.timetableBytes);
       } catch {
-        // Only the travel price needs these stops, so keep the route working.
+        // Only the travel price and crowding need these stops, so keep the
+        // route working.
         this.routeStops = new Map();
       }
     }
-    return findViaStops(
-      this.routeStops,
-      leg.route_name,
-      leg.from_stop_id,
-      leg.to_stop_id,
-    )
-      ?.map((stop) => this.stopNames.get(stop) ?? "")
-      // National Rail trains call at an arrival and a departure stop in turn.
-      .filter((name, index, names) => name !== names[index - 1]);
+    const departure = leg.departure_mins;
+    const trip =
+      departure === undefined
+        ? undefined
+        : findTripStops(
+            this.routeStops,
+            route,
+            from,
+            to,
+            departure,
+            departure + leg.duration_mins,
+          );
+    const passed: readonly PassedStop[] | undefined =
+      trip ??
+      findViaStops(this.routeStops, route, from, to)?.map((stop) => ({ stop }));
+    if (!passed) return {};
+    const named = passed
+      .map(({ stop, departureMins }) => ({
+        name: this.stopNames.get(stop) ?? "",
+        departureMins,
+      }))
+      // National Rail trains call at an arrival and a departure stop in turn,
+      // so keep the second for its departure time.
+      .filter(({ name }, index, stops) => name !== stops[index + 1]?.name);
+    return {
+      viaStops: named.map(({ name }) => name),
+      ...(trip
+        ? { viaDepartureMins: named.map((stop) => stop.departureMins!) }
+        : {}),
+    };
   }
 
   private resolveEffectiveAccessMode(mode?: AccessMode): AccessMode {
