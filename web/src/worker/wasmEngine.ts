@@ -382,17 +382,30 @@ function timeTarget(
   };
 }
 
-/** Choose the workplace station to show, keeping the first on a full tie. */
-function pickTarget<T extends TargetTiming>(timings: readonly T[]): T {
-  return timings.reduce((best, candidate) =>
-    candidate.total < best.total ||
-    (candidate.total === best.total &&
-      (candidate.scheduledTotal < best.scheduledTotal ||
-        (candidate.scheduledTotal === best.scheduledTotal &&
-          candidate.target.snapWalkMins < best.target.snapWalkMins)))
-      ? candidate
-      : best,
-  );
+/**
+ * Choose the workplace station to show, keeping the first on a full tie. On
+ * equal times, prefer less travelling, so that directions don't walk on from
+ * the right station to another one beside it.
+ */
+function pickTarget<T extends TargetTiming & { readonly legMins: number }>(
+  timings: readonly T[],
+): T {
+  const rank = ({ total, scheduledTotal, legMins, target }: T) => [
+    total,
+    scheduledTotal,
+    legMins + target.snapWalkMins,
+    target.snapWalkMins,
+  ];
+  return timings.reduce((best, candidate) => {
+    const bestRank = rank(best);
+    const candidateRank = rank(candidate);
+    const i = candidateRank.findIndex((mins, i) => mins !== bestRank[i]);
+    return i >= 0 && candidateRank[i]! < bestRank[i]! ? candidate : best;
+  });
+}
+
+function sumLegMins(legs: readonly { readonly duration_mins: number }[]): number {
+  return legs.reduce((sum, leg) => sum + leg.duration_mins, 0);
 }
 
 /** Return the pin to time a place by, with the key its search is held under. */
@@ -1488,12 +1501,14 @@ export class WasmEngine {
             officeWalkMins,
           });
         }
-        return { target, result, hexRoutes, walkRoute };
+        const legMins = legLists.map(sumLegMins);
+        return { target, result, hexRoutes, walkRoute, legMins };
       });
       return Uint32Array.from(table.indices, (_, id) => {
         const { walkOnly, option } = pickTarget(
           options.map((option) => ({
             option,
+            legMins: option.legMins[option.hexRoutes[id]!] ?? 0,
             ...timeTarget(
               option.target,
               mode,
@@ -1590,6 +1605,7 @@ export class WasmEngine {
         walkMins: walkOnly ? directWalk : exp.walk_mins,
         accessMode: resolvedAccessMode,
         directWalkAlt: getDirectWalkAlternative(directWalk, walkCap),
+        legMins: sumLegMins(exp.legs),
         legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
         driver: walkOnly
           ? formatDirectWalkDriver(target.label, directWalk, homebound)

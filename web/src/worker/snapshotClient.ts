@@ -1266,6 +1266,12 @@ export async function loadRemoteSnapshots(
   const delays = parseDelaysHeader(delaysBytes);
   const walks = parseH3WalksBinary(walksBytes);
   const rents = parseRentsBinary(rentsBytes);
+  // During a refresh the manifest can be older than the walks. Ignore its list
+  // if a station was added or removed, as every later one would be misplaced.
+  const stationAreas =
+    manifest?.stationAreas?.length === walks.header.numStations
+      ? manifest.stationAreas
+      : undefined;
 
   return {
     timetableBytes,
@@ -1285,7 +1291,7 @@ export async function loadRemoteSnapshots(
           neighbourhoodBytes: neighbourhood.bytes,
         }
       : {}),
-    ...(manifest ? { manifest } : {}),
+    ...(manifest ? { manifest: { ...manifest, stationAreas } } : {}),
   };
 }
 

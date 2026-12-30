@@ -4559,7 +4559,7 @@ describe("routerWorker message handler", () => {
                   from_stop_name: "Greenwich",
                   to_stop_id: 0,
                   to_stop_name: "Canary Wharf",
-                  duration_mins: 15,
+                  duration_mins: 19,
                   p_cancel_bps: 35,
                   p90_delay_s: 120,
                 },
@@ -4819,7 +4819,7 @@ describe("routerWorker message handler", () => {
     });
     expect(busFasterExp.legs[0]?.mode).toBe("bus");
 
-    // On an equal p90 and scheduled time tie, explainHex prefers the shorter office walk (bus 2m vs rail 8m).
+    // On an equal p90, scheduled and travelling time tie, explainHex prefers the shorter office walk (bus 2m vs rail 8m).
     const walkTieExp = wasmEngine.explainHex(
       walkTieBreakHex,
       "p90",
@@ -6187,6 +6187,18 @@ describe("routerWorker message handler", () => {
     const base = makeMockBundle();
     const [lat, lng] = cellToLatLng(second);
     const trainMins = [30, 10];
+    const leg = (to: string, mins: number, kind = "Transit") => ({
+      kind,
+      from_stop_name: "Home",
+      to_stop_name: to,
+      duration_mins: mins,
+      p_cancel_bps: 0,
+      p90_delay_s: 0,
+    });
+    const legs = [
+      [leg("Embankment", 5), leg("Embankment Pier", 4, "Transfer")],
+      [leg("Embankment", 5)],
+    ];
     const router = {
       num_stops: () => 2,
       num_hexes: () => 2,
@@ -6201,13 +6213,26 @@ describe("routerWorker message handler", () => {
         p50_mins: [trainMins[stop]!, 0],
         p90_mins: [trainMins[stop]!, 0],
       }),
-      explain_hex_with_access: vi.fn(),
+      explain_hex_with_access: (hex: number, stop: number) => ({
+        hex_index: BigInt(hex),
+        h3_index: BigInt(`0x${first}`),
+        best_station_name: "Home",
+        walk_mins: 5,
+        scheduled_mins: trainMins[stop]!,
+        p50_mins: trainMins[stop]!,
+        p90_mins: trainMins[stop]!,
+        legs: legs[stop],
+      }),
+      hex_routes_with_access: (stop: number) => ({
+        hex_routes: Uint32Array.of(0, 0),
+        routes: [legs[stop]],
+      }),
     };
     const engine = new WasmEngine(
       {
         default: async () => undefined,
         WasmRouter: { from_snapshots: () => router },
-      },
+      } as unknown as ConstructorParameters<typeof WasmEngine>[0],
       {
         ...base,
         walks: {
@@ -6219,17 +6244,32 @@ describe("routerWorker message handler", () => {
         },
       },
     );
-    const { cells, pinA } = engine.computeIsochrone({
+    const request = {
       requestId: 1,
       mode: "scheduled",
       trip: "morning",
       pinA: { lat, lng, label: "Workplace" },
       pinB: null,
       maxCutoffMins: 60,
-    });
+    } as const;
+    const { cells, pinA } = engine.computeIsochrone(request);
 
     expect(pinA.snappedStationName).toBe("Embankment Pier");
     expect(cells[0]?.scheduledMins).toBe(14);
+
+    // On equal times, don't walk on from Embankment to the closer pier.
+    trainMins[0] = 11;
+    const { pinAOfficeStationName, legs: shown } = engine.explainHex(
+      first,
+      "scheduled",
+      "morning",
+      request.pinA,
+      null,
+    );
+    expect(pinAOfficeStationName).toBe("Embankment");
+    expect(shown).toHaveLength(1);
+    const { routes, pinA: routeIds } = engine.areaRoutes(request);
+    expect(routes[routeIds[0]!]?.legs).toHaveLength(1);
   });
 
   it("resolves a rail station with tied 0-min walk hexes to its canonical 0-min cycle hex across walk, cycle, and both", () => {

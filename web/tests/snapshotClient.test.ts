@@ -1347,6 +1347,30 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(bundle.manifest).toEqual(validManifestInput);
   });
 
+  it("ignores station areas that don't match the walks, as during a refresh", async () => {
+    const assets = makeBinaryAssets();
+    const load = async (stationAreas: string[]) => {
+      const { manifest } = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input) => {
+          const url = String(input);
+          if (url.endsWith("/manifest.json")) {
+            return Response.json({ ...validManifestInput, stationAreas });
+          }
+          const data = assets[url];
+          return new Response(data?.slice(0) ?? null, {
+            status: data ? 200 : 404,
+          });
+        },
+      );
+      expect(manifest?.snapshotId).toBe(validManifestInput.snapshotId);
+      return manifest?.stationAreas;
+    };
+
+    expect(await load(sortedHexes)).toEqual(sortedHexes);
+    expect(await load(sortedHexes.slice(1))).toBeUndefined();
+  });
+
   it("succeeds without manifest when manifest.json returns 404, malformed JSON, invalid schema, or fetch error", async () => {
     const assets = makeBinaryAssets();
     const manifestResponses: Array<() => Promise<Response>> = [
