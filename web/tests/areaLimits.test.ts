@@ -16,7 +16,9 @@ import {
   parseUrlState,
   serializeUrlState,
 } from "../src/state/urlState";
-import { formatShortlistMarkdown } from "../src/ui/exportData";
+import { formatShortlistCsv, formatShortlistMarkdown } from "../src/ui/exportData";
+import { getAreaTotals, getAreaTravel } from "../src/ui/monthlyCost";
+import { SAVED_SEARCHES_STORAGE_KEY } from "../src/ui/savedSearches";
 import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
@@ -24,8 +26,10 @@ import {
   getOfficeHub,
   hubToPinInput,
   type AreaFigures,
+  type MaxChanges,
   type SchoolKey,
   type WorkerRequest,
+  type WorkerResponse,
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 
@@ -124,6 +128,27 @@ describe("findAllowedAreas", () => {
     ]);
   });
 
+  it("applies a total cost limit once the totals are known", () => {
+    const figures = { ...FIGURES, councilTaxBandDGbp: Uint16Array.of(1, 1, 1, 1) };
+    const totals = new Map([["good", 2000], ["doorstep", 2001]]);
+    const find = (limits: AreaLimits, known: typeof totals | null) => {
+      const areas = findAllowedAreas(figures, limits, "good_any", known);
+      return areas && [...areas];
+    };
+    expect(find({ maxTotal: 2000 }, null)).toBeNull();
+    expect(find({ maxTotal: 2000, maxPark: 5 }, null)).toEqual(["doorstep"]);
+    expect(find({ maxTotal: 2000 }, totals)).toEqual(["good"]);
+    expect(find({ maxTotal: 2250 }, totals)).toEqual(["good", "doorstep"]);
+    expect(find({ maxTotal: 2250, maxPark: 5 }, totals)).toEqual(["doorstep"]);
+    expect(find({}, totals)).toBeNull();
+    expect(describeAreaLimits(figures, { maxTotal: 2000 }, "good_any")).toBe(
+      "Total cost up to \u00a32,000/mo",
+    );
+    expect(describeAreaLimits(FIGURES, { maxTotal: 2000 }, "good_any")).toBe(
+      "Total cost limit not available",
+    );
+  });
+
   it("applies nothing, and says so, when the data cannot answer", () => {
     const old = { h3Indexes: FIGURES.h3Indexes, schoolWalkMins: {} };
     const limits = { maxPrimary: 15, maxPark: 10 };
@@ -172,19 +197,99 @@ describe("area limits on the map, count and shortlist", () => {
   });
 });
 
+describe("total cost in Top areas and exports", () => {
+  const engine = new LondonDemoEngine();
+  const { cells } = engine.computeIsochrone({
+    requestId: 1,
+    maxCutoffMins: 60,
+    mode: "p90",
+    trip: "morning",
+    pinA: hubToPinInput(getOfficeHub("kings_cross")),
+    pinB: null,
+  });
+  const [first, second, third] = cells.filter((c) => c.nearestStationId);
+  const make = (cell: typeof first, h3Index: string, station: string, rent: number) => ({
+    ...cell!,
+    h3Index,
+    p90Mins: 20,
+    bestStationId: station,
+    bestStationName: station,
+    medianRent1BedGbp: rent,
+  });
+  const areas = [
+    make(first, "89194ad14d3ffff", "Dear Travel", 1400),
+    make(second, "89194e699c3ffff", "Cheap Travel", 1500),
+    make(third, "89194ad32c7ffff", "Not Known", 1300),
+  ];
+  const areaTotals = new Map([
+    ["89194ad14d3ffff", 2000],
+    ["89194e699c3ffff", 1850],
+  ]);
+  const build = (sortBy: "rent" | "total", totals: typeof areaTotals | null) =>
+    buildTopAreasShortlist(areas, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      rentBedrooms: "1bed",
+      sortBy,
+      areaTotals: totals,
+    });
+
+  it("ranks by total, leaves out unknown totals, and keeps Cheapest on rent", () => {
+    expect(build("total", areaTotals).map((a) => [a.stationName, a.totalGbp])).toEqual([
+      ["Cheap Travel", 1850],
+      ["Dear Travel", 2000],
+    ]);
+    expect(build("rent", areaTotals).map((a) => [a.stationName, a.totalGbp])).toEqual([
+      ["Not Known", undefined],
+      ["Dear Travel", 2000],
+      ["Cheap Travel", 1850],
+    ]);
+  });
+
+  it("adds a total column only when a total is known", () => {
+    const listed = build("rent", areaTotals);
+    const context = { hasCrime: false, railcard: "anytime" } as const;
+    expect(formatShortlistCsv(listed, context).split("\r\n")).toEqual([
+      "Rank,Area,Commute (min),Rent (GBP/mo),Total cost (GBP/mo)",
+      "1,Not Known,20,1300,",
+      "2,Dear Travel,20,1400,2000",
+      "3,Cheap Travel,20,1500,1850",
+    ]);
+    expect(formatShortlistMarkdown(listed, context).split("\n")).toEqual([
+      "### Top areas (with railcard)",
+      "",
+      "| Rank | Area | Commute (min) | Rent (GBP/mo) | Total cost (GBP/mo) |",
+      "| ---: | --- | ---: | ---: | ---: |",
+      "| 1 | Not Known | 20 | 1,300 | - |",
+      "| 2 | Dear Travel | 20 | 1,400 | 2,000 |",
+      "| 3 | Cheap Travel | 20 | 1,500 | 1,850 |",
+    ]);
+    const without = build("rent", null);
+    expect(formatShortlistCsv(without, context)).not.toContain("Total");
+    expect(formatShortlistMarkdown(without, context)).not.toContain("railcard");
+  });
+});
+
 describe("area limits in links", () => {
   const read = (search: string) =>
     parseUrlState(search, createInitialAppState()).areaLimits;
 
   it("round-trips limits, leaves out defaults and ignores invalid values", () => {
-    const areaLimits = { maxPrimary: 15, maxSecondary: 20, maxPark: 10, maxNo2: 18 };
+    const areaLimits = {
+      maxTotal: 2250,
+      maxPrimary: 15,
+      maxSecondary: 20,
+      maxPark: 10,
+      maxNo2: 18,
+    };
     const search = serializeUrlState({ ...createInitialAppState(), areaLimits });
-    expect(search).toBe("?maxPrimary=15&maxSecondary=20&maxPark=10&maxNo2=18");
+    expect(search).toBe("?maxTotal=2250&maxPrimary=15&maxSecondary=20&maxPark=10&maxNo2=18");
     expect(read(search)).toEqual(areaLimits);
     expect(hasUrlState("?maxPark=10")).toBe(true);
     expect(serializeUrlState(createInitialAppState())).toBe("");
     for (const bad of ["", "0", "-5", "12", "10.0", "1e1", "abc", "999"]) {
-      expect(read(`?maxPark=${bad}&maxNo2=${bad}`), bad).toEqual({});
+      expect(read(`?maxTotal=${bad}&maxPark=${bad}&maxNo2=${bad}`), bad).toEqual({});
     }
   });
 });
@@ -217,21 +322,39 @@ describe("area limits in the app", () => {
     }
   };
 
-  async function start(search: string, served: AreaFigures | null = figures) {
+  const sent: WorkerRequest[] = [];
+  let receive: (data: WorkerResponse) => void;
+  /** Set to a list to hold back travel costs, as a slow worker would. */
+  let held: WorkerResponse[] | null = null;
+  async function start(
+    search: string,
+    served: AreaFigures | null = figures,
+    canPrice = true,
+  ) {
+    sent.length = 0;
+    held = null;
     window.history.replaceState(null, "", `/${search}`);
     drawn.length = 0;
     const port = new EventTarget() as EventTarget & Record<string, unknown>;
+    receive = (data) =>
+      port.dispatchEvent(new MessageEvent("message", { data }));
     const handle = createRouterWorkerHandler({
-      postMessage: (data) =>
-        port.dispatchEvent(new MessageEvent("message", { data })),
+      postMessage: (message) => {
+        if (held && message.type === "AREA_TRAVEL_RESULT") held.push(message);
+        else receive(message);
+      },
       demoEngine: {
         computeIsochrone: (request) => engine.computeIsochrone(request),
         explainHex: (...args) => engine.explainHex(...args),
         quickCheckTrips: (...args) => engine.quickCheckTrips(...args),
         ...(served ? { getAreaFigures: () => served } : {}),
+        ...(canPrice ? { areaRoutes: (request) => engine.areaRoutes(request) } : {}),
       },
     });
-    port.postMessage = (request: WorkerRequest) => void handle(request);
+    port.postMessage = (request: WorkerRequest) => {
+      sent.push(request);
+      void handle(request);
+    };
     port.terminate = () => {};
     vi.stubGlobal("Worker", class { constructor() { return port; } });
     await import("../src/main");
@@ -430,5 +553,323 @@ describe("area limits in the app", () => {
     // Keep the limit in the link, since a later visit may have the data.
     expect(window.location.search).toBe("?maxPark=10");
     expect(el(".legend-keys").textContent).not.toContain("Excluded");
+  });
+
+  /** Work out totals apart from the app, for the default workplace. */
+  const totalsFor = (
+    officeDays: number,
+    rentBedrooms: "1bed" | "2bed",
+    maxChanges: MaxChanges = null,
+  ): ReadonlyMap<string, number> => {
+    const { pinA, mode, trip } = createInitialAppState();
+    const request = { pinA, mode, trip, pinB: null, maxChanges };
+    const { cells } = engine.computeIsochrone({
+      ...request,
+      requestId: 1,
+      maxCutoffMins: 60,
+    });
+    const travel = getAreaTravel(engine.areaRoutes(request), {
+      officeDays,
+      railcard: "none",
+    });
+    return getAreaTotals(cells, travel, figures, rentBedrooms);
+  };
+  const sentTypes = () => sent.map(({ type }) => type);
+  const overlayBtn = (mode: string) =>
+    el<HTMLButtonElement>(`[data-overlay-mode="${mode}"]`);
+  const legend = () => el(".panel-section--legend").textContent!;
+
+  it("draws the map before limiting areas by total cost", async () => {
+    await start("?maxTotal=1750");
+    const draws = drawn.filter((data) => data.features.length > 0);
+    expect(draws[0]!.features.every((f) => f.properties.totalGbp === -1)).toBe(true);
+    const totals = totalsFor(5, "1bed");
+    const { features } = draws.at(-1)!;
+    for (const { properties } of features) {
+      const total = totals.get(properties.h3Index);
+      expect(properties.totalGbp).toBe(total ?? 0);
+      expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+    }
+    const reachable = features.filter(
+      ({ properties }) => properties.withinBudget && properties.reachable,
+    );
+    expect(count()).toBe(`${reachable.length}`);
+    expect(reachable.length).toBeGreaterThan(0);
+    expect(marker()).toBe("Limits on");
+    expect(sentTypes().filter((type) => type === "AREA_TRAVEL")).toHaveLength(1);
+  });
+
+  it("works out totals only when needed, without routing again", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}`);
+    expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    expect(document.querySelector(".shortlist-row__total")).toBeNull();
+
+    sent.length = 0;
+    overlayBtn("total").click();
+    // Match the map, which still shows commutes until the totals arrive.
+    expect(legend()).toContain("Door-to-Door");
+    await settle();
+    expect(window.location.search).toContain("overlay=total");
+    expect(legend()).toContain("1-Bed Total Cost (GBP/mo)");
+    expect(legend()).toContain("Total Not Known");
+    const drawnTotal = () =>
+      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp;
+    const shownTotal = () =>
+      Number(
+        el(".inspector-card")
+          .textContent!.match(/monthly cost\D*\u00a3([\d,]+)/i)![1]!
+          .replace(",", ""),
+      );
+    expect(drawnTotal()).toBe(totalsFor(5, "1bed").get(hex));
+    expect(shownTotal()).toBe(drawnTotal());
+
+    const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
+    for (const value of ["4", "1"]) {
+      days.value = value;
+      days.dispatchEvent(new Event("change"));
+    }
+    await settle();
+    expect(drawnTotal()).toBe(totalsFor(1, "1bed").get(hex));
+    expect(shownTotal()).toBe(drawnTotal());
+    expect(sentTypes()).not.toContain("COMPUTE_ISOCHRONE");
+
+    sent.length = 0;
+    [...document.querySelectorAll<HTMLElement>(".segmented-control--bedrooms button")]
+      .find((button) => button.textContent === "2-bed")!
+      .click();
+    expect(drawnTotal()).toBe(totalsFor(1, "2bed").get(hex));
+    expect(shownTotal()).toBe(drawnTotal());
+    expect(sentTypes()).toEqual([]);
+  });
+
+  it("drops a late answer for earlier office days", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}`);
+    const late: WorkerResponse[] = [];
+    held = late;
+    overlayBtn("total").click();
+    await settle();
+    overlayBtn("commute").click();
+    const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
+    days.value = "1";
+    days.dispatchEvent(new Event("change"));
+    await settle();
+    held = null;
+    expect(late).toHaveLength(1);
+    late.forEach(receive);
+    await settle();
+    overlayBtn("total").click();
+    await settle();
+    expect(
+      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
+    ).toBe(totalsFor(1, "1bed").get(hex));
+  });
+
+  it("clears the old totals while a slow worker prices new days", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}&overlay=total&maxTotal=1750`);
+    const properties = () => drawn.at(-1)!.features.map((f) => f.properties);
+    expect(properties().some(({ totalGbp }) => totalGbp > 0)).toBe(true);
+    expect(properties().some(({ withinBudget }) => !withinBudget)).toBe(true);
+
+    const late: WorkerResponse[] = [];
+    held = late;
+    const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
+    days.value = "1";
+    days.dispatchEvent(new Event("change"));
+    await settle();
+    expect(late).toHaveLength(1);
+    expect(properties().every(({ totalGbp }) => totalGbp === -1)).toBe(true);
+    expect(properties().every(({ withinBudget }) => withinBudget)).toBe(true);
+    expect(legend()).toContain("Door-to-Door");
+
+    held = null;
+    late.forEach(receive);
+    await settle();
+    expect(
+      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
+    ).toBe(totalsFor(1, "1bed").get(hex));
+  });
+
+  it("prices travel again for a new railcard", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}&overlay=total`);
+    sent.length = 0;
+    const railcard = el<HTMLSelectElement>('select[aria-label*="ailcard"]');
+    railcard.value = "disabled";
+    railcard.dispatchEvent(new Event("change"));
+    await settle();
+    expect(sentTypes()).toContain("AREA_TRAVEL");
+  });
+
+  it("prices the routes that the limit on changes allows", async () => {
+    await start("?overlay=total");
+    const drawnTotals = () =>
+      drawn.at(-1)!.features.map(({ properties }) => properties.totalGbp);
+    const expected = (maxChanges: MaxChanges) => {
+      const totals = totalsFor(5, "1bed", maxChanges);
+      return drawn
+        .at(-1)!
+        .features.map(({ properties }) => totals.get(properties.h3Index) ?? 0);
+    };
+    const anyRoute = drawnTotals();
+    expect(anyRoute).toEqual(expected(null));
+
+    const changes = el<HTMLSelectElement>("#max-changes-select");
+    changes.value = "0";
+    changes.dispatchEvent(new Event("change"));
+    await settle();
+    await settle();
+    expect(drawnTotals()).toEqual(expected(0));
+    expect(drawnTotals()).not.toEqual(anyRoute);
+
+    // Going back must not reuse the totals of direct routes.
+    changes.value = "";
+    changes.dispatchEvent(new Event("change"));
+    await settle();
+    await settle();
+    expect(drawnTotals()).toEqual(anyRoute);
+  });
+
+  it("ranks Top areas by total cost, and empties them while prices update", async () => {
+    await start("");
+    el(".shortlist-toggle").click();
+    const totalsShown = () =>
+      [...document.querySelectorAll(".shortlist-row__total")].map((row) =>
+        Number(row.textContent!.replace(/\D/g, "")),
+      );
+    el('[data-shortlist-sort="total"]').click();
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
+    expect(el(".shortlist-empty").textContent).toContain("Updating");
+    expect(el("#control-panel").textContent).toContain("Updating");
+    await settle();
+    expect(window.location.search).toBe("?sort=total");
+    const shown = totalsShown();
+    expect(shown.length).toBeGreaterThan(3);
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(shown[0]).toBe(
+      Math.min(...drawn.at(-1)!.features
+        .filter(({ properties: p }) => p.reachable && p.totalGbp > 0)
+        .map(({ properties: p }) => p.totalGbp)),
+    );
+  });
+
+  it("lists no area that a new total cost limit may still remove", async () => {
+    await start("");
+    el(".shortlist-toggle").click();
+    expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
+    choose("maxTotal", "1750");
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
+    await settle();
+    const rows = [...document.querySelectorAll(".shortlist-row__total")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(Number(row.textContent!.replace(/\D/g, ""))).toBeLessThanOrEqual(1750);
+    }
+  });
+
+  it("prices a quiet refresh before it replaces the map", async () => {
+    await start("?maxTotal=1750&overlay=total");
+    const before = count();
+    drawn.length = 0;
+    sent.length = 0;
+    receive({ type: "BUSES_READY", available: true });
+    await settle();
+    await settle();
+    expect(sentTypes()).toEqual(["COMPUTE_ISOCHRONE", "AREA_TRAVEL"]);
+    expect(drawn.length).toBeGreaterThan(0);
+    const totals = totalsFor(5, "1bed");
+    for (const { features } of drawn) {
+      expect(features.length).toBeGreaterThan(0);
+      for (const { properties } of features) {
+        const total = totals.get(properties.h3Index);
+        expect(properties.totalGbp).toBe(total ?? 0);
+        expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+      }
+    }
+    expect(count()).toBe(before);
+  });
+
+  it("opens a saved search that used totals when the data has no council tax", async () => {
+    window.localStorage.setItem(
+      SAVED_SEARCHES_STORAGE_KEY,
+      JSON.stringify([
+        {
+          id: "totals",
+          name: "Totals",
+          query: "?maxTotal=2000&days=3&overlay=total&sort=total",
+          savedAt: 1,
+        },
+      ]),
+    );
+    await start("", { ...figures, councilTaxBandDGbp: undefined });
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-item__apply").click();
+    await settle();
+    const query = new URLSearchParams(window.location.search);
+    expect(Object.fromEntries(query)).toEqual({ maxTotal: "2000", days: "3" });
+    expect(overlayBtn("total").classList).not.toContain("is-active");
+    expect(overlayBtn("commute").classList).toContain("is-active");
+    expect(
+      el('[data-shortlist-sort="rent"]').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
+    expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    window.localStorage.clear();
+  });
+
+  // Vary council tax, since an area has no total without it.
+  const taxOf = (tax: (parkWalkMins: number) => number): AreaFigures => ({
+    ...figures,
+    councilTaxBandDGbp: Uint16Array.from(figures.parkWalkMins!, tax),
+  });
+  const notKnown =
+    "Total cost isn't known for any area that matches your filters.";
+  const noMatch = "No areas match all your filters. Try relaxing one.";
+  it.each([
+    ["ranking by total", "?sort=total", taxOf(() => 0), notKnown],
+    ["a total limit", "?maxTotal=3500", taxOf(() => 0), notKnown],
+    [
+      "both with another limit",
+      "?maxTotal=3500&maxPark=5&sort=total",
+      // Know totals only where the park limit removes the area.
+      taxOf((parkWalkMins) => (parkWalkMins <= 5 ? 0 : 1200)),
+      notKnown,
+    ],
+    [
+      "totals that are known but over the limit",
+      "?maxTotal=3500",
+      taxOf(() => 60000),
+      noMatch,
+    ],
+    [
+      "another limit that removes every area",
+      "?maxNo2=15&sort=total",
+      { ...taxOf(() => 0), no2Ugm3X10: figures.no2Ugm3X10!.map(() => 400) },
+      noMatch,
+    ],
+  ])("explains an empty Top areas with %s", async (_, search, served, reason) => {
+    await start(search, served);
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
+    expect(el(".shortlist-empty").hidden).toBe(false);
+    expect(el(".shortlist-empty").textContent).toBe(reason);
+  });
+
+  it.each([
+    ["the data has no council tax", { ...figures, councilTaxBandDGbp: undefined }, true],
+    ["the engine cannot price areas", figures, false],
+  ])("turns total costs off when %s", async (_, served, canPrice) => {
+    await start("?maxTotal=2000&overlay=total&sort=total", served, canPrice);
+    expect(placeholder("maxTotal")).toBe("Limit not available");
+    expect(overlayBtn("total").disabled).toBe(true);
+    expect(overlayBtn("total").title).toBe("Total cost unavailable in this snapshot");
+    expect(overlayBtn("commute").classList).toContain("is-active");
+    expect(el<HTMLButtonElement>('[data-shortlist-sort="total"]').disabled).toBe(true);
+    expect(el<HTMLButtonElement>('[data-mobile-chip="overlay-total"]').disabled).toBe(true);
+    expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
+    expect(count()).not.toContain("Updating");
+    expect(marker()).toBe("");
+    expect(window.location.search).toBe("?maxTotal=2000");
   });
 });

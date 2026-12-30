@@ -396,8 +396,8 @@ export interface NeighbourhoodSummary {
 }
 
 /**
- * Figures behind the school, park and air limits, one entry per area in the
- * order of h3Indexes. A column the data cannot answer is left out.
+ * Figures behind the area limits, one entry per area in the order of
+ * h3Indexes. A column the data cannot answer is left out.
  */
 export interface AreaFigures {
   readonly h3Indexes: readonly string[];
@@ -406,6 +406,8 @@ export interface AreaFigures {
   readonly schoolWalkMins: Readonly<Partial<Record<SchoolKey, Uint8Array>>>;
   /** Tenths of a microgram per cubic metre, or 0 when unknown. */
   readonly no2Ugm3X10?: Uint16Array;
+  /** Yearly pounds, or 0 when unknown. */
+  readonly councilTaxBandDGbp?: Uint16Array;
 }
 
 /** A walking time that leads to one place, by the figure that shows it. */

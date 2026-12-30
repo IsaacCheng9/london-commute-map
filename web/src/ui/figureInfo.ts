@@ -27,6 +27,8 @@ export const notes = {
   tax: "Council tax is the yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
   total:
     "The total is typical rent, council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
+  areaTotal:
+    "Total cost is typical rent for the chosen bedrooms, council tax (Band D) and travel for a month. Travel uses the office days and railcard chosen under Monthly cost in an area's details. Bills and other costs aren't included. An area has no total if any part isn't known.",
   travel:
     "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go, a monthly Travelcard or bus pass, or a day return with some railcards. Pay as you go trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, so your arrival and leaving times matter. Evening trips from further out that end in Zone 1 don't cost more. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. The price is \u00a30 if the route shown is all walking or cycling. With two workplaces, it adds both people's costs with the same days and railcard.",
   railcard:
@@ -34,7 +36,7 @@ export const notes = {
   zone: "The zone is the Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
   crime:
     "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. The rate is also compared with other parts of London. Places with many visitors can look worse. Likely ones are marked as a busy area.",
-  best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Each station appears once.",
+  best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Total cost ranks by rent, council tax (Band D) and travel together, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   school: "Estimated walking time. " + school,

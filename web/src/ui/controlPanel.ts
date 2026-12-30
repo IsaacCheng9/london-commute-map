@@ -2,7 +2,9 @@ import { explain, hints, notes } from "./figureInfo";
 import { buildFold } from "./fold";
 import {
   AREA_LIMIT_KEYS,
+  NO_TOTALS_TITLE,
   findLimitColumn,
+  lacksTotals,
   type AreaLimits,
 } from "../map/areaLimits";
 import {
@@ -13,8 +15,10 @@ import {
   NO_CRIME_FILL,
   NO_FRAGILITY_FILL,
   NO_RENT_FILL,
+  NO_TOTAL_FILL,
   RENT_EXCLUDED_FILL,
   RENT_LEGEND_STOPS,
+  TOTAL_LEGEND_STOPS,
   UNREACHABLE_FILL,
   type HexFillStyle,
   type MapOverlayMode,
@@ -359,6 +363,7 @@ export class ControlPanel {
   private readonly areaLimits: AreaLimitsSection;
   private readonly overlayCommuteBtn: HTMLButtonElement;
   private readonly overlayRentBtn: HTMLButtonElement;
+  private readonly overlayTotalBtn: HTMLButtonElement;
   private readonly overlayCrimeBtn: HTMLButtonElement;
   private readonly overlayFragilityBtn: HTMLButtonElement;
   private readonly legendTitleEl: HTMLElement;
@@ -1021,6 +1026,15 @@ export class ControlPanel {
       this.handlers.onOverlayModeChange("rent");
     });
 
+    this.overlayTotalBtn = document.createElement("button");
+    this.overlayTotalBtn.type = "button";
+    this.overlayTotalBtn.className = "segmented-control__btn";
+    this.overlayTotalBtn.dataset.overlayMode = "total";
+    this.overlayTotalBtn.textContent = "Total cost";
+    this.overlayTotalBtn.addEventListener("click", () => {
+      this.handlers.onOverlayModeChange("total");
+    });
+
     this.overlayCrimeBtn = document.createElement("button");
     this.overlayCrimeBtn.type = "button";
     this.overlayCrimeBtn.className = "segmented-control__btn";
@@ -1042,6 +1056,7 @@ export class ControlPanel {
     overlayToggle.append(
       this.overlayCommuteBtn,
       this.overlayRentBtn,
+      this.overlayTotalBtn,
       this.overlayCrimeBtn,
       this.overlayFragilityBtn,
     );
@@ -1058,7 +1073,7 @@ export class ControlPanel {
     this.moreOptions = buildFold(
       "More options",
       {
-        line: "Second workplace, buses, schools, parks, map colours",
+        line: "Second workplace, total cost, schools, map colours",
         content: [
           coupleRow,
           this.pinBSection,
@@ -1273,7 +1288,11 @@ export class ControlPanel {
     this.savedListEl.appendChild(fragment);
   }
 
-  public update(state: AppState, summary: ReachabilitySummary): void {
+  public update(
+    state: AppState,
+    summary: ReachabilitySummary,
+    totalsDrawn = false,
+  ): void {
     this.defaultSavedSearchName = formatDefaultSavedSearchName(state);
     this.savedInputEl.placeholder = this.defaultSavedSearchName;
     if (!state.mobileSheetExpanded && this.mobileSheetExpanded) {
@@ -1541,6 +1560,18 @@ export class ControlPanel {
       "aria-pressed",
       String(state.overlayMode === "rent"),
     );
+    this.overlayTotalBtn.classList.toggle(
+      "is-active",
+      state.overlayMode === "total",
+    );
+    this.overlayTotalBtn.setAttribute(
+      "aria-pressed",
+      String(state.overlayMode === "total"),
+    );
+    this.overlayTotalBtn.disabled = lacksTotals(state.areaFigures);
+    this.overlayTotalBtn.title = this.overlayTotalBtn.disabled
+      ? NO_TOTALS_TITLE
+      : "";
     this.overlayCrimeBtn.classList.toggle(
       "is-active",
       state.overlayMode === "crime",
@@ -1563,10 +1594,14 @@ export class ControlPanel {
     );
 
     this.renderLegend(
-      state.overlayMode,
+      // Match the map, which shows commutes until the totals are worked out.
+      state.overlayMode === "total" && !totalsDrawn
+        ? "commute"
+        : state.overlayMode,
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
       crimeLimited,
       areaLimited,
+      state.areaLimits.maxTotal !== undefined,
       state.rentBedrooms,
     );
 
@@ -2035,6 +2070,7 @@ export class ControlPanel {
     rentCapped: boolean,
     crimeCapped: boolean,
     areaLimited: boolean,
+    totalCapped: boolean,
     rentBedrooms: RentBedroomBand,
   ): void {
     const stops =
@@ -2044,7 +2080,9 @@ export class ControlPanel {
           ? CRIME_LEGEND_STOPS
           : overlayMode === "fragility"
             ? FRAGILITY_LEGEND_STOPS
-            : RENT_LEGEND_STOPS;
+            : overlayMode === "total"
+              ? TOTAL_LEGEND_STOPS
+              : RENT_LEGEND_STOPS;
     const title =
       overlayMode === "commute"
         ? "Door-to-Door Commute Scale"
@@ -2052,12 +2090,17 @@ export class ControlPanel {
           ? "Crimes a Year per 1,000 Residents"
           : overlayMode === "fragility"
             ? "Fragility: Minutes Added on a Bad Day (P90)"
-            : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
+            : overlayMode === "total"
+              ? `${formatRentBedroomMetricLabel(rentBedrooms)} Total Cost (GBP/mo)`
+              : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
 
     // Keep an open explanation and its focus through background refreshes.
     if (this.legendTitleEl.textContent !== title) {
       this.legendTitleEl.textContent = title;
-      explain(this.legendTitleEl, notes[overlayMode]);
+      explain(
+        this.legendTitleEl,
+        notes[overlayMode === "total" ? "areaTotal" : overlayMode],
+      );
     }
     const gradient = stops.map((stop) => stop.color).join(", ");
     this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
@@ -2082,6 +2125,9 @@ export class ControlPanel {
       this.legendKey("Unreachable", UNREACHABLE_FILL),
       ...(overlayMode === "rent"
         ? [this.legendKey("No Rent Data", NO_RENT_FILL)]
+        : []),
+      ...(overlayMode === "total" && !totalCapped
+        ? [this.legendKey("Total Not Known", NO_TOTAL_FILL)]
         : []),
       ...(overlayMode === "crime" && !crimeCapped
         ? [this.legendKey("No Crime Data", NO_CRIME_FILL)]

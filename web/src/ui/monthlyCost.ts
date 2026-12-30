@@ -1,10 +1,14 @@
 import {
   DEFAULT_COMMUTE_TIMES,
   getMonthlyCouncilTaxGbp,
+  getRentForBand,
+  type AreaFigures,
   type AreaRoutes,
   type AreaTravel,
   type CommuteTimes,
+  type HexCommuteCell,
   type HexExplanation,
+  type RentBedroomBand,
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
@@ -540,6 +544,39 @@ export function getAreaTravel(
     return (pinB ? addTravelGbp(a, prices[pinB[i]!]!) : a) ?? NaN;
   });
   return { h3Indexes, travelGbp };
+}
+
+/**
+ * Work out the total that area details would show for every area. Leave out
+ * areas where the rent, council tax or travel is not known, because the parts
+ * that are known would look like a cheap total.
+ */
+export function getAreaTotals(
+  cells: readonly HexCommuteCell[],
+  travel: AreaTravel,
+  figures: AreaFigures,
+  rentBedrooms: RentBedroomBand,
+): ReadonlyMap<string, number> {
+  const rents = new Map(
+    cells.map((cell) => [cell.h3Index, getRentForBand(cell, rentBedrooms)]),
+  );
+  const taxes = new Map(
+    figures.h3Indexes.map((h3Index, i) => [
+      h3Index,
+      figures.councilTaxBandDGbp?.[i],
+    ]),
+  );
+  return new Map(
+    travel.h3Indexes.flatMap((h3Index, i) => {
+      const travelGbp = travel.travelGbp[i]!;
+      const total = getMonthlyTotal(
+        rents.get(h3Index) ?? 0,
+        taxes.get(h3Index),
+        Number.isNaN(travelGbp) ? null : travelGbp,
+      );
+      return total?.complete ? [[h3Index, total.gbp] as const] : [];
+    }),
+  );
 }
 
 /** Format a monthly price, keeping pence only when there are any. */

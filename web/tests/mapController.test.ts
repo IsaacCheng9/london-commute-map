@@ -522,6 +522,42 @@ describe("CommuteMapController attribution and scale controls", () => {
     controller.dispose();
   });
 
+  it("shows a known total cost on hover, says when it is not known, and waits for it", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    controller.setOverlayMode("total");
+    const hover = (totalGbp: number) => {
+      mockState.onListeners.get("mousemove")?.({
+        point: { x: 100, y: 120 },
+        features: [
+          {
+            properties: {
+              activeMins: 42,
+              medianRentGbp: 1500,
+              medianPriceKGbp: 365,
+              totalGbp,
+            },
+          },
+        ],
+      });
+      return container.querySelector(".map-tooltip")!.textContent;
+    };
+    const usual = "42 min \u00b7 Rent (1-bed) \u00a31,500/mo \u00b7 Sale \u00a3365k";
+    expect(hover(1756)).toBe(`${usual} \u00b7 Total \u00a31,756/mo`);
+    expect(hover(0)).toBe(`${usual} \u00b7 Total not known`);
+    expect(hover(-1)).toBe(usual);
+    controller.dispose();
+  });
+
   it("enriches transit line overlay features with live TfL status and surfaces disruptions on hover", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: false,

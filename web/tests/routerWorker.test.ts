@@ -520,6 +520,7 @@ describe("routerWorker message handler", () => {
           boroughNameIdx: new Uint16Array(2),
           parkWalkMins: new Uint8Array(2),
           no2Ugm3X10: new Uint16Array(2),
+          councilTaxBandDGbp: new Uint16Array(2),
           stringTable: [""],
         },
       } as unknown as Partial<RemoteSnapshotBundle>,
@@ -7216,12 +7217,14 @@ describe("routerWorker message handler", () => {
       parkWalkMins: nb.parkWalkMins,
       schoolWalkMins: { good_any: nb.schoolWalkMins, ...v3 },
       no2Ugm3X10: nb.no2Ugm3X10,
+      councilTaxBandDGbp: nb.councilTaxBandDGbp,
     });
     const noAir = { no2Ugm3X10: new Uint16Array(ordered.length) };
     expect(engineWith(noAir).getAreaFigures()).not.toHaveProperty("no2Ugm3X10");
     expect(
       engineWith({
         ...noAir,
+        councilTaxBandDGbp: new Uint16Array(ordered.length),
         parkWalkMins: blank,
         schoolWalkMins: blank,
       }).getAreaFigures(),

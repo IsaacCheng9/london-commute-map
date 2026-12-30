@@ -1010,7 +1010,7 @@ export class WasmEngine {
     return Object.keys(summary).length > 0 ? summary : undefined;
   }
 
-  /** Collect the figures behind the school, park and air limits. */
+  /** Collect the figures behind the area limits. */
   public getAreaFigures(): AreaFigures | undefined {
     const nb = this.neighbourhood;
     if (!nb) return undefined;
@@ -1018,7 +1018,8 @@ export class WasmEngine {
     // unavailable instead of hiding all of London.
     const hasParks = nb.parkWalkMins.some((v) => v < NEIGHBOURHOOD_NO_DATA_U8);
     const hasNo2 = nb.no2Ugm3X10.some((v) => v > 0);
-    if (!hasParks && !hasNo2 && this.schoolColumns.length === 0) {
+    const hasTax = nb.councilTaxBandDGbp.some((v) => v > 0);
+    if (!hasParks && !hasNo2 && !hasTax && this.schoolColumns.length === 0) {
       return undefined;
     }
     return {
@@ -1026,6 +1027,7 @@ export class WasmEngine {
       ...(hasParks ? { parkWalkMins: nb.parkWalkMins } : {}),
       schoolWalkMins: Object.fromEntries(this.schoolColumns),
       ...(hasNo2 ? { no2Ugm3X10: nb.no2Ugm3X10 } : {}),
+      ...(hasTax ? { councilTaxBandDGbp: nb.councilTaxBandDGbp } : {}),
     };
   }
 

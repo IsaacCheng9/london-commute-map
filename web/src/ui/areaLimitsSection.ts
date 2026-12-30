@@ -11,13 +11,14 @@ import { explain, notes } from "./figureInfo";
 import { describeRating } from "./schoolOptions";
 
 const LABELS: Readonly<Record<AreaLimitKey, string>> = {
+  maxTotal: "Max total cost",
   maxPrimary: "Primary school",
   maxSecondary: "Secondary school",
   maxPark: "Sizeable park",
   maxNo2: "Air quality (NO\u2082)",
 };
 
-/** Hide areas by nearby schools, parks and air quality. */
+/** Hide areas by total cost, nearby schools and parks, and air quality. */
 export class AreaLimitsSection {
   public readonly root = document.createElement("div");
   private readonly fields = document.createElement("div");
@@ -29,18 +30,20 @@ export class AreaLimitsSection {
     this.root.className = "area-limits";
     const title = document.createElement("h3");
     title.className = "area-limits__title";
-    title.textContent = "Schools, parks & air";
+    title.textContent = "Cost, schools, parks & air";
 
     this.fields.className = "area-limits__fields";
     for (const key of AREA_LIMIT_KEYS) {
       const field = document.createElement("div");
       field.className = "slider-field";
+      field.dataset.areaLimit = key;
       const row = document.createElement("div");
       row.className = "slider-row";
       const label = document.createElement("label");
       label.htmlFor = `area-limit-${key}`;
       label.textContent = LABELS[key];
       row.append(label);
+      if (key === "maxTotal") explain(row, notes.areaTotal);
       if (key === "maxNo2") explain(row, notes.no2);
 
       const select = document.createElement("select");
@@ -51,9 +54,11 @@ export class AreaLimitsSection {
         ...AREA_LIMIT_CHOICES[key].map(
           (value) =>
             new Option(
-              key === "maxNo2"
-                ? `Up to ${value} \u00b5g/m\u00b3`
-                : `Within ${value} min walk`,
+              key === "maxTotal"
+                ? `Up to \u00a3${value.toLocaleString("en-GB")}/mo`
+                : key === "maxNo2"
+                  ? `Up to ${value} \u00b5g/m\u00b3`
+                  : `Within ${value} min walk`,
               String(value),
             ),
         ),

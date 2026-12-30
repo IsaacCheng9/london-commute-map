@@ -14,6 +14,7 @@ import {
   NO_CRIME_FILL,
   NO_FRAGILITY_FILL,
   NO_RENT_FILL,
+  NO_TOTAL_FILL,
   RENT_EXCLUDED_FILL,
   UNREACHABLE_FILL,
 } from "../src/map/hexLayer";
@@ -213,7 +214,12 @@ describe("hexLayer", () => {
 
   it("keeps unreachable, beyond-cutoff, rent-excluded and missing-rent cells distinct", () => {
     const base = isochrone.cells[0]!;
-    const feature = (p90Mins: number | null, rentGbp: number, cap = 4000) =>
+    const feature = (
+      p90Mins: number | null,
+      rentGbp: number,
+      cap = 4000,
+      areaTotals: ReadonlyMap<string, number> | null = null,
+    ) =>
       buildHexGeoJson(
         [
           {
@@ -227,6 +233,7 @@ describe("hexLayer", () => {
           mode: "p90",
           maxCutoffMins: 60,
           maxRentGbp: cap,
+          areaTotals,
         },
       ).features[0]!.properties;
     const paint = (overlay: MapOverlayMode, props: HexFeatureProperties) => ({
@@ -275,6 +282,44 @@ describe("hexLayer", () => {
     });
     expect(paint("commute", feature(30, 0, 1900))).toEqual(RENT_EXCLUDED_FILL);
     expect(paint("commute", feature(61, 0, 1900))).toEqual(RENT_EXCLUDED_FILL);
+
+    // Known totals use their own scale, and unknown ones never look cheap.
+    const total = (gbp: number) => new Map([[base.h3Index, gbp]]);
+    const noTotal = new Map<string, number>();
+    for (const [gbp, color] of [
+      [1500, "#1d7874"],
+      [2000, "#679e89"],
+      [2400, "#e9be6c"],
+      [4000, "#8c2345"],
+    ] as const) {
+      const cell = feature(30, 1500, 4000, total(gbp));
+      expect(cell.totalGbp).toBe(gbp);
+      expect(paint("total", cell)).toEqual({ ...NO_TOTAL_FILL, color });
+    }
+    const unknown = feature(30, 1500, 4000, noTotal);
+    expect(unknown.totalGbp).toBe(0);
+    expect(paint("total", unknown)).toEqual(NO_TOTAL_FILL);
+    expect(paint("total", feature(61, 1500, 4000, noTotal))).toEqual({
+      ...NO_TOTAL_FILL,
+      opacity: BEYOND_CUTOFF_OPACITY.total,
+    });
+    for (const totals of [total(2000), noTotal]) {
+      expect(paint("total", feature(null, 1500, 4000, totals))).toEqual(
+        UNREACHABLE_FILL,
+      );
+      expect(paint("total", feature(30, 3000, 1900, totals))).toEqual(
+        RENT_EXCLUDED_FILL,
+      );
+    }
+
+    // Commute colours stay until the totals are worked out.
+    for (const mins of [10, 30, 75]) {
+      const waiting = feature(mins, 1500);
+      expect(waiting.totalGbp).toBe(-1);
+      expect(paint("total", waiting).color).toBe(
+        paint("commute", waiting).color,
+      );
+    }
 
     // Routable cells beyond maxCutoffMins keep the progressive red/crimson ramp
     // at BEYOND_CUTOFF_OPACITY with the light outline instead of turning grey.

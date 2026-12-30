@@ -1481,6 +1481,11 @@ export class CommuteMapController {
           ? `${crimeRate.toFixed(1)}/1k`
           : "No data";
       overlaySuffix = ` \u00b7 Crime ${crimeText}`;
+    } else if (this.overlayMode === "total") {
+      const total = Number(props.totalGbp ?? -1);
+      if (total >= 0) {
+        overlaySuffix = ` \u00b7 Total ${total > 0 ? formatHousing(total, "/mo") : "not known"}`;
+      }
     } else if (this.overlayMode === "fragility") {
       const fragilityMins = Number(props.fragilityMins ?? -1);
       const fragilityText =

@@ -1437,7 +1437,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(resetBtn.disabled).toBe(false);
   });
 
-  it("renders 4-way Colour by toggle (Commute | Rent | Crime | Fragility), Crime legend, and disables Crime when hasCrime is false", async () => {
+  it("renders the Colour by choices, Crime legend, and disables Crime when hasCrime is false", async () => {
     const { container, handlers, panel, state } = createPanel();
     const buttons = [
       ...container.querySelectorAll<HTMLButtonElement>(
@@ -1447,13 +1447,14 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Commute",
       "Rent",
+      "Total cost",
       "Crime",
       "Fragility",
     ]);
 
     const commuteBtn = buttons[0]!;
     const rentBtn = buttons[1]!;
-    const crimeBtn = buttons[2]!;
+    const crimeBtn = buttons[3]!;
     expect(commuteBtn.getAttribute("aria-pressed")).toBe("true");
     expect(crimeBtn.disabled).toBe(false);
     expect(crimeBtn.title).toBe("");
@@ -1510,13 +1511,13 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(commuteBtn.disabled).toBe(false);
     expect(rentBtn.disabled).toBe(false);
 
-    // Overlay segmented control stays single-row (4 columns) in CSS.
+    // Overlay segmented control stays single-row (5 columns) in CSS.
     const stylesCss = await readStylesCss();
     const overlayBlock = stylesCss.match(
       /(?:^|\n)\.segmented-control--overlay\s*\{([^}]*)\}/,
     );
     expect(overlayBlock?.[1]).toMatch(
-      /\bgrid-template-columns\s*:\s*(?:repeat\(\s*4\s*,|(?:minmax\([^)]+\)\s*){4})/,
+      /\bgrid-template-columns\s*:\s*repeat\(\s*5\s*,/,
     );
   });
 
@@ -1864,6 +1865,7 @@ describe("ControlPanel explanations", () => {
   it.each([
     ["Time and Reliability", "commute", notes.times],
     ["areas", "commute", notes.reach],
+    ["Max total cost", "commute", notes.areaTotal],
     ["Air quality (NO\u2082)", "commute", notes.no2],
     ["Colour by", "commute", notes.fragility],
     ["Door-to-Door Commute Scale", "commute", notes.commute],
@@ -1873,7 +1875,7 @@ describe("ControlPanel explanations", () => {
   ] as const)("explains %s", (label, overlayMode, note) => {
     const { container, panel } = mountPanel({ overlayMode, rentBedrooms: "1bed" });
     expect(noteFor(container, label)).toBe(note);
-    expect(container.querySelectorAll(".figure-info")).toHaveLength(5);
+    expect(container.querySelectorAll(".figure-info")).toHaveLength(6);
     panel.dispose();
   });
 
