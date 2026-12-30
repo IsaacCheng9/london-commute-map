@@ -21,7 +21,7 @@ import zipfile
 import zlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any
@@ -2626,6 +2626,19 @@ def build_neighbourhood_snapshot(
         cache_dir=cache_dir,
         client=client,
     )
+    if resolved_version == NEIGHBOURHOOD_BIN_VERSION_V1:
+        # Mask dropped v2 columns so binary, Parquet, and summary stats match.
+        no_data_col = (NO_DATA_U8,) * table.num_hexes
+        table = replace(
+            table,
+            school_walk_mins=no_data_col,
+            gp_walk_mins=no_data_col,
+            hospital_walk_mins=no_data_col,
+        )
+        stats["school_hexes"] = 0
+        stats["gp_hexes"] = 0
+        stats["hospital_hexes"] = 0
+
     payload = serialize_neighbourhood_binary(table, version=resolved_version)
     with _staged_output(out_path) as staged_bin:
         staged_bin.write_bytes(payload)

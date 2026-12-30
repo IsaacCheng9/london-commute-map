@@ -2652,3 +2652,82 @@ def test_ofsted_empty_csv_widened_osgb_and_cache_preserved_without_postcodes(
         )
         assert reloaded == loaded
         assert pc_calls == 1
+
+
+def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None:
+    """Mask v2 walk columns and counts in Parquet and result for LCMN v1."""
+    clapham_hex = _hex(51.4618, -0.1384)
+    osm_xml = tmp_path / "healthcare_v1.osm"
+    osm_xml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        '  <node id="1" lat="51.4620" lon="-0.1380">'
+        '<tag k="amenity" v="doctors"/></node>\n'
+        '  <node id="2" lat="51.4640" lon="-0.1390">'
+        '<tag k="amenity" v="hospital"/></node>\n'
+        '  <node id="3" lat="51.4619" lon="-0.1383">'
+        '<tag k="shop" v="supermarket"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    bin_path = tmp_path / "v1_masked.bin"
+    parquet_path = tmp_path / "v1_masked.parquet"
+    result = build_neighbourhood_snapshot(
+        out_path=bin_path,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        osm_path=osm_xml,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+        parquet_out_path=parquet_path,
+    )
+    assert (
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(bin_path.read_bytes(), 0)[1]
+        == NEIGHBOURHOOD_BIN_VERSION_V1
+    )
+    assert result.supermarket_hexes == 1
+    assert result.school_hexes == 0
+    assert result.gp_hexes == 0
+    assert result.hospital_hexes == 0
+    assert result.table.school_walk_mins == (NO_DATA_U8,)
+    assert result.table.gp_walk_mins == (NO_DATA_U8,)
+    assert result.table.hospital_walk_mins == (NO_DATA_U8,)
+    assert (
+        read_neighbourhood_bin(bin_path)
+        .to_dataframe()
+        .equals(pl.read_parquet(parquet_path))
+    )
+
+    # Explicit format_version=1 with ofsted_source also masks school values.
+    ofsted_csv = tmp_path / "ofsted_v1.csv"
+    ofsted_csv.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "100001,Clapham Academy,51.4618,-0.1384,1\n",
+        encoding="utf-8",
+    )
+    forced_bin = tmp_path / "v1_forced.bin"
+    forced_parquet = tmp_path / "v1_forced.parquet"
+    forced = build_neighbourhood_snapshot(
+        out_path=forced_bin,
+        target_hexes=[clapham_hex],
+        council_tax_source=None,
+        osm_path=osm_xml,
+        ofsted_source=ofsted_csv,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+        parquet_out_path=forced_parquet,
+        format_version=NEIGHBOURHOOD_BIN_VERSION_V1,
+    )
+    assert forced.supermarket_hexes == 1
+    assert forced.school_hexes == 0
+    assert forced.gp_hexes == 0
+    assert forced.hospital_hexes == 0
+    assert (
+        read_neighbourhood_bin(forced_bin)
+        .to_dataframe()
+        .equals(pl.read_parquet(forced_parquet))
+    )
