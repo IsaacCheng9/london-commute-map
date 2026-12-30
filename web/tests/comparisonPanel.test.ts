@@ -618,6 +618,79 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
+  it("shows Unavailable instead of ellipsis in metric cells after a routing failure when not loading", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+
+    // While loading with no cells or explanations -> muted ellipsis.
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B],
+        comparedExplanations: {},
+        cells: [],
+        loading: true,
+      }),
+    );
+    for (const metric of ["scheduled", "p50", "p90", "sat_late", "rent", "price", "access"]) {
+      const cells = [...root.querySelectorAll(`tr[data-metric="${metric}"] td .comparison-cell__value`)];
+      expect(cells.map((node) => node.textContent)).toEqual(["\u2026", "\u2026"]);
+      expect(cells.every((node) => node.classList.contains("is-muted"))).toBe(true);
+    }
+
+    // After a routing failure (loading: false, cells: [], comparedExplanations: {}) -> muted Unavailable.
+    panel.update(
+      makeViewState({
+        comparedHexIds: [HEX_A, HEX_B],
+        comparedExplanations: {},
+        cells: [],
+        loading: false,
+      }),
+    );
+    for (const metric of ["scheduled", "p50", "p90", "sat_late", "rent", "price", "access"]) {
+      const cells = [...root.querySelectorAll(`tr[data-metric="${metric}"] td .comparison-cell__value`)];
+      expect(cells.map((node) => node.textContent)).toEqual([
+        "Unavailable",
+        "Unavailable",
+      ]);
+      expect(cells.every((node) => node.classList.contains("is-muted"))).toBe(true);
+    }
+
+    panel.dispose();
+  });
+
+  it("wraps comparison metric labels on mobile and docks Top areas beside Compare below 1100px", async () => {
+    const nodeFsModule = "node:fs";
+    const nodePathModule = "node:path";
+    const nodeUrlModule = "node:url";
+    const { readFileSync } = (await import(nodeFsModule)) as {
+      readFileSync(path: string, encoding: "utf8"): string;
+    };
+    const { dirname, resolve } = (await import(nodePathModule)) as {
+      dirname(path: string): string;
+      resolve(...segments: string[]): string;
+    };
+    const { fileURLToPath } = (await import(nodeUrlModule)) as {
+      fileURLToPath(url: string): string;
+    };
+    const stylesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../src/styles.css",
+    );
+    const stylesCss = readFileSync(stylesPath, "utf8");
+
+    expect(stylesCss).toMatch(
+      /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,
+    );
+    expect(stylesCss).toMatch(
+      /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.comparison-table__label\s*\{[^}]*white-space:\s*normal/,
+    );
+  });
+
   it("closes on Escape when open without propagating to other window handlers", () => {
     const root = document.createElement("aside");
     document.body.append(root);

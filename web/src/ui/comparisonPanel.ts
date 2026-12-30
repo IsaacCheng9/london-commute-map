@@ -20,6 +20,7 @@ import {
 } from "../worker/types";
 import { formatHousing } from "./housing";
 import {
+  formatOrdinal,
   getTubeLineSlug,
   isDirectWalkOnly,
   type TubeLineSlug,
@@ -81,23 +82,6 @@ const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   dlr: "DLR",
   bus: "Bus",
 };
-
-function formatOrdinal(n: number): string {
-  const mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) {
-    return `${n}th`;
-  }
-  switch (n % 10) {
-    case 1:
-      return `${n}st`;
-    case 2:
-      return `${n}nd`;
-    case 3:
-      return `${n}rd`;
-    default:
-      return `${n}th`;
-  }
-}
 
 function formatCommuteMinutes(value: number | null): string {
   return value === null ? "Unreachable" : `${value} min`;
@@ -197,6 +181,7 @@ function resolveColumnAccess(
   exp: HexExplanation | undefined,
   cell: HexCommuteCell | undefined,
   coupleMode: boolean,
+  loading: boolean,
 ): ColumnAccessDisplay {
   if (!exp) {
     if (
@@ -213,7 +198,7 @@ function resolveColumnAccess(
       };
     }
     return {
-      text: "\u2026",
+      text: cell !== undefined || loading ? "\u2026" : "Unavailable",
       muted: true,
       comparableMins: null,
       pills: [],
@@ -574,6 +559,7 @@ export class ComparisonPanel {
     table.append(thead);
 
     const tbody = document.createElement("tbody");
+    const missingLabel = view.loading ? "\u2026" : "Unavailable";
 
     // 1. Commute rows: Scheduled, P50, P90, Sat late.
     for (const mode of RELIABILITY_MODES) {
@@ -607,7 +593,7 @@ export class ComparisonPanel {
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
         if (!source) {
-          main.textContent = "\u2026";
+          main.textContent = missingLabel;
           main.classList.add("is-muted");
         } else {
           main.textContent = formatCommuteMinutes(val);
@@ -707,7 +693,7 @@ export class ComparisonPanel {
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
         if (!source) {
-          main.textContent = "\u2026";
+          main.textContent = missingLabel;
           main.classList.add("is-muted");
         } else if (rent === null) {
           main.textContent = "No data";
@@ -753,7 +739,7 @@ export class ComparisonPanel {
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
         if (!source) {
-          main.textContent = "\u2026";
+          main.textContent = missingLabel;
           main.classList.add("is-muted");
         } else if (price === null) {
           main.textContent = "No data";
@@ -805,7 +791,7 @@ export class ComparisonPanel {
       );
       const bestCrime = findBestMin(crimeRates);
 
-      entries.forEach(({ exp }, index) => {
+      entries.forEach(({ exp, cell }, index) => {
         const td = document.createElement("td");
         td.className = "comparison-cell";
         const crime = exp?.crime;
@@ -814,7 +800,7 @@ export class ComparisonPanel {
         const main = document.createElement("span");
         main.className = "comparison-cell__value";
         if (!exp) {
-          main.textContent = "\u2026";
+          main.textContent = cell !== undefined || view.loading ? "\u2026" : "Unavailable";
           main.classList.add("is-muted");
         } else if (!crime || rate === null) {
           main.textContent = "No data";
@@ -865,7 +851,7 @@ export class ComparisonPanel {
       tr.append(labelTh);
 
       const accessColumns = entries.map(({ exp, cell }) =>
-        resolveColumnAccess(exp, cell, view.coupleMode),
+        resolveColumnAccess(exp, cell, view.coupleMode, view.loading),
       );
       const bestAccess = findBestMin(
         accessColumns.map((col) => col.comparableMins),

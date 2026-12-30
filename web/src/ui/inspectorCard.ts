@@ -111,7 +111,8 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-function formatOrdinal(n: number): string {
+/** Format a positive integer with its English ordinal suffix (e.g. 1st, 2nd, 11th). */
+export function formatOrdinal(n: number): string {
   const mod100 = n % 100;
   if (mod100 >= 11 && mod100 <= 13) {
     return `${n}th`;
