@@ -445,8 +445,8 @@ function makeEngine() {
   );
   // Stand in for the stops that the timetable file would list.
   vi.spyOn(
-    engine as unknown as { viaStopNames: () => readonly string[] },
-    "viaStopNames",
-  ).mockReturnValue([]);
+    engine as unknown as { describePassedStops: () => { viaStops: string[] } },
+    "describePassedStops",
+  ).mockReturnValue({ viaStops: [] });
   return { engine, hexes, router, bundle };
 }

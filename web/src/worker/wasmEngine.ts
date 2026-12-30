@@ -1437,7 +1437,12 @@ export class WasmEngine {
         for (const legs of legLists) {
           routes.push({
             legs: legs.map((leg) =>
-              routeLeg(leg, undefined, undefined, this.viaStopNames(leg)),
+              routeLeg(
+                leg,
+                undefined,
+                undefined,
+                this.describePassedStops(leg, mask),
+              ),
             ),
             officeWalkMins,
           });
