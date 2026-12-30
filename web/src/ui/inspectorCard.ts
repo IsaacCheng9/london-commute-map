@@ -392,8 +392,6 @@ export class HexInspectorCard {
     explanation: HexExplanation,
     mode: ReliabilityMode,
   ): boolean {
-    // The last area stays up while a finger drags it.
-    if (explanation.h3Index !== this.h3Index) return false;
     const current = this.root.querySelector(".inspector-quick-trips");
     const next = this.renderQuickTripsSection(explanation, mode)?.querySelector(
       ".inspector-quick-trips",

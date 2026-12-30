@@ -934,6 +934,24 @@ describe("quick trips in the app", () => {
       expect(line()).toContain(`Soho\u00a0${trips.presets[0]!.times.p90Mins}m`);
     });
 
+    it("keeps the trips a finger rests on until it lifts", async () => {
+      await start();
+      press(hexB);
+      await answerAll("QUICK_TRIPS");
+      const row = el(".inspector-quick-trips").firstElementChild!;
+      const touch = (type: string) =>
+        (row.isConnected ? row : window).dispatchEvent(
+          new PointerEvent(type, { bubbles: true }),
+        );
+      touch("pointerdown");
+      await answerAll();
+      expect(row.isConnected).toBe(true);
+      expect(line()).toBe(timing);
+      touch("pointerup");
+      const trips = engine.quickCheckTrips(hexB, "walk", 30, []);
+      expect(line()).toContain(`Soho\u00a0${trips.presets[0]!.times.p90Mins}m`);
+    });
+
     it("keeps another area's trips out of the one a finger holds", async () => {
       await start();
       await openArea(hexA);

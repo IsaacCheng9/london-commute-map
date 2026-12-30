@@ -247,6 +247,24 @@ describe("attachSheetSwipeDismiss", () => {
     handle.destroy();
   });
 
+  it.each([
+    ["turns sideways", { clientX: 175, clientY: 242 }],
+    ["scrolls the body", { clientX: 160, clientY: 232 }],
+  ])("runs a held redraw once a drag %s", (_name, move) => {
+    const { sheetEl, bodyEl, handle } = mountSheet();
+    const redraw = vi.fn();
+    bodyEl.dispatchEvent(pointerEvent("pointerdown", { clientY: 240 }));
+    handle.holdRedraw(redraw);
+    window.dispatchEvent(pointerEvent("pointermove", move));
+    expect(redraw).toHaveBeenCalledOnce();
+    expect(sheetEl.classList.contains("is-dragging")).toBe(false);
+    // The finger is still down, but no longer holds anything back.
+    expect(handle.holdRedraw(redraw)).toBe(false);
+    window.dispatchEvent(pointerEvent("pointerup", move));
+    expect(redraw).toHaveBeenCalledOnce();
+    handle.destroy();
+  });
+
   it("dismisses on a fast velocity flick between 24px and 55px but not on slow or sub-24px drags", () => {
     let nowMs = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => nowMs);

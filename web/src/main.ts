@@ -1393,6 +1393,8 @@ function bootstrap(): void {
   }
 
   function refreshShownQuickTrips(): void {
+    // Safari can miss the end of a touch if its row is replaced meanwhile.
+    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     const shown = state.explanation && withCurrentPlaces(state.explanation);
     if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
       refreshOpenInspector();
