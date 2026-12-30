@@ -20,6 +20,7 @@ export interface Fares {
  * in force from 1 March 2026 and read on 30 December 2026:
  * https://www.london.gov.uk/media/111831/download
  * Update them with the TfL prices in monthlyCost.ts, usually each March.
+ * Check again by 2027-02-20: National Rail fares and railcard day returns
  */
 export const NATIONAL_RAIL_FARES: Fares = {
   peak: {

@@ -42,6 +42,7 @@ export function formatRailcard(railcard: Railcard): string {
  *
  * TfL calls the discount a third, but 33.4% rounded down to 5p is what matches
  * its cap tables and every fare checked in its fare finder on 30 December 2026.
+ * Check again by 2027-02-20: railcard discount and which prices it cuts
  */
 export function applyRailcard(
   gbp: number,

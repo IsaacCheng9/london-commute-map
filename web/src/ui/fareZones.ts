@@ -1,5 +1,6 @@
 /**
  * Fare zones by station name.
+ * Check again by 2027-02-20: fare zones and walks between stations
  *
  * Source: Stations.csv in TfL's station data feed dated 20 October 2026
  * (https://api.tfl.gov.uk/stationdata/tfl-stationdata-detailed.zip), plus the

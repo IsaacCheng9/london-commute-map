@@ -43,6 +43,8 @@ export interface Gateway {
  * overtakes, and the journey times and frequencies on southernrailway.com and
  * thameslinkrailway.com.
  *
+ * Check again by 2027-05-31: train times to Gatwick, which change in May
+ *
  * Snapshots with rail have a Gatwick stop, but this estimate does not use it
  * yet. Once it does, drop the estimate wording from both views.
  */

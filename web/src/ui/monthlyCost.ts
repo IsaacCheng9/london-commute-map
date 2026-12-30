@@ -26,6 +26,7 @@ import type { TravelOptions } from "./travelMenus";
 
 /*
  * Update every price in this file when TfL changes fares, usually each March.
+ * Check again by 2027-02-20: TfL fares, caps, Travelcards and bus passes
  * As of 30 December 2026, TfL's draft budget assumes a 4.2% rise in March
  * 2027, but the Mayor has not announced any new prices:
  * https://www.london.gov.uk/tfl-fares-increase-expected-soon

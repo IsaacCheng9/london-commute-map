@@ -33,13 +33,13 @@ jobs:
         run: uv sync --locked
 
       - name: Check formatting
-        run: uv run ruff format --check . ../scripts/refresh_snapshot.py
+        run: uv run ruff format --check . ../scripts
 
       - name: Run linter
-        run: uv run ruff check . ../scripts/refresh_snapshot.py
+        run: uv run ruff check . ../scripts
 
       - name: Run type checker
-        run: uv run pyrefly check src tests ../scripts/refresh_snapshot.py
+        run: uv run pyrefly check src tests ../scripts/*.py
 
       - name: Run tests
         run: uv run pytest

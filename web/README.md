@@ -69,7 +69,7 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
     - River Bus, the Heathrow Express and the Gatwick Express, plus Southeastern's high-speed trains in older snapshots (newer ones leave them out)
     - Stations outside Zones 1-9, the Elizabeth line to Heathrow, and any train station beyond Zone 6
     - A few mixes of National Rail and TfL, mostly those that avoid Zone 1
-  - Prices, sources and start dates are in [`monthlyCost.ts`](src/ui/monthlyCost.ts), National Rail fares are in [`nationalRailFares.ts`](src/ui/nationalRailFares.ts), and station zones are in [`fareZones.ts`](src/ui/fareZones.ts). TfL usually changes fares each March, so check both then.
+  - Prices, sources and start dates are in [`monthlyCost.ts`](src/ui/monthlyCost.ts), National Rail fares are in [`nationalRailFares.ts`](src/ui/nationalRailFares.ts), and station zones are in [`fareZones.ts`](src/ui/fareZones.ts). TfL usually changes fares each March. A weekly check [fails when they are due another look](../docs/hosting.md#6-figures-that-need-checking).
 - **How busy trains are** – the `Journey` section of area details and the comparison name the fullest part of the journey shown, at the time you would be there. For example, a 09:00 arrival at Holborn from Leyton says `Very busy between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`.
   - Figures are averages for a typical autumn 2025 day from TfL, estimated from ticket data. They don't predict one train, and people rarely spread out evenly along it.
   - The five labels depend on seats and standing room. The cut-offs are this project's own, not official ones:

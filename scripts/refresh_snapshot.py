@@ -71,6 +71,7 @@ from commute_etl.neighbourhood import (
     load_ofsted_schools,
     load_onspd_postcodes,
 )
+from commute_etl.newest import DataFile, published_files, resolve_newest
 from commute_etl.r2 import R2Store
 from commute_etl.rent_trends import (
     RentTrendsSourceError,
@@ -149,6 +150,12 @@ _LONDON_CRIME_MIN_LAT = 51.20
 _LONDON_CRIME_MAX_LAT = 51.75
 _LONDON_CRIME_MIN_LON = -0.60
 _LONDON_CRIME_MAX_LON = 0.40
+# Find the newest file instead of using a fixed address.
+_LATEST = "latest"
+# The November 2026 file has 369,000 postcodes. Far fewer means the layout
+# changed.
+_MIN_NEWEST_POSTCODES = 300_000
+_MIN_NEWEST_BOROUGHS = 33
 
 __all__ = [
     "DEFAULT_DOWNLOAD_TIMEOUT_S",
@@ -1353,6 +1360,22 @@ def resolve_rents_input(
     return None, None
 
 
+def _read_published_manifest(
+    prefix: str, staging_dir: Path, store: R2Store | None
+) -> Any:
+    """Return the published `manifest.json`, or None if there is none to read."""
+    latest_key = f"{prefix}/latest/{SNAPSHOT_MANIFEST_FILE}"
+    if store is None or not _r2_key_exists(store, latest_key):
+        return None
+    staged = staging_dir / "published_manifest.json"
+    store.download_file(latest_key, staged)
+    try:
+        return json.loads(staged.read_bytes())
+    except ValueError as exc:
+        logger.warning("Could not read %s: %r", latest_key, exc)
+        return None
+
+
 def resolve_rent_trends(
     *,
     prefix: str,
@@ -1376,15 +1399,13 @@ def resolve_rent_trends(
     except RentTrendsSourceError as exc:
         logger.warning("%s; reusing the last published rent trends.", exc)
 
-    latest_key = f"{prefix}/latest/{SNAPSHOT_MANIFEST_FILE}"
-    if store is None or not _r2_key_exists(store, latest_key):
+    manifest = _read_published_manifest(prefix, staging_dir, store)
+    if manifest is None:
         return None
-    staged = staging_dir / "published_manifest.json"
-    store.download_file(latest_key, staged)
     try:
-        return parse_rent_trends(json.loads(staged.read_bytes())["rentTrends"])
+        return parse_rent_trends(manifest["rentTrends"])
     except (KeyError, TypeError, ValueError) as exc:
-        logger.warning("No reusable rent trends in %s: %r", latest_key, exc)
+        logger.warning("No reusable rent trends in the published manifest: %r", exc)
         return None
 
 
@@ -1540,14 +1561,17 @@ def resolve_neighbourhood_input(
     return None, None
 
 
-def _validate_remote_onspd_file(path: Path, source_label: str) -> None:
+def _validate_remote_onspd_file(
+    path: Path, source_label: str, *, newest: bool = False
+) -> None:
     """Validate an ONSPD file via `load_onspd_postcodes` with non-empty rows.
 
     Raises:
-        NeighbourhoodSourceError: If parsing fails or yields 0 London rows.
+        NeighbourhoodSourceError: If parsing fails or yields 0 London rows, or
+            a file nobody has checked (`newest`) looks incomplete.
     """
     try:
-        rows = load_onspd_postcodes(path)
+        rows = load_onspd_postcodes(path, newest=newest)
     except (
         ValueError,
         OSError,
@@ -1562,6 +1586,14 @@ def _validate_remote_onspd_file(path: Path, source_label: str) -> None:
         raise NeighbourhoodSourceError(
             f"ONSPD source {source_label} contained 0 Greater London rows"
         )
+    boroughs = {row.borough_name for row in rows if row.borough_name}
+    if newest and (
+        len(rows) < _MIN_NEWEST_POSTCODES or len(boroughs) < _MIN_NEWEST_BOROUGHS
+    ):
+        raise NeighbourhoodSourceError(
+            f"ONSPD source {source_label} has only {len(rows)} postcodes in "
+            f"{len(boroughs)} London boroughs"
+        )
 
 
 def _resolve_neighbourhood_onspd(
@@ -1572,6 +1604,7 @@ def _resolve_neighbourhood_onspd(
     staging_dir: Path,
     store: R2Store | None,
     client: httpx.Client | None = None,
+    newest: bool = False,
 ) -> Path:
     """Resolve a validated ONSPD source from disk, HTTP(S) URL, or R2.
 
@@ -1579,7 +1612,8 @@ def _resolve_neighbourhood_onspd(
     exist with credentials. R2 and HTTP(S) downloads are validated via
     `load_onspd_postcodes` (wrapping errors into `NeighbourhoodSourceError`);
     HTTP(S) downloads are staged before atomic promotion into `cache_dir`, and
-    corrupted cache files are unlinked and retried once.
+    corrupted cache files are unlinked and retried once. Set `newest` for a
+    file nobody has checked, so that an incomplete one is rejected.
     """
     if r2_key is not None:
         assert store is not None
@@ -1617,7 +1651,7 @@ def _resolve_neighbourhood_onspd(
                     raise NeighbourhoodSourceError(
                         f"Failed to download ONSPD source {spec}: {exc}"
                     ) from exc
-                _validate_remote_onspd_file(tmp_path, spec)
+                _validate_remote_onspd_file(tmp_path, spec, newest=newest)
                 os.replace(tmp_path, dest_path)
             except BaseException:
                 tmp_path.unlink(missing_ok=True)
@@ -1633,7 +1667,9 @@ def _resolve_neighbourhood_onspd(
                         f"ONSPD cache destination is a directory: {cache_path}"
                     )
                 try:
-                    _validate_remote_onspd_file(cache_path, str(cache_path))
+                    _validate_remote_onspd_file(
+                        cache_path, str(cache_path), newest=newest
+                    )
                 except NeighbourhoodSourceError as exc:
                     logger.warning(
                         "Cached ONSPD archive %s is invalid (%s); evicting "
@@ -1663,6 +1699,7 @@ def _resolve_neighbourhood_ofsted(
     staging_dir: Path,
     store: R2Store | None,
     client: httpx.Client | None,
+    newest: bool = False,
 ) -> str | Path:
     """Resolve an Ofsted schools CSV from disk, HTTP(S) URL, or R2.
 
@@ -1679,6 +1716,8 @@ def _resolve_neighbourhood_ofsted(
         staging_dir: Temporary directory for R2 downloads.
         store: R2 store, required when `r2_key` is set.
         client: Optional httpx.Client for dependency injection.
+        newest: Whether nobody has checked this file, so that an incomplete
+            one is rejected.
 
     Returns:
         Local path, or the original URL for `build_snapshot` to read via
@@ -1709,7 +1748,11 @@ def _resolve_neighbourhood_ofsted(
     postcodes = load_onspd_postcodes(onspd_path) if onspd_path is not None else None
     try:
         load_ofsted_schools(
-            source, postcodes=postcodes, cache_dir=cache_dir, client=client
+            source,
+            postcodes=postcodes,
+            cache_dir=cache_dir,
+            client=client,
+            newest=newest,
         )
     except ValueError as exc:
         # Surface operator mistakes in local files instead of publishing
@@ -2180,9 +2223,11 @@ def refresh_snapshot(
             from R2 when neither `build_neighbourhood` nor `neighbourhood_bin`
             is provided, or as fallback on remote source failures.
         neighbourhood_onspd: Optional ONSPD `.zip`/`.csv`/`.parquet` local
-            path, `http(s)://` URL, or `r2://<key>` for `build_neighbourhood`.
+            path, `http(s)://` URL, or `r2://<key>` for `build_neighbourhood`,
+            or `latest` to find the newest one.
         neighbourhood_ofsted_csv: Optional Ofsted schools CSV local path,
-            `http(s)://` URL, or `r2://<key>` for `build_neighbourhood`.
+            `http(s)://` URL, or `r2://<key>` for `build_neighbourhood`, or
+            `latest` to find the newest one.
         neighbourhood_council_tax_source: Optional MHCLG Council Tax ODS/CSV
             or URL for `build_neighbourhood`.
         neighbourhood_no2_source: Optional Defra NO2 CSV or URL for
@@ -2437,7 +2482,11 @@ def refresh_snapshot(
             nb_onspd_r2_key = _parse_explicit_r2_spec(
                 nb_onspd_spec, label="--neighbourhood-onspd"
             )
-            if nb_onspd_r2_key is None and not _is_http_url(nb_onspd_spec):
+            if (
+                nb_onspd_r2_key is None
+                and nb_onspd_spec != _LATEST
+                and not _is_http_url(nb_onspd_spec)
+            ):
                 local_onspd = Path(nb_onspd_spec)
                 if not local_onspd.exists():
                     raise ValueError(
@@ -2456,7 +2505,11 @@ def refresh_snapshot(
             nb_ofsted_r2_key = _parse_explicit_r2_spec(
                 nb_ofsted_spec, label="--neighbourhood-ofsted-csv"
             )
-            if nb_ofsted_r2_key is None and not _is_http_url(nb_ofsted_spec):
+            if (
+                nb_ofsted_r2_key is None
+                and nb_ofsted_spec != _LATEST
+                and not _is_http_url(nb_ofsted_spec)
+            ):
                 local_ofsted = Path(nb_ofsted_spec)
                 if not local_ofsted.exists():
                     raise ValueError(
@@ -2720,6 +2773,22 @@ def refresh_snapshot(
         active_neighbourhood_manifest_source = neighbourhood_manifest_source
         resolved_nb_onspd: Path | None = None
         resolved_nb_ofsted: str | Path | None = None
+        # Name the files behind neighbourhood.bin, so that a later refresh
+        # never goes back to older ones.
+        old_files = published_files(
+            _read_published_manifest(clean_prefix, staging_dir, active_store)
+        )
+        found_files: dict[str, DataFile] = {}
+        # An unnamed published file came from an older snapshot or a manual
+        # link, so it may be newer than the one in the code. Keep it if there
+        # is one, unless a newest file can be used.
+        can_keep_published = (
+            reuse_r2_neighbourhood
+            and active_store is not None
+            and _r2_key_exists(
+                active_store, f"{clean_prefix}/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+            )
+        )
 
         def _fallback_neighbourhood(exc: Exception) -> None:
             nonlocal active_build_neighbourhood
@@ -2757,15 +2826,26 @@ def refresh_snapshot(
 
         if active_build_neighbourhood:
             if nb_onspd_spec is not None:
+                resolve_onspd = partial(
+                    _resolve_neighbourhood_onspd,
+                    r2_key=nb_onspd_r2_key,
+                    cache_dir=neighbourhood_cache_dir,
+                    staging_dir=staging_dir,
+                    store=active_store,
+                    client=client,
+                )
                 try:
-                    resolved_nb_onspd = _resolve_neighbourhood_onspd(
-                        spec=nb_onspd_spec,
-                        r2_key=nb_onspd_r2_key,
-                        cache_dir=neighbourhood_cache_dir,
-                        staging_dir=staging_dir,
-                        store=active_store,
-                        client=client,
-                    )
+                    if nb_onspd_spec == _LATEST:
+                        found_files["onspd"], resolved_nb_onspd = resolve_newest(
+                            "onspd",
+                            partial(resolve_onspd, newest=True),
+                            published=old_files.get("onspd"),
+                            today=ref_today,
+                            client=client,
+                            allow_known=not can_keep_published,
+                        )
+                    else:
+                        resolved_nb_onspd = resolve_onspd(spec=nb_onspd_spec)
                 except NeighbourhoodSourceError as exc:
                     _fallback_neighbourhood(exc)
             else:
@@ -2779,16 +2859,28 @@ def refresh_snapshot(
         if active_build_neighbourhood and nb_ofsted_spec is not None:
             if effective_nb_cache_dir is None:
                 effective_nb_cache_dir = staging_dir / "neighbourhood_cache"
+            resolve_ofsted = partial(
+                _resolve_neighbourhood_ofsted,
+                r2_key=nb_ofsted_r2_key,
+                onspd_path=resolved_nb_onspd,
+                cache_dir=effective_nb_cache_dir,
+                staging_dir=staging_dir,
+                store=active_store,
+                client=client,
+            )
             try:
-                resolved_nb_ofsted = _resolve_neighbourhood_ofsted(
-                    spec=nb_ofsted_spec,
-                    r2_key=nb_ofsted_r2_key,
-                    onspd_path=resolved_nb_onspd,
-                    cache_dir=effective_nb_cache_dir,
-                    staging_dir=staging_dir,
-                    store=active_store,
-                    client=client,
-                )
+                if nb_ofsted_spec == _LATEST:
+                    found_files["ofsted"], resolved_nb_ofsted = resolve_newest(
+                        "ofsted",
+                        partial(resolve_ofsted, newest=True),
+                        published=old_files.get("ofsted"),
+                        today=ref_today,
+                        client=client,
+                        allow_known=not can_keep_published,
+                    )
+                    nb_ofsted_spec = found_files["ofsted"].url
+                else:
+                    resolved_nb_ofsted = resolve_ofsted(spec=nb_ofsted_spec)
             except NeighbourhoodSourceError as exc:
                 _fallback_neighbourhood(exc)
 
@@ -2911,6 +3003,15 @@ def refresh_snapshot(
                 crime_source=active_crime_source,
                 neighbourhood_source=active_neighbourhood_manifest_source,
             )
+            if active_build_neighbourhood:
+                nb_files = found_files
+            elif active_neighbourhood_manifest_source == (
+                f"r2:{clean_prefix}/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+            ):
+                nb_files = old_files
+            else:
+                nb_files = {}
+            sources |= {name: str(file) for name, file in nb_files.items()}
             try:
                 built_snapshot = build_snapshot(
                     out_dir=out_dir,
@@ -3552,7 +3653,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Optional ONSPD .zip/.csv/.parquet for --build-neighbourhood: "
-            "local path, 'http(s)://' URL, or 'r2://<key>'."
+            "'latest' (find the newest from ONS), local path, 'http(s)://' "
+            "URL, or 'r2://<key>'."
         ),
     )
     parser.add_argument(
@@ -3561,7 +3663,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Optional Ofsted schools CSV for --build-neighbourhood: "
-            "local path, 'http(s)://' URL, or 'r2://<key>'."
+            "'latest' (find the newest on GOV.UK), local path, 'http(s)://' "
+            "URL, or 'r2://<key>'."
         ),
     )
     parser.add_argument(

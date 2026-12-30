@@ -497,6 +497,7 @@ def _append_uncovered(
 # skipped a stop, and as fully cancelled if it ran less. They cover all of
 # each operator's trains, at every time of day. Source:
 # https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/
+# Check again by 2027-12-31: train punctuality and cancellations
 _GREATER_THAMESLINK = (65.9, 83.2, 97.9, 5.6)
 _LONDON_OVERGROUND = (67.7, 89.4, 99.5, 5.5)
 _GREAT_BRITAIN = (65.6, 83.7, 98.0, 4.0)

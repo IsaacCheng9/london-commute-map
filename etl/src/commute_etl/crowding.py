@@ -19,6 +19,7 @@ import duckdb
 import httpx
 
 CROWDING_PATH = Path(__file__).parents[3] / "web/src/ui/crowding.json"
+# Check again by 2027-10-31: train crowding, for a new year of NUMBAT figures
 YEAR = 2025
 _URL = (
     "https://crowding.data.tfl.gov.uk/NUMBAT/"
