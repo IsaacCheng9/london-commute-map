@@ -174,7 +174,7 @@ Ofcom updates its figures twice a year. To use new ones, change the link in [`ne
 
 ### If new rents or sold prices can't be built
 
-The refresh builds both each week from the newest ONS and HM Land Registry files. If one can't be downloaded, looks damaged or incomplete, or is older than the published one, it keeps all the published rents and sold prices and updates the rest of the map. Newly reachable areas then have no rent until a later refresh works. The run summary says that they were kept, and the log gives the reason. If sales have really fallen below 250,000 in 22 months, lower `_MIN_SALES` in [`newest_rents.py`](../etl/src/commute_etl/newest_rents.py).
+The refresh builds both each week from the newest ONS and HM Land Registry files. If one can't be downloaded, looks damaged or incomplete, or is older than the published one, it keeps all the published rents and sold prices and updates the rest of the map. Newly reachable areas then have no rent until a later refresh works. The run summary says that they were kept, and the log gives the reason. When councils are reorganised, as Surrey's will be in April 2027, this can last until ONS uses the same council codes in its rents and its postcode directory. If sales have really fallen below 250,000 in 22 months, lower `_MIN_SALES` in [`newest_rents.py`](../etl/src/commute_etl/newest_rents.py).
 
 If this happens for more than a few weeks, publish from a machine that can reach both sites, with `--build-rents`, `--build-neighbourhood` and `--neighbourhood-onspd latest` in your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command, or [build them by hand](../etl/README.md#by-hand).
 

@@ -313,9 +313,9 @@ def test_refresh_publishes_new_rents_for_the_areas_on_the_map(
         return "new rents"
 
     result, summary = _run(refresh, monkeypatch, build)
-    assert read_rents_bin(tmp_path / "out" / "rents.bin")["hex_h3"].to_list() == [
-        _cell(IN_AREA)
-    ]
+    rents = read_rents_bin(tmp_path / "out" / "rents.bin")
+    assert rents["hex_h3"].to_list() == [_cell(IN_AREA)]
+    assert rents["median_rent_gbp"].to_list() == [9]
     assert result.publish_result.snapshot.manifest.sources["rents"] == "new rents"
     assert "| Rents and sold prices | new rents |" in summary
 
