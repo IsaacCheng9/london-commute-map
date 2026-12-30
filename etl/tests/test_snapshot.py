@@ -292,7 +292,20 @@ def test_build_snapshot_minimal_emits_empty_delays_and_rents(tmp_path: Path) -> 
         "stations": 4,
         "hexes": result.walks_num_hexes,
         "delayProfiles": 0,
+        # Stations are in ID order: Bank DLR, Shadwell DLR, Euston, King's Cross.
+        "stationAreas": [
+            h3.latlng_to_cell(lat, lon, 9)
+            for lat, lon in (
+                (51.5133, -0.0886),
+                (51.5117, -0.0560),
+                (51.5282, -0.1337),
+                (51.5308, -0.1238),
+            )
+        ],
     }
+    walks_table = read_walks_bin(out_dir / "h3_walks.bin")
+    for station, area in enumerate(raw_manifest["stationAreas"]):
+        assert h3.str_to_int(area) in dict(walks_table.station_edges(station))
     assert "sources" not in raw_manifest
 
     revalidated = validate_snapshot_dir(out_dir)
@@ -728,6 +741,9 @@ def test_parse_snapshot_manifest_enforces_schema_v1_rules() -> None:
         {**valid, "sources": {"tfl": ""}},
         {**valid, "sources": {"": "v"}},
         {**valid, "rentTrends": {}},
+        {**valid, "stationAreas": "89194ad32abffff"},
+        {**valid, "stationAreas": ["not-a-cell"]},
+        {**valid, "stationAreas": [617420388352655359]},
     ]
     for bad in bad_payloads:
         with pytest.raises(ValueError):

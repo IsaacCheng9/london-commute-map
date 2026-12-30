@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import h3
 import httpx
 import polars as pl
 
@@ -86,6 +87,7 @@ from commute_etl.timetable import (
 )
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import (
+    H3_RESOLUTION,
     MAX_CYCLE_MINS_LIMIT,
     WalksTable,
     _normalize_osm_paths,
@@ -199,6 +201,9 @@ class SnapshotManifest:
             walking times but different names.
         rent_trends: Optional borough rent changes (omitted from JSON when
             None). They live here because they are only about 3 KB.
+        station_areas: H3 cell of each station in station order (omitted from
+            JSON when empty). The website needs it to place stations, because
+            the area with the shortest walk is often a neighbouring one.
     """
 
     schema_version: int
@@ -216,6 +221,7 @@ class SnapshotManifest:
     has_neighbourhood: bool = False
     places_sha256: str | None = None
     rent_trends: dict[str, Any] | None = None
+    station_areas: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the manifest to its camelCase Schema v1 JSON dict."""
@@ -243,6 +249,8 @@ class SnapshotManifest:
             payload["placesSha256"] = self.places_sha256
         if self.rent_trends is not None:
             payload["rentTrends"] = self.rent_trends
+        if self.station_areas:
+            payload["stationAreas"] = list(self.station_areas)
         return payload
 
 
@@ -997,6 +1005,14 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             "hexadecimal characters"
         )
 
+    station_areas = raw.get("stationAreas", [])
+    if not isinstance(station_areas, list) or not all(
+        isinstance(area, str) and h3.is_valid_cell(area) for area in station_areas
+    ):
+        raise ValueError(
+            "Invalid snapshot manifest: 'stationAreas' must be a list of H3 cells"
+        )
+
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
         snapshot_id=snapshot_id,
@@ -1015,6 +1031,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         rent_trends=(
             parse_rent_trends(raw["rentTrends"]) if "rentTrends" in raw else None
         ),
+        station_areas=tuple(station_areas),
     )
 
 
@@ -2463,6 +2480,10 @@ def build_snapshot(
                 else None
             ),
             rent_trends=rent_trends,
+            station_areas=tuple(
+                h3.latlng_to_cell(lat, lon, H3_RESOLUTION)
+                for lat, lon in stations_df.select("lat", "lon").rows()
+            ),
         )
         staged_manifest.write_text(
             json.dumps(manifest.to_dict(), indent=2) + "\n",
