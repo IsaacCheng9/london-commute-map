@@ -521,7 +521,8 @@ def _pick_valid_date(
         )
         for candidate in candidates:
             active_count = _active_line_count(services, candidate)
-            if active_count is not None and active_count > best_count:
+            # Never settle for a date with no Tube or DLR service.
+            if active_count and active_count[0] and active_count > best_count:
                 best_count = active_count
                 best_date = candidate
                 if best_count == total_lines:
@@ -570,7 +571,8 @@ def select_target_dates(
     Trams and River Bus are optional, so when their overlapping timetables rule
     out every date, logs a warning and leaves out as few of them as possible
     rather than failing. A Tube or DLR overlap on every date still fails, as
-    does an override date with an overlap once the snapshot is built.
+    does an override date with an overlap in a mode that is still included,
+    once the snapshot is built.
 
     Args:
         archive_path: Optional path to the TfL TransXChange zip archive used

@@ -692,9 +692,11 @@ def test_select_target_dates_warns_when_trams_or_river_bus_inactive(
     ]
 
 
-def _optional_mode_document(mode: str, line: str, code: str) -> str:
+def _optional_mode_document(
+    mode: str, line: str, code: str, end: str = "2027-03-31"
+) -> str:
     """Build a Tram or River Bus timetable that runs all season."""
-    return _txc_document(code=code, line=line).replace(
+    return _txc_document(code=code, line=line, end=end).replace(
         "</OperatingProfile>", f"</OperatingProfile><Mode>{mode}</Mode>"
     )
 
@@ -790,16 +792,33 @@ def test_select_target_dates_fails_when_tube_always_overlaps(
                 "tfl_63-TRM-_-y05-2.xml",
                 _optional_mode_document("tram", "Tram", "63-TRM"),
             ),
+            # Runs after the Tube timetables end, so only River Bus is free.
+            (
+                "tfl_21-RB1-_-y05-1.xml",
+                _optional_mode_document("ferry", "RB1", "21-RB1", end="2027-12-20"),
+            ),
         ],
     )
     with pytest.raises(ValueError, match="No valid weekday"):
         rs.select_target_dates(archive, today=date(2026, 12, 27))
 
 
-def test_refresh_snapshot_builds_without_always_overlapping_trams(
+@pytest.mark.parametrize(
+    ("overlapping", "route_modes"),
+    [
+        # Route modes are 0 for Tube, 6 for Tram and 7 for River Bus.
+        (("tram", "Tram", "63-TRM"), (0, 7)),
+        (("ferry", "RB1", "21-RB1"), (0, 6)),
+    ],
+    ids=["tram", "river-bus"],
+)
+def test_refresh_snapshot_builds_without_always_overlapping_mode(
     tmp_path: Path,
+    overlapping: tuple[str, str, str],
+    route_modes: tuple[int, ...],
 ) -> None:
-    """Build a snapshot with River Bus when only Tram timetables overlap."""
+    """Leave only the overlapping Tram or River Bus out of the snapshot."""
+    mode, line, code = overlapping
     result = rs.refresh_snapshot(
         out_dir=tmp_path / "out",
         tfl_archive_path=_write_tfl_archive(
@@ -811,12 +830,12 @@ def test_refresh_snapshot_builds_without_always_overlapping_trams(
                     _optional_mode_document("tram", "Tram", "63-TRM"),
                 ),
                 (
-                    "tfl_63-TRM-_-y05-3.xml",
-                    _optional_mode_document("tram", "Tram", "63-TRM-TEMP"),
-                ),
-                (
                     "tfl_21-RB1-_-y05-1.xml",
                     _optional_mode_document("ferry", "RB1", "21-RB1"),
+                ),
+                (
+                    f"tfl_{code}-_-y05-3.xml",
+                    _optional_mode_document(mode, line, f"{code}-TEMP"),
                 ),
             ],
         ),
@@ -826,8 +845,7 @@ def test_refresh_snapshot_builds_without_always_overlapping_trams(
         today=date(2026, 12, 27),
     )
     header = parse_timetable_binary((tmp_path / "out" / "timetable.bin").read_bytes())
-    # 0 is Tube and 7 is River Bus, with no 6 for Tram.
-    assert header.route_modes == (0, 7)
+    assert header.route_modes == route_modes
     assert result.weekday == date(2026, 12, 29)
 
 
